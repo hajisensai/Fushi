@@ -584,6 +584,27 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '本机': 'This server',
   '新对话': 'New chat',
 
+  // ── 仅进度记录 ──
+  '仅进度记录': 'Progress-only records',
+  '已配对设备上有、本机库里没有的书、有声书与视频，本机替它们记着阅读 / 播放进度，几台设备之间就能接着看。记录不会过期；同一条目之后入了本机库，进度自动并入条目，记录随之消失。':
+      'For books, audiobooks and videos that paired devices have but this server\'s library does not, the server keeps their reading / playback progress so the devices can pick up where each other left off. Records never expire. If the same item is later added to this server\'s library, its progress moves into the item and the record goes away.',
+  '删除只清掉本机这一条记录；仍留着这个条目的设备下次同步进度时会重新建立。':
+      'Deleting removes only the record on this server. A device that still has the item creates it again the next time it syncs progress.',
+  '本机的互联库服务不支持仅进度记录':
+      'This server\'s interconnect library service does not support progress-only records',
+  '记录数 {0} / {1}': 'Records: {0} / {1}',
+  // 类型列用库分区名（复数），表头写「所属库」，单条记录读作 Library: Books。
+  '所属库': 'Library',
+  '还没有仅进度记录：已配对设备同步本机库里没有的书、有声书或视频的进度时会出现在这里':
+      'No progress-only records yet. They appear here when paired devices sync progress for books, audiobooks or videos that are not in this server\'s library',
+  '条目': 'Item',
+  '位置': 'Position',
+  '最后更新': 'Last updated',
+  '建立于': 'Created',
+  '第 {0} 节 · 偏移 {1}': 'Section {0} · offset {1}',
+  '删除「{0}」的进度记录？仍留着这个条目的设备下次同步时会重新建立。':
+      'Delete the progress record for "{0}"? A device that still has the item creates it again the next time it syncs.',
+
   // ── 词典 ──
   '词典': 'Dictionaries',
   '查词引擎': 'Lookup engine',
@@ -766,4 +787,33 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '只显示前 {0} 项': 'Showing the first {0} entries',
   '这里是空的': 'This folder is empty',
   '这里没有子文件夹': 'No subfolders here',
+  // 「库 → 内容」页签（设备推送的内容、扫描根扫进来的、代下载的，一并列出）。
+  '库视图': 'Library view',
+  '内容': 'Contents',
+  '已配对设备推送的书、漫画与视频直接存在服务端，不需要扫描根，在这里标为「设备推送」。删除设备推送的条目时，其它已配对设备下次同步也会删除它。':
+      'Books, manga and videos that paired devices send are stored on the server directly. They do not need a library root and are marked "Sent from a device" here. Deleting one also deletes it on your other paired devices when they next sync.',
+  '来源': 'Source',
+  '搜索标题': 'Search titles',
+  '全部来源': 'Any source',
+  '设备推送': 'Sent from a device',
+  '扫描根与下载': 'Library roots and downloads',
+  '字幕书': 'Subtitle book',
+  '影片': 'Video',
+  '扫描根：{0}': 'Library root: {0}',
+  '服务端下载': 'Server download',
+  '已移除的扫描根：{0}': 'Removed library root: {0}',
+  '已移除的扫描根': 'Removed library root',
+  '进度 {0}%': '{0}% read',
+  '未开始': 'Not started',
+  '入库于 {0}': 'Added {0}',
+  '从服务端删除…': 'Delete from server…',
+  '含有声书': 'With audiobook',
+  '合集：{0}': 'Collection: {0}',
+  '已上锁的 {0} 条不在这里列出，需在 app 里解锁后查看。':
+      '{0} locked items are not listed here; unlock them in the app to see them.',
+  '没有符合筛选的条目': 'Nothing matches these filters',
+  '服务端还没有内容：在设备上打开「互联 → 上传到对端」，或添加扫描根后扫描':
+      'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
+  '从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。':
+      'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
 };

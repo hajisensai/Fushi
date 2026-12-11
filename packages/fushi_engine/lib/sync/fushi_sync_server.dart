@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:fushi_core/fushi_core.dart'
     show
         createScratchTemp,
+        ProgressOnlyPositionKind,
         SyncTombstoneKind,
         fushiDebugPrint,
         mimeTypeForFilePath,
@@ -113,6 +114,7 @@ import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:meta/meta.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;

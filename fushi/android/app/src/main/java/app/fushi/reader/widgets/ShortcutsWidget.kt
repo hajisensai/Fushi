@@ -61,16 +61,16 @@ private fun ShortcutsContent(context: Context, s: WidgetSnapshot?) {
     // turned off in Fushi drop out. Order = priority when the widget is too small for all.
     val entries = buildList {
         if (s == null || s.moduleSrs || s.srsProvider == "anki") {
-            add(ShortcutEntry(s?.label("review", "Review") ?: "Review", R.drawable.ic_widget_review, reviewAction(context, s)))
+            add(ShortcutEntry(s.label("review"), R.drawable.ic_widget_review, reviewAction(context, s)))
         }
-        if (s?.moduleBooks != false) add(ShortcutEntry(s?.label("books", "Books") ?: "Books", R.drawable.ic_widget_books, openLink(context, "fushi://widget/tab/books")))
-        if (s?.moduleVideo != false) add(ShortcutEntry(s?.label("video", "Video") ?: "Video", R.drawable.ic_widget_video, openLink(context, "fushi://widget/tab/video")))
+        if (s?.moduleBooks != false) add(ShortcutEntry(s.label("books"), R.drawable.ic_widget_books, openLink(context, WidgetLinks.TAB_BOOKS)))
+        if (s?.moduleVideo != false) add(ShortcutEntry(s.label("video"), R.drawable.ic_widget_video, openLink(context, WidgetLinks.TAB_VIDEO)))
         if (s?.moduleLookup != false) {
-            add(ShortcutEntry(s?.label("lookup", "Dictionary") ?: "Dictionary", R.drawable.ic_widget_lookup, openLink(context, "fushi://widget/tab/dictionaries")))
-            add(ShortcutEntry(s?.label("vocab", "Vocabulary") ?: "Vocabulary", R.drawable.ic_widget_vocab, openLink(context, "fushi://widget/vocab")))
+            add(ShortcutEntry(s.label("lookup"), R.drawable.ic_widget_lookup, openLink(context, WidgetLinks.TAB_DICTIONARIES)))
+            add(ShortcutEntry(s.label("vocab"), R.drawable.ic_widget_vocab, openLink(context, WidgetLinks.VOCAB)))
         }
-        add(ShortcutEntry(s?.label("stats", "Statistics") ?: "Statistics", R.drawable.ic_widget_stats, openLink(context, "fushi://widget/stats")))
-        add(ShortcutEntry(s?.label("settings", "Settings") ?: "Settings", R.drawable.ic_widget_settings, openLink(context, "fushi://widget/settings/widgets")))
+        add(ShortcutEntry(s.label("stats"), R.drawable.ic_widget_stats, openLink(context, WidgetLinks.STATS)))
+        add(ShortcutEntry(s.label("settings"), R.drawable.ic_widget_settings, openLink(context, WidgetLinks.SETTINGS_WIDGETS)))
     }
     val cols = if (wide) (if (size.height < 90.dp) 5 else 4) else 2
     val rows = when {

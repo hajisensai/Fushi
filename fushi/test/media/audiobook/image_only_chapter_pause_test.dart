@@ -205,7 +205,7 @@ void main() {
         'Future<void> awaitImageChapterPause()',
       );
       expect(
-        containsCodeLine(body, 'dwellSeconds: imagePauseSec.value,'),
+        containsCodeLine(body, 'dwellSeconds: imagePauseSec,'),
         isTrue,
         reason: '停留秒数（0 = 不停留）交给状态机判，与同 DOM 插图同一设置',
       );

@@ -8,6 +8,9 @@ environment:
   flutter: ">=3.47.0"
 
 dependencies:
+  # 全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。
+  fushi_net_trust:
+    path: ../fushi_net_trust
   flutter:
     sdk: flutter
   collection: any

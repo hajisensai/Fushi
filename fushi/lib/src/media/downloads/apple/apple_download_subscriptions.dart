@@ -290,7 +290,7 @@ class _AppleSubscriptionRow extends StatelessWidget {
     final _AppleSubscriptionCommand? command =
         await showFushiMenu<_AppleSubscriptionCommand>(
           context: context,
-          position: appleDownloadMenuPosition(context, at: at),
+          positionBuilder: appleDownloadMenuPosition(context, at: at),
           items: _menuItems(context),
         );
     if (command != null) _run(command);

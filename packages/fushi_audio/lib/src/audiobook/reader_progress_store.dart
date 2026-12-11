@@ -234,6 +234,13 @@ final class ReaderProgressStore {
         stamp = write.raiseAboveLocal && sourceStamp <= localStamp
             ? localStamp + 1
             : capFutureSyncStamp(write.sourceStamp, nowMs: nowMs);
+      case RelocatedProgressWrite(:final int expectedUpdatedAt):
+        // 同一个位置换了坐标，不是一次阅读：库里还是决定时读到的那一行才写，时间戳
+        // 原样（不顶「最近阅读」、不在按时间戳的同步里压过别的设备）。
+        if (current == null || storedStamp != expectedUpdatedAt) {
+          return const _KeepRow();
+        }
+        stamp = storedStamp;
       case _SessionProgressWrite(
         :final ReaderProgressMark base,
         :final ReaderAnchorOf anchorOf,
@@ -497,6 +504,25 @@ final class AdoptedProgressWrite extends ReaderProgressWrite {
   final int sourceStamp;
   final ReaderProgressGuard guard;
   final bool raiseAboveLocal;
+}
+
+/// 同一个位置换了一套坐标（不是一次阅读）：字幕书正文按 cue 重建、章的划分变了，按句子
+/// 身份把旧坐标迁到新正文（`remapSubtitleBodyAnchors`）。
+///
+/// 库里那一行仍是迁移时读到的那一行（`updatedAt == [expectedUpdatedAt]`）才写；被别的
+/// 写者改过（阅读器 / 同步在中途落了新位置）就放弃，新位置本来就在新坐标里。落地的
+/// `updatedAt` 原样保留：迁移不是阅读，不能借此在「新者胜」里胜出、也不顶「最近阅读」；
+/// 别的设备各自在自己重建正文时按同一规则迁移。
+final class RelocatedProgressWrite extends ReaderProgressWrite {
+  const RelocatedProgressWrite({
+    required super.bookUid,
+    required super.sectionIndex,
+    required super.normCharOffset,
+    required super.charAnchor,
+    required this.expectedUpdatedAt,
+  });
+
+  final int expectedUpdatedAt;
 }
 
 /// 外来位置的落地条件。来源时刻 [AdoptedProgressWrite.sourceStamp] 原样交来即可：超出

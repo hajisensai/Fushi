@@ -346,7 +346,7 @@ void main() {
       reason: '${fresh.stdout}',
     );
     expect(
-      (git(<String>['config', '--get', 'merge.fushi-i18n-json.driver']).stdout
+      (git(<String>['config', '--get', 'merge.fushi-bugs-index.driver']).stdout
               as String)
           .trim(),
       isEmpty,

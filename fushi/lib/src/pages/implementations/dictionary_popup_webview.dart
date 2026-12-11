@@ -43,6 +43,7 @@ import 'package:fushi/src/platform/selection_external_actions.dart';
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
+import 'package:fushi/src/reader/reader_settings.dart' show ReaderSettings;
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
 import 'package:fushi/src/srs/srs_app_host.dart';
@@ -65,7 +66,9 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 export 'package:fushi/src/pages/implementations/dictionary_popup_queued_overwrite.dart'
     show QueuedOverwriteReply, QueuedOverwriteSettled;
@@ -355,12 +358,16 @@ double? resolvePopupViewportHeight({
 /// 而这条回归当初正是因为所有用例都手工构造白名单才零成本溜过去的。
 ///
 /// 偏好没装载就抛（查词界面只在初始化完成后出现），不当成「没有配置任何字体」。
-Set<String> configuredDictionaryFontPaths(AppModel appModel) =>
-    enabledDictionaryFontPaths(
-      ReaderFushiSource.resolveEffectiveReaderSettings(
-        appModel,
-      ).dictionaryFonts,
-    );
+Set<String> configuredDictionaryFontPaths(AppModel appModel) {
+  final ReaderSettings settings =
+      ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
+  // 弹窗里界面文案节点用软件界面字体（appUi 目标），其 @font-face 走同一个 `/dictfonts/`
+  // 拦截器，所以白名单要并上这一份（注入侧见 popup_settings_injection 的 uiCss）。
+  return <String>{
+    ...enabledDictionaryFontPaths(settings.dictionaryFonts),
+    ...enabledDictionaryFontPaths(settings.appUiFonts),
+  };
+}
 
 /// 词典字体列表里**启用中**条目的规范化路径（[configuredDictionaryFontPaths] 与浏览器
 /// 扩展所选配置的视图共用这一份判据）。
@@ -1197,21 +1204,23 @@ class DictionaryPopupWebViewState
   /// Android / Windows 拦截器的词条投递响应：跨源（文档是 file:// / opaque origin）
   /// 必须带 `Access-Control-Allow-Origin`；`no-store` 让共享的 HTTP 缓存不留这份一次性
   /// 字节。令牌过期 / 路径不认识回 404，页面侧 `fetch` 失败，但它本来就按令牌作废。
-  WebResourceResponse _entriesWebResourceResponse(Uri url) {
+  Future<WebResourceResponse> _entriesWebResourceResponse(Uri url) {
     final Uint8List? bytes = _entriesPayloadFor(url);
     if (bytes == null) {
-      return WebResourceResponse(
-        contentType: 'text/plain',
-        statusCode: 404,
-        reasonPhrase: 'Not Found',
-        headers: const <String, String>{
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-store',
-        },
-        data: Uint8List(0),
+      return Future<WebResourceResponse>.value(
+        webViewEmptyResponse(
+          contentType: 'text/plain',
+          statusCode: 404,
+          reasonPhrase: 'Not Found',
+          headers: const <String, String>{
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store',
+          },
+        ),
       );
     }
-    return WebResourceResponse(
+    // 词条 JSON 大查询可到数 MB：经 [webViewResponse]，Android 上不走平台通道（BUG-5671）。
+    return webViewResponse(
       contentType: 'application/json',
       contentEncoding: 'utf-8',
       statusCode: 200,
@@ -4439,11 +4448,10 @@ JSON.stringify((function(){
     await _copySelectionToClipboard(text);
   }
 
-  /// TODO-896 症状②：Windows 桌面右键弹 Flutter [showMenu]（替代偏移的 WebView2 原生
-  /// 菜单）。锚点用 BUG-260/261 已验证范式——把右键的 [globalPosition] 沿真实渲染变换链
-  /// 映射到 showMenu 所用 [Overlay] 的 [RenderBox] 坐标系（`localToGlobal(..., ancestor:
-  /// overlayObject)`），界面大小（appUiScale）的 FittedBox 缩放残差被 ancestor 变换自动
-  /// 吸收，菜单对准鼠标。菜单项：「查词」（平移自原 WebView2 自定义项）+「复制」（原是
+  /// TODO-896 症状②：Windows 桌面右键弹统一右键菜单 [showFushiContextMenu]（替代偏移的
+  /// WebView2 原生菜单）。锚点只交窗口坐标，由菜单路由在它自己所在的 [Overlay] 里换算
+  /// （界面大小 FittedBox 缩放残差一并吸收，反馈 LfgX1EKRTa），菜单行是统一的 M3E
+  /// 菜单行（反馈 1gDCLJDr8C）。菜单项：「查词」（平移自原 WebView2 自定义项）+「复制」（原是
   /// WebView2 原生项，禁原生后自补 [Clipboard.setData]）。BUG-802：选区读取从早年的
   /// `getSelectedText`（桌面 fork 未实现 + 只读顶层文档）改为穿透同源 iframe 的
   /// [_selectedTextAcrossFrames]，否则复制/搜索拿到空串永远无效。
@@ -4483,31 +4491,26 @@ JSON.stringify((function(){
     final Future<String> selectionAtRightClick = _selectedTextAcrossFrames();
     if (await _secondaryClickHitsPopupOwnedMenu(globalPosition)) return;
     if (!mounted || !context.mounted) return;
-    final RenderObject? overlayObject = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    if (overlayObject is! RenderBox || !overlayObject.hasSize) return;
-    final Offset anchor = overlayObject.globalToLocal(globalPosition);
-    final Size overlaySize = overlayObject.size;
-    final RelativeRect position = RelativeRect.fromLTRB(
-      anchor.dx,
-      anchor.dy,
-      overlaySize.width - anchor.dx,
-      overlaySize.height - anchor.dy,
-    );
+    // 反馈 1gDCLJDr8C：菜单走全应用统一的右键菜单（M3E 图标 + 文字行，Apple 下是
+    // 原生菜单行），锚点只给窗口坐标，由 [showFushiContextMenu] 在菜单路由自己的
+    // Overlay 里换算（此前在这里用 `Overlay.of(context)` 自算 RelativeRect：算坐标的
+    // Overlay 与菜单真正压进去的不一定是同一个，且菜单项是裸文字，与其它右键菜单
+    // 长得不一样）。
     final t = Translations.of(context);
     final _PopupContextMenuAction? action =
-        await showFushiMenu<_PopupContextMenuAction>(
+        await showFushiContextMenu<_PopupContextMenuAction>(
           context: context,
-          position: position,
+          globalPosition: globalPosition,
           items: <PopupMenuEntry<_PopupContextMenuAction>>[
-            PopupMenuItem<_PopupContextMenuAction>(
+            FushiPopupMenuItem<_PopupContextMenuAction>(
               value: _PopupContextMenuAction.search,
-              child: Text(t.search),
+              icon: FushiIcons.search,
+              label: t.search,
             ),
-            PopupMenuItem<_PopupContextMenuAction>(
+            FushiPopupMenuItem<_PopupContextMenuAction>(
               value: _PopupContextMenuAction.copy,
-              child: Text(t.copy),
+              icon: FushiIcons.copy,
+              label: t.copy,
             ),
           ],
         );

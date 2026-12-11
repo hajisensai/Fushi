@@ -260,15 +260,9 @@ extension _AppleSrsHome on _SrsDeckListPageState {
     BuildContext anchor,
     List<SrsDeckSummary> roots,
   ) async {
-    final RenderBox? box = anchor.findRenderObject() as RenderBox?;
-    final RenderBox? overlay =
-        Navigator.of(anchor).overlay?.context.findRenderObject() as RenderBox?;
-    if (box == null || overlay == null || !box.hasSize) return;
-    final Rect rect =
-        box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
     final SrsDeckSummary? picked = await showFushiMenu<SrsDeckSummary>(
       context: anchor,
-      position: RelativeRect.fromRect(rect, Offset.zero & overlay.size),
+      positionBuilder: fushiMenuAnchorPosition(anchor),
       semanticLabel: t.srs_home_start_pick,
       items: <PopupMenuEntry<SrsDeckSummary>>[
         for (final SrsDeckSummary d in roots)

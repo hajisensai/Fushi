@@ -3,7 +3,8 @@
 /// 两张表：
 /// - `audiobook_progress`（备份「进度」类别）：全书毫秒位置 + LWW 戳，值与戳同行。
 /// - `audiobook_playback_settings`（备份「设置」类别）：调轴（值与戳同行）、倍速、音量、
-///   正文跟随、插图停留秒数。
+///   正文跟随。`image_pause_sec` 列已冻结：「图片暂停」改成全局偏好（拍板台
+///   SKqOPc00k6），这里只剩给一次性接续用的 [AudiobookStateStore.legacyImagePauseSec]。
 ///
 /// 两张表都按 **progress key** 键控：与 `audiobook_identities.progress_key` 同口径——有正文
 /// 书（EPUB / 漫画 / 配对字幕书）取 bookKey，纯字幕书取 `srt_books.uid`；互联 / 云同步
@@ -35,7 +36,6 @@ final class AudiobookPlaybackPrefs {
     required this.speed,
     required this.volume,
     required this.followAudio,
-    required this.imagePauseSec,
   });
 
   /// 从表行还原（[row] 为 null = 这本书从未设置过）。
@@ -45,8 +45,6 @@ final class AudiobookPlaybackPrefs {
         speed: row?.speed ?? 1.0,
         volume: row?.volume ?? 1.0,
         followAudio: row?.followAudio ?? true,
-        imagePauseSec:
-            row?.imagePauseSec ?? AudiobookStateStore.defaultImagePauseSec,
       );
 
   /// 字幕调轴（毫秒，可负）。
@@ -60,9 +58,6 @@ final class AudiobookPlaybackPrefs {
 
   /// 正文跟随音频。
   final bool followAudio;
-
-  /// 插图停留秒数（0 = 关）。
-  final int imagePauseSec;
 }
 
 /// 有声书播放状态的唯一读写口（见库文档）。
@@ -71,10 +66,6 @@ final class AudiobookStateStore {
   const AudiobookStateStore(this._db);
 
   final FushiDatabase _db;
-
-  /// 插图停留秒数的默认值：0 = 关（所有者 2026-10-31 拍板「默认关」）。只作用于从未
-  /// 设置过的书（唯一写入方是设置项，载入不回写）。
-  static const int defaultImagePauseSec = 0;
 
   $AudiobookProgressRecordsTable get _progress => _db.audiobookProgressRecords;
   $AudiobookPlaybackSettingsTable get _settings =>
@@ -308,11 +299,29 @@ final class AudiobookStateStore {
     AudiobookPlaybackSettingsCompanion(followAudio: Value<bool?>(value)),
   );
 
-  /// 写插图停留秒数。
-  Future<void> setImagePauseSec(String progressKey, int sec) => _patchSettings(
-    progressKey,
-    AudiobookPlaybackSettingsCompanion(imagePauseSec: Value<int?>(sec)),
-  );
+  /// 冻结列 `image_pause_sec` 里**最近改过设置的那本书**的值（没有任何书写过 = null）。
+  ///
+  /// 「图片暂停」原先按书存，拍板台 SKqOPc00k6 改成全局偏好后，本列不再读写；只有 app
+  /// 在全局键还没写过时读它一次，把用户最近一次的选择接续成全局值。按 `updated_at`
+  /// 取最新——它是这一行任何设置列的最后变动时刻，是「用户最近一次在哪本书上调过设置」
+  /// 的最近似量；同刻并列时按 progress key 定序，结果确定。
+  Future<int?> legacyImagePauseSec() async {
+    final AudiobookPlaybackSettingsRow? row =
+        await (_db.select(_settings)
+              ..where(
+                ($AudiobookPlaybackSettingsTable t) =>
+                    t.imagePauseSec.isNotNull(),
+              )
+              ..orderBy(<OrderClauseGenerator<$AudiobookPlaybackSettingsTable>>[
+                ($AudiobookPlaybackSettingsTable t) =>
+                    OrderingTerm.desc(t.updatedAt),
+                ($AudiobookPlaybackSettingsTable t) =>
+                    OrderingTerm.asc(t.progressKey),
+              ])
+              ..limit(1))
+            .getSingleOrNull();
+    return row?.imagePauseSec;
+  }
 
   Future<AudiobookPlaybackSettingsRow?> _settingsRow(String progressKey) =>
       (_db.select(_settings)..where(

@@ -49,6 +49,10 @@ const Set<BookMenuHost> _srtHosts = <BookMenuHost>{
   BookMenuHost.standaloneSrtCard,
 };
 
+const Set<BookMenuHost> _bookBackedSrtCardOnly = <BookMenuHost>{
+  BookMenuHost.bookBackedSrtCard,
+};
+
 const Set<BookMenuHost> _bookCardOnly = <BookMenuHost>{BookMenuHost.bookCard};
 
 /// 书卡菜单动作的登记表。**声明顺序就是菜单顺序**（菜单再按落点 / 分组归段）。
@@ -75,6 +79,10 @@ enum BookMenuAction {
   audioWorkbench(_everyBookMenuHost),
   importAudiobook(_bookCardOnly, needsBookRow: true),
   reimportAudiobook(_srtHosts),
+
+  /// 有声书卡独有：只删有声书、保留书（拍板 pr4880b）。与阅读器 / 有声工作台里的
+  /// 「删除有声书」同一个按身份删除；书架卡自己的「删除」删的是整本书。
+  removeAudiobook(_bookBackedSrtCardOnly),
   importMangaAudio(_bookCardOnly, needsBookRow: true),
   makeAudiobook(_bookBackedHosts, needsBookRow: true),
   mangaAudioWorkbench(_bookCardOnly, needsBookRow: true),
@@ -111,11 +119,13 @@ enum BookMenuAction {
   /// 动作按 bookKey 作用在 `epub_books` 行上（标记读完、Profile、CSS……）。
   final bool needsBookRow;
 
-  /// 属于有声工作台入口组：由 [audioWorkbench] 一处排序。例外：独立字幕书（非配对行）
-  /// 的 [reimportAudiobook] 没有工作室同组，留在快捷位（`_srtReimportIsWorkbenchEntry`）。
+  /// 属于有声工作台入口组：由 [audioWorkbench] 一处排序（独立字幕书卡的
+  /// [reimportAudiobook] 也在组内，所有字幕书卡的「重新导入」位置与外观一致，
+  /// 拍板 pr4881c）。
   bool get isAudioWorkbenchEntry => switch (this) {
     importAudiobook ||
     reimportAudiobook ||
+    removeAudiobook ||
     importMangaAudio ||
     makeAudiobook ||
     mangaAudioWorkbench => true,

@@ -8,6 +8,9 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
+    show ShortcutBindingScope;
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -179,7 +182,13 @@ Widget buildBarrierSwipeApp({
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        builder: (context, child) => child ?? const SizedBox.shrink(),
+        // 与真 app 一样挂注册表（`wrapWithGlobalNavigation` 恒挂）：barrier 在滚轮到达时
+        // 读它解析查词弹窗动作。
+        builder: (context, child) => ShortcutBindingScope(
+          registry: FushiShortcutRegistry()
+            ..loadDefaults(TargetPlatform.windows),
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: Scaffold(body: BarrierSwipeHostPage(key: hostKey)),
       ),
     ),

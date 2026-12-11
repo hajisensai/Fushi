@@ -84,7 +84,7 @@ void main() {
       'if (await _secondaryClickHitsPopupOwnedMenu(globalPosition)) return;',
       menu,
     );
-    final int showMenu = src.indexOf('await showFushiMenu<', menu);
+    final int showMenu = src.indexOf('await showFushiContextMenu<', menu);
     expect(yieldCheck, greaterThan(menu));
     expect(yieldCheck, lessThan(showMenu));
     expect(

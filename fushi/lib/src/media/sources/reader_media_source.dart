@@ -102,10 +102,14 @@ abstract class ReaderMediaSource extends MediaSource {
       item.mediaIdentifier,
     );
     if (bookKey == null) return null;
-    return BookArtStore.of(appModel.thumbnailsDirectory).coverFileFor(bookKey);
+    return BookArtStore.of(
+      appModel.thumbnailsDirectory,
+      database: appModel.database,
+    ).coverFileFor(bookKey);
   }
 
-  /// 删书时连同刮削层（卷封面 + 来源元数据，横幅按引用回收）一起清掉。
+  /// 删书时连同刮削层（卷封面 + 来源元数据）一起清掉；贴在书背景图上的横幅随删书事务
+  /// 删掉的 `item_images` 行由受管文件账本回收。
   @override
   Future<void> clearOverrideValues({
     required Directory thumbnailsDirectory,
@@ -119,7 +123,7 @@ abstract class ReaderMediaSource extends MediaSource {
       item.mediaIdentifier,
     );
     if (bookKey != null) {
-      await BookArtStore.of(thumbnailsDirectory).remove(bookKey);
+      await BookArtStore.discardForDeletedBook(thumbnailsDirectory, bookKey);
     }
   }
 

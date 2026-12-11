@@ -36,11 +36,20 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   // 字幕来源的目录 id（代码里的固定清单）。
   '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart#_Fields.id':
       'static subtitle provider catalog id',
+  // WebUI 内容页（#5051）：下载来源的 media_sources 行 id（库里的主键）。
+  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._downloadSourceId':
+      'media_sources row id (database primary key)',
 };
 
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // WebUI 内容页（#5051）：media_sources 行按库主键索引。
+  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
+      'media_sources rows keyed by their database id',
+  // 有声书制作台（#5060）：声音预设 id（持久化的设置值）→ 该预设支持的演出指令。
+  'lib/src/media/audiobook/tts/studio/tts_render_keying.dart#TtsRenderKeying._support':
+      'persisted TTS voice preset ids',
   // ── 操作层 ──
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
@@ -1311,8 +1320,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'live view count, printed in a debug log line',
   'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_viewsCreated(interpolated)':
       'created view count, printed in a debug log line',
-  'lib/src/pages/implementations/srs/srs_field_editors.dart#_SrsFieldEditorState.build:_generation(interpolated)':
-      'widget rebuild generation used in a ValueKey',
   'lib/src/pages/implementations/srs/srs_html_card_view.dart#_Painter.block:_detailsIndex(interpolated)':
       'per-build ordinal used in a ValueKey',
   'lib/src/pages/implementations/srs/srs_visual_template_panel.dart#_SrsVisualTemplatePanelState._props:_generation(interpolated #2)':

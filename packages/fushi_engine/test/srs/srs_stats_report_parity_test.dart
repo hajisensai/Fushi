@@ -234,7 +234,6 @@ Map<String, Object?> _report(SrsStatsReport d) {
         k: d.todayByDeck[k],
     },
     'learningDueAts': List<int>.of(d.learningDueAts)..sort(),
-    'reviewsNextDay': d.reviewsNextDay,
   };
 }
 

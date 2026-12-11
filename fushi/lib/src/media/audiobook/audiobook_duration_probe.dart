@@ -2,6 +2,8 @@ import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart'
+    show AudiobookAudioStreamParams, parseFfmpegAudioStreamParams;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
     show readMp4PresentationDurationMs;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -11,9 +13,11 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 /// M4B / 字幕导出（`tts_audiobook_export.dart`）共用同一套 ffmpeg 时长判据
 /// （[audioDurationMsFromFfmpegProbe]），不再各写一份。
 
-/// `ffmpeg -i <file>` 输出里的时长与第一条音频流参数。
-({int? durationMs, String? codec, int? sampleRate, String? channels})
-parseFfmpegInputInfo(String output) {
+/// `ffmpeg -i <file>` 输出里的时长与第一条音频流参数（流参数只由
+/// [parseFfmpegAudioStreamParams] 解析，M4B 导出的拷贝 / 重新编码判定用同一份）。
+({int? durationMs, AudiobookAudioStreamParams? audio}) parseFfmpegInputInfo(
+  String output,
+) {
   final RegExpMatch? d = RegExp(
     r'Duration:\s*(\d+):(\d{2}):(\d{2})\.(\d+)',
   ).firstMatch(output);
@@ -27,15 +31,7 @@ parseFfmpegInputInfo(String output) {
             1000 +
         (int.parse(frac) * 1000 / _pow10(frac.length)).round();
   }
-  final RegExpMatch? a = RegExp(
-    r'Stream #\d+:\d+[^:]*:\s*Audio:\s*([A-Za-z0-9_]+)[^\n]*?,\s*(\d+) Hz,\s*([^,\n]+)',
-  ).firstMatch(output);
-  return (
-    durationMs: durationMs,
-    codec: a?.group(1),
-    sampleRate: a == null ? null : int.parse(a.group(2)!),
-    channels: a?.group(3)?.trim(),
-  );
+  return (durationMs: durationMs, audio: parseFfmpegAudioStreamParams(output));
 }
 
 int _pow10(int n) {

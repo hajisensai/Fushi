@@ -133,6 +133,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset _) {},
           onSwipeDismiss: () {},
           swipeEnabled: true,
@@ -163,6 +164,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset _) => taps++,
           onSwipeDismiss: () {},
           swipeEnabled: true,
@@ -197,6 +199,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset _) {},
           onSwipeDismiss: () {},
           swipeEnabled: false,

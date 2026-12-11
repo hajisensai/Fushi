@@ -251,7 +251,7 @@ final class LegacyRootHints {
 
 /// v183 迁移与宿主文件步骤里可注入故障的位置（只给测试用，见 [MigrationFaultInjector]）。
 enum MigrationFaultPoint {
-  /// 升级前快照：已持锁、`VACUUM INTO` 未执行（注入 `SQLITE_FULL` 等写失败）。
+  /// 更新前还原点：已持升级锁、`VACUUM INTO` 未执行（注入 `SQLITE_FULL` 等写失败）。
   beforeSnapshotWrite,
 
   /// 段事务内、提交前（数据改动与账本行已写，事务未提交）。
@@ -285,26 +285,26 @@ Future<StorageRootTable> _noRoots() async => StorageRootTable.none;
 final class DatabaseHostContext {
   /// 生产开库（app 主进程 / `:popup` / SRS 写入宿主 / 服务端 / 数据根迁移）。
   ///
-  /// 升级到 v183 前会在库旁做一份 `fushi.db.pre-v183` 快照（设计 §2.4）。
+  /// 每次升级前都在库旁的 `restore_points/` 拍一份更新前还原点（`restore_points.dart`）。
   const DatabaseHostContext({
     required this.resolveRoots,
     required this.prefRegistry,
     required this.legacyHints,
   }) : faults = null,
-       snapshotBeforeV183 = true,
+       snapshotBeforeUpgrade = true,
        allowPendingV183Segments = false,
        pendingV183StepsOverride = null,
        migrateToVersion = null;
 
   /// 备份恢复 / 合并时打开包内库：[roots] 是包里记录的**源设备**根（设计 §4.1）。
   ///
-  /// 包内库是临时副本，不做升级前快照。
+  /// 包内库是临时副本，不拍更新前还原点。
   const DatabaseHostContext.forBackupBlob({
     required this.resolveRoots,
     required this.prefRegistry,
     required this.legacyHints,
   }) : faults = null,
-       snapshotBeforeV183 = false,
+       snapshotBeforeUpgrade = false,
        allowPendingV183Segments = false,
        pendingV183StepsOverride = null,
        migrateToVersion = null;
@@ -322,7 +322,7 @@ final class DatabaseHostContext {
     PrefKeyRegistry? prefRegistry,
     this.legacyHints = LegacyRootHints.none,
     this.faults,
-    this.snapshotBeforeV183 = false,
+    this.snapshotBeforeUpgrade = false,
     this.allowPendingV183Segments = true,
     this.pendingV183StepsOverride,
     this.migrateToVersion,
@@ -341,8 +341,8 @@ final class DatabaseHostContext {
   /// 仅测试：故障注入。
   final MigrationFaultInjector? faults;
 
-  /// 升级到 v183 前是否在库文件旁做 `fushi.db.pre-v183` 快照（按文件开的库才做得到）。
-  final bool snapshotBeforeV183;
+  /// 升级前是否在库旁拍更新前还原点（按文件开的库才做得到；测试上下文默认不拍）。
+  final bool snapshotBeforeUpgrade;
 
   /// 仅测试：存在未实现的 v183 库段（`PendingSegment`）或宿主文件步骤（`PendingHostStep`）
   /// 时是否放行（生产恒 false：升级门拒绝升级，宿主执行器要求步骤清单与登记一致）。

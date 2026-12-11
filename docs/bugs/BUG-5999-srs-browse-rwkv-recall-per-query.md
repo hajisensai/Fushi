@@ -1,0 +1,6 @@
+## BUG-5999 · srs-browse-rwkv-recall-per-query
+- **报告**：2026-12-09（审查 PR #5053 时发现，性能，非阻塞合并）
+- **真实性**：✅ 真问题（代码路径验证，未实测耗时）。根因：浏览上下文 `srsBrowseContext`（`packages/fushi_engine/lib/srs/srs_browse.dart:488` 起）只要有 RWKV 牌组就**每次**调 `SrsCollection.instantRecallNow`，而它每次都对全部 RWKV 复习卡跑一遍不进分数表的 RWKV 打分（`SrsDbStore.instantRecallNow` → `instantRetrievabilityOf` → `SrsRwkvService.currentRetrievability`，内核 `native/fushi_rwkv/src/sched/machine.rs` `current()`：先 `refresh()` 对齐日志，再 `query_rows` + `backend.query` 整批推理）。浏览页一次刷新要调三次上下文（`srs_browse_page.dart` 的 `session.query` + 两次 `session.counts`），所以每次刷新 = 三次全量 RWKV 打分；`since` 复用命中时（PR #5053 起回忆率不进复用钥匙，`native/fushi_fsrs/src/store/browse.rs` `reuse_key`）这份打分直接作废。RWKV 是新建牌组的默认算法，影响面是大多数用户。另：检查器「历史」页 `srsBrowseRwkvCurve`（`fushi/lib/src/pages/implementations/srs/srs_browse_inspector.dart`）经 `rwkvRetrievabilityAt` 对一张卡串行发 49 次 `currentRetrievability`，每次各自 `refresh()` + 一次内核往返。
+- **[ ] ① 未修复** — 根本方向（要拍板细节再动）：回忆率不该由 Dart 每次查询前整表算好塞进上下文。候选：(a) 浏览会话按「RWKV 日志版本 + 粗时间桶」缓存回忆率表，query / counts 共用、`since` 复用时不重算；(b) 只在查询 / 排序 / 可见列真用到保持率（`prop:r`、按保持率排序、保持率列可见）时才取；(c) RWKV 内核加「一张卡多个时刻」的批量打分命令，检查器曲线一次往返。
+- **[ ] ② 未加自动化测试** — 修复时加「一次浏览刷新（query + counts）只打一次 RWKV 分」「`since` 复用命中不打分」「曲线取样一次往返」的计数断言（`_FakeBackend` 记调用次数）。
+- **备注**：PR #5053 审查结论为不阻塞合并（结果正确、开销有界：每次刷新三次整批推理，未实测），先登记。

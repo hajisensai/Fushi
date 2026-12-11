@@ -1084,15 +1084,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
         if (_shouldRenderReaderControl(item)) _readerControlAction(item),
     ];
     if (actions.isEmpty || !mounted || !menuContext.mounted) return;
-    final RenderBox overlay =
-        Overlay.of(menuContext).context.findRenderObject()! as RenderBox;
-    final Rect local = Rect.fromPoints(
-      overlay.globalToLocal(anchor.topLeft),
-      overlay.globalToLocal(anchor.bottomRight),
-    );
     final ReaderHeaderAction? choice = await showFushiMenu<ReaderHeaderAction>(
       context: menuContext,
-      position: RelativeRect.fromRect(local, Offset.zero & overlay.size),
+      // [anchor] 是窗口坐标矩形；换算到菜单路由的 Overlay 由 showFushiMenu 做。
+      positionBuilder: fushiMenuGlobalRectPosition(anchor),
       items: <PopupMenuEntry<ReaderHeaderAction>>[
         for (final ReaderHeaderAction action in actions)
           PopupMenuItem<ReaderHeaderAction>(
@@ -1411,7 +1406,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ..autoOpenCard =
               src.lyricsIllustrationCue == LyricsIllustrationCue.popup
           // 没进停留的卡按「图片暂停」秒数展示后收起。
-          ..imagePauseSec = ctrl?.imagePauseSec
+          ..imagePauseSec = (ctrl == null ? null : () => ctrl.imagePauseSec)
           // 未听到插图的揭开状态与阅读器同一份（插图册 / 正文打码）。
           ..onReveal = _markReaderImageRevealed
           ..load(
@@ -1477,7 +1472,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 ),
         );
     // 播放器可能在插图表装好之后才接上：弹卡前对齐「图片暂停」秒数的来源。
-    illustrations.imagePauseSec = ctrl?.imagePauseSec;
+    illustrations.imagePauseSec = ctrl == null
+        ? null
+        : () => ctrl.imagePauseSec;
     final bool revealed = illustrations.observe(
       position,
       audioPosition: audioPosition,

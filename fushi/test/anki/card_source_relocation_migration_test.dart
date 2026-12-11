@@ -327,7 +327,9 @@ void main() {
       );
 
       expect(await run(), const CardSourceRelocationReport(relocated: 1));
-      final SrsNoteView view = (await store.notes(<String>[note]))[note]!;
+      final SrsNoteView view = (await store.notesForTesting(<String>[
+        note,
+      ]))[note]!;
       final String misc = view.fields.entries
           .firstWhere((MapEntry<String, String> e) => e.value.contains('fushi'))
           .value;
@@ -371,7 +373,9 @@ void main() {
           );
       // 重复的同一条链接只算一项、一次全换掉。
       expect(report, const CardSourceRelocationReport(relocated: 2));
-      final SrsNoteView view = (await store.notes(<String>[note]))[note]!;
+      final SrsNoteView view = (await store.notesForTesting(<String>[
+        note,
+      ]))[note]!;
       final List<CardSourceLink> links = CardSourceLink.fromHtml(
         view.field(fid('MiscInfo')),
       ).toList();
@@ -403,7 +407,9 @@ void main() {
         SrsFieldKeys.noteField(fid('MiscInfo')): edited,
       });
       expect(await items.single.write(2, 9), isFalse);
-      final SrsNoteView view = (await store.notes(<String>[note]))[note]!;
+      final SrsNoteView view = (await store.notesForTesting(<String>[
+        note,
+      ]))[note]!;
       expect(view.field(fid('MiscInfo')), edited);
     });
   });

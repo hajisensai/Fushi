@@ -88,6 +88,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/media/audiobook/tts/studio/tts_chapter_set_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/media/audiobook/tts/studio/tts_render_pause_export_test.dart': (
     sites: 2,
     reason: _fixture,
@@ -287,6 +291,13 @@ kUnscopedListings = <String, UnscopedListing>{
         '不列目录，工作目录是该文件最近的 git 检出根（运行时）；行 669 列各依赖包自己的目录找 '
         'LICENSE 文件，包目录是 cargo / pub 解析出的位置（运行时给）',
   ),
+  'fushi/tool/i18n_source.dart': (
+    sites: 5,
+    reason:
+        '列 `<appDir>/i18n_src` 与其下的域目录：appDir 是构造参数（工具取 Platform.script，'
+        '测试取工作目录或临时目录），追不到根；读的仓库树就是 fushi/i18n_src，由本文件头的 '
+        '`// tests-for-changes: fushi/i18n_src/**` 覆盖',
+  ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
@@ -370,6 +381,15 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   'fushi/test/tools/scan_scope_declaration_guard_test.dart': (
     globs: <String>{'**'},
     reason: '判定读全仓库的文件清单（根下出现了哪些扩展名）',
+  ),
+  'fushi/test/android/ankidroid_package_single_source_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason: '共享语料递归列整个 packages/ 再筛各包 lib：AnkiDroid 包名字面量出现在任一包的产品代码里都算违规',
+  ),
+  'fushi/test/media/audiobook/audiobook_file_order_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason:
+        '共享语料递归列整个 packages/（跳过 test）找 compareAudioFilePath 的全部调用点，任一包新增调用都要过棘轮',
   ),
   'fushi/test/anki/auto_reposition_repository_delegation_test.dart': (
     globs: <String>{'packages/**'},

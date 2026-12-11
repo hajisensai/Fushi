@@ -1,11 +1,15 @@
 import 'dart:io';
 
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fushi/src/media/banner/banner_picker_sheet.dart'
+    show BannerPickerSheet;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
@@ -23,6 +27,11 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/test_platform_services.dart';
+
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// galgame 详情页守卫（契约 §4.2）：三个 tab 渲染 + 统计 KPI 由会话事实表现算。
 void main() {
@@ -429,7 +438,7 @@ void main() {
 
   test('buildGalgameRangeChartData 铺满区间且缺省天为 0', () {
     final List<StatDayData> data = buildGalgameRangeChartData(
-      DateTime(2026, 7, 7),
+      StatWindow(DateTime(2026, 7, 7), _kCal),
       7,
       <String, int>{'2026-07-05': 120},
     );
@@ -441,11 +450,16 @@ void main() {
   });
 
   test('buildGalgameRangeChartData 按统计日切：重置整点 > 0 时凌晨仍属前一天（BUG-5700）', () {
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 4;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final List<StatDayData> data = buildGalgameRangeChartData(
-      DateTime(2026, 7, 7, 2),
+      StatWindow(DateTime(2026, 7, 7, 2), _kCal),
       7,
       <String, int>{'2026-07-06': 90},
     );
@@ -462,5 +476,24 @@ void main() {
     expect(parseGalgameRating('8.5'), 8.5);
     expect(parseGalgameRating('99'), 10);
     expect(parseGalgameRating('-3'), 0);
+  });
+
+  testWidgets('「⋯ › 横幅…」打开横幅面板（游戏横版背景，用户选的上来源锁）', (WidgetTester tester) async {
+    await pumpPage(tester, await buildModel(withSessions: false));
+    Finder entry = find.byTooltip(t.media_banner_action);
+    if (entry.evaluate().isEmpty) {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('galgame_detail_more')),
+      );
+      await tester.pumpAndSettle();
+      entry = find.text(t.media_banner_action);
+    }
+    expect(entry, findsOneWidget);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.byType(BannerPickerSheet), findsOneWidget);
+    expect(find.text(t.media_banner_title), findsWidgets);
+    // 游戏没有「游戏中」分段。
+    expect(find.text(t.media_banner_source_from_book), findsNothing);
   });
 }

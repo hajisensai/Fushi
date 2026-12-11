@@ -280,17 +280,55 @@ void main() {
       });
     });
 
-    testWidgets('$system：字幕书只有「公开 / 上锁」两级', (WidgetTester tester) async {
+    // D4（拍板 pr4659「私密是所有种类都有的」）：每一种宿主都有「私密」一级，选了就落
+    // 私密表。按 [TagHostKind.values] 枚举：以后新加的宿主种类没接上私密级就红。
+    for (final TagHostKind kind in TagHostKind.values) {
+      testWidgets('$system：${kind.dbValue} 有「公开 / 私密 / 上锁」三级，改私密落库', (
+        WidgetTester tester,
+      ) async {
+        final String key = '${kind.dbValue}-1';
+        await pumpDialog(tester, apple: apple, entryKey: key, kind: kind);
+        final state = levels(tester);
+        expect(state.enabled.keys, MediaPrivacyLevel.values);
+        expect(state.enabled.values, everyElement(isTrue));
+
+        await tester.tap(segment(MediaPrivacyLevel.private));
+        await settle(tester);
+        expect(
+          await tester.runAsync(() => db.isMediaPrivate(kind, key)),
+          isTrue,
+        );
+        expect(levels(tester).selected, <MediaPrivacyLevel>{
+          MediaPrivacyLevel.private,
+        });
+        expect(
+          find.textContaining(t.media_privacy_level_private_discord_hint),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('$system：只有游戏显示「Discord 自己识别游戏」提示', (
+      WidgetTester tester,
+    ) async {
+      final Finder note = find.byKey(
+        const ValueKey<String>('media-privacy-game-discord-note'),
+      );
       await pumpDialog(
         tester,
         apple: apple,
-        entryKey: 'srt-1',
-        kind: TagHostKind.srt,
+        entryKey: 'game-1',
+        kind: TagHostKind.game,
       );
-      expect(levels(tester).enabled.keys, <MediaPrivacyLevel>[
-        MediaPrivacyLevel.public,
-        MediaPrivacyLevel.locked,
-      ]);
+      expect(note, findsOneWidget);
+      expect(
+        find.text(t.media_privacy_game_discord_note(game: 'game-1')),
+        findsOneWidget,
+      );
+
+      await tester.runAsync(() => book('NotGame'));
+      await pumpDialog(tester, apple: apple, entryKey: 'NotGame');
+      expect(note, findsNothing);
     });
 
     testWidgets('$system：所在来源库开了隐私（v140）→ 显示私密、公开禁用、写明来源库', (

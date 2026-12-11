@@ -14,6 +14,7 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
+        kAudiobookImagePauseSecPref,
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
         kFloatingBallSizePref,
@@ -77,12 +78,19 @@ import 'package:fushi_engine/stats/study_goal_language.dart'
 import 'package:fushi/src/utils/misc/platform_utils.dart' show WindowSizeClass;
 import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
+import 'package:fushi/src/ai/ai_srs_field_actions.dart'
+    show
+        AiSrsFieldActionStore,
+        AiSrsFieldActions,
+        decodeAiSrsFieldActions,
+        encodeAiSrsFieldActions;
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart'
     show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/music_resume.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
     show kListeningReminderMinutesDefault, normalizeListeningReminderMinutes;
@@ -332,7 +340,11 @@ enum FloatingLyricColorRole {
 }
 
 class PreferencesRepository extends ChangeNotifier
-    implements PrefStore, AiSettingsSource, AiSavedPromptStore {
+    implements
+        PrefStore,
+        AiSettingsSource,
+        AiSavedPromptStore,
+        AiSrsFieldActionStore {
   PreferencesRepository(this._db)
     : _readOnly = false,
       _core = appPrefsCore(_db) {
@@ -438,18 +450,6 @@ class PreferencesRepository extends ChangeNotifier
       if (!registered.contains(mirror.name)) _core.registerMirror(mirror);
     }
 
-    // 统计日界与周起始日：dateKey 派生 / 「本周」窗口的唯一输入（BUG-5073）。
-    ensure(
-      PrefMirror(
-        name: 'stats.dayBoundary',
-        keys: const <String>{kStatDayResetHourPrefKey, 'stats_week_start'},
-        causes: PrefsSnapshotCause.all,
-        apply: (_) {
-          FushiDatabase.statDayResetHour = statDayResetHour;
-          StatWindow.weekStartDay = statWeekStart;
-        },
-      ),
-    );
     // 句子音频选了 MP3（拍板 KVaud-OVEf）：在偏好变得可读 / 被改 / 被别的进程改过的那一刻
     // 就探本进程 ffmpeg 有没有 LAME，制卡时 [miningAudioFormat] 同步读到的就是探明的结果。
     // `:popup` 等副进程靠这条快照替换重放拿到主进程刚做的选择，不必等到制卡才探。
@@ -795,6 +795,32 @@ class PreferencesRepository extends ChangeNotifier
       normalizeAudiobookJumpThresholdSec(value),
     );
     notifyListeners();
+  }
+
+  /// 有声书「图片暂停」：播放时遇到插图自动暂停的秒数（0 = 关）。全局设置，所有书共用
+  /// （拍板台 SKqOPc00k6 选 a，不再有逐书覆盖）；读出时规整进 0–60 秒。
+  int get audiobookImagePauseSec =>
+      normalizeAudiobookImagePauseSec(get(kAudiobookImagePauseSecPref));
+
+  Future<void> setAudiobookImagePauseSec(int sec) =>
+      set(kAudiobookImagePauseSecPref, normalizeAudiobookImagePauseSec(sec));
+
+  /// 启动时（`AppModel.initialise()`）接续逐书时代的「图片暂停」：全局键还没写过时，取
+  /// 冻结列 `audiobook_playback_settings.image_pause_sec` 里最近改过设置的那本书的值
+  /// （[AudiobookStateStore.legacyImagePauseSec]）写成全局值；没有任何书设过就不写，按
+  /// 出厂默认（关）读。
+  ///
+  /// 以「全局键在不在」为已跑判据，不另立标记：恢复改版前的老备份 / 切到没有这个键的
+  /// Profile 时，全局键随之缺失、逐书列随备份回到当时的值，重跑接续的正是那份设置里用户
+  /// 最近一次的选择。改版后逐书列不再有写入方，重跑只会得到同一个值。
+  Future<void> settleAudiobookImagePauseGlobal(
+    AudiobookStateStore store,
+  ) async {
+    _ensureWritable('settleAudiobookImagePauseGlobal');
+    if (_core.containsKey(kAudiobookImagePauseSecPref.name)) return;
+    final int? legacy = await store.legacyImagePauseSec();
+    if (legacy == null) return;
+    await setAudiobookImagePauseSec(legacy);
   }
 
   /// 有声书 / 书籍导入对话框「引用原文件（不复制）」开关的上次选择（仅桌面有这个
@@ -1458,19 +1484,37 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   // ── yomitan-api server ───────────────────────────────────────────────
+  //
+  // 「本机开 Fushi API 服务」与它的端口 / 访问范围 / 网段白名单是这台设备的服务角色
+  // （同互联主机的 `sync_server_enabled` / `sync_server_port`），设备本地
+  // （`SyncRepository.prefKeyDefs`）：不跨设备同步、不随 Profile、备份导入不覆盖。
+  // 跟着同步 / Profile 走时，别的设备上点的「局域网可连」会落到这台机器上，切 Profile
+  // 又会改掉存着的开关 / 端口而不重启正在跑的服务。
+
+  /// 「本机开 Fushi API 服务」开关的偏好键（键名冻结）。
+  static const String fushiApiServerEnabledKey = 'yomitan_api_server_enabled';
+
+  /// Fushi API 服务端口的偏好键（键名冻结）。
+  static const String fushiApiPortKey = 'yomitan_api_port';
+
+  /// Fushi API「允许谁连」的偏好键。
+  static const String fushiApiAccessModeKey = 'fushi_api_access_mode';
+
+  /// Fushi API「指定网段」白名单的偏好键。
+  static const String fushiApiAllowedNetworksKey = 'fushi_api_allowed_networks';
 
   bool get fushiApiServerEnabled =>
-      prefOf<bool>('yomitan_api_server_enabled', false);
+      prefOf<bool>(fushiApiServerEnabledKey, false);
 
   Future<void> setFushiApiServerEnabled(bool value) async {
-    await setPref('yomitan_api_server_enabled', value);
+    await setPref(fushiApiServerEnabledKey, value);
     notifyListeners();
   }
 
-  int get fushiApiPort => prefOf<int>('yomitan_api_port', 19633);
+  int get fushiApiPort => prefOf<int>(fushiApiPortKey, 19633);
 
   Future<void> setFushiApiPort(int value) async {
-    await setPref('yomitan_api_port', value);
+    await setPref(fushiApiPortKey, value);
     notifyListeners();
   }
 
@@ -1484,11 +1528,11 @@ class PreferencesRepository extends ChangeNotifier
   /// Fushi API「允许谁连」（[FushiApiAccessMode.wireName]）。缺省 = `lan`：改造前
   /// 服务恒绑 0.0.0.0，升级的老用户保持原样不断连（用户 2026-10-20 拍板）。
   FushiApiAccessMode get fushiApiAccessMode => FushiApiAccessMode.fromWireName(
-    prefOf<String>('fushi_api_access_mode', 'lan'),
+    prefOf<String>(fushiApiAccessModeKey, 'lan'),
   );
 
   Future<void> setFushiApiAccessMode(FushiApiAccessMode value) async {
-    await setPref('fushi_api_access_mode', value.wireName);
+    await setPref(fushiApiAccessModeKey, value.wireName);
     notifyListeners();
   }
 
@@ -1501,10 +1545,10 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 「指定网段」模式的白名单原文（每行一个 IP / CIDR）。
   String get fushiApiAllowedNetworks =>
-      prefOf<String>('fushi_api_allowed_networks', '');
+      prefOf<String>(fushiApiAllowedNetworksKey, '');
 
   Future<void> setFushiApiAllowedNetworks(String value) async {
-    await setPref('fushi_api_allowed_networks', value);
+    await setPref(fushiApiAllowedNetworksKey, value);
     notifyListeners();
   }
 
@@ -3112,6 +3156,78 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  // ---- Discord 动态（docs/specs/2026-11-28-discord-presence.md）----------------
+  // 私密 / 上锁 / NSFW 作品一律不发是硬规则，不在这些偏好里。
+
+  /// 「在 Discord 上显示我的动态」：默认关（拍板 pr4659：要用户自己开；检测到本机
+  /// Discord 在运行时只提示一次可以开，见 `discord_presence_wiring.dart`）。
+  bool get discordPresenceEnabled =>
+      getPref('discord_presence_enabled', defaultValue: false) as bool;
+
+  Future<void> setDiscordPresenceEnabled(bool value) async {
+    await setPref('discord_presence_enabled', value);
+    notifyListeners();
+  }
+
+  /// 显示多少：`full`（标题和进度，默认）/ `title` / `kind`。
+  String get discordPresenceDetail =>
+      getPref('discord_presence_detail', defaultValue: 'full') as String;
+
+  Future<void> setDiscordPresenceDetail(String value) async {
+    await setPref('discord_presence_detail', value);
+    notifyListeners();
+  }
+
+  /// 状态里的名字：`fushi`（默认）/ `title` / `none`（D8）。
+  String get discordPresenceName =>
+      getPref('discord_presence_name', defaultValue: 'fushi') as String;
+
+  Future<void> setDiscordPresenceName(String value) async {
+    await setPref('discord_presence_name', value);
+    notifyListeners();
+  }
+
+  /// 用户关掉的动态种类（`PresenceKind.name` 列表）；默认全开。
+  List<String> get discordPresenceKindsOff =>
+      (getPref('discord_presence_kinds_off', defaultValue: '') as String)
+          .split(',')
+          .map((String s) => s.trim())
+          .where((String s) => s.isNotEmpty)
+          .toList();
+
+  Future<void> setDiscordPresenceKindsOff(List<String> value) async {
+    await setPref('discord_presence_kinds_off', value.join(','));
+    notifyListeners();
+  }
+
+  /// 显示封面（只用刮削来的远程封面，默认开）。
+  bool get discordPresenceCover =>
+      getPref('discord_presence_cover', defaultValue: true) as bool;
+
+  Future<void> setDiscordPresenceCover(bool value) async {
+    await setPref('discord_presence_cover', value);
+    notifyListeners();
+  }
+
+  /// 显示已用时（阅读类；播放类总是带自己的进度条），默认开。
+  bool get discordPresenceElapsed =>
+      getPref('discord_presence_elapsed', defaultValue: true) as bool;
+
+  Future<void> setDiscordPresenceElapsed(bool value) async {
+    await setPref('discord_presence_elapsed', value);
+    notifyListeners();
+  }
+
+  /// 「检测到 Discord 在运行，可以开启动态」的提示是否已经弹过（只弹一次，不论用户
+  /// 点没点开启）。
+  bool get discordPresenceOfferShown =>
+      getPref('discord_presence_offer_shown', defaultValue: false) as bool;
+
+  Future<void> setDiscordPresenceOfferShown(bool value) async {
+    await setPref('discord_presence_offer_shown', value);
+    notifyListeners();
+  }
+
   Future<void> setDiscoveryAudiobookshelfServers(
     Iterable<AudiobookshelfServerConfig> servers,
   ) async {
@@ -3169,6 +3285,37 @@ class PreferencesRepository extends ChangeNotifier
   @override
   Future<void> setAiSavedPrompts(Iterable<AiSavedPrompt> prompts) async {
     await setPref('ai_saved_prompts', encodeAiSavedPrompts(prompts));
+    notifyListeners();
+  }
+
+  /// 卡片字段 AI 的提示词覆盖与变体（`ai/ai_srs_field_actions.dart`）。逐条容错在
+  /// [decodeAiSrsFieldActions] 里；整串坏掉记日志并当没有改动（用内置）。
+  @override
+  AiSrsFieldActions get aiFieldActions {
+    final String raw = prefOf<String>('ai_field_actions', '');
+    try {
+      return decodeAiSrsFieldActions(raw);
+    } on FormatException catch (error, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.aiFieldActions.decode',
+        error,
+        stack,
+      );
+      return AiSrsFieldActions.empty;
+    }
+  }
+
+  @override
+  Future<void> setAiFieldActions(AiSrsFieldActions actions) async {
+    await setPref('ai_field_actions', encodeAiSrsFieldActions(actions));
+    notifyListeners();
+  }
+
+  /// 「AI 输出语言」的语言标签；`''` = 跟随界面语言。
+  String get aiOutputLanguage => prefOf<String>('ai_output_language', '');
+
+  Future<void> setAiOutputLanguage(String tag) async {
+    await setPref('ai_output_language', tag);
     notifyListeners();
   }
 
@@ -4529,15 +4676,32 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  // 互联「制卡到服务端」开关：开启后所有 app 内制卡（查词/阅读器/视频）不落本地 Anki，
-  // 而是把制卡内容 + 全部媒体字节转发给已配对主机，用主机的 Anki 后端 + 配置落卡。
-  // 默认 false=本地制卡（现状零破坏）。目标主机复用互联客户端（远程查词的同一配对目标）。
-  bool get mineToServer => prefOf<bool>('mine_to_server', false);
+  /// 互联「制卡到已配对设备」开关的偏好键。设备本地（`SyncRepository.prefKeyDefs`）：
+  /// 不跨设备同步、不随 Profile、备份导入不覆盖（#4911）。
+  static const String mineToServerKey = 'mine_to_server';
+
+  /// 「制卡到已配对设备」开关**存着的值**：开启后 app 内制卡（查词/阅读器/视频）不落本地
+  /// Anki，而是把制卡内容 + 全部媒体字节转发给已配对主机。默认 false = 本地制卡。
+  ///
+  /// 只有设置里那个开关读它。开关只在转发能起作用时显示（互联开着、本机不是主机……），
+  /// 所以存着的 true 不等于「会转发」：制卡去向、查重来源、ctl 一律读生效值
+  /// `mineToServerForwards`（`mine_to_server_gate.dart`），看不见的开关不能悄悄起作用。
+  bool get mineToServerSwitch => prefOf<bool>(mineToServerKey, false);
 
   Future<void> setMineToServer(bool value) async {
-    await setPref('mine_to_server', value);
+    await setPref(mineToServerKey, value);
     notifyListeners();
   }
+
+  /// 互联总开关的缓存值（只读；写入与异步读走 `SyncRepository.setInterconnectEnabled` /
+  /// `isInterconnectEnabled`，库写入会同批更新这份缓存）。给要同步判定的地方用，比如
+  /// 「制卡到已配对设备」的生效判据（`mine_to_server_gate.dart`）。
+  bool get interconnectEnabledCached =>
+      prefOf<bool>(SyncRepository.interconnectEnabledPrefKey, false);
+
+  /// 「本机作为互联主机」开关的缓存值（只读，写入走 `SyncRepository.setServerEnabled`）。
+  bool get interconnectServerEnabledCached =>
+      prefOf<bool>(SyncRepository.serverEnabledPrefKey, false);
 
   /// 「制卡到已配对设备」每台主机的「保存到」（按 hostId；没有条目 = 主机默认）。设备本地
   /// （`SyncRepository.deviceLocalPrefKeys`）。值：`{<hostId>: {kind?, profile?, deck?, label?}}`，
@@ -7493,8 +7657,9 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 0 自动；桌面可手动选择跨书 OCR 任务数。存储只按硬顶截断，本机实际上限
-  /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收——偏好会随
-  /// 备份 / 同步到核数更少的机器上，不能在这里按本机核数截掉。
+  /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收。偏好已是设备本地
+  /// （`device_capability_pref_keys.dart`），但旧版本的备份 / Profile 快照里可能还带着
+  /// 别的机器的值，所以照旧不在这里按本机核数截掉。
   int get mangaOcrParallelTasks => (prefOf<int>(
     'manga_ocr_parallel_tasks',
     0,
@@ -8517,17 +8682,21 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
-  /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。全局唯一入口是
-  /// [FushiDatabase.statDayResetHour]，它是这个键的登记镜像（[_ensureProcessMirrors]）；
-  /// 历史段不重分桶（用户改设置只影响之后写入）。
-  static const int statDayResetHourMin = 0;
-  static const int statDayResetHourMax = 23;
+  /// 本配置的统计历法（「今日」从几点开始 + 一周从星期几开始）。统计代码按值带着它走
+  /// （[StatWindow] / 目标周窗口 / 热力图 / 跨日重算），没有进程级静态镜像：非激活配置的
+  /// 设置视图上读出的就是那份配置自己的历法（拍板 design-widget-profile-stat-window）。
+  StatCalendar get statCalendar =>
+      StatCalendar(dayResetHour: statDayResetHour, weekStartDay: statWeekStart);
 
-  int get statDayResetHour => (prefOf<int>(
-    kStatDayResetHourPrefKey,
-    0,
-  )).clamp(statDayResetHourMin, statDayResetHourMax);
+  /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
+  /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。历史段不重分桶（用户改设置
+  /// 只影响之后写入）。统计代码经 [statCalendar] 取，不单读这一项。
+  static const int statDayResetHourMin = StatCalendar.dayResetHourMin;
+  static const int statDayResetHourMax = StatCalendar.dayResetHourMax;
+
+  int get statDayResetHour => StatCalendar.normalizeDayResetHour(
+    prefOf<int>(kStatDayResetHourPrefKey, 0),
+  );
 
   Future<void> setStatDayResetHour(int value) async {
     await setPref(
@@ -8538,19 +8707,15 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。
-  /// `StatWindow.weekStartDay` 是它的登记镜像（与日界同一条），窗口谓词不各自读偏好。
-  int get statWeekStart {
-    final Object? raw = getPref('stats_week_start', defaultValue: 1);
-    final int day = raw is int ? raw : DateTime.monday;
-    return day >= DateTime.monday && day <= DateTime.sunday
-        ? day
-        : DateTime.monday;
-  }
+  /// 统计代码经 [statCalendar] 取，不单读这一项。
+  int get statWeekStart => StatCalendar.normalizeWeekStartDay(
+    getPref(kStatWeekStartPrefKey, defaultValue: DateTime.monday),
+  );
 
   Future<void> setStatWeekStart(int day) async {
     await setPref(
-      'stats_week_start',
-      day >= DateTime.monday && day <= DateTime.sunday ? day : DateTime.monday,
+      kStatWeekStartPrefKey,
+      StatCalendar.normalizeWeekStartDay(day),
     );
     notifyListeners();
   }
@@ -8785,6 +8950,9 @@ class PreferencesRepository extends ChangeNotifier
   static const String widgetPrivacyHideProfileKey =
       'widget_privacy_hide_profile';
 
+  /// 复习小组件在待复习数旁显示「做完还要多久」（设备本地，默认显示）。
+  static const String widgetShowSrsEtaKey = 'widget_show_srs_eta';
+
   bool get widgetPrivacyHideTitles =>
       prefOf<bool>(widgetPrivacyHideTitlesKey, false);
   Future<void> setWidgetPrivacyHideTitles(bool value) async {
@@ -8803,6 +8971,12 @@ class PreferencesRepository extends ChangeNotifier
       prefOf<bool>(widgetPrivacyHideProfileKey, false);
   Future<void> setWidgetPrivacyHideProfile(bool value) async {
     await setPref(widgetPrivacyHideProfileKey, value);
+    notifyListeners();
+  }
+
+  bool get widgetShowSrsEta => prefOf<bool>(widgetShowSrsEtaKey, true);
+  Future<void> setWidgetShowSrsEta(bool value) async {
+    await setPref(widgetShowSrsEtaKey, value);
     notifyListeners();
   }
 }

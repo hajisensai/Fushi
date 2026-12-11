@@ -8,7 +8,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_flow.dart';
+import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart'
     show ImportMatchOptionsCard;
 import 'package:fushi/src/media/import/import_progress_card.dart';
@@ -49,7 +50,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
@@ -130,9 +130,9 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   Audiobook? _existing;
   bool _existingLoaded = false;
 
-  /// 「导出有声书」进行中与进度（null = 不定进度）。
+  /// 「导出有声书」进行中（导出分组 [AudiobookM4bExportSection] 回报；导出时锁住
+  /// 换字幕 / 删除）。
   bool _exporting = false;
-  double? _exportProgress;
   Future<AudiobookHealth>? _healthFuture;
 
   int _searchWindow = EpubSrtMatcher.defaultSearchWindow;
@@ -317,9 +317,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
                 child: adaptiveDialogAction(
                   context: context,
                   isDestructiveAction: true,
-                  onPressed: importing || _exporting
-                      ? null
-                      : () => _removeAudiobook(existing),
+                  onPressed: importing || _exporting ? null : _removeAudiobook,
                   child: Text(t.audiobook_delete),
                 ),
               ),
@@ -365,6 +363,11 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
                 ),
               ],
             ),
+            // 已存的列表就是播放顺序（原样画，不再排）。
+            if ((ab.audioPaths?.length ?? 0) > 1) ...[
+              SizedBox(height: tokens.spacing.gap),
+              AudiobookFileOrderSection(paths: ab.audioPaths!),
+            ],
             if (healthRow != null) ...[
               SizedBox(height: tokens.spacing.gap),
               healthRow,
@@ -390,57 +393,15 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
 
   /// 「导出有声书」：整本导出成带章节 / 封面 / 字幕的 M4B。任何已附加的有声书都能
   /// 导出（不只 TTS 制作的），所以出口放在这里，离开制作页后也找得到。
-  Widget _buildExportSection() {
-    final double inset = FushiDesignTokens.of(context).spacing.rowHorizontal;
-    return AdaptiveSettingsSection(
-      key: const ValueKey<String>('audiobook-attached-export'),
-      children: <Widget>[
-        AdaptiveSettingsRow(
-          key: const ValueKey<String>('audiobook-attached-export-run'),
-          icon: FushiIcons.download,
-          showIcon: true,
-          title: t.audiobook_studio_export,
-          subtitle: _exporting
-              ? t.audiobook_studio_export_running
-              : t.audiobook_studio_export_hint,
-          onTap: _exporting || importing ? null : () => unawaited(_export()),
-        ),
-        if (_exporting)
-          Padding(
-            key: const ValueKey<String>('audiobook-attached-export-progress'),
-            padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
-            child: FushiLinearProgressIndicator(value: _exportProgress),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _export() async {
-    if (_exporting) return;
-    try {
-      await runAudiobookM4bExport(
-        database: widget.repo.database,
-        bookKey: widget.bookKey,
-        onStart: () {
-          if (!mounted) return;
-          setState(() {
-            _exporting = true;
-            _exportProgress = null;
-          });
-        },
-        onProgress: (double progress) {
-          if (mounted) setState(() => _exportProgress = progress);
-        },
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _exporting = false;
-          _exportProgress = null;
-        });
-      }
-    }
-  }
+  Widget _buildExportSection() => AudiobookM4bExportSection(
+    database: widget.repo.database,
+    bookKey: widget.bookKey,
+    keyPrefix: 'audiobook-attached-export',
+    enabled: !importing,
+    onBusyChanged: (bool busy) {
+      if (mounted) setState(() => _exporting = busy);
+    },
+  );
 
   /// 只有挂了 ttu book 且 alignmentFormat 属于 matcher 管线（有声书字幕格式）
   /// 才显示重跑入口。SMIL/JSON 走信任文件锚点，与 searchWindow 无关。
@@ -543,6 +504,10 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           stagger(_audioSourceRow()),
+          if ((_audioPaths?.length ?? 0) > 1) ...[
+            SizedBox(height: tokens.spacing.gap),
+            stagger(AudiobookFileOrderSection(paths: _audioPaths!)),
+          ],
           if (!widget.audioOnly) ...[
             SizedBox(height: tokens.spacing.gap * 1.5),
             stagger(
@@ -740,11 +705,10 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
         allowedExtensions: AudiobookStorage.audioExtensionsNoDot,
       );
       if (!mounted) return;
-      paths.sort(compareAudioFilePath);
 
       if (paths.isNotEmpty) {
         setState(() {
-          _audioPaths = paths;
+          _audioPaths = orderAudiobookFiles(paths);
           _audioDir = null;
         });
       }
@@ -1277,71 +1241,18 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     });
   }
 
-  Future<void> _removeAudiobook(Audiobook ab) async {
-    final AppModel appModel = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(appProvider);
+  Future<void> _removeAudiobook() async {
     final NavigatorState outerNavigator = Navigator.of(
       context,
       rootNavigator: true,
     );
-
-    // 显式登记、且落在 app 持久目录之外的音频才是用户原件；纯 audioRoot 的旧行
-    // 与「导入时复制进来」的副本都没有可安全删除的清单，不摆勾选框。
-    final bool hasLocalFiles = await resolveAudiobookHasLocalFiles(
-      ab.audioPaths,
-    );
-    if (!mounted) return;
-    final DeleteDecision? decision = await showDeleteScopeConfirm(
-      context,
-      title: t.dialog_delete,
+    final bool removed = await confirmAndRemoveAudiobook(
+      context: context,
+      repo: widget.repo,
+      bookKey: widget.bookKey,
       message: t.audiobook_delete_confirm,
-      disclosure: buildDeletionDisclosure(
-        target: DeletionDisclosureTarget.attachedAudiobook,
-      ),
-      db: widget.repo.database,
-      localFilesSubtitle: hasLocalFiles
-          ? t.delete_local_files_audio_desc
-          : null,
     );
-    if (decision == null) return;
-
-    try {
-      if (decision.deleteLocalFiles) {
-        // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
-        await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-          widget.bookKey,
-        ]);
-      }
-      // 弹窗管的是这本正文书自己的有声书（[_existing] 即 `bk:<bookKey>` 的 audiobooks 行）：
-      // 按身份删，名下的配对行与 cue 一起走。
-      final LocalFileDeleteReport report = await widget.repo
-          .deleteAudiobookIdentity(
-            audiobookIdForBook(widget.bookKey),
-            propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
-            deleteLocalFiles: decision.deleteLocalFiles,
-          );
-      if (mounted) {
-        reportLocalFileDeleteFailures(
-          report,
-          source: 'AudiobookImport.deleteLocalFiles',
-        );
-      }
-      debugPrint('AudiobookImportDialog: deleteAudiobook done');
-    } catch (e, st) {
-      ErrorLogService.instance.log('AudiobookImport.deleteAudiobook', e, st);
-      debugPrint('AudiobookImportDialog: deleteAudiobook failed: $e\n$st');
-      if (mounted) {
-        FushiToast.show(
-          msg: t.audiobook_import_error,
-          severity: ToastSeverity.error,
-        );
-      }
-      return;
-    }
-
-    if (mounted) {
+    if (removed && mounted) {
       outerNavigator.pop(false); // false = no audiobook
     }
   }
@@ -1350,6 +1261,71 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       AudiobookStorage.ensurePersistDir(widget.bookKey);
 
   static String _formatBytes(int bytes) => FushiByteFormat.bytes(bytes);
+}
+
+/// 确认后把 [bookKey] 这本书的有声书整个删掉（只删有声书、保留书）。
+///
+/// 有声书工作台里的「删除有声书」与书架有声书卡菜单的「移除有声书」共用这一个实现：
+/// 都走 [AudiobookRepository.deleteAudiobookIdentity]（按 `bk:<bookKey>` 身份，名下的
+/// 配对行与 cue 一起走），不会因为入口不同而删出不同范围；「同时删除本地文件」勾选框也按
+/// 同一身份的删前快照判（[AudiobookRepository.identityHasLocalFiles]），不由调用方挑某一行
+/// 的音频列表传进来。返回是否真的删了（取消 / 失败为 false）。
+Future<bool> confirmAndRemoveAudiobook({
+  required BuildContext context,
+  required AudiobookRepository repo,
+  required String bookKey,
+  required String message,
+}) async {
+  final AppModel appModel = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(appProvider);
+  // 显式登记、且落在 app 持久目录之外的音频才是用户原件；带 audioRoot 的旧目录
+  // 模式行（列表来自目录扫描）与「导入时复制进来」的副本都没有可安全删除的清单，
+  // 不摆勾选框（identityHasLocalFiles 逐行带 fromFolderScan 判）。
+  final bool hasLocalFiles = await repo.identityHasLocalFiles(
+    audiobookIdForBook(bookKey),
+  );
+  if (!context.mounted) return false;
+  final DeleteDecision? decision = await showDeleteScopeConfirm(
+    context,
+    title: t.dialog_delete,
+    message: message,
+    disclosure: buildDeletionDisclosure(
+      target: DeletionDisclosureTarget.attachedAudiobook,
+    ),
+    db: repo.database,
+    localFilesSubtitle: hasLocalFiles ? t.delete_local_files_audio_desc : null,
+  );
+  if (decision == null) return false;
+
+  try {
+    if (decision.deleteLocalFiles) {
+      // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
+      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+        bookKey,
+      ]);
+    }
+    final LocalFileDeleteReport report = await repo.deleteAudiobookIdentity(
+      audiobookIdForBook(bookKey),
+      propagateDeletion: decision.scope == DeleteScope.syncEverywhere,
+      deleteLocalFiles: decision.deleteLocalFiles,
+    );
+    reportLocalFileDeleteFailures(
+      report,
+      source: 'AudiobookImport.deleteLocalFiles',
+    );
+    debugPrint('AudiobookImport: removeAudiobook done');
+    return true;
+  } catch (e, st) {
+    ErrorLogService.instance.log('AudiobookImport.deleteAudiobook', e, st);
+    debugPrint('AudiobookImport: removeAudiobook failed: $e\n$st');
+    FushiToast.show(
+      msg: t.audiobook_import_error,
+      severity: ToastSeverity.error,
+    );
+    return false;
+  }
 }
 
 @visibleForTesting

@@ -656,19 +656,12 @@ class _AppleMusicRegionButton extends StatelessWidget {
   final ValueChanged<String> onChanged;
 
   Future<void> _open(BuildContext context) async {
-    final RenderObject? overlay = Overlay.of(
-      context,
-    ).context.findRenderObject();
-    final RenderObject? button = context.findRenderObject();
-    if (overlay is! RenderBox || button is! RenderBox) return;
-    final Offset anchor = overlay.globalToLocal(
-      button.localToGlobal(button.size.bottomLeft(Offset.zero)),
-    );
     final String? v = await showFushiMenu<String>(
       context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(anchor, anchor),
-        Offset.zero & overlay.size,
+      // 锚在按钮左下角这一点（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        context,
+        rect: (Size size) => Rect.fromLTWH(0, size.height, 0, 0),
       ),
       items: <PopupMenuEntry<String>>[
         for (final String sf in kAppleMusicStorefrontChoices)

@@ -23,6 +23,7 @@ import 'package:fushi_server/src/config/server_config.dart'
 const String kAdminSrsPath = '/api/admin/srs';
 const String kAdminBackupsPath = '/api/admin/backups';
 const String kAdminDictionariesPath = '/api/admin/dictionaries';
+const String kAdminProgressOnlyPath = '/api/admin/progress-only';
 const String _settingsPath = '/api/admin/settings';
 
 /// 不可逆操作的表态参数名。
@@ -77,6 +78,15 @@ abstract final class ServerOps {
     paths: CtlPathStyle.span,
     summary:
         'List the library roots the server scans (id, path, kind, whether the folder exists).',
+  );
+
+  static const OpSpec libraryContents = OpSpec(
+    id: 'server.library.contents',
+    method: 'GET',
+    pattern: '/api/admin/library/contents',
+    paths: CtlPathStyle.span,
+    summary:
+        'List everything the server serves to paired devices: books, manga, PDFs, subtitle books and videos, each with its source (root = scanned from a library root, downloads = fetched by the server, removedRoot = from a root no longer configured, device = sent from a paired device or imported by command), format, progress and whether it can be deleted here.',
   );
 
   static const OpSpec scrapePending = OpSpec(
@@ -454,6 +464,31 @@ abstract final class AdminEndpoints {
     description: 'Name (path segment).',
     required: true,
     inPath: true,
+  );
+
+  // ── 库内容 ──
+  // 删除一条设备推送的内容。会写同步删除墓碑、其它已配对设备随之删除，不可撤销，
+  // 所以不进操作目录（远端 AI 不碰）。书与视频各一条（路由按字面匹配，一条模式只许一个
+  // `:段`）。
+  static const OpSpec libraryContentBookDelete = OpSpec(
+    id: 'server.admin.library.content.book.delete',
+    method: 'DELETE',
+    pattern: '/api/admin/library/contents/books/:id',
+    paths: CtlPathStyle.span,
+    summary:
+        'Delete one book, manga, PDF or subtitle book that a paired device sent (id = bookKey from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+    params: <OpParam>[_id],
+    exposeToAgent: false,
+  );
+  static const OpSpec libraryContentVideoDelete = OpSpec(
+    id: 'server.admin.library.content.video.delete',
+    method: 'DELETE',
+    pattern: '/api/admin/library/contents/videos/:id',
+    paths: CtlPathStyle.span,
+    summary:
+        'Delete one video that a paired device sent (id from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+    params: <OpParam>[_id],
+    exposeToAgent: false,
   );
 
   // ── 日志 / AI 会话 / 任务 / p2p ──
@@ -869,6 +904,43 @@ abstract final class AdminEndpoints {
     paths: CtlPathStyle.span,
     summary: 'Delete one dictionary.',
     params: <OpParam>[_name],
+    exposeToAgent: false,
+  );
+
+  // ── progress-only 记录（admin_progress_only.dart）──
+  // 替已配对设备记的进度：删除由管理员确认过，还留着条目的设备下次推进度会重建，不进远端
+  // AI 的操作目录。
+  static const OpSpec progressOnlyList = OpSpec(
+    id: 'server.admin.progress-only.list',
+    method: 'GET',
+    pattern: kAdminProgressOnlyPath,
+    paths: CtlPathStyle.span,
+    summary:
+        'List progress the server keeps for paired devices for items it does not have.',
+    exposeToAgent: false,
+  );
+  static const OpSpec progressOnlyDelete = OpSpec(
+    id: 'server.admin.progress-only.delete',
+    method: 'DELETE',
+    pattern: '$kAdminProgressOnlyPath/:kind/:key',
+    // 两个 `:段`，按段匹配、逐段解码（key 里的 `/` 由调用方编码成 %2F）。
+    paths: CtlPathStyle.segments,
+    summary:
+        'Delete one progress-only record (kind: book / audiobook / video).',
+    params: <OpParam>[
+      OpParam.string(
+        'kind',
+        description: 'Record kind: book, audiobook or video (path segment).',
+        required: true,
+        inPath: true,
+      ),
+      OpParam.string(
+        'key',
+        description: 'Record key, URL-encoded as one path segment.',
+        required: true,
+        inPath: true,
+      ),
+    ],
     exposeToAgent: false,
   );
 }

@@ -16969,6 +16969,17 @@ class $SrtBooksTable extends SrtBooks
       ).withConverter<List<StoredPathElement>?>(
         $SrtBooksTable.$converterdetachedAudioPathsJson,
       );
+  static const VerificationMeta _cuesNotSplitFilesJsonMeta =
+      const VerificationMeta('cuesNotSplitFilesJson');
+  @override
+  late final GeneratedColumn<String> cuesNotSplitFilesJson =
+      GeneratedColumn<String>(
+        'cues_not_split_files_json',
+        aliasedName,
+        true,
+        type: DriftSqlType.string,
+        requiredDuringInsert: false,
+      );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -16986,6 +16997,7 @@ class $SrtBooksTable extends SrtBooks
     audiobookId,
     audioMissingDismissedPathsJson,
     detachedAudioPathsJson,
+    cuesNotSplitFilesJson,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -17059,6 +17071,15 @@ class $SrtBooksTable extends SrtBooks
         audiobookId.isAcceptableOrUnknown(
           data['audiobook_id']!,
           _audiobookIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('cues_not_split_files_json')) {
+      context.handle(
+        _cuesNotSplitFilesJsonMeta,
+        cuesNotSplitFilesJson.isAcceptableOrUnknown(
+          data['cues_not_split_files_json']!,
+          _cuesNotSplitFilesJsonMeta,
         ),
       );
     }
@@ -17146,6 +17167,10 @@ class $SrtBooksTable extends SrtBooks
               data['${effectivePrefix}detached_audio_paths_json'],
             ),
           ),
+      cuesNotSplitFilesJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cues_not_split_files_json'],
+      ),
     );
   }
 
@@ -17207,6 +17232,17 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
   /// v183（I1，吸收 `srt_book_detached_audio_paths_` 键族）：已解绑的音频路径列表
   /// （`StoredPath` 文本形态的 JSON 数组）。
   final List<StoredPathElement>? detachedAudioPathsJson;
+
+  /// v187 段 7（拍板台 pr4882b）：这组 cue 没能分到各音频文件时，探不出时长的那几个
+  /// 文件名（basename 的 JSON 数组，非空）；NULL = 这组 cue 已按文件分好或不需要分。
+  /// 单时间轴字幕 + 多个音频文件、有文件读不出时长时 cue 全留在第 0 个文件（BUG-5957），
+  /// 第 2 个文件起的句子播放 / 跳转都对不上；记在行上让书架角标一直看得到，与 EPUB 有声书
+  /// 的健康度（`audiobooks.health_*`）同一诉求。
+  ///
+  /// 这是**这组 cue** 的属性：唯一写口是 `SrtBookRepository.saveCues`（整组替换 cue 时
+  /// 一并重写，换了 cue 不会留下旧结论），同步包随 cue 一起带（`cuesNotSplitFiles`）。
+  /// 只对独立字幕书有意义；EPUB / 漫画有声书的配对行恒为 NULL（健康度在 `audiobooks`）。
+  final String? cuesNotSplitFilesJson;
   const SrtBookRow({
     required this.id,
     required this.uid,
@@ -17223,6 +17259,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     required this.audiobookId,
     this.audioMissingDismissedPathsJson,
     this.detachedAudioPathsJson,
+    this.cuesNotSplitFilesJson,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -17276,6 +17313,11 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
         ),
       );
     }
+    if (!nullToAbsent || cuesNotSplitFilesJson != null) {
+      map['cues_not_split_files_json'] = Variable<String>(
+        cuesNotSplitFilesJson,
+      );
+    }
     return map;
   }
 
@@ -17315,6 +17357,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       detachedAudioPathsJson: detachedAudioPathsJson == null && nullToAbsent
           ? const Value.absent()
           : Value(detachedAudioPathsJson),
+      cuesNotSplitFilesJson: cuesNotSplitFilesJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cuesNotSplitFilesJson),
     );
   }
 
@@ -17346,6 +17391,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       detachedAudioPathsJson: serializer.fromJson<List<StoredPathElement>?>(
         json['detachedAudioPathsJson'],
       ),
+      cuesNotSplitFilesJson: serializer.fromJson<String?>(
+        json['cuesNotSplitFilesJson'],
+      ),
     );
   }
   @override
@@ -17372,6 +17420,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       'detachedAudioPathsJson': serializer.toJson<List<StoredPathElement>?>(
         detachedAudioPathsJson,
       ),
+      'cuesNotSplitFilesJson': serializer.toJson<String?>(
+        cuesNotSplitFilesJson,
+      ),
     };
   }
 
@@ -17393,6 +17444,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
         const Value.absent(),
     Value<List<StoredPathElement>?> detachedAudioPathsJson =
         const Value.absent(),
+    Value<String?> cuesNotSplitFilesJson = const Value.absent(),
   }) => SrtBookRow(
     id: id ?? this.id,
     uid: uid ?? this.uid,
@@ -17415,6 +17467,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     detachedAudioPathsJson: detachedAudioPathsJson.present
         ? detachedAudioPathsJson.value
         : this.detachedAudioPathsJson,
+    cuesNotSplitFilesJson: cuesNotSplitFilesJson.present
+        ? cuesNotSplitFilesJson.value
+        : this.cuesNotSplitFilesJson,
   );
   SrtBookRow copyWithCompanion(SrtBooksCompanion data) {
     return SrtBookRow(
@@ -17446,6 +17501,9 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
       detachedAudioPathsJson: data.detachedAudioPathsJson.present
           ? data.detachedAudioPathsJson.value
           : this.detachedAudioPathsJson,
+      cuesNotSplitFilesJson: data.cuesNotSplitFilesJson.present
+          ? data.cuesNotSplitFilesJson.value
+          : this.cuesNotSplitFilesJson,
     );
   }
 
@@ -17468,7 +17526,8 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           ..write(
             'audioMissingDismissedPathsJson: $audioMissingDismissedPathsJson, ',
           )
-          ..write('detachedAudioPathsJson: $detachedAudioPathsJson')
+          ..write('detachedAudioPathsJson: $detachedAudioPathsJson, ')
+          ..write('cuesNotSplitFilesJson: $cuesNotSplitFilesJson')
           ..write(')'))
         .toString();
   }
@@ -17490,6 +17549,7 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
     audiobookId,
     audioMissingDismissedPathsJson,
     detachedAudioPathsJson,
+    cuesNotSplitFilesJson,
   );
   @override
   bool operator ==(Object other) =>
@@ -17510,7 +17570,8 @@ class SrtBookRow extends DataClass implements Insertable<SrtBookRow> {
           other.audiobookId == this.audiobookId &&
           other.audioMissingDismissedPathsJson ==
               this.audioMissingDismissedPathsJson &&
-          other.detachedAudioPathsJson == this.detachedAudioPathsJson);
+          other.detachedAudioPathsJson == this.detachedAudioPathsJson &&
+          other.cuesNotSplitFilesJson == this.cuesNotSplitFilesJson);
 }
 
 class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
@@ -17529,6 +17590,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
   final Value<String> audiobookId;
   final Value<List<StoredPathElement>?> audioMissingDismissedPathsJson;
   final Value<List<StoredPathElement>?> detachedAudioPathsJson;
+  final Value<String?> cuesNotSplitFilesJson;
   const SrtBooksCompanion({
     this.id = const Value.absent(),
     this.uid = const Value.absent(),
@@ -17545,6 +17607,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.audiobookId = const Value.absent(),
     this.audioMissingDismissedPathsJson = const Value.absent(),
     this.detachedAudioPathsJson = const Value.absent(),
+    this.cuesNotSplitFilesJson = const Value.absent(),
   });
   SrtBooksCompanion.insert({
     this.id = const Value.absent(),
@@ -17562,6 +17625,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     this.audiobookId = const Value.absent(),
     this.audioMissingDismissedPathsJson = const Value.absent(),
     this.detachedAudioPathsJson = const Value.absent(),
+    this.cuesNotSplitFilesJson = const Value.absent(),
   }) : uid = Value(uid),
        title = Value(title),
        srtPath = Value(srtPath),
@@ -17582,6 +17646,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Expression<String>? audiobookId,
     Expression<String>? audioMissingDismissedPathsJson,
     Expression<String>? detachedAudioPathsJson,
+    Expression<String>? cuesNotSplitFilesJson,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -17601,6 +17666,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
         'audio_missing_dismissed_paths_json': audioMissingDismissedPathsJson,
       if (detachedAudioPathsJson != null)
         'detached_audio_paths_json': detachedAudioPathsJson,
+      if (cuesNotSplitFilesJson != null)
+        'cues_not_split_files_json': cuesNotSplitFilesJson,
     });
   }
 
@@ -17620,6 +17687,7 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
     Value<String>? audiobookId,
     Value<List<StoredPathElement>?>? audioMissingDismissedPathsJson,
     Value<List<StoredPathElement>?>? detachedAudioPathsJson,
+    Value<String?>? cuesNotSplitFilesJson,
   }) {
     return SrtBooksCompanion(
       id: id ?? this.id,
@@ -17639,6 +17707,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
           audioMissingDismissedPathsJson ?? this.audioMissingDismissedPathsJson,
       detachedAudioPathsJson:
           detachedAudioPathsJson ?? this.detachedAudioPathsJson,
+      cuesNotSplitFilesJson:
+          cuesNotSplitFilesJson ?? this.cuesNotSplitFilesJson,
     );
   }
 
@@ -17706,6 +17776,11 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
         ),
       );
     }
+    if (cuesNotSplitFilesJson.present) {
+      map['cues_not_split_files_json'] = Variable<String>(
+        cuesNotSplitFilesJson.value,
+      );
+    }
     return map;
   }
 
@@ -17728,7 +17803,8 @@ class SrtBooksCompanion extends UpdateCompanion<SrtBookRow> {
           ..write(
             'audioMissingDismissedPathsJson: $audioMissingDismissedPathsJson, ',
           )
-          ..write('detachedAudioPathsJson: $detachedAudioPathsJson')
+          ..write('detachedAudioPathsJson: $detachedAudioPathsJson, ')
+          ..write('cuesNotSplitFilesJson: $cuesNotSplitFilesJson')
           ..write(')'))
         .toString();
   }
@@ -47292,6 +47368,21 @@ class $MediaImagesTable extends MediaImages
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _userChosenMeta = const VerificationMeta(
+    'userChosen',
+  );
+  @override
+  late final GeneratedColumn<bool> userChosen = GeneratedColumn<bool>(
+    'user_chosen',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("user_chosen" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -47301,6 +47392,7 @@ class $MediaImagesTable extends MediaImages
     position,
     path,
     sourceUrl,
+    userChosen,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -47352,6 +47444,12 @@ class $MediaImagesTable extends MediaImages
         sourceUrl.isAcceptableOrUnknown(data['source_url']!, _sourceUrlMeta),
       );
     }
+    if (data.containsKey('user_chosen')) {
+      context.handle(
+        _userChosenMeta,
+        userChosen.isAcceptableOrUnknown(data['user_chosen']!, _userChosenMeta),
+      );
+    }
     return context;
   }
 
@@ -47396,6 +47494,10 @@ class $MediaImagesTable extends MediaImages
         DriftSqlType.string,
         data['${effectivePrefix}source_url'],
       ),
+      userChosen: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}user_chosen'],
+      )!,
     );
   }
 
@@ -47429,6 +47531,13 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
 
   /// 来源远程 URL（重下/诊断用；手动设置的图为 null）。
   final String? sourceUrl;
+
+  /// v187 段 8 来源锁（与 [ItemImages.userChosen] 同一口径）：用户亲手选的图（视频作品 /
+  /// 合集详情页「横幅…」）为 true。刮削整组重写（[FushiDatabase.replaceMediaImagesForCollection]
+  /// / [FushiDatabase.replaceMediaImagesForBook]）与全量清理一律跳过这一种图、不删不换；
+  /// 用户换图 / 移除照常生效（移除 = 解锁，交还给下一次刮削）。存量行 false = 刮削来源。
+  /// 读侧（详情页 hero、系列色块）用户选的那张压过刮削图组与作品图组。
+  final bool userChosen;
   const MediaImageRow({
     required this.id,
     this.collectionId,
@@ -47437,6 +47546,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
     required this.position,
     required this.path,
     this.sourceUrl,
+    required this.userChosen,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -47458,6 +47568,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
     if (!nullToAbsent || sourceUrl != null) {
       map['source_url'] = Variable<String>(sourceUrl);
     }
+    map['user_chosen'] = Variable<bool>(userChosen);
     return map;
   }
 
@@ -47476,6 +47587,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
       sourceUrl: sourceUrl == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceUrl),
+      userChosen: Value(userChosen),
     );
   }
 
@@ -47492,6 +47604,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
       position: serializer.fromJson<int>(json['position']),
       path: serializer.fromJson<StoredPath>(json['path']),
       sourceUrl: serializer.fromJson<String?>(json['sourceUrl']),
+      userChosen: serializer.fromJson<bool>(json['userChosen']),
     );
   }
   @override
@@ -47505,6 +47618,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
       'position': serializer.toJson<int>(position),
       'path': serializer.toJson<StoredPath>(path),
       'sourceUrl': serializer.toJson<String?>(sourceUrl),
+      'userChosen': serializer.toJson<bool>(userChosen),
     };
   }
 
@@ -47516,6 +47630,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
     int? position,
     StoredPath? path,
     Value<String?> sourceUrl = const Value.absent(),
+    bool? userChosen,
   }) => MediaImageRow(
     id: id ?? this.id,
     collectionId: collectionId.present ? collectionId.value : this.collectionId,
@@ -47524,6 +47639,7 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
     position: position ?? this.position,
     path: path ?? this.path,
     sourceUrl: sourceUrl.present ? sourceUrl.value : this.sourceUrl,
+    userChosen: userChosen ?? this.userChosen,
   );
   MediaImageRow copyWithCompanion(MediaImagesCompanion data) {
     return MediaImageRow(
@@ -47536,6 +47652,9 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
       position: data.position.present ? data.position.value : this.position,
       path: data.path.present ? data.path.value : this.path,
       sourceUrl: data.sourceUrl.present ? data.sourceUrl.value : this.sourceUrl,
+      userChosen: data.userChosen.present
+          ? data.userChosen.value
+          : this.userChosen,
     );
   }
 
@@ -47548,14 +47667,23 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
           ..write('kind: $kind, ')
           ..write('position: $position, ')
           ..write('path: $path, ')
-          ..write('sourceUrl: $sourceUrl')
+          ..write('sourceUrl: $sourceUrl, ')
+          ..write('userChosen: $userChosen')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(id, collectionId, bookUid, kind, position, path, sourceUrl);
+  int get hashCode => Object.hash(
+    id,
+    collectionId,
+    bookUid,
+    kind,
+    position,
+    path,
+    sourceUrl,
+    userChosen,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -47566,7 +47694,8 @@ class MediaImageRow extends DataClass implements Insertable<MediaImageRow> {
           other.kind == this.kind &&
           other.position == this.position &&
           other.path == this.path &&
-          other.sourceUrl == this.sourceUrl);
+          other.sourceUrl == this.sourceUrl &&
+          other.userChosen == this.userChosen);
 }
 
 class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
@@ -47577,6 +47706,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
   final Value<int> position;
   final Value<StoredPath> path;
   final Value<String?> sourceUrl;
+  final Value<bool> userChosen;
   const MediaImagesCompanion({
     this.id = const Value.absent(),
     this.collectionId = const Value.absent(),
@@ -47585,6 +47715,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     this.position = const Value.absent(),
     this.path = const Value.absent(),
     this.sourceUrl = const Value.absent(),
+    this.userChosen = const Value.absent(),
   });
   MediaImagesCompanion.insert({
     this.id = const Value.absent(),
@@ -47594,6 +47725,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     this.position = const Value.absent(),
     required StoredPath path,
     this.sourceUrl = const Value.absent(),
+    this.userChosen = const Value.absent(),
   }) : kind = Value(kind),
        path = Value(path);
   static Insertable<MediaImageRow> custom({
@@ -47604,6 +47736,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     Expression<int>? position,
     Expression<String>? path,
     Expression<String>? sourceUrl,
+    Expression<bool>? userChosen,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -47613,6 +47746,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
       if (position != null) 'position': position,
       if (path != null) 'path': path,
       if (sourceUrl != null) 'source_url': sourceUrl,
+      if (userChosen != null) 'user_chosen': userChosen,
     });
   }
 
@@ -47624,6 +47758,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     Value<int>? position,
     Value<StoredPath>? path,
     Value<String?>? sourceUrl,
+    Value<bool>? userChosen,
   }) {
     return MediaImagesCompanion(
       id: id ?? this.id,
@@ -47633,6 +47768,7 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
       position: position ?? this.position,
       path: path ?? this.path,
       sourceUrl: sourceUrl ?? this.sourceUrl,
+      userChosen: userChosen ?? this.userChosen,
     );
   }
 
@@ -47662,6 +47798,9 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
     if (sourceUrl.present) {
       map['source_url'] = Variable<String>(sourceUrl.value);
     }
+    if (userChosen.present) {
+      map['user_chosen'] = Variable<bool>(userChosen.value);
+    }
     return map;
   }
 
@@ -47674,7 +47813,8 @@ class MediaImagesCompanion extends UpdateCompanion<MediaImageRow> {
           ..write('kind: $kind, ')
           ..write('position: $position, ')
           ..write('path: $path, ')
-          ..write('sourceUrl: $sourceUrl')
+          ..write('sourceUrl: $sourceUrl, ')
+          ..write('userChosen: $userChosen')
           ..write(')'))
         .toString();
   }
@@ -48607,6 +48747,21 @@ class $ItemImagesTable extends ItemImages
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _userChosenMeta = const VerificationMeta(
+    'userChosen',
+  );
+  @override
+  late final GeneratedColumn<bool> userChosen = GeneratedColumn<bool>(
+    'user_chosen',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("user_chosen" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     mediaType,
@@ -48615,6 +48770,7 @@ class $ItemImagesTable extends ItemImages
     position,
     path,
     sourceUrl,
+    userChosen,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -48664,6 +48820,12 @@ class $ItemImagesTable extends ItemImages
         sourceUrl.isAcceptableOrUnknown(data['source_url']!, _sourceUrlMeta),
       );
     }
+    if (data.containsKey('user_chosen')) {
+      context.handle(
+        _userChosenMeta,
+        userChosen.isAcceptableOrUnknown(data['user_chosen']!, _userChosenMeta),
+      );
+    }
     return context;
   }
 
@@ -48699,6 +48861,10 @@ class $ItemImagesTable extends ItemImages
         DriftSqlType.string,
         data['${effectivePrefix}source_url'],
       ),
+      userChosen: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}user_chosen'],
+      )!,
     );
   }
 
@@ -48729,6 +48895,12 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
 
   /// 来源远程 URL（重下 / 诊断用；本地文件写入为 null）。
   final String? sourceUrl;
+
+  /// v187 段 8 来源锁：用户亲手选的图（书详情页「横幅…」、AI / 控制通道的明确写入）为
+  /// true，刮削写入（元数据刮削写回、卷封面横幅、游戏刮削）一律跳过这一组，不覆盖；
+  /// 用户换图 / 移除照常生效（移除 = 解锁，交还给下一次刮削）。存量行 false = 刮削
+  /// 来源。判据与写入口只在引擎 `ItemScrapeStore`。
+  final bool userChosen;
   const ItemImageRow({
     required this.mediaType,
     required this.entryKey,
@@ -48736,6 +48908,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
     required this.position,
     required this.path,
     this.sourceUrl,
+    required this.userChosen,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -48752,6 +48925,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
     if (!nullToAbsent || sourceUrl != null) {
       map['source_url'] = Variable<String>(sourceUrl);
     }
+    map['user_chosen'] = Variable<bool>(userChosen);
     return map;
   }
 
@@ -48765,6 +48939,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
       sourceUrl: sourceUrl == null && nullToAbsent
           ? const Value.absent()
           : Value(sourceUrl),
+      userChosen: Value(userChosen),
     );
   }
 
@@ -48780,6 +48955,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
       position: serializer.fromJson<int>(json['position']),
       path: serializer.fromJson<StoredPath>(json['path']),
       sourceUrl: serializer.fromJson<String?>(json['sourceUrl']),
+      userChosen: serializer.fromJson<bool>(json['userChosen']),
     );
   }
   @override
@@ -48792,6 +48968,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
       'position': serializer.toJson<int>(position),
       'path': serializer.toJson<StoredPath>(path),
       'sourceUrl': serializer.toJson<String?>(sourceUrl),
+      'userChosen': serializer.toJson<bool>(userChosen),
     };
   }
 
@@ -48802,6 +48979,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
     int? position,
     StoredPath? path,
     Value<String?> sourceUrl = const Value.absent(),
+    bool? userChosen,
   }) => ItemImageRow(
     mediaType: mediaType ?? this.mediaType,
     entryKey: entryKey ?? this.entryKey,
@@ -48809,6 +48987,7 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
     position: position ?? this.position,
     path: path ?? this.path,
     sourceUrl: sourceUrl.present ? sourceUrl.value : this.sourceUrl,
+    userChosen: userChosen ?? this.userChosen,
   );
   ItemImageRow copyWithCompanion(ItemImagesCompanion data) {
     return ItemImageRow(
@@ -48818,6 +48997,9 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
       position: data.position.present ? data.position.value : this.position,
       path: data.path.present ? data.path.value : this.path,
       sourceUrl: data.sourceUrl.present ? data.sourceUrl.value : this.sourceUrl,
+      userChosen: data.userChosen.present
+          ? data.userChosen.value
+          : this.userChosen,
     );
   }
 
@@ -48829,14 +49011,22 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
           ..write('kind: $kind, ')
           ..write('position: $position, ')
           ..write('path: $path, ')
-          ..write('sourceUrl: $sourceUrl')
+          ..write('sourceUrl: $sourceUrl, ')
+          ..write('userChosen: $userChosen')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(mediaType, entryKey, kind, position, path, sourceUrl);
+  int get hashCode => Object.hash(
+    mediaType,
+    entryKey,
+    kind,
+    position,
+    path,
+    sourceUrl,
+    userChosen,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -48846,7 +49036,8 @@ class ItemImageRow extends DataClass implements Insertable<ItemImageRow> {
           other.kind == this.kind &&
           other.position == this.position &&
           other.path == this.path &&
-          other.sourceUrl == this.sourceUrl);
+          other.sourceUrl == this.sourceUrl &&
+          other.userChosen == this.userChosen);
 }
 
 class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
@@ -48856,6 +49047,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
   final Value<int> position;
   final Value<StoredPath> path;
   final Value<String?> sourceUrl;
+  final Value<bool> userChosen;
   final Value<int> rowid;
   const ItemImagesCompanion({
     this.mediaType = const Value.absent(),
@@ -48864,6 +49056,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     this.position = const Value.absent(),
     this.path = const Value.absent(),
     this.sourceUrl = const Value.absent(),
+    this.userChosen = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ItemImagesCompanion.insert({
@@ -48873,6 +49066,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     this.position = const Value.absent(),
     required StoredPath path,
     this.sourceUrl = const Value.absent(),
+    this.userChosen = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : mediaType = Value(mediaType),
        entryKey = Value(entryKey),
@@ -48885,6 +49079,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     Expression<int>? position,
     Expression<String>? path,
     Expression<String>? sourceUrl,
+    Expression<bool>? userChosen,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -48894,6 +49089,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
       if (position != null) 'position': position,
       if (path != null) 'path': path,
       if (sourceUrl != null) 'source_url': sourceUrl,
+      if (userChosen != null) 'user_chosen': userChosen,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -48905,6 +49101,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     Value<int>? position,
     Value<StoredPath>? path,
     Value<String?>? sourceUrl,
+    Value<bool>? userChosen,
     Value<int>? rowid,
   }) {
     return ItemImagesCompanion(
@@ -48914,6 +49111,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
       position: position ?? this.position,
       path: path ?? this.path,
       sourceUrl: sourceUrl ?? this.sourceUrl,
+      userChosen: userChosen ?? this.userChosen,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -48941,6 +49139,9 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
     if (sourceUrl.present) {
       map['source_url'] = Variable<String>(sourceUrl.value);
     }
+    if (userChosen.present) {
+      map['user_chosen'] = Variable<bool>(userChosen.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -48956,6 +49157,7 @@ class ItemImagesCompanion extends UpdateCompanion<ItemImageRow> {
           ..write('position: $position, ')
           ..write('path: $path, ')
           ..write('sourceUrl: $sourceUrl, ')
+          ..write('userChosen: $userChosen, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -83852,6 +84054,833 @@ class RemoteAudioBindingsCompanion
   }
 }
 
+class $ProgressOnlyBooksTable extends ProgressOnlyBooks
+    with TableInfo<$ProgressOnlyBooksTable, ProgressOnlyBookRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ProgressOnlyBooksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _bookKeyMeta = const VerificationMeta(
+    'bookKey',
+  );
+  @override
+  late final GeneratedColumn<String> bookKey = GeneratedColumn<String>(
+    'book_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sectionIndexMeta = const VerificationMeta(
+    'sectionIndex',
+  );
+  @override
+  late final GeneratedColumn<int> sectionIndex = GeneratedColumn<int>(
+    'section_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _normCharOffsetMeta = const VerificationMeta(
+    'normCharOffset',
+  );
+  @override
+  late final GeneratedColumn<int> normCharOffset = GeneratedColumn<int>(
+    'norm_char_offset',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _charOffsetMeta = const VerificationMeta(
+    'charOffset',
+  );
+  @override
+  late final GeneratedColumn<int> charOffset = GeneratedColumn<int>(
+    'char_offset',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(-1),
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    bookKey,
+    sectionIndex,
+    normCharOffset,
+    charOffset,
+    updatedAt,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'progress_only_books';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ProgressOnlyBookRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('book_key')) {
+      context.handle(
+        _bookKeyMeta,
+        bookKey.isAcceptableOrUnknown(data['book_key']!, _bookKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookKeyMeta);
+    }
+    if (data.containsKey('section_index')) {
+      context.handle(
+        _sectionIndexMeta,
+        sectionIndex.isAcceptableOrUnknown(
+          data['section_index']!,
+          _sectionIndexMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_sectionIndexMeta);
+    }
+    if (data.containsKey('norm_char_offset')) {
+      context.handle(
+        _normCharOffsetMeta,
+        normCharOffset.isAcceptableOrUnknown(
+          data['norm_char_offset']!,
+          _normCharOffsetMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_normCharOffsetMeta);
+    }
+    if (data.containsKey('char_offset')) {
+      context.handle(
+        _charOffsetMeta,
+        charOffset.isAcceptableOrUnknown(data['char_offset']!, _charOffsetMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {bookKey};
+  @override
+  ProgressOnlyBookRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ProgressOnlyBookRow(
+      bookKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_key'],
+      )!,
+      sectionIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}section_index'],
+      )!,
+      normCharOffset: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}norm_char_offset'],
+      )!,
+      charOffset: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}char_offset'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ProgressOnlyBooksTable createAlias(String alias) {
+    return $ProgressOnlyBooksTable(attachedDatabase, alias);
+  }
+}
+
+class ProgressOnlyBookRow extends DataClass
+    implements Insertable<ProgressOnlyBookRow> {
+  /// wire 书键（client 的 `epub_books.bookKey`）。
+  final String bookKey;
+
+  /// 与 `reader_positions.sectionIndex` 同义。
+  final int sectionIndex;
+
+  /// 与 `reader_positions.normCharOffset` 同义。
+  final int normCharOffset;
+
+  /// 与 `reader_positions.charOffset` 同义；-1 = 无精确偏移。
+  final int charOffset;
+
+  /// host 的 LWW / CAS 时间戳，口径同 `reader_positions.updatedAt`。
+  final int updatedAt;
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  final int createdAt;
+  const ProgressOnlyBookRow({
+    required this.bookKey,
+    required this.sectionIndex,
+    required this.normCharOffset,
+    required this.charOffset,
+    required this.updatedAt,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['book_key'] = Variable<String>(bookKey);
+    map['section_index'] = Variable<int>(sectionIndex);
+    map['norm_char_offset'] = Variable<int>(normCharOffset);
+    map['char_offset'] = Variable<int>(charOffset);
+    map['updated_at'] = Variable<int>(updatedAt);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  ProgressOnlyBooksCompanion toCompanion(bool nullToAbsent) {
+    return ProgressOnlyBooksCompanion(
+      bookKey: Value(bookKey),
+      sectionIndex: Value(sectionIndex),
+      normCharOffset: Value(normCharOffset),
+      charOffset: Value(charOffset),
+      updatedAt: Value(updatedAt),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ProgressOnlyBookRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ProgressOnlyBookRow(
+      bookKey: serializer.fromJson<String>(json['bookKey']),
+      sectionIndex: serializer.fromJson<int>(json['sectionIndex']),
+      normCharOffset: serializer.fromJson<int>(json['normCharOffset']),
+      charOffset: serializer.fromJson<int>(json['charOffset']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'bookKey': serializer.toJson<String>(bookKey),
+      'sectionIndex': serializer.toJson<int>(sectionIndex),
+      'normCharOffset': serializer.toJson<int>(normCharOffset),
+      'charOffset': serializer.toJson<int>(charOffset),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  ProgressOnlyBookRow copyWith({
+    String? bookKey,
+    int? sectionIndex,
+    int? normCharOffset,
+    int? charOffset,
+    int? updatedAt,
+    int? createdAt,
+  }) => ProgressOnlyBookRow(
+    bookKey: bookKey ?? this.bookKey,
+    sectionIndex: sectionIndex ?? this.sectionIndex,
+    normCharOffset: normCharOffset ?? this.normCharOffset,
+    charOffset: charOffset ?? this.charOffset,
+    updatedAt: updatedAt ?? this.updatedAt,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ProgressOnlyBookRow copyWithCompanion(ProgressOnlyBooksCompanion data) {
+    return ProgressOnlyBookRow(
+      bookKey: data.bookKey.present ? data.bookKey.value : this.bookKey,
+      sectionIndex: data.sectionIndex.present
+          ? data.sectionIndex.value
+          : this.sectionIndex,
+      normCharOffset: data.normCharOffset.present
+          ? data.normCharOffset.value
+          : this.normCharOffset,
+      charOffset: data.charOffset.present
+          ? data.charOffset.value
+          : this.charOffset,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyBookRow(')
+          ..write('bookKey: $bookKey, ')
+          ..write('sectionIndex: $sectionIndex, ')
+          ..write('normCharOffset: $normCharOffset, ')
+          ..write('charOffset: $charOffset, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    bookKey,
+    sectionIndex,
+    normCharOffset,
+    charOffset,
+    updatedAt,
+    createdAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ProgressOnlyBookRow &&
+          other.bookKey == this.bookKey &&
+          other.sectionIndex == this.sectionIndex &&
+          other.normCharOffset == this.normCharOffset &&
+          other.charOffset == this.charOffset &&
+          other.updatedAt == this.updatedAt &&
+          other.createdAt == this.createdAt);
+}
+
+class ProgressOnlyBooksCompanion extends UpdateCompanion<ProgressOnlyBookRow> {
+  final Value<String> bookKey;
+  final Value<int> sectionIndex;
+  final Value<int> normCharOffset;
+  final Value<int> charOffset;
+  final Value<int> updatedAt;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const ProgressOnlyBooksCompanion({
+    this.bookKey = const Value.absent(),
+    this.sectionIndex = const Value.absent(),
+    this.normCharOffset = const Value.absent(),
+    this.charOffset = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ProgressOnlyBooksCompanion.insert({
+    required String bookKey,
+    required int sectionIndex,
+    required int normCharOffset,
+    this.charOffset = const Value.absent(),
+    required int updatedAt,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : bookKey = Value(bookKey),
+       sectionIndex = Value(sectionIndex),
+       normCharOffset = Value(normCharOffset),
+       updatedAt = Value(updatedAt),
+       createdAt = Value(createdAt);
+  static Insertable<ProgressOnlyBookRow> custom({
+    Expression<String>? bookKey,
+    Expression<int>? sectionIndex,
+    Expression<int>? normCharOffset,
+    Expression<int>? charOffset,
+    Expression<int>? updatedAt,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (bookKey != null) 'book_key': bookKey,
+      if (sectionIndex != null) 'section_index': sectionIndex,
+      if (normCharOffset != null) 'norm_char_offset': normCharOffset,
+      if (charOffset != null) 'char_offset': charOffset,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ProgressOnlyBooksCompanion copyWith({
+    Value<String>? bookKey,
+    Value<int>? sectionIndex,
+    Value<int>? normCharOffset,
+    Value<int>? charOffset,
+    Value<int>? updatedAt,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ProgressOnlyBooksCompanion(
+      bookKey: bookKey ?? this.bookKey,
+      sectionIndex: sectionIndex ?? this.sectionIndex,
+      normCharOffset: normCharOffset ?? this.normCharOffset,
+      charOffset: charOffset ?? this.charOffset,
+      updatedAt: updatedAt ?? this.updatedAt,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (bookKey.present) {
+      map['book_key'] = Variable<String>(bookKey.value);
+    }
+    if (sectionIndex.present) {
+      map['section_index'] = Variable<int>(sectionIndex.value);
+    }
+    if (normCharOffset.present) {
+      map['norm_char_offset'] = Variable<int>(normCharOffset.value);
+    }
+    if (charOffset.present) {
+      map['char_offset'] = Variable<int>(charOffset.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyBooksCompanion(')
+          ..write('bookKey: $bookKey, ')
+          ..write('sectionIndex: $sectionIndex, ')
+          ..write('normCharOffset: $normCharOffset, ')
+          ..write('charOffset: $charOffset, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ProgressOnlyPositionsTable extends ProgressOnlyPositions
+    with TableInfo<$ProgressOnlyPositionsTable, ProgressOnlyPositionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ProgressOnlyPositionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _itemKeyMeta = const VerificationMeta(
+    'itemKey',
+  );
+  @override
+  late final GeneratedColumn<String> itemKey = GeneratedColumn<String>(
+    'item_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMsMeta = const VerificationMeta(
+    'positionMs',
+  );
+  @override
+  late final GeneratedColumn<int> positionMs = GeneratedColumn<int>(
+    'position_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    kind,
+    itemKey,
+    positionMs,
+    updatedAt,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'progress_only_positions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ProgressOnlyPositionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('item_key')) {
+      context.handle(
+        _itemKeyMeta,
+        itemKey.isAcceptableOrUnknown(data['item_key']!, _itemKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_itemKeyMeta);
+    }
+    if (data.containsKey('position_ms')) {
+      context.handle(
+        _positionMsMeta,
+        positionMs.isAcceptableOrUnknown(data['position_ms']!, _positionMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMsMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {kind, itemKey};
+  @override
+  ProgressOnlyPositionRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ProgressOnlyPositionRow(
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      itemKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}item_key'],
+      )!,
+      positionMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position_ms'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ProgressOnlyPositionsTable createAlias(String alias) {
+    return $ProgressOnlyPositionsTable(attachedDatabase, alias);
+  }
+}
+
+class ProgressOnlyPositionRow extends DataClass
+    implements Insertable<ProgressOnlyPositionRow> {
+  /// 条目种类（`ProgressOnlyPositionKind.wireValue`：`audiobook` / `video`）。
+  final String kind;
+
+  /// 条目 wire 身份（见类注释）。
+  final String itemKey;
+
+  /// 播放位置（毫秒）。
+  final int positionMs;
+
+  /// host 的 LWW / CAS 时间戳（epoch 毫秒），口径同真条目位置的时间戳。
+  final int updatedAt;
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  final int createdAt;
+  const ProgressOnlyPositionRow({
+    required this.kind,
+    required this.itemKey,
+    required this.positionMs,
+    required this.updatedAt,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['kind'] = Variable<String>(kind);
+    map['item_key'] = Variable<String>(itemKey);
+    map['position_ms'] = Variable<int>(positionMs);
+    map['updated_at'] = Variable<int>(updatedAt);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  ProgressOnlyPositionsCompanion toCompanion(bool nullToAbsent) {
+    return ProgressOnlyPositionsCompanion(
+      kind: Value(kind),
+      itemKey: Value(itemKey),
+      positionMs: Value(positionMs),
+      updatedAt: Value(updatedAt),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory ProgressOnlyPositionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ProgressOnlyPositionRow(
+      kind: serializer.fromJson<String>(json['kind']),
+      itemKey: serializer.fromJson<String>(json['itemKey']),
+      positionMs: serializer.fromJson<int>(json['positionMs']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'kind': serializer.toJson<String>(kind),
+      'itemKey': serializer.toJson<String>(itemKey),
+      'positionMs': serializer.toJson<int>(positionMs),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  ProgressOnlyPositionRow copyWith({
+    String? kind,
+    String? itemKey,
+    int? positionMs,
+    int? updatedAt,
+    int? createdAt,
+  }) => ProgressOnlyPositionRow(
+    kind: kind ?? this.kind,
+    itemKey: itemKey ?? this.itemKey,
+    positionMs: positionMs ?? this.positionMs,
+    updatedAt: updatedAt ?? this.updatedAt,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  ProgressOnlyPositionRow copyWithCompanion(
+    ProgressOnlyPositionsCompanion data,
+  ) {
+    return ProgressOnlyPositionRow(
+      kind: data.kind.present ? data.kind.value : this.kind,
+      itemKey: data.itemKey.present ? data.itemKey.value : this.itemKey,
+      positionMs: data.positionMs.present
+          ? data.positionMs.value
+          : this.positionMs,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyPositionRow(')
+          ..write('kind: $kind, ')
+          ..write('itemKey: $itemKey, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(kind, itemKey, positionMs, updatedAt, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ProgressOnlyPositionRow &&
+          other.kind == this.kind &&
+          other.itemKey == this.itemKey &&
+          other.positionMs == this.positionMs &&
+          other.updatedAt == this.updatedAt &&
+          other.createdAt == this.createdAt);
+}
+
+class ProgressOnlyPositionsCompanion
+    extends UpdateCompanion<ProgressOnlyPositionRow> {
+  final Value<String> kind;
+  final Value<String> itemKey;
+  final Value<int> positionMs;
+  final Value<int> updatedAt;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const ProgressOnlyPositionsCompanion({
+    this.kind = const Value.absent(),
+    this.itemKey = const Value.absent(),
+    this.positionMs = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ProgressOnlyPositionsCompanion.insert({
+    required String kind,
+    required String itemKey,
+    required int positionMs,
+    required int updatedAt,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : kind = Value(kind),
+       itemKey = Value(itemKey),
+       positionMs = Value(positionMs),
+       updatedAt = Value(updatedAt),
+       createdAt = Value(createdAt);
+  static Insertable<ProgressOnlyPositionRow> custom({
+    Expression<String>? kind,
+    Expression<String>? itemKey,
+    Expression<int>? positionMs,
+    Expression<int>? updatedAt,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (kind != null) 'kind': kind,
+      if (itemKey != null) 'item_key': itemKey,
+      if (positionMs != null) 'position_ms': positionMs,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ProgressOnlyPositionsCompanion copyWith({
+    Value<String>? kind,
+    Value<String>? itemKey,
+    Value<int>? positionMs,
+    Value<int>? updatedAt,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return ProgressOnlyPositionsCompanion(
+      kind: kind ?? this.kind,
+      itemKey: itemKey ?? this.itemKey,
+      positionMs: positionMs ?? this.positionMs,
+      updatedAt: updatedAt ?? this.updatedAt,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (itemKey.present) {
+      map['item_key'] = Variable<String>(itemKey.value);
+    }
+    if (positionMs.present) {
+      map['position_ms'] = Variable<int>(positionMs.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ProgressOnlyPositionsCompanion(')
+          ..write('kind: $kind, ')
+          ..write('itemKey: $itemKey, ')
+          ..write('positionMs: $positionMs, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $MusicTracksTable extends MusicTracks
     with TableInfo<$MusicTracksTable, MusicTrackRow> {
   @override
@@ -101488,6 +102517,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $AiAgentActionsTable aiAgentActions = $AiAgentActionsTable(this);
   late final $RemoteAudioBindingsTable remoteAudioBindings =
       $RemoteAudioBindingsTable(this);
+  late final $ProgressOnlyBooksTable progressOnlyBooks =
+      $ProgressOnlyBooksTable(this);
+  late final $ProgressOnlyPositionsTable progressOnlyPositions =
+      $ProgressOnlyPositionsTable(this);
   late final Index idxSearchHistoryKey = Index(
     'idx_search_history_key',
     'CREATE INDEX idx_search_history_key ON search_history_items (history_key)',
@@ -101931,6 +102964,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     aiAgentSessions,
     aiAgentActions,
     remoteAudioBindings,
+    progressOnlyBooks,
+    progressOnlyPositions,
     idxSearchHistoryKey,
     idxAudiobooksAudiobookId,
     idxAudiobooksBookKey,
@@ -113653,6 +114688,7 @@ typedef $$SrtBooksTableCreateCompanionBuilder =
       Value<String> audiobookId,
       Value<List<StoredPathElement>?> audioMissingDismissedPathsJson,
       Value<List<StoredPathElement>?> detachedAudioPathsJson,
+      Value<String?> cuesNotSplitFilesJson,
     });
 typedef $$SrtBooksTableUpdateCompanionBuilder =
     SrtBooksCompanion Function({
@@ -113671,6 +114707,7 @@ typedef $$SrtBooksTableUpdateCompanionBuilder =
       Value<String> audiobookId,
       Value<List<StoredPathElement>?> audioMissingDismissedPathsJson,
       Value<List<StoredPathElement>?> detachedAudioPathsJson,
+      Value<String?> cuesNotSplitFilesJson,
     });
 
 class $$SrtBooksTableFilterComposer
@@ -113774,6 +114811,11 @@ class $$SrtBooksTableFilterComposer
     column: $table.detachedAudioPathsJson,
     builder: (column) => ColumnWithTypeConverterFilters(column),
   );
+
+  ColumnFilters<String> get cuesNotSplitFilesJson => $composableBuilder(
+    column: $table.cuesNotSplitFilesJson,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$SrtBooksTableOrderingComposer
@@ -113860,6 +114902,11 @@ class $$SrtBooksTableOrderingComposer
     column: $table.detachedAudioPathsJson,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get cuesNotSplitFilesJson => $composableBuilder(
+    column: $table.cuesNotSplitFilesJson,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SrtBooksTableAnnotationComposer
@@ -113930,6 +114977,11 @@ class $$SrtBooksTableAnnotationComposer
     column: $table.detachedAudioPathsJson,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get cuesNotSplitFilesJson => $composableBuilder(
+    column: $table.cuesNotSplitFilesJson,
+    builder: (column) => column,
+  );
 }
 
 class $$SrtBooksTableTableManager
@@ -113981,6 +115033,7 @@ class $$SrtBooksTableTableManager
                     const Value.absent(),
                 Value<List<StoredPathElement>?> detachedAudioPathsJson =
                     const Value.absent(),
+                Value<String?> cuesNotSplitFilesJson = const Value.absent(),
               }) => SrtBooksCompanion(
                 id: id,
                 uid: uid,
@@ -113997,6 +115050,7 @@ class $$SrtBooksTableTableManager
                 audiobookId: audiobookId,
                 audioMissingDismissedPathsJson: audioMissingDismissedPathsJson,
                 detachedAudioPathsJson: detachedAudioPathsJson,
+                cuesNotSplitFilesJson: cuesNotSplitFilesJson,
               ),
           createCompanionCallback:
               ({
@@ -114018,6 +115072,7 @@ class $$SrtBooksTableTableManager
                     const Value.absent(),
                 Value<List<StoredPathElement>?> detachedAudioPathsJson =
                     const Value.absent(),
+                Value<String?> cuesNotSplitFilesJson = const Value.absent(),
               }) => SrtBooksCompanion.insert(
                 id: id,
                 uid: uid,
@@ -114034,6 +115089,7 @@ class $$SrtBooksTableTableManager
                 audiobookId: audiobookId,
                 audioMissingDismissedPathsJson: audioMissingDismissedPathsJson,
                 detachedAudioPathsJson: detachedAudioPathsJson,
+                cuesNotSplitFilesJson: cuesNotSplitFilesJson,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
@@ -131922,6 +132978,7 @@ typedef $$MediaImagesTableCreateCompanionBuilder =
       Value<int> position,
       required StoredPath path,
       Value<String?> sourceUrl,
+      Value<bool> userChosen,
     });
 typedef $$MediaImagesTableUpdateCompanionBuilder =
     MediaImagesCompanion Function({
@@ -131932,6 +132989,7 @@ typedef $$MediaImagesTableUpdateCompanionBuilder =
       Value<int> position,
       Value<StoredPath> path,
       Value<String?> sourceUrl,
+      Value<bool> userChosen,
     });
 
 final class $$MediaImagesTableReferences
@@ -132006,6 +133064,11 @@ class $$MediaImagesTableFilterComposer
 
   ColumnFilters<String> get sourceUrl => $composableBuilder(
     column: $table.sourceUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get userChosen => $composableBuilder(
+    column: $table.userChosen,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -132090,6 +133153,11 @@ class $$MediaImagesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get userChosen => $composableBuilder(
+    column: $table.userChosen,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$MediaCollectionsTableOrderingComposer get collectionId {
     final $$MediaCollectionsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -132160,6 +133228,11 @@ class $$MediaImagesTableAnnotationComposer
 
   GeneratedColumn<String> get sourceUrl =>
       $composableBuilder(column: $table.sourceUrl, builder: (column) => column);
+
+  GeneratedColumn<bool> get userChosen => $composableBuilder(
+    column: $table.userChosen,
+    builder: (column) => column,
+  );
 
   $$MediaCollectionsTableAnnotationComposer get collectionId {
     final $$MediaCollectionsTableAnnotationComposer composer = $composerBuilder(
@@ -132243,6 +133316,7 @@ class $$MediaImagesTableTableManager
                 Value<int> position = const Value.absent(),
                 Value<StoredPath> path = const Value.absent(),
                 Value<String?> sourceUrl = const Value.absent(),
+                Value<bool> userChosen = const Value.absent(),
               }) => MediaImagesCompanion(
                 id: id,
                 collectionId: collectionId,
@@ -132251,6 +133325,7 @@ class $$MediaImagesTableTableManager
                 position: position,
                 path: path,
                 sourceUrl: sourceUrl,
+                userChosen: userChosen,
               ),
           createCompanionCallback:
               ({
@@ -132261,6 +133336,7 @@ class $$MediaImagesTableTableManager
                 Value<int> position = const Value.absent(),
                 required StoredPath path,
                 Value<String?> sourceUrl = const Value.absent(),
+                Value<bool> userChosen = const Value.absent(),
               }) => MediaImagesCompanion.insert(
                 id: id,
                 collectionId: collectionId,
@@ -132269,6 +133345,7 @@ class $$MediaImagesTableTableManager
                 position: position,
                 path: path,
                 sourceUrl: sourceUrl,
+                userChosen: userChosen,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -132745,6 +133822,7 @@ typedef $$ItemImagesTableCreateCompanionBuilder =
       Value<int> position,
       required StoredPath path,
       Value<String?> sourceUrl,
+      Value<bool> userChosen,
       Value<int> rowid,
     });
 typedef $$ItemImagesTableUpdateCompanionBuilder =
@@ -132755,6 +133833,7 @@ typedef $$ItemImagesTableUpdateCompanionBuilder =
       Value<int> position,
       Value<StoredPath> path,
       Value<String?> sourceUrl,
+      Value<bool> userChosen,
       Value<int> rowid,
     });
 
@@ -132797,6 +133876,11 @@ class $$ItemImagesTableFilterComposer
     column: $table.sourceUrl,
     builder: (column) => ColumnFilters(column),
   );
+
+  ColumnFilters<bool> get userChosen => $composableBuilder(
+    column: $table.userChosen,
+    builder: (column) => ColumnFilters(column),
+  );
 }
 
 class $$ItemImagesTableOrderingComposer
@@ -132837,6 +133921,11 @@ class $$ItemImagesTableOrderingComposer
     column: $table.sourceUrl,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<bool> get userChosen => $composableBuilder(
+    column: $table.userChosen,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ItemImagesTableAnnotationComposer
@@ -132865,6 +133954,11 @@ class $$ItemImagesTableAnnotationComposer
 
   GeneratedColumn<String> get sourceUrl =>
       $composableBuilder(column: $table.sourceUrl, builder: (column) => column);
+
+  GeneratedColumn<bool> get userChosen => $composableBuilder(
+    column: $table.userChosen,
+    builder: (column) => column,
+  );
 }
 
 class $$ItemImagesTableTableManager
@@ -132904,6 +133998,7 @@ class $$ItemImagesTableTableManager
                 Value<int> position = const Value.absent(),
                 Value<StoredPath> path = const Value.absent(),
                 Value<String?> sourceUrl = const Value.absent(),
+                Value<bool> userChosen = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ItemImagesCompanion(
                 mediaType: mediaType,
@@ -132912,6 +134007,7 @@ class $$ItemImagesTableTableManager
                 position: position,
                 path: path,
                 sourceUrl: sourceUrl,
+                userChosen: userChosen,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -132922,6 +134018,7 @@ class $$ItemImagesTableTableManager
                 Value<int> position = const Value.absent(),
                 required StoredPath path,
                 Value<String?> sourceUrl = const Value.absent(),
+                Value<bool> userChosen = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ItemImagesCompanion.insert(
                 mediaType: mediaType,
@@ -132930,6 +134027,7 @@ class $$ItemImagesTableTableManager
                 position: position,
                 path: path,
                 sourceUrl: sourceUrl,
+                userChosen: userChosen,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -157927,6 +159025,465 @@ typedef $$RemoteAudioBindingsTableProcessedTableManager =
       RemoteAudioBindingRow,
       PrefetchHooks Function()
     >;
+typedef $$ProgressOnlyBooksTableCreateCompanionBuilder =
+    ProgressOnlyBooksCompanion Function({
+      required String bookKey,
+      required int sectionIndex,
+      required int normCharOffset,
+      Value<int> charOffset,
+      required int updatedAt,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$ProgressOnlyBooksTableUpdateCompanionBuilder =
+    ProgressOnlyBooksCompanion Function({
+      Value<String> bookKey,
+      Value<int> sectionIndex,
+      Value<int> normCharOffset,
+      Value<int> charOffset,
+      Value<int> updatedAt,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$ProgressOnlyBooksTableFilterComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyBooksTable> {
+  $$ProgressOnlyBooksTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sectionIndex => $composableBuilder(
+    column: $table.sectionIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get normCharOffset => $composableBuilder(
+    column: $table.normCharOffset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get charOffset => $composableBuilder(
+    column: $table.charOffset,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ProgressOnlyBooksTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyBooksTable> {
+  $$ProgressOnlyBooksTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get bookKey => $composableBuilder(
+    column: $table.bookKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sectionIndex => $composableBuilder(
+    column: $table.sectionIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get normCharOffset => $composableBuilder(
+    column: $table.normCharOffset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get charOffset => $composableBuilder(
+    column: $table.charOffset,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ProgressOnlyBooksTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyBooksTable> {
+  $$ProgressOnlyBooksTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get bookKey =>
+      $composableBuilder(column: $table.bookKey, builder: (column) => column);
+
+  GeneratedColumn<int> get sectionIndex => $composableBuilder(
+    column: $table.sectionIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get normCharOffset => $composableBuilder(
+    column: $table.normCharOffset,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get charOffset => $composableBuilder(
+    column: $table.charOffset,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$ProgressOnlyBooksTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ProgressOnlyBooksTable,
+          ProgressOnlyBookRow,
+          $$ProgressOnlyBooksTableFilterComposer,
+          $$ProgressOnlyBooksTableOrderingComposer,
+          $$ProgressOnlyBooksTableAnnotationComposer,
+          $$ProgressOnlyBooksTableCreateCompanionBuilder,
+          $$ProgressOnlyBooksTableUpdateCompanionBuilder,
+          (
+            ProgressOnlyBookRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $ProgressOnlyBooksTable,
+              ProgressOnlyBookRow
+            >,
+          ),
+          ProgressOnlyBookRow,
+          PrefetchHooks Function()
+        > {
+  $$ProgressOnlyBooksTableTableManager(
+    _$FushiDatabase db,
+    $ProgressOnlyBooksTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ProgressOnlyBooksTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ProgressOnlyBooksTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ProgressOnlyBooksTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> bookKey = const Value.absent(),
+                Value<int> sectionIndex = const Value.absent(),
+                Value<int> normCharOffset = const Value.absent(),
+                Value<int> charOffset = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyBooksCompanion(
+                bookKey: bookKey,
+                sectionIndex: sectionIndex,
+                normCharOffset: normCharOffset,
+                charOffset: charOffset,
+                updatedAt: updatedAt,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String bookKey,
+                required int sectionIndex,
+                required int normCharOffset,
+                Value<int> charOffset = const Value.absent(),
+                required int updatedAt,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyBooksCompanion.insert(
+                bookKey: bookKey,
+                sectionIndex: sectionIndex,
+                normCharOffset: normCharOffset,
+                charOffset: charOffset,
+                updatedAt: updatedAt,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ProgressOnlyBooksTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ProgressOnlyBooksTable,
+      ProgressOnlyBookRow,
+      $$ProgressOnlyBooksTableFilterComposer,
+      $$ProgressOnlyBooksTableOrderingComposer,
+      $$ProgressOnlyBooksTableAnnotationComposer,
+      $$ProgressOnlyBooksTableCreateCompanionBuilder,
+      $$ProgressOnlyBooksTableUpdateCompanionBuilder,
+      (
+        ProgressOnlyBookRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $ProgressOnlyBooksTable,
+          ProgressOnlyBookRow
+        >,
+      ),
+      ProgressOnlyBookRow,
+      PrefetchHooks Function()
+    >;
+typedef $$ProgressOnlyPositionsTableCreateCompanionBuilder =
+    ProgressOnlyPositionsCompanion Function({
+      required String kind,
+      required String itemKey,
+      required int positionMs,
+      required int updatedAt,
+      required int createdAt,
+      Value<int> rowid,
+    });
+typedef $$ProgressOnlyPositionsTableUpdateCompanionBuilder =
+    ProgressOnlyPositionsCompanion Function({
+      Value<String> kind,
+      Value<String> itemKey,
+      Value<int> positionMs,
+      Value<int> updatedAt,
+      Value<int> createdAt,
+      Value<int> rowid,
+    });
+
+class $$ProgressOnlyPositionsTableFilterComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyPositionsTable> {
+  $$ProgressOnlyPositionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get itemKey => $composableBuilder(
+    column: $table.itemKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ProgressOnlyPositionsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyPositionsTable> {
+  $$ProgressOnlyPositionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get itemKey => $composableBuilder(
+    column: $table.itemKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ProgressOnlyPositionsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $ProgressOnlyPositionsTable> {
+  $$ProgressOnlyPositionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get itemKey =>
+      $composableBuilder(column: $table.itemKey, builder: (column) => column);
+
+  GeneratedColumn<int> get positionMs => $composableBuilder(
+    column: $table.positionMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$ProgressOnlyPositionsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $ProgressOnlyPositionsTable,
+          ProgressOnlyPositionRow,
+          $$ProgressOnlyPositionsTableFilterComposer,
+          $$ProgressOnlyPositionsTableOrderingComposer,
+          $$ProgressOnlyPositionsTableAnnotationComposer,
+          $$ProgressOnlyPositionsTableCreateCompanionBuilder,
+          $$ProgressOnlyPositionsTableUpdateCompanionBuilder,
+          (
+            ProgressOnlyPositionRow,
+            BaseReferences<
+              _$FushiDatabase,
+              $ProgressOnlyPositionsTable,
+              ProgressOnlyPositionRow
+            >,
+          ),
+          ProgressOnlyPositionRow,
+          PrefetchHooks Function()
+        > {
+  $$ProgressOnlyPositionsTableTableManager(
+    _$FushiDatabase db,
+    $ProgressOnlyPositionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ProgressOnlyPositionsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$ProgressOnlyPositionsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$ProgressOnlyPositionsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> kind = const Value.absent(),
+                Value<String> itemKey = const Value.absent(),
+                Value<int> positionMs = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyPositionsCompanion(
+                kind: kind,
+                itemKey: itemKey,
+                positionMs: positionMs,
+                updatedAt: updatedAt,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String kind,
+                required String itemKey,
+                required int positionMs,
+                required int updatedAt,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ProgressOnlyPositionsCompanion.insert(
+                kind: kind,
+                itemKey: itemKey,
+                positionMs: positionMs,
+                updatedAt: updatedAt,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ProgressOnlyPositionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $ProgressOnlyPositionsTable,
+      ProgressOnlyPositionRow,
+      $$ProgressOnlyPositionsTableFilterComposer,
+      $$ProgressOnlyPositionsTableOrderingComposer,
+      $$ProgressOnlyPositionsTableAnnotationComposer,
+      $$ProgressOnlyPositionsTableCreateCompanionBuilder,
+      $$ProgressOnlyPositionsTableUpdateCompanionBuilder,
+      (
+        ProgressOnlyPositionRow,
+        BaseReferences<
+          _$FushiDatabase,
+          $ProgressOnlyPositionsTable,
+          ProgressOnlyPositionRow
+        >,
+      ),
+      ProgressOnlyPositionRow,
+      PrefetchHooks Function()
+    >;
 typedef $$MusicTracksTableCreateCompanionBuilder =
     MusicTracksCompanion Function({
       required String trackUid,
@@ -167083,6 +168640,10 @@ class $FushiDatabaseManager {
       $$AiAgentActionsTableTableManager(_db, _db.aiAgentActions);
   $$RemoteAudioBindingsTableTableManager get remoteAudioBindings =>
       $$RemoteAudioBindingsTableTableManager(_db, _db.remoteAudioBindings);
+  $$ProgressOnlyBooksTableTableManager get progressOnlyBooks =>
+      $$ProgressOnlyBooksTableTableManager(_db, _db.progressOnlyBooks);
+  $$ProgressOnlyPositionsTableTableManager get progressOnlyPositions =>
+      $$ProgressOnlyPositionsTableTableManager(_db, _db.progressOnlyPositions);
   $$MusicTracksTableTableManager get musicTracks =>
       $$MusicTracksTableTableManager(_db, _db.musicTracks);
   $$MusicTrackUidAliasesTableTableManager get musicTrackUidAliases =>

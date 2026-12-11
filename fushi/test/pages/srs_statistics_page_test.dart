@@ -12,6 +12,8 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs_statistics_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/pages/implementations/srs_stat_charts.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -116,6 +118,10 @@ Future<void> _pump(
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => appModel),
         srsStoreProvider.overrideWith((Ref ref) async => store),
+        // 热力图的周起始日取激活配置的统计历法；本测试不装载偏好，历法直接给定。
+        activeStatCalendarProvider.overrideWithValue(
+          const StatCalendar(dayResetHour: 0, weekStartDay: DateTime.monday),
+        ),
       ],
       child: TranslationProvider(
         child: MaterialApp(

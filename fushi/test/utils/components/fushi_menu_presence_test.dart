@@ -6,7 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_menu_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuPointerPosition, showFushiMenu;
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -50,7 +50,7 @@ void main() {
   Future<String?> openMenu(BuildContext context, String label) =>
       showFushiMenu<String>(
         context: context,
-        position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+        positionBuilder: fushiMenuPointerPosition(const Offset(10, 10)),
         items: <PopupMenuEntry<String>>[
           PopupMenuItem<String>(value: label, child: Text(label)),
         ],
@@ -212,7 +212,8 @@ assert.deepEqual(calls,['${WebViewMenuDismissBridge.handlerName}'],'只回报一
     final List<String> hosts = <String>[];
     final List<String> missing = <String>[];
     libraries.forEach((String lib, String source) {
-      if (!webView.hasMatch(source) || !source.contains('showFushiMenu<')) {
+      if (!webView.hasMatch(source) ||
+          !RegExp(r'showFushi(Context)?Menu<').hasMatch(source)) {
         return;
       }
       hosts.add(lib);

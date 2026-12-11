@@ -48,7 +48,7 @@ void main() {
     expect(gate, isNonNegative);
     final int jsAwait = body.indexOf('evaluateJavascript(');
     final int prune = body.indexOf('_webviewPrunePopupStack(0);');
-    final int menu = body.indexOf('showFushiMenu<String>(');
+    final int menu = body.indexOf('showFushiContextMenu<String>(');
     final int reset = body.lastIndexOf('_selection.endTextContextMenu();');
     expect(jsAwait, greaterThan(gate));
     expect(prune, greaterThan(jsAwait));

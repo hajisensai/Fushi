@@ -19,6 +19,9 @@ executables:
   fushi_server: fushi_server
 
 dependencies:
+  # 全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。
+  fushi_net_trust:
+    path: ../fushi_net_trust
   fushi_ffi_view:
     path: ../fushi_ffi_view
   # 只取 kFushiTorrentSpec（产物文件名 / 环境变量的唯一定义）；原生库由下载宿主按路径加载。

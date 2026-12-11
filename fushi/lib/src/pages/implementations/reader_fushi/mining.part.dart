@@ -604,9 +604,10 @@ extension _ReaderMining on _ReaderFushiPageState {
       final int section =
           context.sourceLink?.chapterIndex ?? _favoriteSectionIndex;
       final ({int offset, int length})? sentenceRange = _selection.studySpan;
-      await appModel.database.addMinedSentence(
+      final FushiDatabase db = appModel.database;
+      await db.addMinedSentence(
         source: kStatSourceBook,
-        dateKey: statTodayKey(),
+        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
         expression: fields['expression'] ?? '',
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',
@@ -717,8 +718,17 @@ extension _ReaderMining on _ReaderFushiPageState {
         commit: () {
           controller.setChapterCues(allCues);
           controller.setAllBookCues(allCues);
-          _audioCues.ensureSrtChapterMap(allCues);
-          _onCueChanged();
+          if (_audioCues.hasSrtChapterMap) {
+            _onCueChanged();
+            return;
+          }
+          // cue → 章映射从正文读回（后台 isolate），读完再跟一次当前句；只调一次
+          // [_onCueChanged]，跳句 reveal 的一次性决策不被重复消费。
+          unawaited(
+            _ensureSrtChapterMap().then((_) {
+              if (mounted) _onCueChanged();
+            }),
+          );
         },
       );
     }

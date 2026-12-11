@@ -187,9 +187,14 @@ class FakeLocal implements SchedLocalExecutor {
     this.infra,
     this.coverage,
     this.prepareError,
+    this.abortAfter,
   });
 
   final Set<String> red;
+
+  /// Every batch's runner dies (exit 255) after reporting this many suites:
+  /// no done event, the rest never started (BUG-6030).
+  final int? abortAfter;
 
   /// Batches run until cancelled.
   final bool hang;
@@ -223,9 +228,18 @@ class FakeLocal implements SchedLocalExecutor {
         if (b._done.isCompleted) return;
         b._done.complete(
           SchedLocalRun(
-            exitCode: infra != null || request.files.any(red.contains) ? 1 : 0,
+            exitCode: abortAfter != null
+                ? 255
+                : infra != null || request.files.any(red.contains)
+                ? 1
+                : 0,
             lines: infra != null
                 ? const <String>[]
+                : abortAfter != null
+                ? (suiteEvents(
+                    request.files.take(abortAfter!).toList(),
+                    red: red,
+                  )..removeLast())
                 : suiteEvents(request.files, red: red),
             infraError: infra,
             coverage: coverage == null ? const <String>[] : <String>[coverage!],
@@ -929,6 +943,130 @@ void main() {
         'infra',
         'ok',
       ]);
+    });
+
+    test('a local batch whose runner died before its done is retried '
+        'elsewhere, its unstarted suites no red (BUG-6030)', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(abortAfter: 2);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          expect(units.length, 4, reason: 'the whole batch, once more');
+          expect(avoid.values.toSet(), <String>{kSchedLocalNode});
+          h.remoteBatch('r1', 'self-mac', <int>[
+            for (final SchedUnit u in units) u.id,
+          ]);
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), 0);
+      expect(printed.last, contains('PASSED - 4 of 4'));
+      expect(
+        runLog(),
+        contains('requeued on another node: the test runner exited 255'),
+      );
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'ok',
+      ]);
+    });
+
+    test('a batch whose runner dies again on its retry has no fair run: red '
+        '(not PASSED), retried only once, no suite a "never started" red, '
+        'the gate sees every suite without a fair run (BUG-6030)', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(abortAfter: 2);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          final List<int> ids = <int>[for (final SchedUnit u in units) u.id];
+          final List<String> files = <String>[
+            for (final int u in ids) h.pathOf(u),
+          ];
+          // The same suite takes the runner down there too.
+          h.emit(
+            SchedRemoteStarted(
+              task: 'r1',
+              node: 'self-mac',
+              slot: 0,
+              units: ids,
+            ),
+          );
+          for (final String l in suiteEvents(
+            files.take(2).toList(),
+          )..removeLast()) {
+            h.emit(SchedRemoteLine('r1', l));
+          }
+          h.emit(
+            const SchedRemoteDone(
+              task: 'r1',
+              node: 'self-mac',
+              exitCode: 255,
+              ran: Duration(seconds: 3),
+            ),
+          );
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), kHeavyRedExit);
+      expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+      expect(printed.last, contains('1 of 1 batch(es) failed'));
+      expect(
+        runLog(),
+        contains('requeued on another node: the test runner exited 255'),
+      );
+      expect(client.handles.single.mores, hasLength(1), reason: 'one retry');
+      expect(batches().map((Map<String, Object?> b) => b['outcome']), <String>[
+        'infra',
+        'infra',
+      ]);
+      // Every batch journalled `infra`: the gate reads those suites as
+      // without a fair run, never as red (local_gate_baseline_test.dart
+      // "infra" journal -> noFairRun).
+    });
+
+    test('a batch whose runner died with no other node for its retry stays '
+        'red: no fair run, not PASSED (BUG-6030)', () async {
+      makeRepo();
+      final FakeLocal local = FakeLocal(abortAfter: 2);
+      final FakeClient client = FakeClient((FakeHandle h) {
+        h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+          h.emit(
+            SchedUnplaceable(
+              units: <int>[for (final SchedUnit u in units) u.id],
+              why: 'no other node',
+            ),
+          );
+          h.emit(const SchedJobDone());
+        };
+        h.emit(
+          SchedRunLocal(
+            task: 't1',
+            units: h.unitIds,
+            slot: 0,
+            childEnvironment: const <String, String>{},
+          ),
+        );
+      });
+      expect(await runTest(client, spec(), local: local), kHeavyRedExit);
+      expect(printed.last, startsWith('DIST TEST VERDICT: FAILED - '));
+      expect(runLog(), contains('no other node for its retry'));
+      expect(batches().single['outcome'], 'infra');
     });
 
     test('coverage from every batch is merged into one lcov', () async {

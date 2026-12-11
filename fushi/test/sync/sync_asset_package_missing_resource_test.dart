@@ -5,6 +5,8 @@ import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show materializeLegacyAudioRoots;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -397,7 +399,7 @@ void main() {
 
       final Directory sourceAudio = Directory(p.join(temp.path, 'source'))
         ..createSync(recursive: true);
-      // 播放端按 compareAudioFilePath 排序枚举目录；故意乱序建文件。
+      // 启动修复按 compareAudioFilePath 排序枚举目录落表；故意乱序建文件。
       File(p.join(sourceAudio.path, 'ch02.mp3')).writeAsStringSync('two');
       File(p.join(sourceAudio.path, 'ch01.mp3')).writeAsStringSync('one');
       File(p.join(sourceAudio.path, 'notes.txt')).writeAsStringSync('junk');
@@ -416,6 +418,9 @@ void main() {
         ),
       );
 
+      // 只认存下来的文件列表：目录模式行先经启动修复落表（app / 服务端启动时跑）。
+      expect((await materializeLegacyAudioRoots(sourceDb)).filled, 1);
+
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             srtBookUid: 'srt-folder-1',
@@ -428,7 +433,7 @@ void main() {
       expect(srtBook['audioPaths'], <String>[
         p.join(sourceAudio.path, 'ch01.mp3'),
         p.join(sourceAudio.path, 'ch02.mp3'),
-      ], reason: 'folder 模式必须展开成真实音频清单，且与播放端同序');
+      ], reason: 'folder 模式落表后是真实音频清单，且与播放端同序');
 
       final Directory targetAudio = Directory(p.join(temp.path, 'target'));
       await SyncAssetPackageService(db: targetDb).importAudioDatabasePackage(

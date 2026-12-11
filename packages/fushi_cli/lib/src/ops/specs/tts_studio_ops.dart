@@ -7,17 +7,18 @@
 /// 风险与撤销：
 /// - 读（voices / book / status / unvoiced）：只读，直接执行。
 /// - `tts.studio.render`：irreversible。选了在线声音（默认声音或选角 / 系列指派里的
-///   任一声音）就会向那家服务按句发请求（可能按量计费，撤销收不回）；做完时成品
-///   替换这本书原有的有声书（制作台确认框同一句话）。所以执行前要用户确认：AI 出
+///   任一声音）就会向那家服务按句发请求（可能按量计费，撤销收不回）；做完时制作
+///   出来的有声书按章合并（只换这次做的章，没选的章保留），导入的有声书整本被替换
+///   （制作台确认框同一句话）。所以执行前要用户确认：AI 出
 ///   确认卡，CLI 要 `--yes`（表态参数 `confirm`，实现读不到，由绑定时的门判）。
 ///   排队 / 在跑时可用 `tts.studio.cancel` 停下。
 /// - `tts.studio.cancel`：write，撤销 = 重新排上（`retry`，从停下处接着做）。
-/// - `tts.studio.retry`：irreversible（续跑同样会请求在线服务、做完同样替换有声书），
+/// - `tts.studio.retry`：irreversible（续跑同样会请求在线服务、做完同样换掉所做章的音频），
 ///   与制作台「重试」按钮一样不另要 `--yes`；AI 照不可逆操作出确认卡。
 ///
-/// PR #4885（按章合并）合入后要改的：render 的说明里「替换原有有声书」只对导入的
-/// 有声书成立，制作出来的有声书按章合并（没选的章保留）；`sections` 不给时的默认
-/// 范围随制作台默认选择变成「还没有音频的章」。
+/// 按章合并（PR #4885 接手）：`sections` 不给时的默认范围与制作台默认选择同一规则
+/// （已有制作出来的章时只做还没有音频的章），`tts.studio.book` 列出各章 `hasAudio`
+/// 与 `defaultSections`。
 library;
 
 import 'package:fushi_cli/src/ops/fushi_op.dart';
@@ -74,8 +75,10 @@ abstract final class TtsStudioOps {
     pattern: book,
     summary:
         'Audiobook studio overview of an EPUB book: chapters (section number, '
-        'title, sentence and character counts), whether the book already has '
-        'an audiobook, the voice and options a render uses when not given '
+        'title, sentence and character counts, whether it has audio), the '
+        'book\'s audiobook (none / generated: renders merge by chapter / '
+        'imported: a render replaces it), the chapters a render does when '
+        'none are given, the voice and options a render uses when not given '
         '(the last run\'s choices), the online voices such a render would '
         'call, the number of unvoiced lines and the latest render job.',
     params: <OpParam>[key],
@@ -119,7 +122,9 @@ abstract final class TtsStudioOps {
     'sections',
     description:
         'Chapters to render: section numbers from tts.studio.book. Omit for '
-        'every chapter.',
+        'the studio default: the chapters without audio when the book has a '
+        'generated audiobook, else every chapter (defaultSections in '
+        'tts.studio.book).',
   );
 
   static const OpParam voice = OpParam.string(
@@ -175,7 +180,8 @@ abstract final class TtsStudioOps {
     'confirm',
     description:
         'User agreed to start the render (online voices may be billed; the '
-        'finished render replaces the book\'s audiobook).',
+        'finished render replaces the audio of the chapters it renders, or '
+        'the whole audiobook when it was imported).',
   );
 
   static const OpSpec render = OpSpec(
@@ -185,9 +191,10 @@ abstract final class TtsStudioOps {
     summary:
         'Queue a text-to-speech audiobook render of an EPUB book, like Start '
         'in the Audiobook studio (same checks). Online voices send every '
-        'line to that provider (may be billed). When the job finishes, the '
-        'book\'s existing audiobook (imported or generated) is replaced by '
-        'this run\'s chapters; chapters left out have no audio. Refused '
+        'line to that provider (may be billed). When the job finishes, a '
+        'generated audiobook keeps the chapters this run left out and gets '
+        'the rendered ones (merge by chapter); an imported audiobook is '
+        'replaced whole by this run\'s chapters. Refused '
         'while a job of the book is queued or running. Options not given '
         'keep the last run\'s choices. tts.studio.cancel stops it.',
     risk: OpRisk.irreversible,
@@ -225,7 +232,7 @@ abstract final class TtsStudioOps {
         'Retry the failed or cancelled render of a book, resuming after the '
         'chapters already encoded (same voice and options). Like render: '
         'online voices are called again and the finished job replaces the '
-        'book\'s audiobook.',
+        'audio of the chapters it renders (an imported audiobook whole).',
     risk: OpRisk.irreversible,
     longRunning: true,
     params: <OpParam>[key],

@@ -24,7 +24,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show showFushiMenu;
+    show fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSegmentedButton;
 import 'package:fushi/src/utils/components/library_section_tab.dart';
@@ -1798,23 +1798,12 @@ class FushiAppleSectionSegments<T extends Object> extends StatelessWidget {
     BuildContext anchorContext,
     List<int> hidden,
   ) async {
-    final RenderBox button = anchorContext.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(anchorContext).overlay!.context.findRenderObject()!
-            as RenderBox;
-    final RelativeRect position = RelativeRect.fromRect(
-      Rect.fromPoints(
-        button.localToGlobal(Offset.zero, ancestor: overlay),
-        button.localToGlobal(
-          button.size.bottomRight(Offset.zero),
-          ancestor: overlay,
-        ),
-      ),
-      Offset.zero & overlay.size,
+    final PopupMenuPositionBuilder position = fushiMenuAnchorPosition(
+      anchorContext,
     );
     final int? picked = await showFushiMenu<int>(
       context: anchorContext,
-      position: position,
+      positionBuilder: position,
       items: <PopupMenuEntry<int>>[
         for (final int i in hidden)
           PopupMenuItem<int>(value: i, child: Text(tabs[i].label)),

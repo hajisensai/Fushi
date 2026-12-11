@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiTooltip;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -246,6 +248,38 @@ void main() {
 
     expect(
       find.byKey(const ValueKey<String>('srt_entry_$_uid')),
+      findsOneWidget,
+    );
+    expect(updateMeta, findsNothing);
+  });
+
+  testWidgets('字幕没能分到各音频文件（拍板台 pr4882b）：副行换警示并悬停给出文件，优先于「对端有更新」', (
+    WidgetTester tester,
+  ) async {
+    await seedRecord('r1-old');
+    localBook.cuesNotSplitFiles = <String>['solo02.mp3'];
+    final _FakeHost client = _FakeHost(hostDb, revision: 'r1-new');
+
+    await tester.pumpWidget(host(buildPage(client)));
+    await tester.pumpAndSettle();
+
+    final Finder unsplit = find.byKey(
+      const ValueKey<String>('shelf_meta_srt_cues_not_split'),
+    );
+    expect(unsplit, findsOneWidget);
+    expect(
+      find.descendant(
+        of: unsplit,
+        matching: find.textContaining(t.shelf_card_meta_cues_not_split),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) =>
+            w is FushiTooltip &&
+            w.message == t.audiobook_cue_split_failed(files: 'solo02.mp3'),
+      ),
       findsOneWidget,
     );
     expect(updateMeta, findsNothing);

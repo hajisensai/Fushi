@@ -124,7 +124,7 @@ void main() {
           key: 'hover_auto_lookup',
           value: false,
         );
-        expect(FushiDatabase.statDayResetHour, 0);
+        expect(repo.statCalendar.dayResetHour, 0);
 
         int repoNotified = 0;
         int themeNotified = 0;
@@ -148,12 +148,15 @@ void main() {
         expect(events.single.cause, cause);
         expect(theme.designSystemPreference.designSystem, 'glass');
         expect(repo.statDayResetHour, 4);
-        expect(FushiDatabase.statDayResetHour, 4, reason: '登记的镜像被重放');
+        expect(
+          repo.statCalendar.dayResetHour,
+          4,
+          reason: '统计历法从同一份缓存现读（没有进程级镜像），整表替换后即是新值',
+        );
         expect(reader.fontSize, 28);
         expect(source.hoverAutoLookup, isTrue);
         expect(repoNotified, greaterThan(0));
         expect(themeNotified, greaterThan(0));
-        FushiDatabase.statDayResetHour = 0;
       });
     }
 
@@ -258,7 +261,7 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.prefsRepo.mineToServer,
+        () => app.prefsRepo.mineToServerSwitch,
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
@@ -454,7 +457,6 @@ void main() {
       listenable.removeListener(onChanged);
       await repo.setStatDayResetHour(5);
       expect(notified, 1);
-      FushiDatabase.statDayResetHour = 0;
     });
   });
 
@@ -558,7 +560,9 @@ void main() {
         ),
         isTrue,
       );
-      // 登记点只有这几处：登记表、偏好仓库（统计日界 / 弹幕配置）、主题、服务端。
+      // 登记点只有这几处：登记表、偏好仓库（弹幕配置）、主题。统计日界 / 周起始日不是
+      // 镜像（按值经 StatCalendar 传，拍板 design-widget-profile-stat-window），服务端
+      // 也就没有登记点。
       final Map<String, int> registrations = _scan(
         RegExp(r'\.registerMirror\('),
       );
@@ -566,15 +570,11 @@ void main() {
         'lib/src/models/app_pref_mirrors.dart': 1,
         'lib/src/models/preferences_repository.dart': 1,
         'lib/src/models/theme_notifier.dart': 1,
-        '../packages/fushi_server/lib/src/server_prefs.dart': 1,
       });
       final String repo = _code(
         File('lib/src/models/preferences_repository.dart'),
       );
-      for (final String name in <String>[
-        "name: 'stats.dayBoundary'",
-        "name: 'video.danmakuConfig'",
-      ]) {
+      for (final String name in <String>["name: 'video.danmakuConfig'"]) {
         expect(repo.contains(name), isTrue, reason: name);
       }
     });
@@ -729,7 +729,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,
   'lib/src/pages/implementations/music/music_plugin_pages.dart': 1,
   'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/srs/srs_field_ai_action.dart': 1,
   'lib/src/pages/implementations/srs/srs_field_info_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_history_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_remote_review_page.dart': 1,

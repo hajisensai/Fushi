@@ -1,4 +1,4 @@
-// tests-for-changes: tools/browser-extension/** fushi/lib/i18n/** fushi/lib/src/models/theme_notifier.dart fushi/lib/src/utils/popup_theme_css.dart
+// tests-for-changes: tools/browser-extension/** fushi/i18n_src/** fushi/lib/src/models/theme_notifier.dart fushi/lib/src/utils/popup_theme_css.dart
 // The browser-extension gate result is keyed by what its node processes were
 // seen to read (tool/test_flow/local_gate_reads.dart): a change to any file
 // the run read -- wherever it is -- runs it again, with no input list to keep.
@@ -265,7 +265,7 @@ void main() {
         expect(
           r.reads!.paths,
           containsAll(<String>[
-            'fushi/lib/i18n',
+            'fushi/i18n_src',
             'fushi/lib/src/models/theme_notifier.dart',
             'fushi/lib/src/utils/popup_theme_css.dart',
             'packages/fushi_server/lib/src/admin/web_kit.g.dart',

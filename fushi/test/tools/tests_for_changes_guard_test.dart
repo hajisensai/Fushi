@@ -38,6 +38,11 @@ import '../helpers/scan_scope_scan.dart';
 /// 改成「从声明派生」之前 `docs/agent/fast-workflow.md`「合并后必跑」手抄的 59 条
 /// （`be8d97a2a2`）。派生清单必须是它的超集：哪条掉出去，就是判据把一条真在扫 Dart 源码树
 /// 的守卫漏判了。守卫被删 / 改名时从这里同步删掉。
+///
+/// 已移出：`fushi/test/i18n/i18n_completeness_test.dart`。i18n 按域拆分（拍板
+/// design-arch-i18n-split）后它只经 `tool/i18n_source.dart` 读 `fushi/i18n_src/`，不再扫
+/// `fushi/lib/i18n/`，也就不算扫 Dart 源码树的守卫；改 `fushi/i18n_src/**` 时仍经 import
+/// 闭包被选中。
 const List<String> _handListedMergeBatch = <String>[
   'fushi/test/build/helper_isolate_lifetime_guard_test.dart',
   'fushi/test/build/native_library_loader_guard_test.dart',
@@ -45,7 +50,6 @@ const List<String> _handListedMergeBatch = <String>[
   'fushi/test/database/package_schema_version_literal_guard_test.dart',
   'fushi/test/dictionary/parked_realm_host_registration_guard_test.dart',
   'fushi/test/focus/focus_architecture_static_test.dart',
-  'fushi/test/i18n/i18n_completeness_test.dart',
   'fushi/test/ios/info_plist_media_permission_guard_test.dart',
   'fushi/test/lookup/auto_read_surface_coverage_guard_test.dart',
   'fushi/test/lookup/popup_static_revision_dedup_guard_test.dart',

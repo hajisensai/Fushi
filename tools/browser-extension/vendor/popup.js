@@ -981,10 +981,23 @@ function buildSentenceContextPicker() {
 // 日文链：中文界面串里日文字体没有的简体字（「音调」的「调」）掉到别的字体，同一枚药丸
 // 里两种字形（反馈 9GSrEkVLai）。标上界面语言后由 :lang(zh) / :lang(ja) 规则接管。
 // 浏览器扩展没有注入 __fushiUiLanguage → 不标，维持原样。
+//
+// 同时打 data-fushi-ui：Dart 侧（dictionaryUiFontCss）按它把「软件界面字体」链接到这些
+// 节点——界面串走 UI 字体，不吃词典字体（反馈 0UA6WZpiYn：「未找到搜索结果」用了词典
+// 字体）。凡是弹窗里渲染 app i18n 串的节点（空态、提示条、菜单、面板）都必须经此函数
+// （innerHTML 拼串的走 uiTextAttrs）；全树守卫 tools/browser-extension/popup-ui-text-lang.test.js。
 function uiText(element) {
+    element.setAttribute('data-fushi-ui', '');
     const lang = window.__fushiUiLanguage;
     if (typeof lang === 'string' && lang) element.setAttribute('lang', lang);
     return element;
+}
+
+// uiText 的 innerHTML 版：返回可直接拼进开标签的属性串。lang 只放行 BCP-47 字符。
+function uiTextAttrs() {
+    const lang = window.__fushiUiLanguage;
+    const safe = (typeof lang === 'string' && /^[A-Za-z0-9-]+$/.test(lang)) ? lang : '';
+    return ' data-fushi-ui' + (safe ? ' lang="' + safe + '"' : '');
 }
 
 function el(tag, props = {}, children = []) {
@@ -4143,7 +4156,7 @@ function openCrossAppAudioPanel(idx) {
 function showInlineHint(button, message) {
     const stale = __fushiRootNode().querySelector('.inline-hint');
     if (stale) stale.remove();
-    const hint = el('div', { className: 'inline-hint', textContent: message });
+    const hint = uiText(el('div', { className: 'inline-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     const btnRect = button.getBoundingClientRect();
     const hintRect = hint.getBoundingClientRect();
@@ -4993,7 +5006,51 @@ const DICT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe
 const DICT_SANDBOX_FRAME_STYLE =
     'display:block;width:100%;height:0;border:0;background:transparent;color-scheme:normal;';
 
+// 沙箱文档拿不到宿主的明暗：不透明源 + 无 allow-same-origin，看不到宿主的 data-theme / CSS 变量；
+// prefers-color-scheme 又跟系统走、不跟 app（系统浅色 + app 深色时词典按浅色画，落在深色弹窗上）。
+// 所以宿主在生成沙箱文档时把明暗写进去：① <html data-theme> ② 词典 CSS / 内联 <style> 里的
+// prefers-color-scheme 媒体查询改写成恒真 / 恒假 ③ 辅助脚本里的 matchMedia 同样改写。
+// app 内 srcdoc 沙箱与浏览器扩展的两层 frame 都经 __dictSandboxDocument，一处收口。
+// 返回 'dark' / 'light'，找不到主题载体时 null（保持浏览器默认，不乱改）。
+function __dictSandboxHostTheme(host) {
+    try {
+        const carrier = (host && host.closest && host.closest('[data-theme]')) ||
+            (typeof __fushiContainer === 'function' && __fushiContainer()) ||
+            document.documentElement;
+        const theme = carrier && carrier.getAttribute && carrier.getAttribute('data-theme');
+        if (theme === 'dark' || theme === 'light') return theme;
+        const root = document.documentElement.getAttribute('data-theme');
+        return root === 'dark' || root === 'light' ? root : null;
+    } catch (_) {
+        return null;
+    }
+}
+
+// 把 (prefers-color-scheme: dark|light) 按宿主明暗换成恒真 (min-width:0px) / 恒假 (min-width:1000000px)。
+const DICT_SANDBOX_SCHEME_RE = /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi;
+function __dictSandboxRewriteScheme(text, theme) {
+    if (!theme) return `${text}`;
+    return `${text}`.replace(DICT_SANDBOX_SCHEME_RE, (_, v) =>
+        v.toLowerCase() === theme ? '(min-width:0px)' : '(min-width:1000000px)');
+}
+
+function __dictSandboxRewriteInlineStyles(html, theme) {
+    if (!theme) return html;
+    return `${html}`.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
+        (_, open, css, close) => open + __dictSandboxRewriteScheme(css, theme) + close);
+}
+
+function __dictSandboxMatchMediaShim(theme) {
+    if (!theme) return '';
+    return '<script>(function(){var t=' + JSON.stringify(theme) + ';var o=window.matchMedia;' +
+        'if(typeof o!=="function")return;' +
+        'var re=/\\(\\s*prefers-color-scheme\\s*:\\s*(dark|light)\\s*\\)/gi;' +
+        'window.matchMedia=function(q){return o.call(window,String(q).replace(re,function(_,v){' +
+        'return v.toLowerCase()===t?"(min-width:0px)":"(min-width:1000000px)";}));};})();</script>';
+}
+
 function __dictSandboxDocument(bodyHtml, dictName, host) {
+    const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
     try {
@@ -5001,13 +5058,17 @@ function __dictSandboxDocument(bodyHtml, dictName, host) {
         color = computed.color;
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
-    const dictCss = stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? '');
+    const dictCss = __dictSandboxRewriteScheme(
+        stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? ''), theme);
+    bodyHtml = __dictSandboxRewriteInlineStyles(bodyHtml, theme);
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
-    return '<!doctype html><html><head><meta charset="utf-8">' +
+    return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
+        '><head><meta charset="utf-8">' +
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(dictCss)}</style>` +
+        __dictSandboxMatchMediaShim(theme) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -6068,7 +6129,7 @@ function __fushiShowButtonTip(button) {
         __fushiBtnTipHideTimer = 0;
     }
     if (!__fushiBtnTipEl || !__fushiBtnTipEl.isConnected) {
-        __fushiBtnTipEl = el('div', { className: 'fushi-btn-tip' });
+        __fushiBtnTipEl = uiText(el('div', { className: 'fushi-btn-tip' }));
         __fushiOverlayParent().appendChild(__fushiBtnTipEl);
     }
     __fushiBtnTipEl.textContent = text;
@@ -6148,7 +6209,7 @@ function showNoAudioHint(button) {
     // 移除可能残留的旧提示，避免叠加。
     const stale = __fushiRootNode().querySelector('.audio-hint');
     if (stale) stale.remove();
-    const hint = el('div', { className: 'audio-hint', textContent: message });
+    const hint = uiText(el('div', { className: 'audio-hint', textContent: message }));
     __fushiOverlayParent().appendChild(hint);
     // 先量尺寸再定位：置于按钮上方居中，空间不足翻到下方，并夹在视口内。
     const btnRect = button.getBoundingClientRect();
@@ -7672,7 +7733,8 @@ function __fushiPopupEntryActionButton(selector) {
 }
 
 // 名字保留 MineFirstEntry：Dart（dictionary_popup_webview / gal 浮窗宿主）按名调用。
-window.fushiPopupMineFirstEntry = async function() {
+// 同步返回（不是 async）：滚轮监听要在同一帧里按「是否真的执行了」决定吞不吞这一格。
+window.fushiPopupMineFirstEntry = function() {
     const mineButton = __fushiPopupEntryActionButton('.mine-button');
     if (!mineButton || mineButton.disabled) {
         return false;
@@ -7687,7 +7749,7 @@ window.fushiPopupMineFirstEntry = async function() {
 // 手柄（Dart 侧 dictionaryPopup scope 派发，默认 Y）：播放当前词条（没移动过时是第一个
 // 词条）的发音。与 fushiPopupMineFirstEntry 同模板、同一套词条选择：点既有按钮复用其
 // 全部音源解析/回退/提示逻辑，绝不另起第二条音频桥。
-window.fushiPopupPlayFirstAudio = async function() {
+window.fushiPopupPlayFirstAudio = function() {
     const audioButton = __fushiPopupEntryActionButton('.audio-button');
     if (!audioButton || audioButton.disabled) {
         return false;
@@ -7696,8 +7758,54 @@ window.fushiPopupPlayFirstAudio = async function() {
     return true;
 };
 
+// 查词弹窗 scope 的动作 id（Dart 侧唯一登记源是 popup_settings_injection.dart 的
+// popupScopeJsActionIds；注入表 __fushiPopupKeyBindings / __fushiPopupWheelBindings 的
+// 键就是它们）。数组序 = 同一输入命中多条时的判定优先序。
+const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio'];
+
+// 执行一个弹窗动作，同步返回是否真的执行了。键盘 / 滚轮监听与 app 外宿主的手柄转发
+// （global_lookup_host.js gamepadAction）共用这一个执行体，不各写一份分派：
+//   · next / prev：只有词条焦点真的移动了（'moved'）才算执行；单词条 / 已到首尾是
+//     'blocked'，返回 false，调用方把这一下交还给页面（滚轮照常滚动内容）；
+//   · mine / audio：点当前词条的既有按钮（三态 / 单飞门 / 查重全在按钮 onclick 里，
+//     绝不另起第二条桥）；没有可点的按钮返回 false。
+window.fushiPopupRunAction = function(action) {
+    if (action === 'mine') return window.fushiPopupMineFirstEntry() === true;
+    if (action === 'audio') return window.fushiPopupPlayFirstAudio() === true;
+    if ((action === 'next' || action === 'prev') &&
+        typeof window.fushiFocusDictionaryEntryMove === 'function') {
+        return window.fushiFocusDictionaryEntryMove(action) === 'moved';
+    }
+    return false;
+};
+
+// 当前按下的修饰键集合（与 Dart 侧 ModifierKey.label 小写同名），键盘与滚轮共用。
+function fushiPopupPressedMods(e) {
+    const pressed = [];
+    if (e.altKey) pressed.push('alt');
+    if (e.ctrlKey) pressed.push('ctrl');
+    if (e.shiftKey) pressed.push('shift');
+    if (e.metaKey) pressed.push('meta');
+    return pressed;
+}
+
+// 在绑定表 cfg 里按 FUSHI_POPUP_ACTIONS 的顺序找第一个命中的动作：某条绑定满足
+// inputMatches(b)，且修饰键集合与 pressed **全等**（故 Ctrl+Enter 绝不会被
+// Ctrl+Shift+Enter 误触、Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。没有命中返回 null。
+function fushiPopupMatchAction(cfg, pressed, inputMatches) {
+    for (const action of FUSHI_POPUP_ACTIONS) {
+        const list = cfg[action];
+        if (Array.isArray(list) && list.some((b) => b && inputMatches(b) &&
+            Array.isArray(b.mods) && b.mods.length === pressed.length &&
+            b.mods.every((m) => pressed.indexOf(m) >= 0))) {
+            return action;
+        }
+    }
+    return null;
+}
+
 // 手柄右摇杆（Dart 侧连续派发）：滚动弹窗内容 dy CSS 像素（正=向下）。不走 wheel
-// 事件——那条路挂着词条导航绑定判定（__fushiEntryWheelBindings），纯滚动直接动
+// 事件——那条路挂着弹窗动作的滚轮绑定判定（__fushiPopupWheelBindings），纯滚动直接动
 // 文档滚动元素即可。
 window.fushiPopupScrollBy = function(dy) {
     const el = document.scrollingElement || document.documentElement;
@@ -7727,9 +7835,8 @@ const FUSHI_POPUP_KEY_DEFAULT_BINDINGS = {
     prev: [],
     audio: [],
 };
-// 本次 keydown 命中哪个弹窗动作：'mine' / 'next' / 'prev' / 'audio' / null。判据与滚轮那套同构：
-// 键名归一后相等，且当前按下的修饰键集合与某条绑定**全等**（故 Ctrl+Enter 绝不会被
-// Ctrl+Shift+Enter 误触）。
+// 本次 keydown 命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。判据与滚轮那套同构：
+// 键名归一后相等，且修饰键集合全等（fushiPopupMatchAction）。
 function fushiPopupKeyAction(e) {
     const raw = window.__fushiPopupKeyBindings;
     if (raw === null) return null;
@@ -7737,35 +7844,23 @@ function fushiPopupKeyAction(e) {
     // Flutter 侧 _webKeyName 的同款归一：全小写 + 去空格，空格键特判成 'space'。
     const name = e.key === ' ' ? 'space' : String(e.key || '').toLowerCase().replace(/ /g, '');
     if (!name) return null;
-    const pressed = [];
-    if (e.altKey) pressed.push('alt');
-    if (e.ctrlKey) pressed.push('ctrl');
-    if (e.shiftKey) pressed.push('shift');
-    if (e.metaKey) pressed.push('meta');
-    const matches = (list) => Array.isArray(list) && list.some((b) => b &&
-        String(b.key || '').toLowerCase() === name &&
-        Array.isArray(b.mods) && b.mods.length === pressed.length &&
-        b.mods.every((m) => pressed.indexOf(m) >= 0));
-    if (matches(cfg.mine)) return 'mine';
-    if (matches(cfg.next)) return 'next';
-    if (matches(cfg.prev)) return 'prev';
-    if (matches(cfg.audio)) return 'audio';
-    return null;
+    return fushiPopupMatchAction(cfg, fushiPopupPressedMods(e),
+        (b) => String(b.key || '').toLowerCase() === name);
 }
 // 扩展场景下本监听常驻在**宿主页面**的 document 上（弹窗是注入宿主页的 DOM，不是独立文档），
 // 所以每一层放行判据都要写足，绝不能在没有弹窗时吞掉网页自己的按键：
 //   · 输入框/可编辑区一律放行（宿主页的搜索框、弹窗自己的句子编辑框都靠这条）；
 //   · IME 组词期间放行（e.isComposing）——日语输入法的 Enter 是用来确认候选词的，抢了它
 //     就等于把输入法打坏，这在一个日语学习工具里是不可接受的回归；
-//   · 只有 fushiPopupMineFirstEntry() 真的点到了按钮（返回 true）才 preventDefault，
-//     没弹窗 / 按钮禁用时事件原样交还给页面。
+//   · 只有 fushiPopupRunAction() 真的执行了（制卡即 fushiPopupMineFirstEntry() 点到了
+//     按钮）才 preventDefault，没弹窗 / 按钮禁用 / 词条到首尾时事件原样交还给页面。
 function fushiPopupIsEditableTarget(t) {
     if (!t) return false;
     if (t.isContentEditable) return true;
     const tag = String(t.tagName || '').toUpperCase();
     return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
-window.__fushiPopupKeyListener = async function(e) {
+window.__fushiPopupKeyListener = function(e) {
     if (!e || e.isComposing || e.repeat) return;
     // 「选择音频源」菜单开着：按键归菜单（方向键 / Enter / Esc），弹窗动作不抢。
     if (window.__fushiAudioMenuOpen === true) return;
@@ -7773,17 +7868,9 @@ window.__fushiPopupKeyListener = async function(e) {
     const action = fushiPopupKeyAction(e);
     if (!action) return;
     let handled = false;
-    try {
-        if (action === 'mine') {
-            handled = (await window.fushiPopupMineFirstEntry()) === true;
-        } else if (action === 'audio') {
-            handled = (await window.fushiPopupPlayFirstAudio()) === true;
-        } else if (typeof window.fushiFocusDictionaryEntryMove === 'function') {
-            // 与 Alt+滚轮同一执行体：只有焦点真的移动了才算接管；单词条 / 已到首尾时返回
-            // 'blocked'，这一帧交还给页面（不吞按键）。
-            handled = window.fushiFocusDictionaryEntryMove(action) === 'moved';
-        }
-    } catch (_) { handled = false; }
+    // 与滚轮同一执行体（fushiPopupRunAction）：词条到首尾、没有可点的按钮时返回 false，
+    // 这一下交还给页面（不吞按键）。
+    try { handled = window.fushiPopupRunAction(action) === true; } catch (_) { handled = false; }
     if (handled) {
         e.preventDefault();
         e.stopPropagation();
@@ -10472,6 +10559,95 @@ function popupLoadingHoldRemaining(now, shownAt, minVisible) {
     return Math.max(0, minVisible - (now - shownAt));
 }
 
+// 拍板 design-clipboard-overlay-whole — 应用外覆盖窗根卡顶部的源文本条：整段文字（剪贴板 /
+// 选区）在卡上显示全文，点任意字在这张卡里原地重查（Yomitan 式扫描，与应用内查词页的
+// SourceLookupTextPanel 同一形态）。描述由宿主 Dart 每次渲染写进 window.__fushiSourceStrip
+// （global_lookup_render.dart，SourceLookupStrip.toRenderMap）：{chars: [...], highlight:
+// {start, length}}，没有条时为 null。分字、点字取后缀、高亮跨度、制卡例句全在 Dart
+// （clipboard_lookup_text_panel.dart / source_lookup_strip.dart）——这里只按 chars 逐字
+// 渲染、把被点的下标交回去，自己不切分、不算后缀，两个表面不会各写一套。
+// 应用内弹窗与浏览器扩展从不写这个全局，条不出现。
+const FUSHI_SOURCE_STRIP_ID = 'fushi-source-strip';
+var __fushiSourceStripLastHover = -1;
+
+function __fushiSourceStripLookup(strip, index) {
+    // 即时反馈：先只框住被点的那个字；宿主查完重渲时换成引擎命中的整词跨度。
+    strip.querySelectorAll('.fushi-source-strip-char.fushi-dict-highlight')
+        .forEach((n) => n.classList.remove('fushi-dict-highlight'));
+    const hit = strip.querySelector('[data-index="' + index + '"]');
+    if (hit) hit.classList.add('fushi-dict-highlight');
+    const bridge = window.flutter_inappwebview;
+    if (bridge && typeof bridge.callHandler === 'function') {
+        bridge.callHandler('sourceStripLookup', index);
+    }
+}
+
+function __fushiBuildSourceStrip(desc) {
+    const chars = desc && Array.isArray(desc.chars) ? desc.chars : null;
+    if (!chars || !chars.length) return null;
+    const hl = desc.highlight && typeof desc.highlight === 'object' ? desc.highlight : null;
+    const hlStart = hl && Number.isFinite(hl.start) ? hl.start : -1;
+    const hlEnd = hlStart >= 0 && Number.isFinite(hl.length) ? hlStart + hl.length : -1;
+    const strip = el('div', { id: FUSHI_SOURCE_STRIP_ID, className: 'fushi-source-strip' });
+    let firstLit = null;
+    chars.forEach((ch, i) => {
+        const lit = i >= hlStart && i < hlEnd;
+        // textContent（绝不 innerHTML）：剪贴板 / 前台程序的文字是不可信数据。
+        const span = el('span', {
+            className: 'fushi-source-strip-char' + (lit ? ' fushi-dict-highlight' : ''),
+            textContent: String(ch),
+        });
+        span.setAttribute('data-index', String(i));
+        if (lit && !firstLit) firstLit = span;
+        span.addEventListener('click', (e) => {
+            // 截住冒泡：文档级点击处理会把条上的点击当成「点了卡片外」。
+            e.preventDefault();
+            e.stopPropagation();
+            if (__fushiClickEndsTextSelection(e)) return;
+            __fushiSourceStripLastHover = i;
+            __fushiSourceStripLookup(strip, i);
+        });
+        // 按住 Shift 悬停 = 点字（与应用内源文本条同一手势）；同一个字只查一次。
+        span.addEventListener('mousemove', (e) => {
+            if (!e.shiftKey) { __fushiSourceStripLastHover = -1; return; }
+            if (__fushiSourceStripLastHover === i) return;
+            __fushiSourceStripLastHover = i;
+            __fushiSourceStripLookup(strip, i);
+        }, { passive: true });
+        strip.appendChild(span);
+    });
+    strip.__fushiFirstLit = firstLit;
+    return strip;
+}
+
+// 每次 renderPopup 都按当前描述重建（或摘掉）条。条挂在 #entries-container 之前，是词条
+// 容器的兄弟：换 innerHTML 不碰它，宿主量的 body 高度把它算进卡片尺寸。
+function __fushiRenderSourceStrip(container) {
+    const parent = container && container.parentNode;
+    if (!parent) return;
+    const old = parent.querySelector('#' + FUSHI_SOURCE_STRIP_ID);
+    if (old) old.remove();
+    __fushiSourceStripLastHover = -1;
+    const strip = __fushiBuildSourceStrip(window.__fushiSourceStrip);
+    if (!strip) return;
+    parent.insertBefore(strip, container);
+    // 条在自己的限高视口里滚：命中的字不在视口内时只滚条本身把它露出来。
+    const lit = strip.__fushiFirstLit;
+    if (lit && strip.scrollHeight > strip.clientHeight) {
+        const top = lit.offsetTop - strip.offsetTop;
+        if (top < strip.scrollTop || top + lit.offsetHeight > strip.scrollTop + strip.clientHeight) {
+            strip.scrollTop = Math.max(0, top - (strip.clientHeight - lit.offsetHeight) / 2);
+        }
+    }
+}
+
+// 指针是否落在源文本条里（条有自己的点字 / Shift 悬停，不走正文取词与卡外点击）。
+function __fushiInSourceStrip(e) {
+    const t0 = __fushiEventTarget(e);
+    const t = t0 && t0.nodeType === Node.TEXT_NODE ? t0.parentElement : t0;
+    return !!(t && typeof t.closest === 'function' && t.closest('.fushi-source-strip'));
+}
+
 window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
@@ -10540,6 +10716,7 @@ window.renderPopup = function() {
     updateEffectiveDictColumns();
     const container = __fushiContainer();
     if (!container) { _firePopupRendered(); return; }
+    __fushiRenderSourceStrip(container);
 
     const entries = window.lookupEntries;
     // TODO-094 S5: a kanji-dictionary card may be present even with NO term
@@ -10579,10 +10756,11 @@ window.renderPopup = function() {
         // 整块在容器里水平垂直居中（.no-results 跨满所有分栏，见 popup.css）。旧版
         // 是一枚彩色 emoji 放大镜，各平台字形不同、不随主题变色。
         const hint = window._noResultsHint;
+        const ui = uiTextAttrs();
         container.innerHTML = '<div class="no-results">'
             + '<div class="no-results-icon">' + iconSvg('searchOff') + '</div>'
-            + '<div class="no-results-title">' + (window._noResultsMessage || 'No results found.') + '</div>'
-            + (hint ? '<div class="no-results-hint">' + hint + '</div>' : '')
+            + '<div class="no-results-title"' + ui + '>' + (window._noResultsMessage || 'No results found.') + '</div>'
+            + (hint ? '<div class="no-results-hint"' + ui + '>' + hint + '</div>' : '')
             + '</div>';
         window._renderedGlossaryCounts = [];
         _firePopupRendered();
@@ -11114,38 +11292,29 @@ function popupAncestorAbsorbsVerticalWheel(target, deltaPx) {
     }
     return false;
 }
-// 查词弹窗「上/下一个词条」的滚轮绑定（Yomitan 的 Next/Previous entry）。默认
-// Alt+滚轮下 = 下一条、Alt+滚轮上 = 上一条；in-app 由 popup_settings_injection 注入
-// window.__fushiEntryWheelBindings 覆盖成用户在「快捷键」设置里配的绑定（动作
-// ShortcutAction.popupNextEntry / popupPrevEntry）。浏览器扩展没有那条注入通道，
-// 就吃这里的默认值。
-const FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS = {
+// 查词弹窗 scope 的滚轮绑定（scope 全部动作：上/下一个词条 = Yomitan 的 Next/Previous
+// entry，默认 Alt+滚轮下/上；制卡 / 发音默认不绑）。in-app 与 app 外由
+// popup_settings_injection 注入 window.__fushiPopupWheelBindings 覆盖成用户在「快捷键」
+// 设置里配的绑定；浏览器扩展没有那条注入通道，就吃这里的默认值。
+const FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS = {
+    mine: [],
     next: [{ dir: 'down', mods: ['alt'] }],
     prev: [{ dir: 'up', mods: ['alt'] }],
+    audio: [],
 };
-// 本次 wheel 事件命中哪个词条导航动作：'next' / 'prev' / null。
-// 判据：deltaY 的符号给方向，当前按下的修饰键集合必须与某条绑定**全等**（故
-// Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。裸滚轮永远留给内容滚动，绝不劫持。
-function popupEntryWheelAction(e) {
-    const raw = window.__fushiEntryWheelBindings;
+// 本次 wheel 事件命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。
+// 判据：deltaY 的符号给方向，修饰键集合全等（fushiPopupMatchAction）。裸滚轮永远留给
+// 内容滚动，绝不劫持。
+function popupWheelAction(e) {
+    const raw = window.__fushiPopupWheelBindings;
     const cfg = (raw && typeof raw === 'object')
         ? raw
-        : FUSHI_ENTRY_WHEEL_DEFAULT_BINDINGS;
+        : FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS;
     const dir = e.deltaY > 0 ? 'down' : (e.deltaY < 0 ? 'up' : null);
     if (!dir) return null;
-    const pressed = [];
-    if (e.altKey) pressed.push('alt');
-    if (e.ctrlKey) pressed.push('ctrl');
-    if (e.shiftKey) pressed.push('shift');
-    if (e.metaKey) pressed.push('meta');
+    const pressed = fushiPopupPressedMods(e);
     if (pressed.length === 0) return null;
-    const matches = (list) => Array.isArray(list) && list.some((b) => b &&
-        b.dir === dir && Array.isArray(b.mods) &&
-        b.mods.length === pressed.length &&
-        b.mods.every((m) => pressed.indexOf(m) >= 0));
-    if (matches(cfg.next)) return 'next';
-    if (matches(cfg.prev)) return 'prev';
-    return null;
+    return fushiPopupMatchAction(cfg, pressed, (b) => b.dir === dir);
 }
 /* BUG-1078: this listener is non-passive by necessity (it preventDefault()s to
    re-implement popup scrolling), but a RESIDENT non-passive document wheel
@@ -11173,17 +11342,15 @@ const __fushiPopupWheelListener = (e) => {
     // 横滚、祖先自己能滚、词条导航 blocked）只是「不接管滚动」，事件却会继续冒到站点——
     // b 站播放器在祖先上监听 wheel 调音量。只截传播、不 preventDefault，原生滚动照常。
     if (scroller && inExtensionContentScript) e.stopPropagation();
-    // 词条导航先于一切滚动处理判定（否则 ctrlKey 早退会吃掉 Ctrl 系绑定）。只有
-    // 焦点真的移动了（返回 'moved'）才吞掉事件：单词条 / 已到首尾时返回 'blocked'，
-    // 这一帧继续走下面的正常滚动，弹窗不会「按住 Alt 就滚不动」。作用域判据由上面
-    // 的前置早退保证：走到这里的滚轮要么在弹窗 shadow 内（扩展），要么整份文档就是
-    // 弹窗（in-app）。
-    const entryAction = popupEntryWheelAction(e);
-    if (entryAction && typeof window.fushiFocusDictionaryEntryMove === 'function') {
-        if (window.fushiFocusDictionaryEntryMove(entryAction) === 'moved') {
-            e.preventDefault();
-            return;
-        }
+    // 弹窗动作的滚轮绑定先于一切滚动处理判定（否则 ctrlKey 早退会吃掉 Ctrl 系绑定）。
+    // 只有动作真的执行了（fushiPopupRunAction 返回 true）才吞掉事件：单词条 / 已到首尾、
+    // 没有可点的制卡 / 发音按钮时，这一帧继续走下面的正常滚动，弹窗不会「按住 Alt 就
+    // 滚不动」。作用域判据由上面的前置早退保证：走到这里的滚轮要么在弹窗 shadow 内
+    // （扩展），要么整份文档就是弹窗（in-app）。
+    const popupAction = popupWheelAction(e);
+    if (popupAction && window.fushiPopupRunAction(popupAction) === true) {
+        e.preventDefault();
+        return;
     }
     // Ignore zoom gestures (ctrl+wheel / pinch) and predominantly-horizontal wheels.
     if (e.ctrlKey) return;
@@ -11649,6 +11816,8 @@ function __fushiPopupClick(e) {
     // 不在任何弹窗内部选择器内，点/拖它会落到本函数末尾的 tapOutside 关窗（用户报「拖动关窗」）。
     // 这里显式豁免：点/拖把手绝不关窗。app 内弹窗文档里无此元素，closest 永不命中 → no-op。
     if (target?.closest?.('#fushi-popup-resize-grip')) return;
+    // 源文本条（应用外覆盖窗根卡）的字自带点字处理；条的留白同样不是「卡片外」。
+    if (target?.closest('.fushi-source-strip')) return;
     // TODO-1189 — audio/mine/favorite are per-entry action buttons; a click on any
     // of them must NEVER reach the document dismiss path. .favorite-button was
     // missing here, so tapping ☆ on a PARENT card fell through to the .entry
@@ -11749,6 +11918,8 @@ function __fushiPopupScanAt(x, y) {
 }
 function __fushiPopupMouseMove(e) {
     if (!__fushiEventInsidePopup(e)) return;
+    // 源文本条上的 Shift 悬停由条自己换起点重查，不当成正文取词压嵌套子卡。
+    if (__fushiInSourceStrip(e)) { __fushiPopupCancelScanDelay(); return; }
     // 浏览器扩展里查词触发键可配置（content.js 注入 __fushiScanModifierHeld，反馈 ulS75hVkAK）；
     // app 内没有这个钩子，仍是 Shift。
     var scanHeld = typeof window.__fushiScanModifierHeld === 'function'

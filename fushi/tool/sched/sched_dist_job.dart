@@ -830,6 +830,7 @@ class _Unit {
     weightMs: unit.weightMs,
     platforms: unit.platform == null ? null : <DistPlatform>{unit.platform!},
     capabilities: unit.capabilities,
+    memHeavy: unit.memHeavy,
   );
 }
 

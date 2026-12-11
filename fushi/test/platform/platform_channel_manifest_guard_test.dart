@@ -16,6 +16,11 @@
 // `tool/gen_platform_channels.dart` 生成。本守卫保证：生成物不过期；任何语言里开通道的
 // 构造调用都不手写未登记的名字；清单声明的每个平台确实有原生侧；登记了方法的通道各端
 // 都经生成的分发骨架收发；Android 每个 Flutter 引擎都经生成的绑定入口装通道。
+// 整仓源码解析进语法树，单个 tester 就占数 GB：按重型套件切批（dist_plan.dart
+// kDistMemHeavyTag，BUG-5993）。
+@Tags(<String>['mem-heavy'])
+library;
+
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart'

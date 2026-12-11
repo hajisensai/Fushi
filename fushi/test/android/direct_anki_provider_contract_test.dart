@@ -90,8 +90,31 @@ const Map<String, String> _javaFixtures = <String, String>{
 package android.content;
 import android.content.pm.PackageManager;
 public abstract class Context {
+    public static final int MODE_PRIVATE = 0;
+    private final java.util.Map<String, SharedPreferences> prefs = new java.util.HashMap<>();
     public abstract PackageManager getPackageManager();
     public abstract ContentResolver getContentResolver();
+    // AnkiDroidTarget 读「Anki 应用」的指定：内存版足够（没有指定 = 自动）。
+    public SharedPreferences getSharedPreferences(String name, int mode) {
+        return prefs.computeIfAbsent(name, k -> new SharedPreferences());
+    }
+}
+''',
+  'android/content/SharedPreferences.java': r'''
+package android.content;
+import java.util.HashMap;
+import java.util.Map;
+public class SharedPreferences {
+    private final Map<String, String> values = new HashMap<>();
+    public String getString(String key, String fallback) {
+        return values.containsKey(key) ? values.get(key) : fallback;
+    }
+    public Editor edit() { return new Editor(); }
+    public class Editor {
+        public Editor putString(String key, String value) { values.put(key, value); return this; }
+        public Editor remove(String key) { values.remove(key); return this; }
+        public void apply() {}
+    }
 }
 ''',
   'android/content/ContentResolver.java': r'''

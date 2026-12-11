@@ -13,6 +13,8 @@
 //    on a node with a memBudgetMb, what one batch of the job books there
 //    (SchedJob.memMbOn: what it measured there, else an estimate held to
 //    the budget, so only a measurement can exceed it) within that budget
+//    (its booking there, SchedJob.bookMbOn, is that held to the node's
+//    room, so it never outgrows an empty node: BUG-6031)
 //    -- a job past a node's limit cannot run there at all: it is not queued for it, not counted in its
 //    ETA, and every kind of job is judged by this one rule (2026-12-02: a
 //    full analyze booking 14 GB queued for the 10 GB workers as "remote
@@ -585,7 +587,9 @@ String? _scopeBar(SchedJob job, SchedNode node) {
   final Set<String>? only = job.nodes;
   if (only != null && !only.contains(node.name)) return 'not in job nodes';
   if (node.local && !job.localAllowed) return 'local not allowed';
-  if (!node.local && !job.remoteAllowed) return 'remote not allowed';
+  if (!node.local && !job.remoteAllowed) {
+    return job.remoteWhy ?? 'remote not allowed';
+  }
   return null;
 }
 
@@ -661,7 +665,10 @@ typedef _Slot = ({int slot, bool light});
 /// its memory for others), or null when [_slotFor] has one: a
 /// worktree-exclusive run of the same worktree is on this machine, the
 /// booking does not fit next to what runs there, or every slot is taken.
-/// A job past the node's limit never gets here ([_memoryLimitBar]).
+/// A job past the node's limit never gets here ([_memoryLimitBar]); what it
+/// books is held to the node's room ([SchedJob.bookMbOn]), so with nothing
+/// else booked there it always fits and a memory wait here is only ever
+/// for other work to end (BUG-6031).
 ({SchedWaitKind kind, String why})? _slotBar(
   SchedJob job,
   SchedNode node,
@@ -703,8 +710,8 @@ typedef _Slot = ({int slot, bool light});
   if (!lane && free <= 0) {
     return (kind: SchedWaitKind.slots, why: 'all ${node.slots} slots busy');
   }
-  final int? budget = node.memBudgetMb;
-  final int need = job.memMbOn(node);
+  final int? budget = node.memRoomOrBudgetMb;
+  final int need = job.bookMbOn(node);
   if (budget != null &&
       !schedBudgetFits(
         node,
@@ -731,14 +738,17 @@ typedef _Slot = ({int slot, bool light});
 /// starting a local task (sched_daemon.dart _fitsBudget) both ask this.
 /// Slots someone else holds on a remote node carry memory nobody here
 /// booked: the node's worker admits by what the machine really has
-/// (worker_proc.sh wp_mem_admit).
+/// (worker_proc.sh wp_mem_admit). A remote node's budget here is held to
+/// its room (SchedNode.memRoomOrBudgetMb): what its worker admits with no
+/// fushi work there, which already counts this scheduler's own work there
+/// as free, so the bookings of that work are summed against it.
 bool schedBudgetFits(
   SchedNode node, {
   required int bookedMb,
   required int needMb,
   int reservedMb = 0,
 }) {
-  final int? budget = node.memBudgetMb;
+  final int? budget = node.memRoomOrBudgetMb;
   return budget == null ||
       bookedMb + node.foreignBookedMb + needMb <= budget - reservedMb;
 }
@@ -815,13 +825,17 @@ List<SchedUnit> _cut(
       ),
     ];
   }
+  // No more heavy suites than the batch's ceiling there holds
+  // (schedMemHeavyMost): the rest wait for the next batches.
+  final int heavyMost = schedMemHeavyMost(_batchCeilingMb(job, node));
+  final List<SchedUnit> pool = _heavyHeld(eligible, heavyMost);
   final int budget = distChunkBudgetMs(
     remainingEligibleMs: _weightOf(eligible),
     speed: _speedOf(node.speed),
     liveSpeedSum: otherSpeedSum + 1 / node.speed,
   );
   final Map<DistUnit, SchedUnit> back = Map<DistUnit, SchedUnit>.identity();
-  for (final SchedUnit u in eligible) {
+  for (final SchedUnit u in pool) {
     back[DistUnit(
           path: u.path,
           weightMs: u.weightMs,
@@ -839,10 +853,28 @@ List<SchedUnit> _cut(
   if (most == null) return units;
   // Its worker refused a bigger batch of this job for memory: what fits,
   // the units only some nodes may run first (SchedJob.memShortUnits).
-  return <SchedUnit>[
-    ...eligible.where((SchedUnit u) => u.pinned),
+  return _heavyHeld(<SchedUnit>[
+    ...pool.where((SchedUnit u) => u.pinned),
     ...units.where((SchedUnit u) => !u.pinned),
-  ].take(most).toList();
+  ], heavyMost).take(most).toList();
+}
+
+/// The ceiling a batch of [job] runs under on [node]: the kind's, held to
+/// the node's budget (sched_model.dart schedRemoteCapMb, whose limit the
+/// budget is; this machine: its budget too).
+int _batchCeilingMb(SchedJob job, SchedNode node) {
+  final int? budget = node.memBudgetMb;
+  return budget != null && budget < job.capMb ? budget : job.capMb;
+}
+
+/// [units] in order, without the [SchedUnit.memHeavy] ones past the first
+/// [most].
+List<SchedUnit> _heavyHeld(List<SchedUnit> units, int most) {
+  int heavy = 0;
+  return <SchedUnit>[
+    for (final SchedUnit u in units)
+      if (!u.memHeavy || ++heavy <= most) u,
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -957,7 +989,7 @@ class _Round {
       if (!r.reserving || identical(r, s)) continue;
       if (_memoryLimitBar(r.job, local) != null) continue;
       if (!holdsAgainst(r, s)) continue;
-      sum += r.job.memMbOn(local);
+      sum += r.job.bookMbOn(local);
     }
     return sum;
   }
@@ -1101,7 +1133,7 @@ class _Round {
   }
 
   SchedPlacement start(_JobState s, _Choice c, String? duplicateOf) {
-    final int mem = s.job.memMbOn(c.node);
+    final int mem = s.job.bookMbOn(c.node);
     runs.add(
       _Run(
         job: s.job.id,
@@ -1229,6 +1261,7 @@ SchedJob _jobWith(
   runningSpeculative: runningSpeculative,
   localAllowed: j.localAllowed,
   remoteAllowed: j.remoteAllowed,
+  remoteWhy: j.remoteWhy,
   nodes: j.nodes,
   avoid: j.avoid,
   memMb: j.memMb,

@@ -958,21 +958,19 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       ocrAvailable: ocr,
     );
     if (items.isEmpty) return;
-    final RenderBox? overlay =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final Offset at =
+    // 没有指针坐标（键盘 / 手柄唤出）时锚在网页视图（或本页）中央；窗口坐标到菜单
+    // 路由 Overlay 的换算由 showFushiContextMenu 做。
+    final RenderObject? fallbackBox = _webViewBox ?? context.findRenderObject();
+    final Offset? at =
         globalPosition ??
-        (_webViewBox?.localToGlobal(_webViewBox!.size.center(Offset.zero)) ??
-            overlay.size.center(Offset.zero));
-    final Offset local = overlay.globalToLocal(at);
+        (fallbackBox is RenderBox && fallbackBox.hasSize
+            ? fallbackBox.localToGlobal(fallbackBox.size.center(Offset.zero))
+            : null);
+    if (at == null) return;
     final WebBrowserContextMenuItem? picked =
-        await showFushiMenu<WebBrowserContextMenuItem>(
+        await showFushiContextMenu<WebBrowserContextMenuItem>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromLTWH(local.dx, local.dy, 0, 0),
-            Offset.zero & overlay.size,
-          ),
+          globalPosition: at,
           items: <PopupMenuEntry<WebBrowserContextMenuItem>>[
             for (final WebBrowserContextMenuItem item in items)
               FushiPopupMenuItem<WebBrowserContextMenuItem>(

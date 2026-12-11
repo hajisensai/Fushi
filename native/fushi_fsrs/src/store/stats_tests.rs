@@ -689,9 +689,10 @@ fn home_today_by_deck_and_recent_window() {
     assert_eq!(r["todayByDeck"], json!({"child": 1}));
 }
 
-/// 桌面小组件：学习 / 重学卡此刻之后的到期时刻、明天到期的复习卡数——只算没暂停、今天没搁置、不按回忆率排队的卡。
+/// 桌面小组件：学习 / 重学卡此刻之后的到期时刻——只算没暂停、今天没搁置的卡；复习卡、新卡不在内（明天的计数由
+/// 小组件在日界那一刻跑一次 `study` 得到，见 srs_db_store.dart `deckSummariesAt`）。
 #[test]
-fn widget_learning_due_ats_and_reviews_next_day() {
+fn widget_learning_due_ats() {
     let now = jst(2026, 11, 4, 21);
     let today = JST.index(now);
     let card = |id: &'static str, state: State| C {
@@ -762,7 +763,6 @@ fn widget_learning_due_ats_and_reviews_next_day() {
         .collect();
     at.sort();
     assert_eq!(at, vec![now + 9, now + 60_000]);
-    assert_eq!(r["reviewsNextDay"], 2);
 }
 
 /// 带系列的出处（反馈 MCJLSBR5Wg；删除前 Dart `SrsStatsData.sourceShares` 的 `seriesTitle ?? title`）：制卡来源按

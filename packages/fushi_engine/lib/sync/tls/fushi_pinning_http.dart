@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart' show normalizeCertFingerprint;
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:crypto/crypto.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:http/io_client.dart';
 
 /// 把 [InternetAddress]/证书 DER 的 SHA-256 算成小写 hex、冒号分隔（aa:bb:..）。
@@ -61,7 +62,7 @@ HttpClient createPinnedHttpClient({
   required String expectedFingerprint,
   Duration? connectionTimeout,
 }) {
-  final HttpClient client = HttpClient();
+  final HttpClient client = createTrustedHttpClient();
   if (connectionTimeout != null) {
     client.connectionTimeout = connectionTimeout;
   }

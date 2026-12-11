@@ -85,7 +85,7 @@ void main() {
       ...ids,
       'missing-note',
     ], SrsFieldKeys.noteSource);
-    final Map<String, SrsNoteView?> views = await s.notes(ids);
+    final Map<String, SrsNoteView?> views = await s.notesForTesting(ids);
     expect(got.keys.toSet(), <String>{
       for (final String id in ids)
         if (views[id]!.source != null) id,
@@ -143,7 +143,7 @@ void main() {
     const int slice = 1000;
     counter.bytes = 0;
     final Stopwatch whole = Stopwatch()..start();
-    await s.notes(ids.sublist(0, slice));
+    await s.notesForTesting(ids.sublist(0, slice));
     whole.stop();
     final int wholePerNote = counter.bytes ~/ slice;
     // ignore: avoid_print

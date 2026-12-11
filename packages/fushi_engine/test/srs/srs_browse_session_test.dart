@@ -166,7 +166,9 @@ void main() {
           case 10:
             // 换笔记类型：字段排布、模板（卡）都换了。
             final SrsNoteTypeView from = (await s.noteType(
-              (await s.notes(<String>[row.noteId]))[row.noteId]!.noteTypeId,
+              (await s.notesForTesting(<String>[
+                row.noteId,
+              ]))[row.noteId]!.noteTypeId,
             ))!;
             final SrsNoteTypeView to = types.firstWhere(
               (SrsNoteTypeView v) => v.id != from.id,

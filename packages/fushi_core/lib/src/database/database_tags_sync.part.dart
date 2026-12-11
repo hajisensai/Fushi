@@ -1569,6 +1569,33 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<String?> _prefValueOf(String key) =>
       (this as FushiDatabase).getPref(key);
 
+  /// 写入侧的统计历法：**激活配置**的「今日」重置整点与周起始日，与
+  /// [resolveActiveProfileId] 一样现读偏好表（偏好表 = 激活配置的 live 值），不经任何
+  /// 进程级静态镜像，也不要求本连接的偏好缓存已装载——后台 isolate 连接、无头进程、
+  /// 纯 DB 测试里的写入同样按库里那份设置派生 dateKey。
+  ///
+  /// DB 层派生 dateKey 的写入口（`addActivityEvent` / `insertGalgameSession` /
+  /// `recordMiningEvent` / 编辑会话）一律经它：这些行盖的 `profile_id` 也是激活配置，
+  /// 日界与归属出自同一张表。
+  Future<StatCalendar> resolveActiveStatCalendar() async {
+    Object? decoded(String? raw) =>
+        raw == null ? null : PrefCodec.decodeUntyped(raw);
+    return StatCalendar(
+      dayResetHour: StatCalendar.normalizeDayResetHour(
+        decoded(await _prefValueOf(kStatDayResetHourPrefKey)),
+      ),
+      weekStartDay: StatCalendar.normalizeWeekStartDay(
+        decoded(await _prefValueOf(kStatWeekStartPrefKey)),
+      ),
+    );
+  }
+
+  /// [at] 按激活配置的统计历法所属的统计日（[resolveActiveStatCalendar] 的 dateKey）。
+  /// 只有库句柄的写入方（查词计数、制卡历史、收藏）记「今天」时用它，与 DB 层自己派生
+  /// dateKey 的写入口同一个来源。
+  Future<String> resolveActiveStatDateKey(DateTime at) async =>
+      (await resolveActiveStatCalendar()).dateKeyOf(at);
+
   /// 当前激活的 Profile id（统计分区键的**唯一**解析点）。
   ///
   /// 读 `active_profile_id` 偏好并验证该 Profile 还在；不在 / 缺失时退到最早建的

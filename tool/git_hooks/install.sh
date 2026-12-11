@@ -45,8 +45,10 @@ fi
 # registers them (tool/setup_worktree.ps1 and tool/bootstrap.sh both run this
 # script); guard: fushi/test/tools/git_merge_driver_registration_guard_test.dart.
 # Without a registration git falls back to its built-in line merge for the file.
-#   fushi-i18n-json   fushi/lib/i18n/*.i18n.json, merged by key
 #   fushi-bugs-index  docs/BUGS.md, merged by index row (count line regenerated)
+# (The UI strings had a key-level driver, fushi-i18n-json, until their source
+# was split by domain into fushi/i18n_src/; older refs' installers still
+# register it, which is harmless -- no attribute of this tree names it.)
 #
 # `git config` rewrites the whole shared config file on every write (through
 # config.lock and a rename), so installers running side by side (parallel
@@ -55,19 +57,13 @@ fi
 # literally: the guards read them from this file).
 config_differs() { [ "$(git config --get "$1" || true)" != "$2" ]; }
 if [ "$mode" = install ]; then
-if config_differs merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"; then
-  git config merge.fushi-i18n-json.name "Fushi i18n JSON key-level merge"
-fi
-if config_differs merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"; then
-  git config merge.fushi-i18n-json.driver "sh tool/git_hooks/i18n_merge_driver.sh %O %A %B"
-fi
 if config_differs merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"; then
   git config merge.fushi-bugs-index.name "Fushi BUGS.md index row-level merge"
 fi
 if config_differs merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"; then
   git config merge.fushi-bugs-index.driver "sh tool/git_hooks/bugs_index_merge_driver.sh %O %A %B"
 fi
-echo "OK merge drivers registered (fushi-i18n-json, fushi-bugs-index)"
+echo "OK merge drivers registered (fushi-bugs-index)"
 fi
 
 hooks=$(git rev-parse --path-format=absolute --git-path hooks)

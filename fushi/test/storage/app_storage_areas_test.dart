@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
         ManagedArea,
         ManagedAreaTable,
         fushiDatabaseFileName,
+        kRestorePointsDirName,
         managedLedgerAreaIds;
 import 'package:fushi/src/storage/export_directory.dart'
     show kLegacyExportDirectoryName;
@@ -458,6 +459,11 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 主库与复习库的还原点（回滚 / 保留策略归还原点自己的流程，存储页只读）。
+      kRestorePointsDirName: (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       // 复习库（当前协议 4 的库与封存的协议 3 库）。
       'srs4.db': (StorageCategoryId.database, StorageEntryDeletability.no),
       'srs.db': (StorageCategoryId.database, StorageEntryDeletability.no),
@@ -619,6 +625,10 @@ void main() {
           StorageEntryDeletability.cacheBulk,
         ),
         'srs_remote_media': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
+        'fushi_webview_body': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),

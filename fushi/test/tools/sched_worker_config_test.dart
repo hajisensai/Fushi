@@ -219,9 +219,11 @@ void main() {
       int? marked,
       String stderr = '',
       bool printedNothing = false,
+      bool exitLineSent = false,
     }) => distRemoteEnd(
       ssh,
-      marked: marked,
+      marked: marked == null ? null : DistExitStatus(code: marked),
+      exitLineSent: exitLineSent,
       printedNothing: printedNothing,
       stderr: stderr,
     );
@@ -278,12 +280,12 @@ void main() {
         ..add('a')
         ..add('$exit 0');
       expect(out, <String>['a']);
-      expect(tail.marked, 0);
+      expect(tail.marked, const DistExitStatus(code: 0));
       tail.add('b');
       expect(out, <String>['a', '$exit 0', 'b']);
       expect(tail.marked, isNull);
       tail.add('$exit 1');
-      expect(tail.marked, 1);
+      expect(tail.marked, const DistExitStatus(code: 1));
       // No nonce sent: nothing is an exit line.
       final List<String> plain = <String>[];
       final DistExitTail none = DistExitTail(null, plain.add)..add('$exit 0');
@@ -301,7 +303,14 @@ void main() {
         distRemoteNoAnswer(const DistRemoteAbnormal(-1)),
         contains('ended abnormally (ssh exit -1'),
       );
-      expect(distRemoteNoAnswer(const DistRemoteMarked(255)), isNull);
+      expect(
+        distRemoteNoAnswer(const DistRemoteNoExitLine(0)),
+        contains('its exit line never came (ssh exit 0)'),
+      );
+      expect(
+        distRemoteNoAnswer(const DistRemoteMarked(DistExitStatus(code: 255))),
+        isNull,
+      );
       expect(distRemoteNoAnswer(const DistRemoteUnmarked(1)), isNull);
     });
 
@@ -362,6 +371,85 @@ void main() {
             .code,
         kDistShimBusy,
       );
+    });
+
+    test('the exit line says how the work ended in the same line as its '
+        'code: past its ceiling, the OOM killer; a SIGKILL from outside is '
+        'in the code (BUG-5993)', () {
+      expect(
+        line.status('$exit 0 $kDistExitOverCapField=12288/13001'),
+        const DistExitStatus(code: 0, overCap: (capMb: 12288, seenMb: 13001)),
+      );
+      expect(
+        line.status('$exit 1 $kDistExitOomKillField=2'),
+        const DistExitStatus(code: 1, oomKills: 2),
+      );
+      expect(
+        line.status(
+          '$exit 143 $kDistExitOverCapField=1/2 $kDistExitOomKillField=0',
+        ),
+        const DistExitStatus(
+          code: 143,
+          overCap: (capMb: 1, seenMb: 2),
+          oomKills: 0,
+        ),
+      );
+      // A newer worker's field is passed over; a malformed known one, a
+      // repeated one or a stray word makes the line output.
+      expect(line.status('$exit 0 later=7'), const DistExitStatus(code: 0));
+      expect(line.status('$exit 0 $kDistExitOverCapField=12288'), isNull);
+      expect(
+        line.status(
+          '$exit 0 $kDistExitOomKillField=1 $kDistExitOomKillField=1',
+        ),
+        isNull,
+      );
+      expect(line.status('$exit 0 over-cap'), isNull);
+      expect(line.status('$exit 0  $kDistExitOomKillField=1'), isNull);
+      // 137 / 247 the sampler did not cause: a SIGKILL from outside.
+      expect(const DistExitStatus(code: 137).killedExit, 137);
+      expect(const DistExitStatus(code: 247).killedExit, 247);
+      expect(const DistExitStatus(code: 1).killedExit, isNull);
+      expect(
+        const DistExitStatus(
+          code: 137,
+          overCap: (capMb: 1, seenMb: 2),
+        ).killedExit,
+        isNull,
+      );
+      // Streamed, the fields come with the code.
+      final DistExitTail tail = DistExitTail(line, (String _) {})
+        ..add('{"type":"done"}')
+        ..add('$exit 0 $kDistExitOverCapField=12288/13001');
+      expect(tail.marked?.overCap, (capMb: 12288, seenMb: 13001));
+      expect(
+        (end(0, marked: 0) as DistRemoteMarked).status,
+        const DistExitStatus(code: 0),
+      );
+    });
+
+    test('a step sent a nonce whose work ran and brought no exit line: how '
+        'it ended was lost, no verdict -- never ssh\'s 0 (BUG-5993)', () {
+      expect(end(0, exitLineSent: true), isA<DistRemoteNoExitLine>());
+      expect(end(1, exitLineSent: true), isA<DistRemoteNoExitLine>());
+      // A turn-down before the work starts prints nothing on stdout and
+      // exits non-zero: its tag stands.
+      expect(
+        (end(
+                  1,
+                  exitLineSent: true,
+                  stderr: 'busy: paused\n',
+                  printedNothing: true,
+                )
+                as DistRemoteUnmarked)
+            .code,
+        kDistShimBusy,
+      );
+      // The link and a signal are what they were.
+      expect(end(255, exitLineSent: true), isA<DistRemoteConnectionLost>());
+      expect(end(-1, exitLineSent: true), isA<DistRemoteAbnormal>());
+      // No nonce sent (an older shim): ssh's code, as before.
+      expect((end(0) as DistRemoteUnmarked).code, 0);
     });
 
     test('temp directory lines are read back (BUG-5973)', () {
@@ -740,83 +828,57 @@ void main() {
     });
   });
 
-  test('a worker\'s memory lines: its peak and passing its ceiling; '
-      'anything else is output', () {
+  test('a worker\'s memory lines on stderr: its peak and a turn-down for '
+      'memory; anything else is output -- how a work that ran ended is '
+      'never among them (BUG-5993)', () {
     expect(distWorkerMemoryLine('$kDistPeakMarker 9876'), (
       peakMb: 9876,
       peakNone: null,
-      overCap: null,
       memShort: null,
-      oomKills: null,
-      killedExit: null,
-    ));
-    expect(distWorkerMemoryLine('$kDistOverCapMarker 13928 14100'), (
-      peakMb: null,
-      peakNone: null,
-      overCap: (capMb: 13928, seenMb: 14100),
-      memShort: null,
-      oomKills: null,
-      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908 1000 1024'), (
       peakMb: null,
       peakNone: null,
-      overCap: null,
       memShort: (needMb: 9040, availMb: 9908, heldMb: 1000, floorMb: 1024),
-      oomKills: null,
-      killedExit: null,
-    ));
-    expect(distWorkerMemoryLine('$kDistOomKillMarker 2'), (
-      peakMb: null,
-      peakNone: null,
-      overCap: null,
-      memShort: null,
-      oomKills: 2,
-      killedExit: null,
-    ));
-    expect(distWorkerMemoryLine('$kDistKilledMarker 247'), (
-      peakMb: null,
-      peakNone: null,
-      overCap: null,
-      memShort: null,
-      oomKills: null,
-      killedExit: 247,
     ));
     // Not sampled is said as such, never as a peak: no measurement.
     expect(
       distWorkerMemoryLine('$kDistPeakNoneMarker ended before a second look'),
-      (
-        peakMb: null,
-        peakNone: 'ended before a second look',
-        overCap: null,
-        memShort: null,
-        oomKills: null,
-        killedExit: null,
-      ),
+      (peakMb: null, peakNone: 'ended before a second look', memShort: null),
     );
     // A 0 (an older sampler, anything) measured nothing: not a sample.
     expect(distWorkerMemoryLine('$kDistPeakMarker 0'), (
       peakMb: null,
       peakNone: 'reported 0 MB',
-      overCap: null,
       memShort: null,
-      oomKills: null,
-      killedExit: null,
     ));
     expect(distWorkerMemoryLine('$kDistMemShortMarker 9040 9908'), isNull);
     expect(distWorkerMemoryLine('$kDistPeakMarker lots'), isNull);
     expect(distWorkerMemoryLine('No issues found!'), isNull);
-    // The markers are worker_proc.sh's.
+    // The stderr lines an older worker ended a work with say nothing here:
+    // past its ceiling, the OOM killer, a SIGKILL are its exit line's.
+    expect(distWorkerMemoryLine('::fushi-dist over-cap:: 13928 14100'), isNull);
+    expect(distWorkerMemoryLine('::fushi-dist oom-kill:: 2'), isNull);
+    expect(distWorkerMemoryLine('::fushi-dist killed:: 247'), isNull);
+    // The markers are worker_proc.sh's, and it writes no other end report
+    // to stderr.
     final String proc = File(
       'tool/dist_test/worker_proc.sh',
     ).readAsStringSync();
     expect(proc, contains("WP_PEAK='$kDistPeakMarker'"));
-    expect(proc, contains("WP_OVER_CAP='$kDistOverCapMarker'"));
     expect(proc, contains("WP_PEAK_NONE='$kDistPeakNoneMarker'"));
     expect(proc, contains("WP_MEM_SHORT='$kDistMemShortMarker'"));
     expect(proc, contains('WP_MEM_SHORT_EXIT=$kDistMemShortExit'));
-    expect(proc, contains("WP_OOM_KILL='$kDistOomKillMarker'"));
-    expect(proc, contains("WP_KILLED='$kDistKilledMarker'"));
+    expect(proc, contains("WP_EXIT='$kDistExitMarker'"));
+    for (final String gone in <String>[
+      'over-cap::',
+      'oom-kill::',
+      'killed::',
+    ]) {
+      expect(proc, isNot(contains('::fushi-dist $gone')), reason: gone);
+    }
+    expect(proc, contains(' $kDistExitOverCapField='));
+    expect(proc, contains(' $kDistExitOomKillField='));
   });
 
   test('memBudgetShare: a fraction of the RAM per worker, 3/4 when not '
@@ -891,6 +953,39 @@ void main() {
       distMachineFailureLine(
         'Because fushi depends on foo ^2.0.0 which doesn\'t match any '
         'versions, version solving failed.\nFailed to update packages.',
+      ),
+      isNull,
+    );
+  });
+  // BUG-6029: what a test batch that ran no test said of the machine.
+  test('distNodeRefusalLine: a held file or refused access is the machine; '
+      'a red of the code is not', () {
+    expect(
+      distNodeRefusalLine(
+        'Flutter failed to delete file at "C:/Users/fushitest/.fushi-worker/'
+        'work/fushi/build/native_assets/windows/sqlite3.dll". The flutter '
+        'tool cannot access the file or directory.\n'
+        'Please ensure that the SDK and/or project is installed in a '
+        'location that has read/write permissions for the current user.',
+      ),
+      startsWith('Flutter failed to delete file'),
+    );
+    expect(
+      distNodeRefusalLine(
+        'The process cannot access the file because it is being used by '
+        'another process.',
+      ),
+      isNotNull,
+    );
+    expect(distNodeRefusalLine('另一个程序正在使用此文件，进程无法访问。'), isNotNull);
+    expect(
+      distNodeRefusalLine('The path contains an untrusted mount point.'),
+      isNotNull,
+      reason: 'what distMachineFailureLine says too',
+    );
+    expect(
+      distNodeRefusalLine(
+        "lib/a.dart:3:5: Error: Undefined name 'x'.\nSome tests failed.",
       ),
       isNull,
     );

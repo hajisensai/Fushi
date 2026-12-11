@@ -614,7 +614,13 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   }
 
   Widget _buildOverlay(BuildContext overlayContext) {
-    if (!mounted || !_routeCurrent) return const SizedBox.shrink();
+    // 本页被别的路由盖住时整棵浮层卸掉（不然盖在新路由上面）——但查词会话自己的对话框
+    // （高级制卡等，[runWithLookupPopupHidden]）例外：弹窗只停靠屏外，webview 必须活着，
+    // 对话框确认时还要回点那层弹窗的「+」。卸掉它 = 回点时 State 已释放，制卡报
+    // 「查词弹窗已经关掉了」（反馈 F-B3nyup5x）。
+    if (!mounted || (!_routeCurrent && !lookupPopupHiddenByDialog)) {
+      return const SizedBox.shrink();
+    }
     return LookupOverlayNavigator(
       child: FushiAppUiScaleNeutralizer(
         child: Theme(
@@ -650,6 +656,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             onPointerHover: _onBarrierHover,
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,
           ),

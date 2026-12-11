@@ -288,6 +288,21 @@ void main() {
         (0, 2500),
         (0, 4500),
       ]);
+      // 拍板台 pr4882b：结论随 cue 落在行上，书架一直看得到。
+      expect((await repo.findByUid('u1'))!.cuesNotSplitFiles, <String>[
+        'bad.mp3',
+      ]);
+
+      // 再换成探得出时长的音频：cue 切好，行上的结论随这组 cue 一起清掉。
+      final SrtBookReimportOutcome fixed = await reimportSrtBook(
+        db: db,
+        repo: repo,
+        uid: 'u1',
+        audioPaths: <String>[audio('01.mp3'), audio('02.mp3')],
+        copyAudio: false,
+      );
+      expect(fixed.cuesNotSplit, isNull);
+      expect((await repo.findByUid('u1'))!.cuesNotSplitFiles, isNull);
     });
 
     test('换字幕、现有音频探不出时长：outcome 报 cuesNotSplit', () async {
@@ -305,6 +320,9 @@ void main() {
 
       expect(outcome.cuesNotSplit!.unprobedFileNames, <String>['bad.mp3']);
       expect(outcome.cueCount, 3);
+      expect((await repo.findByUid('u1'))!.cuesNotSplitFiles, <String>[
+        'bad.mp3',
+      ]);
     });
 
     test('切得开时 outcome.cuesNotSplit 为 null', () async {

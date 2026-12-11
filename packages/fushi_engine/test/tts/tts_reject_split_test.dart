@@ -328,4 +328,56 @@ void main() {
       await scheduler.dispose();
     }
   });
+
+  test('unsupportedParameter 不拆分也不重试，直接重抛', () async {
+    int attempts = 0;
+    final _UnsupportedParamProvider provider = _UnsupportedParamProvider(
+      onCall: () => attempts++,
+    );
+    await expectLater(
+      ttsSynthesizeSplittingOnReject(
+        provider,
+        'とても長い一文です。ここで切れるはずの文です。',
+        outputPath:
+            '${root.path}${Platform.pathSeparator}unsupported_param.wav',
+        cancel: TtsCancelToken(),
+      ),
+      throwsA(
+        isA<TtsFailure>()
+            .having(
+              (TtsFailure f) => f.code,
+              'code',
+              TtsFailureCode.unsupportedParameter,
+            )
+            .having((TtsFailure f) => f.param, 'param', 'instructions'),
+      ),
+    );
+    expect(attempts, 1);
+  });
+}
+
+class _UnsupportedParamProvider extends TtsProvider {
+  _UnsupportedParamProvider({required this.onCall});
+
+  final void Function() onCall;
+
+  @override
+  TtsCapabilities get capabilities => const TtsCapabilities(
+    timing: TtsTimingGranularity.sentence,
+    online: false,
+    needsCredential: false,
+  );
+
+  @override
+  Future<TtsResult> synthesize(
+    String text, {
+    required String outputPath,
+    required TtsCancelToken cancel,
+  }) async {
+    onCall();
+    throw const TtsFailure.unsupportedParameter(
+      param: 'instructions',
+      detail: 'HTTP 400 (instructions)',
+    );
+  }
 }

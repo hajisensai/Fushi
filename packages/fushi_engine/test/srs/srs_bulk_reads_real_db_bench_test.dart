@@ -99,7 +99,7 @@ void main() {
       }
       for (int round = 0; round < 2; round++) {
         final (int nMs, Map<String, SrsNoteView?> notes) = await _timed(
-          () => store.notes(noteIds),
+          () => store.notesForTesting(noteIds),
         );
         stdout.writeln(
           'BENCH #$round notes(${noteIds.length}) ${nMs}ms '

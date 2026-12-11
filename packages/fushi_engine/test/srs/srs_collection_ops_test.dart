@@ -25,6 +25,7 @@ const Map<String, bool> _frozen = <String, bool>{
   'deckSummaries': false,
   'limitUnitLegacyDecks': false,
   'todayReviewSummary': false,
+  'dueCost': false,
   'deckSummary': false,
   'studyState': false,
   'cardRow': false,
@@ -42,12 +43,15 @@ const Map<String, bool> _frozen = <String, bool>{
   'expandFields': false,
   'syncConflicts': false,
   'instantDueCardIds': false,
+  'instantRecallNow': false,
+  'instantRecallAt': false,
   'previewNoteTypeChange': false,
   'editHistory': false,
   'canonicalIds': false,
   'deviceNames': false,
   'noteIdsOfType': false,
   'sourceTypeOf': false,
+  'noteStates': false,
   'browseCommand': false,
   'answerAndStudy': true,
   'undo': true,
@@ -127,6 +131,10 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
   ),
   SrsCollectionOp.todayReviewSummary => (
     SrsCollectionOp.todayReviewSummary.encodeRequest(null),
+    '{}',
+  ),
+  SrsCollectionOp.dueCost => (
+    SrsCollectionOp.dueCost.encodeRequest(null),
     '{}',
   ),
   SrsCollectionOp.deckSummary => (
@@ -213,6 +221,17 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.instantDueCardIds.encodeRequest(null),
     '{}',
   ),
+  SrsCollectionOp.instantRecallNow => (
+    SrsCollectionOp.instantRecallNow.encodeRequest(null),
+    '{}',
+  ),
+  SrsCollectionOp.instantRecallAt => (
+    SrsCollectionOp.instantRecallAt.encodeRequest((
+      cardId: 'c',
+      atMs: <int>[1, 2],
+    )),
+    '{"cardId":"c","at":[1,2]}',
+  ),
   SrsCollectionOp.previewNoteTypeChange => (
     SrsCollectionOp.previewNoteTypeChange.encodeRequest(_typeChange),
     _typeChangeJson,
@@ -238,6 +257,10 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
   ),
   SrsCollectionOp.sourceTypeOf => (
     SrsCollectionOp.sourceTypeOf.encodeRequest(<String>['n1', 'n2']),
+    '{"ids":["n1","n2"]}',
+  ),
+  SrsCollectionOp.noteStates => (
+    SrsCollectionOp.noteStates.encodeRequest(<String>['n1', 'n2']),
     '{"ids":["n1","n2"]}',
   ),
   SrsCollectionOp.browseCommand => (
@@ -437,10 +460,18 @@ List<String>? _resultGoldens(
     '{"mixed":true}',
     '{"missing":"n"}',
   ],
+  // BUG-6013：只读笔记缓存行的几项，不带正文与修改记录。
+  SrsCollectionOp.noteStates => <String>[
+    '{"n":{"type":"t","tags":["a"],"deletedAt":null,"createdAt":5}}',
+    '{"n":{"type":"t","tags":[],"deletedAt":7,"createdAt":5}}',
+    '{}',
+  ],
   SrsCollectionOp.limitUnitLegacyDecks ||
   SrsCollectionOp.canonicalIds ||
   SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
   SrsCollectionOp.instantDueCardIds => <String>['null', '["c"]'],
+  SrsCollectionOp.instantRecallNow => <String>['null', '{"c":0.42}'],
+  SrsCollectionOp.instantRecallAt => <String>['null', '[0.9,0.42]'],
   SrsCollectionOp.expandFields ||
   SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
   SrsCollectionOp.entityEdits => <String>['[["{}",5],["{\\"k\\":1}",null]]'],
@@ -458,6 +489,7 @@ List<String>? _resultGoldens(
   SrsCollectionOp.dayContext ||
   SrsCollectionOp.deckSummaries ||
   SrsCollectionOp.todayReviewSummary ||
+  SrsCollectionOp.dueCost ||
   SrsCollectionOp.deckSummary ||
   SrsCollectionOp.studyState ||
   SrsCollectionOp.cardRow ||
@@ -698,6 +730,27 @@ void main() {
         'ids': List<String>.filled(100000, 'x'),
       }),
       badRequest(),
+    );
+    expect(
+      () => SrsCollectionOp.noteStates.decodeRequest(<String, Object?>{
+        'ids': List<String>.filled(100000, 'x'),
+      }),
+      badRequest(),
+    );
+    // BUG-6013：一次物化的笔记视图有上限（与本机 notes() 同一个 kSrsNoteViewsMax）；按不同的 ID 计。
+    final List<String> views = <String>[
+      for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i',
+    ];
+    expect(
+      () =>
+          SrsCollectionOp.notes.decodeRequest(<String, Object?>{'ids': views}),
+      badRequest(),
+    );
+    expect(
+      SrsCollectionOp.notes.decodeRequest(<String, Object?>{
+        'ids': <String>[...views.sublist(1), 'n1'],
+      }),
+      hasLength(kSrsNoteViewsMax + 1),
     );
   });
 

@@ -14,7 +14,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Directory;
 
-import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show VoidCallback, immutable, visibleForTesting;
 
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
@@ -36,7 +37,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -89,6 +89,7 @@ bool maybeHandleOverlayDeferredBridge({
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  VoidCallback? onMineAccepted,
 }) {
   switch (handler) {
     // playWordAudio 桥已删：popup.js 三端统一自己用 HTML5 <audio> 播放解析好的
@@ -127,6 +128,7 @@ bool maybeHandleOverlayDeferredBridge({
           isOriginOnScreen,
           sentenceAudio,
           preMineSentenceEditor,
+          onMineAccepted,
         ),
       );
       return true;
@@ -466,16 +468,19 @@ Future<bool> _toggleOrCheckFavorite(
   required String reading,
   required String glossary,
   required String sentence,
-}) => overlayToggleOrCheckFavoriteWord(
-  db: model.database,
-  toggle: toggle,
-  expression: expression,
-  reading: reading,
-  addSourceType: overlayStatSourceType(),
-  dateKey: statTodayKey(),
-  glossary: glossary,
-  sentence: sentence,
-);
+}) async {
+  final FushiDatabase db = model.database;
+  return overlayToggleOrCheckFavoriteWord(
+    db: db,
+    toggle: toggle,
+    expression: expression,
+    reading: reading,
+    addSourceType: overlayStatSourceType(),
+    dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
+    glossary: glossary,
+    sentence: sentence,
+  );
+}
 
 /// 宿主自己制卡（[model] 非空、表面没给 [miningHandler] 委托）时的句子音频格式；
 /// 有委托或没有 model 时为 null，不读宿主偏好。
@@ -502,6 +507,7 @@ Future<void> _handleMineBridge(
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  VoidCallback? onMineAccepted,
 ) async {
   final int? id = _bridgeIdOf(message);
   Map<String, Object?> reply = const <String, Object?>{
@@ -610,6 +616,19 @@ Future<void> _handleMineBridge(
         );
       } catch (error, stack) {
         ErrorLogService.instance.log('overlay.mine.resolve', error, stack);
+      }
+    }
+    // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
+    // 之后——按钮先翻成已制，再关窗。
+    if (reply['ankiConnect'] == true || reply['queued'] == true) {
+      try {
+        onMineAccepted?.call();
+      } catch (error, stack) {
+        ErrorLogService.instance.log(
+          'overlay.mine.afterAccepted',
+          error,
+          stack,
+        );
       }
     }
   }
@@ -822,7 +841,7 @@ Future<void> recordOverlayMinedStats(
   try {
     final FushiDatabase db = model.database;
     final DateTime now = DateTime.now();
-    final String dateKey = statDateKey(now);
+    final String dateKey = await db.resolveActiveStatDateKey(now);
     // P4 写侧收敛：全局汇总 + per-book 计数走 DB 复合入口（同事务；app 外查词
     // 无书 → bookKey/title 空，只进汇总桶）。制卡历史行与之共用同一时刻的 dateKey。
     await db.recordMiningEvent(sourceType: overlayStatSourceType(), at: now);

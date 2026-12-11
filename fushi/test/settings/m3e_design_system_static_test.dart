@@ -784,6 +784,8 @@ class AnotherPopupPart {
           'sample card face is drawn on (content preview, both design systems '
           'read the theme ColorScheme, which the Apple theme already maps to '
           'system grays via appleColorScheme), not page chrome.',
+      'lib/src/pages/implementations/srs/srs_field_ai_formatted_text.dart':
+          'Field AI suggestion preview renders the field HTML from the AI reply: <rt> readings at 0.55x and <sub>/<sup> at 0.75x of the passed body style (fontSizeFactor on context.fushiType), the same relative sizes a card face gives them; field content typography, not page chrome.',
       'lib/src/pages/implementations/srs/srs_field_editors.dart':
           'Ruby format key icon draws the reading glyph at 0.6x the body size (the icon is the ruby itself); derived from context.fushiType, not a free-standing size.',
       'lib/src/pages/implementations/srs/srs_fushi_card_view.dart':
@@ -976,13 +978,8 @@ class AnotherPopupPart {
           'Top reading-progress text size (_infoFontSize) is reader content / '
           'chrome, same rationale as the parent reader_fushi_page.dart '
           'allowlist (extracted verbatim).',
-      // BUG-2589：Windows 图片右键菜单从 chrome.part.dart 抽成共享模块（阅读器
-      // 正文 / 插图册 / 书架端插图册三处共用）。菜单尺寸写常量是 BUG-1438 的
-      // 结论（菜单在缩放画布内，再乘 scale 得 scale²），豁免随搬运延伸。
-      'lib/src/reader/illustration_zoom_viewer.dart':
-          'Windows image context-menu font size is a fixed constant by '
-          'design (BUG-1438: the menu already lives inside the ui-scale '
-          'canvas), extracted verbatim from reader_fushi/chrome.part.dart.',
+      // （illustration_zoom_viewer.dart 的豁免已删除：Windows 图片右键菜单改走统一
+      // 右键菜单 showFushiContextMenu + FushiPopupMenuItem，文件里不再写字号常量。）
       // （dictionary_popup_theme.dart 的豁免已删除：#2019 起书内查词弹窗直接用
       // app ColorScheme，不再按纸色派生 surfaceContainer* 梯度，文件里没有禁用项了。）
       // BUG-1425：reader_fushi/webview.part.dart 的豁免已删除。它的理由写的是
@@ -1578,6 +1575,8 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/srs_calibration_charts.dart': <String>{
         'surfaceContainerLow',
       },
+      'lib/src/pages/implementations/srs/srs_field_ai_formatted_text.dart':
+          <String>{'fontSizeFactor'},
       'lib/src/pages/implementations/srs/srs_field_editors.dart': <String>{
         'fontSize:',
       },
@@ -1820,7 +1819,6 @@ class AnotherPopupPart {
         'BorderRadius.circular(',
         'fontSize:',
       },
-      'lib/src/reader/illustration_zoom_viewer.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_desktop_chrome.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_status_bar.dart': <String>{'fontSize:'},
       'lib/src/reader/reader_status_footer.dart': <String>{'fontSize:'},
@@ -2936,10 +2934,11 @@ class AnotherPopupPart {
       'Widget build(BuildContext context)',
       '  Widget _buildAttachedView(Audiobook ab)',
     );
+    // 删除有声书的确认流程是有声工作台与书架卡菜单共用的顶层函数（拍板 pr4880b）。
     final String removeDialog = _functionSource(
       audiobookImportSource,
-      'Future<void> _removeAudiobook(Audiobook ab) async',
-      '  Future<Directory> _ensurePersistDir()',
+      'Future<bool> confirmAndRemoveAudiobook({',
+      'class AudiobookImportDialogFrame',
     );
     final String audiobookFrame = _sectionSource(
       audiobookImportSource,

@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../../tool/i18n_source.dart';
 
 /// TODO-041 复核守卫：移动端着色器「文案口径」必须与「底层支持状态」一致，
 /// 防再次出现过度承诺（UI 说可用、底层注释说未验证/no-op 的自相矛盾）。
@@ -76,12 +76,8 @@ void main() {
   });
 
   test('移动端性能提示文案存在，且不对效果做无条件「可用」承诺', () {
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
-    final Map<String, dynamic> zh =
-        jsonDecode(File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final Map<String, dynamic> en = appI18nTable('en');
+    final Map<String, dynamic> zh = appI18nTable('zh-CN');
     final String enHint = en['video_shader_mobile_perf_hint'] as String;
     final String zhHint = zh['video_shader_mobile_perf_hint'] as String;
 

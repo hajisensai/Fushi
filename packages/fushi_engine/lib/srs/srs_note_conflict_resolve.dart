@@ -27,9 +27,6 @@ import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 
-/// 每批读 / 写的笔记数：一批一次物化、一次批量写（一个事务）。
-const int kSrsNoteConflictBatch = 500;
-
 /// [resolved] 是不是把 [dangling] 里断掉的媒体引用接上之后的同一个值（判据见文件头）。[exists] = 本机媒体目录里
 /// 有没有这个文件名。
 bool srsMediaRefsSubsume({
@@ -129,35 +126,33 @@ Future<int> srsReconcileMediaRefConflicts(
   if (pending.isEmpty) return 0;
   final Map<String, bool> exists = <String, bool>{};
   int written = 0;
-  for (int at = 0; at < pending.length; at += kSrsNoteConflictBatch) {
-    final int end = at + kSrsNoteConflictBatch > pending.length
-        ? pending.length
-        : at + kSrsNoteConflictBatch;
-    final Map<String, SrsNoteView?> notes = await store.notes(<String>[
-      for (int i = at; i < end; i++) pending[i].id,
-    ]);
-    final List<(String, SrsRegister)> regs = <(String, SrsRegister)>[
-      for (final SrsNoteView? n in notes.values)
-        if (n != null)
-          for (final SrsRegister r in _conflictedFields(n)) (n.id, r),
-    ];
-    await _probeMedia(media, <String>[
-      for (final (String _, SrsRegister r) in regs)
-        for (final SrsFieldEdit e in r.live)
-          if (e.value case final String v) ...srsMediaRefSkeleton(v).refs,
-    ], exists);
-    final List<SrsFieldChange> changes = <SrsFieldChange>[
-      for (final (String id, SrsRegister r) in regs)
-        if (srsMediaRefResolution(<Object?>[
-              for (final SrsFieldEdit e in r.live) e.value,
-            ], exists: (String n) => exists[n] ?? false)
-            case final String value)
-          SrsFieldChange(SrsEntityKind.note, id, r.key, value),
-    ];
-    if (changes.isEmpty) continue;
-    await store.editFieldsBatch(changes);
-    written += changes.length;
-  }
+  // 一块一次物化、一次批量写（一个事务）。
+  await store.forEachNoteViews(
+    <String>[for (final SrsNoteCacheRow r in pending) r.id],
+    (Map<String, SrsNoteView?> notes) async {
+      final List<(String, SrsRegister)> regs = <(String, SrsRegister)>[
+        for (final SrsNoteView? n in notes.values)
+          if (n != null)
+            for (final SrsRegister r in _conflictedFields(n)) (n.id, r),
+      ];
+      await _probeMedia(media, <String>[
+        for (final (String _, SrsRegister r) in regs)
+          for (final SrsFieldEdit e in r.live)
+            if (e.value case final String v) ...srsMediaRefSkeleton(v).refs,
+      ], exists);
+      final List<SrsFieldChange> changes = <SrsFieldChange>[
+        for (final (String id, SrsRegister r) in regs)
+          if (srsMediaRefResolution(<Object?>[
+                for (final SrsFieldEdit e in r.live) e.value,
+              ], exists: (String n) => exists[n] ?? false)
+              case final String value)
+            SrsFieldChange(SrsEntityKind.note, id, r.key, value),
+      ];
+      if (changes.isEmpty) return;
+      await store.editFieldsBatch(changes);
+      written += changes.length;
+    },
+  );
   return written;
 }
 
@@ -167,13 +162,7 @@ Future<Map<String, int>> srsNoteConflictWriters(
   List<String> noteIds,
 ) async {
   final Map<String, int> out = <String, int>{};
-  for (int at = 0; at < noteIds.length; at += kSrsNoteConflictBatch) {
-    final int end = at + kSrsNoteConflictBatch > noteIds.length
-        ? noteIds.length
-        : at + kSrsNoteConflictBatch;
-    final Map<String, SrsNoteView?> notes = await store.notes(
-      noteIds.sublist(at, end),
-    );
+  await store.forEachNoteViews(noteIds, (Map<String, SrsNoteView?> notes) {
     for (final SrsNoteView? n in notes.values) {
       if (n == null) continue;
       final Set<String> writers = <String>{
@@ -184,7 +173,7 @@ Future<Map<String, int>> srsNoteConflictWriters(
         out[w] = (out[w] ?? 0) + 1;
       }
     }
-  }
+  });
   final List<MapEntry<String, int>> sorted = out.entries.toList()
     ..sort(
       (MapEntry<String, int> a, MapEntry<String, int> b) =>
@@ -201,13 +190,10 @@ Future<int> srsAdoptNoteConflictSide(
   String writerId,
 ) async {
   int touched = 0;
-  for (int at = 0; at < noteIds.length; at += kSrsNoteConflictBatch) {
-    final int end = at + kSrsNoteConflictBatch > noteIds.length
-        ? noteIds.length
-        : at + kSrsNoteConflictBatch;
-    final Map<String, SrsNoteView?> notes = await store.notes(
-      noteIds.sublist(at, end),
-    );
+  // 一块一次物化、一次批量写（一个事务）。
+  await store.forEachNoteViews(noteIds, (
+    Map<String, SrsNoteView?> notes,
+  ) async {
     final List<SrsFieldChange> changes = <SrsFieldChange>[];
     for (final SrsNoteView? n in notes.values) {
       if (n == null) continue;
@@ -223,7 +209,7 @@ Future<int> srsAdoptNoteConflictSide(
       if (any) touched++;
     }
     if (changes.isNotEmpty) await store.editFieldsBatch(changes);
-  }
+  });
   return touched;
 }
 
@@ -248,24 +234,20 @@ Future<int> srsResolveNoteDeleteConflicts(
   required bool delete,
 }) async {
   int touched = 0;
-  for (int at = 0; at < noteIds.length; at += kSrsNoteConflictBatch) {
-    final int end = at + kSrsNoteConflictBatch > noteIds.length
-        ? noteIds.length
-        : at + kSrsNoteConflictBatch;
-    final Map<String, SrsNoteView?> notes = await store.notes(
-      noteIds.sublist(at, end),
-    );
+  await store.forEachNoteViews(noteIds, (
+    Map<String, SrsNoteView?> notes,
+  ) async {
     final List<SrsNoteView> targets = <SrsNoteView>[
       for (final SrsNoteView? n in notes.values)
         if (n != null && n.deletedAt != null && n.hasPendingDecision) n,
     ];
-    if (targets.isEmpty) continue;
+    if (targets.isEmpty) return;
     final Object? deleted = delete ? store.now().$1 : null;
     await store.editFieldsBatch(<SrsFieldChange>[
       for (final SrsNoteView n in targets)
         SrsFieldChange(SrsEntityKind.note, n.id, SrsFieldKeys.deleted, deleted),
     ]);
     touched += targets.length;
-  }
+  });
   return touched;
 }

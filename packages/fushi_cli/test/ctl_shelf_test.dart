@@ -506,7 +506,8 @@ void main() {
       final CtlRoute route =
           CtlRoute.post(
               '/api/admin/layered',
-              (CtlCall call) async => throw thrown!,
+              (CtlCall call) async =>
+                  Error.throwWithStackTrace(thrown!, StackTrace.current),
               availability: () => open
                   ? const OpAvailability.available()
                   : const OpAvailability.unavailable(

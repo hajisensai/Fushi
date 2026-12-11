@@ -27,6 +27,14 @@ class Audiobook {
   /// 认「同一组音频」（关提示、比对暂存）比它，不比本机视图。
   List<StoredPathElement>? storedAudioPaths;
 
+  /// 库里的 `audio_root` 原值；读出的书才有，新建的书为 null。旧目录模式落表后它只当
+  /// 「这份文件列表来自目录扫描」的标记（[audioFromFolderScan]），不再参与解析播放文件。
+  StoredPath? storedAudioRoot;
+
+  /// 文件列表来自目录扫描（行上带 `audio_root`）：删除本地文件一个都不给删
+  /// （`audiobook_local_files.dart` 判据 2）。看库里原值，不看本机能不能解析。
+  bool get audioFromFolderScan => storedAudioRoot != null;
+
   List<String>? get audioPathsInCueOrder {
     final List<String>? paths = audioPaths;
     if (paths == null) return null;

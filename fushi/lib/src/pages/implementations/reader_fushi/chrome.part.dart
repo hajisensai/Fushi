@@ -252,84 +252,40 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // does not clear the reader's native text selection.
       _webviewPrunePopupStack(0);
 
-      final RenderBox overlay =
-          Overlay.of(context).context.findRenderObject()! as RenderBox;
-      // BUG-1438：与图片右键菜单同因——菜单在根 Overlay（缩放画布）内，不得再手动
-      // 乘界面缩放，否则视觉尺寸是 scale²。详见上方 _showReaderImageContextMenu 注释。
-      final Offset anchor = overlay.globalToLocal(globalPosition);
-
+      // 菜单锚点只给窗口坐标，换算由 [showFushiContextMenu] 在菜单路由自己的
+      // Overlay 里做（BUG-381 / 1438 同族收口）；菜单尺寸照旧不乘界面缩放。
       final bool hasAudio =
           _audiobook.controller != null &&
           _audiobook.controller!.chapterCueCount > 0;
 
-      final List<PopupMenuEntry<String>> items = <PopupMenuEntry<String>>[
-        PopupMenuItem<String>(
-          value: 'search',
-          height: kMinInteractiveDimension,
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              FushiIcon(FushiIcons.search, size: 18.0),
-              const SizedBox(width: 12.0),
-              Text(t.search, style: TextStyle(fontSize: 14.0)),
-            ],
-          ),
-        ),
-        PopupMenuItem<String>(
-          value: 'copy',
-          height: kMinInteractiveDimension,
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              FushiIcon(FushiIcons.copy, size: 18.0),
-              const SizedBox(width: 12.0),
-              Text(t.copy, style: TextStyle(fontSize: 14.0)),
-            ],
-          ),
-        ),
-        // BUG-854：选区菜单补「收藏」——与桌面底栏 / 查词弹窗顶栏的收藏句子
-        // （`_toggleFavoriteSentence`）同一后端，仅入口不同。触屏从不建原生选区
-        // （TODO-1279），旧菜单只有查词 / 复制 / 导出，无从收藏当前句；此项填平缺口。
-        PopupMenuItem<String>(
-          value: 'favorite',
-          height: kMinInteractiveDimension,
-          padding: const EdgeInsets.symmetric(horizontal: 16.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              FushiIcon(FushiIcons.star, size: 18.0),
-              const SizedBox(width: 12.0),
-              Text(t.action_favorite, style: TextStyle(fontSize: 14.0)),
-            ],
-          ),
-        ),
-        if (hasAudio)
-          PopupMenuItem<String>(
-            value: 'export',
-            height: kMinInteractiveDimension,
-            padding: const EdgeInsets.symmetric(horizontal: 16.0),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                FushiIcon(FushiIcons.video, size: 18.0),
-                const SizedBox(width: 12.0),
-                Text(t.audiobook_export_clip, style: TextStyle(fontSize: 14.0)),
-              ],
-            ),
-          ),
-      ];
-
-      final String? action = await showFushiMenu<String>(
+      final String? action = await showFushiContextMenu<String>(
         context: context,
-        position: RelativeRect.fromRect(
-          Rect.fromLTWH(anchor.dx, anchor.dy, 1, 1),
-          Offset.zero & overlay.size,
-        ),
-        constraints: const BoxConstraints(minWidth: 112.0, maxWidth: 280.0),
-        menuPadding: const EdgeInsets.symmetric(vertical: 8.0),
-        items: items,
+        globalPosition: globalPosition,
+        items: <PopupMenuEntry<String>>[
+          FushiPopupMenuItem<String>(
+            value: 'search',
+            icon: FushiIcons.search,
+            label: t.search,
+          ),
+          FushiPopupMenuItem<String>(
+            value: 'copy',
+            icon: FushiIcons.copy,
+            label: t.copy,
+          ),
+          // BUG-854：选区菜单补「收藏」——与桌面底栏 / 查词弹窗顶栏的收藏句子
+          // （`_toggleFavoriteSentence`）同一后端，仅入口不同。
+          FushiPopupMenuItem<String>(
+            value: 'favorite',
+            icon: FushiIcons.star,
+            label: t.action_favorite,
+          ),
+          if (hasAudio)
+            FushiPopupMenuItem<String>(
+              value: 'export',
+              icon: FushiIcons.video,
+              label: t.audiobook_export_clip,
+            ),
+        ],
       );
       if (!mounted) return;
       switch (action) {
@@ -3661,6 +3617,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 本书今日 / 累计：只经统一事实面 `loadStatFacts`（统计域 v92 读取纪律）。
   Future<ReaderBookStatTotals> _loadReaderBookStatTotals() async {
+    // 窗口按激活配置的历法；await 之前取（侧栏关掉后 ref 不再可读）。
+    final StatCalendar calendar = ref.read(activeStatCalendarProvider);
     // includeCounters：今天的查词 / 制卡数从 per-book 计数面切（`lookup_mining_counters`）。
     // 只读本书（m5：全量读在大库上每开一次侧栏都要几百毫秒）。
     final StatFacts facts = await loadStatFacts(
@@ -3678,7 +3636,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       counters: facts.counters.lookupCounters,
       bookKey: widget.bookKey,
       title: _session.book?.title,
-      now: DateTime.now(),
+      window: StatWindow(DateTime.now(), calendar),
     );
   }
 
@@ -4406,7 +4364,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
       normCharLength: sentenceRange?.length,
       // BUG-893：补 dateKey，否则阅读统计「收藏语句」计数恒为 0（视频收藏路径早已带
       // dateKey，唯独书内收藏漏了）。source 用默认（书籍），与统计分桶口径一致。
-      dateKey: statTodayKey(),
+      dateKey: await appModel.database.resolveActiveStatDateKey(DateTime.now()),
       expression: headword?.expression,
       reading: headword?.reading,
       // 反馈 fMicnouU6V：用户在「高亮样式 → 收藏」里选的新收藏颜色。

@@ -16,6 +16,7 @@ import 'dart:ui' show Rect;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 
 /// 桌面悬浮字幕条点词时，从整句文本与点击字符索引解析出真正要查的词
 /// （TODO-376）。优先用语言分词器 Language.wordFromIndex 切出的 [word]；切不出
@@ -45,6 +46,7 @@ Future<bool> tryFloatingLyricGlobalLookup({
   required String text,
   required int index,
   Rect? wordRect,
+  ModuleId? hostModule,
 }) async {
   if (!GlobalLookupController.isSupported) {
     return false;
@@ -61,5 +63,8 @@ Future<bool> tryFloatingLyricGlobalLookup({
     searchTerm,
     sentence: text.trim(),
     anchorScreenRect: wordRect,
+    // 「制卡后行为」按请求来源归行（音乐桌面歌词 = 音乐，其余 null = 查词），与 app 内
+    // 悬浮歌词宿主同一判据。
+    hostModule: hostModule,
   );
 }

@@ -26,6 +26,11 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 14 个月的历史：每隔几天一段书 / 视频，让「年」「全部」的图真的有柱可画。
 Future<void> _seedHistory(AppModel appModel) async {
   final FushiDatabase db = appModel.database;
@@ -49,7 +54,7 @@ Future<void> _seedHistory(AppModel appModel) async {
         title: title,
         startAt: start.millisecondsSinceEpoch,
         endAt: start.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(start),
+        dateKey: _kCal.dateKeyOf(start),
         hour: start.hour,
         durationMs: Value(minutes * 60 * 1000),
         chars: Value(chars),
@@ -175,7 +180,7 @@ void main() {
       // 3. 「全部」：图按月，起点 = 最早一天。
       await selectMode(t.stat_all_time);
       await shot('range-3-overview-all');
-      final String earliest = FushiDatabase.statDateKeyOf(
+      final String earliest = _kCal.dateKeyOf(
         DateTime.now().subtract(const Duration(days: 417)),
       );
       debugPrint('[stats-range] 期望「全部」起点附近 $earliest');

@@ -770,12 +770,12 @@ void main() {
           (_Call c) => _fail(
             1,
             '$kDistAliveMarker\nsome warning\n',
-            'one\n$kDistAliveMarker\ntwo\n',
+            '{"one":1}\n$kDistAliveMarker\n{"two":2}\n$_exit 1\n',
           ),
           units: <String>['test/a_test.dart', 'test/b_test.dart'],
           lines: lines,
         );
-        expect(lines, <String>['one', 'two']);
+        expect(lines, <String>['{"one":1}', '{"two":2}']);
         expect(logs, isNot(contains(kDistAliveMarker)));
         expect(logs, contains('some warning'));
         expect(r.exitCode, 1);
@@ -840,13 +840,13 @@ void main() {
       expect(t.where('kill').single.step, 'kill 1');
       // The next batch is not killed by the old request.
       t.startHold = null;
-      expect((await run((_Call c) => _ok())).infra, isNull);
+      expect((await run((_Call c) => _ok('$_exit 0\n'))).infra, isNull);
     });
 
     test('kill() with no batch in flight does nothing', () async {
       await node.kill(0);
       expect(t.where('kill'), isEmpty);
-      expect((await run((_Call c) => _ok())).infra, isNull);
+      expect((await run((_Call c) => _ok('$_exit 0\n'))).infra, isNull);
     });
 
     test('busy, refused, ssh dropped, toolchain missing: infra', () async {
@@ -878,17 +878,81 @@ void main() {
       );
     });
 
+    // BUG-6029: wight-win ended every batch in 40 s with its exit line's 1
+    // and not one test event: its sqlite3.dll was held by a process outside
+    // the batch. Taken for a verdict, 1017 suites went down as new reds.
+    group('a test batch that ran no test (BUG-6029)', () {
+      const String held =
+          'Flutter failed to delete file at "C:/Users/fushitest/'
+          '.fushi-worker/work/fushi/build/native_assets/windows/sqlite3.dll". '
+          'The flutter tool cannot access the file or directory.\n'
+          '::fushi-dist peak-none:: process memory unreadable here\n';
+
+      test('the machine refusing it (a held file): infra, machine', () async {
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(1, held, '$_exit 1\n'),
+        );
+        expect(r.infraKind, SchedRemoteFailureKind.machine);
+        expect(r.infra, contains('ran no test'));
+        expect(r.infra, contains('sqlite3.dll'));
+      });
+
+      test('no word of why: infra, noEvents -- never a verdict', () async {
+        final List<String> lines = <String>[];
+        final SchedRemoteResult r = await run(
+          (_Call c) => _fail(1, 'Oops\n', 'not json\n$_exit 1\n'),
+          lines: lines,
+        );
+        expect(r.infraKind, SchedRemoteFailureKind.noEvents);
+        expect(r.infra, contains('ran no test (no test event, exit 1)'));
+        expect(lines, <String>['not json'], reason: 'output still streams');
+        // Without an exit line (an older shim) the same.
+        expect(
+          (await run((_Call c) => _fail(1, 'Oops\n'))).infraKind,
+          SchedRemoteFailureKind.noEvents,
+        );
+      });
+
+      test('a red with test events is a verdict; so is a green with none, '
+          'and an analyze or build has no test events to miss', () async {
+        final SchedRemoteResult red = await run(
+          (_Call c) => _fail(1, held, '{"type":"start"}\n$_exit 1\n'),
+        );
+        expect(red.infra, isNull);
+        expect(red.exitCode, 1);
+        final SchedRemoteResult green = await run(
+          (_Call c) => _fail(0, '', '$_exit 0\n'),
+        );
+        expect(green.infra, isNull);
+        expect(green.exitCode, 0);
+        final SchedRemoteResult build = await run(
+          (_Call c) => _fail(1, held, 'FAILURE\n$_exit 1\n'),
+          work: const SchedBuildWork(
+            tool: 'flutter',
+            args: <String>['apk', '--debug'],
+            toolchain: DistToolchain.android,
+          ),
+        );
+        expect(build.infra, isNull);
+        expect(build.exitCode, 1);
+      });
+    });
+
     group('the exit line (BUG-5974)', () {
       test('says the verdict: a 255 of the work\'s own is red, never a '
           'dropped link, and the line is no output of the step', () async {
         final List<String> lines = <String>[];
         final SchedRemoteResult r = await run(
-          (_Call c) => _fail(255, 'Some tests failed.\n', 'one\n$_exit 255\n'),
+          (_Call c) => _fail(
+            255,
+            'Some tests failed.\n',
+            '{"type":"start"}\n$_exit 255\n',
+          ),
           lines: lines,
         );
         expect(r.infra, isNull);
         expect(r.exitCode, 255);
-        expect(lines, <String>['one']);
+        expect(lines, <String>['{"type":"start"}']);
       });
 
       test('rules over ssh\'s own code: the link dropped after the work '
@@ -902,7 +966,7 @@ void main() {
 
       test('rules over a turn-down tag: the work ran', () async {
         final SchedRemoteResult r = await run(
-          (_Call c) => _fail(75, 'busy: x\n', '$_exit 75\n'),
+          (_Call c) => _fail(75, 'busy: x\n', '{"type":"start"}\n$_exit 75\n'),
         );
         expect(r.infra, isNull);
         expect(r.exitCode, 75);
@@ -928,13 +992,24 @@ void main() {
         expect(r.infra, isNot(contains('connection failed')));
       });
 
-      test('no exit line and a plain code (a worker whose scripts predate '
-          'it): that code, as before', () async {
-        final SchedRemoteResult r = await run(
-          (_Call c) => _fail(1, 'Some tests failed.\n', '{"type":"x"}\n'),
+      test('sent its nonce, the work ran (output on stdout) and no exit '
+          'line came: how it ended was lost, no verdict -- whatever ssh\'s '
+          'code, a 0 included (BUG-5993)', () async {
+        for (final int code in <int>[0, 1]) {
+          final SchedRemoteResult r = await run(
+            (_Call c) => _fail(code, 'Some tests failed.\n', '{"type":"x"}\n'),
+          );
+          expect(
+            r.infra,
+            contains('its exit line never came'),
+            reason: '$code',
+          );
+        }
+        // Turned down before it started: nothing on stdout, its tag stands.
+        expect(
+          (await run((_Call c) => _fail(1, 'busy: paused\n'))).infra,
+          contains('paused'),
         );
-        expect(r.infra, isNull);
-        expect(r.exitCode, 1);
       });
 
       test('the step is sent its nonce: `exit-line <nonce>` ahead of the '
@@ -1270,7 +1345,7 @@ void main() {
       'are not sent',
       () async {
         final SchedRemoteResult ok = await run(
-          (_Call c) => _ok('No issues found!\n'),
+          (_Call c) => _ok('No issues found!\n$_exit 0\n'),
           work: const SchedAnalyzeWork(
             tool: 'dart',
             dir: 'fushi',
@@ -1374,6 +1449,7 @@ void main() {
       isNull,
       reason: 'a shim older than mem_total_mb: RAM unknown',
     );
+    expect(p.memIdleMb, isNull, reason: 'a shim admits by no estimate');
     expect(paused.unhealthyWhy, 'paused by its owner');
 
     t.reply = (_Call c) => _fail(255, 'ssh: Could not resolve hostname\n');
@@ -2151,14 +2227,14 @@ void main() {
       expect(t.calls.last.step, contains('DIST_TENURE=$tenure '));
 
       // The ceiling goes to the worker; what its work took comes back and
-      // is not output of the step.
+      // is not output of the step: its peak on stderr, that its sampler
+      // ended it in its exit line with its code -- a 0 as flutter test
+      // exits on the sampler's TERM (BUG-5993).
       t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
           ? (
-              out: 'No issues found!\n',
-              err:
-                  '::fushi-dist over-cap:: 13928 14100\n'
-                  '::fushi-dist peak-mb:: 14100\n',
-              exit: 143,
+              out: 'No issues found!\n$_exit 0 over-cap=13928/14100\n',
+              err: '::fushi-dist peak-mb:: 14100\n',
+              exit: 0,
             )
           : trusted(c);
       final List<String> logged = <String>[];
@@ -2189,7 +2265,54 @@ void main() {
       );
       expect(capped.peakMb, 14100);
       expect(capped.overCap, (capMb: 13928, seenMb: 14100));
+      expect(capped.exitCode, 0);
       expect(capped.memShort, isNull);
+
+      // The same end said only on stderr (an older worker's line) is no
+      // word on it: the exit line alone says how the work ended.
+      t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
+          ? (
+              out: 'No issues found!\n$_exit 0\n',
+              err: '::fushi-dist over-cap:: 13928 14100\n',
+              exit: 0,
+            )
+          : trusted(c);
+      final SchedRemoteResult sideways = await node.run(
+        1,
+        const SchedAnalyzeWork(
+          options: <String>[],
+          paths: <String>['fushi/lib'],
+          tool: 'flutter',
+          dir: 'fushi',
+        ),
+        const <String>['fushi/lib'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: (_) {},
+      );
+      expect(sideways.overCap, isNull);
+      expect(sideways.infra, isNull);
+      expect(sideways.exitCode, 0);
+
+      // Its work ran and no exit line came (cut on the way): ssh's 0 is no
+      // verdict (BUG-5993).
+      t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
+          ? (out: 'No issues found!\n', err: '', exit: 0)
+          : trusted(c);
+      final SchedRemoteResult lost = await node.run(
+        1,
+        const SchedAnalyzeWork(
+          options: <String>[],
+          paths: <String>['fushi/lib'],
+          tool: 'flutter',
+          dir: 'fushi',
+        ),
+        const <String>['fushi/lib'],
+        timeout: const Duration(minutes: 1),
+        onLine: (_) {},
+        log: (_) {},
+      );
+      expect(lost.infra, contains('its exit line never came'));
 
       // The machine had no room for it: nothing ran, and it says why.
       t.reply = (_Call c) => c.step.contains('worker_analyze.sh')
@@ -2286,14 +2409,23 @@ void main() {
     });
 
     test('probe asks flutter and df under the configured PATH', () async {
-      t.reply = (_Call c) =>
-          _ok('flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n');
+      t.reply = (_Call c) => _ok(
+        'flutter=3.50.0\nfree_disk_gb=300\nmem_total_mb=16384\n'
+        'mem_idle_mb=11500\n',
+      );
       final SchedProbe p = await node.probe();
       // develop's worker files go first (once), then the probe proper.
       expect(t.calls, hasLength(2));
       expect(t.calls.first.stdin, schedTrustedInstallScript(_files));
       expect(t.calls.last.step, contains('mem_total_mb='));
       expect(p.memTotalMb, 16384);
+      // What its admission could grant with no fushi work there, read by
+      // the installed worker_proc.sh (decision
+      // infra-sched-remote-limit-vs-admission).
+      expect(t.calls.last.step, contains('mem_idle_mb='));
+      expect(t.calls.last.step, contains('/worker_proc.sh'));
+      expect(t.calls.last.step, contains('wp_mem_idle_mb'));
+      expect(p.memIdleMb, 11500);
       expect(t.calls.last.step, startsWith('export PATH="\$HOME/flutter/bin'));
       expect(t.calls.last.step, contains('flutter --version'));
       expect(p.flutterVersion, '3.50.0');

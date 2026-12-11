@@ -76,6 +76,7 @@ import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -2011,15 +2012,14 @@ Future<WebResourceResponse?> srsCardMediaResponse(
       ? null
       : await _readMediaReply(file, range);
   if (reply == null) {
-    return WebResourceResponse(
+    return webViewEmptyResponse(
       contentType: 'text/plain',
       statusCode: 404,
       reasonPhrase: 'Not Found',
       headers: const <String, String>{'Access-Control-Allow-Origin': '*'},
-      data: Uint8List(0),
     );
   }
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: srsMediaMimeType(name),
     statusCode: reply.statusCode,
     reasonPhrase: reply.reasonPhrase,
@@ -2085,15 +2085,14 @@ Future<WebResourceResponse?> srsCardFontResponse(
     }
   }
   if (bytes == null) {
-    return WebResourceResponse(
+    return webViewEmptyResponse(
       contentType: 'text/plain',
       statusCode: 404,
       reasonPhrase: 'Not Found',
       headers: const <String, String>{'Access-Control-Allow-Origin': '*'},
-      data: Uint8List(0),
     );
   }
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: srsMediaMimeType(requested),
     statusCode: 200,
     reasonPhrase: 'OK',
@@ -2114,15 +2113,14 @@ Future<WebResourceResponse> srsKanjiVgResponse(
 ) async {
   final Uint8List? bytes = await library.svgBytes(kanji);
   if (bytes == null) {
-    return WebResourceResponse(
+    return webViewEmptyResponse(
       contentType: 'text/plain',
       statusCode: 404,
       reasonPhrase: 'Not Found',
       headers: const <String, String>{'Access-Control-Allow-Origin': '*'},
-      data: Uint8List(0),
     );
   }
-  return WebResourceResponse(
+  return webViewResponse(
     contentType: 'image/svg+xml',
     statusCode: 200,
     reasonPhrase: 'OK',
@@ -2159,14 +2157,15 @@ SrsCardOrigin? srsCardOriginFor(HostPlatform platform) => switch (platform) {
 
 /// 外壳页的响应（[SrsCardOrigin.shellUrl] 上供给）。不缓存：外壳随主题 / 平台视图重建而变。
 @visibleForTesting
-WebResourceResponse srsCardShellResponse(String html) => WebResourceResponse(
-  contentType: 'text/html',
-  contentEncoding: 'utf-8',
-  statusCode: 200,
-  reasonPhrase: 'OK',
-  headers: const <String, String>{'Cache-Control': 'no-store'},
-  data: Uint8List.fromList(utf8.encode(html)),
-);
+Future<WebResourceResponse> srsCardShellResponse(String html) =>
+    webViewResponse(
+      contentType: 'text/html',
+      contentEncoding: 'utf-8',
+      statusCode: 200,
+      reasonPhrase: 'OK',
+      headers: const <String, String>{'Cache-Control': 'no-store'},
+      data: Uint8List.fromList(utf8.encode(html)),
+    );
 
 /// Service Worker 脚本请求（`Service-Worker: script`，键不分大小写）。卡面文档有真实 origin
 /// （[SrsCardOrigin.shellUrl]）后，注册得上的 SW 能截获之后的请求、绕过拦截器；卡面不供给 SW 脚本
@@ -2185,12 +2184,11 @@ bool srsIsServiceWorkerScriptRequest(Map<String, String>? headers) {
 
 /// 卡面拒供的请求：`403` 空响应（返回 null 会让 WebView 去真网络取）。
 @visibleForTesting
-WebResourceResponse srsCardRefusedResponse() => WebResourceResponse(
+WebResourceResponse srsCardRefusedResponse() => webViewEmptyResponse(
   contentType: 'text/plain',
   contentEncoding: 'utf-8',
   statusCode: 403,
   reasonPhrase: 'Forbidden',
-  data: Uint8List(0),
 );
 
 /// [srsCardFaceDocumentFor] 的输入（卡面 State 据此判断文档要不要重算）。字符串字段按值比
@@ -2640,7 +2638,7 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     final WebResourceResponse? r = await _intercept(request.url);
     if (r == null || (r.statusCode ?? 200) != 200) return null;
     return CustomSchemeResponse(
-      data: r.data ?? Uint8List(0),
+      data: await webViewResponseBody(r),
       contentType: r.contentType ?? 'application/octet-stream',
       contentEncoding: r.contentEncoding ?? 'binary',
     );

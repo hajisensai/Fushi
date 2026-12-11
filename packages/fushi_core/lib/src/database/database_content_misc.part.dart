@@ -36,6 +36,9 @@ const int _kBookPositionChunk = 500;
 
 mixin _FushiDbContentMisc
     on _$FushiDatabase, _FushiDbLibrary, _FushiDbTagsSync {
+  /// 游玩会话行的 `date_key` 派生，见 [_FushiDbStatistics.galgameSessionDateKeyOf]。
+  Future<String> galgameSessionDateKeyOf(int endMs);
+
   // ── dictionary metadata ─────────────────────────────────────────
   Future<List<DictionaryMetaRow>> getAllDictionaryMetadata() =>
       select(dictionaryMetadata).get();
@@ -1058,30 +1061,40 @@ mixin _FushiDbContentMisc
     int? gameSessionId,
     int? gameStartMs,
     int? gameEndMs,
-  }) => transaction(() async {
-    for (final StudySegmentsCompanion row in segments) {
-      await (update(
-        studySegments,
-      )..where((t) => t.uid.equals(row.uid.value))).write(row);
-    }
-    for (final StudySegmentsCompanion row in insertSegments) {
-      await into(
-        studySegments,
-      ).insertOnConflictUpdate(await _stampStudySegmentProfile(row));
-    }
-    if (gameSessionId != null && gameStartMs != null && gameEndMs != null) {
-      await (update(
-        galgameSessions,
-      )..where((t) => t.id.equals(gameSessionId))).write(
-        GalgameSessionsCompanion(
-          startMs: Value(gameStartMs),
-          endMs: Value(gameEndMs),
-          // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
-          dateKey: Value(_FushiDbStatistics.galgameSessionDateKeyOf(gameEndMs)),
-        ),
-      );
-    }
-  });
+  }) async {
+    // 骨架行的日键在事务之外派生（读偏好表）：deferred 事务里先读后写会在升写锁时撞上
+    // 别的进程直接回 SQLITE_BUSY（见 [recordMiningEvent]）。
+    final String? gameDateKey = gameEndMs == null
+        ? null
+        : await galgameSessionDateKeyOf(gameEndMs);
+    await transaction(() async {
+      for (final StudySegmentsCompanion row in segments) {
+        await (update(
+          studySegments,
+        )..where((t) => t.uid.equals(row.uid.value))).write(row);
+      }
+      for (final StudySegmentsCompanion row in insertSegments) {
+        await into(
+          studySegments,
+        ).insertOnConflictUpdate(await _stampStudySegmentProfile(row));
+      }
+      if (gameSessionId != null &&
+          gameStartMs != null &&
+          gameEndMs != null &&
+          gameDateKey != null) {
+        await (update(
+          galgameSessions,
+        )..where((t) => t.id.equals(gameSessionId))).write(
+          GalgameSessionsCompanion(
+            startMs: Value(gameStartMs),
+            endMs: Value(gameEndMs),
+            // 日键随结束时刻重派生，与落库同一实现（BUG-5700）。
+            dateKey: Value(gameDateKey),
+          ),
+        );
+      }
+    });
+  }
 
   /// 时段明细 sheet 的「删这一条」（BUG-2108 用户诉求：看着不对的数据要能删）：
   /// 删某媒体在 [dateKeys] 这几天的**全部统计事实**——正是 sheet 那一行求和用到的

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// 源码守卫：锁定「视频功能已毕业为常驻 tab，移除所有实验性视觉标记」，防回归：
 ///   1. 设置页不再有「实验性功能」区块里的视频开关（功能不再受开关门控）。
@@ -94,8 +95,8 @@ void main() {
     final String videoSrc = _read(
       'lib/src/pages/implementations/home_video_page.dart',
     );
-    final String baseI18n = _read('lib/i18n/strings.i18n.json');
-    final String zhI18n = _read('lib/i18n/strings_zh-CN.i18n.json');
+    final String baseI18n = appI18nText('en');
+    final String zhI18n = appI18nText('zh-CN');
 
     test('视频页不再渲染实验性横幅（方法与调用均已删除）', () {
       expect(

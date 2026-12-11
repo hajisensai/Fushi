@@ -98,10 +98,16 @@ const List<String> kStatPages = <String>[
   'lib/src/reader/reader_statistics_sheet.dart',
   // 库页条目右键 / 长按「查看统计」：今日 / 近 7 天 / 近 30 天按 StatWindow 切片。
   'lib/src/pages/implementations/media_item_stats_dialog.dart',
+  // 统计历法按值传入后，阅读器 / 漫画 / 视频页的统计浮层与游戏首页在调用点用所用
+  // 配置的历法建 StatWindow（拍板 design-widget-profile-stat-window）。
+  'lib/src/media/manga/reader/page/manga_statistics_controller.dart',
+  'lib/src/pages/implementations/galgame_home_page.dart',
+  'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
+  'lib/src/pages/implementations/video_fushi/study_stats.part.dart',
   // 桌面 / 安卓小组件快照（#2819）：今日 / 近 7 / 35 天按 StatWindow 切 loadStatFacts，
   // 与首页「今日」卡同口径；属窗口统计消费方，受 ④ 管辖。
   'lib/src/platform/widget_snapshot_source.dart',
-  // 小组件快照纯函数：周目标分子按 StatWindow.weekStartOf 取本自然周起点
+  // 小组件快照纯函数：周目标分子按（各配置自己的）StatCalendar.weekStartOf 取本自然周起点
   // （反馈 CjIr9RGSCe），不得自算周窗口。
   'lib/src/platform/widget_snapshot.dart',
   // 副屏伴侣「今日」摘要：今日阅读 / 观看 / 收听按 StatWindow 切 loadStatFacts，与
@@ -109,18 +115,18 @@ const List<String> kStatPages = <String>[
   'lib/src/second_screen/companion/companion_main_services.dart',
   // 目标编辑面板：「近 7 天日均」提示按 StatWindow.lastDayKeys 取窗口，与目标分子同口径。
   'lib/src/pages/implementations/study_goal_edit_sheet.dart',
-  // 「周从哪天开始」偏好写进 StatWindow.weekStartDay（与 statDayResetHour 同一条
-  // PrefMirror `stats.dayBoundary`，由偏好仓库登记），不自己切窗口。
+  // 「周从哪天开始」/ 日界经偏好仓库的 statCalendar 按值交给 StatWindow（没有进程级
+  // 镜像，拍板 design-widget-profile-stat-window），不自己切窗口。
   'lib/src/models/preferences_repository.dart',
-  // 统计范围条的周桶按 StatWindow.weekStartOf 取周起点（跟「周从哪天开始」）。
+  // 统计范围条的周桶按 StatCalendar.weekStartOf 取周起点（跟「周从哪天开始」）。
   'lib/src/pages/implementations/stat_range_bar.dart',
-  // 设置「你的目标」行首进度环：缓存键带 StatWindow.weekStartDay，分子同目标口径。
+  // 设置「你的目标」行首进度环：缓存键带窗口的 StatCalendar，分子同目标口径。
   'lib/src/settings/settings_schema_study_goals.dart',
-  // 热力图（统计页贡献图 / 复习日历）的列从「周从哪天开始」起：StatWindow.dayOfWeek /
+  // 热力图（统计页贡献图 / 复习日历）的列从「周从哪天开始」起：StatCalendar.dayOfWeek /
   // weekStartOfDay，不自己假设周一。
   'lib/src/utils/components/stat_contribution_heatmap.dart',
   'lib/src/pages/implementations/srs_stat_charts.dart',
-  // 趋势图的周桶 = StatWindow.weekStartOf（与「本周」同一个周起始日，不再是 ISO 周）。
+  // 趋势图的周桶 = StatCalendar.weekStartOf（与「本周」同一个周起始日，不再是 ISO 周）。
   'lib/src/pages/implementations/stat_trends.dart',
 ];
 
@@ -265,16 +271,22 @@ void main() {
     expect(
       containsCodeLine(
         window,
-        'for (int i = n - 1; i >= 0; i--) _keyDaysAgo(_now, i),',
+        'FushiDatabase.statDateKeyPlusDays(todayKey, -i),',
       ),
       isTrue,
       reason: '近 n 天 = lastDayKeys(n)：含今日恰 n 天（近 7 天起点 = 6 天前）',
     );
-    expect(containsCodeLine(window, '_keyDaysAgo(now, 29)'), isTrue);
-    // 本周 = 自然周（周一起，2026-10-09，与范围条「周」同口径）；上周 = 上周同期
-    // （上周一 .. 今日-7），与本周已过天数同长、不重叠。
     expect(
-      containsCodeLine(window, 'weekFromKey = weekStartOf(today),'),
+      containsCodeLine(
+        window,
+        'monthFromKey = FushiDatabase.statDateKeyPlusDays(today, -29),',
+      ),
+      isTrue,
+    );
+    // 本周 = 自然周（从所用配置的周起始日起，与范围条「周」同口径）；上周 = 上周同期
+    // （上周首日 .. 今日-7），与本周已过天数同长、不重叠。
+    expect(
+      containsCodeLine(window, 'weekFromKey = calendar.weekStartOf(today),'),
       isTrue,
     );
     expect(

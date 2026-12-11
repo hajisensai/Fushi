@@ -232,6 +232,6 @@ Future<List<SrsNoteView>> allNotesOf(SrsDbStore s) async {
     'bare': true,
   })).strings('id').toList();
   return <SrsNoteView>[
-    for (final SrsNoteView? n in (await s.notes(ids)).values) ?n,
+    for (final SrsNoteView? n in (await s.notesForTesting(ids)).values) ?n,
   ];
 }

@@ -84,6 +84,7 @@ abstract final class StatFactReads {
     'getAllFavoriteWords': '收藏词本身（生词本 / 查词共用），事实面只数条数',
     'legacyStatsVisibleTo': 'legacy 可见性判据（清空统计也用）',
     'resolveActiveProfileId': '当前 Profile',
+    'resolveActiveStatCalendar': '激活配置的统计历法（日界 / 周起始日）：读偏好表，不读统计行',
     'getOrCreateStudyDeviceId': '段的设备身份（写入方用）',
     'backgroundConnection': '后台 isolate 接同一个库',
     'close': '后台 isolate 用完关掉自己那份连接',
@@ -140,12 +141,17 @@ abstract final class StatFactReads {
     'insertFavoriteSentenceRow': _favoriteSentence,
     'replaceAllFavoriteSentenceRows': _favoriteSentence,
     'updateFavoriteSentenceColor': _favoriteSentence,
+    'getFavoriteSentenceRowsAnchoredInBook': _favoriteSentence,
+    'updateFavoriteSentenceAnchor': _favoriteSentence,
     'deleteAllFavoriteSentences': _favoriteSentence,
     'deleteFavoriteSentenceById': _favoriteSentence,
     // 变更信号 / 迁移。
     'watchDashboardDataChanges': _changeSignal,
     'watchFavoriteSentencesChanged': _changeSignal,
     'migration': 'schema 迁移（建表 / 改列 / 回填）',
+    // v187 台阶（段 7–9 加列 / 建表，#5049 / #5062 / #5063）：按名字的传递闭包经建表 / 表存在性探测
+    // 连到统计表，本身不读统计行。
+    'runV187Upgrade': 'schema 迁移：v187 台阶（加列 / 建表，不读统计行）',
     // 库体检 / 修复（database_check.dart）：设置页「检查数据库」的完整性检查与乱码
     // 书名修复，按行改写统计表（写）。
     'runDatabaseCheck': '库体检入口：完整性检查并调起统计行修复（写）',

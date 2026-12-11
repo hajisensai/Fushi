@@ -1861,7 +1861,7 @@ class _SrsForecastChart extends StatelessWidget {
 }
 
 /// 复习热力图卡：「连续 N 天 · 最长 M 天」+ 统计页同款日历热力图。
-class _SrsHeatmapCard extends StatelessWidget {
+class _SrsHeatmapCard extends ConsumerWidget {
   const _SrsHeatmapCard({super.key, required this.stats, this.totals = false});
 
   final SrsHomeStats stats;
@@ -1871,11 +1871,12 @@ class _SrsHeatmapCard extends StatelessWidget {
   final bool totals;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget heatmap = SrsCalendarHeatmap(
       countsByDay: stats.countsByDay,
       today: stats.today,
+      calendar: ref.watch(activeStatCalendarProvider),
       dayLabel: (int day) => _srsHomeDate(day, DateFormat.yMd),
       monthLabel: (int day) => _srsHomeDate(day, DateFormat.MMM),
     );
@@ -2330,21 +2331,18 @@ Future<void> _showDeckMenu(
 }) async {
   // 必须在第一个 await 之前读：只在右键回调同步执行期间非空。
   final Offset? pointer = activeContextMenuAnchor;
-  final RenderBox? box = anchorContext.findRenderObject() as RenderBox?;
-  final RenderBox? overlay =
-      Navigator.of(anchorContext).overlay?.context.findRenderObject()
-          as RenderBox?;
-  if (box == null || overlay == null || !box.hasSize) return;
-  final Rect rowRect =
-      box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
-  // 全局 UI 缩放下 Overlay 与屏幕坐标不同尺度：按下点经 globalToLocal 换算（BUG-781）。
-  final Rect anchorRect = pointer != null
-      ? overlay.globalToLocal(pointer) & Size.zero
-      : Rect.fromLTWH(rowRect.right, rowRect.top, 0, rowRect.height);
+  // 右键 = 按下点；否则锚在行的右缘。换算到菜单路由的 Overlay 由 showFushiMenu
+  // 做（全局 UI 缩放下 Overlay 与窗口坐标不同尺度，BUG-781 同族）。
+  final PopupMenuPositionBuilder position = pointer != null
+      ? fushiMenuPointerPosition(pointer)
+      : fushiMenuAnchorPosition(
+          anchorContext,
+          rect: (Size size) => Rect.fromLTWH(size.width, 0, 0, size.height),
+        );
   Future<_DeckAction?> show(List<PopupMenuEntry<_DeckAction>> items) =>
       showFushiMenu<_DeckAction>(
         context: anchorContext,
-        position: RelativeRect.fromRect(anchorRect, Offset.zero & overlay.size),
+        positionBuilder: position,
         semanticLabel: t.srs_deck_menu,
         items: items,
       );

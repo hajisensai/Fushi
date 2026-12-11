@@ -1862,7 +1862,7 @@ class _Importer {
   static const int _batchEvents = 1000;
 
   /// 来源笔记按块处理：一块里本机已有的笔记，其笔记 / 卡片 / 修改记录 / 历史一次预读
-  /// （[_prefetchExisting]）。
+  /// （[_prefetchExisting]）。不超过 [kSrsNoteViewsMax]：一块里本机已有笔记的视图一次读完。
   static const int _noteChunk = 200;
 
   /// 导入开始时本机已有的笔记 ID（见 [_importNotes]）。
@@ -1923,9 +1923,12 @@ class _Importer {
         for (final SrsAnkiLogAt l in ls)
           if (!l.visible) l.cardId,
     };
+    // 一块来源笔记至多 [_noteChunk]（不到 [kSrsNoteViewsMax]）条，本机已有的视图也就至多一块：整块留到块写完。
+    final Map<String, SrsNoteView?> notes = <String, SrsNoteView?>{};
+    await store.forEachNoteViews(noteIds, notes.addAll);
     return _ExistingPrefetch(
       noteIdOfGuid: noteIdOfGuid,
-      notes: await store.notes(noteIds),
+      notes: notes,
       cards: <String, SrsCardCacheRow>{
         for (final SrsCardCacheRow r in await store.cardRows(cardIds)) r.id: r,
       },

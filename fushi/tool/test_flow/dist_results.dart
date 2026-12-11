@@ -42,8 +42,29 @@ class DistBatchResult {
   /// Set when the batch never got a fair run (ssh dropped, timed out, the
   /// worker died) and retries were exhausted -- or its event stream was cut
   /// on the way ([streamCut]).
-  late final String? infraError = _infraGiven ?? streamCut;
+  late final String? infraError = _infraGiven ?? streamCut ?? runAborted;
   final String? _infraGiven;
+
+  /// Why the batch is no verdict although nothing failed in it: the runner
+  /// exited non-zero before the harness reported a result -- no event at all,
+  /// or a run of it without its `done` -- and no test reported an error. The
+  /// `flutter test` process itself died (on local, exit 255 with an empty
+  /// stderr, a different suite in flight each time: 9 batches in the gate
+  /// history to 2026-12-10, every unstarted suite then a "never started" new
+  /// red, BUG-6030), or the node refused to run it (BUG-6029). The dist job
+  /// re-runs such a batch once on another node; one that aborts there too has
+  /// no fair run, which the gate still counts as not green. A run that did
+  /// report an error is a verdict as before. Null otherwise.
+  late final String? runAborted =
+      exitCode != 0 &&
+          summary.errors.isEmpty &&
+          (summary.success == null || !lines.any(_isEvent))
+      ? 'the test runner exited $exitCode before the harness reported a '
+            'result (no done event; ${summary.testsCompleted} test(s) '
+            'completed, none failed): the run aborted, no verdict'
+      : null;
+
+  static bool _isEvent(String line) => line.startsWith('{');
 
   /// Why the event stream is no verdict although nothing failed in it: the
   /// runner exited 0 -- which `flutter test` / `dart test` do only after

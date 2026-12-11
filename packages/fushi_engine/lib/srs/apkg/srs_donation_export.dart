@@ -236,14 +236,6 @@ Future<SrsDonationPreview> previewSrsDonation({
   for (final SrsCardCacheRow c in all) {
     if (!c.hidden) (cardsOf[c.noteId] ??= <SrsCardCacheRow>[]).add(c);
   }
-  final List<SrsNoteView> notes = <SrsNoteView>[
-    for (final SrsNoteView? n in (await store.notes(cardsOf.keys)).values)
-      if (n != null && n.deletedAt == null) n,
-  ];
-  final Map<String, SrsCardHistory> histories = await store.histories(<String>[
-    for (final SrsNoteView n in notes)
-      for (final SrsCardCacheRow c in cardsOf[n.id]!) c.id,
-  ]);
   final Map<String, SrsNoteTypeView?> types = <String, SrsNoteTypeView?>{};
   final _WordFieldsCache wordFields = _WordFieldsCache();
   int reviews = 0;
@@ -251,42 +243,59 @@ Future<SrsDonationPreview> previewSrsDonation({
   int noteCount = 0;
   int? first;
   final List<SrsDonationWord> words = <SrsDonationWord>[];
-  for (final SrsNoteView n in notes) {
-    final SrsNoteTypeView? t = types.containsKey(n.noteTypeId)
-        ? types[n.noteTypeId]
-        : (types[n.noteTypeId] = await store.noteType(n.noteTypeId));
-    if (t == null) continue;
-    int noteReviews = 0;
-    for (final SrsCardCacheRow c in cardsOf[n.id]!) {
-      if (!t.templates.any((SrsTemplateDef x) => x.id == c.templateId)) {
-        continue;
+  // 笔记视图与它们的卡片历史按块读、用完即丢（BUG-6013：以前全库视图连同修改记录、全部卡的历史一次收齐）。
+  await store.forEachNoteViews(cardsOf.keys, (
+    Map<String, SrsNoteView?> chunk,
+  ) async {
+    final List<SrsNoteView> notes = <SrsNoteView>[
+      for (final SrsNoteView? n in chunk.values)
+        if (n != null && n.deletedAt == null) n,
+    ];
+    final Map<String, SrsCardHistory> histories = await store
+        .histories(<String>[
+          for (final SrsNoteView n in notes)
+            for (final SrsCardCacheRow c in cardsOf[n.id]!) c.id,
+        ]);
+    for (final SrsNoteView n in notes) {
+      final SrsNoteTypeView? t = types.containsKey(n.noteTypeId)
+          ? types[n.noteTypeId]
+          : (types[n.noteTypeId] = await store.noteType(n.noteTypeId));
+      if (t == null) continue;
+      int noteReviews = 0;
+      for (final SrsCardCacheRow c in cardsOf[n.id]!) {
+        if (!t.templates.any((SrsTemplateDef x) => x.id == c.templateId)) {
+          continue;
+        }
+        int cardReviews = 0;
+        for (final SrsReviewLog l in histories[c.id]!.effective) {
+          if (l.kind != SrsLogKind.review) continue;
+          cardReviews++;
+          final int? earliest = first;
+          if (earliest == null || l.occurredAt < earliest) {
+            first = l.occurredAt;
+          }
+        }
+        if (cardReviews > 0) cards++;
+        noteReviews += cardReviews;
       }
-      int cardReviews = 0;
-      for (final SrsReviewLog l in histories[c.id]!.effective) {
-        if (l.kind != SrsLogKind.review) continue;
-        cardReviews++;
-        if (first == null || l.occurredAt < first) first = l.occurredAt;
-      }
-      if (cardReviews > 0) cards++;
-      noteReviews += cardReviews;
-    }
-    if (noteReviews == 0) continue;
-    reviews += noteReviews;
-    noteCount++;
-    final ({String? headword, String? reading}) w = srsDonationHeadwordOf(
-      fields: wordFields.of(t),
-      valueOf: n.field,
-    );
-    if (w.headword != null) {
-      words.add(
-        SrsDonationWord(
-          noteId: n.id,
-          headword: w.headword!,
-          reading: w.reading,
-        ),
+      if (noteReviews == 0) continue;
+      reviews += noteReviews;
+      noteCount++;
+      final ({String? headword, String? reading}) w = srsDonationHeadwordOf(
+        fields: wordFields.of(t),
+        valueOf: n.field,
       );
+      if (w.headword != null) {
+        words.add(
+          SrsDonationWord(
+            noteId: n.id,
+            headword: w.headword!,
+            reading: w.reading,
+          ),
+        );
+      }
     }
-  }
+  });
   words.sort((SrsDonationWord a, SrsDonationWord b) {
     final int c = a.headword.compareTo(b.headword);
     return c != 0 ? c : a.noteId.compareTo(b.noteId);
@@ -295,9 +304,10 @@ Future<SrsDonationPreview> previewSrsDonation({
     reviewCount: reviews,
     cardCount: cards,
     noteCount: noteCount,
-    firstReviewAt: first == null
-        ? null
-        : DateTime.fromMillisecondsSinceEpoch(first, isUtc: true),
+    firstReviewAt: switch (first) {
+      final int at => DateTime.fromMillisecondsSinceEpoch(at, isUtc: true),
+      null => null,
+    },
     words: words,
   );
 }

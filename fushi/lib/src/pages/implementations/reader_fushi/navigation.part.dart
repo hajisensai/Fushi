@@ -45,6 +45,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // BUG-1052：失败路径也要起阅读计时——遮罩已摘、书能读，却一秒都不记时长
     // （字数照常累计 ⇒ 速度又爆表）。
     _studyClock.ensure();
+    _syncReaderPresence();
     FushiToast.show(
       msg: failure.cause == RestoreAbandonCause.watchdogExpired
           ? t.reader_content_timeout
@@ -136,6 +137,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       currentReaderSection: _currentChapter,
       success: true,
     );
+    _syncReaderPresence();
   }
 
   void _onRestoreComplete({required bool revealed}) {
@@ -194,6 +196,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 抹掉。[ReaderStudyClockController.ensure] 的 start() 对已在跑的时钟是 no-op，重排版
     // 不打断计时。
     _studyClock.ensure();
+    // Discord 动态跟着落定的章走（首开 / 跨章 / 重恢复都经这里）。
+    _syncReaderPresence();
     // 字数账本（ReadUnitLedger）在恢复完成时**不碰**：不播种（旧标量水位要在这里
     // 播种，漏一处就是幻象字数，BUG-1107 / 2168），也不再判「原位恢复」——离开当前
     // 单元的结算已经在**离开那一刻**做掉（[_beginNavigation] 与同章跳转入口统一
@@ -1570,6 +1574,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 由 [ReadingPositionDriver] 在 [_acceptsPositionWrites] 为真、[PersistIssued] 已告诉
   /// 位置机之后调用。
   Future<void> _persistPosition(ReadingAnchor anchor) async {
+    // Discord 动态的进度跟落库同一节奏（防抖后的已提交位置），不逐次滚动采样刷新。
+    _syncReaderPresence();
     final int section = anchor.section;
     final double progress = anchor.progress;
     final int charOffset = anchor.charOffset;

@@ -81,11 +81,11 @@ final class PendingSegment extends V183Step {
   const PendingSegment(super.id, {required super.owner});
 }
 
-/// v183 升级被拒绝的全部类型（设计 §2.2、§2.4、§9）：库原样不动或停在最后一个已提交的
+/// 升级被拒绝的全部类型（v183 设计 §2.2、§2.4、§9；升级前还原点与升级锁覆盖每一次升级，不只 v183）：库原样不动或停在最后一个已提交的
 /// 段，`user_version` 不前移。
 ///
 /// 都是开库拒绝（[FushiDatabaseOpenRefusal]）：开库拦截器按这个标记把它们从
-/// `DriftRemoteException` 里剥回原类型，app 层可以 `on V183SnapshotNoSpaceException`
+/// `DriftRemoteException` 里剥回原类型，app 层可以 `on PreUpgradeSnapshotNoSpaceException`
 /// 这样按类型分派（「腾空间」「主程序正在升级数据」……）。新增拒绝类型加在本库里、
 /// 实现本类即可，拦截器与 `switch` 自动覆盖。
 sealed class V183UpgradeRefusal implements FushiDatabaseOpenRefusal {}
@@ -106,20 +106,27 @@ final class Batch3IncompleteError extends Error implements V183UpgradeRefusal {
       '${pending.join(', ')}';
 }
 
-/// 升级前快照（`fushi.db.pre-v183`）写不下：卷空间不够。拒绝升级、提示腾空间，不跳过
-/// 快照（设计 §2.4、§10 Q7）。库原样不动。
-final class V183SnapshotNoSpaceException
+/// 升级前还原点（`restore_points/<id>/fushi.db`，`restore_points.dart`）写不下：卷空间不够。
+/// 每次升级都先拍还原点，写不下就拒绝升级、提示腾空间，不跳过快照（batch3 设计 §2.4、§10 Q7；
+/// 还原点设计 `docs/specs/2026-11-25-auto-backup-restore-points.md`）。库原样不动。
+final class PreUpgradeSnapshotNoSpaceException
     implements Exception, V183UpgradeRefusal {
   /// 见字段。
-  const V183SnapshotNoSpaceException(this.snapshotPath);
+  const PreUpgradeSnapshotNoSpaceException({
+    required this.dbFilePath,
+    required this.snapshotPath,
+  });
+
+  /// 要升级的库文件。
+  final String dbFilePath;
 
   /// 没写成的快照路径。
   final String snapshotPath;
 
   @override
   String toString() =>
-      'V183SnapshotNoSpaceException: not enough free space to write the '
-      'pre-upgrade snapshot $snapshotPath';
+      'PreUpgradeSnapshotNoSpaceException: not enough free space to write the '
+      'pre-upgrade restore point $snapshotPath for $dbFilePath';
 }
 
 /// 另一个进程正持有写锁做 v183 升级（主进程 + `:popup` 同时开同一个旧库），等不到锁。
