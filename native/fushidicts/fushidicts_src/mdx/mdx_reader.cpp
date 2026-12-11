@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <utf8.h>
 
@@ -809,48 +810,61 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
   // instead would reintroduce exactly the blow-up this rewrite exists to remove
   // -- a redirect-heavy dictionary can name millions of targets whose combined
   // HTML runs to gigabytes.
-  constexpr size_t kNoKey = static_cast<size_t>(-1);
 
   // Only the headwords redirects actually name, not a table over every key.
-  std::unordered_map<std::string_view, size_t> target_index;
+  // A headword may own several records (MDict allows duplicate keys, and
+  // readers show every one of them), so each maps to ALL of its key indices:
+  // a redirect stands for the whole article group its target names, not just
+  // the first record. Keeping only the first one drops the real article
+  // whenever a dictionary puts a stub or a second sense ahead of it (moopoint
+  // Monokakido: `学习` -> `学习 xuéxí`, whose first record is a search stub).
+  std::unordered_map<std::string_view, std::vector<size_t>> target_index;
   target_index.reserve(links.size());
   for (const auto& link : links) {
-    target_index.emplace(std::string_view(link.target), kNoKey);
+    target_index.emplace(std::string_view(link.target), std::vector<size_t>{});
   }
-  // One linear pass over the key table resolves them all. Duplicate headwords
-  // keep the first, matching the old whole-table key_map.
+  // One linear pass over the key table resolves them all, in file order.
   for (size_t i = 0; i < idx.keys.size(); i++) {
     auto it = target_index.find(std::string_view(idx.keys[i].headword));
-    if (it != target_index.end() && it->second == kNoKey) it->second = i;
+    if (it != target_index.end()) it->second.push_back(i);
   }
 
-  // Redirect key index -> the key index it points at.
-  std::unordered_map<size_t, size_t> redirect_target;
-  redirect_target.reserve(links.size());
-  for (const auto& link : links) {
-    auto it = target_index.find(std::string_view(link.target));
-    redirect_target.emplace(link.key_index, it == target_index.end() ? kNoKey : it->second);
-  }
+  // Redirect key index -> the target headword it names.
+  std::unordered_map<size_t, std::string_view> redirect_of;
+  redirect_of.reserve(links.size());
+  for (const auto& link : links) redirect_of.emplace(link.key_index, std::string_view(link.target));
 
-  // Walk chains over indices (a target may itself be a redirect, and a chain may
-  // point backwards), bounded by the same 10 hops the old resolution allowed.
-  // Group the redirects by the record they ultimately need, carrying the link's
-  // position so each one can be marked off once its text has been handed over.
+  // Expand each redirect over indices (a target record may itself be a
+  // redirect, and a chain may point backwards), bounded by the same 10 hops the
+  // old resolution allowed. Group the redirects by the record they ultimately
+  // need, carrying the link's position so each one can be marked off once its
+  // text has been handed over.
   std::unordered_map<size_t, std::vector<size_t>> links_by_target;
+  std::vector<size_t> frontier;
+  std::vector<size_t> next_frontier;
+  std::unordered_set<size_t> visited;
   for (size_t pos = 0; pos < links.size(); pos++) {
-    // find, not operator[]: a missing key would otherwise be default-inserted as
-    // 0, which is a *valid* key index rather than kNoKey, and silently resolve
-    // the redirect to whatever entry happens to be first.
-    auto seed = redirect_target.find(links[pos].key_index);
-    if (seed == redirect_target.end()) continue;
-    size_t target = seed->second;
-    for (int hop = 0; hop < 10 && target != kNoKey; hop++) {
-      auto next = redirect_target.find(target);
-      if (next == redirect_target.end()) break;  // lands on a real entry
-      target = next->second;
+    frontier.assign(1, links[pos].key_index);
+    visited.clear();
+    visited.insert(links[pos].key_index);
+    for (int hop = 0; hop <= 10 && !frontier.empty(); hop++) {
+      next_frontier.clear();
+      for (size_t ki : frontier) {
+        auto redirect = redirect_of.find(ki);
+        if (redirect == redirect_of.end()) {
+          // A real record: this link's text comes from here.
+          links_by_target[ki].push_back(pos);
+          continue;
+        }
+        if (hop == 10) continue;  // chain too long: treat as dangling
+        auto targets = target_index.find(redirect->second);
+        if (targets == target_index.end()) continue;  // dangling
+        for (size_t t : targets->second) {
+          if (visited.insert(t).second) next_frontier.push_back(t);  // circular guard
+        }
+      }
+      frontier.swap(next_frontier);
     }
-    if (target == kNoKey || redirect_target.count(target)) continue;  // dangling or circular
-    links_by_target[target].push_back(pos);
   }
 
   // Pull each needed record back once and emit its aliases on the spot, so the

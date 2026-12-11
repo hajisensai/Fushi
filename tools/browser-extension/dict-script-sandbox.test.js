@@ -196,6 +196,17 @@ function popupWorld({ chrome, lockReply = null } = {}) {
       contentWindow: { postMessage(data, origin, transfer) { posted.push({ data, origin, transfer }); } },
       setAttribute(k, v) { this.attrs[k] = v; },
       getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      // 与 DOM 的 Element.toggleAttribute 同义：给了 force 就按它设 / 删，返回是否在。
+      toggleAttribute(k, force) {
+        const on = force === undefined ? !this.hasAttribute(k) : Boolean(force);
+        if (on) this.attrs[k] = '';
+        else delete this.attrs[k];
+        return on;
+      },
+      // 桩 frame 不在任何释义块里（真实 DOM 的收起逻辑由 popup_dict_sandbox_harness.mjs 覆盖）。
+      closest() { return null; },
       addEventListener(name, handler) { this.listeners[name] = handler; },
       remove() { this.isConnected = false; },
       getBoundingClientRect() { return { left: 10, top: 20 }; },
@@ -333,6 +344,21 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
     source: frame.contentWindow,
   }));
   assert.equal(frame.style.height, '200px');
+  assert.equal(frame.hasAttribute('data-vertical'), false);
+
+  // 竖排释义（BUG-6034）：不跟内容高度，给固定阅读高度（视口六成、夹在 240–640）并打标记；
+  // 转回横排撤标记、重新跟内容高度。
+  const onMessage = vm.runInContext('__dictSandboxOnMessage', w.ctx);
+  const send = (data) => onMessage({
+    data: { __fushiDictSandbox: 1, type: 'height', ...data }, origin: 'null', source: frame.contentWindow,
+  });
+  w.ctx.window.innerHeight = 800;
+  send({ value: 30, vertical: true });
+  assert.equal(frame.hasAttribute('data-vertical'), true);
+  assert.equal(frame.style.height, '480px');
+  send({ value: 150, vertical: false });
+  assert.equal(frame.hasAttribute('data-vertical'), false);
+  assert.equal(frame.style.height, '150px');
 });
 
 test('popup.js（非扩展 / 非 chrome-extension 地址）：仍走原生桥锁定路径', async () => {

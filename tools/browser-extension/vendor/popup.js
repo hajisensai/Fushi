@@ -4546,11 +4546,65 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     try { parent.postMessage(message, '*'); } catch (e) {}
   }
   var lastHeight = -1;
+  // 竖排释义（writing-mode: vertical-* / sideways-*，大辞林这类默认竖排的 MDX）：块方向是
+  // 水平的，每列的长度就是视口高度。「高度跟内容走」在这里会自锁——frame 初始很矮 → 每列
+  // 很短、内容向左溢出 → 量到的 scrollHeight 还是那么矮——于是整条释义挤成一条横向滚动带。
+  // 所以正文主体是竖排时只报「竖排」，高度交给父页面定一个阅读高度，内容在 frame 里横向
+  // 滚动（vertical-rl 文档初始就停在右端，正好是开头）。判据：竖排元素承载了一半以上的文字。
+  function isVertical() {
+    var body = document.body;
+    var total = body ? (body.textContent || '').length : 0;
+    if (!total) return false;
+    var queue = [body];
+    for (var seen = 0; queue.length && seen < 400; seen++) {
+      var el = queue.shift();
+      var mode = getComputedStyle(el).writingMode || '';
+      if (mode.indexOf('vertical') === 0 || mode.indexOf('sideways') === 0) {
+        if ((el.textContent || '').length * 2 >= total) return true;
+        continue;
+      }
+      for (var child = el.firstElementChild; child; child = child.nextElementSibling) queue.push(child);
+    }
+    return false;
+  }
+  // 记录渲染完（含词典脚本的产出）仍没有可见文字、也没有图片 / 媒体 / 表单控件：父页面把
+  // 这一条连同它的序号收起（BUG-6036）。随内容变化重报，脚本稍后才填进内容也会再显示出来。
+  var MEDIA = 'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe';
+  // 没字、没媒体，且整体不占高度——只有背景色 / 边框的色块也是给人看的内容，不算空。
+  function isEmpty() {
+    var body = document.body;
+    if (!body) return true;
+    if (body.scrollHeight > 1) return false;
+    if (/\\S/.test(body.innerText || '')) return false;
+    var media = body.querySelectorAll(MEDIA);
+    for (var i = 0; i < media.length; i++) {
+      if (media[i].getClientRects().length) return false;
+    }
+    return true;
+  }
+  var lastEmpty = null;
   function reportHeight() {
     var root = document.documentElement;
     var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
-    if (height !== lastHeight) { lastHeight = height; post({ type: 'height', value: height }); }
+    var vertical = isVertical();
+    var empty = isEmpty();
+    var key = vertical ? 'vertical' : height;
+    if (key !== lastHeight || empty !== lastEmpty) {
+      lastHeight = key;
+      lastEmpty = empty;
+      post({ type: 'height', value: height, vertical: vertical, empty: empty });
+    }
   }
+  // 竖排时纵向滚轮翻成横向：读竖排就是从右往左翻；翻到头不拦，让外层照常滚。
+  window.addEventListener('wheel', function (event) {
+    if (lastHeight !== 'vertical' || event.ctrlKey) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    var scroller = document.scrollingElement || document.documentElement;
+    var before = scroller.scrollLeft;
+    var delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
+    scroller.scrollLeft = before - delta;
+    if (scroller.scrollLeft !== before) event.preventDefault();
+  }, { passive: false });
   document.addEventListener('DOMContentLoaded', function () {
     reportHeight();
     try { new ResizeObserver(reportHeight).observe(document.documentElement); }
@@ -4894,13 +4948,29 @@ function __dictSandboxReveal(frame) {
 // 沙箱消息的统一处理：app 内 srcdoc 沙箱（window message，上面按 event.source 认 frame）
 // 与浏览器扩展的两层 frame（MessageChannel port，见 __dictSandboxMountExtensionFrame）
 // 都走这里——类型白名单、长度封顶、用户激活与限频只有这一份。
+// 竖排释义 frame 的阅读高度：视口的六成，夹在 240–640px 之间（小弹窗也能读几列，
+// 大窗口不至于一屏只看到一条释义的一小段）。
+function __dictSandboxVerticalHeight() {
+    const viewport = window.innerHeight || 600;
+    return Math.round(Math.max(240, Math.min(viewport * 0.6, 640)));
+}
+
 function __dictSandboxHandleMessage(frame, data) {
     if (!data || typeof data !== 'object') return;
     const dictName = frame.getAttribute('data-dictionary') || '';
     if (data.type === 'height') {
         const height = Number(data.value);
         if (Number.isFinite(height)) {
-            frame.style.height = `${Math.max(0, Math.min(height, 20000))}px`;
+            // 竖排释义不跟内容高度（见 DICT_SANDBOX_HELPER_JS 的 isVertical）：给固定阅读高度，
+            // 内容在 frame 里横向滚动。
+            const vertical = data.vertical === true;
+            const target = vertical ? __dictSandboxVerticalHeight() : height;
+            frame.toggleAttribute('data-vertical', vertical);
+            frame.style.height = `${Math.max(0, Math.min(target, 20000))}px`;
+            if (typeof data.empty === 'boolean') {
+                const content = frame.closest('.glossary-content');
+                if (content) __fushiApplyGlossaryEmpty(content, data.empty);
+            }
             // 同一个回调里先撑高再撤静态副本：中间不经过绘制，不会露出空白。
             __dictSandboxReveal(frame);
         }
@@ -8214,6 +8284,46 @@ function __fushiRemoteDictGlyph() {
     return glyph;
 }
 
+// BUG-6036：MDict 一个 headword 下可以有多条记录，有的记录渲染出来什么都没有（只有
+// <script> / <link> 的占位记录）。照样画出来就是一个空的「1.」。这类记录连同序号收起；
+// 判据只看渲染结果有没有可见文字或媒体，不认任何词典。带脚本的记录先按静态副本判，
+// 沙箱跑完词典脚本后按它回报的 empty 更正（__dictSandboxHandleMessage）。
+const __FUSHI_GLOSSARY_MEDIA =
+    'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe:not(.dict-script-sandbox)';
+
+// 静态判据比沙箱保守：还没上屏量不了高度，所以带 class / style / id 的元素（可能靠样式表
+// 画出色块、图标）一律当作有内容，只收起真正光秃秃的记录。
+function __fushiGlossaryNodeEmpty(root) {
+    if (root.querySelector(__FUSHI_GLOSSARY_MEDIA)) return false;
+    for (const element of root.querySelectorAll('[class],[style],[id]')) {
+        if (element.closest('.dict-script-sandbox')) continue;
+        if (!/^(?:LINK|META|SCRIPT|STYLE|TEMPLATE|NOSCRIPT)$/.test(element.tagName)) return false;
+    }
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const parent = node.parentElement;
+        if (parent && parent.closest('script,style,template,noscript')) continue;
+        if (/\S/.test(node.data)) return false;
+    }
+    return true;
+}
+
+function __fushiApplyGlossaryEmpty(content, empty) {
+    const item = content.parentElement;
+    if (!item) return;
+    // 有释义标签（词性等）的记录不算空：标签本身就是要给人看的内容。
+    const hide = empty && !item.querySelector(':scope > .glossary-tags');
+    item.toggleAttribute('data-fushi-empty-record', hide);
+    item.style.display = hide ? 'none' : '';
+    const list = item.parentElement;
+    if (list && list.tagName === 'OL') {
+        // 只剩一条可见时不编号，和单条记录的排法一致。
+        const visible = [...list.children].filter((li) => !li.hasAttribute('data-fushi-empty-record')).length;
+        list.style.listStyle = visible <= 1 ? 'none' : '';
+        list.style.paddingInlineStart = visible <= 1 ? '0' : '';
+    }
+}
+
 function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts) {
     const details = el('details', { className: 'glossary-group' });
     // BUG-2158：折叠是**三态**，优先级 显式展开 > 显式折叠 > 继承。
@@ -8401,6 +8511,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             renderContent(content, item.content);
             li.appendChild(content);
             ol.appendChild(li);
+            __fushiApplyGlossaryEmpty(content, __fushiGlossaryNodeEmpty(content));
             prevTags = currentTags;
         });
         dictWrapper.appendChild(ol);
@@ -8416,6 +8527,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             renderContent(content, item.content);
             wrapper.appendChild(content);
             dictWrapper.appendChild(wrapper);
+            __fushiApplyGlossaryEmpty(content, __fushiGlossaryNodeEmpty(content));
         });
     }
     

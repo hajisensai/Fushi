@@ -353,6 +353,12 @@ add_fushi_test(simple_dict_css_test simple_dict_css_test.cpp
 # the fallback, and a ../ href must not escape the dictionary directory.
 add_fushi_test(mdx_linked_css_name_test mdx_linked_css_name_test.cpp
     "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+# A headword may own several records: @@@LINK= resolves to all of them, and the
+# <link> stylesheet scan skips leading records that carry no <link> (moopoint
+# Monokakido MDX: search stubs ahead of the real article under the same key).
+add_fushi_test(mdx_duplicate_key_redirect_test mdx_duplicate_key_redirect_test.cpp
+    "${FUSHI_SRC}/mdx"
+    "${FUSHI_ROOT}/fushidicts_external/libdeflate")
 # MdxBuilder's "Title (No HTML code allowed)" placeholder means "no title":
 # untitled .mdx files import under their file stems instead of colliding.
 add_fushi_test(mdx_placeholder_title_test mdx_placeholder_title_test.cpp
