@@ -17,7 +17,7 @@
 /// - 下载器层（`ResumableDownloader.download`、`AsrPackAsset.install`）在失败处调
 ///   [tagDownloadFailure]。
 /// - 所有把下载失败展示给用户 / 写日志的地方一律用 [describeDownloadFailure]，不再
-///   手写 `'$error'`（`download_failure_guard_test.dart` 守卫了已知的展示点）。
+///   手写 `'$error'`（`download_failure_surface_guard_test.dart` 守卫了已知的展示点）。
 library;
 
 import 'package:meta/meta.dart';

@@ -40,7 +40,7 @@ class _HandshakeFailStore extends AsrModelStore {
 void main() {
   test('BUG-5995：下载失败时异常标注「正在取的那个文件」的候选主机', () async {
     final AsrModelPack pack = asrModelPackFor(AsrLanguage.japanese);
-    final AsrEncoderVariant variant = AsrEncoderVariant.fp32;
+    const AsrEncoderVariant variant = AsrEncoderVariant.fp32;
     final List<AsrModelFile> files = pack.filesFor(variant);
     expect(files.length, greaterThan(1));
     final ModelAsset asset = AsrPackAsset.forStore(
@@ -49,9 +49,12 @@ void main() {
       openStore: (AsrModelPack p) async => _HandshakeFailStore(p),
       gpuRuntime: () async => null,
     );
+    // 经管理器装（install 只由管理器调用，@visibleForOverriding）：失败以原错误结束。
+    final ModelAssetManager manager = ModelAssetManager();
+    addTearDown(manager.dispose);
     Object? caught;
     try {
-      await asset.install().drain<void>();
+      await manager.ensure(asset).drain<void>();
     } on Object catch (e) {
       caught = e;
     }

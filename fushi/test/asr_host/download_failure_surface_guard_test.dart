@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// 带异常文本的下载失败提示键（i18n 参数名 error / reason / message）。
 final RegExp _rawErrorIntoDownloadMessage = RegExp(
-  r"(asr_models_download_failed|manga_panel_model_download_failed|"
+  r'(asr_models_download_failed|manga_panel_model_download_failed|'
   r"audiobook_transcribe_gpu_failed)\(\s*(error|reason): '\$(error|e)'\s*,?\s*\)",
 );
 

@@ -1805,7 +1805,7 @@ class BackupService {
     Set<BackupCategory> unavailableData = const <BackupCategory>{},
   }) async {
     if (fullDatabase && (bookKeys != null || videoKeys != null)) {
-      throw ArgumentError('fullDatabase backups cannot select single items');
+      throw ContractError('fullDatabase backups cannot select single items');
     }
     bool wants(BackupCategory c) =>
         !unavailableData.contains(c) &&

@@ -73,13 +73,6 @@ const Set<String> _textToolbars = <String>{
   'AdaptiveTextSelectionToolbar',
 };
 
-/// 调用 / 构造的名字：`f(…)`、`A(…)`、`A.named(…)`、`new A(…)`。
-String? _calleeName(AstNode node) => switch (node) {
-  MethodInvocation() => node.methodName.name,
-  InstanceCreationExpression() => node.constructorName.type.name.lexeme,
-  _ => null,
-};
-
 ArgumentList? _argsOf(AstNode node) => switch (node) {
   MethodInvocation() => node.argumentList,
   InstanceCreationExpression() => node.argumentList,

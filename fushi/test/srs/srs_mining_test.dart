@@ -1384,16 +1384,26 @@ void main() {
       required bool srsEnabled,
       required SrsMiningTarget target,
       bool mineToServer = false,
+      bool pairedHost = false,
       bool hostingInterconnect = false,
     }) async {
       final _TargetAppModel app = _TargetAppModel(target);
       await wireMemoryPrefs(app);
       if (mineToServer) {
-        // 开关只在互联开着的客户端上生效（#4911）：现场是「已配对的客户端开着开关」。
+        // 开关只在互联 client 上生效（#4911）：互联开着，再由 [pairedHost] 决定配没配 host。
         await app.prefsRepo.setMineToServer(true);
         await app.prefsRepo.setPref(
           SyncRepository.interconnectEnabledPrefKey,
           true,
+        );
+      }
+      if (pairedHost) {
+        // client 角色 = 互联开着、配了一台 host（interconnect_role.dart）。
+        await app.prefsRepo.setPref(
+          SyncRepository.fushiClientUrlsPrefKey,
+          jsonEncode(<Object?>[
+            const FushiClientUrl(url: 'https://192.168.1.7:8443').toJson(),
+          ]),
         );
       }
       if (hostingInterconnect) {
@@ -1479,6 +1489,7 @@ void main() {
         srsEnabled: true,
         target: SrsMiningTarget.srs,
         mineToServer: true,
+        pairedHost: true,
       )).read(ankiRepositoryProvider);
       expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
       expect(
@@ -1487,7 +1498,7 @@ void main() {
       );
     });
 
-    test('#4911：本机是互联主机时，同步带来的开关不让卡往外转', () async {
+    test('#4911：只当互联主机、没配别的 host 时，同步带来的开关不让卡往外转', () async {
       final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
