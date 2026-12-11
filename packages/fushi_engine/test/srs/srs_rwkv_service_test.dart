@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 
 import 'support/srs_fake_engine.dart';
 import 'support/srs_rwkv_transcript.dart';
+import 'support/srs_rwkv_wait.dart';
 import 'support/srs_stats_rows.dart';
 import 'support/srs_test_storage.dart';
 
@@ -682,15 +683,8 @@ Future<void> _idle(SrsRwkvService service) async {
   await pumpEventQueue();
 }
 
-Future<void> _settled(SrsRwkvService service) async {
-  for (int i = 0; i < 500; i++) {
-    if (service.status.phase == SrsRwkvPhase.ready) return;
-    await Future<void>.delayed(const Duration(milliseconds: 2));
-  }
-  fail(
-    'RWKV service did not become ready: ${service.status.phase} ${service.status.error}',
-  );
-}
+Future<void> _settled(SrsRwkvService service) =>
+    srsRwkvAwaitPhase(service, SrsRwkvPhase.ready);
 
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -1410,10 +1404,7 @@ void main() {
         SrsStudyState? s = await f.store.studyState(f.store.defaultDeckId);
         expect(s!.next, isNull);
         expect(s.rwkvPending, isTrue);
-        for (int i = 0; i < 500; i++) {
-          if (service.status.phase == SrsRwkvPhase.failed) break;
-          await Future<void>.delayed(const Duration(milliseconds: 2));
-        }
+        await srsRwkvAwaitPhase(service, SrsRwkvPhase.failed);
         expect(service.status.phase, SrsRwkvPhase.failed);
         expect(backend.queries, 0);
         // 过了 FSRS 存下的到期日也不出：那是回退到 FSRS-7 排程（#时钟偏差反馈：不可接受）。
