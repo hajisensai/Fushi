@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
+import 'package:fushi/src/srs/donation/srs_donation_content_recipient.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
@@ -40,8 +41,10 @@ void main() {
     int? days = 14,
     SrsDonationPrefsState prefs = const SrsDonationPrefsState(),
     SrsDonationRecord? donation,
+    bool contentAvailable = false,
   }) => srsDonationPromptOf(
     available: available,
+    contentAvailable: contentAvailable,
     totalReviews: total,
     daysSinceFirstReview: days,
     prefs: prefs,
@@ -78,6 +81,7 @@ void main() {
       expect(
         srsDonationPromptOf(
           available: true,
+          contentAvailable: false,
           totalReviews: 1000,
           daysSinceFirstReview: 14,
           prefs: s,
@@ -89,6 +93,7 @@ void main() {
       expect(
         srsDonationPromptOf(
           available: true,
+          contentAvailable: false,
           totalReviews: 1000,
           daysSinceFirstReview: 14,
           prefs: s,
@@ -196,6 +201,153 @@ void main() {
 
     test('平台不可用不出', () {
       expect(prompt(available: false, donation: legacy()), isNull);
+    });
+  });
+
+  group('词与查词数据：已捐赠者提示一次、确认前不带内容', () {
+    final SrsDonationRecord donated = (
+      reviews: 2900,
+      cards: 300,
+      updatedAt: now.subtract(const Duration(days: 1)),
+      legacyFormat: false,
+    );
+
+    test('按旧文案捐过、还没选：出 content，不受「不再提示」/「以后再说」挡', () {
+      expect(
+        prompt(donation: donated, contentAvailable: true),
+        SrsDonationPromptKind.content,
+      );
+      expect(
+        prompt(
+          donation: donated,
+          contentAvailable: true,
+          prefs: SrsDonationPrefsState(
+            never: true,
+            snoozeUntil: now.add(const Duration(days: 3)),
+          ),
+        ),
+        SrsDonationPromptKind.content,
+      );
+    });
+
+    test('收件人公钥没提交 / 选过 / 提示过 / 没捐过：不出', () {
+      expect(prompt(donation: donated), isNull);
+      for (final SrsDonationPrefsState p in <SrsDonationPrefsState>[
+        const SrsDonationPrefsState(
+          contentChoice: SrsDonationContentChoice.include,
+        ),
+        const SrsDonationPrefsState(
+          contentChoice: SrsDonationContentChoice.exclude,
+        ),
+        const SrsDonationPrefsState(contentPrompted: true),
+      ]) {
+        expect(
+          prompt(donation: donated, contentAvailable: true, prefs: p),
+          isNull,
+        );
+      }
+      expect(
+        prompt(contentAvailable: true),
+        SrsDonationPromptKind.donate,
+        reason: '新捐赠者走普通的「了解并捐赠」，页上默认开',
+      );
+    });
+
+    test('旧格式提示优先', () {
+      expect(
+        prompt(
+          donation: (reviews: 1, cards: 1, updatedAt: now, legacyFormat: true),
+          contentAvailable: true,
+        ),
+        SrsDonationPromptKind.reformat,
+      );
+    });
+
+    test('带不带内容：新捐赠者默认带，已捐赠者 / 状态不明要明确选包含；不可用一律不带', () {
+      bool inc(SrsDonationContentChoice c, {bool donated = false}) =>
+          srsDonationIncludesContent(
+            available: true,
+            choice: c,
+            donatedBefore: donated,
+          );
+      expect(inc(SrsDonationContentChoice.undecided), isTrue);
+      expect(inc(SrsDonationContentChoice.undecided, donated: true), isFalse);
+      expect(inc(SrsDonationContentChoice.include, donated: true), isTrue);
+      expect(inc(SrsDonationContentChoice.exclude), isFalse);
+      expect(
+        srsDonationIncludesContent(
+          available: false,
+          choice: SrsDonationContentChoice.include,
+          donatedBefore: false,
+        ),
+        isFalse,
+      );
+      expect(
+        srsDonationNeedsContentDecision(
+          available: true,
+          choice: SrsDonationContentChoice.undecided,
+          donated: true,
+        ),
+        isTrue,
+      );
+      expect(
+        srsDonationNeedsContentDecision(
+          available: true,
+          choice: SrsDonationContentChoice.undecided,
+          donated: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('偏好读写：选择、已提示、排除牌组', () async {
+      final _MapPrefs store = _MapPrefs();
+      final SrsDonationPrefs prefs = SrsDonationPrefs(store);
+      SrsDonationPrefsState s = prefs.read();
+      expect(s.contentChoice, SrsDonationContentChoice.undecided);
+      expect(s.contentPrompted, isFalse);
+      expect(s.contentExcludedDecks, isEmpty);
+      await prefs.setContentChoice(SrsDonationContentChoice.exclude);
+      await prefs.setContentExcludedDecks(<String>['b', 'a', 'b']);
+      s = prefs.read();
+      expect(s.contentChoice, SrsDonationContentChoice.exclude);
+      expect(s.contentPrompted, isTrue, reason: '做了选择也就处理过提示');
+      expect(s.contentExcludedDecks, <String>['a', 'b']);
+      store.values[kSrsDonationContentExcludedDecksPrefKey] = '{bad';
+      store.values[kSrsDonationContentChoicePrefKey] = 99;
+      s = prefs.read();
+      expect(s.contentExcludedDecks, isEmpty);
+      expect(s.contentChoice, SrsDonationContentChoice.undecided);
+    });
+
+    test('横幅接服务端状态：已捐过、有收件人、还没选 → content', () async {
+      final _FixedStatus remote = _FixedStatus(
+        SrsDonationStatus.donated(donated, revlogFormat: true),
+      );
+      final ProviderContainer c = ProviderContainer(
+        overrides: <Override>[
+          srsHomeStatsProvider.overrideWith(
+            (Ref ref) async => SrsHomeStats(
+              doneToday: 0,
+              averageMsPerCard: 0,
+              streak: 0,
+              today: 100,
+              countsByDay: const <int, int>{50: 3000},
+            ),
+          ),
+          srsDonationPrefsProvider.overrideWithValue(
+            const SrsDonationPrefsState(never: true),
+          ),
+          srsDonationStatusProvider.overrideWith(() => remote),
+          srsDonationClockProvider.overrideWithValue(() => now),
+          srsDonationContentRecipientProvider.overrideWithValue('age1test'),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.listen(srsDonationPromptProvider, (_, _) {});
+      await c.read(srsHomeStatsProvider.future);
+      await c.read(srsDonationStatusProvider.future);
+      expect(c.read(srsDonationPromptProvider), SrsDonationPromptKind.content);
     });
   });
 

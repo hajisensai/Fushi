@@ -7,6 +7,9 @@
 /// - 已捐过：复习数比上次捐赠多 ≥ max(1000, 上次的 50%) 且距上次 ≥ 30 天时，横幅改为「更新捐赠」；
 /// - 服务端记着的是旧格式（2026-12 前的 .apkg，带词头 / 读音）：提示一次「已改成不含内容的新格式」
 ///   （[SrsDonationPromptKind.reformat]），不受「以后再说」/「不再提示」与复习量门槛影响。
+/// - 词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）：新捐赠者默认包含（捐赠页一行开关，
+///   按下「捐赠」即按页上的同意文案同意）；按旧文案捐过的人没有同意过，升级后提示一次
+///   （[SrsDonationPromptKind.content]），选定之前不上传内容文件（[srsDonationIncludesContent]）。
 ///
 /// 判据是纯函数 [srsDonationPromptOf]，偏好读写收在 [SrsDonationPrefs]；两者都不碰平台
 /// （平台门是 `store_compliance.dart` 的 `srsDonationAvailable`，由调用方传进 `available`）。
@@ -16,6 +19,7 @@
 /// 手机上照样弹「了解并捐赠」）。偏好只留本机的横幅选择。
 library;
 
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:fushi_engine/foundation/pref_store.dart';
@@ -47,6 +51,48 @@ const String kSrsDonationSnoozeUntilPrefKey = 'srs_donation_snooze_until';
 const String kSrsDonationReformatPromptedPrefKey =
     'srs_donation_reformat_prompted';
 
+/// int：词与查词数据的选择（[SrsDonationContentChoice] 的下标；0 = 还没选过）。
+const String kSrsDonationContentChoicePrefKey = 'srs_donation_content_choice';
+
+/// bool：已捐赠者的「新增词与查词数据」提示已处理过（横幅上点过按钮，或已在捐赠页做了选择）。
+const String kSrsDonationContentPromptedPrefKey =
+    'srs_donation_content_prompted';
+
+/// String（JSON 字符串数组，牌组 ID）：捐赠页排除的牌组——这些牌组（含子牌组）里的卡在内容文件里只留 id。
+const String kSrsDonationContentExcludedDecksPrefKey =
+    'srs_donation_content_excluded_decks';
+
+/// 词与查词数据（内容文件）的选择。
+enum SrsDonationContentChoice {
+  /// 还没选过：新捐赠者按页上的默认（开）走，按下「捐赠」即记成 [include]；已捐赠者等提示里选定。
+  undecided,
+
+  /// 包含（同意了内容文件的文案）。
+  include,
+
+  /// 不包含。
+  exclude,
+}
+
+/// 这次捐赠带不带内容文件 / 捐赠页的开关显示开还是关：[available]（有收件人公钥）且用户选了包含，或还没选过的
+/// 新捐赠者（默认开，按下「捐赠」即同意）。[donatedBefore] 不知道（服务端状态没取到）时调用方传 true：
+/// 已捐赠者没有明确同意前一律不带（spec「已有捐赠者……确认前不传新对象」）。
+bool srsDonationIncludesContent({
+  required bool available,
+  required SrsDonationContentChoice choice,
+  required bool donatedBefore,
+}) =>
+    available &&
+    (choice == SrsDonationContentChoice.include ||
+        (choice == SrsDonationContentChoice.undecided && !donatedBefore));
+
+/// 捐赠页要不要显示「新增词与查词数据」的选择卡：可用、服务端确认捐过、还没选过。
+bool srsDonationNeedsContentDecision({
+  required bool available,
+  required SrsDonationContentChoice choice,
+  required bool donated,
+}) => available && donated && choice == SrsDonationContentChoice.undecided;
+
 /// 服务端记着的一份捐赠（GET / PUT 成功响应）：文件里的复习条数、卡片数、上传时刻，以及它是不是
 /// 旧格式（[legacyFormat]：2026-12 前上传的 .apkg，带词头 / 读音；新格式 .revlog 只有复习记录）。
 typedef SrsDonationRecord = ({
@@ -66,6 +112,9 @@ enum SrsDonationPromptKind {
 
   /// 服务端上是旧格式（带单词）的捐赠：「已改成不含内容的新格式，更新捐赠」，只提示一次。
   reformat,
+
+  /// 按旧文案捐过、还没对「词与查词数据」做选择：提示一次，进捐赠页选。
+  content,
 }
 
 /// 捐赠相关偏好的快照。
@@ -74,6 +123,9 @@ class SrsDonationPrefsState {
     this.never = false,
     this.snoozeUntil,
     this.reformatPrompted = false,
+    this.contentChoice = SrsDonationContentChoice.undecided,
+    this.contentPrompted = false,
+    this.contentExcludedDecks = const <String>[],
   });
 
   final bool never;
@@ -81,6 +133,15 @@ class SrsDonationPrefsState {
 
   /// 见 [kSrsDonationReformatPromptedPrefKey]。
   final bool reformatPrompted;
+
+  /// 见 [kSrsDonationContentChoicePrefKey]。
+  final SrsDonationContentChoice contentChoice;
+
+  /// 见 [kSrsDonationContentPromptedPrefKey]。
+  final bool contentPrompted;
+
+  /// 见 [kSrsDonationContentExcludedDecksPrefKey]。
+  final List<String> contentExcludedDecks;
 }
 
 /// 已捐过时再次提示所需的新增复习数：max(1000, 上次的 50%)。
@@ -118,6 +179,24 @@ bool srsDonationReformatGateOpen({
     daysSinceFirstReview != null &&
     daysSinceFirstReview >= kSrsDonationMinDays;
 
+/// 要不要为「新增词与查词数据」提示去问服务端（提示只对已捐赠者）：平台可用、内容上传可用（有收件人公钥）、
+/// 还没选过也没处理过这条提示，且复习量过了首次门槛。与 [srsDonationReformatGateOpen] 一样不受「以后再说」/
+/// 「不再提示」影响：这是对已捐出数据的范围变更，不是再次劝捐。
+bool srsDonationContentGateOpen({
+  required bool available,
+  required bool contentAvailable,
+  required int totalReviews,
+  required int? daysSinceFirstReview,
+  required SrsDonationPrefsState prefs,
+}) =>
+    available &&
+    contentAvailable &&
+    prefs.contentChoice == SrsDonationContentChoice.undecided &&
+    !prefs.contentPrompted &&
+    totalReviews >= kSrsDonationMinReviews &&
+    daysSinceFirstReview != null &&
+    daysSinceFirstReview >= kSrsDonationMinDays;
+
 /// 首页该不该出捐赠横幅、出哪一种；null = 不出。
 ///
 /// [totalReviews] 是当前 profile 全部历史的评分复习次数，[daysSinceFirstReview] 是最早一次
@@ -125,6 +204,7 @@ bool srsDonationReformatGateOpen({
 /// 服务端状态还不知道（没取到 / 失败）时调用方不该调本函数，直接不出横幅。
 SrsDonationPromptKind? srsDonationPromptOf({
   required bool available,
+  required bool contentAvailable,
   required int totalReviews,
   required int? daysSinceFirstReview,
   required SrsDonationPrefsState prefs,
@@ -140,6 +220,16 @@ SrsDonationPromptKind? srsDonationPromptOf({
         prefs: prefs,
       )) {
     return SrsDonationPromptKind.reformat;
+  }
+  if (donation != null &&
+      srsDonationContentGateOpen(
+        available: available,
+        contentAvailable: contentAvailable,
+        totalReviews: totalReviews,
+        daysSinceFirstReview: daysSinceFirstReview,
+        prefs: prefs,
+      )) {
+    return SrsDonationPromptKind.content;
   }
   final bool gate = srsDonationPromptGateOpen(
     available: available,
@@ -179,8 +269,61 @@ class SrsDonationPrefs {
             defaultValue: false,
           ) ==
           true,
+      contentChoice: switch (_prefs.getPref(
+        kSrsDonationContentChoicePrefKey,
+        defaultValue: 0,
+      )) {
+        final int i when i > 0 && i < SrsDonationContentChoice.values.length =>
+          SrsDonationContentChoice.values[i],
+        _ => SrsDonationContentChoice.undecided,
+      },
+      contentPrompted:
+          _prefs.getPref(
+            kSrsDonationContentPromptedPrefKey,
+            defaultValue: false,
+          ) ==
+          true,
+      contentExcludedDecks: _decks(
+        _prefs.getPref(
+          kSrsDonationContentExcludedDecksPrefKey,
+          defaultValue: '',
+        ),
+      ),
     );
   }
+
+  /// 排除牌组的 JSON 数组；坏值（手改过的偏好）按没有排除读，不抛。
+  static List<String> _decks(Object? raw) {
+    if (raw is! String || raw.isEmpty) return const <String>[];
+    try {
+      final Object? v = jsonDecode(raw);
+      if (v is List)
+        return <String>[
+          for (final Object? e in v)
+            if (e is String) e,
+        ];
+    } on FormatException {
+      // 落到下面。
+    }
+    return const <String>[];
+  }
+
+  /// 词与查词数据的选择（做了选择也就处理过了已捐赠者的提示）。
+  Future<void> setContentChoice(SrsDonationContentChoice choice) async {
+    await _prefs.setPref(kSrsDonationContentChoicePrefKey, choice.index);
+    await markContentPrompted();
+  }
+
+  /// 已捐赠者的「新增词与查词数据」提示处理过了。
+  Future<void> markContentPrompted() =>
+      _prefs.setPref(kSrsDonationContentPromptedPrefKey, true);
+
+  /// 捐赠页排除的牌组（去重、排序后存）。
+  Future<void> setContentExcludedDecks(Iterable<String> deckIds) =>
+      _prefs.setPref(
+        kSrsDonationContentExcludedDecksPrefKey,
+        jsonEncode(deckIds.toSet().toList()..sort()),
+      );
 
   /// 「以后再说」。
   Future<void> snooze(DateTime now) => _prefs.setPref(

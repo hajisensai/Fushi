@@ -101,6 +101,26 @@
 ### B. 查词入口接线（`fushi/lib`）
 - 单一入口 `LookupEventRecorder`（打开 → 关闭 / 制卡 → 写一条）；所有弹窗查词点（阅读器、视频、galgame、全局 / 词典页、复习页、互联 host 代查）都经它，
   守卫测试钉住「新的查词点没接 recorder 就红」。词键按 JMdict 规范化（有 JMdict 用它，否则本机词典结果，`key_src=local`）。
+- **实现（2026-12-11）**：`fushi/lib/src/srs/lookup_event_recorder.dart`（纯 Dart）。
+  - 表面不自己拼事件，只报「此刻在屏的查词页」给 `LookupEventSessionSet<K>.sync`：新键 = 打开，消失的键 = 关闭（写事件），
+    同键换结果 = 加载更多（同一次查词，候选按最新结果算）。没有词条的结果不记。
+  - 停留 = 单调时钟差（原值）；时刻 = 打开时墙钟。制卡关联只认这一页收下的第一张卡：同步落卡用回包句柄，后台写入等
+    `MineOutcome.queued(landed:)` / `MinePopupResult.queued(landed:)` 落地拿句柄；句柄→卡 UUID 由写入端在复习库里换
+    （`recordLookupInStore`，笔记的第一张卡，按 `clozeOrd`、卡 id），卡落进 Anki 时换不出、关联为空。
+  - 词键：制卡的词条，否则排第一的词条；结果里有同词头、读音相同（平片假名不计）或本机词条没写读音的 JMdict 系词条
+    （JMdict / Jitendex）就取它的词头 + 读音（`jmdict`），否则 `local`；其余不同键进候选（封顶 256）。
+  - 收口：app 内弹窗栈 = `DictionaryPopupController`（构造时给 `lookupSource`，自监听，键 = (层, 查词代次)，换词 / 原地跳转 /
+    热槽复用都换代次）；应用外覆盖窗 = `GlobalLookupController`（键 = (根查词代次, 卡 id)，来源按路由 / 宿主模块）；首页
+    查词结果区（定下的查词才算：记历史 / 自动朗读 / 显示缓存结果）与串流查词面板各自持一个 `LookupEventSessionSet`；
+    互联对端「记查词历史」= `recordInstant`（停留 0，来源 other）。
+  - 来源：阅读器 / 漫画 / PDF = reader；视频三页 = video；texthooker / 串流 / 游戏内查词卡 = galgame；首页 / 系统取词弹窗 /
+    覆盖窗热键查词 = global；复习页 = srs_review；其余（歌词、浏览预览、网页浏览器、伴屏、互联对端）= other。
+  - 写入：`LookupEventRecorder.instance` 由每个会画查词结果的引擎入口（`main.dart`、`popup_main.dart`、伴屏面板）
+    `attachLookupEventRecorder(container)` 接到 `lookupEventSinkProvider`：写进本机制卡落的那份复习库，经
+    `SrsNoteWriter.recordLookup`（主进程本地写；只读的辅助进程经写入中继 `recordLookup` 转交主进程）。
+  - 守卫：`fushi/test/build/lookup_event_recorder_guard_test.dart`。
+  - 未覆盖（登记，不是这次的遗漏）：✓ 菜单「仍要添加」与高级制卡收下的卡不关联到查词（只记查词本身）；网页视频 / 远程视频的后台
+    制卡、覆盖窗的后台制卡没有落地句柄，关联为空；`fushi_server` 的互联 host 不记（无 app 复习库装配）。
 
 ### C. 捐赠内容上传
 - 导出（与 `.revlog` 同一套 id 映射）：卡片的词（全部原文，黑名单见上）+ 全部查词事件（相对天 + 当日毫秒）。
@@ -157,6 +177,26 @@
     `candidates` 是其余候选词键 `[headword, reading|null]` 的列表或 null。不含事件 id、书名 / 视频名 / 游戏名。
   - 名表照上面完整写出；读者一律按名表查下标含义，遇到不认识的名字 / `version` 拒读。
 - 捐赠页：词与查词数据一项，默认开、可关；同意文案写明只 Fushi 自用、不给 anki-rwkv、撤回删不掉已训练进权重的部分；已捐赠者升级后提示一次，确认前不传。
+- **客户端实现**（2026-12-11，按代码定下的细节）：
+  - 导出：`packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart`（`buildSrsDonationContent` / `SrsDonationContentEncoder`）。
+    卡的 id 与范围取同一次导出的 `SrsRevlogDatasetExport.cardSources`（与 `dataset.cards` 逐行对齐，不另算映射）。
+    **词 = 笔记缓存的 `term_key` / `reading_key`**：内核按笔记类型的单词 / 读音字段算好的那一份（去 HTML / 注音括号 / 空白、全角 ASCII
+    转半角、小写；查词弹窗的复习标记与制卡查重用的也是它），Dart 不另写「哪个字段是词」的判据；`reading_key` 空 = `reading` null。
+    查词的 `headword` / `reading` 是查词事件里记的原样（JMdict 词条键或本机词典结果）。
+  - 黑名单①是**牌组粒度**：捐赠页「排除的牌组」（含子牌组，偏好 `srs_donation_content_excluded_decks`）；卡片粒度的排除没有做（捐赠页没有
+    逐卡选择的界面，要的话另开）。黑名单②（`srsDonationTextIsPrivate`）：邮箱、URL（`scheme://` 或 `www.域名`）、带分隔符的电话号码
+    （三段及以上数字、段间空格 / `.` / `-` / 括号 / 长音符 `ー`，数字共 9～15 位、末段至少 3 位；日期 `2024-12-11` 与 ISBN 不算），全角 ASCII
+    先转半角；词头或读音任一命中即 `private`，查词候选里命中的那个候选丢掉。
+  - 加密：Rust `native/fushi_fsrs/src/donation_seal.rs`（age 0.13，只开 `legacy` 特性 = X25519 收件人；C 入口 `ffsrs_age_encrypt`，
+    ABI 9），Dart `FfiFsrsEngine.ageEncrypt`。明文只在导出 isolate 的内存里，落盘与上传的只有密文。
+  - 收件人公钥：app 常量 `fushi/lib/src/srs/donation/srs_donation_content_recipient.dart` `kSrsDonationContentRecipient`，**null = 训练账户
+    密钥还没生成**，这时整项「暂不可用」、只传 `.revlog` 与附加文件，没有占位密钥。
+  - 上传顺序 `.revlog` → 附加文件 → 内容文件（`SrsDonationClient.uploadContent`）；后两者失败不算捐赠失败，密文留在
+    `srs_donation_pending/<donorId>-<updatedAt>.content.age` 待补传（用户之后关掉了就删掉不传）。关掉这一项不单独删服务端的内容文件：
+    服务端在 `.revlog` 重传 / 撤回时一并删，页上写明「下次更新或撤回时删除」。
+  - 同意：偏好 `srs_donation_content_choice`（0 没选 / 1 包含 / 2 不包含）。新捐赠者页上默认开，按下「捐赠」即记成「包含」；
+    服务端确认捐过（或状态不明）且没选过的，一律不带，页上出选择卡（「包含并更新捐赠」整份重传 / 「不包含」），首页横幅
+    `SrsDonationPromptKind.content` 提示一次（`srs_donation_content_prompted`），与旧格式提示一样不受「以后再说」/「不再提示」挡。
 
 ### D. 本机训练环境（RTX 5090）
 - 独立 Windows 账户 `fushitrain`（一次性提权脚本创建）；age 私钥在该账户下生成、DPAPI 保护，只导出公钥。
