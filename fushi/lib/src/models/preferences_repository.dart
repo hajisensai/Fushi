@@ -5955,6 +5955,43 @@ class PreferencesRepository extends ChangeNotifier
     return <String, List<String>>{};
   }
 
+  /// 隐藏前缀偏好的原值（翻阅页据此判断「隐藏前缀变了没有」，与词典组无关）。
+  String get dictBrowseHiddenKeyPrefixesRaw =>
+      prefOf<String>('dict_browse_hidden_key_prefixes', '');
+
+  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
+  Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
+    final Set<String> gone = names.toSet();
+    if (gone.isEmpty) return;
+    bool changed = false;
+    final Map<String, List<String>> hidden = dictBrowseHiddenKeyPrefixes;
+    final int hiddenBefore = hidden.length;
+    hidden.removeWhere((String name, List<String> _) => gone.contains(name));
+    if (hidden.length != hiddenBefore) {
+      await setPref(
+        'dict_browse_hidden_key_prefixes',
+        hidden.isEmpty ? '' : jsonEncode(hidden),
+      );
+      changed = true;
+    }
+    final Set<String> vertical = dictBrowseVerticalDictionaries;
+    final int verticalBefore = vertical.length;
+    vertical.removeAll(gone);
+    if (vertical.length != verticalBefore) {
+      final List<String> sorted = vertical.toList()..sort();
+      await setPref(
+        'dict_browse_vertical_dictionaries',
+        sorted.isEmpty ? '' : jsonEncode(sorted),
+      );
+      changed = true;
+    }
+    if (gone.contains(dictBrowseDefaultDictionary)) {
+      await setPref('dict_browse_default_dictionary', '');
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
   /// [dictionaryName] 的隐藏前缀；没配返回空表。
   List<String> dictBrowseHiddenKeyPrefixesOf(String dictionaryName) =>
       dictBrowseHiddenKeyPrefixes[dictionaryName] ?? const <String>[];

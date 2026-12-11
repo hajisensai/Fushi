@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_entry_link.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -234,9 +235,15 @@ void main() {
       await pumpEventQueue();
       final SpecialKeyGroup g = c.specialKeys.single;
       await c.openSpecial('DAIJIRIN', g.pages.first);
-      expect(c.article!.title, '季語 冬（1）');
+      expect(
+        c.article!.title,
+        t.dict_browse_appendix_page_label(name: '季語 冬', page: '1'),
+      );
       expect(c.article!.previous, isNull);
-      expect(c.article!.next!.label, '季語 冬（2）');
+      expect(
+        c.article!.next!.label,
+        t.dict_browse_appendix_page_label(name: '季語 冬', page: '2'),
+      );
       await c.goNext();
       expect(c.article!.location.key, ':appendix-kigo-02');
     });
@@ -279,7 +286,279 @@ void main() {
       );
       c.setQuery('き');
       await pumpEventQueue();
-      expect(e.log.last, 'search:き:prefix:DAIJIRIN');
+      // 索引栏的取数（description 等）与检索交错，只看检索那条。
+      expect(
+        e.log.lastWhere((String l) => l.startsWith('search:')),
+        'search:き:prefix:DAIJIRIN',
+      );
+    });
+  });
+
+  // ── 审查补测：时序（延迟 / 乱序 / 取代 / 销毁）、出错兜底、后退栈、隐藏前缀、词典变更 ──
+  group('DictBrowseController 时序与出错', () {
+    late FakeDictBrowseEngine engine;
+    late List<DictBrowseDictionary> group;
+    late Map<String, List<String>> hidden;
+
+    DictBrowseController make({void Function(HeadwordMatch)? onMatchChanged}) {
+      final DictBrowseController c = DictBrowseController(
+        engine: engine,
+        groupOf: () => group,
+        hiddenPrefixesOf: (String d) => hidden[d] ?? const <String>[],
+        onMatchChanged: onMatchChanged,
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    setUp(() {
+      engine = FakeDictBrowseEngine(<String, List<String>>{
+        'DAIJIRIN': <String>['あ', 'きか', 'きく', 'きく【菊】', 'きけ'],
+        'KOUJIEN': <String>['きく', 'きこう'],
+      });
+      group = <DictBrowseDictionary>[_daijirin, _koujien];
+      hidden = <String, List<String>>{};
+    });
+
+    test('快速连续输入：先发的检索晚到（被取代）不覆盖后发的结果', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      engine.hold('search:き');
+      c.setQuery('き');
+      c.setQuery('きく');
+      await pumpEventQueue();
+      expect(c.searching, isFalse);
+      expect(
+        c.groups.expand((HeadwordGroup g) => g.rows).map((r) => r.key),
+        <String>['きく', 'きく【菊】', 'きく'],
+      );
+      engine.release('search:き');
+      await pumpEventQueue();
+      expect(
+        c.groups.expand((HeadwordGroup g) => g.rows).map((r) => r.key),
+        <String>['きく', 'きく【菊】', 'きく'],
+        reason: '晚到的「き」不能把结果换回去',
+      );
+      expect(c.query, 'きく');
+    });
+
+    test('回车（submitQuery）等这个词的检索落定，不拿上一次的结果', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      c.setQuery('あ');
+      await pumpEventQueue();
+      expect(c.groups.first.rows.first.key, 'あ');
+      engine.hold('search:きこ');
+      final Future<(String, String)?> first = c.submitQuery('きこ');
+      await pumpEventQueue();
+      engine.release('search:きこ');
+      expect(await first, ('KOUJIEN', 'きこう'));
+    });
+
+    test('销毁期间才返回的检索 / 词条不再通知、不抛错', () async {
+      final DictBrowseController c = DictBrowseController(
+        engine: engine,
+        groupOf: () => group,
+        hiddenPrefixesOf: (_) => const <String>[],
+      );
+      await c.refreshGroup();
+      int notified = 0;
+      c.addListener(() => notified++);
+      engine.hold('search:きく');
+      engine.hold('records:DAIJIRIN:きか');
+      c.setQuery('きく');
+      final Future<void> opening = c.openHeadword('DAIJIRIN', 'きか');
+      await pumpEventQueue();
+      final int before = notified;
+      c.dispose();
+      engine.release('search:きく');
+      engine.release('records:DAIJIRIN:きか');
+      await opening;
+      await pumpEventQueue();
+      expect(notified, before);
+      expect(engine.cancelled, contains(HeadwordSearchChannel.browse));
+    });
+
+    test('乱序打开：先发的词条晚到不覆盖后发的；后退栈不压重复项', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'あ');
+      engine.hold('records:DAIJIRIN:きか');
+      final Future<void> slow = c.openHeadword('DAIJIRIN', 'きか');
+      await c.openHeadword('DAIJIRIN', 'きく');
+      engine.release('records:DAIJIRIN:きか');
+      await slow;
+      expect(c.article!.location.key, 'きく');
+      await c.back();
+      expect(c.article!.location.key, 'あ');
+      expect(c.canGoBack, isFalse, reason: '被取代的打开不压栈：栈里只有一份「あ」');
+    });
+
+    test('被取代的后退不丢栈顶', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'あ');
+      await c.openHeadword('DAIJIRIN', 'きか');
+      engine.hold('records:DAIJIRIN:あ');
+      final Future<void> back = c.back();
+      await c.openHeadword('DAIJIRIN', 'きく');
+      engine.release('records:DAIJIRIN:あ');
+      await back;
+      expect(c.article!.location.key, 'きく');
+      await c.back();
+      expect(c.article!.location.key, 'きか');
+      await c.back();
+      expect(c.article!.location.key, 'あ', reason: '「あ」仍在栈里');
+      expect(c.canGoBack, isFalse);
+    });
+
+    test('检索出错：退出加载态、给错误状态，重试恢复', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      engine.fail = (String id) => id.startsWith('search:');
+      c.setQuery('きく');
+      await pumpEventQueue();
+      expect(c.searching, isFalse);
+      expect(c.searchFailed, isTrue);
+      engine.fail = null;
+      c.retrySearch();
+      await pumpEventQueue();
+      expect(c.searchFailed, isFalse);
+      expect(c.groups, isNotEmpty);
+    });
+
+    test('「还有 N 条」再取出错：该组标记失败、原结果保留', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      c.setQuery('き');
+      await pumpEventQueue();
+      final int rows = c.groups.first.rows.length;
+      engine.fail = (String id) => id.startsWith('search:');
+      await c.expandGroup('DAIJIRIN');
+      expect(c.expandFailed('DAIJIRIN'), isTrue);
+      expect(c.groups.first.rows.length, rows);
+      engine.fail = null;
+      await c.expandGroup('DAIJIRIN');
+      expect(c.expandFailed('DAIJIRIN'), isFalse);
+    });
+
+    test('索引出错：indexLoading 复位、给错误状态，重试恢复', () async {
+      engine.fail = (String id) => id == 'sections:DAIJIRIN';
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await pumpEventQueue();
+      expect(c.indexLoading, isFalse);
+      expect(c.indexFailed, isTrue);
+      engine.fail = null;
+      c.retryIndex();
+      await pumpEventQueue();
+      expect(c.indexFailed, isFalse);
+      expect(c.sections, isNotEmpty);
+    });
+
+    test('分段列表取页出错：给重试，重试接着取', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await pumpEventQueue();
+      engine.fail = (String id) => id == 'window:DAIJIRIN';
+      await c.openIndexSection(c.sections.first);
+      expect(c.sectionFailed, isTrue);
+      expect(c.sectionRows, isEmpty);
+      engine.fail = null;
+      await c.retrySectionRows();
+      expect(c.sectionFailed, isFalse);
+      expect(c.sectionRows.map((HeadwordRow r) => r.key).first, 'あ');
+    });
+
+    test('打开词条出错：articleLoading 复位、给错误状态，重试打开', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      engine.fail = (String id) => id == 'records:DAIJIRIN:きく';
+      await c.openHeadword('DAIJIRIN', 'きく');
+      expect(c.articleLoading, isFalse);
+      expect(c.articleFailed, isTrue);
+      engine.fail = null;
+      await c.retryArticle();
+      expect(c.articleFailed, isFalse);
+      expect(c.article!.location.key, 'きく');
+    });
+
+    test('链接解析出错：退回可见文字查词', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'きく');
+      engine.fail = (String id) => id.startsWith('records:');
+      expect(
+        await c.followLink('entry://きこう'),
+        isA<DictBrowseLinkUnresolved>(),
+      );
+    });
+
+    test('改匹配方式的入口都回调 onMatchChanged（openFromLookup / 多候选链接）', () async {
+      final List<HeadwordMatch> changes = <HeadwordMatch>[];
+      final DictBrowseController c = make(onMatchChanged: changes.add);
+      await c.refreshGroup();
+      c.setMatch(HeadwordMatch.exact);
+      await c.openFromLookup('DAIJIRIN', 'きく');
+      expect(changes, <HeadwordMatch>[
+        HeadwordMatch.exact,
+        HeadwordMatch.prefix,
+      ]);
+      expect(
+        await c.followLink('entry://きく'),
+        isA<DictBrowseLinkOpened>(),
+        reason: '同键：不动匹配方式',
+      );
+      await c.openHeadword('DAIJIRIN', 'あ');
+      expect(await c.followLink('entry://きこう'), isA<DictBrowseLinkOpened>());
+      // 当前词典（大辞林）没有、广辞苑里有两条完全一致 → 候选，匹配方式切到完全一致。
+      engine.keys['KOUJIEN']!.addAll(<String>['みる', 'みる']);
+      await c.openHeadword('DAIJIRIN', 'あ');
+      expect(await c.followLink('entry://みる'), isA<DictBrowseLinkCandidates>());
+      expect(changes.last, HeadwordMatch.exact);
+    });
+
+    test('隐藏前缀变了：当前词条的上一条 / 下一条按新前缀重取', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'きか');
+      await pumpEventQueue();
+      expect(c.article!.previous!.label, 'あ');
+      hidden = <String, List<String>>{
+        'DAIJIRIN': <String>['あ'],
+      };
+      await c.reloadAfterHiddenPrefixesChanged();
+      expect(c.article!.previous, isNull);
+      expect(c.article!.next!.label, 'きく');
+    });
+
+    test('词典被删 / 不再可翻阅：阅读区、后退栈与检索结果里不再留着它', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('KOUJIEN', 'きく');
+      await c.openHeadword('DAIJIRIN', 'きか');
+      c.setQuery('きく');
+      await pumpEventQueue();
+      expect(c.groups.length, 2);
+      group = <DictBrowseDictionary>[_koujien];
+      engine.keys.remove('DAIJIRIN');
+      await c.refreshGroup();
+      await pumpEventQueue();
+      expect(c.article, isNull);
+      expect(c.groups.map((HeadwordGroup g) => g.dictionaryName), <String>[
+        'KOUJIEN',
+      ]);
+      await c.back();
+      expect(c.article!.dictionary, 'KOUJIEN');
+      engine.log.clear();
+      group = <DictBrowseDictionary>[];
+      await c.refreshGroup();
+      await c.back();
+      expect(
+        engine.log.where((String l) => l.contains('DAIJIRIN')),
+        isEmpty,
+        reason: '已删的词典不再被拿去调引擎',
+      );
     });
   });
 }

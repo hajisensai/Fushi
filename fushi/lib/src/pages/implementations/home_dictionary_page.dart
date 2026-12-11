@@ -16,6 +16,10 @@ import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart'
+    show DictionaryMaintenanceService;
+import 'package:fushi/src/models/dictionary_repository.dart'
+    show DictionaryRepository;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
@@ -233,7 +237,19 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     prefs: appModelNoUpdate.prefsRepo,
     dictionaries: () => appModelNoUpdate.lookupViewDictionaries,
     selection: () => appModelNoUpdate.lookupSelection,
+    // 停在翻阅页上时：导入 / 删除 / 开关词典、后台补建键表完成都就地重读词典组。
+    refreshOn: <Listenable>[
+      DictionaryRepository.dictionariesRevision,
+      DictionaryMaintenanceService.headwordIndexesRevision,
+    ],
   )..addListener(_onBrowseChanged);
+
+  /// 正文区上一次布局是不是宽屏（LayoutBuilder 记下，返回键 / 桥入口按它分流，与实际
+  /// 画出来的布局同一口径）。
+  bool _layoutWide = false;
+
+  /// 上次按哪一版词典组刷新过翻阅桥（[DictBrowseSession.groupRevision]）。
+  int _bridgeGroupRevision = -1;
 
   late final DictBrowsePageHost _browseHost = DictBrowsePageHost(
     page: this,
@@ -253,7 +269,16 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   int _browseBridgeGeneration = 0;
 
   void _onBrowseChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    // 直接进了翻阅（宽屏开关 / 窄屏「打开词典页时 = 翻阅」）而还没查过词：查词结果的
+    // 渲染回调不会来，翻阅正文里划词弹出的查词弹窗也要有「在 X 中翻阅」——词典组每重读
+    // 一次就刷新一次桥。
+    final DictBrowseSession? session = _browseSessionOrNull;
+    if (session != null && session.groupRevision != _bridgeGroupRevision) {
+      _bridgeGroupRevision = session.groupRevision;
+      unawaited(_refreshBrowseBridge());
+    }
   }
 
   @override
@@ -267,8 +292,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   /// 桥：「在 X 中翻阅」/「本词典还有」→ 带（词典, 键）进翻阅并定位（spec §7.2）。
   void _openInBrowseFromLookup(String dictionary, String key) {
-    final bool compact = !_isWideLayout(MediaQuery.sizeOf(context).width);
-    unawaited(_browse.openFromLookup(dictionary, key, compact: compact));
+    unawaited(_browse.openFromLookup(dictionary, key, compact: !_layoutWide));
   }
 
   /// 查词结果画完之后（绝不拖慢查词本身）：刷新可翻阅词典，再单独检索「本词典还有」
@@ -1051,13 +1075,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           !sectionVisible ||
           (!_hasActiveQuery &&
               !_hasVisiblePopup &&
-              (_browseSessionOrNull?.compactDepth ??
-                      DictBrowseCompactDepth.none) ==
-                  DictBrowseCompactDepth.none),
+              _compactBrowseDepth == DictBrowseCompactDepth.none),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !sectionVisible) return;
-        // 窄屏翻阅流：弹窗之外，返回先退一层推入页（词条 → 候选 → 查词）。
+        // 窄屏翻阅流：弹窗之外，返回先退一层推入页（词条 → 候选 → 查词）。宽屏没有推入
+        // 层（转宽屏时已清零，见 [DictBrowseSession.adoptWideLayout]）。
         if (!_hasVisiblePopup &&
+            !_layoutWide &&
             (_browseSessionOrNull?.popCompact() ?? false)) {
           return;
         }
@@ -1116,24 +1140,56 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
+  /// 窄屏翻阅流的推入层；宽屏恒为 none（宽屏没有推入层）。
+  DictBrowseCompactDepth get _compactBrowseDepth => _layoutWide
+      ? DictBrowseCompactDepth.none
+      : (_browseSessionOrNull?.compactDepth ?? DictBrowseCompactDepth.none);
+
   /// 正文区：宽屏主从、窄屏单栏（搜索区 + 同步进度 + 历史 / 结果）。
   Widget _buildContentLayout() {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
-        if (_isWideLayout(box.maxWidth)) {
-          // 宽屏翻阅：整块换成翻阅三栏（spec §7.1），模式开关在页头。
-          return AnimatedSwitcher(
-            duration: fushiMotionDuration(context, FushiMotion.medium),
-            child: DictBrowseSession.lastWideMode == DictionaryPageMode.browse
-                ? DictBrowseWideView(
+        _layoutWide = _isWideLayout(box.maxWidth);
+        if (_layoutWide) {
+          final DictBrowseSession? session = _browseSessionOrNull;
+          if (session != null &&
+              session.compactDepth != DictBrowseCompactDepth.none) {
+            // 窄屏翻阅中转成宽屏：推入层清零、宽屏接着翻阅（下一帧，不在 build 里通知）。
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => session.adoptWideLayout(),
+            );
+          }
+          // 宽屏翻阅（spec §7.1，模式开关在页头）：查词与翻阅两层都挂着、只交叉淡化可见
+          // 的那层。不用 AnimatedSwitcher——它让旧子树多活一个过渡周期，淡出途中切回
+          // 查词会出现两份持有 _resultWebViewKey / _resultStackKey 的查词子树。翻阅层
+          // 第一次进入后才挂。
+          final bool browse =
+              DictBrowseSession.lastWideMode == DictionaryPageMode.browse;
+          final Duration duration = fushiMotionDuration(
+            context,
+            FushiMotion.medium,
+          );
+          return Stack(
+            children: <Widget>[
+              _DictionaryModeLayer(
+                visible: !browse,
+                duration: duration,
+                child: KeyedSubtree(
+                  key: const ValueKey<String>('dict_lookup_wide_view'),
+                  child: _buildWideLayout(box.maxWidth),
+                ),
+              ),
+              if (browse || (_browseSessionOrNull?.wideViewMounted ?? false))
+                _DictionaryModeLayer(
+                  visible: browse,
+                  duration: duration,
+                  child: DictBrowseWideView(
                     key: const ValueKey<String>('dict_browse_wide_view'),
                     session: _browse,
                     host: _browseHost,
-                  )
-                : KeyedSubtree(
-                    key: const ValueKey<String>('dict_lookup_wide_view'),
-                    child: _buildWideLayout(box.maxWidth),
                   ),
+                ),
+            ],
           );
         }
         // 窄屏：查词页之上叠翻阅流（偏好「打开词典页时 = 翻阅」时根就是翻阅）。
@@ -3235,4 +3291,39 @@ final class _LookupPageAppleSkin extends _LookupPageSkin {
   @override
   BorderRadius resultCardRadius(BuildContext context) =>
       fushiCardBorderRadius(context);
+}
+
+/// 宽屏查词 / 翻阅两层之一：始终挂着，看不见时透明、不收指针 / 焦点 / 读屏、停掉动画。
+class _DictionaryModeLayer extends StatelessWidget {
+  const _DictionaryModeLayer({
+    required this.visible,
+    required this.duration,
+    required this.child,
+  });
+
+  final bool visible;
+  final Duration duration;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fill(
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: ExcludeFocus(
+          excluding: !visible,
+          child: ExcludeSemantics(
+            excluding: !visible,
+            // 淡化本身的动画在外层（TickerMode 只停层内的动画，不然淡出会冻住）。
+            child: AnimatedOpacity(
+              opacity: visible ? 1 : 0,
+              duration: duration,
+              curve: FushiMotion.standard,
+              child: TickerMode(enabled: visible, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

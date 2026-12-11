@@ -70,6 +70,7 @@ class DictBrowsePageHost implements DictBrowseReaderHost {
     required void Function(String href, String text, Rect localRect)
     onEntryLink,
     required VoidCallback onRendered,
+    ValueChanged<int>? onSwipe,
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) => syncPopupOverlay());
     return DictionaryPopupWebView(
@@ -79,6 +80,7 @@ class DictBrowsePageHost implements DictBrowseReaderHost {
       result: result,
       article: article,
       onEntryLink: onEntryLink,
+      onArticleSwipe: onSwipe,
       onTextSelected:
           (
             String text,

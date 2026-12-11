@@ -18,6 +18,7 @@ class _FakeReaderHost implements DictBrowseReaderHost {
   final List<String> lookedUp = <String>[];
   void Function(String href, String text, Rect rect)? lastOnEntryLink;
   DictionaryArticlePresentation? lastArticle;
+  ValueChanged<int>? lastOnSwipe;
 
   @override
   Widget buildArticleWebView({
@@ -27,8 +28,10 @@ class _FakeReaderHost implements DictBrowseReaderHost {
     required void Function(String href, String text, Rect localRect)
     onEntryLink,
     required VoidCallback onRendered,
+    ValueChanged<int>? onSwipe,
   }) {
     lastOnEntryLink = onEntryLink;
+    lastOnSwipe = onSwipe;
     lastArticle = article;
     return Text(
       'article:${article.dictionary}:${article.vertical}:'
@@ -76,6 +79,30 @@ DictBrowseSession _session(
   );
   return s;
 }
+
+/// 带两本 MDX 词典的会话（词典组真按 [DictBrowseGroups] 派生）。
+DictBrowseSession _mdxSession(
+  PreferencesRepository prefs,
+  FakeDictBrowseEngine engine, {
+  Listenable? refreshOn,
+}) => DictBrowseSession(
+  prefs: prefs,
+  dictionaries: () => <Dictionary>[
+    Dictionary(
+      name: 'DAIJIRIN',
+      formatKey: MdictFormat.instance.uniqueKey,
+      order: 0,
+    ),
+    Dictionary(
+      name: 'KOUJIEN',
+      formatKey: MdictFormat.instance.uniqueKey,
+      order: 1,
+    ),
+  ],
+  selection: () => DictionarySelection.nothingHidden,
+  engine: engine,
+  refreshOn: <Listenable>[?refreshOn],
+);
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
@@ -332,5 +359,358 @@ void main() {
     expect(dictBrowseBucketLabel('a'), 'A');
     expect(dictBrowseBucketLabel('あ'), 'あ');
     expect(dictBrowseBucketLabel('symbol'), t.dict_browse_bucket_symbol);
+  });
+
+  // ── 审查补测 ─────────────────────────────────────────────────────────
+
+  testWidgets('M2：browseRoot 时词条页返回直接回根，根上的返回不被吃掉', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseSession s = _mdxSession(prefs, _engine());
+    addTearDown(s.dispose);
+    await tester.pumpWidget(
+      _app(
+        DictBrowseCompactFlow(
+          session: s,
+          host: _FakeReaderHost(),
+          browseRoot: true,
+          root: const Text('lookup-root'),
+        ),
+        size: const Size(400, 800),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(find.text('lookup-root'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_compact_list_page')),
+      findsOneWidget,
+    );
+    s.openCompactArticle();
+    await tester.runAsync(() => s.controller.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_compact_article_page')),
+      findsOneWidget,
+    );
+    expect(s.popCompact(), isTrue);
+    await tester.pumpAndSettle();
+    expect(s.compactDepth, DictBrowseCompactDepth.none);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_compact_article_page')),
+      findsNothing,
+    );
+    expect(s.popCompact(), isFalse, reason: '已在根（候选页）：这次返回交给页面，不能消耗掉却什么都不变');
+  });
+
+  testWidgets('M2：窄屏推入层在转宽屏时清零，宽屏接着翻阅', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseSession s = _mdxSession(prefs, _engine());
+    addTearDown(s.dispose);
+    addTearDown(
+      () => DictBrowseSession.lastWideMode = DictionaryPageMode.lookup,
+    );
+    DictBrowseSession.lastWideMode = DictionaryPageMode.lookup;
+    s.openCompactList(query: 'きく');
+    s.openCompactArticle();
+    expect(s.compactDepth, DictBrowseCompactDepth.article);
+    s.adoptWideLayout();
+    expect(s.compactDepth, DictBrowseCompactDepth.none);
+    expect(DictBrowseSession.lastWideMode, DictionaryPageMode.browse);
+    expect(s.wideViewMounted, isTrue);
+    expect(s.popCompact(), isFalse);
+  });
+
+  testWidgets('M5：改字号等其他偏好不触发重取；改隐藏前缀才重取', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine();
+    final DictBrowseSession s = _mdxSession(prefs, engine);
+    addTearDown(s.dispose);
+    s.ensureStarted();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    int sections() =>
+        engine.log.where((String l) => l.startsWith('sections:')).length;
+    final int before = sections();
+    expect(before, greaterThan(0));
+    await tester.runAsync(() => prefs.setDictBrowseFontScale(1.5));
+    await tester.runAsync(() => prefs.setDictBrowseVertical('DAIJIRIN', true));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(sections(), before, reason: '字号 / 竖排不是隐藏前缀');
+    await tester.runAsync(
+      () => prefs.setDictBrowseHiddenKeyPrefixes('DAIJIRIN', <String>['x']),
+    );
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(sections(), before + 1);
+  });
+
+  testWidgets('M7：词典变更 / 补建完成的通知让停在翻阅页的会话就地重读词典组', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..stateOverrides['KOUJIEN'] = HeadwordIndexState.missing;
+    final ValueNotifier<int> changed = ValueNotifier<int>(0);
+    addTearDown(changed.dispose);
+    final DictBrowseSession s = _mdxSession(prefs, engine, refreshOn: changed);
+    addTearDown(s.dispose);
+    s.ensureStarted();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(
+      s.controller.buildingDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['KOUJIEN'],
+    );
+    final int revision = s.groupRevision;
+    engine.stateOverrides.remove('KOUJIEN');
+    changed.value++;
+    changed.value++;
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(s.controller.buildingDictionaries, isEmpty);
+    expect(
+      s.controller.readyDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN', 'KOUJIEN'],
+    );
+    expect(s.groupRevision, revision + 1, reason: '同一轮的多次通知只重读一次');
+  });
+
+  testWidgets('M3：横排词条页把左右滑交给页面里认，回调翻条；竖排不翻条', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseController c = DictBrowseController(
+      engine: _engine(),
+      groupOf: () => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    final _FakeReaderHost host = _FakeReaderHost();
+    await tester.pumpWidget(
+      _app(
+        DictBrowseReader(
+          controller: c,
+          host: host,
+          prefs: prefs,
+          swipeNavigation: true,
+        ),
+      ),
+    );
+    await tester.runAsync(() => c.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpAndSettle();
+    expect(host.lastOnSwipe, isNotNull);
+    host.lastOnSwipe!(1);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(c.article!.location.key, 'きく【菊】');
+    host.lastOnSwipe!(-1);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(c.article!.location.key, 'きく');
+
+    await tester.runAsync(() => prefs.setDictBrowseVertical('DAIJIRIN', true));
+    await tester.pumpAndSettle();
+    expect(host.lastArticle!.vertical, isTrue);
+    expect(host.lastOnSwipe, isNull, reason: '竖排时左右滑只滚动');
+  });
+
+  testWidgets('L7：换词条时正文按词条重新入场（同一个 WebView 搬家，不重复）', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final DictBrowseController c = DictBrowseController(
+      engine: _engine(),
+      groupOf: () => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    await tester.pumpWidget(
+      _app(
+        DictBrowseReader(controller: c, host: _FakeReaderHost(), prefs: prefs),
+      ),
+    );
+    await tester.runAsync(() => c.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpAndSettle();
+    final int first = c.article!.serial;
+    expect(
+      find.byKey(ValueKey<String>('dict_browse_article_entrance:$first')),
+      findsOneWidget,
+    );
+    await tester.runAsync(c.goNext);
+    await tester.pump();
+    expect(
+      find.byKey(
+        ValueKey<String>('dict_browse_article_entrance:${c.article!.serial}'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_article_webview')),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('M8：检索 / 正文出错时给错误状态与重试', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..fail = (String id) =>
+          id.startsWith('search:') || id.startsWith('records:');
+    final DictBrowseController c = DictBrowseController(
+      engine: engine,
+      groupOf: () => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    await tester.pumpWidget(
+      _app(
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: DictBrowseSearchPane(controller: c, onOpen: (_, _) {}),
+            ),
+            Expanded(
+              child: DictBrowseReader(
+                controller: c,
+                host: _FakeReaderHost(),
+                prefs: prefs,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    c.setQuery('きく');
+    await tester.runAsync(() => c.openHeadword('DAIJIRIN', 'きく'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_search_error')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_article_error')),
+      findsOneWidget,
+    );
+    engine.fail = null;
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('dict_browse_search_error')),
+        matching: find.byKey(const ValueKey<String>('dict_browse_retry')),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_search_error')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_row:DAIJIRIN:きく')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('dict_browse_article_error')),
+        matching: find.byKey(const ValueKey<String>('dict_browse_retry')),
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(find.text('article:DAIJIRIN:false:<p>きく</p>'), findsOneWidget);
+  });
+
+  testWidgets('L1：检索框回车等这个词的检索落定，不打开上一次的结果', (WidgetTester tester) async {
+    final FakeDictBrowseEngine engine = _engine();
+    final DictBrowseController c = DictBrowseController(
+      engine: engine,
+      groupOf: () => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    final List<String> opened = <String>[];
+    await tester.pumpWidget(
+      _app(
+        DictBrowseSearchPane(
+          controller: c,
+          onOpen: (String d, String k) => opened.add('$d/$k'),
+        ),
+      ),
+    );
+    final Finder field = find.byKey(
+      const ValueKey<String>('dict_browse_search_field'),
+    );
+    await tester.enterText(field, 'きか');
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    engine.hold('search:きこ');
+    await tester.enterText(field, 'きこ');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    expect(opened, isEmpty, reason: '「きこ」还没检索完，不能打开「きか」');
+    engine.release('search:きこ');
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(opened, <String>['KOUJIEN/きこう']);
+  });
+
+  testWidgets('L8：分段之间快速切换，列表不共用 ScrollController', (
+    WidgetTester tester,
+  ) async {
+    final DictBrowseController c = DictBrowseController(
+      engine: _engine(),
+      groupOf: () => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpWidget(
+      _app(
+        DictBrowseIndexPane(
+          controller: c,
+          onOpenHeadword: (_, _) {},
+          onOpenSpecial: (_, _) {},
+          onOpenAbout: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final HeadwordSection section = c.sections.first;
+    await tester.runAsync(() => c.openIndexSection(section));
+    await tester.pump();
+    c.closeIndexSection();
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.runAsync(
+      () => c.openIndexSection(
+        HeadwordSection(
+          bucket: 'か',
+          startRank: section.startRank,
+          count: section.count,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.drag(
+      find.byKey(const ValueKey<String>('dict_browse_section_rows')).last,
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test('M9：删除词典时清掉翻阅里按词典名存的设置', () async {
+    final PreferencesRepository prefs = await openMemoryPrefs();
+    await prefs.setDictBrowseHiddenKeyPrefixes('A', <String>['x']);
+    await prefs.setDictBrowseHiddenKeyPrefixes('B', <String>['y']);
+    await prefs.setDictBrowseVertical('A', true);
+    await prefs.setDictBrowseVertical('B', true);
+    await prefs.setDictBrowseDefaultDictionary('A');
+    await prefs.forgetDictBrowseDictionaries(<String>['A']);
+    expect(prefs.dictBrowseHiddenKeyPrefixes.keys, <String>['B']);
+    expect(prefs.dictBrowseVerticalDictionaries, <String>{'B'});
+    expect(prefs.dictBrowseDefaultDictionary, '');
+    await prefs.forgetDictBrowseDictionaries(<String>['A', 'B']);
+    expect(prefs.dictBrowseHiddenKeyPrefixesRaw, '');
+    expect(prefs.dictBrowseVerticalDictionaries, isEmpty);
   });
 }

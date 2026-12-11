@@ -412,6 +412,14 @@ mixin DictionaryPageMixin {
     }
   }
 
+  /// 词典翻阅的桥（spec §6.1 / §7.2）：非 null 时查词弹窗每张可翻阅词典的卡头画
+  /// 「在 X 中翻阅」，点了走 [onPopupOpenInBrowse]。默认 null = 不画（书 / 视频 / 悬浮等
+  /// 宿主没有翻阅）。
+  DictionaryBrowseBridge? get popupBrowseBridge => null;
+
+  /// 弹窗卡头「在 X 中翻阅」：（词典真名, 键）。只有给了 [popupBrowseBridge] 的宿主会收到。
+  void onPopupOpenInBrowse(String dictionary, String key) {}
+
   /// 「高级制卡」入口：接到 [webViewKey] 那个弹窗 WebView 的 `onOpenAdvancedMining` 上
   /// （浮层各层与查词页结果区同一个口径）。只跟制卡模块走——模块关着时为 null，
   /// popup 不渲染这颗按钮。
@@ -424,14 +432,6 @@ mixin DictionaryPageMixin {
   /// 来自应用外「抓取上下文」时的前后句），页面级 [buildAdvancedMiningSections] 没给
   /// 句子分区时补上；返回 null = 这次没有。浮层各层不传。
   @protected
-  /// 词典翻阅的桥（spec §6.1 / §7.2）：非 null 时查词弹窗每张可翻阅词典的卡头画
-  /// 「在 X 中翻阅」，点了走 [onPopupOpenInBrowse]。默认 null = 不画（书 / 视频 / 悬浮等
-  /// 宿主没有翻阅）。
-  DictionaryBrowseBridge? get popupBrowseBridge => null;
-
-  /// 弹窗卡头「在 X 中翻阅」：（词典真名, 键）。只有给了 [popupBrowseBridge] 的宿主会收到。
-  void onPopupOpenInBrowse(String dictionary, String key) {}
-
   OpenAdvancedMiningCallback? advancedMiningOpenerFor(
     GlobalKey<DictionaryPopupRealmState> webViewKey, {
     FavoriteLookupContext? Function()? lookupContext,

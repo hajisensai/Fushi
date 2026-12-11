@@ -258,6 +258,14 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
     setState(() {});
   }
 
+  /// 回车：等这个词的检索落定再开第一条（不拿上一次检索的结果，L1）；期间又输了别的
+  /// 就作罢。
+  Future<void> _submit(String value) async {
+    final (String, String)? first = await widget.controller.submitQuery(value);
+    if (!mounted || first == null || _text.text != value) return;
+    widget.onOpen(first.$1, first.$2);
+  }
+
   @override
   Widget build(BuildContext context) {
     final DictBrowseController c = widget.controller;
@@ -275,15 +283,7 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
             hintText: t.dict_browse_search_hint,
             autofocus: widget.autofocus,
             onChanged: c.setQuery,
-            onSubmitted: (String value) {
-              c.setQuery(value);
-              final HeadwordGroup? first = c.groups.isEmpty
-                  ? null
-                  : c.groups.first;
-              if (first != null && first.rows.isNotEmpty) {
-                widget.onOpen(first.dictionaryName, first.rows.first.key);
-              }
-            },
+            onSubmitted: (String value) => unawaited(_submit(value)),
             onClear: () => c.setQuery(''),
           ),
         ),
@@ -348,6 +348,12 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
         ),
       );
     }
+    if (c.searchFailed) {
+      return DictBrowseErrorState(
+        key: const ValueKey<String>('dict_browse_search_error'),
+        onRetry: c.retrySearch,
+      );
+    }
     final List<HeadwordGroup> groups = <HeadwordGroup>[
       for (final HeadwordGroup g in c.groups)
         if (g.rows.isNotEmpty) g,
@@ -406,10 +412,13 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
               child: FushiTextButton(
                 key: ValueKey<String>('dict_browse_more:${g.dictionaryName}'),
                 onPressed: () => unawaited(c.expandGroup(g.dictionaryName)),
+                // 再取失败：同一颗按钮显示「加载失败，请重试」，点它重取。
                 child: Text(
-                  t.dict_browse_more_rows(
-                    count: g.totalCapped ? '$more+' : '$more',
-                  ),
+                  c.expandFailed(g.dictionaryName)
+                      ? t.dict_browse_load_failed
+                      : t.dict_browse_more_rows(
+                          count: g.totalCapped ? '$more+' : '$more',
+                        ),
                 ),
               ),
             ),
@@ -582,13 +591,23 @@ class DictBrowseIndexPane extends StatefulWidget {
 }
 
 class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
-  final ScrollController _rows = ScrollController();
+  // 分段总览 / 分段列表每换一次视图取一个新序号做键：AnimatedSwitcher 里旧视图还在淡出时
+  // 切回同一视图（总览 → 某段 → 总览），同名键会在它的 Stack 里出现两次。
+  String _view = '';
+  int _viewSerial = 0;
+
+  Key _viewKey(String view) {
+    if (view != _view) {
+      _view = view;
+      _viewSerial++;
+    }
+    return ValueKey<String>('$view#$_viewSerial');
+  }
 
   @override
   void initState() {
     super.initState();
     widget.controller.addListener(_onController);
-    _rows.addListener(_onScroll);
   }
 
   @override
@@ -603,7 +622,6 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
   @override
   void dispose() {
     widget.controller.removeListener(_onController);
-    _rows.dispose();
     super.dispose();
   }
 
@@ -611,12 +629,13 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
     if (mounted) setState(() {});
   }
 
-  void _onScroll() {
-    if (!_rows.hasClients) return;
-    final ScrollPosition p = _rows.position;
-    if (p.pixels >= p.maxScrollExtent - 400) {
+  /// 分段列表滚近底部：再取一页。用滚动通知而不是共用的 ScrollController——分段切换时
+  /// 新旧两份列表在过渡里同时在场，一个控制器不能挂两个列表（L8）。
+  bool _onRowsScroll(ScrollNotification n) {
+    if (n.depth == 0 && n.metrics.pixels >= n.metrics.maxScrollExtent - 400) {
       unawaited(widget.controller.loadMoreSectionRows());
     }
+    return false;
   }
 
   Future<void> _pickDictionary() async {
@@ -668,11 +687,11 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
             duration: fushiMotionDuration(context, FushiMotion.short),
             child: open == null
                 ? KeyedSubtree(
-                    key: ValueKey<String>('index:$dict'),
+                    key: _viewKey('index:$dict'),
                     child: _buildSections(context, dict),
                   )
                 : KeyedSubtree(
-                    key: ValueKey<String>('section:$dict:${open.bucket}'),
+                    key: _viewKey('section:$dict:${open.bucket}'),
                     child: _buildSectionRows(context, dict, open),
                   ),
           ),
@@ -683,6 +702,12 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
 
   Widget _buildSections(BuildContext context, String dict) {
     final DictBrowseController c = widget.controller;
+    if (c.indexFailed) {
+      return DictBrowseErrorState(
+        key: const ValueKey<String>('dict_browse_index_error'),
+        onRetry: c.retryIndex,
+      );
+    }
     final DictBrowseSectionLayout layout = c.sectionLayout;
     final TextTheme text = Theme.of(context).textTheme;
     final ColorScheme scheme = Theme.of(context).colorScheme;
@@ -817,25 +842,41 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
         Expanded(
           child: FushiEntranceScope(
             replayKey: '$dict:${section.bucket}',
-            child: ListView.builder(
-              key: const ValueKey<String>('dict_browse_section_rows'),
-              controller: _rows,
-              itemCount: rows.length,
-              itemBuilder: fushiStaggeredItemBuilder((
-                BuildContext context,
-                int i,
-              ) {
-                final HeadwordRow row = rows[i];
-                return DictBrowseRowTile(
-                  key: ValueKey<String>('dict_browse_section_row:${row.key}'),
-                  label: row.key,
-                  selected:
-                      current != null &&
-                      current.dictionary == dict &&
-                      current.key == row.key,
-                  onTap: () => widget.onOpenHeadword(dict, row.key),
-                );
-              }),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onRowsScroll,
+              child: ListView.builder(
+                key: const ValueKey<String>('dict_browse_section_rows'),
+                itemCount: rows.length + (c.sectionFailed ? 1 : 0),
+                itemBuilder: fushiStaggeredItemBuilder((
+                  BuildContext context,
+                  int i,
+                ) {
+                  if (i >= rows.length) {
+                    return Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Center(
+                        child: FushiTextButton(
+                          key: const ValueKey<String>(
+                            'dict_browse_section_retry',
+                          ),
+                          onPressed: () => unawaited(c.retrySectionRows()),
+                          child: Text(t.dict_browse_load_failed),
+                        ),
+                      ),
+                    );
+                  }
+                  final HeadwordRow row = rows[i];
+                  return DictBrowseRowTile(
+                    key: ValueKey<String>('dict_browse_section_row:${row.key}'),
+                    label: row.key,
+                    selected:
+                        current != null &&
+                        current.dictionary == dict &&
+                        current.key == row.key,
+                    onTap: () => widget.onOpenHeadword(dict, row.key),
+                  );
+                }),
+              ),
             ),
           ),
         ),
@@ -910,24 +951,17 @@ class _SectionCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
+    // 公共卡片：状态层 / 水波 / 按压下沉由 FushiCard 自己给（Apple 档走玻璃高亮）。
     return FushiHoverLift(
-      builder: (BuildContext context, bool _) => FushiPressScale(
-        child: Material(
-          color: scheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: SizedBox(
-              width: width,
-              height: 44,
-              child: Center(
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-            ),
+      builder: (BuildContext context, bool _) => FushiCard(
+        color: scheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: SizedBox(
+          width: width,
+          height: 44,
+          child: Center(
+            child: Text(label, style: Theme.of(context).textTheme.titleMedium),
           ),
         ),
       ),
@@ -1021,6 +1055,29 @@ class DictBrowseGroupButton extends StatelessWidget {
           ),
           if (onPick != null) const Icon(FushiIcons.expandMore, size: 18),
         ],
+      ),
+    );
+  }
+}
+
+/// 翻阅里任何一块读取出错（检索、索引、正文）：错误色块的说明 + 重试。
+class DictBrowseErrorState extends StatelessWidget {
+  const DictBrowseErrorState({required this.onRetry, super.key});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: FushiPlaceholderMessage(
+        icon: FushiIcons.error,
+        tone: FushiPlaceholderTone.error,
+        message: t.dict_browse_load_failed,
+        action: FushiTextButton(
+          key: const ValueKey<String>('dict_browse_retry'),
+          onPressed: onRetry,
+          child: Text(t.retry),
+        ),
       ),
     );
   }

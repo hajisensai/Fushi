@@ -93,6 +93,10 @@ class DictionaryRepository {
   static final ValueNotifier<int> remoteDictionariesRevision =
       ValueNotifier<int>(0);
 
+  /// 本机词典表（[dictionaries]：导入 / 删除 / 开关 / 排序 / 改语言）每变一次 +1。词典
+  /// 翻阅页据此重读词典组；静态的理由同 [remoteDictionariesRevision]。
+  static final ValueNotifier<int> dictionariesRevision = ValueNotifier<int>(0);
+
   /// 查词热路径要的两样派生数据（被关掉的词典名、term 词典顺序）的缓存；null =
   /// 需要重算。凡是改动 [_dictionariesCache] 的地方都经 [_dictionariesChanged] 清掉它。
   ///
@@ -577,6 +581,7 @@ class DictionaryRepository {
   /// [_dictionariesCache] 的任何改动之后调用：作废由它派生的查词快照。
   void _dictionariesChanged() {
     _lookupFilters = null;
+    dictionariesRevision.value++;
   }
 
   // ── loadFromDb ───────────────────────────────────────────────────────

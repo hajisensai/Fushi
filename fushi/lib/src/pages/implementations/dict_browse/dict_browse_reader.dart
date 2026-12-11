@@ -12,7 +12,7 @@ import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -23,7 +23,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// 造、阅读区只给内容与链接回调。
 abstract interface class DictBrowseReaderHost {
   /// 造整条阅读的 WebView。[onEntryLink]：正文链接（原始 href）；[onRendered]：渲染
-  /// 完成（滚到待定锚点用）。
+  /// 完成（滚到待定锚点用）；[onSwipe]：横排时页面里认出的左右滑（1 = 下一条）。
   Widget buildArticleWebView({
     required GlobalKey<DictionaryPopupWebViewState> webViewKey,
     required DictionarySearchResult result,
@@ -31,6 +31,7 @@ abstract interface class DictBrowseReaderHost {
     required void Function(String href, String text, Rect localRect)
     onEntryLink,
     required VoidCallback onRendered,
+    ValueChanged<int>? onSwipe,
   });
 
   /// 链接在翻阅里解析不到：退回现有行为，用可见文字弹查词弹窗（spec §6.2 第 4 步）。
@@ -170,12 +171,8 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
     if (anchor != null) _webViewKey.currentState?.scrollArticleToAnchor(anchor);
   }
 
-  void _onSwipeEnd(DragEndDetails details) {
-    final double v = details.primaryVelocity ?? 0;
-    if (v.abs() < 600) return;
-    _onSwipe(v < 0);
-  }
-
+  /// 左右滑翻条（窄屏词条页）。手势由页面里认（WebView 在 Flutter 手势竞技场里吃掉了
+  /// 水平拖，外层 GestureDetector 拿不到，见 [DictionaryPopupWebView.onArticleSwipe]）。
   void _onSwipe(bool forward) {
     final DictBrowseArticle? article = widget.controller.article;
     if (article == null || _verticalFor(article.dictionary)) return;
@@ -327,6 +324,12 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
 
   Widget _buildBody(BuildContext context, DictBrowseArticle? article) {
     final DictBrowseController controller = widget.controller;
+    if (controller.articleFailed) {
+      return DictBrowseErrorState(
+        key: const ValueKey<String>('dict_browse_article_error'),
+        onRetry: () => unawaited(controller.retryArticle()),
+      );
+    }
     if (article == null) {
       return Stack(
         children: <Widget>[
@@ -358,11 +361,16 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
           vertical: _verticalFor(article.dictionary),
           scale: widget.prefs.dictBrowseFontScale,
         );
-    final Widget stack = Stack(
+    return Stack(
       children: <Widget>[
         Positioned.fill(
-          child: AnimatedSwitcher(
-            duration: fushiMotionDuration(context, FushiMotion.short),
+          // 换词条时正文淡入上移：入场包装按词条换 key 重挂（WebView 带 GlobalKey，随之
+          // 搬家而不是重建；不用 AnimatedSwitcher——新旧两份会同时持有那个 GlobalKey）。
+          child: FushiStaggeredEntrance(
+            key: ValueKey<String>(
+              'dict_browse_article_entrance:${article.serial}',
+            ),
+            index: 0,
             child: KeyedSubtree(
               key: const ValueKey<String>('dict_browse_article_webview'),
               child: widget.host.buildArticleWebView(
@@ -372,6 +380,9 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
                 onEntryLink: (String href, String text, Rect rect) =>
                     unawaited(_onEntryLink(href, text, rect)),
                 onRendered: _onRendered,
+                onSwipe: widget.swipeNavigation && !presentation.vertical
+                    ? (int dir) => _onSwipe(dir > 0)
+                    : null,
               ),
             ),
           ),
@@ -380,13 +391,6 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
           child: FushiDeferredLoading(active: controller.articleLoading),
         ),
       ],
-    );
-    if (!widget.swipeNavigation || presentation.vertical) return stack;
-    return GestureDetector(
-      key: const ValueKey<String>('dict_browse_article_swipe'),
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragEnd: _onSwipeEnd,
-      child: stack,
     );
   }
 }

@@ -56,7 +56,17 @@ class _BrowseModeAppModel extends AppModel {
       LookupQuery query, {
       bool useCache = true,
       bool allowRemoteLookup = true,
-    }) async => DictionarySearchResult(searchTerm: query.rawTerm),
+    }) async => DictionarySearchResult(
+      searchTerm: query.rawTerm,
+      // 有一条结果：查词结果屏（持有 _resultWebViewKey / _resultStackKey）真的挂上。
+      entries: <DictionaryEntry>[
+        DictionaryEntry(
+          dictionaryName: 'Test',
+          word: query.rawTerm,
+          meaning: '<p>${query.rawTerm}</p>',
+        ),
+      ],
+    ),
   );
 
   // 本测试不装词典库：翻阅的词典组读这两项，给「没有 MDX 词典」的空态。
@@ -197,11 +207,88 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
+    // 翻阅层保活、只藏起来：点不到；查词层回到可点。
     expect(
-      find.byKey(const ValueKey<String>('dict_browse_wide')),
+      find
+          .byKey(const ValueKey<String>('dict_browse_search_field'))
+          .hitTestable(),
       findsNothing,
     );
+    expect(field.hitTestable(), findsOneWidget);
     expect(DictBrowseSession.lastWideMode, DictionaryPageMode.lookup);
+  });
+
+  testWidgets('M1：宽屏在过渡时长内来回切换，不出现重复的 GlobalKey', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 900);
+    addTearDown(tester.view.reset);
+    final _BrowseModeAppModel appModel = _BrowseModeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    await tester.pumpWidget(_wrap(appModel));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('home_dictionary_search_field')),
+      'きく',
+    );
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final Finder toBrowse = find.byKey(
+      const ValueKey<String>('dict_browse_mode_browse'),
+    );
+    final Finder toLookup = find.byKey(
+      const ValueKey<String>('dict_browse_mode_lookup'),
+    );
+    for (int i = 0; i < 3; i++) {
+      await tester.tap(toBrowse);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.takeException(), isNull, reason: 'browse #$i');
+      await tester.tap(toLookup);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.takeException(), isNull, reason: 'lookup #$i');
+    }
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(tester.takeException(), isNull);
+    expect(DictBrowseSession.lastWideMode, DictionaryPageMode.lookup);
+    expect(
+      find.byKey(const ValueKey<String>('dict_lookup_wide_view')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('M2：窄屏翻阅中转成宽屏，推入层清零、宽屏接着翻阅', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 860);
+    addTearDown(tester.view.reset);
+    final _BrowseModeAppModel appModel = _BrowseModeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    await tester.pumpWidget(_wrap(appModel));
+    await tester.pump();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_compact_list_page')),
+      findsOneWidget,
+    );
+
+    tester.view.physicalSize = const Size(1400, 900);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(DictBrowseSession.lastWideMode, DictionaryPageMode.browse);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_wide')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_compact_list_page')),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('窄屏：没有模式开关，「翻阅 ↗」推入候选页，系统返回退回查词', (WidgetTester tester) async {

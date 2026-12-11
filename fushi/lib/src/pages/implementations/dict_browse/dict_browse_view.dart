@@ -31,7 +31,9 @@ class DictBrowseSession extends ChangeNotifier {
     required List<Dictionary> Function() dictionaries,
     required DictionarySelection Function() selection,
     DictBrowseEngine? engine,
-  }) : groups = DictBrowseGroups(
+    List<Listenable> refreshOn = const <Listenable>[],
+  }) : _refreshOn = refreshOn,
+       groups = DictBrowseGroups(
          dictionaries: dictionaries,
          selection: selection,
        ),
@@ -57,6 +59,10 @@ class DictBrowseSession extends ChangeNotifier {
 
   final PreferencesRepository prefs;
   final DictBrowseEngine engine;
+
+  /// 词典表变更、后台补建键表完成等：翻阅已开始后，任何一个通知都重读词典组与各本状态
+  /// （停在翻阅页上也就地生效，见 [refresh]）。
+  final List<Listenable> _refreshOn;
   final DictBrowseGroups groups;
   late final DictBrowseController controller;
 
@@ -66,11 +72,31 @@ class DictBrowseSession extends ChangeNotifier {
   DictionaryPageMode get wideMode => lastWideMode;
 
   void setWideMode(DictionaryPageMode mode) {
-    if (mode == DictionaryPageMode.browse) ensureStarted();
+    if (mode == DictionaryPageMode.browse) {
+      ensureStarted();
+      wideViewMounted = true;
+    }
     if (lastWideMode == mode) return;
     lastWideMode = mode;
     notifyListeners();
   }
+
+  /// 宽屏翻阅三栏已经挂过（之后切回查词也保活，只藏起来，见词典页 `_buildContentLayout`）。
+  bool wideViewMounted = lastWideMode == DictionaryPageMode.browse;
+
+  /// 窄屏转宽屏（旋转 / 拉宽窗口）：窄屏推入层不再有意义——正在翻阅的话宽屏直接进翻阅
+  /// 三栏（停在同一条），推入层清零，系统返回不再被它吃掉。
+  void adoptWideLayout() {
+    if (_depth == DictBrowseCompactDepth.none) return;
+    _depth = DictBrowseCompactDepth.none;
+    lastWideMode = DictionaryPageMode.browse;
+    wideViewMounted = true;
+    notifyListeners();
+  }
+
+  /// 窄屏偏好「打开词典页时 = 翻阅」：候选页就是根，从词条页返回直接回到根（没有另外
+  /// 推入的候选页可退）。由窄屏翻阅流同步。
+  bool browseRoot = false;
 
   /// 宽屏「展开阅读区」（收起左两栏）。
   bool readerExpanded = false;
@@ -90,27 +116,51 @@ class DictBrowseSession extends ChangeNotifier {
   }
 
   bool _started = false;
+  bool _disposed = false;
+  bool _refreshScheduled = false;
   String _hiddenSnapshot = '';
 
-  /// 进入翻阅（每个入口都调）：重读词典组与各本状态——词典增删 / 开关 / 索引补建完成
-  /// 都在下次进入时生效（`headwordStates` 很便宜，不缓存）。
+  /// 词典组每重读一次 +1（词典页据此刷新查词弹窗里的「在 X 中翻阅」桥）。
+  int groupRevision = 0;
+
+  /// 进入翻阅（每个入口都调）：重读词典组与各本状态（`headwordStates` 很便宜，不缓存）。
+  /// 第一次进入后订阅 [_refreshOn]，停在翻阅页上时词典变更也就地生效。
   void ensureStarted() {
     if (!_started) {
       _started = true;
-      _hiddenSnapshot = _hiddenKey();
+      // 快照取偏好原值，与词典组无关：组此时可能还没读到（BUG：组为空时取的快照让第一次
+      // 任何偏好变动——比如改字号——都被当成「隐藏前缀变了」）。
+      _hiddenSnapshot = prefs.dictBrowseHiddenKeyPrefixesRaw;
       prefs.addListener(_onPrefs);
+      for (final Listenable l in _refreshOn) {
+        l.addListener(_scheduleRefresh);
+      }
     }
-    unawaited(controller.refreshGroup());
+    unawaited(refresh());
   }
 
-  String _hiddenKey() => <String>[
-    for (final DictBrowseDictionary d in controller.group)
-      '${d.name}=${prefs.dictBrowseHiddenKeyPrefixesOf(d.name).join('')}',
-  ].join('');
+  /// 重读词典组与各本状态，完成后通知（[groupRevision] +1）。
+  Future<void> refresh() async {
+    await controller.refreshGroup();
+    if (_disposed) return;
+    groupRevision++;
+    notifyListeners();
+  }
 
-  /// 词典设置里改了隐藏前缀：索引分段、分段列表与当前邻条按新前缀重取。
+  /// 同一轮里的多个变更（删词典会连发几次）只重读一次。
+  void _scheduleRefresh() {
+    if (_refreshScheduled || _disposed) return;
+    _refreshScheduled = true;
+    scheduleMicrotask(() {
+      _refreshScheduled = false;
+      if (!_disposed) unawaited(refresh());
+    });
+  }
+
+  /// 词典设置里改了隐藏前缀：索引分段、检索与当前词条的邻条按新前缀重取。其他偏好
+  /// （字号、竖排……）不动这些。
   void _onPrefs() {
-    final String now = _hiddenKey();
+    final String now = prefs.dictBrowseHiddenKeyPrefixesRaw;
     if (now == _hiddenSnapshot) return;
     _hiddenSnapshot = now;
     unawaited(controller.reloadAfterHiddenPrefixesChanged());
@@ -145,11 +195,16 @@ class DictBrowseSession extends ChangeNotifier {
     await controller.openFromLookup(dictionary, key);
   }
 
-  /// 窄屏返回：先退一层推入页。返回 true = 吃掉了这次返回。
+  /// 窄屏返回：先退一层推入页。返回 true = 吃掉了这次返回（画面一定变了）。
+  /// [browseRoot] 时候选页就是根，词条页直接退回根；根上的返回交给页面（不吃）。
   bool popCompact() {
     switch (_depth) {
       case DictBrowseCompactDepth.article:
-        _setDepth(DictBrowseCompactDepth.list);
+        _setDepth(
+          browseRoot
+              ? DictBrowseCompactDepth.none
+              : DictBrowseCompactDepth.list,
+        );
         return true;
       case DictBrowseCompactDepth.list:
         _setDepth(DictBrowseCompactDepth.none);
@@ -181,7 +236,7 @@ class DictBrowseSession extends ChangeNotifier {
     );
     if (picked == null || picked == current) return;
     groups.chosenLanguage = picked;
-    await controller.refreshGroup();
+    await refresh();
   }
 
   String get groupLabel => groups.label(
@@ -191,7 +246,13 @@ class DictBrowseSession extends ChangeNotifier {
 
   @override
   void dispose() {
-    if (_started) prefs.removeListener(_onPrefs);
+    _disposed = true;
+    if (_started) {
+      prefs.removeListener(_onPrefs);
+      for (final Listenable l in _refreshOn) {
+        l.removeListener(_scheduleRefresh);
+      }
+    }
     controller.dispose();
     super.dispose();
   }
@@ -356,12 +417,14 @@ class _DictBrowseCompactFlowState extends State<DictBrowseCompactFlow> {
   void initState() {
     super.initState();
     widget.session.addListener(_changed);
+    widget.session.browseRoot = widget.browseRoot;
     if (widget.browseRoot) widget.session.ensureStarted();
   }
 
   @override
   void didUpdateWidget(DictBrowseCompactFlow oldWidget) {
     super.didUpdateWidget(oldWidget);
+    widget.session.browseRoot = widget.browseRoot;
     if (widget.browseRoot && !oldWidget.browseRoot) {
       widget.session.ensureStarted();
     }

@@ -101,7 +101,11 @@ class _DictBrowseDictionarySettingsSectionState
               title: t.dict_browse_hidden_prefixes_title,
               subtitle: prefixes.isEmpty
                   ? t.dict_browse_hidden_prefixes_none
-                  : prefixes.map((String p) => '「$p」').join(' '),
+                  : prefixes
+                        .map(
+                          (String p) => t.dict_browse_prefix_quoted(prefix: p),
+                        )
+                        .join(' '),
               icon: FushiIcons.visibilityOff,
               showIcon: true,
               trailing: const Icon(FushiIcons.chevronRight, size: 20),

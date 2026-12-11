@@ -554,6 +554,7 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
     this.layerOnScreen = true,
     this.article,
     this.onEntryLink,
+    this.onArticleSwipe,
     this.browseBridge,
     this.onOpenInBrowse,
   });
@@ -563,6 +564,11 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
 
   /// 整条阅读里点了正文链接：原始 href、可见文字（退路）与链接的局部矩形。
   final void Function(String href, String text, Rect localRect)? onEntryLink;
+
+  /// 横排整条阅读里的左右滑（页面里认的，见 popup.js `__fushiArticleSwipe`）：1 = 往后读
+  /// （左滑），-1 = 往回。WebView 在手势竞技场里声明了水平拖（TODO-896 框选要用），外层的
+  /// 手势检测器拿不到，窄屏词条页的翻条只能经这里。
+  final ValueChanged<int>? onArticleSwipe;
 
   /// 查词结果里的「在 X 中翻阅」/「本词典还有」桥；null = 不画。
   final DictionaryBrowseBridge? browseBridge;
@@ -4374,6 +4380,28 @@ JSON.stringify((function(){
           },
         );
 
+        // 词典翻阅整条阅读：横排时页面里认出的左右滑（窄屏词条页翻条）。
+        controller.addJavaScriptHandler(
+          handlerName: 'onArticleSwipe',
+          callback: (args) {
+            return _guardJsBridge<Object?>(
+              'DictPopupWebview.onArticleSwipe',
+              null,
+              ErrorLogService.instance,
+              () {
+                final DictionaryArticlePresentation? article = widget.article;
+                if (args.isEmpty || article == null || article.vertical) {
+                  return null;
+                }
+                final num? dir = args[0] is num ? args[0] as num : null;
+                if (dir == null || dir == 0) return null;
+                widget.onArticleSwipe?.call(dir > 0 ? 1 : -1);
+                return null;
+              },
+            );
+          },
+        );
+
         // 查词结果里「在 X 中翻阅」/「本词典还有」的候选（spec §7.2）。
         controller.addJavaScriptHandler(
           handlerName: 'openInBrowse',
@@ -4386,9 +4414,14 @@ JSON.stringify((function(){
                 if (args.length < 2) return null;
                 final String dictionary = '${args[0] ?? ''}';
                 final String key = '${args[1] ?? ''}';
-                if (dictionary.isNotEmpty && key.isNotEmpty) {
-                  widget.onOpenInBrowse?.call(dictionary, key);
+                // 只认宿主推过去的可翻阅词典：页面脚本不能拿任意词典名驱动翻阅。
+                final DictionaryBrowseBridge? bridge = widget.browseBridge;
+                if (bridge == null ||
+                    !bridge.dictionaries.contains(dictionary) ||
+                    key.isEmpty) {
+                  return null;
                 }
+                widget.onOpenInBrowse?.call(dictionary, key);
                 return null;
               },
             );

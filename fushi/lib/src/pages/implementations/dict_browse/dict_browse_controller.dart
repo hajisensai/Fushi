@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
+import 'package:fushi/i18n/strings.g.dart';
+
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_engine.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_entry_link.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 翻阅里的一本词典（词典组成员）。只放界面要的三样，真名是一切调用的键。
 @immutable
@@ -117,6 +120,17 @@ class DictBrowseArticle {
   final int serial;
 
   String get dictionary => location.dictionary;
+
+  /// 同一份内容换了在键表里的位置（隐藏前缀改了之后重新定位）。
+  DictBrowseArticle withRank(int? rank) => DictBrowseArticle(
+    location: location,
+    title: title,
+    records: records,
+    rank: rank,
+    previous: previous,
+    next: next,
+    serial: serial,
+  );
 
   /// [title]：别名键（`聞く`）打开时换成它落到的规范行的键（`きく【聞く・聴く】`）。
   DictBrowseArticle withNeighbors(
@@ -340,17 +354,25 @@ class DictBrowseController extends ChangeNotifier {
   /// 重读词典组与各本状态（进入翻阅、词典增删 / 开关、索引补建完成后调）。
   Future<void> refreshGroup() async {
     final List<DictBrowseDictionary> group = groupOf();
-    final Map<String, HeadwordIndexState> states = group.isEmpty
-        ? const <String, HeadwordIndexState>{}
-        : await engine.states(<String>[
-            for (final DictBrowseDictionary d in group) d.name,
-          ]);
+    Map<String, HeadwordIndexState> states;
+    try {
+      states = group.isEmpty
+          ? const <String, HeadwordIndexState>{}
+          : await engine.states(<String>[
+              for (final DictBrowseDictionary d in group) d.name,
+            ]);
+    } on Object catch (e, stack) {
+      _report('states', e, stack);
+      // 读不到状态：当作都不可翻阅（界面显示「索引未就绪 / 没有可翻阅的词典」），不卡住。
+      states = const <String, HeadwordIndexState>{};
+    }
     if (_disposed) return;
     final bool changed =
         !listEquals(group, _group) || !mapEquals(states, _states);
     _group = group;
     _states = states;
     _groupLoaded = true;
+    _dropUnavailable();
     if (_indexDictionary == null ||
         stateOf(_indexDictionary!) != HeadwordIndexState.ready) {
       final String? fallback = _preferredDictionary();
@@ -360,8 +382,35 @@ class DictBrowseController extends ChangeNotifier {
         if (fallback != null) unawaited(_loadIndex(fallback));
       }
     }
-    if (changed && _query.isNotEmpty) unawaited(_runSearch());
+    if (changed && _query.isNotEmpty) _startSearch();
     _notify();
+  }
+
+  /// 词典被删 / 关掉 / 不再可翻阅：阅读区、后退栈与检索结果里不再留着它（否则下一次
+  /// 翻条 / 后退会拿一本已经没有的词典去调引擎）。
+  void _dropUnavailable() {
+    bool usable(String dictionary) =>
+        _states[dictionary] == HeadwordIndexState.ready;
+    _backStack.removeWhere((DictBrowseLocation l) => !usable(l.dictionary));
+    final DictBrowseArticle? article = _article;
+    if (article != null && !usable(article.dictionary)) {
+      _articleSerial++;
+      _article = null;
+      _articleLoading = false;
+      _articleFailed = false;
+      _pendingAnchor = null;
+    }
+    final DictBrowseLocation? failed = _failedLocation;
+    if (failed != null && !usable(failed.dictionary)) {
+      _failedLocation = null;
+      _articleFailed = false;
+    }
+    if (_groups.any((HeadwordGroup g) => !usable(g.dictionaryName))) {
+      _groups = <HeadwordGroup>[
+        for (final HeadwordGroup g in _groups)
+          if (usable(g.dictionaryName)) g,
+      ];
+    }
   }
 
   String? _preferredDictionary() {
@@ -393,7 +442,12 @@ class DictBrowseController extends ChangeNotifier {
   HeadwordMatch _match;
   List<HeadwordGroup> _groups = const <HeadwordGroup>[];
   bool _searching = false;
+  bool _searchFailed = false;
   int _searchSerial = 0;
+  Future<void>? _searchFuture;
+
+  /// 「还有 N 条」再取失败的组（按钮上显示重试）。
+  final Set<String> _expandFailed = <String>{};
 
   /// 用户展开过的组（取了更多行）：词典名 → 这次要取的行数。
   final Map<String, int> _expandedRows = <String, int>{};
@@ -403,21 +457,60 @@ class DictBrowseController extends ChangeNotifier {
   List<HeadwordGroup> get groups => _groups;
   bool get searching => _searching;
 
+  /// 上一次检索出错（界面给错误状态 + 重试）。
+  bool get searchFailed => _searchFailed;
+
+  bool expandFailed(String dictionary) => _expandFailed.contains(dictionary);
+
+  /// 重试检索（出错后）。
+  void retrySearch() => _startSearch();
+
+  void _startSearch() {
+    final Future<void> future = _runSearch();
+    _searchFuture = future;
+    unawaited(future);
+  }
+
+  /// 检索框回车：等**这个词**的检索落定再给第一条（词典, 键）；没有结果 / 出错 / 期间又
+  /// 换了词返回 null。不拿上一次检索的结果顶替。
+  Future<(String, String)?> submitQuery(String query) async {
+    setQuery(query);
+    Future<void>? awaited;
+    while (!_disposed && !identical(awaited, _searchFuture)) {
+      awaited = _searchFuture;
+      if (awaited != null) await awaited;
+    }
+    if (_disposed || _query != query || _searching || _searchFailed) {
+      return null;
+    }
+    for (final HeadwordGroup g in _groups) {
+      if (g.rows.isNotEmpty) return (g.dictionaryName, g.rows.first.key);
+    }
+    return null;
+  }
+
+  void _setMatchInternal(HeadwordMatch match) {
+    if (match == _match) return;
+    _match = match;
+    onMatchChanged?.call(match);
+  }
+
   /// 换检索词（边输边搜；同一通道新请求取代旧请求）。
   void setQuery(String query) {
     if (query == _query) return;
     _query = query;
     _expandedRows.clear();
-    unawaited(_runSearch());
+    _expandFailed.clear();
+    _startSearch();
     _notify();
   }
 
   void setMatch(HeadwordMatch match) {
     if (match == _match) return;
-    _match = match;
-    onMatchChanged?.call(match);
+    _setMatchInternal(match);
     _expandedRows.clear();
-    unawaited(_runSearch());
+    _expandFailed.clear();
+    _startSearch();
     _notify();
   }
 
@@ -430,16 +523,28 @@ class DictBrowseController extends ChangeNotifier {
     if (current == null) return;
     final int rows = current.rows.length + rowsPerDictionary * 4;
     _expandedRows[dictionary] = rows;
+    final bool hadFailed = _expandFailed.remove(dictionary);
+    if (hadFailed) _notify();
     final int serial = _searchSerial;
-    final HeadwordSearchResult result = await engine.search(
-      _query,
-      dictionaries: <String>[dictionary],
-      match: _match,
-      rowsPerDictionary: rows,
-      hiddenKeyPrefixes: <String, List<String>>{
-        dictionary: hiddenPrefixesOf(dictionary),
-      },
-    );
+    final HeadwordSearchResult result;
+    try {
+      result = await engine.search(
+        _query,
+        dictionaries: <String>[dictionary],
+        match: _match,
+        rowsPerDictionary: rows,
+        hiddenKeyPrefixes: <String, List<String>>{
+          dictionary: hiddenPrefixesOf(dictionary),
+        },
+      );
+    } on Object catch (e, stack) {
+      if (_disposed || serial != _searchSerial) return;
+      _report('expandGroup', e, stack);
+      _expandedRows.remove(dictionary);
+      _expandFailed.add(dictionary);
+      _notify();
+      return;
+    }
     if (_disposed || serial != _searchSerial || result.groups.isEmpty) return;
     _groups = <HeadwordGroup>[
       for (final HeadwordGroup g in _groups)
@@ -456,24 +561,38 @@ class DictBrowseController extends ChangeNotifier {
       engine.cancel(HeadwordSearchChannel.browse);
       _groups = const <HeadwordGroup>[];
       _searching = false;
+      _searchFailed = false;
       _notify();
       return;
     }
     _searching = true;
+    _searchFailed = false;
     _notify();
     final List<String> names = <String>[
       for (final DictBrowseDictionary d in ready) d.name,
     ];
-    final HeadwordSearchResult result = await engine.search(
-      query,
-      dictionaries: names,
-      match: _match,
-      rowsPerDictionary: rowsPerDictionary,
-      hiddenKeyPrefixes: <String, List<String>>{
-        for (final String n in names) n: hiddenPrefixesOf(n),
-      },
-      channel: HeadwordSearchChannel.browse,
-    );
+    final HeadwordSearchResult result;
+    try {
+      result = await engine.search(
+        query,
+        dictionaries: names,
+        match: _match,
+        rowsPerDictionary: rowsPerDictionary,
+        hiddenKeyPrefixes: <String, List<String>>{
+          for (final String n in names) n: hiddenPrefixesOf(n),
+        },
+        channel: HeadwordSearchChannel.browse,
+      );
+    } on Object catch (e, stack) {
+      if (_disposed || serial != _searchSerial) return;
+      _report('search', e, stack);
+      _groups = const <HeadwordGroup>[];
+      _searching = false;
+      _searchFailed = true;
+      _notify();
+      return;
+    }
+    // superseded：通道上有更新的请求，它的结果会接着到；本次什么都不动。
     if (_disposed || serial != _searchSerial || result.superseded) return;
     _groups = result.groups;
     _searching = false;
@@ -491,6 +610,8 @@ class DictBrowseController extends ChangeNotifier {
   List<HeadwordRow> _sectionRows = const <HeadwordRow>[];
   bool _sectionExhausted = false;
   bool _sectionLoading = false;
+  bool _indexFailed = false;
+  bool _sectionFailed = false;
   int _indexSerial = 0;
 
   String? get indexDictionary => _indexDictionary;
@@ -500,6 +621,34 @@ class DictBrowseController extends ChangeNotifier {
   /// 「关于」：null = 存量词典没有（界面提示重新导入后可见）。
   String? get description => _description;
   bool get indexLoading => _indexLoading;
+
+  /// 索引（分段 / 付録 / 关于）读取出错。
+  bool get indexFailed => _indexFailed;
+
+  /// 分段列表取下一页出错（列表底部给重试）。
+  bool get sectionFailed => _sectionFailed;
+
+  void retryIndex() {
+    final String? dictionary = _indexDictionary;
+    if (dictionary == null) return;
+    _resetIndex();
+    unawaited(_loadIndex(dictionary));
+    _notify();
+  }
+
+  /// 分段列表出错后重试：从已取到的末尾接着取（一行都没有时从分段第一行起）。
+  Future<void> retrySectionRows() async {
+    final String? dictionary = _indexDictionary;
+    final HeadwordSection? section = _openSection;
+    if (dictionary == null || section == null || _sectionLoading) return;
+    _sectionFailed = false;
+    _notify();
+    if (_sectionRows.isEmpty) {
+      await _loadSectionRows(dictionary, section.startRank, first: true);
+    } else {
+      await _loadSectionRows(dictionary, _sectionRows.last.rank + 1);
+    }
+  }
 
   /// 索引里展开着的分段（null = 显示分段网格）。
   HeadwordSection? get openSection => _openSection;
@@ -529,32 +678,76 @@ class DictBrowseController extends ChangeNotifier {
     _openSection = null;
     _sectionRows = const <HeadwordRow>[];
     _sectionExhausted = false;
+    _sectionLoading = false;
+    _indexFailed = false;
+    _sectionFailed = false;
   }
 
-  /// 隐藏前缀改了（设置里）：重取索引与检索。
+  /// 隐藏前缀改了（设置里）：重取索引分段、检索，以及阅读区当前词条的位置与邻条。
   Future<void> reloadAfterHiddenPrefixesChanged() async {
     final String? dict = _indexDictionary;
     if (dict != null) {
       _resetIndex();
       await _loadIndex(dict);
     }
-    await _runSearch();
+    _startSearch();
+    await _searchFuture;
+    await _refreshCurrentNeighbors();
+  }
+
+  /// 当前词条不重载内容，只按现在的隐藏前缀重新定位并重取上一条 / 下一条。
+  Future<void> _refreshCurrentNeighbors() async {
+    final DictBrowseArticle? article = _article;
+    if (article == null) return;
+    final int serial = _articleSerial;
+    final List<String> hidden = hiddenPrefixesOf(article.dictionary);
+    try {
+      DictBrowseArticle located = article;
+      if (article.location.kind == DictBrowseArticleKind.headword) {
+        located = article.withRank(
+          await engine.locate(
+            article.dictionary,
+            article.location.key,
+            hiddenKeyPrefixes: hidden,
+          ),
+        );
+      }
+      final (DictBrowseNeighbor?, DictBrowseNeighbor?, String?) neighbors =
+          await _neighborsOf(located, hidden);
+      if (_disposed || serial != _articleSerial) return;
+      _article = located.withNeighbors(
+        neighbors.$1,
+        neighbors.$2,
+        title: neighbors.$3,
+      );
+      _notify();
+    } on Object catch (e, stack) {
+      if (_disposed || serial != _articleSerial) return;
+      _report('neighbors', e, stack);
+    }
   }
 
   Future<void> _loadIndex(String dictionary) async {
     final int serial = _indexSerial;
     _indexLoading = true;
+    _indexFailed = false;
     _notify();
     final List<String> hidden = hiddenPrefixesOf(dictionary);
-    final List<HeadwordSection> sections = await engine.sections(
-      dictionary,
-      hiddenKeyPrefixes: hidden,
-    );
-    final List<SpecialKeyGroup> special = await engine.specialKeys(
-      dictionary,
-      hiddenKeyPrefixes: hidden,
-    );
-    final String? description = await engine.description(dictionary);
+    final List<HeadwordSection> sections;
+    final List<SpecialKeyGroup> special;
+    final String? description;
+    try {
+      sections = await engine.sections(dictionary, hiddenKeyPrefixes: hidden);
+      special = await engine.specialKeys(dictionary, hiddenKeyPrefixes: hidden);
+      description = await engine.description(dictionary);
+    } on Object catch (e, stack) {
+      if (_disposed || serial != _indexSerial) return;
+      _report('index', e, stack);
+      _indexLoading = false;
+      _indexFailed = true;
+      _notify();
+      return;
+    }
     if (_disposed || serial != _indexSerial) return;
     _sections = sections;
     _specialKeys = special;
@@ -570,6 +763,8 @@ class DictBrowseController extends ChangeNotifier {
     _openSection = section;
     _sectionRows = const <HeadwordRow>[];
     _sectionExhausted = false;
+    _sectionLoading = false;
+    _sectionFailed = false;
     _notify();
     await _loadSectionRows(dictionary, section.startRank, first: true);
   }
@@ -578,6 +773,8 @@ class DictBrowseController extends ChangeNotifier {
     if (_openSection == null) return;
     _openSection = null;
     _sectionRows = const <HeadwordRow>[];
+    _sectionLoading = false;
+    _sectionFailed = false;
     _notify();
   }
 
@@ -598,22 +795,37 @@ class DictBrowseController extends ChangeNotifier {
     if (section == null) return;
     final int serial = _indexSerial;
     _sectionLoading = true;
+    _sectionFailed = false;
     final int remaining = section.count - _sectionRows.length;
-    final List<HeadwordRow> rows = remaining <= 0
-        ? const <HeadwordRow>[]
-        : await engine.window(
-            dictionary,
-            fromRank,
-            before: 0,
-            after: (remaining < windowPage ? remaining : windowPage) - 1,
-            hiddenKeyPrefixes: hiddenPrefixesOf(dictionary),
-          );
-    _sectionLoading = false;
+    List<HeadwordRow> rows;
+    try {
+      rows = remaining <= 0
+          ? const <HeadwordRow>[]
+          : await engine.window(
+              dictionary,
+              fromRank,
+              before: 0,
+              after: (remaining < windowPage ? remaining : windowPage) - 1,
+              hiddenKeyPrefixes: hiddenPrefixesOf(dictionary),
+            );
+    } on Object catch (e, stack) {
+      if (_disposed ||
+          serial != _indexSerial ||
+          !identical(section, _openSection)) {
+        return;
+      }
+      _report('sectionRows', e, stack);
+      _sectionLoading = false;
+      _sectionFailed = true;
+      _notify();
+      return;
+    }
     if (_disposed ||
         serial != _indexSerial ||
         !identical(section, _openSection)) {
       return;
     }
+    _sectionLoading = false;
     final List<HeadwordRow> fresh = <HeadwordRow>[
       for (final HeadwordRow r in rows)
         if (r.rank >= fromRank) r,
@@ -627,12 +839,24 @@ class DictBrowseController extends ChangeNotifier {
 
   DictBrowseArticle? _article;
   bool _articleLoading = false;
+  bool _articleFailed = false;
+  DictBrowseLocation? _failedLocation;
   int _articleSerial = 0;
   final List<DictBrowseLocation> _backStack = <DictBrowseLocation>[];
 
   DictBrowseArticle? get article => _article;
   bool get articleLoading => _articleLoading;
   bool get canGoBack => _backStack.isNotEmpty;
+
+  /// 上一次打开词条出错（阅读区给错误状态 + 重试）。
+  bool get articleFailed => _articleFailed;
+
+  /// 重开出错的那一条（不压后退栈）。
+  Future<void> retryArticle() async {
+    final DictBrowseLocation? location = _failedLocation;
+    if (location == null) return;
+    await _open(location, history: _History.none);
+  }
 
   /// 当前词条里待滚到的锚点（`entry://X#id`）：阅读区渲染完取走（[takePendingAnchor]）。
   String? _pendingAnchor;
@@ -659,7 +883,7 @@ class DictBrowseController extends ChangeNotifier {
           : DictBrowseArticleKind.headword,
       anchor: anchor,
     ),
-    pushHistory: pushHistory,
+    history: pushHistory ? _History.push : _History.none,
   );
 
   /// 打开付録的一页。
@@ -669,7 +893,7 @@ class DictBrowseController extends ChangeNotifier {
       key: page.key,
       kind: DictBrowseArticleKind.special,
     ),
-    pushHistory: true,
+    history: _History.push,
   );
 
   /// 打开「关于」。
@@ -679,22 +903,23 @@ class DictBrowseController extends ChangeNotifier {
       key: '',
       kind: DictBrowseArticleKind.about,
     ),
-    pushHistory: true,
+    history: _History.push,
   );
 
   Future<void> goPrevious() async {
     final DictBrowseNeighbor? target = _article?.previous;
-    if (target != null) await _open(target.location, pushHistory: false);
+    if (target != null) await _open(target.location, history: _History.none);
   }
 
   Future<void> goNext() async {
     final DictBrowseNeighbor? target = _article?.next;
-    if (target != null) await _open(target.location, pushHistory: false);
+    if (target != null) await _open(target.location, history: _History.none);
   }
 
+  /// 后退：栈顶等打开**落定**时才弹出——被更新的打开请求取代时它还留在栈里。
   Future<void> back() async {
     if (_backStack.isEmpty) return;
-    await _open(_backStack.removeLast(), pushHistory: false);
+    await _open(_backStack.last, history: _History.back);
   }
 
   /// 从查词结果的桥进来（「在 X 中翻阅」/「本词典还有」的候选）：检索框带上这个键并
@@ -703,42 +928,69 @@ class DictBrowseController extends ChangeNotifier {
     _panel = DictBrowsePanel.search;
     if (_query != key || _match != HeadwordMatch.prefix) {
       _query = key;
-      _match = HeadwordMatch.prefix;
+      _setMatchInternal(HeadwordMatch.prefix);
       _expandedRows.clear();
-      unawaited(_runSearch());
+      _expandFailed.clear();
+      _startSearch();
     }
     await openHeadword(dictionary, key);
   }
 
   Future<void> _open(
     DictBrowseLocation location, {
-    required bool pushHistory,
+    required _History history,
   }) async {
-    final DictBrowseArticle? previous = _article;
-    if (pushHistory &&
-        previous != null &&
-        previous.location.copyWithoutAnchor != location.copyWithoutAnchor) {
-      _backStack.add(previous.location.copyWithoutAnchor);
-    }
     final int serial = ++_articleSerial;
     _articleLoading = true;
+    _articleFailed = false;
     _notify();
     final String dictionary = location.dictionary;
-    final List<String> records = switch (location.kind) {
-      DictBrowseArticleKind.about => <String>[
-        if (await engine.description(dictionary) case final String html) html,
-      ],
-      _ => await engine.records(dictionary, location.key),
-    };
     final List<String> hidden = hiddenPrefixesOf(dictionary);
-    final int? rank = location.kind == DictBrowseArticleKind.headword
-        ? await engine.locate(
-            dictionary,
-            location.key,
-            hiddenKeyPrefixes: hidden,
-          )
-        : null;
+    final List<String> records;
+    final int? rank;
+    try {
+      records = switch (location.kind) {
+        DictBrowseArticleKind.about => <String>[
+          if (await engine.description(dictionary) case final String html) html,
+        ],
+        _ => await engine.records(dictionary, location.key),
+      };
+      rank = location.kind == DictBrowseArticleKind.headword
+          ? await engine.locate(
+              dictionary,
+              location.key,
+              hiddenKeyPrefixes: hidden,
+            )
+          : null;
+    } on Object catch (e, stack) {
+      if (_disposed || serial != _articleSerial) return;
+      _report('open', e, stack);
+      _articleLoading = false;
+      _articleFailed = true;
+      _failedLocation = location;
+      _notify();
+      return;
+    }
     if (_disposed || serial != _articleSerial) return;
+    // 后退栈在打开落定时才动：被取代的请求既不压栈也不弹栈（BUG：连点两次压两份、被
+    // 取代的后退把栈顶丢掉）。
+    final DictBrowseArticle? previous = _article;
+    switch (history) {
+      case _History.push:
+        final DictBrowseLocation? from = previous?.location.copyWithoutAnchor;
+        if (from != null &&
+            from != location.copyWithoutAnchor &&
+            (_backStack.isEmpty || _backStack.last != from)) {
+          _backStack.add(from);
+        }
+      case _History.back:
+        if (_backStack.isNotEmpty && _backStack.last == location) {
+          _backStack.removeLast();
+        }
+      case _History.none:
+        break;
+    }
+    _failedLocation = null;
     final DictBrowseArticle article = DictBrowseArticle(
       location: location,
       title: _titleOf(location),
@@ -750,8 +1002,16 @@ class DictBrowseController extends ChangeNotifier {
     _article = article;
     _articleLoading = false;
     _notify();
-    final (DictBrowseNeighbor?, DictBrowseNeighbor?, String?) neighbors =
-        await _neighborsOf(article, hidden);
+    final (DictBrowseNeighbor?, DictBrowseNeighbor?, String?) neighbors;
+    try {
+      neighbors = await _neighborsOf(article, hidden);
+    } on Object catch (e, stack) {
+      // 邻条取不到只是没有上一条 / 下一条按钮，正文照常。
+      if (!_disposed && serial == _articleSerial) {
+        _report('neighbors', e, stack);
+      }
+      return;
+    }
     if (_disposed || serial != _articleSerial) return;
     _article = article.withNeighbors(
       neighbors.$1,
@@ -780,7 +1040,10 @@ class DictBrowseController extends ChangeNotifier {
   /// 付録页按钮上的字：组名，多页时第 n 页带「（n）」。
   static String specialPageLabel(SpecialKeyGroup group, SpecialKeyPage page) =>
       group.pages.length > 1 && page.page > 0
-      ? '${group.name}（${page.page}）'
+      ? t.dict_browse_appendix_page_label(
+          name: group.name,
+          page: '${page.page}',
+        )
       : group.name;
 
   /// 上一条 / 下一条，以及（主键表词条的）规范行的键。
@@ -875,27 +1138,38 @@ class DictBrowseController extends ChangeNotifier {
               : DictBrowseLinkScroll(anchor);
         }
         final String? dictionary = current?.dictionary;
-        if (dictionary != null &&
-            (await engine.records(dictionary, key)).isNotEmpty) {
-          if (_disposed) return const DictBrowseLinkUnresolved();
-          await openHeadword(dictionary, key, anchor: anchor);
-          return const DictBrowseLinkOpened();
-        }
         final List<DictBrowseDictionary> ready = readyDictionaries;
-        if (ready.isEmpty) return const DictBrowseLinkUnresolved();
         final List<String> names = <String>[
           for (final DictBrowseDictionary d in ready) d.name,
         ];
-        final HeadwordSearchResult result = await engine.search(
-          key,
-          dictionaries: names,
-          match: HeadwordMatch.exact,
-          rowsPerDictionary: 10,
-          hiddenKeyPrefixes: <String, List<String>>{
-            for (final String n in names) n: hiddenPrefixesOf(n),
-          },
-        );
+        final bool inCurrent;
+        final HeadwordSearchResult? result;
+        try {
+          inCurrent =
+              dictionary != null &&
+              (await engine.records(dictionary, key)).isNotEmpty;
+          result = inCurrent || names.isEmpty
+              ? null
+              : await engine.search(
+                  key,
+                  dictionaries: names,
+                  match: HeadwordMatch.exact,
+                  rowsPerDictionary: 10,
+                  hiddenKeyPrefixes: <String, List<String>>{
+                    for (final String n in names) n: hiddenPrefixesOf(n),
+                  },
+                );
+        } on Object catch (e, stack) {
+          // 解析不了就退回现有行为（可见文字查词），不让链接点了没反应。
+          if (!_disposed) _report('followLink', e, stack);
+          return const DictBrowseLinkUnresolved();
+        }
         if (_disposed) return const DictBrowseLinkUnresolved();
+        if (inCurrent) {
+          await openHeadword(dictionary, key, anchor: anchor);
+          return const DictBrowseLinkOpened();
+        }
+        if (result == null) return const DictBrowseLinkUnresolved();
         final List<(String, HeadwordRow)> hits = <(String, HeadwordRow)>[
           for (final HeadwordGroup g in result.groups)
             for (final HeadwordRow r in g.rows) (g.dictionaryName, r),
@@ -907,9 +1181,11 @@ class DictBrowseController extends ChangeNotifier {
         }
         _panel = DictBrowsePanel.search;
         _query = key;
-        _match = HeadwordMatch.exact;
+        _setMatchInternal(HeadwordMatch.exact);
         _expandedRows.clear();
+        _expandFailed.clear();
         _searchSerial++;
+        _searchFailed = false;
         _groups = result.groups;
         _searching = false;
         _notify();
@@ -923,6 +1199,9 @@ class DictBrowseController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  void _report(String where, Object error, StackTrace stack) =>
+      ErrorLogService.instance.log('DictBrowseController.$where', error, stack);
+
   @override
   void dispose() {
     _disposed = true;
@@ -930,6 +1209,9 @@ class DictBrowseController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// 打开词条时后退栈怎么动（落定时才动，见 [DictBrowseController._open]）。
+enum _History { push, back, none }
 
 extension on DictBrowseLocation {
   DictBrowseLocation get copyWithoutAnchor => anchor == null
