@@ -6,7 +6,6 @@
 library;
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
@@ -76,14 +75,9 @@ SettingsDestination buildGeneralDestination() {
         id: 'general.section.performance',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.settings_general_section_performance,
-        // 「推荐包下载」行随 controller 的阶段实时显隐：本分组自己订阅 stage，
-        // 不靠宿主页整页重建（小内存模式那一行恒可见，满足 liveListenable 的前提）。
-        liveListenable: (SettingsContext settingsContext) =>
-            settingsContext.appModel.recommendedPackDownloadController.stage,
         items: <SettingsItem>[
           buildLowMemoryModeItem(),
           buildOnboardingWizardItem(),
-          buildRecommendedPackDownloadItem(),
           ...buildSteamShortcutItems(),
         ],
       ),

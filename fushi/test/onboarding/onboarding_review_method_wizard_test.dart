@@ -254,7 +254,7 @@ void main() {
         .firstWhere((OnboardingFeatureTile tile) => tile.title == title)
         .selected;
     expect(tileSelected(t.settings_destination_card_creation), isFalse);
-    expect(tileSelected(t.onboarding_feature_pack), isFalse);
+    expect(tileSelected(t.onboarding_feature_manual_resources), isFalse);
     expect(tileSelected(t.onboarding_feature_books), isTrue);
 
     final List<String> rest = await _nextUntil(
@@ -268,7 +268,7 @@ void main() {
     expect(app.prefsRepo.moduleEnabled(ModuleId.cardCreation), isFalse);
     expect(app.prefsRepo.moduleEnabled(ModuleId.srs), isFalse);
     expect(app.prefsRepo.moduleEnabled(ModuleId.books), isTrue);
-    expect(rest, isNot(contains(t.onboarding_step_pack_title)));
+    expect(rest, isNot(contains(t.onboarding_step_manual_resources_title)));
     expect(rest, isNot(contains(t.onboarding_review_method_title)));
     expect(rest, isNot(contains(t.onboarding_srs_title)));
 

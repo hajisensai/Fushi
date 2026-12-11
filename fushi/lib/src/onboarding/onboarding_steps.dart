@@ -57,11 +57,7 @@ enum OnboardingFeature {
   /// 同步备份 + 设备互联（模块）。门控下面的 [backup] / [interconnect] 步骤。
   sync,
 
-  /// 官方推荐包：日语推荐词典 + 日/英发音音频库（Fushi 备份 zip，向导内直接
-  /// 下载导入）。
-  recommendedPack,
-
-  /// 手动补充资源：导入词典，并按需导入有声书/配置发音来源；可与推荐包同时选。
+  /// 手动补充资源：导入词典，并按需导入有声书/配置发音来源。默认勾选。
   manualResources,
 
   /// 制卡与复习：先选复习方式（[OnboardingReviewMethod]），选 Anki 再出 Anki 配置步骤。
@@ -82,9 +78,12 @@ enum OnboardingFeature {
 }
 
 /// 配置能力的默认教程选择；不控制服务启用，也不读取或修改已有账号。
+///
+/// [OnboardingFeature.manualResources] 默认勾选（2026-12-10 推荐包入口下线后
+/// 用户拍板）：没有它，默认流程既不准备词典，也不出点击查词 / 全局查词教程。
 const Set<OnboardingFeature> kOnboardingDefaultCapabilities =
     <OnboardingFeature>{
-      OnboardingFeature.recommendedPack,
+      OnboardingFeature.manualResources,
       OnboardingFeature.anki,
       OnboardingFeature.fonts,
     };
@@ -139,9 +138,8 @@ ModuleId? moduleOfOnboardingFeature(OnboardingFeature feature) =>
 final Set<OnboardingFeature> kOnboardingModuleFeatures = _moduleOfFeature.keys
     .toSet();
 
-/// 能为查词教程提供词典资源的路径；两项独立多选，不互斥。
+/// 能为查词教程提供词典资源的路径。
 const Set<OnboardingFeature> kOnboardingResourceFeatures = <OnboardingFeature>{
-  OnboardingFeature.recommendedPack,
   OnboardingFeature.manualResources,
 };
 
@@ -162,7 +160,6 @@ const Set<OnboardingFeature> kOnboardingLanguageLearningFeatures =
     <OnboardingFeature>{
       OnboardingFeature.lookup,
       OnboardingFeature.cardCreation,
-      OnboardingFeature.recommendedPack,
       OnboardingFeature.manualResources,
       OnboardingFeature.anki,
     };
@@ -171,7 +168,7 @@ const Set<OnboardingFeature> kOnboardingLanguageLearningFeatures =
 /// 用户已有的选择：
 /// - [OnboardingUsagePurpose.mediaOnly]：去掉 [kOnboardingLanguageLearningFeatures]；
 /// - [OnboardingUsagePurpose.languageLearning]：补回查词 / 制卡模块与出厂默认的
-///   配置能力（推荐包 + 制卡与复习），手动资源保持原样（它本来就默认不勾）。
+///   配置能力（手动补充资源、制卡与复习，取 [kOnboardingDefaultCapabilities] 里学外语那几项）。
 Set<OnboardingFeature> onboardingSelectionForPurpose(
   OnboardingUsagePurpose purpose,
   Set<OnboardingFeature> current,
@@ -296,9 +293,6 @@ enum OnboardingStepId {
   /// 系统权限（仅 Android）：通知 / 悬浮窗 / 所有文件访问，安卓默认关着其中几项。
   permissions,
 
-  /// 推荐包下载与导入。
-  recommendedPack,
-
   /// 手动导入词典、有声书与发音来源。
   manualResources,
 
@@ -371,7 +365,7 @@ enum OnboardingStepId {
 ///
 /// [systemPermissionsAvailable]：本平台有需要用户手动开的系统权限（当前仅 Android，
 /// 用户 2026-10-21：「有些权限比如通知是默认关闭的」）。紧跟功能选择出现——后面
-/// 推荐包下载的进度通知就要用到通知权限。
+/// 下载类任务的进度通知就要用到通知权限。
 List<OnboardingStepId> onboardingStepSequence({
   required Set<OnboardingFeature> selected,
   required bool browserExtensionAvailable,
@@ -398,8 +392,6 @@ List<OnboardingStepId> onboardingStepSequence({
     OnboardingStepId.welcome,
     OnboardingStepId.features,
     if (systemPermissionsAvailable) OnboardingStepId.permissions,
-    if (selected.contains(OnboardingFeature.recommendedPack))
-      OnboardingStepId.recommendedPack,
     if (selected.contains(OnboardingFeature.manualResources))
       OnboardingStepId.manualResources,
     if (cardReviewSelected) OnboardingStepId.reviewMethod,

@@ -25,7 +25,6 @@ import 'package:fushi/src/models/preferences_repository.dart'
 import 'package:fushi/src/models/dictionary_download_controller.dart';
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
-import 'package:fushi/src/ops/ctl_dictionary_pack_routes.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -44,7 +43,6 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
   BaseAnkiRepository anki() => context.ref.read(ankiRepositoryProvider);
 
   return <CtlRoute>[
-    ...buildDictionaryPackCtlRoutes(context),
     // ── 词典仓库 ────────────────────────────────────────────────────────
     CtlRoute.get('/api/admin/dictionaries', (CtlCall call) async {
       final String? type = call.optString('type');
