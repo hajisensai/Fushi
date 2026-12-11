@@ -223,8 +223,6 @@ Stream<MusicMvBackdropSource?> watchMusicMvBackdropSource(
     )
     .distinct();
 
-/// 歌词页持有的 MV 背景控制器：盯引擎换歌、订阅当前曲目的 MV 绑定、管一个只出画面的
-/// mpv 实例并让它跟音频对齐。用完调 [dispose]。
 /// MV 背景在 App 生命周期 [state] 下是否该放（不放 = 停画面、暂停 MV）。判据是
 /// 「窗口还看得见」：`resumed` 与 `inactive` 都算——桌面端窗口失焦（切到别的窗口）
 /// 引擎只报 `inactive`（Windows 嵌入层 `WindowsLifecycleManager::UpdateState`：有可见
@@ -238,6 +236,8 @@ bool musicMvBackdropRunsIn(AppLifecycleState state) => switch (state) {
   AppLifecycleState.detached => false,
 };
 
+/// 歌词页持有的 MV 背景控制器：盯引擎换歌、订阅当前曲目的 MV 绑定、管一个只出画面的
+/// mpv 实例并让它跟音频对齐。用完调 [dispose]。
 class MusicMvBackdropController extends ChangeNotifier
     with WidgetsBindingObserver {
   MusicMvBackdropController({

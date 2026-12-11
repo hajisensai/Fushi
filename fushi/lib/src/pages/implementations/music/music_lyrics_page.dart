@@ -3658,7 +3658,6 @@ enum MusicLyricsLayout {
   };
 }
 
-/// 歌词页封面：专辑材质；[compact] 是顶行小缩略图。
 /// 封套 + 唱片整组为在列里居中要往左挪的量：唱片（与封面同心、比封面小一圈，四周
 /// 各缩进 [inset]）往右滑出 [slide] 后，整组外框右缘只多出 `slide - inset`（没滑过
 /// 缩进时唱片还整张藏在封面范围里，外框不变），挪它的一半。唱片在封面前后不影响外框。
@@ -3668,6 +3667,7 @@ double musicSleeveCenteringShift({
   required double slide,
 }) => math.max(0.0, slide - inset) / 2;
 
+/// 歌词页封面：专辑材质；[compact] 是顶行小缩略图。
 class _LyricsCover extends StatelessWidget {
   const _LyricsCover({
     required this.item,
