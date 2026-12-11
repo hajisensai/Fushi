@@ -4903,3 +4903,66 @@ class ProgressOnlyPositions extends Table {
   @override
   Set<Column> get primaryKey => <Column>{kind, itemKey};
 }
+
+// ── progress_only_manga_series / progress_only_manga_chapters ─────────
+/// v187（段 10）：互联 host 上「只存进度」的在线源章节式漫画作品记录（设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md` §7，外部 PR #4666）。
+///
+/// 同一部在线源（Mihon / 网页漫画）作品留在几台 client 的书架上、host 书库里没有时，host 替
+/// client 们记住每章阅读状态。每章一行在 [ProgressOnlyMangaChapters]；本表是作品那一份：显示名、
+/// 建立时刻，也是记录上限按「条」计数的单位（一部作品算一条，与 [ProgressOnlyBooks] /
+/// [ProgressOnlyPositions] 共用同一个上限）。
+///
+/// 作品行与章行同生同灭：只在新 client 显式要求（`createProgressOnly`）且至少写下一章时同一事务
+/// 一起建；管理页删除与收养时一起删。host 书库收下同键的作品（任一入库路径），fushi_engine
+/// `LocalProgressOnlyHost` 经章状态仓（`MangaProgressStore`，章状态的唯一写者）按章「较新者胜」
+/// 并进它的 `manga_chapter_states` 并删掉两表的这个键（收养）。设备本地，理由同 [ProgressOnlyBooks]。
+@DataClassName('ProgressOnlyMangaSeriesRow')
+class ProgressOnlyMangaSeries extends Table {
+  /// wire 书键（client 在线漫画书架行的 `epub_books.bookKey`：运行时前缀 + 身份三元组摘要）。
+  TextColumn get bookKey => text()();
+
+  /// client 上报的作品名：只给管理页显示（书键是摘要，人看不懂），不参与任何判定。
+  TextColumn get title => text().withDefault(const Constant(''))();
+
+  /// 首次写入时刻：管理页列表与诊断用，不上 wire。
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey};
+}
+
+/// v187（段 10）：[ProgressOnlyMangaSeries] 那部作品的每章阅读状态。
+///
+/// 列与 `manga_chapter_states` 一一对应（同一个按章寄存器次序 `MangaChapterRegister`），只是书
+/// 身份换成 wire 书键：host 书库里没有这部作品，也就没有 uid。章行从不单删（同
+/// `manga_chapter_states`），只随作品记录整体删除或收养。
+@DataClassName('ProgressOnlyMangaChapterRow')
+class ProgressOnlyMangaChapters extends Table {
+  /// wire 书键，= [ProgressOnlyMangaSeries.bookKey]。
+  TextColumn get bookKey => text()();
+
+  /// 源内章节身份，与 `manga_chapter_states.chapterKey` 同义。
+  TextColumn get chapterKey => text()();
+
+  /// 与 `manga_chapter_states.lastPage` 同义。
+  IntColumn get lastPage => integer().withDefault(const Constant(0))();
+
+  /// 与 `manga_chapter_states.lastFraction` 同义。
+  IntColumn get lastFraction => integer().withDefault(const Constant(-1))();
+
+  /// 与 `manga_chapter_states.pageCount` 同义。
+  IntColumn get pageCount => integer().nullable()();
+
+  /// 与 `manga_chapter_states.readAt` 同义。
+  IntColumn get readAt => integer().nullable()();
+
+  /// 与 `manga_chapter_states.updatedAt` 同义：按章 LWW 的依据。
+  IntColumn get updatedAt => integer()();
+
+  /// 与 `manga_chapter_states.viewedAt` 同义：落地时与已有的取大，不参与 LWW。
+  IntColumn get viewedAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => <Column>{bookKey, chapterKey};
+}

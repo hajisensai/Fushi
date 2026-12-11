@@ -1349,6 +1349,8 @@ void _requireOneVideoMetadataOwner({
     GalgameLookupSurfaces,
     ProgressOnlyBooks,
     ProgressOnlyPositions,
+    ProgressOnlyMangaSeries,
+    ProgressOnlyMangaChapters,
   ],
   // 第 3 批 H1：视频库读模型 `video_book_entries`（`video_books` 左连 `(book_uid, 0)`
   // 的进度投影，见 video_book_entries_view.dart）。
@@ -4265,7 +4267,8 @@ base class FushiDatabase extends _$FushiDatabase
         // 各音频文件」列 `srt_books.cues_not_split_files_json`（拍板台 pr4882b，段 7）、附加图来源锁
         // `item_images.user_chosen` / `media_images.user_chosen`（拍板台 pr4608-chain，
         // 存量 0 = 刮削来源，段 8）、互联 host 的
-        // progress-only 记录两表（拍板台 pr4665-chain，外部 PR #4665，段 9）。见
+        // progress-only 记录两表（拍板台 pr4665-chain，外部 PR #4665，段 9）、在线源章节式漫画
+        // 章状态的 progress-only 记录两表（同一拍板，外部 PR #4666，段 10）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,

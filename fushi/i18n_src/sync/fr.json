@@ -245,6 +245,7 @@
   "sync_peer_gap_dim_online_library": "Entrées de bibliothèque ajoutées depuis des sources en ligne (mangas, romans, vidéos, musique)",
   "sync_peer_gap_dim_pdf_books": "Livres PDF",
   "sync_peer_gap_dim_progress_only": "Progress of items the host does not have",
+  "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "Réglages de service partagés de l'hôte",
   "sync_peer_gap_dim_tags": "Étiquettes",
   "sync_peer_gap_dim_video_deletion": "Vidéos supprimées « de tous les appareils »",

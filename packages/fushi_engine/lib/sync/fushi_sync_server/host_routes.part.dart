@@ -150,6 +150,12 @@ final class _HostFeatures {
         () => _m?.progressOnly.valueOrNull,
       );
 
+  late final InterconnectFeature<ProgressOnlyMangaChapterHost>
+  progressOnlyMangaChapters = InterconnectFeature<ProgressOnlyMangaChapterHost>(
+    'progressOnlyMangaChapters',
+    () => _m?.progressOnlyMangaChapters.valueOrNull,
+  );
+
   late final InterconnectFeature<MangaLibraryHost> manga =
       InterconnectFeature<MangaLibraryHost>(
         'manga',
@@ -778,6 +784,12 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           _liveFeature(const <String>[
             kLiveLibraryProgressOnlyCapability,
           ], f.progressOnly),
+          // 在线源章节式漫画的每章状态（同一设计稿 §7）：记录读写走章级进度模块的同一条路由
+          // （[kMangaChapterProgressPath]），这里只声明能力位。老 host 无此位 → client 不对本机的
+          // 在线源漫画发章级请求，并提示升级对端。
+          _liveFeature(const <String>[
+            kLiveLibraryProgressOnlyMangaChaptersCapability,
+          ], f.progressOnlyMangaChapters),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(

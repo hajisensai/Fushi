@@ -16,12 +16,24 @@
 ///
 /// 判定只在 [MangaChapterRegister] 一处：host 合并 PUT 与 client 落地 host 那份用同一个函数，
 /// 两端对「谁新」的结论不会漂开（否则同戳不同内容会来回推）。
+///
+/// **progress-only 记录（拍板台 pr4665-chain，外部 PR #4666，设计稿
+/// `docs/specs/2026-11-28-progress-only-books-design.md` §7）**：在线源（Mihon / 网页漫画）章节式
+/// 漫画的书架行，书键由「运行时 + 扩展包 + 源 + 作品」派生、章键是源内章节身份，两台设备从同一个源
+/// 加进书架时逐字相同。host 书库里没有这部作品时，装了 [ProgressOnlyMangaChapterHost] 的 host 替
+/// client 记下每章状态：同一条路由，`GET` 在 host 没有作品时回记录（都没有仍 404），`PUT` 体带
+/// `createProgressOnly` 才新建记录，能力位 [kLiveLibraryProgressOnlyMangaChaptersCapability]。
 library;
 
 import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_progress_store.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show
+        kLiveCreateProgressOnlyKey,
+        kLiveProgressOnlyLimitReachedKey,
+        parseLiveCreateProgressOnly;
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
@@ -44,6 +56,17 @@ const int kMangaChapterProgressWireVersion = 1;
 
 /// GET / PUT 体与回执里章状态表的键：`{"states": {chapterKey: {…}}}`。
 const String kMangaChapterStatesKey = 'states';
+
+/// `/api/capabilities` 的 `liveLibrary` 里声明 [ProgressOnlyMangaChapterHost] 的能力位：host 替
+/// client 记住它书库里**没有**的在线源章节式漫画的每章状态。与书 / 有声书 / 视频的 `progressOnly`
+/// 各自独立（只认 `progressOnly` 的 host 没有这条路由上的记录）。老 host 无此位 → client 不对本机的
+/// 在线源漫画发章级请求（老 host 会把这条路径上的 PUT 当 WebDAV 写文件），并在同步报告里提示升级。
+const String kLiveLibraryProgressOnlyMangaChaptersCapability =
+    'progressOnlyMangaChapters';
+
+/// 章状态 `PUT` 体里的可选键（字符串）：作品显示名。host 只在替 client 记 progress-only 记录时存它，
+/// 给管理页显示（书键是摘要，人看不懂）；不参与任何判定。
+const String kMangaChapterProgressTitleKey = 'title';
 
 /// 一章的阅读状态（`manga_chapter_states` 一行去掉书身份）。
 class RemoteMangaChapterState {
@@ -86,6 +109,33 @@ class RemoteMangaChapterState {
         updatedAtMs: row.updatedAt,
         viewedAt: row.viewedAt,
       );
+
+  /// host 的 progress-only 章记录一行的 wire 形态。
+  factory RemoteMangaChapterState.fromProgressOnlyRow(
+    ProgressOnlyMangaChapterRow row,
+  ) => RemoteMangaChapterState(
+    lastPage: row.lastPage,
+    lastFraction: row.lastFraction,
+    pageCount: row.pageCount,
+    readAt: row.readAt,
+    updatedAtMs: row.updatedAt,
+    viewedAt: row.viewedAt,
+  );
+
+  /// 落进 host `progress_only_manga_chapters` 的一行。
+  ProgressOnlyMangaChapterRow toProgressOnlyRow({
+    required String bookKey,
+    required String chapterKey,
+  }) => ProgressOnlyMangaChapterRow(
+    bookKey: bookKey,
+    chapterKey: chapterKey,
+    lastPage: lastPage,
+    lastFraction: lastFraction,
+    pageCount: pageCount,
+    readAt: readAt,
+    updatedAt: updatedAtMs,
+    viewedAt: viewedAt,
+  );
 
   /// 落进本端 `manga_chapter_states` 的一行。
   MangaChapterStateRow toRow({
@@ -326,6 +376,56 @@ Future<Map<String, RemoteMangaChapterState>> readMangaChapterStates(
     e.key: RemoteMangaChapterState.fromRow(e.value),
 };
 
+/// host 的 progress-only 章记录：作品 [bookKey] 记着的全部章状态（没有记录 = 空表）。
+Future<Map<String, RemoteMangaChapterState>> readProgressOnlyMangaChapterStates(
+  FushiDatabase db,
+  String bookKey,
+) async => <String, RemoteMangaChapterState>{
+  for (final MapEntry<String, ProgressOnlyMangaChapterRow> e
+      in (await db.getProgressOnlyMangaChapters(bookKey)).entries)
+    e.key: RemoteMangaChapterState.fromProgressOnlyRow(e.value),
+};
+
+/// 把 [incoming] 按章 LWW 合并进 host 的 progress-only 章记录：与 [landMangaChapterStates] 同一个
+/// 寄存器次序（[kMangaChapterRegister]）、同一个截戳（[cappedMangaChapterState]）。作品行不在时与写下的
+/// 章同事务建（[createdAtMs]）；[title] 非空就记作显示名。返回真正写下的章 key。
+Future<List<String>> landProgressOnlyMangaChapters(
+  FushiDatabase db, {
+  required String bookKey,
+  required String title,
+  required Map<String, RemoteMangaChapterState> incoming,
+  required int nowMs,
+  required int createdAtMs,
+}) {
+  if (bookKey.isEmpty) return Future<List<String>>.value(const <String>[]);
+  return db.upsertProgressOnlyMangaChaptersWhere(
+    bookKey: bookKey,
+    title: title,
+    createdAtMs: createdAtMs,
+    rows: <ProgressOnlyMangaChapterRow>[
+      for (final MapEntry<String, RemoteMangaChapterState> e
+          in incoming.entries)
+        if (e.key.isNotEmpty)
+          cappedMangaChapterState(
+            e.value,
+            nowMs: nowMs,
+          ).toProgressOnlyRow(bookKey: bookKey, chapterKey: e.key),
+    ],
+    replaces:
+        (
+          ProgressOnlyMangaChapterRow? existing,
+          ProgressOnlyMangaChapterRow row,
+        ) => registerLwwReplaces(
+          kMangaChapterRegister,
+          current: existing == null
+              ? null
+              : RemoteMangaChapterState.fromProgressOnlyRow(existing),
+          incoming: RemoteMangaChapterState.fromProgressOnlyRow(row),
+          nowMs: nowMs,
+        ),
+  );
+}
+
 /// 「按章供给 / 合并漫画阅读进度」的 host 能力（**可选**，[BookProgressBatchHost] 同一范式：server
 /// 用 `is` 协商，不实现的 host 不报能力位、端点 404）。
 abstract interface class MangaChapterProgressHost {
@@ -343,14 +443,77 @@ abstract interface class MangaChapterProgressHost {
   );
 }
 
+/// client 一次章状态 `PUT` 的回包：host 合并后的全部章状态；[progressOnlyLimitReached] = 请 host 建
+/// progress-only 记录被拒（记录数已到 `kProgressOnlyRecordLimit`，此时 [states] 为空表）。
+typedef MangaChapterProgressPut = ({
+  Map<String, RemoteMangaChapterState> states,
+  bool progressOnlyLimitReached,
+});
+
+/// [ProgressOnlyMangaChapterHost.mergeMangaChapterProgressChecked] 的结论。
+final class MangaChapterProgressMerge {
+  const MangaChapterProgressMerge.merged(
+    Map<String, RemoteMangaChapterState> this.states,
+  ) : progressOnlyLimitReached = false;
+
+  /// host 既没有这部作品、也没有它的记录，且没建（client 没要求 / 没有可写的章）：端点 404。
+  const MangaChapterProgressMerge.missing()
+    : states = null,
+      progressOnlyLimitReached = false;
+
+  /// client 要求建记录，但 host 的记录数已到上限：端点回 200 空表 + [kLiveProgressOnlyLimitReachedKey]。
+  const MangaChapterProgressMerge.limitReached()
+    : states = null,
+      progressOnlyLimitReached = true;
+
+  /// 合并之后这部作品（书库条目或记录）的全部章状态；null = 没写（见两个具名构造）。
+  final Map<String, RemoteMangaChapterState>? states;
+
+  final bool progressOnlyLimitReached;
+}
+
+/// 可选 host 能力：替配对 client 记住 host 书库里**没有**的在线源章节式漫画的每章状态（progress-only
+/// 记录，设计稿 `docs/specs/2026-11-28-progress-only-books-design.md` §7）。
+///
+/// 契约与书 / 有声书 / 视频的 `ProgressOnlyHost` 相同：
+/// - **只按请求建**：[mergeMangaChapterProgressChecked] 的 `createProgressOnly` 为真、且至少写下一章
+///   才建；已有记录任何 client 都能更新（[MangaChapterProgressHost.mergeMangaChapterProgress] 即「不建」
+///   的那一种），[MangaChapterProgressHost.readMangaChapterProgress] 在 host 没有作品时回记录。
+/// - **上限**：一部作品算一条，与其它 progress-only 记录共用 `kProgressOnlyRecordLimit`。
+/// - **收养**：host 书库收下同键作品，记录经章状态仓（`MangaProgressStore`）按章并进
+///   `manga_chapter_states` 并删掉（触发点同书 / 有声书 / 视频，见 engine `LocalProgressOnlyHost`）。
+/// - **与删除无关**、不过期；只有管理页删除或收养会让它消失。
+///
+/// 装配经库模块表的 `progressOnlyMangaChapters` 槽位给出（服务器不做类型探测）；能力位
+/// [kLiveLibraryProgressOnlyMangaChaptersCapability]。
+abstract interface class ProgressOnlyMangaChapterHost {
+  /// 把 [incoming] 按章 LWW 合并进作品 [bookKey]：host 书库有这部作品就落进它的章状态；没有就落进
+  /// 它的 progress-only 记录，记录也没有时只在 [createProgressOnly] 为真、未到上限且真写下了章时
+  /// 新建（[title] 记作显示名）。
+  Future<MangaChapterProgressMerge> mergeMangaChapterProgressChecked(
+    String bookKey,
+    Map<String, RemoteMangaChapterState> incoming, {
+    required bool createProgressOnly,
+    required String title,
+  });
+}
+
 /// [MangaChapterProgressHost] 的互联模块：路由 [kMangaChapterProgressPath]、能力位
 /// [kMangaChapterProgressCapability]。由 `FushiSyncServer` 按库服务是否实现该能力自动装配（它是库服务
 /// 的一部分，跟书进度端点一样，不另设装配点）。
 class MangaChapterProgressInterconnectModule extends InterconnectHostModule {
-  MangaChapterProgressInterconnectModule(this.host);
+  MangaChapterProgressInterconnectModule(
+    this.host, {
+    required this.progressOnly,
+  });
 
   /// null = 这台 host 的库服务不提供章级进度（能力位不出现、路由 404）。
   final MangaChapterProgressHost? host;
+
+  /// 替 client 记 host 书库里没有的在线源漫画的章状态（[ProgressOnlyMangaChapterHost]）；null = 没装：
+  /// `PUT` 的 `createProgressOnly` 不起作用（已有记录照常经 [host] 更新）。能力位由库模块表在
+  /// `liveLibrary` 分组里声明，这里只分派 `PUT`。
+  final ProgressOnlyMangaChapterHost? progressOnly;
 
   @override
   String get name => kMangaChapterProgressCapability;
@@ -407,13 +570,39 @@ class MangaChapterProgressInterconnectModule extends InterconnectHostModule {
         );
         if (body == null) return shelf.Response(400, body: 'Invalid JSON');
         final Map<String, RemoteMangaChapterState> incoming;
+        final bool createProgressOnly;
         try {
           incoming = decodeMangaChapterStates(body);
+          createProgressOnly = parseLiveCreateProgressOnly(
+            body[kLiveCreateProgressOnlyKey],
+          );
         } on FormatException catch (e) {
           return shelf.Response(400, body: e.message);
         }
-        final Map<String, RemoteMangaChapterState>? merged = await h
-            .mergeMangaChapterProgress(bookKey, incoming);
+        final ProgressOnlyMangaChapterHost? records = progressOnly;
+        if (records == null) {
+          final Map<String, RemoteMangaChapterState>? merged = await h
+              .mergeMangaChapterProgress(bookKey, incoming);
+          if (merged == null) return shelf.Response.notFound('Book not found');
+          return _json(encodeMangaChapterStates(merged));
+        }
+        final Object? title = body[kMangaChapterProgressTitleKey];
+        final MangaChapterProgressMerge outcome = await records
+            .mergeMangaChapterProgressChecked(
+              bookKey,
+              incoming,
+              createProgressOnly: createProgressOnly,
+              title: title is String ? title.trim() : '',
+            );
+        if (outcome.progressOnlyLimitReached) {
+          return _json(<String, Object?>{
+            ...encodeMangaChapterStates(
+              const <String, RemoteMangaChapterState>{},
+            ),
+            kLiveProgressOnlyLimitReachedKey: true,
+          });
+        }
+        final Map<String, RemoteMangaChapterState>? merged = outcome.states;
         if (merged == null) return shelf.Response.notFound('Book not found');
         return _json(encodeMangaChapterStates(merged));
       default:
