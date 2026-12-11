@@ -934,6 +934,8 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
     schedulePostFrame((Duration _) {
       if (!mounted) return;
+      // 打开（快捷键呼出 / 浮层展开）就停在最新一条，不是第一条；不做动画。
+      _jumpToLatest();
       if (prompt != null) _send();
       _collectSendReports();
     });
@@ -949,6 +951,12 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// 把对话列表直接摆到末尾（最新一条）；首帧后调用，此时列表已有滚动位置。
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
   }
 
   void _onChanged() {
