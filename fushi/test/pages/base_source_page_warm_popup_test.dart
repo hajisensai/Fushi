@@ -15,6 +15,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// Tests BUG-092: the reader/video/audiobook (base_source_page) dictionary popup
 /// keeps ONE persistent warm WebView seeded on open and reused for every lookup,
@@ -107,6 +108,9 @@ class WarmPopupHostPage extends BaseSourcePage {
 }
 
 class WarmPopupHostPageState extends BaseSourcePageState<WarmPopupHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

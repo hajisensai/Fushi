@@ -83,6 +83,8 @@ import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show DictionaryMediaRequest, parseDictionaryMediaUrl;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// Per-lookup placement facts supplied by a native hit surface.
 ///
@@ -434,6 +436,58 @@ class GlobalLookupController {
   GlobalLookupStack _stack = GlobalLookupStack.empty;
   final Map<String, DictionarySearchResult> _frameResults =
       <String, DictionarySearchResult>{};
+
+  // spec 2026-12-11「实现契约 B」：覆盖窗上的查词事件。键 = (根查词代次, 卡片 frame id)：根卡 id 跨查词复用
+  // （TODO-1095），换一次根查词就换代次；嵌套卡 id 单调递增本就唯一。每次栈 / 路由变化后经
+  // [_syncLookupEvents] 对齐，关窗 / 作废路由 / 裁卡都自动结束对应的查词。
+  final LookupEventSessionSet<(int, String)> _lookupEvents =
+      LookupEventSessionSet<(int, String)>();
+  int _lookupEventEpoch = 0;
+  SrsLookupSource _lookupEventSource = SrsLookupSource.global;
+
+  /// 「此刻在屏的卡」交给 [_lookupEvents]：当前路由仍有效时，栈里每张有结果的卡。
+  void _syncLookupEvents() {
+    final GlobalLookupRoute? route = _activeRoute;
+    final bool live = route != null && GlobalLookupChannel.isRouteValid(route);
+    _lookupEvents.sync(<LookupEventSurface<(int, String)>>[
+      if (live)
+        for (final GlobalLookupFrame frame in _stack.frames)
+          if (_frameResults[frame.id] case final DictionarySearchResult r)
+            (
+              key: (_lookupEventEpoch, frame.id),
+              source: _lookupEventSource,
+              result: r,
+            ),
+    ]);
+  }
+
+  /// 覆盖窗上一次根查词记成哪个来源：游戏内查词卡与 galgame 台词浮窗 = galgame，网页视频 = video，书 = reader，
+  /// 音乐桌面歌词 = other，其余（热键取词 / 悬浮球 / 截屏识字 / 剪贴板）= global。
+  @visibleForTesting
+  static SrsLookupSource lookupEventSourceFor(
+    GlobalLookupRoute route,
+    ModuleId? hostModule,
+  ) {
+    if (route.source == 'galCard') return SrsLookupSource.galgame;
+    return switch (hostModule) {
+      ModuleId.games => SrsLookupSource.galgame,
+      ModuleId.video => SrsLookupSource.video,
+      ModuleId.books || ModuleId.manga => SrsLookupSource.reader,
+      ModuleId.music => SrsLookupSource.other,
+      _ => SrsLookupSource.global,
+    };
+  }
+
+  /// 一次制卡消息属于哪张卡的查词：消息带着发起它的 iframe 的 frame id（宿主 shim 盖的戳）就用它，否则记到栈顶卡。
+  (int, String)? _lookupEventKeyForMessage(Map<String, Object?> message) {
+    final Object? stamped = message['__frameId'];
+    if (stamped is String && _layerIndexForFrameId(stamped) >= 0) {
+      return (_lookupEventEpoch, stamped);
+    }
+    final List<GlobalLookupFrame> frames = _stack.frames;
+    return frames.isEmpty ? null : (_lookupEventEpoch, frames.last.id);
+  }
+
   int _frameSeq = 0;
   // BUG-1834 — nested searches share one route and may complete out of order.
   // The latest valid source-frame intent wins, matching the app-in popup's
@@ -1708,6 +1762,7 @@ class GlobalLookupController {
     if (route.source != 'desktop' || _activeRoute != route) return;
     GlobalLookupChannel.invalidateRoute(route);
     _activeRoute = null;
+    _syncLookupEvents();
   }
 
   /// 桌面查词窗上是否有一次查词在途或在场：当前路由是 desktop 且仍有效（真正关窗
@@ -1750,6 +1805,11 @@ class GlobalLookupController {
       closeAll: () => unawaited(GlobalLookupChannel.hide()),
     );
   };
+
+  /// [key] 那张卡上收下的卡交给它的查词事件（键在制卡消息派发时取定：回包时卡可能已换）。
+  OverlayLookupMined? _lookupMinedFor((int, String)? key) => key == null
+      ? null
+      : (LookupMinedCard card) => _lookupEvents.noteMined(key, card);
 
   /// 顶层查词窗口里 [origin] 那张卡听「制卡后行为」的哪一行：galCard 恒归游戏，其余按
   /// 调用方声明的 [hostModule] 经 [afterMiningPopupModuleFor] 归行（null → 查词）。
@@ -1864,6 +1924,10 @@ class GlobalLookupController {
       _currentCapturedContext = capturedContext;
       _currentMiningHandler = miningHandler;
       _currentHostModule = hostModule;
+      _lookupEventSource = lookupEventSourceFor(
+        GlobalLookupChannel.currentRoute,
+        hostModule,
+      );
       // 默认制卡路径据此带句子音频；带委托的表面（截屏识字、galgame、网页视频）由委托
       // 自己决定（截屏识字的委托拿的是同一份快照）。查词卡的「调整句子音频」面板两种
       // 表面都读它（拍板 design-cross-app-audio-trim-ui）——调用方不给就没有面板。
@@ -2342,6 +2406,8 @@ class GlobalLookupController {
         GlobalLookupChannel.invalidateRoute(route);
         _activeRoute = null;
       }
+      // 真正关窗 = 这批卡上的查词都结束了。
+      _syncLookupEvents();
     }
   }
 
@@ -2667,6 +2733,7 @@ class GlobalLookupController {
         GlobalLookupChannel.currentRoute,
         _currentHostModule,
       ),
+      onLookupMined: _lookupMinedFor(_lookupEventKeyForMessage(message)),
     )) {
       return;
     }
@@ -3144,12 +3211,14 @@ class GlobalLookupController {
     );
     _stack = GlobalLookupStack(<GlobalLookupFrame>[root]);
     _frameResults[id] = result;
+    _lookupEventEpoch++;
     // Root anchor stays null: the window is positioned at the cursor and the
     // root card takes the anchorless branch of _frameRectMap (no cascade for
     // the root). TODO-1231（BUG-583/670 续）: that branch now clamps the root
     // into the work area via computeRootShellOffset (offset 0 away from the
     // edges = the old window-local-origin geometry).
     _frameAnchors[id] = null;
+    _syncLookupEvents();
   }
 
   /// Pushes a child frame after its authoritative source parent has been made
@@ -3180,6 +3249,7 @@ class GlobalLookupController {
       // The clicked word window-local CSS px rect (re-anchored by the host
       // shim) so this child cascades off it via computeFrameRect.
       _frameAnchors[id] = anchorRect;
+      _syncLookupEvents();
       return true;
     }
     return false;
@@ -3198,6 +3268,7 @@ class GlobalLookupController {
         .toSet();
     _frameResults.removeWhere((String id, _) => !live.contains(id));
     _frameAnchors.removeWhere((String id, _) => !live.contains(id));
+    _syncLookupEvents();
   }
 
   /// Applies a close/back operation without rebuilding and serialising every

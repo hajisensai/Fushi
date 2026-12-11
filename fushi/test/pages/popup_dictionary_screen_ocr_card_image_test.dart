@@ -30,6 +30,7 @@ import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 截屏识字制卡带图的接线（反馈 Gz7z6Y6Mbr / mOe5HjBtuG）：真 [PopupDictionaryPage]
 /// （[DictionaryPageMixin] 的截屏识字宿主）+ 假 Anki 仓库，锁住
@@ -234,6 +235,7 @@ void main() {
           child: MaterialApp(
             navigatorKey: appModel.navigatorKey,
             home: PopupDictionaryPage(
+              lookupEventSource: SrsLookupSource.global,
               searchTerm: '吾輩は猫である',
               sourceCharIndex: 0,
               cardImage: source,

@@ -125,6 +125,7 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 // Cupertino（iOS 27 / macOS 27）捕获工作台：外观独立成 part，业务状态与动作
 // 仍只在 [_TexthookerPageState] 一处（两套外观摆放同一份数据与回调）。
@@ -867,6 +868,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.games;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.galgame;
 
   /// 台词页查词不按住任何播放（游戏语音由游戏自己出声），没有暂停标记可撤。
   @override

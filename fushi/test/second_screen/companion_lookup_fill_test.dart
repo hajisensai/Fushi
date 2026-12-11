@@ -22,6 +22,7 @@ import 'companion_panel_harness.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {
@@ -81,6 +82,7 @@ Widget _embeddedPage(
   int generation,
   CompanionLookupController controller,
 ) => PopupDictionaryPage(
+  lookupEventSource: SrsLookupSource.global,
   searchTerm: entry.text,
   searchGeneration: generation,
   closeInApp: controller.close,
@@ -181,6 +183,7 @@ void main() {
           child: MaterialApp(
             navigatorKey: appModel.navigatorKey,
             home: PopupDictionaryPage(
+              lookupEventSource: SrsLookupSource.global,
               searchTerm: '猫',
               closeInApp: () {},
               autoSearchOnOpen: false,

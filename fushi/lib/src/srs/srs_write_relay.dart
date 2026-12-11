@@ -20,6 +20,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
@@ -47,6 +48,7 @@ abstract final class SrsWriteRelayWire {
   static const String opOverwrite = 'overwrite';
   static const String opWriteFields = 'writeFields';
   static const String opDeleteNote = 'deleteNote';
+  static const String opRecordLookup = 'recordLookup';
 
   static const String profile = 'profile';
   static const String destination = 'destination';
@@ -54,6 +56,8 @@ abstract final class SrsWriteRelayWire {
   static const String payloadPath = 'payloadPath';
   static const String noteId = 'noteId';
   static const String fields = 'fields';
+  static const String lookupEvent = 'lookupEvent';
+  static const String minedNoteHandle = 'minedNoteHandle';
 
   static const String outcome = 'outcome';
   static const String ok = 'ok';
@@ -211,6 +215,17 @@ final class RelaySrsNoteWriter implements SrsNoteWriter {
         SrsWriteRelayWire.noteId: noteId,
       });
 
+  @override
+  Future<void> recordLookup(
+    SrsMiner miner,
+    SrsLookupEvent event, {
+    int? minedNoteHandle,
+  }) => _forwardWrite(<String, Object?>{
+    ..._target(SrsWriteRelayWire.opRecordLookup, miner),
+    SrsWriteRelayWire.lookupEvent: event.toJson(),
+    SrsWriteRelayWire.minedNoteHandle: ?minedNoteHandle,
+  });
+
   /// 请求的公共部分：命令、配置副本、落点——主进程按这两样取它自己的制卡器。
   static Map<String, Object?> _target(String op, SrsMiner miner) =>
       <String, Object?>{
@@ -337,6 +352,13 @@ final class SelectingSrsNoteWriter implements SrsNoteWriter {
   @override
   Future<void> deleteNote(SrsMiner miner, String noteId) =>
       _select().deleteNote(miner, noteId);
+
+  @override
+  Future<void> recordLookup(
+    SrsMiner miner,
+    SrsLookupEvent event, {
+    int? minedNoteHandle,
+  }) => _select().recordLookup(miner, event, minedNoteHandle: minedNoteHandle);
 }
 
 /// 主进程一端：执行辅助进程转交来的写入（见文件头）。请求串行执行（[drain] 等它们做完）。
@@ -388,6 +410,8 @@ final class SrsWriteRelayHost {
       case SrsWriteRelayWire.opWriteFields:
       case SrsWriteRelayWire.opDeleteNote:
         return _write(op as String, profile, destination, request);
+      case SrsWriteRelayWire.opRecordLookup:
+        return _recordLookup(profile, destination, request);
       default:
         return <String, Object?>{SrsWriteRelayWire.error: 'unknown op $op'};
     }
@@ -489,6 +513,31 @@ final class SrsWriteRelayHost {
     } else {
       await _writer.deleteNote(miner, noteId);
     }
+    return <String, Object?>{SrsWriteRelayWire.ok: true};
+  }
+
+  /// 辅助进程（查词窗 / 伴屏）上结束的一次查词：在主进程那份配置的复习副本上记下（spec 2026-12-11「实现契约 B」）。
+  Future<Map<String, Object?>> _recordLookup(
+    String profile,
+    SrsMiningDestination destination,
+    Map<String, Object?> request,
+  ) async {
+    final Object? json = request[SrsWriteRelayWire.lookupEvent];
+    final Object? handle = request[SrsWriteRelayWire.minedNoteHandle];
+    if (json is! Map || (handle != null && handle is! int)) {
+      return <String, Object?>{
+        SrsWriteRelayWire.error: 'malformed lookup event',
+      };
+    }
+    final SrsMiner? miner = await _resolveMiner(profile, destination);
+    if (miner == null) {
+      return <String, Object?>{SrsWriteRelayWire.error: _unavailable};
+    }
+    await _writer.recordLookup(
+      miner,
+      SrsLookupEvent.fromJson(json.cast<String, Object?>()),
+      minedNoteHandle: handle as int?,
+    );
     return <String, Object?>{SrsWriteRelayWire.ok: true};
   }
 }

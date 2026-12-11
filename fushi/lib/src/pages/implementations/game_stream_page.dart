@@ -47,6 +47,8 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// Receiver-side wording for a host mine result. The host only sends stable
 /// detail codes (its raw failure text stays on the host), so every outcome a
@@ -299,6 +301,21 @@ class _GameStreamPageState extends State<GameStreamPage>
   /// The lookup panel is up on the second display: the video takes the whole
   /// page and the inline rail is gone.
   bool _companionActive = false;
+
+  /// 查词面板的查词事件（spec 2026-12-11「实现契约 B」）：一次主机查词的结果（结果对象即这次查词）在面板或伴屏
+  /// 上显示的这段时间算一次查词，来源 galgame。伴屏只是同一份结果的另一块屏（它的制卡也经 [_mine]），这里记
+  /// 一次、不重复记。
+  final LookupEventSessionSet<DictionarySearchResult> _lookupEvents =
+      LookupEventSessionSet<DictionarySearchResult>();
+
+  void _syncLookupEvents({required bool onScreen}) {
+    final DictionarySearchResult? result = _lookupController?.result;
+    _lookupEvents.sync(<LookupEventSurface<DictionarySearchResult>>[
+      if (result != null && onScreen && (_lookupShown || _companionActive))
+        (key: result, source: SrsLookupSource.galgame, result: result),
+    ]);
+  }
+
   bool _companionStarted = false;
 
   /// Display the panel was asked onto; null when none was.
@@ -441,6 +458,7 @@ class _GameStreamPageState extends State<GameStreamPage>
 
   @override
   void dispose() {
+    _lookupEvents.endAll();
     unawaited(_releasePointer());
     unawaited(_releaseHeldInputs());
     _stopCompanion();
@@ -1109,8 +1127,19 @@ class _GameStreamPageState extends State<GameStreamPage>
     if (controller == null || controller.resultLine == null) {
       return MinePopupResult.failed(const MineOutcome(MineResult.error));
     }
+    final DictionarySearchResult? lookedUp = controller.result;
     try {
       final GameStreamMineResult? result = await controller.mine(fields);
+      if (result?.ok == true && lookedUp != null) {
+        // 卡落在主机那边（本机复习库里没有）：只记这次查词制了哪个词条，不关联卡。
+        _lookupEvents.noteMined(
+          lookedUp,
+          LookupMinedCard(
+            headword: fields['expression'] ?? '',
+            reading: fields['reading'] ?? '',
+          ),
+        );
+      }
       final bool duplicate = result?.detail == 'duplicate';
       if (mounted) {
         setState(() {
@@ -1937,6 +1966,7 @@ class _GameStreamPageState extends State<GameStreamPage>
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     _scheduleCompanionSync();
+    _syncLookupEvents(onScreen: TickerMode.valuesOf(context).enabled);
     // 串流页整页黑底：桌面自绘顶栏（挂在 Navigator 外、只认根主题 surface）
     // 跟着变黑，否则画面顶上压一条浅色带。
     return FushiTitleBarColorScope(

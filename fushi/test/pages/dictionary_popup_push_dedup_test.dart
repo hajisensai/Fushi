@@ -24,6 +24,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
 ///
@@ -1194,6 +1195,9 @@ class DedupHostPage extends BaseSourcePage {
 }
 
 class DedupHostPageState extends BaseSourcePageState<DedupHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

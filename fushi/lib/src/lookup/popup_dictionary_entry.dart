@@ -38,6 +38,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 弹窗 / 悬浮词典入口：见文件头。通知（弹窗写回的偏好重读后）接到 AppModel 的全局广播。
 class PopupDictionaryEntry extends ChangeNotifier
@@ -112,6 +113,7 @@ class PopupDictionaryEntry extends ChangeNotifier
           scrollable: false,
           child: PopupDictionaryPage(
             searchTerm: trimmed,
+            lookupEventSource: SrsLookupSource.global,
             closeInApp: () => Navigator.of(dialogContext).pop(),
           ),
         ),

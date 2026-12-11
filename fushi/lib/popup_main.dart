@@ -32,6 +32,9 @@ import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/popup_channel.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show attachLookupEventRecorder;
 
 @pragma('vm:entry-point')
 void popupMain() {
@@ -59,6 +62,8 @@ void popupMain() {
           platformServicesProvider.overrideWithValue(platformServices),
         ],
       );
+      // 本引擎画出的查词结果（弹窗 / 面板）结束时写查词事件（spec 2026-12-11「实现契约 B」）。
+      attachLookupEventRecorder(container);
 
       runApp(
         UncontrolledProviderScope(
@@ -300,6 +305,8 @@ class _PopupDictAppState extends ConsumerState<PopupDictApp> {
         // 让相同词的连续 ProcessText 也能触发 didUpdateWidget（否则同词不变 widget 配置）。
         home: PopupDictionaryPage(
           searchTerm: _searchTerm,
+          // 系统取词（PROCESS_TEXT）/ fushi://lookup / 悬浮字幕点字：都是 app 外的查词。
+          lookupEventSource: SrsLookupSource.global,
           searchGeneration: _searchGeneration,
           sourceCharIndex: _sourceCharIndex,
           sourceTextCollapsed: _sourceTextCollapsed,

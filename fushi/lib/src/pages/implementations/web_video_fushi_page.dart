@@ -135,6 +135,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 内置网页播放器（Windows）：**网页视频制卡队列重放的后台宿主**（可捕获档，软件 DRM，帧可截）。
 /// 用户看网页视频只用原生播放器页（「制卡优先」/「画质优先」两档同一套控件，拍板
@@ -376,6 +377,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: SrsLookupSource.video,
   );
 
   final VideoSubtitleHitTester _subtitleHitTester = VideoSubtitleHitTester();

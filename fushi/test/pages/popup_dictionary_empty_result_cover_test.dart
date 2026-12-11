@@ -18,6 +18,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// app 外查词窗（PopupDictionaryPage）查一个没词条的词，「未找到」叠成两份：
 /// 基础层传 `overrideFillColor: Colors.transparent`（整卡由外层 surface 画），
@@ -106,6 +107,7 @@ Widget _buildApp(AppModel appModel) {
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
         home: PopupDictionaryPage(
+          lookupEventSource: SrsLookupSource.global,
           searchTerm: 'fushi',
           closeInApp: () {},
           autoSearchOnOpen: false,

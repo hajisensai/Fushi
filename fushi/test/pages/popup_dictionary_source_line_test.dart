@@ -29,6 +29,7 @@ import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// BUG-2899 / BUG-2900：截屏识字 / 悬浮字幕点字把「被点字所在的整行 + 被点字下标」
 /// 交给 app 外查词窗。查词窗必须：
@@ -224,6 +225,7 @@ Widget _buildApp({
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
         home: PopupDictionaryPage(
+          lookupEventSource: SrsLookupSource.global,
           searchTerm: text,
           sourceCharIndex: charIndex,
           sourceBlock: sourceBlock,
@@ -267,6 +269,7 @@ Widget _buildHostedApp({
           valueListenable: push,
           builder: (BuildContext context, _Push value, Widget? _) =>
               PopupDictionaryPage(
+                lookupEventSource: SrsLookupSource.global,
                 searchTerm: value.text,
                 searchGeneration: value.generation,
                 sourceCharIndex: value.charIndex,
@@ -475,6 +478,7 @@ void main() {
                 valueListenable: collapsed,
                 builder: (BuildContext context, bool value, Widget? _) =>
                     PopupDictionaryPage(
+                      lookupEventSource: SrsLookupSource.global,
                       searchTerm: text,
                       sourceCharIndex: 5,
                       sourceTextCollapsed: value,

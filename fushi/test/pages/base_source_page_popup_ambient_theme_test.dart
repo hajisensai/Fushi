@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import 'base_source_page_hot_popup_test.dart' show HotPopupTestAppModel;
 import '../helpers/memory_prefs.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 // 页面在自己的 build 里再套一层主题（音乐歌词页按封面取色）时，查词弹窗必须跟
 // 插入点的环境主题走，而不是 State.context 上那份应用主题——否则弹窗被打回应用
@@ -26,6 +27,9 @@ class _ThemedHostPage extends BaseSourcePage {
 }
 
 class _ThemedHostPageState extends BaseSourcePageState<_ThemedHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

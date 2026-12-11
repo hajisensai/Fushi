@@ -3,11 +3,13 @@ import 'dart:collection';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 /// Shared empty result used to mount the popup WebView during the search phase
 /// (BUG-080), so popup.html + JS + CSS cold-load in parallel with the FFI
@@ -291,15 +293,21 @@ class DictionaryPopupController extends ChangeNotifier {
   DictionaryPopupController({
     required this.lowMemory,
     this.onLookupStackDepthChanged,
+    this.lookupSource,
     PopupBodyStaticLayerGate? bodyStaticLayer,
+    LookupEventRecorder? lookupRecorder,
   }) : bodyStaticLayer =
            bodyStaticLayer ??
-           PopupBodyStaticLayerGate(
-             setter: platformWebViewStaticLayerSetter(),
-           ) {
+           PopupBodyStaticLayerGate(setter: platformWebViewStaticLayerSetter()),
+       _lookupEvents = LookupEventSessionSet<(DictionaryPopupEntry, int)>(
+         recorder: lookupRecorder,
+       ) {
     // 正文静态层的唯一收口：所有栈 / 可见性 / 搜索占位变化都经 notifyListeners，
     // 这里统一折成「弹窗是否在屏上」交给闸门（去重在闸门里）。
     addListener(_syncBodyStaticLayer);
+    // 查词事件的唯一收口（与上面同一个道理）：每次栈变化后把「此刻在屏的页」交给
+    // [LookupEventSessionSet]，打开 / 换词 / 关栈 / 停留都由它推导，不在各条关栈路径上记。
+    addListener(_syncLookupEvents);
     // 手柄重设计 P2：每个弹窗栈 controller 把自己登记为 dictionaryPopup scope 动作
     // （键盘 + 手柄）的执行体，指向栈顶可见层。栈里各层 WebView 以
     // [DictionaryPopupShortcutRouting.stack] 挂载、不各自登记（层序只有 controller
@@ -319,6 +327,52 @@ class DictionaryPopupController extends ChangeNotifier {
   /// 其它平台 no-op）。宿主设 [PopupBodyStaticLayerGate.resolveBody]，正文 WebView
   /// 新建 / 重建时调 [PopupBodyStaticLayerGate.bodyChanged]；开 / 关由本 controller 驱动。
   final PopupBodyStaticLayerGate bodyStaticLayer;
+
+  /// 这个弹窗栈的查词记成哪个来源（spec 2026-12-11「实现契约 B」）。每个宿主建栈时给定；首页外壳里共用的栈由
+  /// 渲染方换人时改写（[SharedLookupPopupOwner.lookupEventSource]）。null = 不记查词（纯逻辑测试；app 里每个
+  /// 构造点都必须给，源码守卫 `lookup_event_recorder_guard_test.dart` 钉住）。改它之后已开的查词照旧按开时的
+  /// 来源记完。
+  SrsLookupSource? lookupSource;
+
+  /// 本栈各层的查词（键 = 层 + 该层的查词会话代次：热槽复用 / 原地跳转 / 后退前进都换代次，即换一次查词）。
+  final LookupEventSessionSet<(DictionaryPopupEntry, int)> _lookupEvents;
+
+  /// 一层开始计入查词的条件：画在屏上、结果是真的查询结果（不是搜索期 / 热槽占位）。开了之后直到这一页离开
+  /// （出栈、换代次）都算同一次查词——对话框期间宿主把弹窗挪到屏外、挂起重渲染都不打断它。
+  void _syncLookupEvents() {
+    final SrsLookupSource? source = lookupSource;
+    if (source == null) {
+      _lookupEvents.endAll();
+      return;
+    }
+    _lookupEvents.sync(<LookupEventSurface<(DictionaryPopupEntry, int)>>[
+      for (final DictionaryPopupEntry e in _entries)
+        if (_lookupResultOf(e) case final DictionarySearchResult result)
+          if (e.visible ||
+              _lookupEvents.sessionFor((e, e._lookupGeneration)) != null)
+            (key: (e, e._lookupGeneration), source: source, result: result),
+    ]);
+  }
+
+  static DictionarySearchResult? _lookupResultOf(DictionaryPopupEntry e) {
+    final DictionarySearchResult? r = e.result;
+    if (r == null || identical(r, kPopupSearchingPlaceholderResult)) {
+      return null;
+    }
+    return r;
+  }
+
+  /// [entry] 当前这一页里收下了一张卡（宿主的制卡回调收下后调，见
+  /// [DictionaryPopupLayer.onLookupMined]）。这一页没在计查词时无效。
+  void noteLookupMined(DictionaryPopupEntry entry, LookupMinedCard card) {
+    if (!_entries.contains(entry)) return;
+    _lookupEvents.noteMined((entry, entry._lookupGeneration), card);
+  }
+
+  /// 正在计的查词（测试用）。
+  @visibleForTesting
+  Iterable<LookupEventSession> get debugLookupSessions =>
+      _lookupEvents.sessions;
 
   /// 弹窗（可见层或搜索期占位）是否在屏上——开关动画期间正文同样静止被覆盖。
   void _syncBodyStaticLayer() =>
@@ -1029,6 +1083,9 @@ class DictionaryPopupController extends ChangeNotifier {
   void dispose() {
     DictionaryPopupGamepadRegistry.pop(_gamepadHooks);
     removeListener(_syncBodyStaticLayer);
+    removeListener(_syncLookupEvents);
+    // 宿主页关掉时栈里还开着的页都算关闭：结束查词、写事件。
+    _lookupEvents.endAll();
     bodyStaticLayer.dispose();
     // 防泄漏：销毁时取消所有挂起的兜底 Timer。
     for (final Timer t in _revealFailsafeTimers.values) {

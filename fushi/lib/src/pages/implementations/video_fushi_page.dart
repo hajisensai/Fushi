@@ -659,6 +659,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 part 'video_fushi/danmaku.part.dart';
 part 'video_fushi/clip_export.part.dart';
@@ -4460,6 +4461,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _popup = DictionaryPopupController(
       lowMemory: false,
       onLookupStackDepthChanged: recordLookupStackDepth,
+      lookupSource: SrsLookupSource.video,
     );
     // TODO-1204：接线查词计数（视频来源，带 bookUid + 剧集标题）。
     attachLookupCounter(_popup);

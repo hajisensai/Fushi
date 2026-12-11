@@ -40,6 +40,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends AppModel {
@@ -162,6 +163,7 @@ void main() {
               // 复习页里卡面是撑满的（Expanded）：正面的 Stack 只有定位子项，松约束下会缩成 0。
               body: SizedBox.expand(
                 child: SrsCardLookupHost(
+                  lookupEventSource: SrsLookupSource.srsReview,
                   controller: lookup,
                   cardSource: cardSource,
                   onClosed: onClosed,

@@ -15,6 +15,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// TODO-962: the reader / audiobook (base_source_page) dictionary popup used to
 /// hard-code `allLoaded: true` and never wired `onScrolledToBottom`, so the
@@ -164,6 +165,9 @@ class LoadMoreHostPage extends BaseSourcePage {
 }
 
 class LoadMoreHostPageState extends BaseSourcePageState<LoadMoreHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

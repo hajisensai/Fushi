@@ -19,6 +19,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// TODO-058: the SECOND (nested) dictionary popup must not flash white. The
 /// first lookup reuses the pre-warmed WebView (warm slot) so it shows instantly
@@ -119,6 +120,9 @@ class NestedFlashHostPage extends BaseSourcePage {
 
 class NestedFlashHostPageState
     extends BaseSourcePageState<NestedFlashHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

@@ -12,8 +12,17 @@ import 'package:fushi/src/lookup/source_line_sentence.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 悬浮字幕「点词查词」的一次请求（文本 + 命中字符 index）。
+/// 浮层查词记成哪个来源（spec 2026-12-11「实现契约 B」）：音乐桌面歌词 = [SrsLookupSource.other]（听歌，不是
+/// 阅读器 / 视频 / 游戏）；其余（有声书悬浮字幕、悬浮球、截屏识字、剪贴板，[FloatingLyricLookupRequest.hostModule]
+/// 为 null）都是 app 级的查词 = [SrsLookupSource.global]。
+SrsLookupSource floatingLookupEventSource(ModuleId? hostModule) =>
+    hostModule == ModuleId.music
+    ? SrsLookupSource.other
+    : SrsLookupSource.global;
+
 class FloatingLyricLookupRequest {
   const FloatingLyricLookupRequest({
     required this.text,
@@ -164,6 +173,8 @@ class _FloatingLyricLookupHostState
   final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    // 每次查词按请求的宿主模块改写（[floatingLookupEventSource]）。
+    lookupSource: floatingLookupEventSource(null),
   );
 
   /// 缓存的 [AppModel] 引用（单例，实例不变）。在 [initState] 一次性读取：浮层在
@@ -270,6 +281,7 @@ class _FloatingLyricLookupHostState
     if (seq != _lookupSeq) return;
     _cardImage = req.cardImage;
     _hostModule = req.hostModule;
+    _popup.lookupSource = floatingLookupEventSource(req.hostModule);
     final String searchTerm = word.isNotEmpty ? word : trimmed;
     _sourceSentence = req.sentence;
     _sourceQuery = searchTerm;

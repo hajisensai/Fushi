@@ -23,6 +23,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// TODO-716: desktop aligns with mobile swipe-to-close. On mobile only the popup
 /// top bar is swipeable (SwipeDismissWrapper); desktop defaults swipe OFF so a
@@ -123,6 +124,9 @@ class BarrierSwipeHostPage extends BaseSourcePage {
 
 class BarrierSwipeHostPageState
     extends BaseSourcePageState<BarrierSwipeHostPage> {
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
   // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;

@@ -49,10 +49,13 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 class PopupDictionaryPage extends ConsumerStatefulWidget {
   const PopupDictionaryPage({
     required this.searchTerm,
+    required this.lookupEventSource,
     this.searchGeneration = 0,
     this.sourceCharIndex = -1,
     this.sourceBlock,
@@ -73,6 +76,10 @@ class PopupDictionaryPage extends ConsumerStatefulWidget {
   });
 
   final String searchTerm;
+
+  /// 这个查词窗的查词记成哪个来源（spec 2026-12-11「实现契约 B」）：系统取词 / 独立查词窗是
+  /// [SrsLookupSource.global]，第二块屏伴屏是 [SrsLookupSource.other]。
+  final SrsLookupSource lookupEventSource;
 
   /// BUG-2899：被点字在 [searchTerm] 里的 UTF-16 下标。>= 0 表示 [searchTerm] 是
   /// 被点字所在的**整行原文**（截屏识字 / 悬浮字幕点字）：源文本条保留整行，首查
@@ -162,9 +169,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   @override
   void dropLookupPauseMark() {}
 
-  final DictionaryPopupController _popup = DictionaryPopupController(
+  late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: widget.lookupEventSource,
   );
   final GlobalKey _resultStackKey = GlobalKey();
   bool _isClosing = false;
@@ -1228,6 +1236,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+        final LookupMinedCard? card = result.lookupMinedCard(fields);
+        if (card != null) _popup.noteLookupMined(entry, card);
+      },
       // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
       // BUG-5968），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
       inputSpec: dictionaryPopupInputSpec,

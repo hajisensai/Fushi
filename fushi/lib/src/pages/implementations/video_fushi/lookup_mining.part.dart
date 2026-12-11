@@ -1298,49 +1298,50 @@ extension _VideoLookupMining on _VideoFushiPageState {
     }
 
     // 后台 / 看完再制卡：弹窗不陪着等。结局（成功 / 暂存 / 失败）在落地时由 OSD 报告。
+    // 落地结果单独留一份：回给弹窗的「已加入」带着它（[MinePopupResult.queued] 的 landed），
+    // 查词事件据此把落地的卡关联到发起它的那次查词。
+    final Future<MinePopupResult> landedMine = job.then<MinePopupResult>(
+      (ImmersionMiningResult res) {
+        final MinePopupResult landed;
+        try {
+          landed = land(res);
+        } on Object catch (error) {
+          settleFailed(error);
+          rethrow;
+        }
+        if (overwriteKey != null && overwriteAddId != null) {
+          unawaited(
+            _settleQueuedOverwrite(
+              overwriteKey,
+              overwriteAddId,
+              fields,
+              landed,
+              failureReason: landed.ankiConnect
+                  ? null
+                  : _videoMineFailureReason(res),
+            ),
+          );
+        }
+        return landed;
+      },
+      onError: (Object error, StackTrace stack) {
+        settleFailed(error);
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
     _trackBackgroundMine(
-      job
-          .then<MinePopupResult>(
-            (ImmersionMiningResult res) {
-              final MinePopupResult landed;
-              try {
-                landed = land(res);
-              } on Object catch (error) {
-                settleFailed(error);
-                rethrow;
-              }
-              if (overwriteKey != null && overwriteAddId != null) {
-                unawaited(
-                  _settleQueuedOverwrite(
-                    overwriteKey,
-                    overwriteAddId,
-                    fields,
-                    landed,
-                    failureReason: landed.ankiConnect
-                        ? null
-                        : _videoMineFailureReason(res),
-                  ),
-                );
-              }
-              return landed;
-            },
-            onError: (Object error, StackTrace stack) {
-              settleFailed(error);
-              Error.throwWithStackTrace(error, stack);
-            },
-          )
-          .then((MinePopupResult landed) {
-            // BUG-3492：弹窗早就拿到了「已加入」，卡真正进 Anki 是现在。通知正在显示这个
-            // 词的弹窗重问一次 Anki，把「已加入」换成真 ✓——之后同一个弹窗里点 ✓ / 从高级
-            // 制卡回点，才能走覆盖，而不是要关掉弹窗重新查词。
-            if (landed.ankiConnect) {
-              MinedStateSignal.instance.notifyWord(fields['expression'] ?? '');
-            }
-            onBackgroundLanded?.call(landed);
-          }),
+      landedMine.then((MinePopupResult landed) {
+        // BUG-3492：弹窗早就拿到了「已加入」，卡真正进 Anki 是现在。通知正在显示这个
+        // 词的弹窗重问一次 Anki，把「已加入」换成真 ✓——之后同一个弹窗里点 ✓ / 从高级
+        // 制卡回点，才能走覆盖，而不是要关掉弹窗重新查词。
+        if (landed.ankiConnect) {
+          MinedStateSignal.instance.notifyWord(fields['expression'] ?? '');
+        }
+        onBackgroundLanded?.call(landed);
+      }),
       retry: retry,
     );
-    return const MinePopupResult.queued();
+    return MinePopupResult.queued(landed: landedMine);
   }
 
   /// 一张视频卡落地后的收尾（OSD / 统计），等待与后台两条路共用。后台路径上页面可能

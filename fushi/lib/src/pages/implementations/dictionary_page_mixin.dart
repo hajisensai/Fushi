@@ -57,6 +57,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
@@ -1434,6 +1435,10 @@ mixin DictionaryPageMixin {
         DictionaryPopupLayer(
           // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
           shortcutRouting: DictionaryPopupShortcutRouting.stack,
+          onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+            final LookupMinedCard? card = result.lookupMinedCard(fields);
+            if (card != null) controller.noteLookupMined(entry, card);
+          },
           result: entry.result,
           restoreScrollTop: entry.restoreScrollTop,
           lookupSession: entry.lookupSession,

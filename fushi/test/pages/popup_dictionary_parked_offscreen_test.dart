@@ -16,6 +16,7 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// TODO-1379：app 外查词窗（PopupDictionaryPage）的常驻隐藏热槽是 Android 原生
 /// InAppWebView 平台视图——IgnorePointer 只挡 Flutter 命中测试，挡不住原生视图直接
@@ -115,6 +116,7 @@ Widget _buildApp(AppModel appModel) {
       child: MaterialApp(
         navigatorKey: appModel.navigatorKey,
         home: PopupDictionaryPage(
+          lookupEventSource: SrsLookupSource.global,
           searchTerm: 'search',
           closeInApp: () {},
           autoSearchOnOpen: false,

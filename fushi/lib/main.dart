@@ -738,6 +738,8 @@ void main([List<String> args = const <String>[]]) {
           platformServicesProvider.overrideWithValue(platformServices),
         ],
       );
+      // 本引擎画出的查词结果（弹窗 / 面板）结束时写查词事件（spec 2026-12-11「实现契约 B」）。
+      attachLookupEventRecorder(container);
 
       /// BUG-1450：Windows 上没有文本框持焦时解除窗口的 IME 关联，否则中文输入法
       /// 会吞掉每一个按键（引擎把它们报成 physical=0/logical=0），整张快捷键表失效。

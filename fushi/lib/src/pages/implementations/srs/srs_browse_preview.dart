@@ -39,6 +39,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 预览区收到的动作（键盘 / 键盘桥 / 按钮统一走这里）。
 enum SrsPreviewCommand { flip, previous, next, undo, escape }
@@ -251,6 +252,7 @@ class _SrsBrowsePreviewState extends ConsumerState<SrsBrowsePreview> {
       // 卡面查词：与复习页同一套（点词 / 悬停 → 弹窗，弹窗里继续嵌套查）。
       child: SrsCardLookupHost(
         controller: _lookup,
+        lookupEventSource: SrsLookupSource.other,
         onClosed: widget.onLookupClosed,
         child: Stack(
           fit: StackFit.expand,

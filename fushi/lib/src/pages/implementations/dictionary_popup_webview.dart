@@ -46,6 +46,7 @@ import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderSettings;
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
@@ -171,14 +172,18 @@ class MinePopupResult {
     this.duplicate = false,
   }) : queued = false,
        cancelled = false,
-       message = null;
+       message = null,
+       landed = null;
 
   /// 制卡请求已接下、在后台进行（在线视频：抽媒体要时间，弹窗不陪着等）。
   ///
   /// 弹窗把按钮画成「已加入」✓（popup.js `result.queued` 分支，网页播放器队列早就在用），
   /// 不回查 Anki、也不把它当成功记「最新可改」——那张卡此刻还不存在。真实结局由宿主
   /// 在后台完成时用 OSD 报告。
-  const MinePopupResult.queued()
+  ///
+  /// [landed]：宿主手里有这次后台写入的结局时交出来（落地后的结果；查词事件据此把这张卡关联到发起它的
+  /// 那次查词，见 [lookupMinedCard]）。不进 popup.js 回包。
+  const MinePopupResult.queued({this.landed})
     : ankiConnect = false,
       noteId = null,
       duplicate = false,
@@ -195,17 +200,27 @@ class MinePopupResult {
       duplicate = false,
       queued = false,
       cancelled = true,
-      message = null;
+      message = null,
+      landed = null;
 
   /// 一次**被收下**的制卡结果（成功，或进了待发制卡队列）。
   ///
   /// 进了队列的卡此刻还不在 Anki 里：必须走 [MinePopupResult.queued]（画 ✓、不回查
   /// Anki）。若按成功返回 `ankiConnect:true`，popup.js 会去问 Anki 查重、查不到就把
   /// 按钮翻回「+」，诱导用户再制一张。判据只在这里。
-  factory MinePopupResult.mined(MineOutcome outcome) =>
-      outcome.result == MineResult.queued
-      ? const MinePopupResult.queued()
-      : MinePopupResult(ankiConnect: true, noteId: outcome.noteId);
+  factory MinePopupResult.mined(MineOutcome outcome) {
+    if (outcome.result != MineResult.queued) {
+      return MinePopupResult(ankiConnect: true, noteId: outcome.noteId);
+    }
+    final Future<MineOutcome>? landed = outcome.landed;
+    return MinePopupResult.queued(
+      landed: landed?.then(
+        (MineOutcome o) => o.result == MineResult.success
+            ? MinePopupResult.mined(o)
+            : MinePopupResult.failed(o),
+      ),
+    );
+  }
 
   /// BUG-1915：一次**未成功**的制卡结果。
   ///
@@ -232,7 +247,8 @@ class MinePopupResult {
       noteId = null,
       duplicate = outcome.result == MineResult.duplicate,
       queued = false,
-      cancelled = false;
+      cancelled = false,
+      landed = null;
 
   /// 旧 `isAnkiConnect` 语义：true 表示制卡后可同步刷新 ✓ 状态。
   final bool ankiConnect;
@@ -258,6 +274,9 @@ class MinePopupResult {
   /// 见 [MinePopupResult.cancelled]。
   final bool cancelled;
 
+  /// 见 [MinePopupResult.queued]：后台写入的结局（没有为 null）。
+  final Future<MinePopupResult>? landed;
+
   /// 失败原因（仅 [MinePopupResult.failed] 传入时非空），见那里。
   ///
   /// 弹窗发起的制卡，失败**只在弹窗里**说一次（宿主只在被收下时弹 toast）：此前
@@ -281,6 +300,21 @@ class MinePopupResult {
   /// 这次制卡被收下了：成功落卡（[MinePopupResult.mined] 恒带 `ankiConnect: true`，
   /// AnkiDroid 也一样），或进了待发队列（[queued]）。失败 / 重复 / 未知结局都不算。
   bool get accepted => ankiConnect || queued;
+
+  /// 这次收下的卡交给查词事件（[LookupEventSessionSet.noteMined]）的形状：同步落卡带回包句柄，后台写入
+  /// 带落地后的句柄。没被收下时为 null。[fields] 是这次制卡的字段（`expression` / `reading`）。
+  LookupMinedCard? lookupMinedCard(Map<String, String> fields) {
+    if (!accepted) return null;
+    final Future<MinePopupResult>? pending = landed;
+    return LookupMinedCard(
+      headword: fields['expression'] ?? '',
+      reading: fields['reading'] ?? '',
+      noteHandle: ankiConnect ? noteId : null,
+      landedNoteHandle: pending?.then(
+        (MinePopupResult r) => r.ankiConnect ? r.noteId : null,
+      ),
+    );
+  }
 }
 
 /// 「制卡后行为」（拍板台 8ldy3d8XFA，按模块存，见 [AfterMiningPopupAction]）。
