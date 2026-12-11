@@ -25,6 +25,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
 ///
@@ -45,19 +46,24 @@ import '../helpers/memory_prefs.dart';
 Future<void> srsSettle(
   WidgetTester tester, {
   int minRounds = 12,
-  int maxRounds = 400,
   Duration real = const Duration(milliseconds: 5),
   Duration frame = const Duration(milliseconds: 60),
 }) async {
   int quiet = 0;
-  for (int i = 0; i < maxRounds; i++) {
-    await tester.runAsync(() => Future<void>.delayed(real));
-    await tester.pump(frame);
-    quiet = SrsOpLedger.inflightCount == 0 && !tester.binding.hasScheduledFrame
-        ? quiet + 1
-        : 0;
-    if (i + 1 >= minRounds && quiet >= 3) return;
-  }
+  await pumpRealUntil(
+    tester,
+    () {
+      quiet =
+          SrsOpLedger.inflightCount == 0 && !tester.binding.hasScheduledFrame
+          ? quiet + 1
+          : 0;
+      return quiet >= 3;
+    },
+    what: 'srs 操作账本清空且无待排帧',
+    realStep: real,
+    pumpStep: frame,
+    minRounds: minRounds,
+  );
 }
 
 class SrsTestAppModel extends AppModel {

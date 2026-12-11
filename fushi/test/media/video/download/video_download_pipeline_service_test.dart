@@ -55,6 +55,7 @@ import 'package:path/path.dart' as p;
 
 import '../bluray_fixture.dart';
 import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
+import '../../../helpers/real_until.dart';
 
 const String _torrentHash = '0123456789abcdef0123456789abcdef01234567';
 
@@ -7171,14 +7172,19 @@ Future<VideoDownloadJobRow> _waitForJob(
   String jobId,
   bool Function(VideoDownloadJobRow row) predicate,
 ) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 3));
-  while (DateTime.now().isBefore(deadline)) {
-    final VideoDownloadJobRow? row = await database.getVideoDownloadJob(jobId);
-    if (row != null && predicate(row)) return row;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  final VideoDownloadJobRow? last = await database.getVideoDownloadJob(jobId);
-  throw TimeoutException('job $jobId did not reach expected state: $last');
+  VideoDownloadJobRow? found;
+  await untilRealAsync(
+    () async {
+      final VideoDownloadJobRow? row = await database.getVideoDownloadJob(
+        jobId,
+      );
+      if (row != null && predicate(row)) found = row;
+      return found != null;
+    },
+    what: 'job $jobId 到达预期状态',
+    interval: const Duration(milliseconds: 10),
+  );
+  return found!;
 }
 
 class _PipelineEnvironment {

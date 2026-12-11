@@ -26,6 +26,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/real_until.dart';
 
 /// 作品页「移出漫画书架」（用户 2026-09-13：加入书架应可取消，取消并删除这本
 /// 书）：在库态按钮变成「移出」，确认后 DB 行 + 解压目录（含已下载章节）+ 章节
@@ -161,13 +162,15 @@ Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
 void main() {
   late Directory root;

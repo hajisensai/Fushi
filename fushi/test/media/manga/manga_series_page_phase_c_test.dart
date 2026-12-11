@@ -313,13 +313,15 @@ Future<void> _writeDownloadedChapter(
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
 /// 等异步回调落地 + 推进动画时钟（弹出菜单的开合动画不推 duration 不会结束）。
 Future<void> _settle(WidgetTester tester) async {

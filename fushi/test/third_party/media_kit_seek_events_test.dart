@@ -5,6 +5,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit/native_seek.dart';
+import '../helpers/real_until.dart';
 
 /// 架构重构 H4：media_kit 补丁 `NativePlayer.seekEvents` 的真 libmpv 行为。
 ///
@@ -49,12 +50,13 @@ Future<File> _makeClip(Directory dir) async {
   return File(out);
 }
 
-Future<bool> _waitFor(bool Function() condition, {int seconds = 40}) async {
-  final Stopwatch sw = Stopwatch()..start();
-  while (!condition()) {
-    if (sw.elapsed > Duration(seconds: seconds)) return false;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
+/// 等 [condition] 成立（只看状态，时限是测试自己的超时）；成立即返回 true。
+Future<bool> _waitFor(bool Function() condition) async {
+  await untilReal(
+    condition,
+    what: 'media_kit seek 事件',
+    interval: const Duration(milliseconds: 10),
+  );
   return true;
 }
 

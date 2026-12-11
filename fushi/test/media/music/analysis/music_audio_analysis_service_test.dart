@@ -14,6 +14,7 @@ import 'package:fushi_compute/fushi_compute.dart'
         FfiStatus,
         NativeCallException;
 import 'package:path/path.dart' as p;
+import '../../../helpers/listenable_wait.dart';
 
 /// Rust 写出的夹具（见 music_audio_analysis_test.dart），flags = 拍点模型 | 鼓轨模型。
 Uint8List _golden() =>
@@ -123,11 +124,8 @@ Future<MusicAudioAnalysisSnapshot> _until(
   ValueListenable<MusicAudioAnalysisSnapshot> l,
   bool Function(MusicAudioAnalysisSnapshot s) test,
 ) async {
-  for (int i = 0; i < 200; i++) {
-    if (test(l.value)) return l.value;
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('timed out; last ${l.value}');
+  await untilListenable(l, () => test(l.value), what: '音乐分析快照条件');
+  return l.value;
 }
 
 void main() {

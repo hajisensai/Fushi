@@ -144,18 +144,18 @@ Future<VideoDownloadSubscriptionRow> _waitForSubscription(
   String subscriptionId,
   bool Function(VideoDownloadSubscriptionRow row) predicate,
 ) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
-  while (DateTime.now().isBefore(deadline)) {
-    final VideoDownloadSubscriptionRow? row = await database
-        .getVideoDownloadSubscription(subscriptionId);
-    if (row != null && predicate(row)) return row;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  final VideoDownloadSubscriptionRow? last = await database
-      .getVideoDownloadSubscription(subscriptionId);
-  throw TimeoutException(
-    'subscription $subscriptionId did not reach expected state: $last',
+  VideoDownloadSubscriptionRow? found;
+  await untilRealAsync(
+    () async {
+      final VideoDownloadSubscriptionRow? row = await database
+          .getVideoDownloadSubscription(subscriptionId);
+      if (row != null && predicate(row)) found = row;
+      return found != null;
+    },
+    what: '订阅 $subscriptionId 到达预期状态',
+    interval: const Duration(milliseconds: 10),
   );
+  return found!;
 }
 
 void main() {

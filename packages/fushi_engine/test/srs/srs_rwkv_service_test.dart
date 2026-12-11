@@ -31,6 +31,7 @@ import 'support/srs_rwkv_transcript.dart';
 import 'support/srs_rwkv_wait.dart';
 import 'support/srs_stats_rows.dart';
 import 'support/srs_test_storage.dart';
+import '../support/poll_until.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000000aa';
 const int kDay = 86400000;
@@ -498,14 +499,19 @@ class _Fixture {
 
   /// 用例结束：等后台的编排停下来，关掉还开着的服务（存快照），再与夹具比较。
   Future<void> _finish(String name) async {
-    Future<void> quiesce() async {
-      int stable = 0;
+    // 连续 4 次（相隔 5 ms）事件数不变才算安静；不设轮数上限，等不到就是真没停下来。
+    Future<void> quiesce() {
+      int stable = -1;
       int seen = transcript.events;
-      for (int i = 0; i < 400 && stable < 4; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-        stable = transcript.events == seen ? stable + 1 : 0;
-        seen = transcript.events;
-      }
+      return pollUntil(
+        () {
+          stable = transcript.events == seen ? stable + 1 : 0;
+          seen = transcript.events;
+          return stable >= 4;
+        },
+        reason: 'RWKV 事件流安静下来',
+        interval: const Duration(milliseconds: 5),
+      );
     }
 
     if (_services.isEmpty) return;

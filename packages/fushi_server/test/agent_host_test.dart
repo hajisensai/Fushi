@@ -27,6 +27,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import 'support/fake_download_host.dart';
 import 'support/shelf_admin_invoke.dart';
+import 'support/poll_until.dart';
 
 /// 一份最小的「admin API」：设置 / 订阅启停 / 库根 / 扫描，记下每次请求。
 class _FakeAdmin {
@@ -967,16 +968,17 @@ void main() {
         'text': '字幕语言改中文',
       });
       Map<String, Object?> view = <String, Object?>{};
-      for (int i = 0; i < 200; i++) {
-        view = Map<String, Object?>.from(
-          (await sessions.read(id))!['view']! as Map,
-        );
-        if (view['running'] == false &&
-            (view['entries']! as List).length >= 3) {
-          break;
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await pollUntil(
+        () async {
+          view = Map<String, Object?>.from(
+            (await sessions.read(id))!['view']! as Map,
+          );
+          return view['running'] == false &&
+              (view['entries']! as List).length >= 3;
+        },
+        reason: '这一轮跑完、条目齐了',
+        interval: const Duration(milliseconds: 5),
+      );
       expect(admin.settings['subtitleLanguage'], 'zh');
       final Map<String, Object?> tool = <Map<String, Object?>>[
         for (final Object? e in view['entries']! as List)
@@ -992,14 +994,11 @@ void main() {
         'type': 'undo',
         'entryId': tool['id'],
       });
-      for (
-        int i = 0;
-        i < 200 && admin.settings['subtitleLanguage'] != 'ja';
-        i++
-      ) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(admin.settings['subtitleLanguage'], 'ja');
+      await pollUntil(
+        () => admin.settings['subtitleLanguage'] == 'ja',
+        reason: '撤销把字幕语言改回 ja',
+        interval: const Duration(milliseconds: 5),
+      );
       await sessions.dispose();
     });
 
@@ -1016,13 +1015,11 @@ void main() {
       ];
     }
 
-    Future<void> until(Future<bool> Function() ready, String what) async {
-      for (int i = 0; i < 400; i++) {
-        if (await ready()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      fail('等不到：$what');
-    }
+    Future<void> until(Future<bool> Function() ready, String what) => pollUntil(
+      ready,
+      reason: what,
+      interval: const Duration(milliseconds: 5),
+    );
 
     const Map<String, Object?> downloadArgs = <String, Object?>{
       'magnet': 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567',
@@ -1272,10 +1269,11 @@ void main() {
         'type': 'text',
         'text': '你好',
       });
-      for (int i = 0; i < 200; i++) {
-        if (await db.getAiAgentSession(agentId) != null) break;
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await pollUntil(
+        () async => await db.getAiAgentSession(agentId) != null,
+        reason: 'agent 会话落库',
+        interval: const Duration(milliseconds: 5),
+      );
       await sessions.close(tableId);
       final AiAgentSessionRow row = (await db.getAiAgentSession(agentId))!;
       expect(row.originPeerId, 'phone-1');
@@ -1367,10 +1365,11 @@ void main() {
 
       // 过了一个月：同一个进程里那场也到期了。
       now = now.add(const Duration(days: 30));
-      for (int i = 0; i < 200 && (await ids()).isNotEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(await ids(), isEmpty);
+      await pollUntil(
+        () async => (await ids()).isEmpty,
+        reason: '到期的会话被清掉',
+        interval: const Duration(milliseconds: 10),
+      );
 
       pruner.stop();
       await archived('later', const Duration(days: 40));

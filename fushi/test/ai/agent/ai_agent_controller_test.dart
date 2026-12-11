@@ -777,11 +777,11 @@ void main() {
     }
 
     Future<void> until(Future<bool> Function() ready) async {
-      for (int i = 0; i < 400; i++) {
-        if (await ready()) return;
-        await Future<void>.delayed(const Duration(milliseconds: 2));
-      }
-      fail('condition never became true');
+      await untilRealAsync(
+        ready,
+        what: 'agent 条件',
+        interval: const Duration(milliseconds: 2),
+      );
     }
 
     /// 起一个长任务、对话存档后切走（任务还在跑）；返回那场会话的 id。
@@ -1101,11 +1101,11 @@ void main() {
           )!.stateOf(askId)?.wire;
 
       Future<void> until(Future<bool> Function() ready) async {
-        for (int i = 0; i < 400; i++) {
-          if (await ready()) return;
-          await Future<void>.delayed(const Duration(milliseconds: 2));
-        }
-        fail('condition never became true');
+        await untilRealAsync(
+          ready,
+          what: 'agent 条件',
+          interval: const Duration(milliseconds: 2),
+        );
       }
 
       test('回显 askId；进了对话 → running → delivered；重发同一个 id 不再问', () async {

@@ -10,6 +10,7 @@ import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../support/poll_until.dart';
 import 'tts_test_helpers.dart';
 
 /// 按 worker 的方式起读线程（`Reader(detach_stdin())`），再起一个继承 stdin 的子进程。
@@ -596,6 +597,111 @@ void main() {
         isTrue,
       );
       expect(spawns, 0);
+    });
+  });
+
+  // dispose 与异步启动 / 任务队列的生命周期：拆掉之后既不再拉起进程，也不再
+  // notifyListeners（EngineChangeNotifier 对 dispose 后通知 assert，测试里开着 assert，
+  // 违反时作为未捕获异常让用例红）。2026-12-11 self-linux 上 irodori 互斥测试撞出
+  // `'!_disposed': notifyListeners called after dispose on IrodoriBatchWorker`。
+  group('IrodoriBatchWorker dispose', () {
+    IrodoriBatchLaunch launchSpec() => IrodoriBatchLaunch(
+      executable: python.path,
+      arguments: const <String>['w.py'],
+      workingDirectory: dir.path,
+    );
+
+    test('启动还在等 launch 时 dispose：start 得 false，之后不再拉起进程', () async {
+      final Completer<IrodoriBatchLaunch?> launch =
+          Completer<IrodoriBatchLaunch?>();
+      int spawns = 0;
+      final IrodoriBatchWorker w = IrodoriBatchWorker(
+        launch: () => launch.future,
+        spawn:
+            (
+              String exe,
+              List<String> args, {
+              String? workingDirectory,
+              Map<String, String>? environment,
+            }) async {
+              spawns++;
+              return _FakeWorker(_standard);
+            },
+      );
+      final Future<bool> started = w.start();
+      w.dispose();
+      expect(await started, isFalse);
+      launch.complete(launchSpec());
+      await pumpEventQueue();
+      expect(spawns, 0);
+      expect(await w.start(), isFalse, reason: '拆掉之后不再启动');
+    });
+
+    test('spawn 还没返回时 dispose：拿到的进程被杀，不留孤儿', () async {
+      final Completer<_FakeWorker> spawned = Completer<_FakeWorker>();
+      bool asked = false;
+      final IrodoriBatchWorker w = IrodoriBatchWorker(
+        launch: () async => launchSpec(),
+        spawn:
+            (
+              String exe,
+              List<String> args, {
+              String? workingDirectory,
+              Map<String, String>? environment,
+            }) {
+              asked = true;
+              return spawned.future;
+            },
+      );
+      final Future<bool> started = w.start();
+      await pollUntil(() => asked, reason: '启动走到 spawn');
+      w.dispose();
+      expect(await started, isFalse);
+      final _FakeWorker fake = _FakeWorker(_standard);
+      spawned.complete(fake);
+      expect(await fake.exitCode, -9);
+      await pumpEventQueue();
+    });
+
+    test('加载中 dispose：进程被杀，退出回调不再改状态', () async {
+      _FakeWorker? fake;
+      final IrodoriBatchWorker w = worker(
+        () => fake = _FakeWorker(_standard),
+        ready: false,
+      );
+      final Future<bool> started = w.start();
+      await pollUntil(() => fake != null, reason: 'worker 进程拉起');
+      await pumpEventQueue();
+      w.dispose();
+      expect(await started, isFalse);
+      expect(await fake!.exitCode, -9);
+      await pumpEventQueue();
+    });
+
+    test('就绪后 dispose：进程被杀，退出回调不把状态改成 failed', () async {
+      late _FakeWorker fake;
+      final IrodoriBatchWorker w = worker(() => fake = _FakeWorker(_standard));
+      expect(await w.start(), isTrue);
+      w.dispose();
+      expect(await fake.exitCode, -9);
+      await pumpEventQueue();
+      expect(w.phase, IrodoriBatchPhase.ready);
+    });
+
+    test('任务在跑时 dispose：任务按 exited 收尾，队列续体不再发布状态', () async {
+      late _FakeWorker fake;
+      final IrodoriBatchWorker w = worker(
+        () => fake = _FakeWorker((_FakeWorker fw, Map<String, Object?> req) {}),
+      );
+      final Future<IrodoriBatchResult> result = w.run(
+        IrodoriBatchJob(id: 'j', items: <IrodoriBatchItem>[_item('a', 'x')]),
+      );
+      await pollUntil(() => fake.requests.isNotEmpty, reason: 'worker 收到合成请求');
+      w.dispose();
+      final IrodoriBatchResult r = await result;
+      expect(r.failure, IrodoriBatchFailure.exited);
+      expect(r.lines['a']?.error, 'worker_exited');
+      await pumpEventQueue();
     });
   });
 

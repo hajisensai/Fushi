@@ -8,6 +8,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
 import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/real_until.dart';
 
 /// 可控的假转录端口：每个任务一个 Completer，测试决定何时完成/失败；取消时
 /// 按真实端口的契约抛 [AudiobookTranscribeCancelled]。
@@ -34,11 +35,7 @@ class _FakeTranscriber implements AudiobookTranscriber {
 }
 
 Future<void> _until(bool Function() condition) async {
-  for (int i = 0; i < 200; i++) {
-    if (condition()) return;
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('condition not reached');
+  await untilReal(condition, what: '队列条件');
 }
 
 void main() {
