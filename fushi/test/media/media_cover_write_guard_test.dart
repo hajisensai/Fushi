@@ -251,7 +251,9 @@ kCoverPathDerivers = <String, (CoverDeriverRole, String)>{
   ),
   'lib/src/mining/galgame_cover_resolver.dart': (
     CoverDeriverRole.writesViaService,
-    'galgame 封面解析/落盘，字节走 applyCover*。',
+    'galgame 封面解析/落盘：字节经引擎 copyCoverFileAtomically / writeCoverBytesAtomically '
+        '收口写盘（与 MediaCoverService.applyCover* 同一个 writer），本文件不裸写。直接用引擎 '
+        'writer 是为了不经 MediaCoverService 连到 AppModel（import 环守卫）。',
   ),
   'lib/src/storage/app_paths.dart': (
     CoverDeriverRole.rawWritesNonCoverAssets,

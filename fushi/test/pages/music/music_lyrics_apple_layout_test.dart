@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
-    show debugMusicAppleLyricsCover, musicAppleLyricsAppearance;
+    show debugMusicAppleLyricsCover;
+import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart'
+    show musicAppleLyricsAppearance;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';

@@ -26,8 +26,7 @@ import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
-import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
-    show musicAppleLyricsAppearance;
+import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart'
     show LyricVisualizerIntensity;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';

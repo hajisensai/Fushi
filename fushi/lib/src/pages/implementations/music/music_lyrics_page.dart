@@ -125,6 +125,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
 import 'package:fushi/src/pages/implementations/music/music_settings_panel.dart';
 import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart'
