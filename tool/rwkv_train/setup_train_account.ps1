@@ -25,6 +25,9 @@
   Never resets fushitrain's password once an identity exists: an administrator password reset makes the
   account's DPAPI master keys (and therefore the identity) unrecoverable.
 
+.PARAMETER AgeZip
+  Install the pinned age CLI from this local copy of the release zip instead of downloading it (for when
+  github.com is unreachable from this machine). It is checked against the same pinned SHA-256 as a download.
 .PARAMETER NoKeygen
   Set up account, ACLs, code and task but do not generate an identity: use on a new machine that will
   restore the backed-up identity (README: Backing up and recovering the identity). restore_identity refuses
@@ -43,7 +46,8 @@ param(
     [string]$TaskName = 'FushiRwkvTrain',
     [switch]$DeployOnly,
     [switch]$AllowDirty,
-    [switch]$NoKeygen
+    [switch]$NoKeygen,
+    [string]$AgeZip = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -164,8 +168,14 @@ function Install-AgeTool {
         New-Item -ItemType Directory -Path $stage | Out-Null
         try {
             $zip = Join-Path $stage 'age.zip'
-            & (Join-Path $env:SystemRoot 'System32\curl.exe') -fsSL --proto '=https' --tlsv1.2 -o $zip $pin.url
-            if ($LASTEXITCODE -ne 0) { throw "download of $($pin.url) failed ($LASTEXITCODE)" }
+            if ($AgeZip) {
+                Copy-Item -LiteralPath $AgeZip -Destination $zip
+            } else {
+                & (Join-Path $env:SystemRoot 'System32\curl.exe') -fsSL --proto '=https' --tlsv1.2 -o $zip $pin.url
+                if ($LASTEXITCODE -ne 0) {
+                    throw "download of $($pin.url) failed ($LASTEXITCODE); download it elsewhere and pass -AgeZip <path>"
+                }
+            }
             $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
             if ($zipHash -ne $pin.zipSha256) { throw "age zip SHA-256 $zipHash does not match the pin $($pin.zipSha256)" }
             Add-Type -AssemblyName System.IO.Compression.FileSystem

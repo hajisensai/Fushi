@@ -53,6 +53,8 @@ Every age operation (keygen, recipient derivation, encrypting shares / synthetic
 and shares) runs the official age v1.4.0 release, pinned in [`age_pin.json`](age_pin.json) — the single source
 for `setup_train_account.ps1` and `fushi_rwkv_train/agecli.py`:
 
+If github.com cannot be reached from the elevated session (seen: `curl: (35) schannel: failed to receive handshake`), download the zip any other way and pass `-AgeZip <path>`; it is verified against the same pinned SHA-256.
+
 | File | SHA-256 |
 |---|---|
 | `age-v1.4.0-windows-amd64.zip` (`https://github.com/FiloSottile/age/releases/download/v1.4.0/…`) | `127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f` |
