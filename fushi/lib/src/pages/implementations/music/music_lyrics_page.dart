@@ -111,6 +111,8 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
+    show shelfCoverRadius;
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_face.dart';
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
@@ -2206,9 +2208,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// A 布局的封面：唱片压在封面（当封套）上、往右错出约四成，播放时转（用户
-  /// 2026-11-22：「显示歌词的这里也有 CD 好看一点」，对比示意后选「唱片压在上面」，
-  /// 整张盘面都看得到，中心孔里透出底下的封面）。只有专辑带盘面扫描图才压唱片；
+  /// A 布局的封面：唱片插在封面（当封套）后面、从封面右边缘错出约四成，播放时转
+  /// （用户 2026-11-22：「显示歌词的这里也有 CD 好看一点」；2026-12-10 拍板 D2 方案
+  /// A「盘在封面后面，像真 CD 套」——原先盘压在封面上、挡住封面右侧大半）。封面
+  /// 完整可见，封面的投影落在露出的盘面上。只有专辑带盘面扫描图才摆唱片；
   /// 没有就只摆封面、不画任何唱片（拍板台 SsFKKF0bo0，2026-11-23：「没有 cd 的
   /// 删掉吧」——银色 CD 兜底被开发者反馈难看，黑胶兜底之前也被否过）。盘面图是
   /// 异步现找的，找到后唱片照常从封面正中滑出。
@@ -2232,9 +2235,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// 有盘面扫描图时的封套 + 唱片：进场时唱片从封面正中滑到右侧；整组随滑出量往
-  /// 左挪半个错出宽度，滑完后整体在左半区居中。3D 倾斜套在整组外面，封面和唱片
-  /// 一起倾斜，不会两层错开。
+  /// 有盘面扫描图时的封套 + 唱片：进场时唱片从封面正中（藏在封面后面）滑到右侧
+  /// 露出；整组随露出量往左挪一半（[musicSleeveCenteringShift]），滑完后整体在左半区
+  /// 居中。3D 倾斜套在整组外面，封面和唱片一起倾斜，不会两层错开。
   Widget _buildSleeve(
     BuildContext context,
     MusicPlayItem? item,
@@ -2251,7 +2254,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       curve: FushiMotion.enter,
       builder: (BuildContext context, double t, Widget? child) =>
           Transform.translate(
-            offset: Offset(-peek * t / 2, 0),
+            offset: Offset(
+              -musicSleeveCenteringShift(inset: inset, slide: peek * t),
+              0,
+            ),
             // 封面与唱片共用这一层倾斜（封面框自带的那层被 group 收掉），
             // 唱片不会留在平面上、两层不会错开。
             child: FushiTilt(
@@ -2261,7 +2267,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: <Widget>[
-                    child!,
+                    // 唱片在下层，封面盖在它上面。
                     Positioned(
                       left: inset + peek * t,
                       top: inset,
@@ -2273,6 +2279,28 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                         spinning: _engine.isPlaying,
                       ),
                     ),
+                    // 封面压在唱片上的投影（往右下落，盖在露出的盘面上）：封面框
+                    // 自带的投影很浅，叠在盘面上分不出前后层次。
+                    Positioned.fill(
+                      child: ShelfCoverMaterialScope(
+                        material: ShelfCoverMaterial.glossyAlbum,
+                        child: Builder(
+                          builder: (BuildContext context) => DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: shelfCoverRadius(context),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.4),
+                                  blurRadius: cover * 0.06,
+                                  offset: Offset(cover * 0.015, cover * 0.025),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    child!,
                   ],
                 ),
               ),
@@ -3639,6 +3667,15 @@ enum MusicLyricsLayout {
     MusicLyricsLayout.disc => t.music_lyrics_layout_disc,
   };
 }
+
+/// 封套 + 唱片整组为在列里居中要往左挪的量：唱片（与封面同心、比封面小一圈，四周
+/// 各缩进 [inset]）往右滑出 [slide] 后，整组外框右缘只多出 `slide - inset`（没滑过
+/// 缩进时唱片还整张藏在封面范围里，外框不变），挪它的一半。唱片在封面前后不影响外框。
+@visibleForTesting
+double musicSleeveCenteringShift({
+  required double inset,
+  required double slide,
+}) => math.max(0.0, slide - inset) / 2;
 
 /// 歌词页封面：专辑材质；[compact] 是顶行小缩略图。
 class _LyricsCover extends StatelessWidget {

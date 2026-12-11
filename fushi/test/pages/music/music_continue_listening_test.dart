@@ -283,4 +283,74 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await _settle(tester);
   });
+
+  testWidgets('「继续收听」在曲库各分区是列表首块、随内容一起滚，不钉在列表上方', (WidgetTester tester) async {
+    await _pumpLibrary(tester);
+    Finder verticalScrollerOf(Finder child) => find.ancestor(
+      of: child,
+      matching: find.byWidgetPredicate(
+        (Widget w) =>
+            w is Scrollable &&
+            axisDirectionToAxis(w.axisDirection) == Axis.vertical,
+      ),
+    );
+
+    // 有条目的分区（默认停在「专辑」）：主卡与条目在同一个纵向滚动视图里、排在
+    // 条目前面，跟着一起滚。艺人分区没有条目，主卡照样是它滚动视图的首块。
+    final List<(String?, String?)> scrolling = <(String?, String?)>[
+      (null, 'Night Album'),
+      (t.music_section_songs, 'Song t1'),
+      (t.music_section_artists, null),
+    ];
+    for (final (String? tab, String? itemText) in scrolling) {
+      if (tab != null) {
+        await tester.tap(find.text(tab).first);
+        await tester.pumpAndSettle();
+      }
+      expect(_hero, findsOneWidget, reason: '分区 $tab');
+      final Finder scroller = verticalScrollerOf(_hero);
+      expect(scroller, findsWidgets, reason: '分区 $tab：主卡在分区的滚动视图里');
+      if (itemText != null) {
+        // 主卡自己也写着曲名 / 专辑名：只认主卡外面的条目。
+        final Set<Element> inHero = find
+            .descendant(of: _hero, matching: find.text(itemText))
+            .evaluate()
+            .toSet();
+        final Finder item = find.descendant(
+          of: scroller.first,
+          matching: find.byElementPredicate(
+            (Element e) =>
+                !inHero.contains(e) &&
+                e.widget is Text &&
+                (e.widget as Text).data == itemText,
+          ),
+        );
+        expect(item, findsWidgets, reason: '分区 $tab：条目与主卡同一个滚动视图');
+        expect(
+          tester.getRect(_hero).bottom,
+          lessThanOrEqualTo(tester.getRect(item.first).top),
+          reason: '分区 $tab：主卡排在条目前面',
+        );
+      }
+    }
+
+    // 空态分区（没有歌单 / 作品）：没有滚动视图，主卡排在最上面、占位语在下方。
+    final List<(String, String)> empty = <(String, String)>[
+      (t.music_section_playlists, t.music_playlists_empty),
+      (t.music_section_works, t.music_works_empty),
+    ];
+    for (final (String tab, String placeholder) in empty) {
+      await tester.tap(find.text(tab).first);
+      await tester.pumpAndSettle();
+      expect(_hero, findsOneWidget, reason: '分区 $tab');
+      expect(
+        tester.getRect(_hero).bottom,
+        lessThan(tester.getRect(find.text(placeholder)).top),
+        reason: '分区 $tab',
+      );
+    }
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _settle(tester);
+  });
 }
