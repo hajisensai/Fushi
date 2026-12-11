@@ -6435,7 +6435,6 @@ class AppModel
   /// [pipelineDrainTimeout] 只在**退出路径**给：见 [VideoDownloadPipelineService.stop] 的
   /// 注释——迁移导入 / 备份导入 / 数据根迁移也走这条链，它们在关库后要在文件层动整个 DB
   /// 目录，必须等到真收尾。
-  @override
   Future<void> closeDatabase({Duration? pipelineDrainTimeout}) =>
       _closeDatabaseSession(drainTimeout: pipelineDrainTimeout);
 

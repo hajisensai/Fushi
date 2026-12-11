@@ -186,10 +186,11 @@ Future<void> fillInFromRestorePoint(
       await WidgetsBinding.instance.endOfFrame;
       final String snapshotPath = copy.path;
       await app.swapDatabaseFiles<void>(
-        (DatabaseSwapLease _) => BackupRestoreService.mergeFromOverwriteSnapshot(
-          dbDirectory: dbDir,
-          snapshotPath: snapshotPath,
-        ),
+        (DatabaseSwapLease _) =>
+            BackupRestoreService.mergeFromOverwriteSnapshot(
+              dbDirectory: dbDir,
+              snapshotPath: snapshotPath,
+            ),
       );
       app.completeBackupImport(t.restore_points_fill_success);
       await Future<void>.delayed(const Duration(seconds: 1));
