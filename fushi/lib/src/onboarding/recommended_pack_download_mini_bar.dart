@@ -6,7 +6,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/onboarding/recommended_pack_discard.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
-import 'package:fushi/src/onboarding/recommended_pack_import.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -16,24 +15,17 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-/// 推荐包下载的**全局**常驻迷你条，挂在首页 shell 的内容区底部
+/// 老用户磁盘上遗留的推荐包的**全局**常驻迷你条，挂在首页 shell 的内容区底部
 /// （`home_page.dart` 的 `_bodyWithMiniBar`，移动底栏 / 桌面 rail / macOS 三套布局
 /// 共用），与「正在听书」迷你条并列。
 ///
-/// BUG-2165：BUG-2097 把下载的所有权从向导页上移到了 [AppModel]，走完引导确实不再
-/// 掐断它 —— 但可见入口只剩设置 → 系统里那一行。**新用户走完引导恰好落在首页**，
-/// 而那一行要「设置 tab → 系统分类 → 滚到通用第 5 项」三步才够得着，且不在任何
-/// 必经路径上。于是屏幕上一个像素都没有说明那 9.5 GB 还在下：用户的原话就是
-/// 「会不会好像不会在后台下载，如果后台下载的话需要给个地方看进度」。
-///
-/// 这条就是那个地方。它是设置那一行的**并列**入口，不是替代（BUG-2097 的守卫
-/// 测试仍然要求设置里那一行存在）：两处读同一个 controller，不自建任何状态。
-///
-/// 空闲时不渲染（[SizedBox.shrink]，不占布局）；用户点了取消或收起（×）之后本次
-/// 会话内也不再渲染 —— 见 [RecommendedPackDownloadController.miniBarDismissed]。
-/// 收起只影响这条，设置那一行照旧。
+/// 推荐包已下线（拍板 pr5087-minibar-import）：不再下载、续传或导入，这条只剩一个
+/// 动作——删除已下载的推荐包（半截或完整都一样），外加收起（×，本次会话内）。盘上
+/// 没有遗留文件时不渲染（[SizedBox]，不占布局）。读 [RecommendedPackDownloadController]，
+/// 不自建任何状态。
 class RecommendedPackDownloadMiniBar extends ConsumerWidget {
   const RecommendedPackDownloadMiniBar({super.key});
 
@@ -44,39 +36,32 @@ class RecommendedPackDownloadMiniBar extends ConsumerWidget {
         appModel.recommendedPackDownloadController;
     return RecommendedPackDownloadMiniBarView(
       controller: controller,
-      onImport: () => unawaited(importDownloadedRecommendedPack(appModel)),
-      onDiscard: () =>
-          unawaited(confirmAndDiscardRecommendedPack(context, controller)),
+      onDelete: () =>
+          unawaited(confirmAndDeleteRecommendedPack(context, controller)),
     );
   }
 }
 
-/// [RecommendedPackDownloadMiniBar] 的无 provider 依赖版本（与
-/// `RecommendedPackDownloadRow` 同形状）：controller 与导入回调从外面传进来，
-/// widget 测试因此不必先立起一个真 [AppModel]。
+/// [RecommendedPackDownloadMiniBar] 的无 provider 依赖版本：controller 与删除回调从
+/// 外面传进来，widget 测试因此不必先立起一个真 [AppModel]。
 class RecommendedPackDownloadMiniBarView extends StatelessWidget {
   const RecommendedPackDownloadMiniBarView({
     required this.controller,
-    required this.onImport,
-    required this.onDiscard,
+    required this.onDelete,
     super.key,
   });
 
   final RecommendedPackDownloadController controller;
 
-  /// 导入已下好的整包。导入（恒合并）会重启进程，controller 不自己发起。
-  final VoidCallback onImport;
-
-  /// 放弃已暂停的下载（确认后删半截包）。与 [onImport] 同一条纪律：删几 GB 要用户
-  /// 在确认框里按，controller 只提供原语。
-  final VoidCallback onDiscard;
+  /// 删除遗留的推荐包（确认后删整个包目录）。删几 GB 要用户在确认框里按，
+  /// controller 只提供原语。
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge(<Listenable>[
         controller.stage,
-        controller.progress,
         controller.receivedBytes,
         controller.error,
         controller.isDeleting,
@@ -110,22 +95,9 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
     // 顶上描一条线把它切出来。
     final bool eink = isEinkTheme(context);
     final _MiniBarStyle style = _MiniBarStyle.of(context);
-    final Widget progress = FushiLinearProgressIndicator(
-      minHeight: style.progressHeight,
-      value: einkSafeProgressValue(
-        context,
-        controller.progress.value > 0 ? controller.progress.value : null,
-      ),
-      backgroundColor: eink ? scheme.surface : null,
-    );
     final Widget body = Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        // 下载中才画进度条：0 = 总大小未知（服务器不报 length），退化成不定态
-        // （eink 下钉成 0：不定态动画在墨水屏上是整条带子持续刷新；默认轨道色
-        // surfaceContainerHighest 也塌成底色，给实色轨道才看得见）。Apple / 墨水屏
-        // 贴顶一条细线；M3E 收进卡内、行下方的波浪进度。
-        if (controller.isDownloading) ?style.topProgress(progress),
         Padding(
           padding: EdgeInsets.symmetric(
             horizontal: style.rowPadding.horizontal / 2,
@@ -141,7 +113,8 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
                     : FushiLeadingShape.circle,
                 tone: _failure != null
                     ? FushiCardTone.error
-                    : controller.isPaused
+                    : controller.stage.value ==
+                          RecommendedPackDownloadStage.paused
                     ? FushiCardTone.tertiary
                     : FushiCardTone.primary,
               ),
@@ -167,8 +140,6 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
                             : scheme.error,
                       ),
                     ),
-                    if (controller.isDownloading)
-                      ...style.inlineProgress(progress),
                   ],
                 ),
               ),
@@ -226,97 +197,46 @@ class RecommendedPackDownloadMiniBarView extends StatelessWidget {
     );
   }
 
-  String? get _failure =>
-      controller.isPaused ? controller.failureMessage : null;
+  String? get _failure => controller.error.value;
 
-  IconData get _icon {
-    switch (controller.stage.value) {
-      case RecommendedPackDownloadStage.downloading:
-        return FushiIcons.downloading;
-      case RecommendedPackDownloadStage.paused:
-        return FushiIcons.pause;
-      case RecommendedPackDownloadStage.downloaded:
-      case RecommendedPackDownloadStage.idle:
-        return FushiIcons.downloadDone;
-    }
-  }
+  IconData get _icon =>
+      controller.stage.value == RecommendedPackDownloadStage.paused
+      ? FushiIcons.pause
+      : FushiIcons.downloadDone;
 
   String get _title {
     if (controller.isDeleting.value) return t.onboarding_pack_discard_running;
-    switch (controller.stage.value) {
-      case RecommendedPackDownloadStage.downloading:
-        return t.onboarding_pack_status_downloading;
-      case RecommendedPackDownloadStage.paused:
-        return t.onboarding_pack_status_paused;
-      case RecommendedPackDownloadStage.downloaded:
-      case RecommendedPackDownloadStage.idle:
-        return t.onboarding_pack_status_ready;
-    }
+    return controller.stage.value == RecommendedPackDownloadStage.paused
+        ? t.onboarding_pack_status_paused
+        : t.onboarding_pack_status_ready;
   }
 
+  /// 失败原因优先；否则半截包报占用字节，完整包报「已下线、删了释放空间」。
   String get _subtitle {
     final String? failure = _failure;
-    if (failure != null) {
-      return failure;
+    if (failure != null) return failure;
+    if (controller.stage.value == RecommendedPackDownloadStage.paused) {
+      return FushiByteFormat.bytes(controller.receivedBytes.value);
     }
-    switch (controller.stage.value) {
-      case RecommendedPackDownloadStage.downloading:
-      case RecommendedPackDownloadStage.paused:
-        return recommendedPackProgressLabel(
-          progress: controller.progress.value,
-          receivedBytes: controller.receivedBytes.value,
-        );
-      case RecommendedPackDownloadStage.downloaded:
-      case RecommendedPackDownloadStage.idle:
-        return t.onboarding_pack_download_ready_hint;
-    }
+    return t.onboarding_pack_leftover_hint;
   }
 
-  List<Widget> get _actions {
-    switch (controller.stage.value) {
-      case RecommendedPackDownloadStage.downloading:
-        return <Widget>[
-          FushiTextButton(
-            onPressed: controller.requestCancel,
-            child: Text(t.dialog_cancel),
-          ),
-        ];
-      case RecommendedPackDownloadStage.paused:
-        // 「放弃」排在「继续」前面：右手边那颗是主动作，误触代价（重下几 GB）落在
-        // 放弃这颗上，所以它不能是主按钮、也不能挨着 ×。
-        return <Widget>[
-          FushiTextButton(
-            onPressed: controller.isDeleting.value ? null : onDiscard,
-            child: Text(t.onboarding_pack_download_discard),
-          ),
-          FushiFilledButton.tonal(
-            onPressed: controller.isDeleting.value
-                ? null
-                : () => unawaited(controller.start()),
-            child: Text(t.onboarding_pack_download_resume),
-          ),
-        ];
-      case RecommendedPackDownloadStage.downloaded:
-        return <Widget>[
-          FushiFilledButton(
-            onPressed: controller.isDeleting.value ? null : onImport,
-            child: Text(t.onboarding_pack_import_now),
-          ),
-        ];
-      case RecommendedPackDownloadStage.idle:
-        return const <Widget>[];
-    }
-  }
+  /// 唯一的动作：删除。半截与完整两态一样（误触代价是重下几 GB，所以点下去先过
+  /// 确认框，见 `confirmAndDeleteRecommendedPack`）。
+  List<Widget> get _actions => <Widget>[
+    FushiTextButton(
+      onPressed: controller.isDeleting.value ? null : onDelete,
+      child: Text(t.onboarding_pack_delete_action),
+    ),
+  ];
 }
 
 /// 迷你条的条内排版契约。扁平排版（Apple 浮动玻璃胶囊里、墨水屏贴边整条里）：
-/// 贴顶 2 的细进度线、素图标、紧凑行距；卡内排版（M3E 浮动卡）：行下 4 的波浪
-/// 进度、色调图标、卡片内边距。
+/// 素图标、紧凑行距；卡内排版（M3E 浮动卡）：色调图标、卡片内边距。
 @immutable
 class _MiniBarStyle implements FushiSkinStyle {
   const _MiniBarStyle({
     required bool flat,
-    required this.progressHeight,
     required this.rowPadding,
     required this.leadingGap,
   }) : _flat = flat;
@@ -331,7 +251,6 @@ class _MiniBarStyle implements FushiSkinStyle {
           ).spacing;
           return _MiniBarStyle(
             flat: false,
-            progressHeight: 4,
             rowPadding: EdgeInsets.symmetric(
               horizontal: spacing.card,
               vertical: spacing.gap,
@@ -344,22 +263,13 @@ class _MiniBarStyle implements FushiSkinStyle {
 
   static const _MiniBarStyle _flatStyle = _MiniBarStyle(
     flat: true,
-    progressHeight: 2,
     rowPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
     leadingGap: 10,
   );
 
-  /// 扁平排版：进度线贴条顶、行首素图标（否则进度在标题下、行首色调图标）。
-  /// 只在契约内部决定排版，调用方经 [topProgress] / [inlineProgress] /
+  /// 扁平排版：行首素图标（否则行首色调图标）。只在契约内部决定排版，调用方经
   /// [leading] 取结果。
   final bool _flat;
-
-  /// 贴条顶的进度线（扁平排版）；卡内排版为 null。
-  Widget? topProgress(Widget progress) => _flat ? progress : null;
-
-  /// 标题下的进度（卡内排版）；扁平排版为空。
-  List<Widget> inlineProgress(Widget progress) =>
-      _flat ? const <Widget>[] : <Widget>[const SizedBox(height: 6), progress];
 
   /// 行首图标：扁平排版是 [plainColor] 素图标，卡内排版是 [shape] / [tone] 的
   /// 色调图标。
@@ -371,9 +281,6 @@ class _MiniBarStyle implements FushiSkinStyle {
   }) => _flat
       ? FushiIcon(icon, color: plainColor)
       : FushiListLeadingIcon(icon, shape: shape, tone: tone);
-
-  /// 进度条粗细。
-  final double progressHeight;
 
   /// 内容行的内边距。
   final EdgeInsets rowPadding;

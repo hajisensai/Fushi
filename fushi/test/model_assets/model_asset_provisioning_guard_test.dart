@@ -145,9 +145,6 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   'lib/src/media/video/online/anime_source_video_client.dart': '视频源扩展整集',
   'lib/src/media/video/url_stream_video.dart': '串流视频的字幕 / 附件',
   'lib/src/media/video/video_shader_downloader.dart': 'mpv 着色器',
-  'lib/src/onboarding/recommended_pack.dart': '新手推荐字典包',
-  'lib/src/onboarding/recommended_pack_download_controller.dart':
-      '新手推荐字典包（下载控制器，Dio）',
   'lib/src/ops/ctl_library_manage_routes.dart': '按 URL 导入媒体',
   'lib/src/ops/settings_flow_ops_font_catalog.dart': '阅读器正文字体（CLI 路由，经字体下载服务）',
   'lib/src/pages/implementations/subtitle_collection_panel.dart': '在线字幕',

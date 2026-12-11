@@ -552,7 +552,7 @@ void main() {
       );
     });
 
-    test('底部迷你条：顶线切分 + 不定态归零', () {
+    test('底部迷你条：顶线切分', () {
       final String pack = read(
         'lib/src/onboarding/recommended_pack_download_mini_bar.dart',
       );
@@ -560,7 +560,6 @@ void main() {
         pack,
         contains('Border(top: BorderSide(color: tokens.surfaces.outline))'),
       );
-      expect(pack, contains('einkSafeProgressValue('));
       // 「正在听书」条与音乐条共用 FushiNowPlayingBar：墨水屏下描一圈 outline。
       final String listen = read(
         'lib/src/utils/components/fushi_now_playing_bar.dart',
