@@ -19,6 +19,31 @@ void main() {
       expect(normalizeLookupTerm('食べ、た'), '食べ、た');
     });
 
+    // 词典把点式缩写连句点一起收成词头（Ph.D. / U.S. / e.g.），句尾那个点剥掉后引擎的
+    // 候选前缀里再也没有它，整类缩写查不到。
+    test('abbreviation period: 收尾的点式缩写保留紧贴的那一个 .', () {
+      expect(normalizeLookupTerm('Ph.D.'), 'Ph.D.');
+      expect(normalizeLookupTerm('U.S.'), 'U.S.');
+      expect(normalizeLookupTerm('e.g.'), 'e.g.');
+      expect(normalizeLookupTerm('a.m.'), 'a.m.');
+      expect(normalizeLookupTerm('т.д.'), 'т.д.');
+      expect(normalizeLookupTerm('a Ph.D.'), 'a Ph.D.');
+      // 点之后还有别的句尾标点 / 外面包着括号引号：只留紧贴字母的那一个点。
+      expect(normalizeLookupTerm('(Ph.D.)'), 'Ph.D.');
+      expect(normalizeLookupTerm('“e.g.,”'), 'e.g.');
+      expect(normalizeLookupTerm('U.S...'), 'U.S.');
+      // 只有一段的词分不出缩写点与句号：照旧剥（句末的词不带着点进查询串）。
+      expect(normalizeLookupTerm('dog.'), 'dog');
+      expect(normalizeLookupTerm('Mr.'), 'Mr');
+      expect(normalizeLookupTerm('etc...'), 'etc');
+      // 不是紧贴字母的点照旧剥：数字、日文、本来就是别的标点。
+      expect(normalizeLookupTerm('3.14.'), '3.14');
+      expect(normalizeLookupTerm('食べ.た.'), '食べ.た');
+      expect(normalizeLookupTerm('e.g!'), 'e.g');
+      expect(normalizeLookupTerm('e.g,.'), 'e.g');
+      expect(normalizeLookupTerm('...'), '');
+    });
+
     test('超长输入按字素簇截断，不切碎代理对 / 组合序列', () {
       // 👨‍👩‍👧 是一个字素簇、8 个码元；清洗前截断按簇数，上限处不会落在簇中间。
       const String family = '\u{1F468}‍\u{1F469}‍\u{1F467}';

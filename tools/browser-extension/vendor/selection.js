@@ -110,6 +110,23 @@ window.fushiSelection = {
             this.isSpaceDelimitedLetter(text[index - 1]) &&
             this.isSpaceDelimitedLetter(text[index + 1]);
     },
+    // 缩写句点：词典把点式缩写连点一起收成词头（Ph.D. / U.S. / e.g. / a.m.），而 `.`
+    // 在 scanDelimiters 里，前向扫描一撞上就 break，点 Ph.D. 的 P 只查到 "Ph"。判据只看
+    // 上下文，[scanned] 是已扫入的查询串、[index] 处是 `.`：
+    //   'continue' —— 两侧都是空格分词类字母（Ph.D 的 D、e.g 的 g）：词内的点，接着扫；
+    //   'end'      —— 左侧字母、右侧不是，且末一个词里已有词内点（Ph.D / U.S / e.g）：
+    //                 收尾的缩写点，扫进来后停下（不粘下一句）；
+    //   null       —— 其余（dog. / Mr. / 3.14 / 日文后的 .）：照旧是终点。只有一段的
+    //                 dog. / Mr. 从文本上分不出缩写点与句号，不带点。
+    // 与 packages/fushi_dictionary 的 normalizeLookupTerm（lookup_text.dart）同一判据，
+    // 与 reader_engine/selection.js 的同名谓词一致。
+    abbreviationPeriodAt(scanned, content, index) {
+        if (content[index] !== '.' || !this.isSpaceDelimitedLetter(scanned[scanned.length - 1])) return null;
+        if (this.isSpaceDelimitedLetter(content[index + 1])) return 'continue';
+        let i = scanned.length;
+        while (i > 0 && this.isSpaceDelimitedLetter(scanned[i - 1])) i--;
+        return scanned[i - 1] === '.' && this.isSpaceDelimitedLetter(scanned[i - 2]) ? 'end' : null;
+    },
 
     // BUG-1645：元素是否「同一行内连排」的 inline 盒。块级/列表项/表格单元/flex/grid
     // 在用户眼里就是换行或分栏，两侧文字不可能是同一个词。
@@ -782,6 +799,7 @@ window.fushiSelection = {
         let scanNode = startNode;
         let scanOffset = startOffset;
         let ranges = [];
+        let endedOnAbbreviationPeriod = false;
 
         walker.currentNode = scanNode;
         while (text.length < maxLength && scanNode) {
@@ -795,6 +813,15 @@ window.fushiSelection = {
                     text += char;
                     scanOffset++;
                     continue;
+                }
+                // 缩写句点先于终点判定扫进来（Ph.D. 不被截成 Ph）。
+                const period = this.abbreviationPeriodAt(text, content, scanOffset);
+                if (period) {
+                    text += char;
+                    scanOffset++;
+                    if (period === 'continue') continue;
+                    endedOnAbbreviationPeriod = true;
+                    break;
                 }
                 if (this.isScanStop(char)) break;
                 // BUG-1773：空白只当**同一文本节点内**的词间连接符跨过去，且只跨
@@ -816,7 +843,8 @@ window.fushiSelection = {
                 ranges.push({ node: scanNode, start, end: scanOffset });
             }
 
-            if (scanOffset < content.length || text.length >= maxLength) break;
+            if (endedOnAbbreviationPeriod || scanOffset < content.length ||
+                text.length >= maxLength) break;
 
             // BUG-1645：只有当下一个文本节点与当前节点在渲染上连排时才继续粘。
             const nextNode = walker.nextNode();

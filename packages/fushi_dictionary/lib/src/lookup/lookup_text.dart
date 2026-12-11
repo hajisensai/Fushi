@@ -21,6 +21,20 @@ final RegExp lookupEdgePunctuationRegex = RegExp(
   unicode: true,
 );
 
+/// 句尾标点 / 符号串（[lookupEdgePunctuationRegex] 的句尾分支）。
+final RegExp _trailingPunctuationRegex = RegExp(
+  r'[\p{P}\p{S}]+$',
+  unicode: true,
+);
+
+/// 以「字母 . 字母…」收尾（`Ph.D` / `e.g` / `U.S` / `т.д`）：末一个词里已有夹在两个
+/// 字母之间的缩写点。字母只认拉丁 / 希腊 / 西里尔（用空格分词、写缩写点的文字）。
+final RegExp _dottedAbbreviationEndRegex = RegExp(
+  r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]\.'
+  r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]+$',
+  unicode: true,
+);
+
 final RegExp _emojiRegex = RegExp(r'\p{Extended_Pictographic}', unicode: true);
 
 final RegExp _loneSurrogateRegex = RegExp(
@@ -38,8 +52,27 @@ int leadingPunctuationStripUnits(String raw, RegExp punctuationRegex) {
   return (m != null && m.start == 0) ? m.end : 0;
 }
 
+/// 首尾标点 / 符号剥离，但收尾的**点式缩写**（`Ph.D.` / `U.S.` / `e.g.` / `a.m.`，
+/// 末一个词里已有夹在字母之间的点）保留紧贴的那一个 `.`：词典把这类缩写连句点一起收成
+/// 词头，剥掉它引擎的候选前缀里就再也没有这个词头。只有一段的 `dog.` / `Mr.` / `etc.`
+/// 照旧剥——从文本上分不出缩写点与句号，剥掉才不让句末的词都带着点进查询串 / 历史。
+/// 句首分支与 [lookupEdgePunctuationRegex] 相同（[leadingPunctuationStripUnits] 的坐标
+/// 不变）。与取词脚本 selection.js 的 isAbbreviationPeriod 同一判据。
+String _stripEdgePunctuation(String s) {
+  final Match? lead = lookupEdgePunctuationRegex.firstMatch(s);
+  if (lead != null && lead.start == 0) s = s.substring(lead.end);
+  final Match? tail = _trailingPunctuationRegex.firstMatch(s);
+  if (tail == null) return s;
+  final String body = s.substring(0, tail.start);
+  final bool abbreviationPeriod =
+      s.codeUnitAt(tail.start) == 0x2E /* . */ &&
+      _dottedAbbreviationEndRegex.hasMatch(body);
+  return abbreviationPeriod ? '$body.' : body;
+}
+
 /// 查询串清洗：按字素簇截断到 [kMaxLookupInputChars] → 换行折空格 → emoji 换空格 →
-/// 首尾标点 / 符号剥离 → 孤立代理项换空格，顺序固定（变 = 查询语义 / 缓存键漂移）。
+/// 首尾标点 / 符号剥离（缩写句点保留，见 [_stripEdgePunctuation]）→ 孤立代理项换空格，
+/// 顺序固定（变 = 查询语义 / 缓存键漂移）。
 String normalizeLookupTerm(String term) {
   String s = term;
   // 码元数不超过上限时字素簇数一定不超过：短串不付分簇的代价。
@@ -51,7 +84,7 @@ String normalizeLookupTerm(String term) {
   }
   s = s.replaceAll('\n', ' ');
   s = s.replaceAll(_emojiRegex, ' ');
-  s = s.replaceAll(lookupEdgePunctuationRegex, '');
+  s = _stripEdgePunctuation(s);
   s = s.replaceAll(_loneSurrogateRegex, ' ');
   return s;
 }
