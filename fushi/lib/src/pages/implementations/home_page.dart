@@ -13,6 +13,7 @@ import 'package:fushi/src/models/app_model.dart'
     show
         appUpdatesProvider,
         dictionaryLookupProvider,
+        interconnectNetworkCheckServicesProvider,
         localAudioProvider,
         syncHostProvider;
 import 'package:material_ui/material_ui.dart';
