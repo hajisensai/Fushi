@@ -250,6 +250,23 @@ class SrsDonationClient {
     return _parse(res.statusCode, res.bodyBytes);
   });
 
+  /// 只删服务端上的内容文件（词与查词数据，`DELETE …/content`）：用户关掉这一项时立即调。`.revlog` 与附加文件不动；
+  /// 幂等（没有内容文件 / 没捐过也成功）。回删除后的状态（[SrsDonationStatus.hasContent] 为 false）。
+  Future<SrsDonationStatus> deleteContent({
+    required String donorId,
+    required String donorKey,
+  }) => _run((http.Client client) async {
+    final http.Response res = await client
+        .delete(
+          _baseUrl.resolve(
+            '/v1/srs-donations/${Uri.encodeComponent(donorId)}/content',
+          ),
+          headers: _auth(donorKey),
+        )
+        .timeout(kSrsDonationRequestTimeout);
+    return _parse(res.statusCode, res.bodyBytes);
+  });
+
   /// 撤回：服务端删文件（含附加文件与内容文件）、记撤回清单；无记录也成功。
   Future<void> withdraw({required String donorId, required String donorKey}) =>
       _run((http.Client client) async {

@@ -260,6 +260,39 @@ void main() {
     expect(seen.headers['Authorization'], 'Bearer $donorKey');
   });
 
+  test('DELETE …/content 只删内容文件：回删除后的状态；失败抛带状态码的异常', () async {
+    late http.Request seen;
+    final MockClient mock = MockClient((http.Request request) async {
+      seen = request;
+      return http.Response(
+        '{"donated":true,"reviews":5,"cards":2,"updatedAt":1000,'
+        '"format":"revlog","extrasBytes":4,"extrasUpdatedAt":1001}',
+        200,
+      );
+    });
+    final SrsDonationStatus s = await clientWith(
+      mock,
+    ).deleteContent(donorId: donorId, donorKey: donorKey);
+    expect(seen.method, 'DELETE');
+    expect(seen.url.path, '/v1/srs-donations/$donorId/content');
+    expect(seen.headers['Authorization'], 'Bearer $donorKey');
+    expect(s.donated, isTrue);
+    expect(s.hasContent, isFalse);
+    expect(s.hasExtras, isTrue);
+    await expectLater(
+      clientWith(
+        MockClient((http.Request r) async => http.Response('nope', 503)),
+      ).deleteContent(donorId: donorId, donorKey: donorKey),
+      throwsA(
+        isA<SrsDonationHttpException>().having(
+          (SrsDonationHttpException e) => e.statusCode,
+          'statusCode',
+          503,
+        ),
+      ),
+    );
+  });
+
   test('非 2xx 抛带状态码的异常（不重试）', () async {
     int calls = 0;
     final MockClient mock = MockClient((http.Request request) async {

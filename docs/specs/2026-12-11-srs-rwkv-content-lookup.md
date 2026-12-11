@@ -34,18 +34,18 @@
 
 复用 `docs/specs/2026-11-26-srs-review-donation.md` 的 donorId / donorKey / 撤回 / R2 捐赠配额池，不另建一套。
 
-- **新对象**：`srs-donations/<donorId>.content.enc`，与 `.revlog` 同生同删（撤回一并删）；**不出现在 anki-rwkv feed**（feed 只列 `.revlog` / 附加文件）。
+- **新对象**：`srs-donations/<donorId>.content.age`（age 密文），与 `.revlog` 同生同删（撤回一并删；用户关掉「词与查词数据」时单独立即删）；**不出现在 anki-rwkv feed**（feed 只列 `.revlog` / 附加文件）。
 - **加密**：设备端用内置的 Fushi 公钥做公钥封装加密（X25519 + AEAD 一类），Worker 与 R2 只见密文；私钥不在任何服务端。
 - **内容**（卡片 / 笔记 / 牌组 id 与 `.revlog` 用同一套本机随机映射，才能对齐；时间用相对天数 + 当日内偏移）：
   - 卡片的词：**全部上传原文**（词头 + 读音），不设白名单（所有者 2026-12-11 拍板）。只用**黑名单**排除：
-    ① 用户在捐赠页排除的牌组 / 卡片；② 格式确定的私密信息（邮箱、URL、带分隔符的电话号码），这类只传属性（字数、文字种类）。
+    ① 用户在捐赠页排除的牌组 / 卡片——这些卡上的词也不随查词出去（关联到它们、或词键相同的查词只留时刻 / 来源 / 停留）；② 格式确定的私密信息（邮箱、URL、带分隔符的电话号码），这类只传属性（字数、文字种类）。
     不做「像随机串」之类的启发式判断（误判两头都有，判不准）。
     卡片其它字段（例句、笔记）一律不碰。取不到词的卡（句子卡等）只传属性或留空。
   - 查词：**全部上传**（所有者 2026-12-11 拍板），含对不上任何卡的查词；每条保留完整相对时间（相对天数 + 当日内毫秒）、
     来源类型、停留、是否制卡、关联卡（有的话），不打乱顺序——误点过滤（停留过短、短时连查）要靠当天内的先后与间隔。
     不传书名、视频名、游戏名。用途：对得上卡的进复习行特征；对不上卡的用于跨用户的「词被查频率」难度先验与用户水平估计。
     已知风险：查词序列可能还原出用户读的书 / 玩的游戏，靠设备端加密、只 Fushi 自用与训练隔离控制。
-- **同意文案**：捐赠页加一行说明词与查词数据、默认勾选、可关；写明它只 Fushi 自用、不给 anki-rwkv。写明撤回删掉服务器上的数据，
+- **同意文案**：捐赠页加一行说明词与查词数据、默认勾选、可关（关掉立即删服务器上的这份）；写明它只 Fushi 自用、不给 anki-rwkv。写明撤回删掉服务器上的数据，
   但已经训练进下发权重的部分无法移除。
 - **已有捐赠者**：他们按旧文案同意的（不含词），首次升级后提示一次，确认前不传新对象。
 
@@ -127,7 +127,15 @@
 - 加密：age 格式（`age-encryption.org/v1`，X25519 收件人），在 Rust 内核里加密；公钥是 app 内常量（训练账户生成，见 D）。
 - 上传 `PUT /v1/srs-donations/:donorId/content`（Bearer donorKey，body = age 密文，≤ 64 MiB，魔数 `age-encryption.org/v1`，头 `x-donation-revlog-updated-at` 对齐），
   存 R2 `srs-donations/<donorId>.content.age`，占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。
-- 自用拉取：`GET /v1/admin/srs-donations/content`（Basic，清单）+ 逐个下载密文，脚本 `services/leaderboard/scripts/srs_content_pull.mjs` 落到本机数据目录（只有密文）。
+- 单独删除 `DELETE /v1/srs-donations/:donorId/content`（Bearer donorKey，幂等）：删对象、字节还给捐赠池、清 `content_*` 列，`.revlog` 与附加文件不动，
+  回状态（同 GET，不再带 `contentBytes` / `contentUpdatedAt`）；管理端内容清单随即不再列它。用户在捐赠页关掉这一项时 app 立即调（见下「客户端实现」）。
+- 自用拉取：`GET /v1/admin/srs-donations/content`（Basic，清单；每条带内容密文与它对齐的 `revlog` / `extras` 的版本、ETag、路径）+
+  `GET …/content/:donorId`、`…/:donorId/revlog`、`…/:donorId/extras` 逐个下载，脚本 `services/leaderboard/scripts/srs_content_pull.mjs` 落到本机数据目录：
+  `<donorId>.content.age`（只有密文）、`<donorId>.revlog`、`<donorId>.extras.json.gz`（有才有），以及版本文件
+  `<donorId>.content.meta.json` = `{"updatedAt": <内容版本 ms>, "revlogUpdatedAt": <它对齐的 .revlog 版本 ms>}`、
+  `<donorId>.revlog.meta.json` = `{"updatedAt": <.revlog 版本 ms>}`（训练端拿它们核对三样是同一版；对不上的跳过）。
+  按 ETag 增量，下载回的 ETag 必须等于清单里的；`.revlog` 换了或服务端已没有附加文件时本地旧附加文件先删；撤回、或清单里没了
+  （用户关掉 / `.revlog` 重传后还没补传）的捐赠者，本地全部文件（含版本文件）一起删。
 - **明文格式**（age 解密后的字节；训练端 `tool/rwkv_train/fushi_rwkv_train/content.py` 按此读，改格式就升 `version` 并两边同改）：
   gzip 压缩的 UTF-8 JSON，与附加文件（`docs/srs-donation-data-format.md` §5）同风格**按列存**：
 
@@ -172,9 +180,11 @@
     只传属性、`headword` / `reading` 为 null；`none` = 取不到词（句子卡等），都为 null（`chars` / `scripts` 可有可无）；
     `excluded` = 用户在捐赠页排除的牌组 / 卡片，除 `id` 外全为 null。
   - `chars` = 词头的 Unicode 码位数；`scripts` = 位掩码：1 平假名、2 片假名、4 汉字、8 拉丁字母、16 数字、32 其它。无词时为 null。
-  - `lookups`：全部查词事件，按绝对时刻升序（同刻按事件 id），不打乱。`kind` 只取 `word` / `private`（同一黑名单②作用于查词词头）。
+  - `lookups`：全部查词事件，按绝对时刻升序（同刻按事件 id），不打乱。`kind` 取 `word` / `private`（同一黑名单②作用于查词词头）/
+    `excluded`（黑名单①：关联到被排除的卡，或词键与任一被排除的卡相同——见下）。`excluded` 行只有 `day` / `msInDay` / `source` / `dwellMs`，
+    `headword` / `reading` / `chars` / `scripts` / `keySrc` / `cardId` / `candidates` 全为 null。
     `keySrc` / `source` 是名表下标；`dwellMs` 原值不截断；`cardId` 是这次弹窗里制的卡（同一套 id 映射；卡被排除或不在 `.revlog` 里时为 null）；
-    `candidates` 是其余候选词键 `[headword, reading|null]` 的列表或 null。不含事件 id、书名 / 视频名 / 游戏名。
+    `candidates` 是其余候选词键 `[headword, reading|null]` 的列表或 null（等于被排除的词的候选丢掉）。不含事件 id、书名 / 视频名 / 游戏名。
   - 名表照上面完整写出；读者一律按名表查下标含义，遇到不认识的名字 / `version` 拒读。
 - 捐赠页：词与查词数据一项，默认开、可关；同意文案写明只 Fushi 自用、不给 anki-rwkv、撤回删不掉已训练进权重的部分；已捐赠者升级后提示一次，确认前不传。
 - **客户端实现**（2026-12-11，按代码定下的细节）：
@@ -184,7 +194,10 @@
     转半角、小写；查词弹窗的复习标记与制卡查重用的也是它），Dart 不另写「哪个字段是词」的判据；`reading_key` 空 = `reading` null。
     查词的 `headword` / `reading` 是查词事件里记的原样（JMdict 词条键或本机词典结果）。
   - 黑名单①是**牌组粒度**：捐赠页「排除的牌组」（含子牌组，偏好 `srs_donation_content_excluded_decks`）；卡片粒度的排除没有做（捐赠页没有
-    逐卡选择的界面，要的话另开）。黑名单②（`srsDonationTextIsPrivate`）：邮箱、URL（`scheme://` 或 `www.域名`）、带分隔符的电话号码
+    逐卡选择的界面，要的话另开）。承诺是「排除的牌组里的词不出设备」，所以不只 `cards` 列：这些牌组里的**全部**卡（含没复习过、不在
+    `.revlog` 里的）的词在内存里收成一张表，查词关联到其中的卡、或词键与其中任一张相同就标 `excluded`；其余查词的候选里等于它们的丢掉。
+    词键比较前两边都过 `srsDonationWordKeyFold`（全角 ASCII 转半角、小写、片假名转平假名、去空白）；词头相同且读音相同或任一边读音未知
+    即算相同（宁可多藏）。同词头不同读音是另一个词，照常传。没被排除的牌组里有同一个词的卡，那张卡的词照常传（它不属于被排除的牌组）。黑名单②（`srsDonationTextIsPrivate`）：邮箱、URL（`scheme://` 或 `www.域名`）、带分隔符的电话号码
     （三段及以上数字、段间空格 / `.` / `-` / 括号 / 长音符 `ー`，数字共 9～15 位、末段至少 3 位；日期 `2024-12-11` 与 ISBN 不算），全角 ASCII
     先转半角；词头或读音任一命中即 `private`，查词候选里命中的那个候选丢掉。
   - 加密：Rust `native/fushi_fsrs/src/donation_seal.rs`（age 0.13，只开 `legacy` 特性 = X25519 收件人；C 入口 `ffsrs_age_encrypt`，
@@ -192,8 +205,10 @@
   - 收件人公钥：app 常量 `fushi/lib/src/srs/donation/srs_donation_content_recipient.dart` `kSrsDonationContentRecipient`，**null = 训练账户
     密钥还没生成**，这时整项「暂不可用」、只传 `.revlog` 与附加文件，没有占位密钥。
   - 上传顺序 `.revlog` → 附加文件 → 内容文件（`SrsDonationClient.uploadContent`）；后两者失败不算捐赠失败，密文留在
-    `srs_donation_pending/<donorId>-<updatedAt>.content.age` 待补传（用户之后关掉了就删掉不传）。关掉这一项不单独删服务端的内容文件：
-    服务端在 `.revlog` 重传 / 撤回时一并删，页上写明「下次更新或撤回时删除」。
+    `srs_donation_pending/<donorId>-<updatedAt>.content.age` 待补传（用户之后关掉了就删掉不传）。
+  - 关掉这一项立即删服务端的内容文件（`deleteSrsDonationContent` → `SrsDonationClient.deleteContent`，同时丢掉待补传的内容文件）：
+    服务端确认没捐过就只记偏好；否则删成了才记「不包含」。删失败开关保持开、偏好不变，页上出失败说明与「重试」——偏好始终与服务端上
+    有没有这份数据一致。已是「不包含」而服务端还留着（旧版本关掉时不删）的，页上出「立即删除」一行。
   - 同意：偏好 `srs_donation_content_choice`（0 没选 / 1 包含 / 2 不包含）。新捐赠者页上默认开，按下「捐赠」即记成「包含」；
     服务端确认捐过（或状态不明）且没选过的，一律不带，页上出选择卡（「包含并更新捐赠」整份重传 / 「不包含」），首页横幅
     `SrsDonationPromptKind.content` 提示一次（`srs_donation_content_prompted`），与旧格式提示一样不受「以后再说」/「不再提示」挡。
@@ -202,8 +217,9 @@
 - 独立 Windows 账户 `fushitrain`（一次性提权脚本创建）；age 私钥在该账户下生成、DPAPI 保护，只导出公钥。
 - 训练经以该账户运行的计划任务执行：内存中解密 → 张量，不落明文；日志只有指标。数据目录只放密文。
 - Python venv + 支持 Blackwell 的 PyTorch CUDA；端到端冒烟：合成数据 → 加密 → 解密进内存 → 训练几步。
-- 目录：`D:\fushi-train\{venv,secrets,public,data,runs}`。`data\donations\` 放 `<donorId>.content.age`（`srs_content_pull.mjs` 默认落点）以及同名的
-  `.revlog` / `.extras.json.gz`（anki-rwkv feed 里本来就公开给第三方的复习记录，不算词与查词数据）；`secrets\` 只给 `fushitrain` 读写；
+- 目录：`D:\fushi-train\{venv,secrets,public,data,runs}`。`data\donations\` 放 `<donorId>.content.age`（`srs_content_pull.mjs` 默认落点）以及同一脚本一起拉的同名
+  `.revlog` / `.extras.json.gz`（anki-rwkv feed 里本来就公开给第三方的复习记录，不算词与查词数据）和版本文件
+  `.content.meta.json` / `.revlog.meta.json`（见 C「自用拉取」）；`secrets\` 只给 `fushitrain` 读写；
   `public\recipient.txt` 是 age 公钥（`age1…`），即 C 里 app 内常量的来源。
 - 计划任务执行的是**部署副本** `D:\fushi-train\code\run_task.ps1`（提权脚本 `-DeployOnly` 从已提交的 `tool/rwkv_train` 复制，拒绝部署有未提交改动的目录），
   `code\`、`venv\`、`python\`（基础解释器副本，fushitrain 读不到 `wrds` 用户目录里的 Python）属主 Administrators、非提权进程只读，

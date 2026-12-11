@@ -1,4 +1,11 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -205,6 +212,7 @@ void main() {
       required String? recipient,
       required SrsDonationStatus status,
       SrsDonationPrefsState prefs = const SrsDonationPrefsState(),
+      List<Override> extra = const <Override>[],
     }) async {
       tester.view.physicalSize = const Size(1400, 1400);
       tester.view.devicePixelRatio = 1;
@@ -215,9 +223,11 @@ void main() {
           apple: apple,
           overrides: <Override>[
             srsStoreProvider.overrideWith((Ref ref) => never.future),
-            srsDonationPrefsProvider.overrideWithValue(prefs),
+            if (extra.isEmpty)
+              srsDonationPrefsProvider.overrideWithValue(prefs),
             srsDonationStatusProvider.overrideWith(() => _FixedStatus(status)),
             srsDonationContentRecipientProvider.overrideWithValue(recipient),
+            ...extra,
           ],
           home: const SrsDonationPage(),
         ),
@@ -308,7 +318,7 @@ void main() {
       );
     });
 
-    testWidgets('[$ds] 捐赠页：选了不包含而服务端还有内容文件 → 说明下次更新时删掉', (
+    testWidgets('[$ds] 捐赠页：已关掉而服务端还留着内容文件 → 出「立即删除」一行', (
       WidgetTester tester,
     ) async {
       await pumpPage(
@@ -330,9 +340,159 @@ void main() {
         ),
       );
       expect(switchOn(tester), isFalse);
-      expect(find.text(t.srs_donation_content_server_delete), findsOneWidget);
+      expect(find.text(t.srs_donation_content_server_left), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('srs-donation-content-delete')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey<String>('srs-donation-content-decision')),
+        findsNothing,
+      );
+    });
+
+    /// 关掉开关的端到端：真偏好库（内存 DB）、假服务端。[respond] 回 DELETE …/content 的响应。
+    Future<({PreferencesRepository prefs, List<http.Request> seen})> pumpToggle(
+      WidgetTester tester, {
+      required Future<http.Response> Function(http.Request r) respond,
+    }) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await tester.runAsync(prefs.loadFromDb);
+      await tester.runAsync(
+        () => SrsDonationPrefs(
+          prefs,
+        ).setContentChoice(SrsDonationContentChoice.include),
+      );
+      final List<http.Request> seen = <http.Request>[];
+      await pumpPage(
+        tester,
+        recipient: 'age1test',
+        status: SrsDonationStatus.donated(
+          (
+            reviews: 1200,
+            cards: 100,
+            updatedAt: DateTime(2026),
+            legacyFormat: false,
+          ),
+          revlogFormat: true,
+          hasContent: true,
+        ),
+        extra: <Override>[
+          preferencesRepositoryProvider.overrideWithValue(prefs),
+          srsDonationPrefsProvider.overrideWith((Ref ref) {
+            ref.watch(srsDonationPrefsRevisionProvider);
+            return SrsDonationPrefs(prefs).read();
+          }),
+          srsDonationIdentityProvider.overrideWith(
+            (Ref ref) async => (donorId: 'a' * 32, donorKey: 'b' * 64),
+          ),
+          srsDonationClientProvider.overrideWithValue(
+            SrsDonationClient(
+              clientFactory: () => MockClient((http.Request r) {
+                seen.add(r);
+                return respond(r);
+              }),
+            ),
+          ),
+          srsDonationPendingRootProvider.overrideWithValue(
+            () async => Directory(
+              '${Directory.systemTemp.path}/fushi_no_such_pending_dir',
+            ),
+          ),
+        ],
+      );
+      expect(switchOn(tester), isTrue);
+      return (prefs: prefs, seen: seen);
+    }
+
+    Future<void> tapSwitch(WidgetTester tester) async {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('srs-donation-content-switch')),
+      );
+      for (int i = 0; i < 5; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    testWidgets('[$ds] 捐赠页：关掉词与查词数据立即删服务端上的内容文件，删成了才记成不包含', (
+      WidgetTester tester,
+    ) async {
+      final (
+        :PreferencesRepository prefs,
+        :List<http.Request> seen,
+      ) = await pumpToggle(
+        tester,
+        respond: (http.Request r) async => http.Response(
+          '{"donated":true,"reviews":1200,"cards":100,"updatedAt":1000,'
+          '"format":"revlog"}',
+          200,
+        ),
+      );
+      await tapSwitch(tester);
+      expect(seen, hasLength(1));
+      expect(seen.single.method, 'DELETE');
+      expect(seen.single.url.path, '/v1/srs-donations/${'a' * 32}/content');
+      expect(seen.single.headers['Authorization'], 'Bearer ${'b' * 64}');
+      expect(
+        SrsDonationPrefs(prefs).read().contentChoice,
+        SrsDonationContentChoice.exclude,
+      );
+      expect(switchOn(tester), isFalse);
+      expect(
+        find.byKey(const ValueKey<String>('srs-donation-content-delete-row')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('[$ds] 捐赠页：删服务端内容失败 → 开关保持开、偏好不变、出失败说明与重试', (
+      WidgetTester tester,
+    ) async {
+      int calls = 0;
+      final (
+        :PreferencesRepository prefs,
+        :List<http.Request> seen,
+      ) = await pumpToggle(
+        tester,
+        respond: (http.Request r) async => ++calls == 1
+            ? http.Response('down', 503)
+            : http.Response(
+                '{"donated":true,"reviews":1200,"cards":100,'
+                '"updatedAt":1000,"format":"revlog"}',
+                200,
+              ),
+      );
+      await tapSwitch(tester);
+      expect(seen, hasLength(1));
+      expect(
+        SrsDonationPrefs(prefs).read().contentChoice,
+        SrsDonationContentChoice.include,
+      );
+      expect(switchOn(tester), isTrue);
+      expect(
+        find.text(t.srs_donation_content_delete_failed(error: 'HTTP 503')),
+        findsOneWidget,
+      );
+      // 重试成功：记成不包含，失败一行消失。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('srs-donation-content-delete')),
+      );
+      for (int i = 0; i < 5; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(seen, hasLength(2));
+      expect(
+        SrsDonationPrefs(prefs).read().contentChoice,
+        SrsDonationContentChoice.exclude,
+      );
+      expect(switchOn(tester), isFalse);
+      expect(
+        find.byKey(const ValueKey<String>('srs-donation-content-delete-row')),
         findsNothing,
       );
     });

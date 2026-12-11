@@ -297,11 +297,12 @@ class SrsDonationPrefs {
     if (raw is! String || raw.isEmpty) return const <String>[];
     try {
       final Object? v = jsonDecode(raw);
-      if (v is List)
+      if (v is List) {
         return <String>[
           for (final Object? e in v)
             if (e is String) e,
         ];
+      }
     } on FormatException {
       // 落到下面。
     }

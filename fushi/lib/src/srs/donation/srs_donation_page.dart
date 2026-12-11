@@ -3,6 +3,8 @@
 /// 词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）：新捐赠者默认开，按下「捐赠」即按页上的
 /// 文案同意；按旧文案捐过的人页上先出一张选择卡，选定之前不上传内容文件（[srsDonationIncludesContent]）。
 /// 收件人公钥还没提交（[kSrsDonationContentRecipient] 为 null）时整项显示「暂不可用」。
+/// 关掉这一项时立即删服务端上的内容文件（[deleteSrsDonationContent]），删成了才记成「不包含」；删失败开关保持开、
+/// 页上出失败说明与重试——偏好始终与服务端上有没有这份数据一致。
 ///
 /// 首页横幅「了解并捐赠」「更新捐赠」与复习页「⋯」里的「复习历史捐赠」都进这一页；
 /// 状态（GET）、更新捐赠与撤回（DELETE）也都在这里（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。
@@ -69,7 +71,7 @@ class SrsDonationPage extends ConsumerStatefulWidget {
   ConsumerState<SrsDonationPage> createState() => _SrsDonationPageState();
 }
 
-enum _Busy { none, exporting, uploading, withdrawing }
+enum _Busy { none, exporting, uploading, withdrawing, deletingContent }
 
 class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   SrsDbStore? _store;
@@ -86,16 +88,18 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   double? _progress;
   String? _error;
 
+  /// 上次关掉「词与查词数据」时删服务端内容文件失败的原因（null = 没失败 / 已重试成功）。
+  String? _contentDeleteError;
+
   @override
   void initState() {
     super.initState();
     unawaited(_load());
   }
 
-  ({String donorId, String donorKey})? get _identity {
-    final SrsDbStore? store = _store;
-    return store == null ? null : srsDonationIdentity(store.profileUid);
-  }
+  /// 捐赠身份（build 里显示用；按钮回调里用 `ref.read(srsDonationIdentityProvider.future)`）。
+  ({String donorId, String donorKey})? get _identity =>
+      ref.watch(srsDonationIdentityProvider).valueOrNull;
 
   /// 打开复习库，然后算预览（后台 isolate 读全库）。捐赠状态由 [srsDonationStatusProvider] 自己取（网络），
   /// 与预览互不等待。
@@ -166,6 +170,70 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         ref,
         (SrsDonationPrefs p) => p.setContentChoice(choice),
       );
+
+  /// 开关：打开只记偏好（下次捐赠带上）；关掉走 [_turnContentOff]。
+  Future<void> _onContentToggle(bool on) async {
+    if (!on) return _turnContentOff();
+    setState(() => _contentDeleteError = null);
+    await _setContentChoice(SrsDonationContentChoice.include);
+  }
+
+  /// 关掉「词与查词数据」：服务端确认没捐过就只记偏好；否则先删服务端上的内容文件（幂等），删成了再记「不包含」。
+  /// 删失败偏好不动（开关仍开），出失败说明与重试，不让「已关掉」与服务端上还留着数据并存。也用于「已关掉但服务端
+  /// 还留着」（旧版本关掉时不删）的补删。
+  Future<void> _turnContentOff() async {
+    if (_busy != _Busy.none) return;
+    final SrsDonationStatus? status = ref
+        .read(srsDonationStatusProvider)
+        .valueOrNull;
+    final ({String donorId, String donorKey})? id = await ref.read(
+      srsDonationIdentityProvider.future,
+    );
+    if (!mounted) return;
+    // 服务端确认没捐过 / 没有复习库（没有捐赠身份）：服务端上不可能有这份数据。
+    if (id == null || (status != null && !status.donated)) {
+      setState(() => _contentDeleteError = null);
+      await _setContentChoice(SrsDonationContentChoice.exclude);
+      return;
+    }
+    setState(() {
+      _busy = _Busy.deletingContent;
+      _contentDeleteError = null;
+    });
+    // 只有网络这一步的失败归「删除失败」：偏好写入放在 try 外（同 [_donate]）。
+    final SrsDonationStatus after;
+    try {
+      after = await deleteSrsDonationContent(
+        client: ref.read(srsDonationClientProvider),
+        donorId: id.donorId,
+        donorKey: id.donorKey,
+        pendingRoot: ref.read(srsDonationPendingRootProvider),
+      );
+    } catch (e, stack) {
+      ErrorLogService.instance.log('SrsDonationPage.deleteContent', e, stack);
+      if (!mounted) return;
+      final String error = _errorText(e);
+      setState(() {
+        _busy = _Busy.none;
+        _contentDeleteError = error;
+      });
+      FushiToast.show(
+        msg: t.srs_donation_content_delete_failed(error: error),
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    await ref.read(srsDonationStatusProvider.notifier).set(after);
+    await _setContentChoice(SrsDonationContentChoice.exclude);
+    if (!mounted) return;
+    setState(() => _busy = _Busy.none);
+    if (status?.hasContent ?? true) {
+      FushiToast.show(
+        msg: t.srs_donation_content_deleted,
+        severity: ToastSeverity.success,
+      );
+    }
+  }
 
   /// 已捐赠者的选择卡上「包含并更新捐赠」：记下选择，再整份重传（内容文件要与新 `.revlog` 同一次导出才对得齐）。
   Future<void> _includeContentAndUpdate() async {
@@ -291,8 +359,11 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   }
 
   Future<void> _withdraw() async {
-    final ({String donorId, String donorKey})? id = _identity;
-    if (id == null || _busy != _Busy.none) return;
+    if (_busy != _Busy.none) return;
+    final ({String donorId, String donorKey})? id = await ref.read(
+      srsDonationIdentityProvider.future,
+    );
+    if (id == null || !mounted) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
       title: t.srs_donation_withdraw,
@@ -506,6 +577,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
           _statusRow(context),
           _reviewOnlyRow(context),
           _contentRow(context),
+          ?_contentDeleteRow(context),
           if (_recipient != null &&
               _contentOn(ref.watch(srsDonationPrefsProvider)))
             _excludedDecksRow(context),
@@ -621,28 +693,22 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
   }
 
-  /// 「包含词与查词数据」开关：不可用时禁用并写明；关着而服务端上还有旧的内容文件时说明它何时删掉。
+  /// 「包含词与查词数据」开关：不可用时禁用并写明；关掉时正在删服务端上的数据就写明。
   Widget _contentRow(BuildContext context) {
     final SrsDonationPrefsState prefs = ref.watch(srsDonationPrefsProvider);
     final bool available = _recipient != null;
     final bool on = _contentOn(prefs);
-    final bool serverHas =
-        ref.watch(srsDonationStatusProvider).valueOrNull?.hasContent ?? false;
     final String subtitle = !available
         ? t.srs_donation_content_unavailable
+        : _busy == _Busy.deletingContent
+        ? t.srs_donation_content_deleting
         : on
         ? t.srs_donation_content_toggle_on
-        : serverHas
-        ? t.srs_donation_content_server_delete
         : t.srs_donation_content_toggle_off;
     final ValueChanged<bool>? onChanged = available && _busy == _Busy.none
         ? (bool v) => srsRunLogged(
             'SrsDonationPage.contentToggle',
-            () => _setContentChoice(
-              v
-                  ? SrsDonationContentChoice.include
-                  : SrsDonationContentChoice.exclude,
-            ),
+            () => _onContentToggle(v),
           )
         : null;
     return FushiListItem(
@@ -659,6 +725,39 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
         onChanged: onChanged,
       ),
       onTap: onChanged == null ? null : () => onChanged(!on),
+    );
+  }
+
+  /// 服务端上的内容文件还没删掉时的一行：上次删除失败（开关仍开，「重试」）或已关掉却还留着（旧版本关掉时不删，
+  /// 「立即删除」）。都没有时 null。
+  Widget? _contentDeleteRow(BuildContext context) {
+    if (_recipient == null || _busy == _Busy.deletingContent) return null;
+    final String? error = _contentDeleteError;
+    final bool leftOver =
+        !_contentOn(ref.watch(srsDonationPrefsProvider)) &&
+        (ref.watch(srsDonationStatusProvider).valueOrNull?.hasContent ?? false);
+    if (error == null && !leftOver) return null;
+    return FushiListItem(
+      key: const ValueKey<String>('srs-donation-content-delete-row'),
+      leading: const FushiListLeadingIcon(FushiIcons.delete),
+      title: Text(
+        error != null
+            ? t.srs_donation_content_delete_failed(error: error)
+            : t.srs_donation_content_server_left,
+      ),
+      titleMaxLines: 3,
+      trailing: FushiPressScale(
+        child: FushiTextButton(
+          key: const ValueKey<String>('srs-donation-content-delete'),
+          onPressed: _busy == _Busy.none
+              ? () => srsRunLogged(
+                  'SrsDonationPage.deleteContent',
+                  _turnContentOff,
+                )
+              : null,
+          child: Text(error != null ? t.retry : t.srs_donation_content_delete),
+        ),
+      ),
     );
   }
 

@@ -9,7 +9,7 @@
 /// 附加文件与内容文件（都逐条按 id 对齐那份 `.revlog`）是可选的：它们上传失败不算捐赠失败，文件留在支持目录的
 /// `srs_donation_pending/` 里（文件名带它对齐的 `.revlog` 的 updatedAt；内容文件只有密文），下次查服务端状态时
 /// [retrySrsDonationPendingUploads] 补传；对齐的 `.revlog` 已被重传 / 撤回的，作废删掉。用户后来关掉了「词与查词数据」
-/// 的，待补传的内容文件不再传、直接删掉。
+/// 的，服务端上的内容文件立即删掉（[deleteSrsDonationContent]），待补传的内容文件不再传、直接删掉。
 library;
 
 import 'dart:io';
@@ -222,6 +222,32 @@ Future<SrsDonationStatus> retrySrsDonationPendingUploads({
     ErrorLogService.instance.log('retrySrsDonationPendingUploads', e, stack);
   }
   return current;
+}
+
+/// 关掉「词与查词数据」：立即删服务端上的内容文件（`DELETE …/content`，幂等），删成了再丢掉本机待补传的内容文件；
+/// 回删除后的服务端状态。删失败抛 [SrsDonationHttpException]，本机什么都不动——调用方据此不改偏好，让「包含」与服务端上
+/// 还有数据保持一致，用户重试。
+Future<SrsDonationStatus> deleteSrsDonationContent({
+  required SrsDonationClient client,
+  required String donorId,
+  required String donorKey,
+  Future<Directory> Function()? pendingRoot,
+}) async {
+  final SrsDonationStatus status = await client.deleteContent(
+    donorId: donorId,
+    donorKey: donorKey,
+  );
+  try {
+    await _discardPending(
+      await (pendingRoot ?? srsDonationPendingRoot)(),
+      donorId,
+      kind: _PendingKind.content,
+    );
+  } on FileSystemException catch (e, stack) {
+    // 删不掉的待补传内容文件不会再传：补传前按偏好（已不包含）丢弃。
+    ErrorLogService.instance.log('deleteSrsDonationContent', e, stack);
+  }
+  return status;
 }
 
 /// 撤回后删掉本机全部待补传文件（服务端那边一并删了）。

@@ -67,6 +67,15 @@ final Provider<SrsDonationPrefsState> srsDonationPrefsProvider =
 /// [SrsDonationStatusNotifier.set] 写入服务端回的状态，失败时「重试」= `ref.invalidate`。
 /// 取到状态后顺手补传上次没传上的附加文件 / 内容文件（[retrySrsDonationPendingUploads]，失败不影响状态；
 /// 内容文件只在用户仍选着「包含词与查词数据」时补传）。
+/// 当前 profile 的捐赠身份（donorId / donorKey，由复习库的 profileUid 派生）；没有复习库为 null。
+/// 状态查询与捐赠页的服务端操作（撤回、删内容文件）都从这里取，不各算一份。
+final FutureProvider<({String donorId, String donorKey})?>
+srsDonationIdentityProvider =
+    FutureProvider<({String donorId, String donorKey})?>((Ref ref) async {
+      final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
+      return store == null ? null : srsDonationIdentity(store.profileUid);
+    });
+
 final AsyncNotifierProvider<SrsDonationStatusNotifier, SrsDonationStatus?>
 srsDonationStatusProvider =
     AsyncNotifierProvider<SrsDonationStatusNotifier, SrsDonationStatus?>(
@@ -76,11 +85,10 @@ srsDonationStatusProvider =
 class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
   @override
   Future<SrsDonationStatus?> build() async {
-    final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
-    if (store == null) return null;
-    final ({String donorId, String donorKey}) id = srsDonationIdentity(
-      store.profileUid,
+    final ({String donorId, String donorKey})? id = await ref.watch(
+      srsDonationIdentityProvider.future,
     );
+    if (id == null) return null;
     final SrsDonationClient client = ref.read(srsDonationClientProvider);
     final SrsDonationStatus remote = await client.status(
       donorId: id.donorId,
