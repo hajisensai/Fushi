@@ -12,7 +12,6 @@ import 'package:fushi/src/sync/playback_position_conflict_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'interconnect_role_fixture.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
@@ -28,6 +27,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+import 'interconnect_role_fixture.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-2506：互联通道的冲突对比弹窗此前只看 host 上的 WebDAV 文件箱

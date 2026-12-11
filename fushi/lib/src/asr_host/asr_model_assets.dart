@@ -152,11 +152,14 @@ class AsrPackAsset extends ModelAsset {
     // 控制器，取消直接转给上游订阅。
     final Set<String> completed = <String>{};
     late final StreamSubscription<ModelDownloadEvent> sub;
+    // 上游已经结束时不再取消它：控制器关闭时也会走 onCancel，而结束事件要等 onCancel
+    // 返回的 future 完成才发给监听方；对已结束的 async* 订阅取消会让结束事件迟到。
+    bool upstreamDone = false;
     final StreamController<ModelAssetItemProgress> out =
         StreamController<ModelAssetItemProgress>(
           onPause: () => sub.pause(),
           onResume: () => sub.resume(),
-          onCancel: () => sub.cancel(),
+          onCancel: () => upstreamDone ? null : sub.cancel(),
         );
     out.onListen = () {
       sub = _download().listen(
@@ -176,7 +179,10 @@ class AsrPackAsset extends ModelAsset {
           if (!out.isClosed) out.addError(error, stackTrace);
           sub.resume();
         },
-        onDone: () => out.close(),
+        onDone: () {
+          upstreamDone = true;
+          out.close();
+        },
       );
     };
     return out.stream;
