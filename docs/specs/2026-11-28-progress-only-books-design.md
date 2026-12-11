@@ -2,7 +2,7 @@
 
 Status: design, decisions taken 2026-11-28 (section 12). Base: `develop` 357f7d1cc4. Schema: rebased onto develop's single unreleased step **v187** (segment 7). The original PR targeted v183; adoption was moved from `fushi_core` insert points to the engine (section 5.3, "Rebase onto develop").
 
-Kinds covered by this branch: book reading progress (EPUB / PDF / single-volume manga), audiobook positions, video positions. Chaptered manga chapter states are designed in section 7 but **not implemented**: under the agreed eligibility rule no chapter-state row is eligible (section 7.1), so it needs one more decision.
+Kinds covered: book reading progress (EPUB / PDF / single-volume manga), audiobook positions, video positions, and chapter states of online-source chaptered manga (section 7, v187 segment 10, external PR #4666).
 
 ## 1. Problem and what the code really does today
 
@@ -190,22 +190,46 @@ Wire keys: the existing keys (book key, audiobook `bookKey`, video uid). No sepa
 
 `_fetchCompareData` (`sync_compare_dialog.dart`) builds live book rows only for local books whose title is in the host's book listing. Under this feature a first-contact conflict can exist for a progress-only book (phone and desktop both read before their first sync). The dialog would show nothing — the phantom-conflict class this codebase has fixed repeatedly. Change: also build a live row when the host declares `progressOnly` and `progressOnlyEligibleBook(b)` holds; the same per-row fetch and resolution then apply, since `InterconnectBookProgressSync` is already the shared IO layer. Live audiobook rows for progress-only audiobooks are a follow-up: the dialog's audiobook column comes from the host audiobook listing (`_fetchLiveCompareExtras`), and an audiobook conflict is still reported by the sweep and resolvable through `playback_position_conflict_dialog.dart`, which works per key. `sync_compare_cli.dart` mirrors the dialog. Video conflicts go through `playback_position_conflict_dialog.dart`, which works per key and needs no listing change.
 
-## 7. Chaptered manga chapter states (designed, not implemented)
+## 7. Chaptered manga chapter states (online sources, v187 segment 10)
 
-### 7.1 Why not implemented
+Decision D1 = (a) (maintainer 2026-11-28, decision board `pr4665-chain`): online chaptered rows with a device-independent identity are eligible for this kind only. Implemented from external PR #4666 (samutw), redone on top of develop following the structure of #5063.
 
-`manga_chapter_states` rows exist only for shelf entries backed by an `OnlineMangaLibraryEntry` (`manga_fushi_page.dart` `_shelfChapterKey`): Mihon / Aidoku / web comics / Kavita / interconnect. Local manga volumes and mokuro files never write chapter states (their progress is the book-level `reader_positions`, covered by the book kind). Decision 2 excludes online-source rows from eligibility, and interconnect rows are on the host by definition, so **no chapter-state row is eligible**. Implementing the kind now would be dead code. Needs a decision (section 12, D1).
+### 7.1 Why chapter states and not the book-level position
 
-### 7.2 Design if online chaptered rows are allowed for this kind
+`manga_chapter_states` rows exist only for shelf entries backed by an `OnlineMangaLibraryEntry`. The BUG-5352 objection (book-level position = "page in the current chapter", no chapter identity) does not apply to chapter states: each row carries its own identity `(bookKey, chapterKey)`. Both parts are deterministic across devices for Mihon (`bookKey` from extension package + source id + series key; `chapterKey` = chapter url) and web comics (site host + series key; chapter URL). The book-level kind keeps excluding online rows.
 
-The BUG-5352 reason for excluding online rows applies to the **book-level** position (page in the current chapter, no chapter identity). Chapter states carry their own identity `(bookKey, chapterKey)`, and both parts are deterministic across devices for Mihon (`bookKey` from extension package + source id + series key; `chapterKey` = `chapter.url`) and web comics (site host + series key; chapter URL). So:
+### 7.2 Eligibility (`progressOnlyEligibleMangaChapters`, `progress_only_eligibility.dart`)
 
-- Eligible: chaptered `OnlineMangaLibraryEntry` rows of runtime `mihon`, `aidoku` (legacy, read-only data) and `web`. Not `interconnect` (host has it), not `kavita` (source id is a per-device server config id, and Kavita progress already syncs through the Kavita server).
-- Wire: the existing `/api/library/manga-chapter-progress/<bookKey>` GET / PUT, PUT body gains `createProgressOnly`; GET answers the record when the host has no such manga instead of 404. Capability `liveLibrary.progressOnlyMangaChapters`.
-- Storage: `progress_only_manga_chapters (book_key, chapter_key, last_page, last_fraction, page_count, read_at, updated_at, created_at)`, PK `(book_key, chapter_key)`, own schema bump. Cap counted together with the other tables.
-- Merge: the existing per-chapter LWW `landMangaChapterStates` / `mangaChapterStateReplaces`, applied to the record rows; no three-way baseline (the chapter sync never had one).
-- Adoption: `insertEpubBook` (online shelf rows are inserted through it) moves the rows into `manga_chapter_states` for the new `uid`, per chapter newer `updatedAt` wins.
-- Client: `InterconnectMangaChapterSync.hostBookKeyOf` returns the row's own `bookKey` for eligible rows when the host declares the bit; `syncOne` unchanged otherwise.
+- Eligible: chaptered (`MangaChapteredProgress`) rows of runtime `mihon` or `web` whose `bookKey` equals the identity-derived key (`onlineMangaBookKeyOf`). A row with a key that cannot be re-derived would only leave an orphan record on the host.
+- Not eligible: `aidoku` (runtime removed, frozen rows only), `kavita` (source id is a per-device server config id, and progress already goes back to the Kavita server), `interconnect` (the host has the item; the existing chapter sync handles it), local volumes (book-level kind).
+
+### 7.3 Wire
+
+- Same route `/api/library/manga-chapter-progress/<bookKey>`. GET answers the record when the host has no such series (404 when neither). PUT body gains `createProgressOnly` (`kLiveCreateProgressOnlyKey`) and an optional display `title` (`kMangaChapterProgressTitleKey`). A refused creation (cap) answers `200 {"states": {}, "progressOnlyLimitReached": true}`. Old clients update an existing record but never create one.
+- Capability `liveLibrary.progressOnlyMangaChapters` (`HostCapability.progressOnlyMangaChapters`, appended to the single registry). It comes from the library module table slot `progressOnlyMangaChapters` (`ProgressOnlyMangaChapterHost`, implemented by the manga module); the server does no type probing. The client only sends PUTs for a series the host lacks after the host declares the bit: an old host takes a PUT on this path as a WebDAV file write.
+
+### 7.4 Storage (v187, segment 10)
+
+- `progress_only_manga_series (book_key PK, title, created_at)`: one row per series, the unit the shared cap counts.
+- `progress_only_manga_chapters (book_key, chapter_key, last_page, last_fraction, page_count, read_at, updated_at, viewed_at)`, PK `(book_key, chapter_key)`: same columns as `manga_chapter_states` (including `viewed_at`, merged as max like the real table).
+- Both device-local in backups; created by segment 10 of the v187 runner under a table-existence guard.
+
+### 7.5 Host
+
+- Merge: the same per-chapter register order (`MangaChapterRegister`) and the same stamp cap as the real chapter states (`landProgressOnlyMangaChapters`). Decision, cap check and creation run under the sync-state lock in one transaction.
+- Adoption: same triggers as books / audiobooks / videos (section 5.3). The record lands in the real series through the chapter-state store `MangaProgressStore` (`landMangaChapterStates`, newer `updatedAt` wins per chapter, landings broadcast to open chapter sessions), then both record tables lose the key. A single-volume row with the same key cannot take chapter states; the record is dropped.
+- Admin: kind `manga_chapters`, one row per series (title, chapter count, read count); deleting removes the series with all its chapters.
+
+### 7.6 Client
+
+- `InterconnectMangaChapterSync.syncProgressOnly`: per-chapter LWW against the host's same-key series or its record. GET 404 with local chapter states pushes with `createProgressOnly` only when the host declares the bit.
+- Sweep (`_syncMangaChapterProgressLive`): eligible rows sync when the bit is supported; otherwise, if one of them has local chapter states, the peer gap `progressOnlyMangaChapters` is noted once per round. A full host goes into the shared limit report. The exit-book path syncs eligible rows too.
+
+### 7.7 Maintainer questions from PR #4666, resolved
+
+1. Series titles are stored on the host so the admin page is readable (keys are digests). The title is display-only and never used for matching.
+2. The cap counts one record per series, shared with the other kinds' 20 000 limit. No per-series chapter limit.
+3. The sweep does one GET per eligible series per round, the same as the existing interconnect chapter sweep. A batch read is a possible follow-up if large shelves show it matters.
 
 ## 8. Admin surface (cleanup)
 
@@ -271,4 +295,4 @@ The fat-core rule targets new **computational** subsystems that own state and lo
 
 Remaining:
 
-- **D1 (chapter states).** Decisions 2's eligibility leaves no eligible chapter-state row (7.1). Options: (a) allow online chaptered rows with device-independent identity (Mihon / Aidoku / web) for this kind only, as designed in 7.2; (b) drop the chapter-state kind. Recommendation: (a), as a follow-up commit or stacked PR — the BUG-5352 objection does not apply to chapter states.
+- **D1 (chapter states).** Resolved: (a), implemented in section 7.
