@@ -159,6 +159,162 @@ Future<VideoDownloadSubscriptionRow> _waitForSubscription(
 }
 
 void main() {
+  // pr5092-sub-episode-space：发布组从 [00] 起编，库内 [00]..[10] 已对齐成规范
+  // E01..E11。订阅只用规范编号一个空间：新发布 [11] 是 E12（要下），[10] 是 E11
+  // （已在库，不重下）；按旧发布编号存的存量条目迁到规范编号后判断照旧一致。
+  group('订阅条目与存在判据共用规范集号（零起编号发布组）', () {
+    Future<void> seedLegacyItems(FushiDatabase database, String id) async {
+      // 旧版按发布编号成键：[01]..[10] → S01E01..S01E10（[00] 在旧版被丢弃）。
+      for (int release = 1; release <= 10; release++) {
+        await database.upsertVideoDownloadSubscriptionItem(
+          VideoDownloadSubscriptionItemsCompanion.insert(
+            subscriptionId: id,
+            logicalItemKey: 'S01E${release.toString().padLeft(2, '0')}',
+            resourceProvider: _nyaaProviderId,
+            selectedResourceId: 'legacy-$release',
+            title: _zeroBasedReleaseTitle(release),
+            season: const Value<int?>(1),
+            episode: Value<int?>(release),
+            status: const Value<String>(
+              VideoDownloadSubscriptionItemStatus.processed,
+            ),
+            discoveredAt: _nowAt,
+            updatedAt: _nowAt,
+          ),
+        );
+      }
+    }
+
+    Future<
+      ({
+        List<VideoDownloadEnqueueRequest> enqueued,
+        List<VideoDownloadSubscriptionItemRow> items,
+      })
+    >
+    runCheck({required bool legacyItems}) async {
+      const String id = 'zero-based';
+      final FushiDatabase database = await _openDatabase();
+      final int sourceId = await _insertVideoSource(database);
+      await _insertSubscription(
+        database,
+        id: id,
+        sourceId: sourceId,
+        resourceProvider: 'nyaa',
+        mediaKind: 'tv',
+        discoveryCategory: 'anime',
+        filters: <String, Object?>{
+          'strict': true,
+          'releaseGroup': 'SubsPlease',
+          'resolution': '1080p',
+          'trustedOnly': true,
+        },
+      );
+      await _insertZeroBasedAlignedWork(
+        database,
+        sourceId: sourceId,
+        externalId: 'media-$id',
+      );
+      if (legacyItems) await seedLegacyItems(database, id);
+      final List<VideoDownloadEnqueueRequest> enqueued =
+          <VideoDownloadEnqueueRequest>[];
+      final VideoDownloadSubscriptionService service = _service(
+        database: database,
+        provider: _FakeResourceProvider(
+          id: _nyaaProviderId,
+          candidates: <VideoResourceCandidate>[
+            for (final int release in <int>[9, 10, 11])
+              _candidate(
+                remoteId: 'release-$release',
+                mediaTitle: _zeroBasedReleaseTitle(release),
+              ),
+          ],
+        ),
+        enqueue: (VideoDownloadEnqueueRequest request) async {
+          enqueued.add(request);
+          return _persistFakeJob(
+            database,
+            request,
+            'job-${request.resource.remoteId}',
+          );
+        },
+      );
+
+      await service.checkNow();
+
+      return (
+        enqueued: enqueued,
+        items: await database.getVideoDownloadSubscriptionItems(id),
+      );
+    }
+
+    test('新发布 [11] 识别为 E12 并下载，[10] 不重下', () async {
+      final ({
+        List<VideoDownloadEnqueueRequest> enqueued,
+        List<VideoDownloadSubscriptionItemRow> items,
+      })
+      result = await runCheck(legacyItems: false);
+
+      expect(
+        result.enqueued.map((VideoDownloadEnqueueRequest r) {
+          return (r.resource.remoteId, r.media.episode);
+        }),
+        <(String, int?)>[('release-11', 12)],
+      );
+      final Map<String, VideoDownloadSubscriptionItemRow> byKey =
+          <String, VideoDownloadSubscriptionItemRow>{
+            for (final VideoDownloadSubscriptionItemRow item in result.items)
+              item.logicalItemKey: item,
+          };
+      expect(byKey.keys.toSet(), <String>{'S01E10', 'S01E11', 'S01E12'});
+      expect(byKey['S01E10']!.title, _zeroBasedReleaseTitle(9));
+      expect(
+        byKey['S01E10']!.status,
+        VideoDownloadSubscriptionItemStatus.skipped,
+      );
+      expect(byKey['S01E11']!.title, _zeroBasedReleaseTitle(10));
+      expect(
+        byKey['S01E11']!.status,
+        VideoDownloadSubscriptionItemStatus.skipped,
+      );
+      expect(byKey['S01E12']!.title, _zeroBasedReleaseTitle(11));
+      expect(byKey['S01E12']!.episode, 12);
+      expect(byKey['S01E12']!.jobId, 'job-release-11');
+    });
+
+    test('按发布编号存的存量条目迁到规范编号，判断与新条目一致', () async {
+      final ({
+        List<VideoDownloadEnqueueRequest> enqueued,
+        List<VideoDownloadSubscriptionItemRow> items,
+      })
+      result = await runCheck(legacyItems: true);
+
+      expect(
+        result.enqueued.map(
+          (VideoDownloadEnqueueRequest r) => r.resource.remoteId,
+        ),
+        <String>['release-11'],
+      );
+      final Map<String, VideoDownloadSubscriptionItemRow> byKey =
+          <String, VideoDownloadSubscriptionItemRow>{
+            for (final VideoDownloadSubscriptionItemRow item in result.items)
+              item.logicalItemKey: item,
+          };
+      // [01]..[10] 迁到 E02..E11，[11] 新建在 E12；E01 归 [00]，没有条目。
+      expect(byKey.keys.toSet(), <String>{
+        for (int e = 2; e <= 12; e++) 'S01E${e.toString().padLeft(2, '0')}',
+      });
+      for (int release = 1; release <= 10; release++) {
+        final VideoDownloadSubscriptionItemRow item =
+            byKey['S01E${(release + 1).toString().padLeft(2, '0')}']!;
+        expect(item.title, _zeroBasedReleaseTitle(release));
+        expect(item.selectedResourceId, 'legacy-$release');
+        expect(item.season, 1);
+        expect(item.episode, release + 1);
+        expect(item.status, VideoDownloadSubscriptionItemStatus.processed);
+      }
+      expect(byKey['S01E12']!.jobId, 'job-release-11');
+    });
+  });
   // BUG-4270：同一 infohash 已被别的 provider / remoteId（AI 下视频、发现页、
   // 另一个索引器）建的任务管着。订阅认既有任务只有一套判据：预扫描按 infohash
   // 也能认出它，且 AlreadyQueued 只是并发竞态的兜底；两条路都走同一段生命周期
@@ -1988,6 +2144,83 @@ void main() {
     expect(enqueued, 0);
   });
 }
+
+/// 从 `[00]` 起编的在播剧：库里 `[00]..[10]` 已入库，并经零起对齐绑到规范
+/// `S01E01..S01E11`（绑定是刮削协调器落库的结果，这里直接写）。
+Future<void> _insertZeroBasedAlignedWork(
+  FushiDatabase database, {
+  required int sourceId,
+  required String externalId,
+}) async {
+  final int collectionId = await database.createMediaCollection(
+    'Example Show',
+    collectionType: 'playlist',
+  );
+  final List<String> bookUids = <String>[];
+  for (int i = 0; i <= 10; i++) {
+    final String fileName =
+        '[SubsPlease] Example Show - ${i.toString().padLeft(2, '0')} [1080p].mkv';
+    final String bookUid = 'video/zero-based-$i';
+    bookUids.add(bookUid);
+    await database.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(bookUid),
+        title: Value<String>(fileName),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:\\Videos\\Example Show\\$fileName'),
+        ),
+        sourceId: Value<int?>(sourceId),
+      ),
+    );
+    await database.addToCollection(collectionId, MediaKind.video, bookUid);
+  }
+  final int workId = await database.upsertVideoMetadataWork(
+    VideoMetadataWorksCompanion.insert(
+      collectionId: Value<int?>(collectionId),
+      mediaType: 'tv',
+      title: 'Example Show',
+      updatedAt: _nowAt,
+    ),
+  );
+  await database.replaceVideoMetadataProviderIdentities(
+    workId: workId,
+    identities: <VideoMetadataProviderIdentitiesCompanion>[
+      VideoMetadataProviderIdentitiesCompanion.insert(
+        identityKey: 'work:$workId:anilist',
+        provider: 'anilist',
+        externalId: externalId,
+        isPrimary: const Value<bool>(true),
+        updatedAt: _nowAt,
+      ),
+    ],
+  );
+  await database
+      .replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
+        VideoMetadataSeasonsCompanion.insert(
+          workId: workId,
+          seasonNumber: 1,
+          title: const Value<String?>('Season 1'),
+          updatedAt: _nowAt,
+        ),
+      ]);
+  final int seasonId = (await database.getVideoMetadataSeasons(
+    workId,
+  )).single.id;
+  await database
+      .replaceVideoMetadataEpisodes(seasonId, <VideoMetadataEpisodesCompanion>[
+        for (int i = 0; i < 12; i++)
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: seasonId,
+            bookUid: Value<String?>(i <= 10 ? bookUids[i] : null),
+            episodeNumber: i + 1,
+            title: Value<String?>('Episode ${i + 1}'),
+            updatedAt: _nowAt,
+          ),
+      ]);
+}
+
+String _zeroBasedReleaseTitle(int episode) =>
+    '[SubsPlease] Example Show - ${episode.toString().padLeft(2, '0')} [1080p]';
 
 VideoResourceCandidate _candidate({
   String providerId = 'nyaa',
