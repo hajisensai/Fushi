@@ -418,17 +418,11 @@ extension _VideoRemoteControl on _VideoFushiPageState {
     final ({String bookUid, int ms}) historyAnchor = _libraryAnchorAt(
       cue.startMs,
     );
-    final VideoMiningHistorySnapshot history =
-        VideoMiningHistorySnapshot.capture(
-          fields: fields,
-          sentence: sentence,
-          documentTitle: _title ?? _activeBookUid,
-          bookKey: historyAnchor.bookUid,
-          sectionIndex: _favoriteSectionIndex,
-          cueStartMs: historyAnchor.ms,
-          cueEndMs: historyAnchor.ms + (cue.endMs - cue.startMs),
-          dateKey: statTodayKey(),
-        );
+    // 制卡历史的页面状态（标题 / 集号）与制卡时刻在冻结前同步取下；统计日要读库里的
+    // 历法偏好（async），放到 [_mineVideoCard] 冻结之后按这一刻解析。
+    final String historyTitle = _title ?? _activeBookUid;
+    final int? historySectionIndex = _favoriteSectionIndex;
+    final DateTime minedAt = DateTime.now();
     final FushiDatabase historyDb = appModel.database;
     // 已在 [parseVideoRemoteMineRequest] 里清洗（只留词典资源根内的路径）。
     final String dictionaryMedia = fields['dictionaryMedia'] ?? '';
@@ -455,6 +449,17 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       writeFieldsMedia: () => writeDictionaryMediaCache(dictionaryMedia),
     );
     if (result.ankiConnect) {
+      final VideoMiningHistorySnapshot history =
+          VideoMiningHistorySnapshot.capture(
+            fields: fields,
+            sentence: sentence,
+            documentTitle: historyTitle,
+            bookKey: historyAnchor.bookUid,
+            sectionIndex: historySectionIndex,
+            cueStartMs: historyAnchor.ms,
+            cueEndMs: historyAnchor.ms + (cue.endMs - cue.startMs),
+            dateKey: await historyDb.resolveActiveStatDateKey(minedAt),
+          );
       await _recordMinedSentenceForVideo(history, result.noteId, db: historyDb);
     }
     return <String, Object?>{

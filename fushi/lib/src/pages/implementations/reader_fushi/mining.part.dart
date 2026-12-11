@@ -604,9 +604,10 @@ extension _ReaderMining on _ReaderFushiPageState {
       final int section =
           context.sourceLink?.chapterIndex ?? _favoriteSectionIndex;
       final ({int offset, int length})? sentenceRange = _selection.studySpan;
-      await appModel.database.addMinedSentence(
+      final FushiDatabase db = appModel.database;
+      await db.addMinedSentence(
         source: kStatSourceBook,
-        dateKey: statTodayKey(),
+        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
         expression: fields['expression'] ?? '',
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',

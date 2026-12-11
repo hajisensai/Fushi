@@ -869,7 +869,8 @@ Future<_PhaseResult> _runVariant(
   // ── 开书前：排版 + 有声书设置 + 位置重置到起点 cue ──────────────────────────
   await _applyReaderLayout(appModel, v);
   await audio.updateFollowAudio(bookKey: bookKey, value: true);
-  await audio.updateImagePauseSec(bookKey: bookKey, sec: v.imagePauseSec);
+  // 「图片暂停」是全局设置（拍板台 SKqOPc00k6），不再按书存。
+  await appModel.prefsRepo.setAudiobookImagePauseSec(v.imagePauseSec);
   await audio.updateSpeed(bookKey: bookKey, speed: _speed);
   await audio.updatePositionMs(
     bookKey: bookKey,
@@ -900,7 +901,7 @@ Future<_PhaseResult> _runVariant(
     'idx=${controller.currentCueIdx} '
     'cueNs=${controller.currentCue == null ? null : _frag(controller.currentCue!)?.normCharStart} '
     'follow=${controller.followAudio.value} '
-    'imagePauseSec=${controller.imagePauseSec.value} speed=$_speed '
+    'imagePauseSec=${controller.imagePauseSec} speed=$_speed '
     'continuous=${ReaderFushiSource.readerSettings?.isContinuousMode}',
   );
 

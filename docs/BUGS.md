@@ -44,10 +44,19 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5305 条。点号进各自文件。
+> 共 5314 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6040](bugs/BUG-6040-legacy-download-backend-unconfigured-white-screen.md) | ✅ | ✅ | legacy-download-backend-unconfigured-white-screen |
+| [BUG-6039](bugs/BUG-6039-feedback-pending-attachments-never-auto-retried.md) | ✅ | ✅ | feedback-pending-attachments-never-auto-retried |
+| [BUG-6038](bugs/BUG-6038-widget-profile-stat-window.md) | ✅ | ✅ | 钉在非激活配置上的桌面小组件按激活配置的周起始日 / 统计日界算 |
+| [BUG-6037](bugs/BUG-6037-srtbook-rebuild-anchor-drift.md) | ✅ | ✅ | srtbook-rebuild-anchor-drift |
+| [BUG-6036](bugs/BUG-6036-popup-ui-text-dictionary-font.md) | ✅ | ✅ | 查词弹窗里的界面文案（「未找到搜索结果」等）用了词典字体而不是软件界面字体 |
+| [BUG-6035](bugs/BUG-6035-novel-illustration-pages-blank-skip.md) | ✅ | ✅ | novel-illustration-pages-blank-skip |
+| [BUG-6034](bugs/BUG-6034-device-capability-prefs-synced.md) | ✅ | ✅ | 取决于本机引擎 / 硬件的偏好随 Profile、设置同步、备份带到别的设备 |
+| [BUG-6033](bugs/BUG-6033-lyrics-follow-pill-lookup.md) | ✅ | ✅ | lyrics-follow-pill-lookup |
+| [BUG-6032](bugs/BUG-6032-win32-native-window-menu.md) | ✅ | ✅ | Windows 主窗口会弹出 Win32 原生窗口菜单（还原 / 移动 / 大小 / 最小化 / 最大化 / 关闭） |
 | [BUG-6031](bugs/BUG-6031-sched-remote-booking-past-room-waits-forever.md) | ✅ | ✅ | 调度器按 key 的实测预约远端批次，超过节点 room 时空节点也放不下，作业按「等内存」无限排队 |
 | [BUG-6030](bugs/BUG-6030-dist-batch-aborted-run-unstarted-suites-red.md) | ✅ | ✅ | dist 批次里某个 flutter test 进程中途退出（255、无 done），没开跑的 suite 被门记成 never started 新红 |
 | [BUG-6029](bugs/BUG-6029-dist-worker-locked-native-asset-never-started.md) | ✅ | ✅ | dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红 |

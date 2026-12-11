@@ -182,7 +182,7 @@
   "feedback_new": "Nouveau retour",
   "feedback_new_reply": "Nouvelle réponse",
   "feedback_pending_attachments": "Pièces jointes pas encore envoyées : ${n}",
-  "feedback_pending_dropped": "${n} pièce(s) jointe(s) ont été refusées ou ont expiré (les pièces jointes ne peuvent être ajoutées que dans les 24 heures suivant l'envoi).",
+  "feedback_pending_dropped": "${n} pièce(s) jointe(s) ont été refusées ou ont expiré (les pièces jointes ne peuvent être ajoutées que dans les ${days} jours suivant l'envoi).",
   "feedback_pending_quota": "${n} pièce(s) jointe(s) en attente : la limite d'envoi du jour est atteinte. Appuyez sur Réessayer l'envoi après ${time}.",
   "feedback_pending_retry": "Réessayer l'envoi",
   "feedback_pending_retry_done": "${n} pièce(s) jointe(s) envoyée(s).",

@@ -1267,18 +1267,16 @@ Future<void> openInterconnectPairingPage(SettingsContext ctx) async {
 
 /// 「制卡到已配对设备」两项（开关 + 目标）。它们的前置条件、目标设备、失效条件都由
 /// 互联决定，所以定义留在本文件（私有状态与 helper 在此），由制卡分类的「卡片去向」
-/// 摆放。显隐与制卡是否真的转发读同一个判据 [mineToServerApplies]（互联模块开着、互联
+/// 摆放。显隐与制卡是否真的转发读同一个判据 [kMineToServerApplicability]（互联模块开着、互联
 /// 已启用、本机不是 host）：开关藏起来的时候它也不起作用（#4911）。
 List<SettingsItem> buildMineToServerItems() {
-  bool available(SettingsContext ctx) =>
-      mineToServerApplies(ctx.appModel.moduleVisibility, ctx.prefs);
   return <SettingsItem>[
     SettingsSwitchItem(
       id: 'interconnect.mine_to_server',
       title: t.anki_mine_to_server,
       subtitle: t.anki_mine_to_server_hint,
       icon: FushiIcons.ankiCard,
-      visible: available,
+      applicability: kMineToServerApplicability,
       value: (SettingsContext ctx) => ctx.appModel.prefsRepo.mineToServerSwitch,
       onChanged: (SettingsContext ctx, bool value) =>
           ctx.appModel.prefsRepo.setMineToServer(value),
@@ -1289,8 +1287,9 @@ List<SettingsItem> buildMineToServerItems() {
       id: 'interconnect.mine_to_server_target',
       title: t.anki_mine_to_server_target,
       icon: FushiIcons.ankiCard,
+      applicability: kMineToServerApplicability,
       visible: (SettingsContext ctx) =>
-          available(ctx) && ctx.appModel.prefsRepo.mineToServerSwitch,
+          ctx.appModel.prefsRepo.mineToServerSwitch,
       subtitleBuilder: (SettingsContext ctx) =>
           mineToServerTargetSubtitle(_mineTargetAccess(ctx.appModel)),
       onTap: (SettingsContext ctx) async {

@@ -245,6 +245,12 @@ import '../helpers/source_corpus.dart';
 /// `settings_schema_custom_layouts`（设置 schema 整族本就经 AppModel 在环里，同 2026-11-20）。
 /// 降到 591，上限随之下调。
 ///
+/// 2026-12-10 integ/decisions-1210 合流实测 592（+1）：播放页「音乐设置」面板
+/// `music_settings_panel`（渲染设置 schema 整族，本就经 AppModel 在环里，被歌词页 import）进环。
+/// 不调上限，拆一条底层边：快捷键偏好 `shortcut_preferences` 只为写回一条偏好 import 了
+/// `ReaderFushiSource`（`saveShortcutRegistry` 经 `setPreference`），改成与读侧
+/// `loadShortcutRegistry` 同收 `PrefsCore` 后出环，仍是 591。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
 const int kMaxCycleFiles = 591;

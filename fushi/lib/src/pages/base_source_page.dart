@@ -38,7 +38,6 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
@@ -2086,7 +2085,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       reading: reading,
       glossary: fields['glossary'] ?? '',
       sourceType: dictionarySourceType,
-      dateKey: statTodayKey(),
+      dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
       bookKey: favIdentity?.bookKey,
       title: favIdentity?.title ?? '',
       sentence: favContext?.sentence ?? '',

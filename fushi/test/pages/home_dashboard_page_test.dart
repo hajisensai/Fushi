@@ -91,6 +91,11 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/video_progress_seed.dart';
 import '../helpers/book_stream_overrides.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 首页仪表盘布局回归：**宽屏（PC/横屏）曾因把 stretch/Expanded 的 Row 直接放进纵向
 /// ListView（高度无界）而在 layout 阶段抛「BoxConstraints forces an infinite height」，
 /// 导致整页空白**。本测试锁死宽/窄两分支渲染都不抛异常、各区块结构可见。
@@ -3722,6 +3727,7 @@ void main() {
     final int daysLeft = studyGoalWindowDays(
       StudyGoalPeriod.weekly,
       today,
+      calendar: _kCal,
     ).where((String k) => k.compareTo(today) >= 0).length;
     final int share = (5000 + daysLeft - 1) ~/ daysLeft;
     final Text status = tester.widget<Text>(
@@ -4143,7 +4149,7 @@ void main() {
     ]);
     // 本月 1 日在本周之前时，在那天再读 500 字：月目标分子必须算进去（首页 / 小组件
     // 同口径）；月初几天本月 1 日落在本周里，旧实现也读得到，只验同口径。
-    final StatWindow w = StatWindow(DateTime.now());
+    final StatWindow w = StatWindow(DateTime.now(), _kCal);
     final String monthFirst = '${w.todayKey.substring(0, 8)}01';
     int monthChars = 800;
     if (monthFirst != w.todayKey) {
@@ -4197,7 +4203,7 @@ void main() {
     // 从没有目标开始（删光过）：经典外观的「设定目标」入口。
     await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
     // 本周一（若今天不是周一）再读 500 字：周目标分子要把它算进去，日目标不算。
-    final StatWindow w = StatWindow(DateTime.now());
+    final StatWindow w = StatWindow(DateTime.now(), _kCal);
     final int weekChars = w.weekFromKey == w.todayKey ? 800 : 800 + 500;
     if (w.weekFromKey != w.todayKey) {
       await seedLegacyReading(

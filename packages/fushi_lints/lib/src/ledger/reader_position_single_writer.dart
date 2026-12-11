@@ -139,6 +139,12 @@ abstract final class ReaderPositionWriters {
       '作品页给单章漫画标已读 / 未读：章状态仓按形态转交书级进度仓（读完标记随同一事务）',
     ),
     Allowance(
+      'packages/fushi_engine/lib/media/audiobook/subtitle_body_anchor_remap.dart',
+      commitKind,
+      1,
+      '字幕书正文按 cue 重建后按句子迁移阅读位置（RelocatedProgressWrite：同一位置换坐标，行未被改过才写、时间戳原样）',
+    ),
+    Allowance(
       'fushi/lib/src/media/library_progress_reset.dart',
       commitKind,
       1,

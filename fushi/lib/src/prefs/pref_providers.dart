@@ -57,3 +57,21 @@ final ProviderFamily<int, PrefsSnapshotCause> prefsSnapshotEpochProvider =
       ref.onDispose(() => epoch.removeListener(onChanged));
       return epoch.value;
     });
+
+/// 激活配置的统计历法（「今日」从几点开始 + 一周从星期几开始）。界面与装配方取激活配置
+/// 历法的**唯一** Riverpod 入口：只在这两个键的生效值变了时重算（[StatCalendar] 按值
+/// 相等，依赖方只在历法真变了时跟着变）。偏好没装载就读抛，与 [prefsCoreProvider] 同一
+/// 判据。非激活配置（钉到别的配置的小组件）从那份配置的设置视图取，不走这里。
+final Provider<StatCalendar> activeStatCalendarProvider =
+    Provider<StatCalendar>((Ref<StatCalendar> ref) {
+      for (final String key in StatCalendar.prefKeys) {
+        ref.watch(prefRawProvider(key));
+      }
+      return StatCalendar.fromPrefs(ref.watch(prefsCoreProvider));
+    });
+
+/// 长寿回调（学习时钟的段 dateKey、会话控制器）用的激活配置统计历法读取器：绑在
+/// [container] 上、每次现取（用户中途改日界，下一段即按新的），页面卸载后时钟收尾
+/// flush 照样能调——不经 `WidgetRef`（卸载后不能再读）。
+StatCalendar Function() activeStatCalendarReader(ProviderContainer container) =>
+    () => container.read(activeStatCalendarProvider);

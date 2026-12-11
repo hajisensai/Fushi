@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -257,9 +258,16 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// **不做分词**——与视频字幕查词（取到句尾逐字查）同构。
   static const int _kLookupWindow = 30;
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
     // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
     onTeardown(_presence.close);
     WidgetsBinding.instance.addObserver(this);
@@ -375,6 +383,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // v92：唯一时钟（同 EPUB 侧）；空闲门 + 生命周期前台门只对阅读面生效。
     _studyClock ??= StudyClock(
       database: db,
+      calendar: _activeStatCalendar,
       mediaKind: kActivityMediaBook,
       mediaKey: widget.bookKey,
       title: row.title,

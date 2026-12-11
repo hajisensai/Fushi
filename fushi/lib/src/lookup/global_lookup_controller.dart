@@ -56,7 +56,6 @@ import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
         PopupSettingsOptions,
         PopupStaticSettingsJs,
         buildPopupStaticSettingsJs;
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show popupSideSwipeDismissAllowed, popupTopPullDismissAllowed;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
@@ -78,7 +77,7 @@ import 'package:fushi/src/storage/legacy_support_dir_migration.dart'
     show kFushiLinuxApplicationId;
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame;
+    show FushiDatabase, kStatSourceBook, kStatSourceGame;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show DictionaryMediaRequest, parseDictionaryMediaUrl;
@@ -2901,11 +2900,14 @@ class GlobalLookupController {
     // best-effort：连同同步阶段（[AppModel.database] late 字段 getter 在 DB 未初始化时
     // 会抛 LateInitializationError）一起吞掉——查词计数是旁路埋点，绝不打断查词回复。
     try {
+      final FushiDatabase db = model.database;
+      final String sourceType = overlayStatSourceType();
       unawaited(
-        model.database
-            .addLookupCount(
-              sourceType: overlayStatSourceType(),
-              dateKey: statTodayKey(),
+        db
+            .resolveActiveStatDateKey(DateTime.now())
+            .then(
+              (String dateKey) =>
+                  db.addLookupCount(sourceType: sourceType, dateKey: dateKey),
             )
             .catchError((Object e, StackTrace st) {
               glog('lookup-count: EXCEPTION $e\n$st');

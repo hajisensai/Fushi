@@ -526,6 +526,9 @@ R.sharedMethods = function(C) {
     if (st.getPropertyValue('--chrome-top-inset') !== topPx + 'px') return false;
     if (st.getPropertyValue('--chrome-bottom-inset') !== bottomPx + 'px') return false;
     var box = this._imageMaxBox();
+    // 插图页块向尺寸只有翻页 shell 写（BUG-6035）；写过才比，连续 shell 不因它恒判「有变化」。
+    var pageBlock = st.getPropertyValue('--fushi-page-block-size');
+    if (pageBlock && pageBlock !== box.block + 'px') return false;
     return st.getPropertyValue('--fushi-image-max-width') === box.w + 'px' &&
         st.getPropertyValue('--fushi-image-max-height') === box.h + 'px';
   },
@@ -536,6 +539,10 @@ R.sharedMethods = function(C) {
     var turnFull = vertical ? cs.h : cs.w;
     var usedColW = parseFloat(getComputedStyle(document.body).columnWidth);
     var multicol = usedColW > 0 && usedColW < turnFull - 1;
+    // block：一页在块轴上的尺寸（竖排 = 页宽、横排 = 页高），翻页模式的插图页（BUG-6035，
+    // ReaderContentStyles.paginatedIllustrationPageCss）用它把插图块撑满一页再居中。与图片
+    // 上限同一处推导，对开 / 多栏 / chrome inset 变化时两者一起变。向下取整：撑满的块不得
+    // 因亚像素比列大而被挤成两页。
     if (vertical) {
       var h = multicol ? Math.round(usedColW) : cs.h;
       // 竖排对开：一页的宽 = multicol 行的块向尺寸 column-height（半个 content-box 宽），
@@ -543,10 +550,10 @@ R.sharedMethods = function(C) {
       // WebView 不支持 → 'auto' 或 undefined → NaN）时原样用整 content-box 宽。
       var spreadW = parseFloat(getComputedStyle(document.body).columnHeight);
       var w = spreadW > 0 && spreadW < cs.w ? spreadW : cs.w;
-      return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, h) };
+      return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, h), block: Math.max(1, Math.floor(w)) };
     }
     var w = multicol ? usedColW : cs.w;
-    return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, cs.h) };
+    return { w: Math.max(1, Math.floor(w * ratio)), h: Math.max(1, cs.h), block: Math.max(1, Math.floor(cs.h)) };
   },
   isFurigana: function(node) {
     return R.textSemantics.isFurigana(node);
@@ -1856,6 +1863,53 @@ R.imageReveal = function(C) {
 };
 
 /**
+ * 插图页的宿主标记（BUG-6035 复审）：翻页模式让 `.block-img-wrapper` 前后强制分页、块向撑满
+ * 一页（ReaderContentStyles.paginatedIllustrationPageCss）。插图常包在 `<p>` / `<div>` 里，
+ * 这些祖先在插图一侧的块向外边距 / 内边距 / 边框会和插图挤进同一页：强制分页后的外边距按
+ * 规范保留（段距设置 `p { margin-* !important }`、书自带段距），撑满一页的插图被挤出本页，
+ * 剩下只有这截边距的空白页；内边距（WebKit 分页的注音预留 `p { padding-block-start }`）
+ * 则在相邻两张插图之间单独占一页。`<p><img><br></p>` 的尾随 `<br>` 在插图后另起一行，
+ * 同样是一页空白。
+ *
+ * 这里沿 wrapper 往上标出「插图是它块首 / 块尾第一个有内容的东西」的祖先（到 body 为止），
+ * CSS 在翻页模式把这些祖先对应一侧的块向偏移清零，并隐藏插图与祖先边界之间的空 `<br>`，
+ * 让插图页上只剩插图。只加 class、不改文字节点，字符偏移不受影响；连续 / VN 不发这段 CSS。
+ */
+R.markIllustrationPageHosts = function(wrapper) {
+  function isTrivial(node) {
+    if (node.nodeType === 3 || node.nodeType === 4) return !/\S/.test(node.nodeValue);
+    if (node.nodeType !== 1) return true;
+    var tag = node.tagName.toLowerCase();
+    if (tag === 'script' || tag === 'style' || tag === 'template') return true;
+    if (/\S/.test(node.textContent)) return false;
+    return !node.querySelector('img, svg, image, video, canvas, iframe, object, embed, math, hr');
+  }
+  // el 一侧（dir = 'previousSibling' / 'nextSibling'）到父边界之间是否全是空东西；是就把其中
+  // 的元素（<br>、空 span）标成要隐藏。
+  function edgeClear(el, dir) {
+    var trivial = [];
+    for (var n = el[dir]; n; n = n[dir]) {
+      if (!isTrivial(n)) return false;
+      if (n.nodeType === 1) trivial.push(n);
+    }
+    trivial.forEach(function(t) { t.classList.add('fushi-illust-page-filler'); });
+    return true;
+  }
+  var atStart = true;
+  var atEnd = true;
+  var el = wrapper;
+  while (atStart || atEnd) {
+    var parent = el.parentElement;
+    if (!parent || parent === document.body || parent === document.documentElement) break;
+    atStart = atStart && edgeClear(el, 'previousSibling');
+    atEnd = atEnd && edgeClear(el, 'nextSibling');
+    if (atStart) parent.classList.add('fushi-illust-page-host-start');
+    if (atEnd) parent.classList.add('fushi-illust-page-host-end');
+    el = parent;
+  }
+};
+
+/**
  * 分页 / 连续 mode 的图片归类（block-img、svg 封面、迟到图片重锚），返回初次恢复要等的
  * promise 列表（TODO-1074：只等已完成的图，恒为空数组）。
  */
@@ -1886,6 +1940,7 @@ R.initImages = function(C) {
       swrap.className = 'block-img-wrapper';
       svg.parentNode.insertBefore(swrap, svg);
       swrap.appendChild(svg);
+      R.markIllustrationPageHosts(swrap);
       if (C.blurImages) _fushiBlurImage(svg);
     }
   });
@@ -1906,6 +1961,7 @@ R.initImages = function(C) {
       wrapper.className = 'block-img-wrapper';
       img.parentNode.insertBefore(wrapper, img);
       wrapper.appendChild(img);
+      R.markIllustrationPageHosts(wrapper);
       if (C.blurImages) _fushiBlurImage(img);
       return true;
     }

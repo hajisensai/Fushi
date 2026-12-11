@@ -767,6 +767,45 @@ void main([List<String> args = const <String>[]]) {
 
       /// Initialise error log service.
       await ErrorLogService.instance.init();
+      // 错误钩子在错误日志就绪后立刻装，早于首帧构建与 AppModel 初始化：首帧（根组件
+      // initState）与初始化途中的框架 / 平台异常都要落盘（BUG-6040：以前装在 main 末尾，
+      // 首帧构建抛错时日志里一个字都没有，用户只看到白屏）。
+      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收、
+      /// 再交宿主原有处理器展示（BUG-5965，[installTopLevelErrorHooks]，入口共用同一份），
+      /// 这里只管落盘。
+      installTopLevelErrorHooks(
+        onFlutterError: (FlutterErrorDetails details) {
+          final msg = details.exceptionAsString();
+          // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
+          // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
+          // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
+          if (details.silent) {
+            ErrorLogService.instance.logDiagnostic(
+              flutterErrorLogSource(details),
+              '$msg\n${details.stack}',
+            );
+            return;
+          }
+          // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
+          // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
+          ErrorLogService.instance.logFatal(
+            flutterErrorLogSource(details),
+            msg,
+            details.stack,
+          );
+        },
+
+        /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
+        /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
+        /// [runZonedGuarded] 的 onError——它们走 `PlatformDispatcher.onError`。此前没装
+        /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
+        /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
+        /// 引擎把它再当未处理崩溃上报。
+        onPlatformError: (Object error, StackTrace stack) {
+          ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
+          return true;
+        },
+      );
       // 这个进程是无界面拉起、在精简入口等过界面的：留一条证据（直接放行不写）。
       final String? headlessLaunchNote = lastHeadlessLaunchOutcome?.describe();
       if (headlessLaunchNote != null) {
@@ -885,6 +924,11 @@ void main([List<String> args = const <String>[]]) {
       /// [HomePage].
       StartupTimeline.mark('crash-gate');
       final appModel = container.read(appProvider);
+      // 「制卡提示」过滤器是进程级接线，装在这里（与弹窗入口对称），不挂在根组件的
+      // State 上。闭包每次现读：此刻偏好还没装载，当场读 prefsRepo 会抛
+      // PrefsNotLoadedError（BUG-6040）；制卡结果只在初始化完成后才会出现。
+      FushiToast.mineNoticeFilter = (MineToastStatus status) =>
+          container.read(preferencesRepositoryProvider).mineNoticeShown(status);
       // 反馈 biLEesNqWb（并入 TODO-2936 的「浏览器」媒体类型绑定）：扩展请求按哪份配置处理
       // ——扩展手动所选 > 「浏览器」绑定 > 跟随 App；都只影响扩展请求、按该配置的只读设置
       // 视图读设置，不切换 App 的激活配置。须在 initialise() 之前注入（server 在其内启动）。
@@ -974,184 +1018,162 @@ void main([List<String> args = const <String>[]]) {
       TtsChannel.onNativeHandlerAttached(
         appModel.rebindLocalAudioForNativeHandler,
       );
-      await appModel.initialise();
-      // 复习模块（SRS，默认关）的常驻装配：模块开着时装上 AnkiConnect 兼容端点、同步
-      // 后置步骤与自动优化调度；关着时 provider 为 null，什么也不装（零开销）。开关切换
-      // 时 provider 随 srsModuleEnabledProvider 重建 / 销毁。
-      StartupTimeline.mark('app-model-init');
-      installSrsAppRuntime(container);
-      // 拍板 hSZjfrcejt：BUG-5049 修复（6463f4cf00）之前制的小说卡出处存的是音频
-      // 匹配坐标，后台按卡上句子在原书里重定位、改写成阅读器坐标（一次性、幂等、
-      // 可中断续跑）。
-      scheduleCardSourceRelocationMigration(appModel.database);
-      // issue #1949：用户打开了「启动 Fushi 时自动启动 Anki」且本机 AnkiConnect
-      // 没在监听时拉起 Anki 桌面版；不等它就绪，不阻塞启动。
-      unawaited(
-        autoLaunchAnkiDesktopOnStartup(container.read(ankiRepositoryProvider)),
-      );
-      // 互联 P2P 隧道（原生库可用才装）：client 选路在直连全失败后经隧道兜底
-      // （docs/specs/2026-09-28-interconnect-remote-reach.md §5）。
-      installInterconnectP2pClient(SyncRepository(appModel.database));
-      // BUG-5068：已配对 host 换了网段（电脑改连手机热点）、存量直连地址全不通时，
-      // 选路先在局域网上按 hostId 做一次限时 mDNS 浏览找它的新地址，再建隧道。
-      final SyncRepository relocationRepo = SyncRepository(appModel.database);
-      final InterconnectLanRelocator relocator = InterconnectLanRelocator(
-        ownDeviceId: relocationRepo.getOrCreateDeviceId,
-        onBrowseStart: appModel.syncHost.syncServerController.registerDiscovery,
-        onBrowseEnd: appModel.syncHost.syncServerController.unregisterDiscovery,
-      );
-      appInterconnectLanRelocator = relocator;
-      installInterconnectLanRelocation(relocationRepo, relocator.urlsFor);
-      // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
-      // （与原文件同尺寸，有声书数百 MB）不会经 finally 删掉。启动时认领本进程的
-      // 临时槽位，顺带删掉已死进程的槽位（活进程的锁拿不到、不删），并清旧版本留在
-      // 系统临时目录根下的 obf_*。失败由 sweepStaleTemps 自己记错误日志。
-      unawaited(
-        ObfuscatingSyncBackend.sweepStaleTemps().then((int removed) {
-          if (removed > 0) {
-            debugPrint('[startup] removed $removed stale sync obf temp dirs');
-          }
-        }),
-      );
 
-      // ── 预热 WebView 引擎 ──────────────────────────────────────────────
-      // 用户还在看主页/书架时就把冷启动成本吃掉：~500-1500ms。
-      // 所有平台都等首帧光栅化 + 主线程空闲后再构造 HeadlessInAppWebView
-      // （runWebViewPrewarmWhenIdle）：桌面 WebView2 需要 Flutter view 已挂载；
-      // Android 插件在主线程同步初始化 chromium，首帧前跑会把首帧堵死、低端机
-      // 8s「no focused window」ANR（反馈 LQhvpnzzkz）。
-
-      // Windows/iOS 弹窗内联资产（popup.html/js/css ~300KB）异步预读：把 4 次
-      // 同步读盘从「第一次查词」路径挪到启动空闲期（内部平台门控，其它平台 no-op）。
-      unawaited(DictionaryPopupWebViewState.preloadInlinePopupAssets());
-
-      final bool isMobilePlatform = Platform.isAndroid || Platform.isIOS;
-      final bool isDesktopPlatform =
-          Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-      if (shouldPrewarmWebView(
-        isMobile: isMobilePlatform,
-        isDesktop: isDesktopPlatform,
-        lowMemory: appModel.prefsRepo.lowMemoryMode,
-      )) {
+      // BUG-6040：初始化失败（出错页 / 专屏）时 AppModel 的偏好与库都没装载，下面这批
+      // 装配一读就抛：以前它们紧跟在 initialise() 后无条件执行，抛出的异常把 main 剩下的
+      // 部分（当时排在最后的顶层错误钩子）一起跳过。改成只在初始化成功之后跑一次——首启
+      // 成功就地跑；失败后用户在出错页点重试、初始化转成功时再跑。
+      void wireAfterInitialised() {
+        // 复习模块（SRS，默认关）的常驻装配：模块开着时装上 AnkiConnect 兼容端点、同步
+        // 后置步骤与自动优化调度；关着时 provider 为 null，什么也不装（零开销）。开关切换
+        // 时 provider 随 srsModuleEnabledProvider 重建 / 销毁。
+        StartupTimeline.mark('app-model-init');
+        installSrsAppRuntime(container);
+        // 拍板 hSZjfrcejt：BUG-5049 修复（6463f4cf00）之前制的小说卡出处存的是音频
+        // 匹配坐标，后台按卡上句子在原书里重定位、改写成阅读器坐标（一次性、幂等、
+        // 可中断续跑）。
+        scheduleCardSourceRelocationMigration(appModel.database);
+        // issue #1949：用户打开了「启动 Fushi 时自动启动 Anki」且本机 AnkiConnect
+        // 没在监听时拉起 Anki 桌面版；不等它就绪，不阻塞启动。
         unawaited(
-          runWebViewPrewarmWhenIdle(
-            firstFrameRasterized:
-                WidgetsBinding.instance.waitUntilFirstFrameRasterized,
-            whenIdle: waitForUiIdle,
-            prewarm: () async {
-              // 预热持有的是进程级资源（一个 headless WebView = 一个 chromium
-              // renderer 子进程），销毁必须有确定终点，不能只挂在 onLoadStop 这条
-              // 成功路径上：回调不来就是永久泄漏一个 renderer，而 renderer 被 OOM
-              // kill 且 onRenderProcessGone 无人接管时，Android 默认会连整个 app
-              // 进程一起杀（CI Android appSmoke 连续 4 次死于此）。终点交给
-              // WebViewPrewarmSession 收口：载入完成 / 载入失败 / renderer 死亡 /
-              // 超时兜底，先到者胜、只 dispose 一次。
-              late final HeadlessInAppWebView warmup;
-              final WebViewPrewarmSession session = WebViewPrewarmSession(
-                disposeWebView: () => warmup.dispose(),
-                onFinished: (String reason) => debugPrint(
-                  '[Fushi] WebView engine pre-warm ended: $reason',
-                ),
-              );
-              try {
-                warmup = HeadlessInAppWebView(
-                  initialUrlRequest: URLRequest(url: WebUri('about:blank')),
-                  onLoadStop: (controller, url) async {
-                    // 100ms 让 onLoadStop 的回调栈先出栈再销毁：这是原实现就有的
-                    // 保守做法（桌面 WebView2 上在回调里同步 dispose 曾不稳），
-                    // 不是等待载入的重试窗口——真正的终点保证在 session 那边。
-                    await Future.delayed(const Duration(milliseconds: 100));
-                    await session.finish('loaded');
-                  },
-                  onReceivedError: (controller, request, error) =>
-                      session.finish('load error: ${error.type}'),
-                  // 接管 renderer 死亡：Android 侧只要注册了这个回调，
-                  // InAppWebViewClient 就返回 true，chromium 不再连坐杀 app 进程。
-                  onWebContentProcessDidTerminate: (controller) =>
-                      session.finish('webkit content process terminated'),
-                  onRenderProcessGone: (controller, detail) => session.finish(
-                    'renderer gone (didCrash=${detail.didCrash})',
-                  ),
-                );
-                await warmup.run();
-                session.armTimeout();
-              } catch (e) {
-                debugPrint('[Fushi] WebView warmup failed (non-fatal): $e');
-                await session.finish('run failed: $e');
-              }
-            },
+          autoLaunchAnkiDesktopOnStartup(
+            container.read(ankiRepositoryProvider),
           ),
         );
-      }
-
-      // TODO-617: start the global lookup overlay trigger on desktop (Windows MVP).
-      // After the first frame so the Flutter view / WebView2 host is attached.
-      if (isDesktopPlatform) {
+        // 互联 P2P 隧道（原生库可用才装）：client 选路在直连全失败后经隧道兜底
+        // （docs/specs/2026-09-28-interconnect-remote-reach.md §5）。
+        installInterconnectP2pClient(SyncRepository(appModel.database));
+        // BUG-5068：已配对 host 换了网段（电脑改连手机热点）、存量直连地址全不通时，
+        // 选路先在局域网上按 hostId 做一次限时 mDNS 浏览找它的新地址，再建隧道。
+        final SyncRepository relocationRepo = SyncRepository(appModel.database);
+        final InterconnectLanRelocator relocator = InterconnectLanRelocator(
+          ownDeviceId: relocationRepo.getOrCreateDeviceId,
+          onBrowseStart:
+              appModel.syncHost.syncServerController.registerDiscovery,
+          onBrowseEnd:
+              appModel.syncHost.syncServerController.unregisterDiscovery,
+        );
+        appInterconnectLanRelocator = relocator;
+        installInterconnectLanRelocation(relocationRepo, relocator.urlsFor);
+        // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
+        // （与原文件同尺寸，有声书数百 MB）不会经 finally 删掉。启动时认领本进程的
+        // 临时槽位，顺带删掉已死进程的槽位（活进程的锁拿不到、不删），并清旧版本留在
+        // 系统临时目录根下的 obf_*。失败由 sweepStaleTemps 自己记错误日志。
         unawaited(
-          Future(() async {
-            try {
-              await WidgetsBinding.instance.endOfFrame;
-              // 全局查词覆盖窗（app 外热键 / 鼠标侧键 / 手柄 / 离屏预热都依附它的
-              // start()）与 galgame 台词浮窗：门控判据见
-              // [startDesktopLookupSurfaces]——覆盖窗只看平台能力，不看查词模块。
-              //
-              // 「下次启动不再自启」的语义在这里是字面的：两个 start() 都只有单向
-              // 闩（`_started`）、生产路径没有 stop，所以关掉 games 模块要到下次
-              // 启动才真的不装 galgame 钩子；这正是用户选的「不切断进行中的任务」。
-              await startDesktopLookupSurfaces(appModel);
-            } on Exception catch (e, st) {
-              // 🔴 这里以前只有 debugPrint —— release 构建下它**无处可去**。于是这一整段
-              // 桌面查词启动链（全局查词覆盖窗 / galgame 台词浮窗）里任何一步抛异常，
-              // 都会静默地把后面全部跳过：用户看到的是"某个功能
-              // 就是不工作"，日志里一个字都没有。真机上正因为这个，galgame 台词浮窗控制器
-              // 没启动这件事查了很久才定位到。落盘记录，别再让启动失败无声无息。
-              glog('startup: global lookup chain FAILED (non-fatal): $e');
-              glog('startup: stack: $st');
-              debugPrint('[Fushi] global lookup start failed (non-fatal): $e');
+          ObfuscatingSyncBackend.sweepStaleTemps().then((int removed) {
+            if (removed > 0) {
+              debugPrint('[startup] removed $removed stale sync obf temp dirs');
             }
           }),
         );
+
+        // ── 预热 WebView 引擎 ──────────────────────────────────────────────
+        // 用户还在看主页/书架时就把冷启动成本吃掉：~500-1500ms。
+        // 所有平台都等首帧光栅化 + 主线程空闲后再构造 HeadlessInAppWebView
+        // （runWebViewPrewarmWhenIdle）：桌面 WebView2 需要 Flutter view 已挂载；
+        // Android 插件在主线程同步初始化 chromium，首帧前跑会把首帧堵死、低端机
+        // 8s「no focused window」ANR（反馈 LQhvpnzzkz）。
+
+        // Windows/iOS 弹窗内联资产（popup.html/js/css ~300KB）异步预读：把 4 次
+        // 同步读盘从「第一次查词」路径挪到启动空闲期（内部平台门控，其它平台 no-op）。
+        unawaited(DictionaryPopupWebViewState.preloadInlinePopupAssets());
+
+        final bool isMobilePlatform = Platform.isAndroid || Platform.isIOS;
+        final bool isDesktopPlatform =
+            Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+        if (shouldPrewarmWebView(
+          isMobile: isMobilePlatform,
+          isDesktop: isDesktopPlatform,
+          lowMemory: appModel.prefsRepo.lowMemoryMode,
+        )) {
+          unawaited(
+            runWebViewPrewarmWhenIdle(
+              firstFrameRasterized:
+                  WidgetsBinding.instance.waitUntilFirstFrameRasterized,
+              whenIdle: waitForUiIdle,
+              prewarm: () async {
+                // 预热持有的是进程级资源（一个 headless WebView = 一个 chromium
+                // renderer 子进程），销毁必须有确定终点，不能只挂在 onLoadStop 这条
+                // 成功路径上：回调不来就是永久泄漏一个 renderer，而 renderer 被 OOM
+                // kill 且 onRenderProcessGone 无人接管时，Android 默认会连整个 app
+                // 进程一起杀（CI Android appSmoke 连续 4 次死于此）。终点交给
+                // WebViewPrewarmSession 收口：载入完成 / 载入失败 / renderer 死亡 /
+                // 超时兜底，先到者胜、只 dispose 一次。
+                late final HeadlessInAppWebView warmup;
+                final WebViewPrewarmSession session = WebViewPrewarmSession(
+                  disposeWebView: () => warmup.dispose(),
+                  onFinished: (String reason) => debugPrint(
+                    '[Fushi] WebView engine pre-warm ended: $reason',
+                  ),
+                );
+                try {
+                  warmup = HeadlessInAppWebView(
+                    initialUrlRequest: URLRequest(url: WebUri('about:blank')),
+                    onLoadStop: (controller, url) async {
+                      // 100ms 让 onLoadStop 的回调栈先出栈再销毁：这是原实现就有的
+                      // 保守做法（桌面 WebView2 上在回调里同步 dispose 曾不稳），
+                      // 不是等待载入的重试窗口——真正的终点保证在 session 那边。
+                      await Future.delayed(const Duration(milliseconds: 100));
+                      await session.finish('loaded');
+                    },
+                    onReceivedError: (controller, request, error) =>
+                        session.finish('load error: ${error.type}'),
+                    // 接管 renderer 死亡：Android 侧只要注册了这个回调，
+                    // InAppWebViewClient 就返回 true，chromium 不再连坐杀 app 进程。
+                    onWebContentProcessDidTerminate: (controller) =>
+                        session.finish('webkit content process terminated'),
+                    onRenderProcessGone: (controller, detail) => session.finish(
+                      'renderer gone (didCrash=${detail.didCrash})',
+                    ),
+                  );
+                  await warmup.run();
+                  session.armTimeout();
+                } catch (e) {
+                  debugPrint('[Fushi] WebView warmup failed (non-fatal): $e');
+                  await session.finish('run failed: $e');
+                }
+              },
+            ),
+          );
+        }
+
+        // TODO-617: start the global lookup overlay trigger on desktop (Windows MVP).
+        // After the first frame so the Flutter view / WebView2 host is attached.
+        if (isDesktopPlatform) {
+          unawaited(
+            Future(() async {
+              try {
+                await WidgetsBinding.instance.endOfFrame;
+                // 全局查词覆盖窗（app 外热键 / 鼠标侧键 / 手柄 / 离屏预热都依附它的
+                // start()）与 galgame 台词浮窗：门控判据见
+                // [startDesktopLookupSurfaces]——覆盖窗只看平台能力，不看查词模块。
+                //
+                // 「下次启动不再自启」的语义在这里是字面的：两个 start() 都只有单向
+                // 闩（`_started`）、生产路径没有 stop，所以关掉 games 模块要到下次
+                // 启动才真的不装 galgame 钩子；这正是用户选的「不切断进行中的任务」。
+                await startDesktopLookupSurfaces(appModel);
+              } on Exception catch (e, st) {
+                // 🔴 这里以前只有 debugPrint —— release 构建下它**无处可去**。于是这一整段
+                // 桌面查词启动链（全局查词覆盖窗 / galgame 台词浮窗）里任何一步抛异常，
+                // 都会静默地把后面全部跳过：用户看到的是"某个功能
+                // 就是不工作"，日志里一个字都没有。真机上正因为这个，galgame 台词浮窗控制器
+                // 没启动这件事查了很久才定位到。落盘记录，别再让启动失败无声无息。
+                glog('startup: global lookup chain FAILED (non-fatal): $e');
+                glog('startup: stack: $st');
+                debugPrint(
+                  '[Fushi] global lookup start failed (non-fatal): $e',
+                );
+              }
+            }),
+          );
+        }
+
+        // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
+        // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
       }
 
-      // galgame helper 与 Magpie 都只从 Windows 主包随附归档安装（BUG-1196 / BUG-1292）。
-      // 版本与 app 强绑定：要新组件就更新 Fushi。不要恢复后台静默下载或旧包联网兜底。
-
-      /// Capture Flutter framework errors with full details. 只读拒绝先由共用钩子吸收、
-      /// 再交宿主原有处理器展示（BUG-5965，[installTopLevelErrorHooks]，入口共用同一份），
-      /// 这里只管落盘。
-      installTopLevelErrorHooks(
-        onFlutterError: (FlutterErrorDetails details) {
-          final msg = details.exceptionAsString();
-          // BUG-2496：框架自己标 `silent: true` 的错误（图片解码失败等
-          // `MultiFrameImageStreamCompleter` 上报的非致命错误）不是崩溃前兆，
-          // 只留诊断痕迹（不计入错误计数、不同步 flush），别把一张坏封面记成致命错误。
-          if (details.silent) {
-            ErrorLogService.instance.logDiagnostic(
-              flutterErrorLogSource(details),
-              '$msg\n${details.stack}',
-            );
-            return;
-          }
-          // TODO-607 P0-1：FlutterError 是致命级，用同步 flush 落盘——若这条错误紧接着把
-          // 进程带崩（如 build/layout 期的 native 回调异常），异步 append 来不及写盘。
-          ErrorLogService.instance.logFatal(
-            flutterErrorLogSource(details),
-            msg,
-            details.stack,
-          );
-        },
-
-        /// TODO-607 P0-1：平台/引擎层未捕获的异步错误（platform message handler、
-        /// 原生回调、microtask 等）不经 [FlutterError.onError] 也不一定经
-        /// [runZonedGuarded] 的 onError——它们走 `PlatformDispatcher.onError`。此前没装
-        /// 这个钩子，这类错误对错误日志完全不可见（用户报「错误日志一片空白」的一类
-        /// 来源）。装上后用同步 flush 落盘（致命级），返回 true 标记「已处理」，避免
-        /// 引擎把它再当未处理崩溃上报。
-        onPlatformError: (Object error, StackTrace stack) {
-          ErrorLogService.instance.logFatal('PlatformDispatcher', error, stack);
-          return true;
-        },
-      );
+      appModel.runAfterFirstInitialise(wireAfterInitialised);
+      await appModel.initialise();
     },
     topLevelZoneErrorHandler((Object exception, StackTrace stack) {
       /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
@@ -1499,9 +1521,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    FushiToast.mineNoticeFilter = ref
-        .read(preferencesRepositoryProvider)
-        .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(preferencesRepositoryProvider),

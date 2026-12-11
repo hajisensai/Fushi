@@ -649,6 +649,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r"contains('/>')",
     ], _textSearch),
   },
+  '../packages/fushi_engine/lib/media/audiobook/subtitle_body_anchor_remap.dart':
+      <String, _Use>{
+        'GeneratedBodyLayout.fromChapterHtmls': _Use(<String>[
+          r'indexOf(needle)',
+        ], _textSearch),
+      },
   '../packages/fushi_engine/lib/epub/epub_parser.dart': <String, _Use>{
     'EpubParser._relHref': _Use(<String>[r'relative(absPath)'], _relativeKey),
     'EpubParser._resolveTocHref': _Use(<String>[

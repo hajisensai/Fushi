@@ -1202,6 +1202,8 @@ window.fushiReader = Object.assign({
     var box = this._imageMaxBox();
     document.documentElement.style.setProperty('--fushi-image-max-width', box.w + 'px');
     document.documentElement.style.setProperty('--fushi-image-max-height', box.h + 'px');
+    // 插图页撑满一页的块向尺寸（BUG-6035），只有翻页模式的 CSS 读它。
+    document.documentElement.style.setProperty('--fushi-page-block-size', box.block + 'px');
   },
   beginStyleReanchor: function(styleEl, css) {
     // 显式样式变化开启新基线；在飞回调仍持有旧锚完成这次补偿，不取消其 token。

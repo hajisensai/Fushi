@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,6 +27,11 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/test_platform_services.dart';
+
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// galgame 详情页守卫（契约 §4.2）：三个 tab 渲染 + 统计 KPI 由会话事实表现算。
 void main() {
@@ -432,7 +438,7 @@ void main() {
 
   test('buildGalgameRangeChartData 铺满区间且缺省天为 0', () {
     final List<StatDayData> data = buildGalgameRangeChartData(
-      DateTime(2026, 7, 7),
+      StatWindow(DateTime(2026, 7, 7), _kCal),
       7,
       <String, int>{'2026-07-05': 120},
     );
@@ -444,11 +450,16 @@ void main() {
   });
 
   test('buildGalgameRangeChartData 按统计日切：重置整点 > 0 时凌晨仍属前一天（BUG-5700）', () {
-    final int savedResetHour = FushiDatabase.statDayResetHour;
-    FushiDatabase.statDayResetHour = 4;
-    addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    final int savedResetHour = _kCal.dayResetHour;
+    _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+    addTearDown(
+      () => _kCal = StatCalendar(
+        dayResetHour: savedResetHour,
+        weekStartDay: _kCal.weekStartDay,
+      ),
+    );
     final List<StatDayData> data = buildGalgameRangeChartData(
-      DateTime(2026, 7, 7, 2),
+      StatWindow(DateTime(2026, 7, 7, 2), _kCal),
       7,
       <String, int>{'2026-07-06': 90},
     );

@@ -182,7 +182,7 @@
   "feedback_new": "Neues Feedback",
   "feedback_new_reply": "Neue Antwort",
   "feedback_pending_attachments": "Noch nicht hochgeladene Anhänge: ${n}",
-  "feedback_pending_dropped": "${n} Anhang/Anhänge wurden abgelehnt oder sind abgelaufen (Anhänge können nur innerhalb von 24 Stunden nach dem Senden hinzugefügt werden).",
+  "feedback_pending_dropped": "${n} Anhang/Anhänge wurden abgelehnt oder sind abgelaufen (Anhänge können nur innerhalb von ${days} Tagen nach dem Senden hinzugefügt werden).",
   "feedback_pending_quota": "${n} Anhang/Anhänge warten: Das heutige Upload-Limit ist ausgeschöpft. Tippe nach ${time} auf „Upload wiederholen“.",
   "feedback_pending_retry": "Upload wiederholen",
   "feedback_pending_retry_done": "${n} Anhang/Anhänge hochgeladen.",

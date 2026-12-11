@@ -3,10 +3,6 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
-/// 「统计日」重置整点的偏好键（int 0..23，默认 0）。见
-/// [FushiDatabase.statDayResetHour]。
-const String kStatDayResetHourPrefKey = 'stats_day_reset_hour';
-
 /// `galgames.play_status` 里「玩过」的值（Bangumi 收藏 type 2，见 [Galgames.playStatus]）。
 const int kGalgamePlayStatusPlayed = 2;
 
@@ -297,35 +293,6 @@ mixin _FushiDbStatistics
   // ── activity events (v49) ───────────────────────────────────────
   /// 追加一条活动事件（每次阅读/观看 session 结束或导入完成时写一行）。纯追加，
   /// 不去重、不累加——同书同日多次 session = 多行，读取端按需分组/计数。
-  /// 「统计日」重置整点（0..23，默认 0 = 本地午夜）。用户可配「今日从几点开始」
-  /// （对齐 Hoshi Reader Android 的 `statisticsResetMinutes`，但只取整点：v92 学习段
-  /// 不跨整点边界，天边界落在整点上就永远不会撕裂一个段）。偏好键
-  /// [kStatDayResetHourPrefKey]，app 层加载偏好 / 用户改设置时写入这里；
-  /// [statDateKeyOf] 派生 dateKey 时按它把 `[reset, 次日 reset)` 归到起始那个日历日。
-  ///
-  /// 写入时定 dateKey（与 Hoshi 同）：改设置只影响之后写入的段，历史段保留写入时
-  /// 的 dateKey；`hour` 列保留真实本地小时，需要时可按 (dateKey, hour) 重分桶。
-  /// 跨设备同步的段带的是**写入设备**当时的 dateKey。
-  static int get statDayResetHour => _statDayResetHour;
-  static set statDayResetHour(int hour) {
-    _statDayResetHour = hour.clamp(0, 23);
-  }
-
-  static int _statDayResetHour = 0;
-
-  /// 统计日分组键（`yyyy-MM-dd`）：时刻 [d] 所属的**统计日**——按本地墙钟把小时
-  /// 减去 [statDayResetHour] 后取日历日（墙钟减法而不是 Duration 减法，DST 切换日
-  /// 不会多算 / 少算一小时）。与 app 层 `statDateKey` / fushi_audio 的小时桶 dateKey
-  /// 同构——[recordReadingSession] 在 DB 层派生 dateKey 的单一来源，别再让调用方
-  /// 自算一份传进来。
-  ///
-  /// **只给时刻用**。要拿「某个日历日」的键（热力图格子 / 近 N 天 / streak 回溯）
-  /// 走 [statDateKeyPlusDays] 做键算术或 [statCalendarDayKeyOf]，别把 `DateTime(y,m,d)`
-  /// 这种合成的午夜塞进来——重置整点非 0 时它会落到前一天。
-  static String statDateKeyOf(DateTime d) => statCalendarDayKeyOf(
-    DateTime(d.year, d.month, d.day, d.hour - _statDayResetHour, d.minute),
-  );
-
   /// 日历日 → `yyyy-MM-dd`（不看重置整点，只取年月日）。
   static String statCalendarDayKeyOf(DateTime day) =>
       '${day.year}-${day.month.toString().padLeft(2, '0')}-'
@@ -350,18 +317,7 @@ mixin _FushiDbStatistics
     return statCalendarDayKeyOf(DateTime(day.year, day.month, day.day + days));
   }
 
-  /// 从 [now] 起到下一个统计日边界（下一次 `statDayResetHour:00`）的时长，恒 > 0。
-  /// 统计页 / 首页用它排一次性 Timer：跨边界后整页重聚合（BUG-2181）。按日历取
-  /// 下一个整点（DST 切换日不是恰 24h）。
-  static Duration untilNextStatDayBoundary(DateTime now) {
-    DateTime next = DateTime(now.year, now.month, now.day, _statDayResetHour);
-    if (!next.isAfter(now)) {
-      next = DateTime(now.year, now.month, now.day + 1, _statDayResetHour);
-    }
-    return next.difference(now);
-  }
-
-  /// 追加一条活动事件。`date_key` 由 DB 层从 [timestampMs] 经 [statDateKeyOf]
+  /// 追加一条活动事件。`date_key` 由 DB 层从 [timestampMs] 经 [resolveActiveStatCalendar]
   /// 派生（统计日，跟随重置整点），与学习段 / 游玩会话同一语义——调用方不传日键，
   /// 也就没法再按日历日自算一份（BUG-5700）。
   Future<void> addActivityEvent({
@@ -372,12 +328,14 @@ mixin _FushiDbStatistics
     String? mediaKey,
     int? durationMs,
     int? charsDelta,
-  }) => into(activityEvents).insert(
+  }) async => into(activityEvents).insert(
     ActivityEventsCompanion.insert(
       eventType: eventType,
       mediaType: mediaType,
       title: title,
-      dateKey: statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(timestampMs)),
+      dateKey: (await resolveActiveStatCalendar()).dateKeyOf(
+        DateTime.fromMillisecondsSinceEpoch(timestampMs),
+      ),
       timestampMs: timestampMs,
       mediaKey: Value(mediaKey),
       durationMs: Value(durationMs),
@@ -1087,7 +1045,7 @@ mixin _FushiDbStatistics
 
   /// 落一条游玩会话。返回自增 id。v105：[profileId] 缺省时盖当前激活 Profile。
   ///
-  /// `date_key` 由 DB 层从 [endMs] 经 [statDateKeyOf] 派生（统计日，跟随重置整点），
+  /// `date_key` 由 DB 层从 [endMs] 经 [resolveActiveStatCalendar] 派生（统计日，跟随重置整点），
   /// 与学习段（含同一次游玩的 hook 字数段）同一语义：调用方不传日键，同一次游玩的
   /// 时长与字数不会因一边按日历日、一边按统计日而落到相邻两天（BUG-5700）。
   Future<int> insertGalgameSession({
@@ -1102,15 +1060,18 @@ mixin _FushiDbStatistics
       startMs: startMs,
       endMs: endMs,
       durationSeconds: durationSeconds,
-      dateKey: galgameSessionDateKeyOf(endMs),
+      dateKey: await galgameSessionDateKeyOf(endMs),
       profileId: Value(profileId ?? await resolveActiveProfileId()),
     ),
   );
 
   /// 游玩会话行的 `date_key`：会话结束时刻所属的统计日。落库与编辑会话
   /// （[updateStudySession]）共用这一个派生，别处不另算。
-  static String galgameSessionDateKeyOf(int endMs) =>
-      statDateKeyOf(DateTime.fromMillisecondsSinceEpoch(endMs));
+  @override
+  Future<String> galgameSessionDateKeyOf(int endMs) async =>
+      (await resolveActiveStatCalendar()).dateKeyOf(
+        DateTime.fromMillisecondsSinceEpoch(endMs),
+      );
 
   /// 某游戏的会话流水，按起始时间倒序（详情页时间线，支持分页）。v105：只看
   /// [profileId]（null = 当前激活 Profile）。
@@ -1702,7 +1663,7 @@ mixin _FushiDbStatistics
   ///
   /// 同一事务写全局按日汇总（mining_statistics 经 [addMiningCount]）与 per-book
   /// 计数（lookup_mining_counters 经 [addMineCountPerBook]），dateKey 从 [at]
-  /// 经 [statDateKeyOf] 派生一次。此前各制卡面两表各自 await、各自吞异常（半写
+  /// 经 [resolveActiveStatCalendar] 派生一次。此前各制卡面两表各自 await、各自吞异常（半写
   /// 即让恒等式 `MiningStatistics.count == Σ mineCount` 漂移），另有 PDF/漫画
   /// 只写全局漏 per-book（确定性单边偏差）——收敛后数字与时刻只进一次，新写入
   /// 下恒等式结构性成立（存量删除不对称属 B 组议题，不在此修）。
@@ -1715,16 +1676,21 @@ mixin _FushiDbStatistics
     String title = '',
     required String sourceType,
     required DateTime at,
-  }) => transaction(() async {
-    final String dateKey = _FushiDbStatistics.statDateKeyOf(at);
-    await addMiningCount(sourceType: sourceType, dateKey: dateKey);
-    await addMineCountPerBook(
-      bookKey: bookKey,
-      title: title,
-      sourceType: sourceType,
-      dateKey: dateKey,
-    );
-  });
+  }) async {
+    // 历法在事务**之外**读：deferred 事务里先读偏好表会先拿 SHARED 锁，再升 RESERVED
+    // 时撞上别的进程的写锁，SQLite 为防死锁直接回 SQLITE_BUSY、不走 busy_timeout
+    // （BUG-4283 的跨进程等锁就此失效）。
+    final String dateKey = (await resolveActiveStatCalendar()).dateKeyOf(at);
+    await transaction(() async {
+      await addMiningCount(sourceType: sourceType, dateKey: dateKey);
+      await addMineCountPerBook(
+        bookKey: bookKey,
+        title: title,
+        sourceType: sourceType,
+        dateKey: dateKey,
+      );
+    });
+  }
 
   /// MAX-union 语义（非累加）：把 (title, sourceType, dateKey) 行的 [lookupCount]
   /// 设为 `max(existing, count)`。为将来备份合并 / 云聚合幂等重导留口（本期 sync

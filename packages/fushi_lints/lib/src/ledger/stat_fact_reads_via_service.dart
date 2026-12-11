@@ -84,6 +84,7 @@ abstract final class StatFactReads {
     'getAllFavoriteWords': '收藏词本身（生词本 / 查词共用），事实面只数条数',
     'legacyStatsVisibleTo': 'legacy 可见性判据（清空统计也用）',
     'resolveActiveProfileId': '当前 Profile',
+    'resolveActiveStatCalendar': '激活配置的统计历法（日界 / 周起始日）：读偏好表，不读统计行',
     'getOrCreateStudyDeviceId': '段的设备身份（写入方用）',
     'backgroundConnection': '后台 isolate 接同一个库',
     'close': '后台 isolate 用完关掉自己那份连接',
@@ -140,6 +141,8 @@ abstract final class StatFactReads {
     'insertFavoriteSentenceRow': _favoriteSentence,
     'replaceAllFavoriteSentenceRows': _favoriteSentence,
     'updateFavoriteSentenceColor': _favoriteSentence,
+    'getFavoriteSentenceRowsAnchoredInBook': _favoriteSentence,
+    'updateFavoriteSentenceAnchor': _favoriteSentence,
     'deleteAllFavoriteSentences': _favoriteSentence,
     'deleteFavoriteSentenceById': _favoriteSentence,
     // 变更信号 / 迁移。

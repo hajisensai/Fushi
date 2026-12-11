@@ -514,7 +514,8 @@ void main() {
   testWidgets('插图卡没进停留时按「图片暂停」秒数自动收起', (WidgetTester tester) async {
     final ValueNotifier<int> pause = ValueNotifier<int>(9);
     addTearDown(pause.dispose);
-    final LyricsIllustrationController c = _controller()..imagePauseSec = pause;
+    final LyricsIllustrationController c = _controller()
+      ..imagePauseSec = (() => pause.value);
     _playPastTwo(c);
     await tester.pumpWidget(_slotApp(c));
     await tester.pumpAndSettle();

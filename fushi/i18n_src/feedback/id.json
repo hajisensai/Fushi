@@ -182,7 +182,7 @@
   "feedback_new": "Masukan baru",
   "feedback_new_reply": "Balasan baru",
   "feedback_pending_attachments": "Lampiran yang belum diunggah: ${n}",
-  "feedback_pending_dropped": "${n} lampiran ditolak atau kedaluwarsa (lampiran hanya dapat ditambahkan dalam 24 jam setelah pengiriman).",
+  "feedback_pending_dropped": "${n} lampiran ditolak atau kedaluwarsa (lampiran hanya dapat ditambahkan dalam ${days} hari setelah pengiriman).",
   "feedback_pending_quota": "${n} lampiran menunggu: batas unggah hari ini sudah habis. Ketuk Coba unggah lagi setelah ${time}.",
   "feedback_pending_retry": "Coba unggah lagi",
   "feedback_pending_retry_done": "${n} lampiran diunggah.",
