@@ -471,7 +471,7 @@ bool _isWithin(AstNode node, AstNode scope) {
 /// `for` 的循环变量在循环体里被当数据读（`keys[i ~/ n]`、`cards[i % n]`、`emit(i)`）：
 /// 这是在逐项走一张工作清单，上限是清单长度，不是等待预算（srs_write_lock_order_test
 /// 在长写入期间逐张卡插写入）。只在「跳出本循环的 if 条件」里读（`if (i >= 4 && done())`，
-/// 最少轮数）不算——那仍是在等。
+/// 最少轮数）、或直接记进观测缓冲（`samples.add(i)`，最近一层调用就是记录）不算——那仍是在等。
 bool _stepsThroughItems(Statement body, Set<String> loopVariables) {
   if (loopVariables.isEmpty) return false;
   final List<Expression> exitConditions = <Expression>[
@@ -480,6 +480,10 @@ bool _stepsThroughItems(Statement body, Set<String> loopVariables) {
   for (final SimpleIdentifier id in _all<SimpleIdentifier>(body)) {
     if (!loopVariables.contains(id.name)) continue;
     if (exitConditions.any((Expression c) => _isWithin(id, c))) continue;
+    final MethodInvocation? call = id.thisOrAncestorOfType<MethodInvocation>();
+    if (call != null && _isWithin(call, body) && _recordsObservation(call)) {
+      continue;
+    }
     return true;
   }
   return false;

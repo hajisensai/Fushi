@@ -855,6 +855,7 @@ void main() {
       expect(c.toolbox.tasks.watchCount, 0);
       expect(await c.switchToSession(sessionId), isTrue);
       expect(c.toolbox.tasks.watchCount, 1);
+      // 屏障：任务轮询已读满三次，这段时间里本该发生的模型请求都已发生（断言的是没发）。
       await until(() async => reads >= 3);
       expect(llmRequests, requestsBefore, reason: '任务没结束，不发模型请求');
       expect(notices(c), isEmpty);
@@ -1129,6 +1130,7 @@ void main() {
         );
         expect(opened, hasLength(1));
         llm.gate!.complete();
+        // 屏障：问到 delivered 之前模型请求已经发出。
         await until(() async => await askState(sessionId, 'a1') == 'delivered');
         expect(llm.requests, 1);
         expect(
@@ -1147,6 +1149,7 @@ void main() {
           body: <String, Object?>{'text': '你好', 'askId': 'a1'},
         );
         final String sessionId = first['sessionId']! as String;
+        // 屏障：MCP 进入准备中时会话已排队，随后读到的就是排队态。
         await until(() async => mcp!.preparing);
         final Map<String, Object?> queued = await call(
           'GET',
@@ -1200,6 +1203,7 @@ void main() {
         );
         expect(first.keys, <String>['sessionId']);
         final String sessionId = first['sessionId']! as String;
+        // 屏障：会话不再忙说明这一轮已落盘，随后读的会话视图就是收尾后的样子。
         await until(() async => !opened.single.busy);
         expect(
           (await call(

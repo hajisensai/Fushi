@@ -191,6 +191,7 @@ void main() {
       final String jobId = await environment.service.enqueue(
         environment.enqueueRequest(),
       );
+      // 屏障：任务到 download 阶段之前检查点回调已经跑过。
       await _waitForJob(
         environment.database,
         jobId,
@@ -812,6 +813,7 @@ void main() {
     );
 
     environment.service.wake();
+    // 屏障：任务完成之前字幕写盘这一步已经走过。
     await _waitForJob(
       environment.database,
       jobId,
@@ -1000,6 +1002,7 @@ void main() {
       environment.service.wake();
       // P1 契约：anilist 身份不是 MAL/TMDB 规范身份 → import 后直接完成（进视频页
       // 待确认队列），不再被强制刮到 needsAttention。
+      // 屏障：任务完成之前移动存储的调用已经发生。
       await _waitForJob(
         environment.database,
         jobId,
@@ -4867,6 +4870,7 @@ void main() {
       );
 
       service.wake();
+      // 屏障：任务回到 download 且没人认领时，前一轮的副作用都已落地。
       await _waitForJob(
         database,
         jobId,

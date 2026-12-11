@@ -313,10 +313,12 @@ Future<void> _writeDownloadedChapter(
   );
 }
 
+/// 每轮还推 50ms fake 时钟：横幅等控件由 fake zone 里的计时器 / 动画推出来，只 `pump()`
+/// 不推时钟就永远等不到（旧写法靠 3 秒上限静默收场、再由 [_settle] 推出来）。
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
   () async {
     if (finder.evaluate().isNotEmpty) return true;
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     return finder.evaluate().isNotEmpty;
   },
   what: 'finder 出现',

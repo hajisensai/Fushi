@@ -92,10 +92,16 @@ const Set<String> _waitContractTests = <String>{
   'test/helpers/wait_helpers_test.dart',
 };
 
-/// 存量账本：按文件冻结的预算等待，只减不增、登记数与现状相等。BUG-5767 认出的 39 处与
-/// `packages/*/test` 纳入扫描时认出的 33 处已于 2026-12-11 全部改成只看状态的等待
-/// （test-wallclock-poll-budget），账本清空；新写的一律不许登记。
-const Map<String, int> _ledger = <String, int>{};
+/// 存量账本：按文件冻结的预算等待，只减不增、登记数与现状相等；新写的一律不许登记。
+/// BUG-5767 认出的存量与 `packages/*/test` 纳入扫描时认出的 33 处已于 2026-12-11 改成只看
+/// 状态的等待（BUG-6050），只剩一处：
+/// - `srsSettle`（34 个 SRS 页面测试共用）：「账本空且无待排帧」连续 3 轮就停、最多 400 轮。
+///   改成无上限后 `srs_browse_page_test`「多选 → 批量暂停 → 撤销」挂满 10 分钟——有页面在
+///   收尾后仍一直排着帧，那些用例实际靠 400 轮上限静默收场。要先逐个查清是哪段动画 / 哪个
+///   在途操作停不下来，再改判据，不能直接去掉上限。
+const Map<String, int> _ledger = <String, int>{
+  'test/srs/srs_test_support.dart': 1,
+};
 
 void main() {
   test('判据自检：认得预算轮询，不误伤 fake 时钟循环与普通循环', () {
@@ -328,7 +334,7 @@ Future<void> b(bool Function() done) async {
   }
 }
 ''';
-    expect(roundCappedRealWaits(src), <int>[10]);
+    expect(roundCappedRealWaits(src), <int>[9]);
   });
 
   test('判据自检：认得交给等待（含本地包装、包装套包装）的恒值判据，不误伤看状态的判据', () {

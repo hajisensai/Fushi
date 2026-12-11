@@ -689,14 +689,17 @@ void main() {
     });
 
     test('任务在跑时 dispose：任务按 exited 收尾，队列续体不再发布状态', () async {
-      late _FakeWorker fake;
+      _FakeWorker? fake;
       final IrodoriBatchWorker w = worker(
         () => fake = _FakeWorker((_FakeWorker fw, Map<String, Object?> req) {}),
       );
       final Future<IrodoriBatchResult> result = w.run(
         IrodoriBatchJob(id: 'j', items: <IrodoriBatchItem>[_item('a', 'x')]),
       );
-      await pollUntil(() => fake.requests.isNotEmpty, reason: 'worker 收到合成请求');
+      await pollUntil(
+        () => fake?.requests.isNotEmpty ?? false,
+        reason: 'worker 收到合成请求',
+      );
       w.dispose();
       final IrodoriBatchResult r = await result;
       expect(r.failure, IrodoriBatchFailure.exited);

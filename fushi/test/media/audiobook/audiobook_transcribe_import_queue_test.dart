@@ -83,6 +83,7 @@ void main() {
       audioPaths: <String>['/a/01.mp3'],
       title: 'Book',
     );
+    // 屏障：转写请求挂起时任务已进入 running / transcribing。
     await _until(() => transcriber.pending.containsKey('Book'));
     expect(job.status, AudiobookTranscribeJobStatus.running);
     expect(job.phase, AudiobookTranscribeJobPhase.transcribing);
@@ -346,6 +347,7 @@ void main() {
       audioPaths: <String>['/a/01.mp3'],
       title: 'Book',
     );
+    // 屏障：转写请求挂起时任务已过了模型下载那一步。
     await _until(() => transcriber.pending.containsKey('Book'));
     expect(job.modelDownloadSkipped, isTrue);
     transcriber.pending['Book']!.complete('/asr/t.srt');
