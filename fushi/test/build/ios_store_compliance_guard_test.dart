@@ -1246,8 +1246,13 @@ void main() {
       // 设置 › 音乐：不再挂插件管理（来源管理只在曲库「来源」页，与其他媒体一致），
       // 歌词来源那行（含插件歌词来源）整行 visible 走「能用」门：经中继用 host 歌词插件的
       // iOS 也要能启停 / 排序；安装（拖放落点 + 安装按钮）仍只在本机能跑插件时出现。
+      expect(
+        compactCode(read('lib/src/settings/settings_schema_music.dart')),
+        isNot(contains('MusicPluginSettingsBody')),
+      );
+      // 歌词来源行住在 设置 › 音乐 › 歌词 子页（settings_schema_music_lyrics.dart）。
       final String musicSettings = compactCode(
-        read('lib/src/settings/settings_schema_music.dart'),
+        read('lib/src/settings/settings_schema_music_lyrics.dart'),
       );
       expect(musicSettings, isNot(contains('MusicPluginSettingsBody')));
       expect(

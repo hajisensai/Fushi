@@ -90,6 +90,19 @@ typedef SettingsDoubleFormatter = String Function(double value);
 /// [SettingsSliderItem.boundsOf] 返回它；record 自带结构相等，渲染签名可直接比较。
 typedef SettingsSliderBounds = ({double min, double max, int? divisions});
 
+/// 分页页签里的一页（[SettingsDestination.tabs]）：[id] 对上 [SettingsSection.tab]。
+class SettingsDestinationTab {
+  const SettingsDestinationTab({required this.id, required this.label});
+
+  final String id;
+  final String label;
+}
+
+/// 实时预览（[SettingsDestination.preview]）：[tabId] 是当前页签（没有页签时为 null），
+/// 预览据此换内容（例如歌词页「背景」页签让预览直接换背景）。预览只展示、不声明设置项。
+typedef SettingsPreviewBuilder =
+    Widget Function(SettingsContext context, String? tabId);
+
 /// 设置导航里的一页。`final class`：库外不许继承 / 实现——子类的 `super(body: …)`
 /// 会是一处「设置项只声明一次」棘轮之外的 body 逃生口，见
 /// test/helpers/settings_destination_body_scan.dart。
@@ -105,6 +118,8 @@ final class SettingsDestination {
     this.bodyBeforeSections = false,
     this.bodySearchEntries = const <SettingsBodySearchEntry>[],
     this.bodyFillsViewport = false,
+    this.tabs = const <SettingsDestinationTab>[],
+    this.preview,
   });
 
   final SettingsDestinationId id;
@@ -138,6 +153,48 @@ final class SettingsDestination {
   /// 契约平铺，因为那里本来就没有可占满的视口。
   final bool bodyFillsViewport;
 
+  /// 分页页签：非空时推入的详情页顶上画一排页签，正文只列 [SettingsSection.tab] 等于
+  /// 当前页签的分组（宽屏主从 / 嵌进父级滚动的场合不分页，全部分组照序平铺）。
+  /// 只是**展示**上的分页：设置搜索、控制通道、伴屏照旧遍历全部 [sections]，搜索跳到
+  /// 某一项时页签自动切到它所在的那页（`SettingsPreviewTabsLayout`）。
+  final List<SettingsDestinationTab> tabs;
+
+  /// 实时预览：非空时推入的详情页分成「左边设置 + 右边预览」（窄屏 / 竖屏预览在顶部），
+  /// 改设置即时看到效果。预览不是设置正文逃生口——它不声明任何设置项。
+  final SettingsPreviewBuilder? preview;
+
+  /// 推入的详情页走「页签 + 预览」版面（`SettingsPreviewTabsLayout`）。
+  bool get hasPreviewLayout => tabs.isNotEmpty || preview != null;
+
+  /// 只含页签 [tabId] 那些分组的副本（页签只剩这一个，版面就不再画页签条），预览照旧。
+  /// 版面切页与覆盖测试逐页遍历都走它。
+  SettingsDestination tabPage(String tabId) => SettingsDestination(
+    id: id,
+    title: title,
+    icon: icon,
+    summary: summary,
+    visible: visible,
+    sections: <SettingsSection>[
+      for (final SettingsSection section in sections)
+        if (section.tab == tabId) section,
+    ],
+    tabs: <SettingsDestinationTab>[
+      for (final SettingsDestinationTab tab in tabs)
+        if (tab.id == tabId) tab,
+    ],
+    preview: preview,
+  );
+
+  /// 第一个含 [itemId] 的分组所在的页签；不在任何页签里为 null。
+  String? tabOfItem(String itemId) {
+    for (final SettingsSection section in sections) {
+      if (section.items.any((SettingsItem item) => item.id == itemId)) {
+        return section.tab;
+      }
+    }
+    return null;
+  }
+
   /// [bodyFillsViewport] 真正生效的判据（三个渲染器共用，免得各写一份）。
   bool fillsViewport(SettingsContext context) =>
       bodyFillsViewport && body != null && visibleSections(context).isEmpty;
@@ -164,6 +221,8 @@ final class SettingsDestination {
       bodyBeforeSections: bodyBeforeSections,
       bodySearchEntries: bodySearchEntries,
       bodyFillsViewport: bodyFillsViewport,
+      tabs: tabs,
+      preview: preview,
     );
   }
 
@@ -223,6 +282,7 @@ class SettingsSection {
     SettingsSectionPresentation? presentation,
     this.summaryBuilder,
     this.liveListenable,
+    this.tab,
   }) : presentation =
            presentation ??
            (collapsedByDefault
@@ -245,6 +305,7 @@ class SettingsSection {
     this.applicability,
     this.summaryBuilder,
     this.liveListenable,
+    this.tab,
   }) : _unfiltered = unfiltered;
 
   /// Stable identity independent of translated titles or visible row positions.
@@ -281,6 +342,9 @@ class SettingsSection {
   /// 消失仍由宿主重建决定）。
   final Listenable? Function(SettingsContext context)? liveListenable;
 
+  /// 所属页签（[SettingsDestination.tabs] 的 id）；页面没有页签时为 null。
+  final String? tab;
+
   final SettingsSection? _unfiltered;
 
   /// 旧调用点的兼容读取；新代码显式使用 presentation。折叠仅影响展示，
@@ -305,6 +369,7 @@ class SettingsSection {
     presentation: presentation,
     summaryBuilder: summaryBuilder,
     liveListenable: liveListenable,
+    tab: tab,
     items: items,
   );
 
@@ -323,6 +388,7 @@ class SettingsSection {
       presentation: source.presentation,
       summaryBuilder: source.summaryBuilder,
       liveListenable: source.liveListenable,
+      tab: source.tab,
       items: source.items
           .where((SettingsItem item) => item.isVisible(context))
           .toList(growable: false),

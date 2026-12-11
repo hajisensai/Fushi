@@ -1,0 +1,733 @@
+/// 设置 › 音乐 › 歌词：歌词相关的全部设置收在这一页（设计稿 feedback_1210_design
+/// lyrics_settings.html A 节，用户 2026-12-10 拍板）。
+///
+/// 四个页签（显示 / 背景 / 全屏动画 / 来源与行为）+ 实时预览（[MusicLyricsSettingsPreview]：
+/// 有在放的歌用当前歌词，没有就用内置示例歌词；「背景」页签预览直接换背景，「全屏动画」
+/// 页签预览切成动画小窗）。页签只是展示分页（[SettingsDestination.tabs]），搜索 / 控制通道 /
+/// 伴屏照旧遍历全部行。
+///
+/// 这里是这些设置项的**唯一声明**：歌词页工具栏「歌词显示」快捷面板与全屏动画里的快捷
+/// 面板都是这页的投影（[musicLyricsQuickSections]），不另写一套。
+library;
+
+import 'dart:async';
+
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
+    show MusicAssRenderPreference;
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
+import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
+import 'package:fushi/src/models/app_model.dart'
+    show musicHostProvider, preferencesRepositoryProvider;
+import 'package:fushi/src/models/music_host.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/music/music_analysis_models_dialog.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_extras.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart';
+import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart'
+    show MusicPluginDropTarget;
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+
+/// 页签 id（[SettingsSection.tab]）。
+const String _kTabDisplay = 'display';
+const String _kTabBackdrop = 'backdrop';
+const String _kTabVisualizer = 'visualizer';
+const String _kTabBehavior = 'behavior';
+
+/// 「全屏动画」页签的 id（全屏动画里的快捷面板投影这一页签的全部分组）。
+const String kMusicLyricsVisualizerTab = _kTabVisualizer;
+
+/// 歌词页快捷面板投影的行（设计稿 B 节）：三条副行、字号、非当前行、背景。偏移是这首
+/// 歌的页面状态、「全部歌词设置…」是入口，由面板自己接在后面。
+const List<String> kMusicLyricsQuickItemIds = <String>[
+  'music.lyrics_show_translation',
+  'music.lyrics_show_romanization',
+  'music.lyrics_show_ruby',
+  'music.lyrics_font_scale',
+  'music.lyrics_inactive_lines',
+  'music.lyrics_backdrop_kind',
+];
+
+/// 本页各行读写的偏好仓库 / 音乐宿主：经 Riverpod 取服务本身，不经 AppModel 直取
+/// （app_model_domain_access_ratchet_test）。
+PreferencesRepository _prefs(SettingsContext c) =>
+    c.ref.read(preferencesRepositoryProvider);
+MusicHost _music(SettingsContext c) => c.ref.read(musicHostProvider);
+
+/// 设置 › 音乐里通往本页的入口行。
+SettingsItem buildMusicLyricsEntryItem() => SettingsNavigationItem(
+  id: 'music.lyrics',
+  title: t.music_lyrics_title,
+  subtitle: t.music_lyrics_settings_hint,
+  icon: FushiIcons.lyrics,
+  showIcon: true,
+  child: buildMusicLyricsDestination,
+);
+
+SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
+  id: SettingsDestinationId.music,
+  title: t.music_lyrics_title,
+  icon: FushiIcons.lyrics,
+  tabs: <SettingsDestinationTab>[
+    SettingsDestinationTab(id: _kTabDisplay, label: t.music_lyrics_tab_display),
+    SettingsDestinationTab(
+      id: _kTabBackdrop,
+      label: t.music_lyrics_tab_backdrop,
+    ),
+    SettingsDestinationTab(
+      id: _kTabVisualizer,
+      label: t.music_lyrics_tab_visualizer,
+    ),
+    SettingsDestinationTab(
+      id: _kTabBehavior,
+      label: t.music_lyrics_tab_behavior,
+    ),
+  ],
+  preview: (SettingsContext c, String? tab) => MusicLyricsSettingsPreview(
+    prefs: _prefs(c),
+    music: _music(c),
+    mode: switch (tab) {
+      _kTabBackdrop => MusicLyricsPreviewMode.backdrop,
+      _kTabVisualizer => MusicLyricsPreviewMode.visualizer,
+      _ => MusicLyricsPreviewMode.lyrics,
+    },
+  ),
+  sections: <SettingsSection>[
+    SettingsSection(
+      tab: _kTabDisplay,
+      title: t.music_lyrics_section_extras,
+      items: <SettingsItem>[
+        // 歌词副行：翻译（关 = 单语）/ 罗马音 / 注音（只显示歌词源自带的 ruby，不现算）。
+        // 播放页顶栏「歌词显示」是同一组开关的快切。
+        SettingsSwitchItem(
+          id: 'music.lyrics_show_translation',
+          title: t.music_lyrics_show_translation_title,
+          subtitle: t.music_lyrics_show_translation_hint,
+          // 歌词页快捷面板里按当前这首说明缺什么（设置页没有这首，用静态说明）。
+          subtitleBuilder: (SettingsContext c) =>
+              musicLyricsExtrasOf(c.context)?.translation == false
+              ? t.music_lyrics_show_translation_missing
+              : null,
+          // 这首歌词没有这类副行时开关置灰（快捷面板；设置页不知道「这首」，恒可用）。
+          enabled: (SettingsContext c) =>
+              musicLyricsExtrasOf(c.context)?.translation != false,
+          icon: FushiIcons.language,
+          defaultValue: true,
+          value: (SettingsContext c) => _prefs(c).musicLyricsShowTranslation,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicLyricsShowTranslation(value),
+        ),
+        SettingsSwitchItem(
+          id: 'music.lyrics_show_romanization',
+          title: t.music_lyrics_show_romanization_title,
+          subtitle: t.music_lyrics_show_romanization_hint,
+          // 歌词页快捷面板里按当前这首说明缺什么（设置页没有这首，用静态说明）。
+          subtitleBuilder: (SettingsContext c) =>
+              musicLyricsExtrasOf(c.context)?.romanization == false
+              ? t.music_lyrics_show_romanization_missing
+              : null,
+          // 这首歌词没有这类副行时开关置灰（快捷面板；设置页不知道「这首」，恒可用）。
+          enabled: (SettingsContext c) =>
+              musicLyricsExtrasOf(c.context)?.romanization != false,
+          icon: FushiIcons.textFields,
+          defaultValue: true,
+          value: (SettingsContext c) => _prefs(c).musicLyricsShowRomanization,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicLyricsShowRomanization(value),
+        ),
+        SettingsSwitchItem(
+          id: 'music.lyrics_show_ruby',
+          title: t.music_lyrics_show_ruby_title,
+          subtitle: t.music_lyrics_show_ruby_hint,
+          // 歌词页快捷面板里按当前这首说明缺什么（设置页没有这首，用静态说明）。
+          subtitleBuilder: (SettingsContext c) =>
+              musicLyricsExtrasOf(c.context)?.ruby == false
+              ? t.music_lyrics_show_ruby_missing
+              : null,
+          // 这首歌词没有这类副行时开关置灰（快捷面板；设置页不知道「这首」，恒可用）。
+          enabled: (SettingsContext c) =>
+              musicLyricsExtrasOf(c.context)?.ruby != false,
+          icon: FushiIcons.title,
+          defaultValue: true,
+          value: (SettingsContext c) => _prefs(c).musicLyricsShowRuby,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicLyricsShowRuby(value),
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabDisplay,
+      title: t.music_lyrics_section_layout,
+      items: <SettingsItem>[
+        SettingsSliderItem(
+          id: 'music.lyrics_font_scale',
+          title: t.music_lyrics_font_scale_title,
+          icon: FushiIcons.fontSize,
+          min: kMusicLyricsFontScaleMin * 100,
+          max: kMusicLyricsFontScaleMax * 100,
+          divisions: 9,
+          defaultValue: kMusicLyricsFontScaleDefault * 100,
+          titleReadout: true,
+          label: (double v) => '${v.round()}%',
+          value: (SettingsContext c) => _prefs(c).musicLyricsFontScale * 100,
+          // 拖动即写（预览 / 歌词页跟手）；档位只有 10 个，同档不重复写。
+          onChanged: (SettingsContext c, double v) async {
+            final double scale = (v / 10).round() / 10;
+            if (scale == _prefs(c).musicLyricsFontScale) return;
+            await _prefs(c).setMusicLyricsFontScale(scale);
+          },
+        ),
+        SettingsSegmentedItem<KaraokeLyricsAlign>(
+          id: 'music.lyrics_align',
+          title: t.music_lyrics_align_title,
+          subtitle: t.music_lyrics_align_hint,
+          icon: FushiIcons.textFields,
+          options: <SettingsSegmentOption<KaraokeLyricsAlign>>[
+            SettingsSegmentOption<KaraokeLyricsAlign>(
+              value: KaraokeLyricsAlign.start,
+              label: t.music_lyrics_align_start,
+            ),
+            SettingsSegmentOption<KaraokeLyricsAlign>(
+              value: KaraokeLyricsAlign.center,
+              label: t.music_lyrics_align_center,
+            ),
+          ],
+          defaultValue: KaraokeLyricsAlign.defaultValue,
+          selected: (SettingsContext c) => _prefs(c).musicLyricsAlign,
+          onChanged: (SettingsContext c, KaraokeLyricsAlign v) =>
+              _prefs(c).setMusicLyricsAlign(v),
+        ),
+        // 非当前行三态（取代旧「模糊非当前行」开关，GitHub #3354：学日语要看清上一句 /
+        // 下一句）。旧布尔值的兼容读取在 PreferencesRepository.musicLyricsInactiveLines。
+        SettingsSegmentedItem<KaraokeInactiveLines>(
+          id: 'music.lyrics_inactive_lines',
+          title: t.music_lyrics_inactive_lines_title,
+          subtitle: t.music_lyrics_inactive_lines_hint,
+          icon: FushiIcons.lyrics,
+          options: <SettingsSegmentOption<KaraokeInactiveLines>>[
+            SettingsSegmentOption<KaraokeInactiveLines>(
+              value: KaraokeInactiveLines.clear,
+              label: t.music_lyrics_inactive_lines_clear,
+            ),
+            SettingsSegmentOption<KaraokeInactiveLines>(
+              value: KaraokeInactiveLines.blur,
+              label: t.music_lyrics_inactive_lines_blur,
+            ),
+            SettingsSegmentOption<KaraokeInactiveLines>(
+              value: KaraokeInactiveLines.hidden,
+              label: t.music_lyrics_inactive_lines_hidden,
+            ),
+          ],
+          defaultValue: KaraokeInactiveLines.defaultValue,
+          selected: (SettingsContext c) => _prefs(c).musicLyricsInactiveLines,
+          onChanged: (SettingsContext c, KaraokeInactiveLines v) =>
+              _prefs(c).setMusicLyricsInactiveLines(v),
+        ),
+        SettingsSwitchItem(
+          id: 'music.lyrics_syllable_highlight',
+          title: t.music_lyrics_syllable_highlight_title,
+          subtitle: t.music_lyrics_syllable_highlight_hint,
+          icon: FushiIcons.mic,
+          defaultValue: true,
+          value: (SettingsContext c) => _prefs(c).musicLyricsSyllableHighlight,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicLyricsSyllableHighlight(value),
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabDisplay,
+      title: t.music_lyrics_section_elsewhere,
+      items: <SettingsItem>[
+        SettingsSwitchItem(
+          id: 'music.desktop_lyrics',
+          title: t.music_desktop_lyrics_title,
+          subtitle: t.music_desktop_lyrics_hint,
+          icon: FushiIcons.lyrics,
+          defaultValue: false,
+          // 原生悬浮字幕窗只有 Android / Windows / macOS（与有声书悬浮字幕同一个
+          // 窗口）。
+          visible: (SettingsContext c) => FloatingLyricChannel.supported,
+          value: (SettingsContext c) => _prefs(c).musicDesktopLyrics,
+          onChanged: (SettingsContext c, bool value) =>
+              _music(c).setMusicDesktopLyrics(value),
+        ),
+        SettingsSwitchItem(
+          id: 'music.lyrics_media_session',
+          title: t.music_lyrics_media_session_title,
+          subtitle: t.music_lyrics_media_session_hint,
+          icon: FushiIcons.lyrics,
+          defaultValue: true,
+          value: (SettingsContext c) => _prefs(c).musicLyricsMediaSession,
+          onChanged: (SettingsContext c, bool value) =>
+              _music(c).setMusicLyricsMediaSession(value),
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabBackdrop,
+      title: t.music_lyrics_backdrop_title,
+      items: <SettingsItem>[
+        // MV / 流体 / 封面：由存量两键派生（MusicLyricsBackdropKind），不另存一份。
+        SettingsSegmentedItem<MusicLyricsBackdropKind>(
+          id: 'music.lyrics_backdrop_kind',
+          title: t.music_lyrics_backdrop_kind_title,
+          subtitle: t.music_lyrics_backdrop_kind_hint,
+          icon: FushiIcons.image,
+          options: <SettingsSegmentOption<MusicLyricsBackdropKind>>[
+            SettingsSegmentOption<MusicLyricsBackdropKind>(
+              value: MusicLyricsBackdropKind.mv,
+              label: t.music_lyrics_backdrop_kind_mv,
+            ),
+            SettingsSegmentOption<MusicLyricsBackdropKind>(
+              value: MusicLyricsBackdropKind.fluid,
+              label: t.music_lyrics_backdrop_kind_fluid,
+            ),
+            SettingsSegmentOption<MusicLyricsBackdropKind>(
+              value: MusicLyricsBackdropKind.cover,
+              label: t.music_lyrics_backdrop_kind_cover,
+            ),
+          ],
+          defaultValue: MusicLyricsBackdropKind.mv,
+          selected: (SettingsContext c) => MusicLyricsBackdropKind.of(
+            mvBackdrop: _prefs(c).musicLyricsMvBackdrop,
+            style: MusicLyricsBackdropStyle.fromPref(
+              _prefs(c).musicLyricsBackdropStyle,
+            ),
+          ),
+          onChanged: _setBackdropKind,
+        ),
+        SettingsSegmentedItem<bool>(
+          id: 'music.lyrics_backdrop_animate',
+          title: t.music_lyrics_backdrop_motion_title,
+          icon: FushiIcons.lyrics,
+          options: <SettingsSegmentOption<bool>>[
+            SettingsSegmentOption<bool>(
+              value: true,
+              label: t.music_lyrics_backdrop_motion_dynamic,
+            ),
+            SettingsSegmentOption<bool>(
+              value: false,
+              label: t.music_lyrics_backdrop_motion_static,
+            ),
+          ],
+          selected: (SettingsContext c) => _prefs(c).musicLyricsBackdropAnimate,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicLyricsBackdropAnimate(value),
+          defaultValue: true,
+        ),
+        SettingsSegmentedItem<MusicLyricsBackdropStyle>(
+          id: 'music.lyrics_backdrop_style',
+          dropdown: true,
+          title: t.music_lyrics_backdrop_style_title,
+          subtitle: t.music_lyrics_backdrop_style_hint,
+          icon: FushiIcons.lyrics,
+          options: <SettingsSegmentOption<MusicLyricsBackdropStyle>>[
+            for (final MusicLyricsBackdropStyle style
+                in MusicLyricsBackdropStyle.values)
+              SettingsSegmentOption<MusicLyricsBackdropStyle>(
+                value: style,
+                label: musicLyricsBackdropStyleLabel(style),
+              ),
+          ],
+          selected: (SettingsContext c) => MusicLyricsBackdropStyle.fromPref(
+            _prefs(c).musicLyricsBackdropStyle,
+          ),
+          onChanged: (SettingsContext c, MusicLyricsBackdropStyle value) =>
+              _prefs(c).setMusicLyricsBackdropStyle(value.prefValue),
+          defaultValue: MusicLyricsBackdropStyle.defaultStyle,
+          // 恢复默认 = 删行回到「跟出厂默认」，不把默认值钉成手选（BUG-5167）；
+          // 手选回 Pixi 的显式行也能被页级恢复删掉（HBK-AUDIT-235）。
+          storedChoice: SettingsStoredChoice(
+            isStored: (SettingsContext c) =>
+                _prefs(c).hasStoredMusicLyricsBackdropStyle,
+            clear: (SettingsContext c) =>
+                _prefs(c).clearMusicLyricsBackdropStyle(),
+          ),
+        ),
+        SettingsSliderItem(
+          id: 'music.lyrics_backdrop_saturation',
+          title: t.music_lyrics_backdrop_saturation_title,
+          subtitle: t.music_lyrics_backdrop_saturation_hint,
+          icon: FushiIcons.lyrics,
+          min: kMusicLyricsBackdropSaturationMin * 100,
+          max: kMusicLyricsBackdropSaturationMax * 100,
+          divisions: 15,
+          defaultValue: kMusicLyricsBackdropSaturationDefault * 100,
+          titleReadout: true,
+          commitOnRelease: true,
+          label: (double v) => '${v.round()}%',
+          value: (SettingsContext c) =>
+              _prefs(c).musicLyricsBackdropSaturation * 100,
+          onChanged: (SettingsContext c, double v) =>
+              _prefs(c).setMusicLyricsBackdropSaturation((v / 10).round() / 10),
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabVisualizer,
+      title: t.music_lyrics_section_animation,
+      items: <SettingsItem>[
+        // 全屏歌词动画（歌词页工具栏「歌词动画」进入；各样式参数在选择面板里调）。
+        SettingsSegmentedItem<LyricVisualizerMode>(
+          id: 'music.visualizer_mode',
+          dropdown: true,
+          title: t.music_visualizer_title,
+          icon: FushiIcons.animation,
+          options: <SettingsSegmentOption<LyricVisualizerMode>>[
+            for (final LyricVisualizerMode m in LyricVisualizerMode.values)
+              SettingsSegmentOption<LyricVisualizerMode>(
+                value: m,
+                label: lyricVisualizerEntryOf(m).label(),
+              ),
+          ],
+          selected: (SettingsContext c) =>
+              LyricVisualizerMode.fromPref(_prefs(c).musicVisualizerMode),
+          onChanged: (SettingsContext c, LyricVisualizerMode value) =>
+              _prefs(c).setMusicVisualizerMode(value.prefValue),
+          defaultValue: LyricVisualizerMode.defaultMode,
+        ),
+        SettingsSwitchItem(
+          id: 'music.visualizer_random',
+          title: t.music_visualizer_random,
+          subtitle: t.music_visualizer_random_hint,
+          icon: FushiIcons.shuffle,
+          defaultValue: false,
+          value: (SettingsContext c) => _prefs(c).musicVisualizerRandom,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicVisualizerRandom(value),
+        ),
+        // AI 主题（AiFeature.musicVisualizerTheme）：AI 模块关着整行不出现。
+        SettingsSwitchItem(
+          id: 'music.visualizer_ai_theme_auto',
+          title: t.music_visualizer_ai_theme_auto,
+          subtitle: t.music_visualizer_ai_theme_auto_hint,
+          icon: FushiIcons.aiAssistant,
+          defaultValue: false,
+          visible: (SettingsContext c) =>
+              isAiModuleEnabled(c.appModel.moduleVisibility),
+          value: (SettingsContext c) => _prefs(c).musicVisualizerAiThemeAuto,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicVisualizerAiThemeAuto(value),
+        ),
+        SettingsSegmentedItem<LyricVisualizerIntensity>(
+          id: 'music.visualizer_intensity',
+          title: t.music_visualizer_intensity,
+          subtitle: t.music_visualizer_intensity_hint,
+          icon: FushiIcons.animation,
+          options: <SettingsSegmentOption<LyricVisualizerIntensity>>[
+            SettingsSegmentOption<LyricVisualizerIntensity>(
+              value: LyricVisualizerIntensity.calm,
+              label: t.music_visualizer_intensity_calm,
+            ),
+            SettingsSegmentOption<LyricVisualizerIntensity>(
+              value: LyricVisualizerIntensity.normal,
+              label: t.music_visualizer_intensity_normal,
+            ),
+            SettingsSegmentOption<LyricVisualizerIntensity>(
+              value: LyricVisualizerIntensity.chaotic,
+              label: t.music_visualizer_intensity_chaotic,
+            ),
+          ],
+          selected: (SettingsContext c) => LyricVisualizerIntensity.fromPref(
+            _prefs(c).musicVisualizerIntensity,
+          ),
+          onChanged: (SettingsContext c, LyricVisualizerIntensity value) =>
+              _prefs(c).setMusicVisualizerIntensity(value.prefValue),
+          defaultValue: LyricVisualizerIntensity.defaultIntensity,
+        ),
+        SettingsSegmentedItem<String>(
+          id: 'music.visualizer_background',
+          dropdown: true,
+          title: t.music_visualizer_background,
+          subtitle: t.music_visualizer_background_hint,
+          icon: FushiIcons.image,
+          options: <SettingsSegmentOption<String>>[
+            for (final LyricVisualizerBackgroundEntry b
+                in lyricVisualizerBackgrounds)
+              SettingsSegmentOption<String>(value: b.id, label: b.label()),
+          ],
+          selected: (SettingsContext c) => lyricVisualizerBackgroundOf(
+            _prefs(c).musicVisualizerBackground,
+          ).id,
+          onChanged: (SettingsContext c, String value) =>
+              _prefs(c).setMusicVisualizerBackground(value),
+          defaultValue: lyricVisualizerFluidBackgroundId,
+        ),
+        SettingsSliderItem(
+          id: 'music.visualizer_font_scale',
+          title: t.music_visualizer_font_scale,
+          icon: FushiIcons.fontSize,
+          min: 60,
+          max: 200,
+          divisions: 14,
+          defaultValue: 100,
+          titleReadout: true,
+          commitOnRelease: true,
+          label: (double v) => '${v.round()}%',
+          value: (SettingsContext c) =>
+              _prefs(c).musicVisualizerFontScale * 100,
+          onChanged: (SettingsContext c, double v) =>
+              _prefs(c).setMusicVisualizerFontScale((v / 10).round() / 10),
+        ),
+        SettingsActionItem(
+          id: 'music.visualizer_models',
+          title: t.music_visualizer_models_title,
+          subtitle: t.music_visualizer_models_hint,
+          icon: FushiIcons.download,
+          cli: const SettingsCliAction.unsupported('模型下载 / 删除只在界面里做（带下载进度与确认）'),
+          onTap: (SettingsContext c) =>
+              showMusicAnalysisModelsDialog(c.context),
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabVisualizer,
+      title: t.music_lyrics_section_subtitles,
+      items: <SettingsItem>[
+        // 全局字幕偏好（folia subtitleContentMode / hideTranslationSubtitle / subtitleFontScale /
+        // subtitleTheme）：共享底部字幕与自己排译文的样式（静止 / 莫奈 / 时计）都读。
+        SettingsSwitchItem(
+          id: 'music.visualizer_subtitle_hide',
+          title: t.music_visualizer_subtitle_hide,
+          subtitle: t.music_visualizer_subtitle_hide_hint,
+          icon: FushiIcons.subtitlesOff,
+          defaultValue: false,
+          value: (SettingsContext c) => _prefs(c).musicVisualizerSubtitleHide,
+          onChanged: (SettingsContext c, bool value) =>
+              _prefs(c).setMusicVisualizerSubtitleHide(value),
+        ),
+        SettingsSegmentedItem<LyricVisualizerSubtitleContent>(
+          id: 'music.visualizer_subtitle_content',
+          dropdown: true,
+          title: t.music_visualizer_subtitle_content,
+          subtitle: t.music_visualizer_subtitle_content_hint,
+          icon: FushiIcons.subtitles,
+          options: <SettingsSegmentOption<LyricVisualizerSubtitleContent>>[
+            SettingsSegmentOption<LyricVisualizerSubtitleContent>(
+              value: LyricVisualizerSubtitleContent.translation,
+              label: t.music_visualizer_subtitle_content_translation,
+            ),
+            SettingsSegmentOption<LyricVisualizerSubtitleContent>(
+              value: LyricVisualizerSubtitleContent.romanization,
+              label: t.music_visualizer_subtitle_content_romanization,
+            ),
+            SettingsSegmentOption<LyricVisualizerSubtitleContent>(
+              value: LyricVisualizerSubtitleContent.both,
+              label: t.music_visualizer_subtitle_content_both,
+            ),
+            SettingsSegmentOption<LyricVisualizerSubtitleContent>(
+              value: LyricVisualizerSubtitleContent.none,
+              label: t.music_visualizer_subtitle_content_none,
+            ),
+          ],
+          selected: (SettingsContext c) =>
+              LyricVisualizerSubtitleContent.fromPref(
+                _prefs(c).musicVisualizerSubtitleContent,
+              ),
+          onChanged:
+              (SettingsContext c, LyricVisualizerSubtitleContent value) =>
+                  _prefs(c).setMusicVisualizerSubtitleContent(value.prefValue),
+          defaultValue: LyricVisualizerSubtitleContent.defaultContent,
+        ),
+        SettingsSliderItem(
+          id: 'music.visualizer_subtitle_font_scale',
+          title: t.music_visualizer_subtitle_font_scale,
+          icon: FushiIcons.textFields,
+          min: 60,
+          max: 200,
+          divisions: 14,
+          defaultValue: 100,
+          titleReadout: true,
+          commitOnRelease: true,
+          label: (double v) => '${v.round()}%',
+          value: (SettingsContext c) =>
+              _prefs(c).musicVisualizerSubtitleFontScale * 100,
+          onChanged: (SettingsContext c, double v) => _prefs(
+            c,
+          ).setMusicVisualizerSubtitleFontScale((v / 10).round() / 10),
+        ),
+        SettingsSegmentedItem<LyricVisualizerSubtitleFont>(
+          id: 'music.visualizer_subtitle_font',
+          dropdown: true,
+          title: t.music_visualizer_subtitle_font,
+          icon: FushiIcons.font,
+          options: <SettingsSegmentOption<LyricVisualizerSubtitleFont>>[
+            SettingsSegmentOption<LyricVisualizerSubtitleFont>(
+              value: LyricVisualizerSubtitleFont.inherit,
+              label: t.music_visualizer_subtitle_font_inherit,
+            ),
+            SettingsSegmentOption<LyricVisualizerSubtitleFont>(
+              value: LyricVisualizerSubtitleFont.sans,
+              label: t.music_visualizer_subtitle_font_sans,
+            ),
+            SettingsSegmentOption<LyricVisualizerSubtitleFont>(
+              value: LyricVisualizerSubtitleFont.serif,
+              label: t.music_visualizer_subtitle_font_serif,
+            ),
+            SettingsSegmentOption<LyricVisualizerSubtitleFont>(
+              value: LyricVisualizerSubtitleFont.mono,
+              label: t.music_visualizer_subtitle_font_mono,
+            ),
+          ],
+          selected: (SettingsContext c) => LyricVisualizerSubtitleFont.fromPref(
+            _prefs(c).musicVisualizerSubtitleFont,
+          ),
+          onChanged: (SettingsContext c, LyricVisualizerSubtitleFont value) =>
+              _prefs(c).setMusicVisualizerSubtitleFont(value.prefValue),
+          defaultValue: LyricVisualizerSubtitleFont.defaultFont,
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabBehavior,
+      title: t.music_lyrics_section_sources,
+      items: <SettingsItem>[
+        SettingsSwitchItem(
+          id: 'music.lyrics_online',
+          title: t.music_lyrics_online_title,
+          subtitle: t.music_lyrics_online_hint,
+          icon: FushiIcons.cloud,
+          defaultValue: true,
+          value: (SettingsContext settingsContext) =>
+              _prefs(settingsContext).musicLyricsOnline,
+          onChanged: (SettingsContext settingsContext, bool value) async {
+            await _prefs(settingsContext).setMusicLyricsOnline(value);
+          },
+        ),
+        SettingsNavigationItem(
+          id: 'music.lyrics_providers',
+          title: t.music_lyrics_providers_title,
+          subtitle: t.music_lyrics_providers_hint,
+          icon: FushiIcons.lyrics,
+          showIcon: true,
+          // 能「用」插件歌词就要能启停 / 排序（iOS 经互联中继用 host 的歌词插件，查歌词也
+          // 走 isMusicPluginSourcesUsable）；安装入口与拖放只在本机能跑插件时出现。
+          visible: (_) => isMusicPluginSourcesUsable,
+          child: () => SettingsDestination(
+            id: SettingsDestinationId.music,
+            title: t.music_lyrics_providers_title,
+            icon: FushiIcons.lyrics,
+            sections: const <SettingsSection>[],
+            // 设置里的歌词来源页同样收 .fushiplug 拖放（BUG-4712）。
+            body: (SettingsContext c) => isMusicPluginSourcesAvailable
+                ? MusicPluginDropTarget(
+                    manager: _music(c).musicPluginManager,
+                    child: MusicLyricsProvidersBody(appModel: c.appModel),
+                  )
+                : MusicLyricsProvidersBody(
+                    appModel: c.appModel,
+                    canInstall: false,
+                  ),
+          ),
+        ),
+      ],
+    ),
+    SettingsSection(
+      tab: _kTabBehavior,
+      title: t.music_lyrics_section_behavior,
+      items: <SettingsItem>[
+        SettingsSwitchItem(
+          id: 'music.lyrics_lookup_pause',
+          title: t.music_lyrics_lookup_pause_title,
+          subtitle: t.settings_music_lyrics_lookup_pause_hint,
+          icon: FushiIcons.pause,
+          defaultValue: true,
+          value: (SettingsContext settingsContext) =>
+              _prefs(settingsContext).musicLyricsLookupPause,
+          onChanged: (SettingsContext settingsContext, bool value) async {
+            await _prefs(settingsContext).setMusicLyricsLookupPause(value);
+          },
+        ),
+        // 卡拉 OK 字幕页里 ASS 的默认显示（P3，设计 §6.3）：自动 = 按 Rust 特效检测。
+        SettingsSegmentedItem<MusicAssRenderPreference>(
+          id: 'music.karaoke_ass_render',
+          dropdown: true,
+          title: t.music_karaoke_ass_render_title,
+          subtitle: t.music_karaoke_ass_render_hint,
+          icon: FushiIcons.lyrics,
+          options: <SettingsSegmentOption<MusicAssRenderPreference>>[
+            for (final MusicAssRenderPreference p
+                in MusicAssRenderPreference.values)
+              SettingsSegmentOption<MusicAssRenderPreference>(
+                value: p,
+                label: switch (p) {
+                  MusicAssRenderPreference.auto =>
+                    t.music_karaoke_ass_render_auto,
+                  MusicAssRenderPreference.original =>
+                    t.music_karaoke_overlay_original,
+                  MusicAssRenderPreference.structured =>
+                    t.music_karaoke_overlay_structured,
+                },
+              ),
+          ],
+          selected: (SettingsContext c) => _prefs(c).musicKaraokeAssRender,
+          onChanged: (SettingsContext c, MusicAssRenderPreference value) =>
+              _prefs(c).setMusicKaraokeAssRender(value),
+          defaultValue: MusicAssRenderPreference.auto,
+        ),
+      ],
+    ),
+  ],
+);
+
+/// 快捷面板投影：本页里 id 在 [ids] 中的行，按 [ids] 的顺序排成一个无题分组；行对象就是
+/// 本页声明的那一份（标题、取值、写入、可见性都不另写）。
+List<SettingsItem> musicLyricsQuickItems(List<String> ids) {
+  final Map<String, SettingsItem> byId = <String, SettingsItem>{
+    for (final SettingsSection s in buildMusicLyricsDestination().sections)
+      for (final SettingsItem item in s.items) item.id: item,
+  };
+  return <SettingsItem>[
+    for (final String id in ids)
+      if (byId[id] case final SettingsItem item) item,
+  ];
+}
+
+/// 快捷面板投影：本页某个页签的全部分组（全屏动画里的面板用「全屏动画」页签）。
+List<SettingsSection> musicLyricsTabSections(String tabId) =>
+    buildMusicLyricsDestination().tabPage(tabId).sections;
+
+/// 背景三选一落到存量两键：MV = 打开 MV 背景；流体 = 关 MV，样式若是经典就回到出厂
+/// 默认的流体样式（删行，不把默认值钉成手选）；封面 = 关 MV + 经典样式。
+Future<void> _setBackdropKind(
+  SettingsContext c,
+  MusicLyricsBackdropKind kind,
+) async {
+  final PreferencesRepository prefs = _prefs(c);
+  switch (kind) {
+    case MusicLyricsBackdropKind.mv:
+      await prefs.setMusicLyricsMvBackdrop(true);
+      // 打开时补一轮后台匹配（只对没对过的）。
+      unawaited(_music(c).musicVideoAutoMatch.schedule());
+    case MusicLyricsBackdropKind.fluid:
+      await prefs.setMusicLyricsMvBackdrop(false);
+      if (MusicLyricsBackdropStyle.fromPref(prefs.musicLyricsBackdropStyle) ==
+          MusicLyricsBackdropStyle.classic) {
+        await prefs.clearMusicLyricsBackdropStyle();
+      }
+    case MusicLyricsBackdropKind.cover:
+      await prefs.setMusicLyricsMvBackdrop(false);
+      await prefs.setMusicLyricsBackdropStyle(
+        MusicLyricsBackdropStyle.classic.prefValue,
+      );
+  }
+}
+
+/// 流体样式的显示名（设置页下拉）。
+String musicLyricsBackdropStyleLabel(MusicLyricsBackdropStyle style) =>
+    switch (style) {
+      MusicLyricsBackdropStyle.pixi => t.music_lyrics_backdrop_style_pixi,
+      MusicLyricsBackdropStyle.meshGradient =>
+        t.music_lyrics_backdrop_style_mesh,
+      MusicLyricsBackdropStyle.classic => t.music_lyrics_backdrop_style_classic,
+    };

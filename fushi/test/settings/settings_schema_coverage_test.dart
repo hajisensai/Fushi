@@ -189,8 +189,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // （harness 设置页里没有歌词页、也没有在播的曲目）。歌词页把偏好原样赋给
   // controller.enabled（music_lyrics_page.dart），开 / 关 / 再开对画面来源订阅的效果
   // 由专项测试咬住。
-  'music/Show the MV behind lyrics':
-      'test/pages/music_lyrics_mv_backdrop_setting_effect_test.dart',
+  // 歌词页背景三选一（MV / 流体 / 封面，设置 › 音乐 › 歌词「背景」页签）：由存量两键
+  // 派生（MV 开关 + 流体样式），写入映射由 music_lyrics_settings_test 咬住；MV 开关 →
+  // MusicMvBackdropController 的效果由专项测试咬住。
+  'music/Background':
+      'test/pages/music/music_lyrics_settings_test.dart + test/pages/music_lyrics_mv_backdrop_setting_effect_test.dart',
   // 全屏歌词动画：生效点是歌词页里的全屏动画层（harness 设置页里没有正在播的歌词页）。
   // 歌词页把这几项偏好原样交给宿主，宿主 → 样式 context 由专项测试咬住。
   'music/Animated lyrics style':
@@ -266,11 +269,17 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'services/Storefront': 'test/media/music/server/music_server_test.dart',
   'music/Pause while looking up words':
       'test/media/music/lyrics/music_lyrics_page_logic_test.dart',
-  // 模糊非当前行：生效点是歌词页 / MV 页里 KaraokeLyricsView 的非焦点行 ImageFilter.blur，
-  // harness 设置页没有在播的曲目与歌词视图。偏好 → 歌词页 appearance.blurInactive 即时
-  // 生效由 music_lyrics_page_test 咬住，blurInactive 开 / 关下非当前行有无模糊层由
-  // karaoke_lyrics_view_test 咬住。
-  'music/Blur surrounding lines': 'test/pages/music_lyrics_page_test.dart',
+  // 歌词显示（设置 › 音乐 › 歌词「显示」页签）：生效点是歌词页 / MV 页里的 KaraokeLyricsView，
+  // harness 设置页没有在播的曲目与歌词视图。非当前行三态（取代「模糊非当前行」，含旧布尔
+  // 兼容读取）/ 字号 / 对齐 / 逐字高亮 → 偏好快照 → appearance.withDisplay、隐藏 / 清晰下
+  // 非当前行的透明度与模糊层由 music_lyrics_settings_test 咬住；偏好 → 歌词页 appearance
+  // 即时生效由 music_lyrics_page_test 咬住。
+  'music/Other lines':
+      'test/pages/music/music_lyrics_settings_test.dart + test/pages/music_lyrics_page_test.dart',
+  'music/Lyrics text size': 'test/pages/music/music_lyrics_settings_test.dart',
+  'music/Alignment': 'test/pages/music/music_lyrics_settings_test.dart',
+  'music/Word-by-word highlight':
+      'test/pages/music/music_lyrics_settings_test.dart',
   // 歌词副行三开关：设置值 → AppModel.musicLyricsShow* → 歌词页 KaraokeLyricsView
   // 的 appearance.showTranslation / showRomanization / showRuby 由 music_lyrics_page_test
   // 咬住；三个开关关掉后对应副行 / 注音不渲染由 karaoke_lyrics_view_test 咬住。
@@ -3007,7 +3016,16 @@ List<SettingsDestination> _withSubPages(List<SettingsDestination> tops) {
     for (final SettingsSection section in destination.sections) {
       for (final SettingsItem item in section.items) {
         if (item is SettingsNavigationItem && item.child != null) {
-          visit(item.child!(), depth + 1);
+          final SettingsDestination child = item.child!();
+          if (child.tabs.length > 1) {
+            // 带页签的子页一次只渲染一个页签的分组：逐页签展平，每页的行都进遍历
+            // （否则只有首个页签的行被覆盖，其余静默缩水）。
+            for (final SettingsDestinationTab tab in child.tabs) {
+              visit(child.tabPage(tab.id), depth + 1);
+            }
+          } else {
+            visit(child, depth + 1);
+          }
         }
       }
     }

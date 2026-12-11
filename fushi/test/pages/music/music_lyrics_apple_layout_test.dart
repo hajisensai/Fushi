@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
-    show debugMusicAppleLyricsCover, musicAppleLyricsAppearance;
+    show debugMusicAppleLyricsCover;
+import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart'
+    show musicAppleLyricsAppearance;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -309,26 +311,38 @@ void main() {
     expect(fushiAppleTrackPlayedColor(apple, 1), apple.label);
   });
 
-  test('Apple lyrics appearance: label colours, anchor at 1/3, blur on', () {
-    final FushiAppleColors apple = FushiAppleColors.of(
-      Brightness.dark,
-      const Color(0xFF0A84FF),
-    );
-    final KaraokeLyricsAppearance a = musicAppleLyricsAppearance(
-      apple,
-      blur: true,
-    );
-    expect(a.activeColor, apple.label);
-    expect(a.secondaryColor, apple.secondaryLabel);
-    expect(a.anchor, closeTo(1 / 3, 1e-9));
-    expect(a.blurInactive, isTrue);
-    expect(a.fontWeight, FontWeight.w800);
-    expect(
-      musicAppleLyricsAppearance(apple, blur: false).blurInactive,
-      isFalse,
-      reason: '跟随「非当前行模糊」偏好',
-    );
-  });
+  test(
+    'Apple lyrics appearance: label colours, anchor at 1/3, blur by default',
+    () {
+      final FushiAppleColors apple = FushiAppleColors.of(
+        Brightness.dark,
+        const Color(0xFF0A84FF),
+      );
+      final KaraokeLyricsAppearance a = musicAppleLyricsAppearance(apple);
+      expect(a.activeColor, apple.label);
+      expect(a.secondaryColor, apple.secondaryLabel);
+      expect(a.anchor, closeTo(1 / 3, 1e-9));
+      expect(a.blurInactive, isTrue);
+      expect(a.fontWeight, FontWeight.w800);
+      expect(
+        a
+            .withDisplay(
+              const KaraokeLyricsDisplay(
+                inactiveLines: KaraokeInactiveLines.clear,
+                fontScale: 1.2,
+              ),
+            )
+            .blurInactive,
+        isFalse,
+        reason: '跟随「非当前行」偏好',
+      );
+      expect(
+        a.withDisplay(const KaraokeLyricsDisplay(fontScale: 1.2)).fontSize,
+        closeTo(a.fontSize * 1.2, 1e-9),
+        reason: '字号倍数乘在 Apple 布局自己的基准上',
+      );
+    },
+  );
 
   testWidgets('Apple lyrics: current line sharp, other lines blurred', (
     WidgetTester tester,
@@ -346,7 +360,6 @@ void main() {
               playing: false,
               appearance: musicAppleLyricsAppearance(
                 FushiAppleColors.of(Brightness.dark, const Color(0xFF0A84FF)),
-                blur: true,
               ),
             ),
           ),
