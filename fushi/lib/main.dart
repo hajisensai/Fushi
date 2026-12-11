@@ -1503,6 +1503,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     // 这里同步取 prefsRepo 会抛 PrefsNotLoadedError（与下面 prefs: () => … 同理）。
     FushiToast.mineNoticeFilter = (status) =>
         ref.read(preferencesRepositoryProvider).mineNoticeShown(status);
+    // 闭包捕获了 ref：State 撤销后不能再被调用，恢复成默认的「一律显示」（BUG-5604）。
+    onTeardown(() => FushiToast.mineNoticeFilter = (_) => true);
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(preferencesRepositoryProvider),
