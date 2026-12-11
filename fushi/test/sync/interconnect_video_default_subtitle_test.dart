@@ -1139,7 +1139,7 @@ void main() {
         contains('_resolveSubtitleTimingAudio()'),
         reason: '波形分段要经整集音源解析，远端才拿得到 host 裁的音轨',
       );
-      expect(waveform, contains('_streamAlignAudioSource'));
+      expect(waveform, contains('_streamAlignAudio'));
       expect(
         body(part, 'Future<_SubtitleTimingAudio?> _resolveSubtitleAlignAudio('),
         contains('return _resolveSubtitleTimingAudio();'),
