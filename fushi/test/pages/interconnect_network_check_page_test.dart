@@ -83,7 +83,7 @@ InterconnectNetworkCheckDeps _deps({bool hosting = true}) =>
           f == InterconnectIpFamily.v4
           ? const InterconnectPublicIpResult(
               InterconnectPublicIpStatus.ok,
-              '203.0.113.71',
+              ip: '203.0.113.71',
             )
           : const InterconnectPublicIpResult(
               InterconnectPublicIpStatus.noRoute,

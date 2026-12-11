@@ -98,8 +98,12 @@ InterconnectNetworkReport _report({
   InterconnectLocalNetwork local = const InterconnectLocalNetwork(),
   InterconnectMacInfo? mac,
   bool macReadable = false,
-  InterconnectPublicIpResult v4 = const InterconnectPublicIpResult.unknown(),
-  InterconnectPublicIpResult v6 = const InterconnectPublicIpResult.unknown(),
+  InterconnectPublicIpResult v4 = const InterconnectPublicIpResult.unknown(
+    'test',
+  ),
+  InterconnectPublicIpResult v6 = const InterconnectPublicIpResult.unknown(
+    'test',
+  ),
   String? upnp,
   InterconnectP2pState p2p = InterconnectP2pState.available,
   bool hosting = false,
@@ -443,7 +447,7 @@ void main() {
     test('公网 IPv4：路由器 WAN 口是大内网 / 是出口 / 没开 UPnP', () {
       const InterconnectPublicIpResult egress = InterconnectPublicIpResult(
         InterconnectPublicIpStatus.ok,
-        '203.0.113.7',
+        ip: '203.0.113.7',
       );
       expect(
         _report(local: lanOnly, v4: egress, upnp: '100.71.3.4').v4Verdict,
@@ -564,7 +568,7 @@ void main() {
         readMac: (String _) async => null,
         macReadable: () => false,
         probePublicIp: (InterconnectIpFamily f) async =>
-            const InterconnectPublicIpResult.unknown(),
+            const InterconnectPublicIpResult.unknown('test'),
         queryUpnp: () async => null,
         probeP2p: () async => InterconnectP2pState.available,
         pinger: (FushiClientUrl row, String? hostId) async =>

@@ -1,4 +1,4 @@
-// 互联「网络检测」的出口 IP 回显（App：fushi/lib/src/sync/interconnect_public_ip_probe.dart）。
+// 互联「网络检测」的出口 IP 回显（App：fushi/lib/src/sync/interconnect_network_probe.dart 的 probeInterconnectPublicIp）。
 //
 // 只做一件事：把 Cloudflare 给的来源地址（CF-Connecting-IP）原样回给请求方，让 App 知道自己的公网出口
 // IPv4 / IPv6 是什么、是否与本机网卡上的地址一致（判断「在不在 NAT / 运营商大内网后面」）。

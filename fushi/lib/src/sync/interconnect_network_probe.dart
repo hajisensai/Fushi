@@ -17,8 +17,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/leaderboard/leaderboard_endpoint.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:meta/meta.dart';
 
 /// 网卡上的一条地址。
@@ -289,14 +292,19 @@ enum InterconnectPublicIpStatus {
 
 @immutable
 class InterconnectPublicIpResult {
-  const InterconnectPublicIpResult(this.status, [this.ip]);
+  const InterconnectPublicIpResult(this.status, {this.ip, this.detail});
 
-  const InterconnectPublicIpResult.unknown()
+  const InterconnectPublicIpResult.unknown(String this.detail)
     : status = InterconnectPublicIpStatus.unknown,
       ip = null;
 
   final InterconnectPublicIpStatus status;
   final String? ip;
+
+  /// 没回显到出口时的具体原因（DNS 没有这一族记录 / 连接被拒 / TLS 握手失败 / HTTP
+  /// 状态码 / 应答畸形……的原文），界面照原样显示在对应行里，并写进诊断日志；回显到了
+  /// 为 null。
+  final String? detail;
 }
 
 /// 解析 `/v1/ip` 的应答体（`{"ip": "...", "family": 4|6}`）；不对 → null。
@@ -318,14 +326,35 @@ String? parseInterconnectIpEcho(String body, InterconnectIpFamily family) {
   return parsed.type == want ? parsed.address : null;
 }
 
-/// 经 [family] 访问回显服务拿本机出口 IP。只解析这一族的记录并直连它（不走系统
-/// 代理：要的是本机真实出口），TLS 仍按主机名校验。
+/// 经 [family] 访问回显服务拿本机出口 IP。只解析这一族的记录并直连它（`findProxy`
+/// 钉死 DIRECT：要的是本机真实出口，经代理测到的是代理的出口），TLS 仍按主机名校验、
+/// 信任根走全应用唯一的 [createTrustedHttpClient]（随包 Mozilla 根，BUG-5994）。
+///
+/// 失败一律带原因返回（[InterconnectPublicIpResult.detail]）并写诊断：连不上 / 超时
+/// 是「这一族没有出口」（[InterconnectPublicIpStatus.noRoute]），其余（DNS、TLS、HTTP、
+/// 应答畸形）是「判断不了」（[InterconnectPublicIpStatus.unknown]）。
 Future<InterconnectPublicIpResult> probeInterconnectPublicIp(
   InterconnectIpFamily family, {
   String baseUrl = kInterconnectIpEchoBaseUrl,
   Duration timeout = const Duration(seconds: 4),
 }) async {
-  final Uri uri = Uri.parse(baseUrl).resolve('/v1/ip');
+  final InterconnectPublicIpResult result = await _probePublicIp(
+    family,
+    Uri.parse(baseUrl).resolve('/v1/ip'),
+    timeout,
+  );
+  final String? detail = result.detail;
+  if (detail != null) {
+    engineLog.logDiagnostic('InterconnectPublicIp:${family.name}', detail);
+  }
+  return result;
+}
+
+Future<InterconnectPublicIpResult> _probePublicIp(
+  InterconnectIpFamily family,
+  Uri uri,
+  Duration timeout,
+) async {
   final List<InternetAddress> targets;
   try {
     targets = await InternetAddress.lookup(
@@ -334,13 +363,17 @@ Future<InterconnectPublicIpResult> probeInterconnectPublicIp(
           ? InternetAddressType.IPv4
           : InternetAddressType.IPv6,
     ).timeout(timeout);
-  } on Object {
+  } on SocketException catch (e) {
     // 主机名没有这一族的记录 / 离线：判断不了，不能说成「没有出口」。
-    return const InterconnectPublicIpResult.unknown();
+    return InterconnectPublicIpResult.unknown('DNS ${uri.host}: ${e.message}');
+  } on TimeoutException {
+    return InterconnectPublicIpResult.unknown('DNS ${uri.host}: timeout');
   }
-  if (targets.isEmpty) return const InterconnectPublicIpResult.unknown();
+  if (targets.isEmpty) {
+    return InterconnectPublicIpResult.unknown('DNS ${uri.host}: no record');
+  }
   final InternetAddress target = targets.first;
-  final HttpClient io = HttpClient()
+  final HttpClient io = createTrustedHttpClient()
     ..connectionTimeout = timeout
     ..findProxy = ((Uri _) => 'DIRECT')
     ..connectionFactory = (Uri url, String? proxyHost, int? proxyPort) async {
@@ -359,19 +392,31 @@ Future<InterconnectPublicIpResult> probeInterconnectPublicIp(
         .join()
         .timeout(timeout);
     if (response.statusCode != 200) {
-      return const InterconnectPublicIpResult.unknown();
+      return InterconnectPublicIpResult.unknown(
+        'HTTP ${response.statusCode} from ${target.address}',
+      );
     }
     final String? ip = parseInterconnectIpEcho(body, family);
     return ip == null
-        ? const InterconnectPublicIpResult.unknown()
-        : InterconnectPublicIpResult(InterconnectPublicIpStatus.ok, ip);
-  } on SocketException {
-    return const InterconnectPublicIpResult(InterconnectPublicIpStatus.noRoute);
+        ? InterconnectPublicIpResult.unknown('malformed echo body')
+        : InterconnectPublicIpResult(InterconnectPublicIpStatus.ok, ip: ip);
+  } on SocketException catch (e) {
+    return InterconnectPublicIpResult(
+      InterconnectPublicIpStatus.noRoute,
+      detail: '${target.address}: ${e.message}',
+    );
   } on TimeoutException {
-    return const InterconnectPublicIpResult(InterconnectPublicIpStatus.noRoute);
-  } on Object {
-    // TLS 失败（中间人 / 证书异常）、HTTP 协议错误：判断不了。
-    return const InterconnectPublicIpResult.unknown();
+    return InterconnectPublicIpResult(
+      InterconnectPublicIpStatus.noRoute,
+      detail: '${target.address}: timeout',
+    );
+  } on TlsException catch (e) {
+    // 证书校验失败（中间人 / 证书异常）：判断不了，原因原样给出。
+    return InterconnectPublicIpResult.unknown('TLS ${uri.host}: ${e.message}');
+  } on HttpException catch (e) {
+    return InterconnectPublicIpResult.unknown('HTTP ${uri.host}: ${e.message}');
+  } on FormatException catch (e) {
+    return InterconnectPublicIpResult.unknown('echo body: ${e.message}');
   } finally {
     io.close(force: true);
   }
@@ -484,7 +529,11 @@ Future<String?> queryUpnpExternalIpv4({
     );
     await sub.cancel();
     if (location == null) return null;
-    final http.Client client = http.Client();
+    // 目标恒为局域网里的路由器（SSDP 应答的 LOCATION），钉死 DIRECT：走用户代理会把
+    // 内网请求送到代理出口、到不了路由器。
+    final http.Client client = IOClient(
+      createTrustedHttpClient()..findProxy = ((Uri _) => 'DIRECT'),
+    );
     try {
       final http.Response desc = await client
           .get(location)
@@ -515,8 +564,10 @@ Future<String?> queryUpnpExternalIpv4({
     } finally {
       client.close();
     }
-  } on Object {
-    // 组播被拦 / 路由器应答畸形：当作没开 UPnP。
+  } on Object catch (e) {
+    // 组播被拦 / 路由器应答畸形：当作没开 UPnP（判定上按「判断不了路由器是不是大内网」
+    // 处理），原因写诊断。
+    engineLog.logDiagnostic('InterconnectUpnp', e);
     return null;
   } finally {
     socket?.close();
