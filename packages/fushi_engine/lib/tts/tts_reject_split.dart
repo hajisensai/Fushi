@@ -12,7 +12,8 @@
 /// 位置平移回原句坐标。
 ///
 /// 约束（不掩盖真实错误）：
-/// - 只处理 [TtsFailureCode.rejected]；鉴权 / 网络 / 5xx / 未配置等照旧原样上报。
+/// - 只处理 [TtsFailureCode.rejected]；参数不支持（[TtsFailureCode.unsupportedParameter]）、
+///   鉴权 / 网络 / 5xx / 未配置等照旧原样上报，不拆句。
 /// - 只拆到 [kTtsRejectSplitDepth] 层（最多 4 段）；太短（< [kTtsRejectSplitMinLength]）
 ///   或拆不出两段都含可读字符的文本不拆——真的「没有可读内容」的句子拆了也没用。
 /// - 只拼接参数完全相同的 WAV（PCM / float，fmt 块逐字节一致）；MP3 等不能无损

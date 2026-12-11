@@ -118,6 +118,123 @@ void main() {
     );
   });
 
+  /// 等反馈 [id] 的附件操作链跑完（自动补传不被 [FeedbackService.refresh] await）。
+  Future<void> attachSettled(FeedbackService s, String id) {
+    if (!s.attachInFlight(id)) return Future<void>.value();
+    final Completer<void> done = Completer<void>();
+    void listener() {
+      if (s.attachInFlight(id) || done.isCompleted) return;
+      s.removeListener(listener);
+      done.complete();
+    }
+
+    s.addListener(listener);
+    return done.future;
+  }
+
+  http.Response statusOf(http.Request r) => _json(<String, dynamic>{
+    'items': <Object>[
+      <String, dynamic>{
+        'id': 'abcdefghij',
+        'category': 'bug',
+        'title': 't',
+        'status': 'open',
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'updatedAt': 1000,
+      },
+    ],
+  });
+
+  test('#9XCCWWj6qw：提交时网络中断的附件，下次刷新进度成功后自动补传，不靠手动重试', () async {
+    bool offline = true;
+    handler = (http.Request r) async {
+      if (r.url.path == '/v1/feedback') return created();
+      if (r.url.path == '/v1/feedback/status') return statusOf(r);
+      if (offline) throw const SocketException('down');
+      return _json(<String, dynamic>{'slot': 'x'}, 201);
+    };
+    final FeedbackService s = service();
+    await s.submit(
+      FeedbackDraft(
+        category: draft.category,
+        title: 't',
+        body: 'b',
+        screenshots: <Uint8List>[_bytes(1)],
+      ),
+    );
+    expect(s.pendingSlots('abcdefghij'), <String>{'s0', 'log'});
+
+    // 重启 app、网络恢复：提醒检查 / 打开反馈中心触发的刷新就把待传附件传掉。
+    offline = false;
+    final FeedbackService reopened = service();
+    await reopened.load();
+    requests.clear();
+    await reopened.refresh();
+    await attachSettled(reopened, 'abcdefghij');
+    expect(reopened.pendingSlots('abcdefghij'), isEmpty);
+    expect(
+      requests
+          .map((http.Request q) => q.url.path)
+          .where((String p) => p.contains('/attachments/'))
+          .toList()
+        ..sort(),
+      <String>[
+        '/v1/feedback/abcdefghij/attachments/log',
+        '/v1/feedback/abcdefghij/attachments/s0',
+      ],
+    );
+  });
+
+  test('自动补传：刷新进度失败（还是断网）不补传，待传原样留着', () async {
+    handler = (http.Request r) async {
+      if (r.url.path == '/v1/feedback') return created();
+      throw const SocketException('down');
+    };
+    final FeedbackService s = service();
+    await s.submit(
+      FeedbackDraft(
+        category: draft.category,
+        title: 't',
+        body: 'b',
+        includeLogs: false,
+        screenshots: <Uint8List>[_bytes(1)],
+      ),
+    );
+    requests.clear();
+    await expectLater(s.refresh(), throwsA(isA<Object>()));
+    expect(s.attachInFlight('abcdefghij'), isFalse);
+    expect(
+      requests.where((http.Request q) => q.url.path.contains('/attachments/')),
+      isEmpty,
+    );
+    expect(s.pendingSlots('abcdefghij'), <String>{'s0'});
+  });
+
+  test('自动补传：补传窗口已过（403）的待传附件由服务端判定后丢掉，不在本机躺一辈子', () async {
+    handler = (http.Request r) async {
+      if (r.url.path == '/v1/feedback') return created();
+      if (r.url.path == '/v1/feedback/status') return statusOf(r);
+      throw const SocketException('down');
+    };
+    final FeedbackService s = service();
+    await s.submit(
+      FeedbackDraft(
+        category: draft.category,
+        title: 't',
+        body: 'b',
+        includeLogs: false,
+        screenshots: <Uint8List>[_bytes(1)],
+      ),
+    );
+    handler = (http.Request r) async {
+      if (r.url.path == '/v1/feedback/status') return statusOf(r);
+      return _json(<String, dynamic>{'error': 'attach_window_closed'}, 403);
+    };
+    await s.refresh();
+    await attachSettled(s, 'abcdefghij');
+    expect(s.pendingSlots('abcdefghij'), isEmpty);
+  });
+
   test('重试仍然失败：留着待传；槽位已被占用（409）按成功处理', () async {
     handler = (http.Request r) async {
       if (r.url.path == '/v1/feedback') return created();
@@ -422,7 +539,7 @@ void main() {
     expect(seen.last, isFalse);
   });
 
-  test('补传窗口：刚提交的可追加，24 小时前的不行', () async {
+  test('补传窗口：刚提交的可追加，超过补传窗口的不行', () async {
     handler = (http.Request r) async => created();
     final FeedbackService s = service();
     final FeedbackSubmitResult fresh = await s.submit(

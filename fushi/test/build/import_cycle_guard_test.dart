@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
+
 /// `flutter test` 把测试文件的整个 import 闭包编进内存。2026-11-05 量到
 /// `fushi/lib` 2330 个文件里有 1329 个互相 import 成一个环，主要由
 /// `lib/utils.dart` / `models.dart` / `pages.dart` / `media.dart` /
@@ -243,6 +245,12 @@ import 'package:test/test.dart';
 /// `settings_schema_custom_layouts`（设置 schema 整族本就经 AppModel 在环里，同 2026-11-20）。
 /// 降到 591，上限随之下调。
 ///
+/// 2026-12-10 integ/decisions-1210 合流实测 592（+1）：播放页「音乐设置」面板
+/// `music_settings_panel`（渲染设置 schema 整族，本就经 AppModel 在环里，被歌词页 import）进环。
+/// 不调上限，拆一条底层边：快捷键偏好 `shortcut_preferences` 只为写回一条偏好 import 了
+/// `ReaderFushiSource`（`saveShortcutRegistry` 经 `setPreference`），改成与读侧
+/// `loadShortcutRegistry` 同收 `PrefsCore` 后出环，仍是 591。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
 const int kMaxCycleFiles = 591;
@@ -292,6 +300,10 @@ const List<String> kLeafEntries = <String>[
   'lib/src/media/video/subtitle/app_video_subtitle_service.dart',
   'lib/src/media/video/subtitle/burned_in_subtitle_ocr.dart',
   'lib/src/media/video/web_video_subtitle_generation.dart',
+  // 卡片字段 AI 入口被笔记编辑页 / 浏览页检查器 / 复习页 import；依赖只收调用方注入的
+  // 偏好仓库与模块可见性，值模型与 srsRunLogged 下沉成叶子。
+  // 直接 import AppModel / srs_providers / srs_field_editors 就跟着进环（2026-11-25 实测 +1）。
+  'lib/src/pages/implementations/srs/srs_field_ai_action.dart',
   // 2026-11-27 拆出大环的件（见 [kMaxCycleFiles] 文档）：整库补字幕的控制器 / 端口实现 / 面板只收
   // 注入的依赖（AppModel 装配在 library_subtitle_fill_entry.dart）；规格服务与角标不经 provider
   // 接线读 AppModel；放送日历取数只经 AiringCalendarHost；远端字幕服务只收库。
@@ -371,19 +383,18 @@ final RegExp _directive = RegExp(
 /// `lib/` 下的 import 图：键与值都是 `lib/...` 相对路径（`/` 分隔）。
 Map<String, List<String>> _libGraph() {
   final Map<String, List<String>> graph = <String, List<String>>{};
-  final List<File> files = Directory('lib')
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
-  final Set<String> known = files
-      .map((File f) => f.path.replaceAll(r'\', '/'))
-      .toSet();
-  for (final File f in files) {
-    final String path = f.path.replaceAll(r'\', '/');
+  // 生成文件也收：它们是 import 图里的节点（手写文件 import `strings.g.dart` 等），
+  // 缺了节点会让 `known.contains(target)` 丢边、改变图。
+  final List<SourceFile> files = dartSourcesUnder(
+    'lib',
+    generated: GeneratedSources.include,
+  );
+  final Set<String> known = files.map((SourceFile f) => f.path).toSet();
+  for (final SourceFile f in files) {
+    final String path = f.path;
     final String dir = path.substring(0, path.lastIndexOf('/'));
     final List<String> out = <String>[];
-    for (final RegExpMatch m in _directive.allMatches(f.readAsStringSync())) {
+    for (final RegExpMatch m in _directive.allMatches(f.text)) {
       final String uri = m.group(1)!;
       String? target;
       if (uri.startsWith('package:fushi/')) {
@@ -525,12 +536,10 @@ void main() {
       'integration_test',
       'test_driver',
     ]) {
-      final Directory dir = Directory(root);
-      if (!dir.existsSync()) continue;
-      for (final File f in dir.listSync(recursive: true).whereType<File>()) {
-        if (!f.path.endsWith('.dart')) continue;
-        if (barrelImport.hasMatch(f.readAsStringSync())) {
-          offenders.add(f.path.replaceAll(r'\', '/'));
+      if (!Directory(root).existsSync()) continue;
+      for (final SourceFile f in dartSourcesUnder(root)) {
+        if (barrelImport.hasMatch(f.text)) {
+          offenders.add(f.path);
         }
       }
     }

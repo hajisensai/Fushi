@@ -128,7 +128,7 @@ void main() {
       pageSrc,
       contains(
         'audiobookTextImagePauseEnabled(\n'
-        '      imagePauseSec: controller.imagePauseSec.value,',
+        '      imagePauseSec: controller.imagePauseSec,',
       ),
       reason:
           'reader 须按 imagePauseSec 经 audiobookTextImagePauseEnabled '

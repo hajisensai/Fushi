@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -92,8 +93,8 @@ void main() {
     expect(scope(toolDir: null).shared, isTrue);
   });
 
-  test('a private daemon is told the machine\'s capacity directory and a '
-      'short idle exit', () {
+  test('a private daemon is told the machine\'s capacity directory, a '
+      'short idle exit, and that it gives other machines no work', () {
     final List<String> args = schedServeArgs(
       stateDir: Directory('/s/sched-dev/k'),
       hash: 'h',
@@ -101,9 +102,62 @@ void main() {
       environment: const <String, String>{},
       heavyDir: Directory('/s'),
       idleExit: kSchedPrivateIdleExit,
+      private: true,
     );
     expect(args, contains(startsWith('--heavy=')));
     expect(args, contains('--idle-exit-s=${kSchedPrivateIdleExit.inSeconds}'));
+    expect(args, contains('--private'));
+    expect(
+      schedServeArgs(
+        stateDir: Directory('/s/sched'),
+        hash: 'h',
+        resources: Directory('/r'),
+        environment: const <String, String>{},
+      ),
+      isNot(contains('--private')),
+    );
+  });
+
+  test('a package config copied out of the checkout names its packages by '
+      'absolute path (the released scheduler is exported and started from '
+      'there)', () {
+    final Directory tmp = Directory.systemTemp.createTempSync('sched_pkg');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final File config = File('${tmp.path}/.dart_tool/package_config.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'configVersion': 2,
+          'packages': <Object?>[
+            <String, Object?>{
+              'name': 'local',
+              'rootUri': '../packages/local',
+              'packageUri': 'lib/',
+            },
+            <String, Object?>{
+              'name': 'hosted',
+              'rootUri': 'file:///C:/pub/hosted-1.0.0',
+              'packageUri': 'lib/',
+            },
+          ],
+        }),
+      );
+    Directory('${tmp.path}/fushi/tool').createSync(recursive: true);
+    expect(
+      schedPackageConfigOf('${tmp.path}/fushi/tool').absolute.path,
+      config.absolute.path,
+    );
+    final Map<String, Object?> out =
+        jsonDecode(schedAbsolutePackageConfig(config)) as Map<String, Object?>;
+    final List<Object?> packages = out['packages']! as List<Object?>;
+    expect(
+      (packages.first! as Map<String, Object?>)['rootUri'],
+      config.absolute.parent.uri.resolve('../packages/local').toString(),
+    );
+    expect(
+      (packages.last! as Map<String, Object?>)['rootUri'],
+      'file:///C:/pub/hosted-1.0.0',
+    );
   });
 
   test('sched_generation.json as origin/develop has it', () {

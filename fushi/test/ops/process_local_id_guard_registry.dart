@@ -36,11 +36,20 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   // 字幕来源的目录 id（代码里的固定清单）。
   '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart#_Fields.id':
       'static subtitle provider catalog id',
+  // WebUI 内容页（#5051）：下载来源的 media_sources 行 id（库里的主键）。
+  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._downloadSourceId':
+      'media_sources row id (database primary key)',
 };
 
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // WebUI 内容页（#5051）：media_sources 行按库主键索引。
+  '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
+      'media_sources rows keyed by their database id',
+  // 有声书制作台（#5060）：声音预设 id（持久化的设置值）→ 该预设支持的演出指令。
+  'lib/src/media/audiobook/tts/studio/tts_render_keying.dart#TtsRenderKeying._support':
+      'persisted TTS voice preset ids',
   // ── 操作层 ──
   // CLI 的 AI 助手会话：键是存档对话的 id（落盘的，`--resume` 用同一个）。
   'lib/src/ops/ctl_ai_agent_routes.dart#buildAiAgentCtlRoutesFor.sessions':
@@ -653,6 +662,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'shortcut action id',
   'lib/src/shortcuts/window_fullscreen_hosts.dart#WindowFullscreenHosts._hosts':
       'owner token object (in-process identity)',
+  // Linux 卡面回环服务：键是登记卡面时 Random.secure 取的 128 位令牌，只认本进程这一个
+  // 服务、进程重启即作废（就是要它作废），不是自增号。
+  'lib/src/srs/srs_card_loopback_server.dart#SrsCardLoopbackServer._origins':
+      'secure-random card face token',
+  'lib/src/srs/srs_card_loopback_server.dart#SrsCardLoopbackServer._routes':
+      'secure-random card face token',
   'lib/src/srs/srs_card_video_channel.dart#SrsCardVideoChannel._handles':
       'card video key of the open card',
   'lib/src/srs/srs_device_view.dart#SrsDeviceDirectory._byKey':
@@ -771,6 +786,16 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'browser tab id (time-based)',
 
   // ── 操作层 import 得到的文件（包） ──
+  // 内置的 WebView2 插件（webview_new_window.dart 直接 import 它的控制器）：键是调用方给的
+  // 菜单项 id / JS handler 名 / 注入脚本 id / DevTools 事件名，插件不发号。
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_browser/in_app_browser.dart#WindowsInAppBrowser._menuItems':
+      'menu item id chosen by the caller',
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._devToolsProtocolEventListenerMap':
+      'DevTools protocol event name',
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._injectedScriptsFromURL':
+      'script tag id chosen by the caller',
+  '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._javaScriptHandlersMap':
+      'JavaScript handler name chosen by the caller',
   // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号（按名字
   // 反查枚举成员的表由 `values` 推导一次，K5 字段角色登记）。
   '../packages/fushi_anki/lib/src/anki_models.dart#AnkiHandlebar._byWire':
@@ -985,8 +1010,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'note type id from the Anki package',
   '../packages/fushi_engine/lib/srs/apkg/srs_anki_package.dart#SrsAnkiCollection.presets':
       'preset id from the Anki package',
-  '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._extLogsByCard':
-      'card id from the Anki package',
   '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._fsrsOfPreset':
       'preset id from the Anki package',
   '../packages/fushi_engine/lib/srs/apkg/srs_apkg_import.dart#_Importer._nts':
@@ -1299,8 +1322,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'live view count, printed in a debug log line',
   'lib/src/pages/implementations/srs/srs_card_face.dart#_SrsWebCardFaceState._noteViewCreated:_viewsCreated(interpolated)':
       'created view count, printed in a debug log line',
-  'lib/src/pages/implementations/srs/srs_field_editors.dart#_SrsFieldEditorState.build:_generation(interpolated)':
-      'widget rebuild generation used in a ValueKey',
   'lib/src/pages/implementations/srs/srs_html_card_view.dart#_Painter.block:_detailsIndex(interpolated)':
       'per-build ordinal used in a ValueKey',
   'lib/src/pages/implementations/srs/srs_visual_template_panel.dart#_SrsVisualTemplatePanelState._props:_generation(interpolated #2)':

@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/creator/mining_tts_fallback.dart'
+    show MiningTtsFallbackVoice, setMiningTtsFallbackVoice;
+import 'package:fushi/src/lookup/lookup_audio_playback.dart'
+    show kLookupTtsFallbackAudioEntry;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
@@ -1005,6 +1009,101 @@ void main() {
         reason: '字体键失效必须传导到静态设置产物（换 revision → in-app 重发）',
       );
       expect(staticAfter.head, contains('CQkJCQ=='));
+    });
+
+    // BUG-6036：界面文案节点（data-fushi-ui）走软件界面字体。纯函数测试钉不住「注入侧真的
+    // 接上了」——这里走 dictionaryFontStyleJs 本体：appUi 字体的 @font-face、界面规则、
+    // 关合成加粗都要进同一个 <style>，且换界面字体要失效 memo。
+    test('软件界面字体（appUi）进注入串：@font-face + [data-fushi-ui] 规则，'
+        '换界面字体重建 memo', () async {
+      final String before = dictionaryFontStyleJs(appModel);
+      expect(before, contains('[data-fushi-ui]'));
+      expect(before, isNot(contains('UiMemoFont')));
+
+      final File uiFont = File('${fontFile.parent.path}/UiMemoFont.ttf');
+      await uiFont.writeAsBytes(<int>[0x07, 0x07, 0x07, 0x07]); // BwcHBw==
+      await ReaderFushiSource.readerSettings!.addFontForTarget(
+        FontTarget.appUi,
+        name: 'UiMemoFont',
+        path: uiFont.path,
+      );
+
+      final String after = dictionaryFontStyleJs(appModel);
+      expect(
+        identical(before, after),
+        isFalse,
+        reason: '界面字体变了必须换 memo 键重建，否则弹窗里界面串仍是旧字体',
+      );
+      expect(after, contains('BwcHBw=='), reason: '界面字体文件的 @font-face 要内联进来');
+      final String styleCss =
+          jsonDecode(
+                RegExp(
+                  r'el\.textContent = ("(?:[^"\\]|\\.)*");',
+                ).firstMatch(after)!.group(1)!,
+              )
+              as String;
+      final String uiRule = styleCss
+          .split('\n')
+          .firstWhere((String l) => l.startsWith('[data-fushi-ui]'));
+      expect(uiRule, contains('"UiMemoFont"'), reason: '界面规则链首是用户的界面字体');
+      expect(uiRule, isNot(contains('"MemoFont"')), reason: '界面规则不带词典字体');
+      expect(
+        uiRule,
+        contains('font-synthesis-weight: none'),
+        reason: '导入的界面字体只有常规字面时，粗体界面串不能合成加粗',
+      );
+      expect(
+        styleCss.indexOf('[data-fushi-ui]'),
+        greaterThan(styleCss.lastIndexOf(':lang(')),
+        reason: '界面规则必须排在 :lang() 之后才赢',
+      );
+    });
+  });
+
+  // BUG-5944：popup.js 只在 window.audioSources 非空时渲染 ♪、触发自动朗读。以前只注入
+  // 已启用音频源——源全关、只选了 TTS 兜底声音时 ♪ 整颗消失，兜底永远够不着。
+  group('window.audioSources 含 TTS 兜底声音（BUG-5944）', () {
+    test('没有启用的音频源、也没选兜底声音 → 空列表（不渲染 ♪）', () {
+      final MemoAppModel appModel = MemoAppModel();
+      expect(build(appModel).combined, contains('window.audioSources = []'));
+    });
+
+    test('没有启用的音频源但选了兜底声音 → 带兜底项（渲染 ♪），memo 随之失效', () async {
+      final MemoAppModel appModel = MemoAppModel();
+      final PopupStaticSettingsJs before = build(appModel);
+      expect(before.combined, contains('window.audioSources = []'));
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.preset('edge-zh'),
+      );
+      expect(
+        build(appModel).combined,
+        contains('window.audioSources = ["$kLookupTtsFallbackAudioEntry"]'),
+      );
+    });
+
+    test('兜底项排在已启用音频源之后（与解析顺序一致）', () async {
+      final MemoAppModel appModel = MemoAppModel()
+        ..enabledAudioSourcesValue = const <String>['jpod101'];
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.system(),
+      );
+      expect(
+        build(appModel).combined,
+        contains(
+          'window.audioSources = ["jpod101","$kLookupTtsFallbackAudioEntry"]',
+        ),
+      );
+    });
+
+    test('选了「不使用」→ 不带兜底项', () async {
+      final MemoAppModel appModel = MemoAppModel();
+      await setMiningTtsFallbackVoice(
+        appModel.prefsRepo,
+        const MiningTtsFallbackVoice.none(),
+      );
+      expect(build(appModel).combined, contains('window.audioSources = []'));
     });
   });
 }

@@ -48,7 +48,10 @@ void main() {
       database,
     );
     final _PhonePlayer player = _PhonePlayer();
-    final VideoRemoteHost host = VideoRemoteHost(favorites: () => favorites);
+    final VideoRemoteHost host = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => true,
+    );
     host.register(player.binding);
     final _RecordedService recording = _RecordedService(host);
     final _PhoneDictionary dictionary = _PhoneDictionary();
@@ -272,10 +275,8 @@ final class _PhoneDictionary implements FushiRemoteLookupService {
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 final class _PhonePlayer {

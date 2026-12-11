@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 
@@ -104,8 +105,14 @@ void main() {
   setUp(() {
     _native.evaluated.clear();
     InAppWebViewPlatform.instance = _WrappingPlatform();
+    // 卡面源由宿主平台推出（srsCardOriginFor）：显式指定固定源的平台，不随跑测试的宿主变。
+    // Linux 上卡面先异步向回环服务登记再建平台视图（BUG-5964），另由回环服务的测试覆盖。
+    debugHostPlatformOverride = HostPlatform.windows;
   });
-  tearDown(installFakeInAppWebViewPlatform);
+  tearDown(() {
+    debugHostPlatformOverride = null;
+    installFakeInAppWebViewPlatform();
+  });
 
   // iOS 用户报：导入的 Anki 牌组（JLPT N1 / Eggrolls / 蓝宝书，整面 WebView 卡面）点词
   // 不查词、点空白唤不出悬浮顶栏。页内取词脚本先看门控 `window.__fushiSrsLookup`，

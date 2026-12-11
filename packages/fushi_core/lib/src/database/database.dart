@@ -42,7 +42,7 @@ import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
 import 'migrations/v183/i1_audiobook_identity_sql.dart'
-    show audiobookIdForBook, kEpubBackedSrtUidPrefix;
+    show audiobookIdForBook, bookKeyOfAudiobookId, kEpubBackedSrtUidPrefix;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;
 import 'migrations/v183/retired_pref_families.dart'
     show RetiredPrefSlice, retiredPrefWriteError, v183RetiredPrefFamilyOf;
@@ -51,6 +51,7 @@ import 'migrations/v183/runner.dart';
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
+import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
 import 'music_scrape_tables.dart';
@@ -68,6 +69,8 @@ import 'stored_path_roots.dart';
 import '../storage/stored_path_shape.dart';
 import '../storage/stored_path_values.dart';
 import 'pref_codec.dart';
+import 'restore_points.dart';
+import 'upgrade_lock.dart';
 import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
@@ -109,6 +112,7 @@ part 'database_media_link_ai_verdicts.part.dart';
 part 'database_people.part.dart';
 part 'database_ai_agent.part.dart';
 part 'database_favorite_sentences.part.dart';
+part 'database_progress_only.part.dart';
 part 'database_state_tables.part.dart';
 
 /// 开库被**按类型拒绝**的异常（降级、低于最低版本、主库坏了、v183 升级被拒……）的共同
@@ -983,10 +987,15 @@ Future<DatabaseSnapshotDeletionResult> deleteDatabaseSnapshotFiles(
 /// 存在时抛 [UnsupportedLegacySchemaException]。绝不能放行到 [_openFushiDatabase]——
 /// 那会在旁边建一个空 `fushi.db`，用户看到的是「数据全没了」，下一次启动连这条
 /// 判据都不再命中（`fushi.db` 已存在）。
+///
+/// 回滚日志（[RestorePointStore.hasPendingRollback]）在的目录是改名之后的目录：回滚崩在
+/// 「活库已挪进回滚前还原点、快照还没复制回来」那一步时 `fushi.db` 暂时不在，紧接着的
+/// [RestorePointStore.recoverPendingRollback] 会把它换回来，不能当成「只有旧库」拒掉。
 Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
   final File newDb = File(p.join(dbDirectory, fushiDatabaseFileName));
   final File oldDb = File(p.join(dbDirectory, legacyHibikiDatabaseFileName));
   if (await newDb.exists() || !await oldDb.exists()) return;
+  if (RestorePointStore(dbDirectory).hasPendingRollback) return;
   throw UnsupportedLegacySchemaException(dbVersion: null, dbPath: oldDb.path);
 }
 
@@ -997,7 +1006,7 @@ Future<void> _rejectPreRenameDatabase(String dbDirectory) async {
 /// 就原样抛出（[_openFushiDatabase]），不经这里。但迁移钩子在**调用方** isolate 里跑：
 /// drift 服务端在开库 isolate 里调 `beforeOpen` / 迁移时经请求通道回调调用方，钩子抛的
 /// 异常绕一圈回来，到调用方手里已被包成（可能多层）[DriftRemoteException]——
-/// `on V183SnapshotNoSpaceException` 永远接不住，用户只看到通用错误屏和一个无效的
+/// `on PreUpgradeSnapshotNoSpaceException` 永远接不住，用户只看到通用错误屏和一个无效的
 /// 「重试」。这里在开库这一步把开库拒绝原样还原；别的远端异常不动。
 class _TypedOpenErrorInterceptor extends QueryInterceptor {
   @override
@@ -1024,6 +1033,9 @@ LazyDatabase _openDb(
 }) {
   return LazyDatabase(() async {
     await _rejectPreRenameDatabase(dbDirectory);
+    // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的旧快照：持升级锁补完、收编（换回来的库
+    // 要在任何连接之前就位）。只有主进程动文件。
+    if (isMainProcess) await RestorePointStore(dbDirectory).settleBeforeOpen();
     final DatabaseConnection connection = await _openFushiDatabase(
       File(p.join(dbDirectory, fushiDatabaseFileName)),
       allowSidecarDelete: isMainProcess,
@@ -1335,6 +1347,8 @@ void _requireOneVideoMetadataOwner({
     EpubSpreadCache,
     GalgameCaptureMemories,
     GalgameLookupSurfaces,
+    ProgressOnlyBooks,
+    ProgressOnlyPositions,
   ],
   // 第 3 批 H1：视频库读模型 `video_book_entries`（`video_books` 左连 `(book_uid, 0)`
   // 的进度投影，见 video_book_entries_view.dart）。
@@ -1351,6 +1365,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbCollectionIdentity,
         _FushiDbRemoteSeriesPrune,
         _FushiDbPrefsMedia,
+        _FushiDbProgressOnly,
         _FushiDbContentMisc,
         _FushiDbStatistics,
         _FushiDbVideoDomain,
@@ -1886,7 +1901,7 @@ base class FushiDatabase extends _$FushiDatabase
 
   /// 开库迁移策略：升级阶梯（[_upgradeLadderMigration]）整条在跨进程升级锁里跑——主进程与
   /// `:popup` 同时开同一个旧库时只有一方升级，另一方得到类型化的
-  /// [V183UpgradeBusyException]（见 [runUnderV183UpgradeLock]）。阶梯里 v184 以后的加列 /
+  /// [V183UpgradeBusyException]（见 [runUnderUpgradeLock]）。阶梯里 v184 以后的加列 /
   /// 重建触发器是「存在性探测 + DDL」，不在 v183 段事务里，两个进程交错会撞「duplicate column
   /// name」或把对象顺序弄乱。
   @override
@@ -1895,13 +1910,24 @@ base class FushiDatabase extends _$FushiDatabase
     return MigrationStrategy(
       onCreate: ladder.onCreate,
       beforeOpen: ladder.beforeOpen,
-      onUpgrade: (Migrator m, int from, int to) => runUnderV183UpgradeLock(
+      onUpgrade: (Migrator m, int from, int to) => runUnderUpgradeLock(
         db: this,
         dbFilePath: _dbFilePath,
         from: from,
         body: () => ladder.onUpgrade(m, from, to),
       ),
     );
+  }
+
+  /// 库按当前版开成、这次没有升级：上次升级已成功（drift 在 `beforeOpen` 之后才写
+  /// `user_version`，所以只能在下一次开库时确认），它留下的「待完成升级」标记作废——之后
+  /// 再升级要重拍更新前还原点，不能沿用那份旧副本（`restore_points.dart`）。一次性文件操作。
+  void _settlePendingUpgradeMarker() {
+    final String? dbFilePath = _dbFilePath;
+    if (!hostContext.snapshotBeforeUpgrade || dbFilePath == null) return;
+    RestorePointStore(
+      p.dirname(dbFilePath),
+    ).clearPendingUpgrade(RestorePointDatabase.fushi);
   }
 
   MigrationStrategy get _upgradeLadderMigration => MigrationStrategy(
@@ -1934,14 +1960,20 @@ base class FushiDatabase extends _$FushiDatabase
       if (from < kMinSupportedSchemaVersion) {
         throw UnsupportedLegacySchemaException(dbVersion: from);
       }
-      // 第 3 批（v183）：还有没实现的段时拒绝升级真实旧库（第 3 批设计 §2.2）；随后做
-      // 升级前快照（§2.4）。与上面两道门同理，在任何迁移语句（含 182 以前的旧阶梯）之前
-      // 做：被拒时库原样不动，快照是用户原库的原样副本（带它原本的 user_version）。
-      if (due(kBatch3SchemaVersion)) {
-        await prepareV183Upgrade(
+      // 第 3 批（v183）：还有没实现的段时拒绝升级真实旧库（第 3 批设计 §2.2）。
+      if (due(kBatch3SchemaVersion)) checkV183Implemented(hostContext);
+      // 更新前还原点（每次升级都拍，`restore_points.dart`）：与上面几道门同理，在任何迁移
+      // 语句（含 182 以前的旧阶梯）之前、升级锁内拍——是用户原库的原样副本（带它原本的
+      // user_version）。拍不成就拒绝升级（空间不足抛 PreUpgradeSnapshotNoSpaceException），
+      // 库原样不动，不跳过快照照常升级。
+      final String? dbFilePath = _dbFilePath;
+      if (hostContext.snapshotBeforeUpgrade && dbFilePath != null) {
+        await takePreUpgradeRestorePoint(
           db: this,
           host: hostContext,
-          dbFilePath: _dbFilePath,
+          dbFilePath: dbFilePath,
+          from: from,
+          to: to,
         );
       }
       // v84（BUG-1502）：给 preferences 一列 updated_at，让「是内容的偏好行」
@@ -4165,8 +4197,8 @@ base class FushiDatabase extends _$FushiDatabase
       }
       if (due(kBatch3SchemaVersion)) {
         // v183（第 3 批，一级迁移）：段账本 + 每段一个事务，见
-        // migrations/v183/runner.dart。只假设输入是 182 的形状，不写存在性守卫。快照已在
-        // onUpgrade 开头做完（prepareV183Upgrade）。本批新索引也是 `@TableIndex` 声明，
+        // migrations/v183/runner.dart。只假设输入是 182 的形状，不写存在性守卫。更新前
+        // 还原点已在 onUpgrade 开头拍完（takePreUpgradeRestorePoint）。本批新索引也是 `@TableIndex` 声明，
         // `s01/ddl` 按生成的定义建（与下面的收尾同一来源）。
         await runV183Upgrade(db: this, migrator: m, host: hostContext);
       }
@@ -4226,11 +4258,21 @@ base class FushiDatabase extends _$FushiDatabase
         // 主 / 副字幕原文列（拍板台 design-di6Ket2Np7-web-queue）与游戏封面来源列
         // `galgames.cover_origin`（拍板台 design-arch-b1-cover-anime4k；存量 NULL = 来源没
         // 记录，只读）、根外路径收成规范形 + `video_books(video_path)` 索引（拍板台
-        // design-bug5878-video-path-index）。见 migrations/v187/runner.dart；各段可重跑。
+        // design-bug5878-video-path-index）、书读完标记的 LWW 戳列 `epub_books.completed_stamp_at`
+        // + 存量回填（外部 PR #4958，段 4）、删有声书漏下的配对行存量修复（BUG-5955 同类，
+        // 段 5）、收藏句 / 收藏词的主 / 副字幕原文列（拍板台
+        // design-favorite-mining-subtitle-tracks，存量 NULL 不回填，段 6）、字幕书「cue 没能分到
+        // 各音频文件」列 `srt_books.cues_not_split_files_json`（拍板台 pr4882b，段 7）、附加图来源锁
+        // `item_images.user_chosen` / `media_images.user_chosen`（拍板台 pr4608-chain，
+        // 存量 0 = 刮削来源，段 8）、互联 host 的
+        // progress-only 记录两表（拍板台 pr4665-chain，外部 PR #4665，段 9）。见
+        // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
           migrator: m,
+          host: hostContext,
           columnExists: _columnExists,
+          tableExists: _tableExists,
         );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
@@ -4275,6 +4317,8 @@ base class FushiDatabase extends _$FushiDatabase
       if (before != null && before > 0 && before < kMinSupportedSchemaVersion) {
         throw UnsupportedLegacySchemaException(dbVersion: before);
       }
+      // 这次开库没有升级：上次升级的「待完成」标记作废（见 [_settlePendingUpgradeMarker]）。
+      if (!details.hadUpgrade) _settlePendingUpgradeMarker();
 
       // 测试把阶梯停在旧版（[DatabaseHostContext.migrateToVersion]）：库是那一版的形状，
       // 下面的对账 / 修复 / 绑根都按当前版形状写，不做。
@@ -4336,20 +4380,6 @@ base class FushiDatabase extends _$FushiDatabase
   static const String statSourceBook = 'book';
   static const String statSourceVideo = 'video';
 
-  /// 统计日分组键（本地时区 `yyyy-MM-dd`）的**唯一权威派生**（P4 写侧收敛 A 组）。
-  /// app 层 `statDateKey` / 视频桶拆分等统计写入面的 dateKey 一律直接或间接走
-  /// 这里，别再各自格式化一份。委托 [_FushiDbStatistics.statDateKeyOf]（复合
-  /// 入口 recordReadingSession / recordMiningEvent 在 DB 层派生 dateKey 用的
-  /// 同一实现）。
-  static String statDateKeyOf(DateTime d) =>
-      _FushiDbStatistics.statDateKeyOf(d);
-
-  /// 「统计日」重置整点（0..23，默认 0）——「今日」从几点开始；见
-  /// [_FushiDbStatistics.statDayResetHour]。偏好键 [kStatDayResetHourPrefKey]。
-  static int get statDayResetHour => _FushiDbStatistics.statDayResetHour;
-  static set statDayResetHour(int hour) =>
-      _FushiDbStatistics.statDayResetHour = hour;
-
   /// 日历日 → `yyyy-MM-dd`（不看重置整点）。
   static String statCalendarDayKeyOf(DateTime day) =>
       _FushiDbStatistics.statCalendarDayKeyOf(day);
@@ -4359,13 +4389,9 @@ base class FushiDatabase extends _$FushiDatabase
       _FushiDbStatistics.statDateKeyToDay(dateKey);
 
   /// 键算术：[dateKey] 往后 [days] 天（负数往前）。窗口 / streak / 热力图一律走
-  /// 这里，不要把合成的午夜 DateTime 喂给 [statDateKeyOf]。
+  /// 这里，不要把合成的午夜 DateTime 喂给 [StatCalendar.dateKeyOf]。
   static String statDateKeyPlusDays(String dateKey, int days) =>
       _FushiDbStatistics.statDateKeyPlusDays(dateKey, days);
-
-  /// 到下一个统计日边界（下一次 `statDayResetHour:00`）的时长，恒 > 0。
-  static Duration untilNextStatDayBoundary(DateTime now) =>
-      _FushiDbStatistics.untilNextStatDayBoundary(now);
 
   /// v92 学习事实段的幂等键生成（转发 [_FushiDbStatistics.newStudySegmentUid]；
   /// mixin 的 static 不经类继承，这里给调用方一个稳定入口）。

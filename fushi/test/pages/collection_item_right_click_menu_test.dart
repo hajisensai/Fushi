@@ -17,11 +17,10 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/shortcut_scope.dart';
 
-/// TODO-1245：桌面端右键（secondary tap）应打开与移动端长按（onLongPress）
-/// 完全相同的条目菜单（`_showItemDialog` → 居中的 CollectionItemDialogFrame）。
-/// 本测试在真 CollectionsPage 上分别用右键和长按触发同一条收藏行，断言两者都弹出
-/// 同一个 CollectionItemDialogFrame，且承载相同的条目标题——右键入口不新建菜单、
-/// 不改内容，只复用既有长按逻辑。
+/// TODO-1245 → 反馈 FE1HAf43Nb（右键菜单统一）：桌面右键在**指针处**弹统一右键菜单
+/// （showFushiActionMenu → showFushiContextMenu），动作与长按弹出的详情对话框
+/// （CollectionItemDialogFrame）底部那排按钮一一对应，外加「详情」打开对话框本身；
+/// 长按仍直接进详情对话框。守卫见 context_menu_unified_guard_test.dart。
 void main() {
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -89,7 +88,7 @@ void main() {
     ),
   );
 
-  testWidgets('right-click opens the item menu (same as long-press)', (
+  testWidgets('right-click opens a pointer menu, not the centred dialog', (
     WidgetTester tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -100,16 +99,24 @@ void main() {
     await tester.pumpWidget(buildPage());
     await tester.pumpAndSettle();
 
-    // 条目渲染出来、菜单尚未出现。
-    expect(find.text(sentenceText), findsOneWidget);
-    expect(find.byType(CollectionItemDialogFrame), findsNothing);
-
-    // 桌面右键（secondary tap）→ 与长按相同的条目菜单弹出。
-    await tester.tap(find.text(sentenceText), buttons: kSecondaryButton);
+    final Offset at = tester.getCenter(find.text(sentenceText));
+    await tester.tapAt(at, buttons: kSecondaryButton);
     await tester.pumpAndSettle();
 
+    expect(find.byType(CollectionItemDialogFrame), findsNothing);
+    final Finder details = find.byKey(
+      const ValueKey<String>('collection-item-menu-details'),
+    );
+    expect(details, findsOneWidget);
+    // 菜单贴着指针弹出：菜单项的左上角离按下点不远（不是屏幕正中）。
+    final Offset itemTopLeft = tester.getTopLeft(details);
+    expect((itemTopLeft.dx - at.dx).abs(), lessThan(80));
+    expect((itemTopLeft.dy - at.dy).abs(), lessThan(120));
+
+    // 「详情」进与长按同一个对话框。
+    await tester.tap(details);
+    await tester.pumpAndSettle();
     expect(find.byType(CollectionItemDialogFrame), findsOneWidget);
-    // 菜单标题承载该条目文本（与长按一致）。
     expect(
       find.descendant(
         of: find.byType(CollectionItemDialogFrame),
@@ -119,60 +126,49 @@ void main() {
     );
   });
 
-  testWidgets('right-click and long-press open the same menu (item parity)', (
-    WidgetTester tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1000, 800);
-    addTearDown(tester.view.reset);
+  testWidgets(
+    'right-click menu offers the same actions as the long-press dialog',
+    (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 800);
+      addTearDown(tester.view.reset);
 
-    await seedFavorite();
-    await tester.pumpWidget(buildPage());
-    await tester.pumpAndSettle();
+      await seedFavorite();
+      await tester.pumpWidget(buildPage());
+      await tester.pumpAndSettle();
 
-    // 先走长按路径，记录菜单里出现的动作按钮标签集合。
-    await tester.longPress(find.text(sentenceText));
-    await tester.pumpAndSettle();
-    expect(find.byType(CollectionItemDialogFrame), findsOneWidget);
-    final Set<String> longPressButtons = tester
-        .widgetList<TextButton>(
-          glassUnwrapAll<TextButton>(
-            find.descendant(
-              of: find.byType(CollectionItemDialogFrame),
-              matching: find.byType(TextButton),
+      // 长按：详情对话框底部的动作按钮。
+      await tester.longPress(find.text(sentenceText));
+      await tester.pumpAndSettle();
+      expect(find.byType(CollectionItemDialogFrame), findsOneWidget);
+      final Set<String> dialogActions = tester
+          .widgetList<TextButton>(
+            glassUnwrapAll<TextButton>(
+              find.descendant(
+                of: find.byType(CollectionItemDialogFrame),
+                matching: find.byType(TextButton),
+              ),
             ),
-          ),
-        )
-        .map((TextButton b) => _labelOf(tester, b))
-        .whereType<String>()
-        .toSet();
-    expect(longPressButtons, isNotEmpty);
+          )
+          .map((TextButton b) => _labelOf(tester, b))
+          .whereType<String>()
+          .toSet();
+      expect(dialogActions, isNotEmpty);
+      Navigator.of(
+        tester.element(find.byType(CollectionItemDialogFrame)),
+      ).pop();
+      await tester.pumpAndSettle();
 
-    // 关掉长按弹出的菜单。
-    Navigator.of(tester.element(find.byType(CollectionItemDialogFrame))).pop();
-    await tester.pumpAndSettle();
-    expect(find.byType(CollectionItemDialogFrame), findsNothing);
-
-    // 再走右键路径，收集同一集合。
-    await tester.tap(find.text(sentenceText), buttons: kSecondaryButton);
-    await tester.pumpAndSettle();
-    expect(find.byType(CollectionItemDialogFrame), findsOneWidget);
-    final Set<String> rightClickButtons = tester
-        .widgetList<TextButton>(
-          glassUnwrapAll<TextButton>(
-            find.descendant(
-              of: find.byType(CollectionItemDialogFrame),
-              matching: find.byType(TextButton),
-            ),
-          ),
-        )
-        .map((TextButton b) => _labelOf(tester, b))
-        .whereType<String>()
-        .toSet();
-
-    // 两条入口打开的是内容完全一致的同一个菜单。
-    expect(rightClickButtons, longPressButtons);
-  });
+      // 右键：指针处菜单的每一项都在，外加「详情」。
+      await tester.tap(find.text(sentenceText), buttons: kSecondaryButton);
+      await tester.pumpAndSettle();
+      expect(find.byType(CollectionItemDialogFrame), findsNothing);
+      for (final String label in dialogActions) {
+        expect(find.text(label), findsWidgets, reason: '右键菜单缺「$label」');
+      }
+      expect(find.text(t.collection_item_details), findsOneWidget);
+    },
+  );
 }
 
 /// 取 TextButton 里第一个 Text 的字面文本，用于比较两条入口的菜单项集合。

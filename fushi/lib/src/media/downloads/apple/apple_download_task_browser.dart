@@ -146,7 +146,7 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
   }) async {
     final T? picked = await showFushiMenu<T>(
       context: anchor,
-      position: appleDownloadMenuPosition(anchor),
+      positionBuilder: appleDownloadMenuPosition(anchor),
       items: <PopupMenuEntry<T>>[
         for (final T value in values)
           FushiPopupMenuItem<T>(

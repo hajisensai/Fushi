@@ -308,7 +308,11 @@ void main() {
         equals(p.join(platformDocuments.path, 'fushi_books', 'Bk', 'c.jpg')),
       );
       expect(snap['videoCover'], startsWith(newDocs.path));
-      expect(snap['videoPath'], equals(p.join('E:', 'anime', 'Bk.mkv')));
+      // 根外路径存规范形（v187，BUG-5878），按路径自己的形态归一、不看本机平台。
+      expect(
+        snap['videoPath'],
+        equals(canonicalExternalPath(p.join('E:', 'anime', 'Bk.mkv'))),
+      );
       expect(
         (jsonDecode(snap['localAudioDbs']!) as List<dynamic>).single
             as Map<dynamic, dynamic>,

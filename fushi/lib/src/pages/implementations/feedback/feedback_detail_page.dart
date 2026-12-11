@@ -187,7 +187,12 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage>
     } else if (r.remaining > 0) {
       _snack(t.feedback_pending_retry_failed(n: r.remaining));
     } else if (r.dropped > 0) {
-      _snack(t.feedback_pending_dropped(n: r.dropped));
+      _snack(
+        t.feedback_pending_dropped(
+          n: r.dropped,
+          days: FeedbackLimits.attachWindow.inDays,
+        ),
+      );
     } else if (r.uploaded > 0) {
       _snack(t.feedback_pending_retry_done(n: r.uploaded));
     }

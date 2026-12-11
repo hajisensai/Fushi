@@ -219,18 +219,55 @@ CtlRequestSpec _buildNotes(CtlCommandContext c) {
   );
 }
 
+/// 卡片的到期格：按 RWKV 回忆率排队的复习卡（`byRecall`）没有到期日，写明 RWKV 此刻会不会出（`dueNow`）——
+/// 空着或照抄存下的天数都会被读成「今天到期 / 某天到期」；其余照 [days]（`notes` 的 `dueInDays` / `note` 不给）。
+String _dueCell(Map<Object?, Object?> card, Object? days) =>
+    card['byRecall'] == true
+    ? switch (card['dueNow']) {
+        true => 'RWKV·此刻到期',
+        false => 'RWKV·回忆率仍高',
+        _ => 'RWKV',
+      }
+    : days == null
+    ? ''
+    : '$days';
+
+/// [data] 的 [listKey] 列表每行补一个 `_due` 格（[_dueCell]），给表格的到期列用。
+Map<Object?, Object?> _withDueCells(
+  Map<Object?, Object?> data,
+  String listKey,
+  Object? Function(Map<Object?, Object?> row) days,
+) => <Object?, Object?>{
+  ...data,
+  listKey: <Object?>[
+    for (final Object? row
+        in data[listKey] is List
+            ? data[listKey]! as List<Object?>
+            : const <Object?>[])
+      row is Map
+          ? <Object?, Object?>{...row, '_due': _dueCell(row, days(row))}
+          : row,
+  ],
+};
+
 String _renderNotes(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   final bool cards = data['mode'] == 'cards';
   final String table = renderCtlTable(
-    data,
+    cards
+        ? _withDueCells(
+            data,
+            'items',
+            (Map<Object?, Object?> r) => r['dueInDays'],
+          )
+        : data,
     cards
         ? const <(String, String)>[
             ('排序字段', 'sortField'),
             ('牌组', 'deck'),
             ('模板', 'template'),
             ('队列', 'queue'),
-            ('到期(天)', 'dueInDays'),
+            ('到期(天)', '_due'),
             ('卡片id', 'cardId'),
             ('笔记id', 'noteId'),
           ]
@@ -274,11 +311,13 @@ String _renderNote(Object? data) {
   }
   out.write(
     renderCtlTable(
-      data,
+      // 这里不给到期天数（`dueDay` 是绝对日序号），只标出按 RWKV 回忆率排队的卡。
+      _withDueCells(data, 'cards', (Map<Object?, Object?> _) => null),
       const <(String, String)>[
         ('卡片id', 'id'),
         ('牌组', 'deck'),
         ('队列', 'queue'),
+        ('排队', '_due'),
         ('间隔(天)', 'intervalDays'),
         ('复习', 'reps'),
         ('遗忘', 'lapses'),

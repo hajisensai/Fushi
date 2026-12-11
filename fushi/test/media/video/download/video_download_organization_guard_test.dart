@@ -18,8 +18,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
+import '../../../helpers/source_corpus.dart';
 import '../../../helpers/source_guard.dart';
 
 /// 扫描的源码根（相对 `fushi/`）。
@@ -93,16 +93,17 @@ Map<String, List<String>> _scan(
   final Map<String, List<String>> offenders = <String, List<String>>{};
   int scanned = 0;
   for (final String root in roots) {
-    final Directory dir = Directory(root);
-    expect(dir.existsSync(), isTrue, reason: '扫描根 $root 不存在（路径变了要同步本守卫）');
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      // 生成文件（strings.g.dart 的 i18n 文案等）不是手写代码，不在守卫范围。
-      if (entity.path.endsWith('.g.dart')) continue;
+    expect(
+      Directory(root).existsSync(),
+      isTrue,
+      reason: '扫描根 $root 不存在（路径变了要同步本守卫）',
+    );
+    // 生成文件（strings.g.dart 的 i18n 文案等）不是手写代码，不在守卫范围（语料默认排除）。
+    for (final SourceFile entity in dartSourcesUnder(root)) {
       scanned++;
-      final String rel = p.posix.joinAll(p.split(entity.path));
+      final String rel = entity.path;
       if (allowed.contains(rel)) continue;
-      final List<String> hits = _hits(entity.readAsStringSync(), patterns);
+      final List<String> hits = _hits(entity.text, patterns);
       if (hits.isNotEmpty) offenders[rel] = hits;
     }
   }

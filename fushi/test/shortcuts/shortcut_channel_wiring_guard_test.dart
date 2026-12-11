@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 「某个 scope 开放了某个输入通道，就必须真的存在该通道的解析入口」。
 ///
@@ -30,6 +31,11 @@ import '../helpers/scan_scale.dart';
 ///      `registry.bindingsFor(<该 scope 的某个 action>).keyboardBindings / …`
 ///      （video 的键盘、globalExternal 的 OS 级热键、查词弹窗的滚轮都走这条）。
 void main() {
+  const List<String> wheelTokens = <String>[
+    '.wheelBindings',
+    'WheelShortcutInput(',
+  ];
+
   /// 通道 → 该通道在源码里的取用写法（命中任一即算取用）。
   const Map<ShortcutChannel, List<String>> channelTokens =
       <ShortcutChannel, List<String>>{
@@ -58,10 +64,11 @@ void main() {
           'resolveMouseBindingActionForButton(',
           'resolveDictionaryPopupInputToken(',
         ],
-        // wheel 只有 `.wheelBindings` 一种写法：滚轮不按「事件 → 查表 → action」解析，
-        // 而是查词弹窗（唯一开放本通道的 scope）在 popup_settings_injection.dart 里把
-        // 绑定表序列化成 JSON 注入 WebView，由 JS 侧自己比对。
-        ShortcutChannel.wheel: <String>['.wheelBindings'],
+        // wheel 两种写法：查词弹窗（唯一开放本通道的 scope）把绑定表注入
+        // WebView 由 JS 比对（指针在弹窗上，popup_settings_injection.dart）；
+        // 指针在弹窗外时 LookupDismissBarrier 构造 WheelShortcutInput 按界面
+        // 计划解析。
+        ShortcutChannel.wheel: wheelTokens,
       };
 
   /// 定义/展示层：这些文件按定义列举所有 scope 与通道，不构成任何「消费」证据。
@@ -114,16 +121,10 @@ void main() {
     return byScope;
   }
 
-  List<File> consumerFiles() {
-    return Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.dart'))
-        .where((File f) {
-          final String p = f.path.replaceAll('\\', '/');
-          return !definitionOnly.any((String d) => p.startsWith(d));
-        })
-        .toList();
+  List<SourceFile> consumerFiles() {
+    return dartSourcesUnder('lib').where((SourceFile f) {
+      return !definitionOnly.any((String d) => f.path.startsWith(d));
+    }).toList();
   }
 
   test('扫描规模哨兵：消费方文件确实被枚举到了', () {
@@ -139,8 +140,8 @@ void main() {
   Set<String> consumedPairs() {
     final Map<ShortcutScope, List<ShortcutAction>> byScope = actionsByScope();
     final Set<String> consumed = <String>{};
-    for (final File file in consumerFiles()) {
-      final String source = file.readAsStringSync();
+    for (final SourceFile file in consumerFiles()) {
+      final String source = file.text;
       final Set<ShortcutChannel> used = <ShortcutChannel>{
         for (final MapEntry<ShortcutChannel, List<String>> ch
             in channelTokens.entries)
@@ -339,6 +340,10 @@ void main() {
     for (final ShortcutSurface surface in ShortcutSurface.values) {
       // app 外查词的 RawInput 侧键监听不在任何页面里，不存在「逐级退出」。
       if (surface == ShortcutSurface.globalExternal) continue;
+      // 查词弹窗界面不是页面：只用来执行弹窗动作（app 根兜底、没声明界面的宿主经
+      // tryDictionaryPopupShortcut 问它），没命中的按下照常落到宿主 / app 根自己的
+      // universal，这里没有可被绕过的逐级退出。
+      if (surface == ShortcutSurface.dictionaryPopup) continue;
       final bool resolvesMouse = surface.resolvedLayers.any(
         (ScopeLayer l) => l.actionsOn(ShortcutChannel.mouse).isNotEmpty,
       );

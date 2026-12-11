@@ -5,12 +5,16 @@ import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
+import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
@@ -46,10 +50,15 @@ class AudiobookSession extends ChangeNotifier {
     required FloatingLyricLookupHandler onFloatingLyricLookup,
     required AudioControlStreams controlStreams,
     required FushiDatabase? Function() database,
+    required StatCalendar Function() statCalendar,
     required Duration Function() studyIdleTimeout,
     int Function() audioJumpThresholdSec = _defaultAudioJumpThresholdSec,
+    int Function() imagePauseSec = _defaultImagePauseSec,
     MediaSessionSeat? mediaSeat,
-  }) : _audioJumpThresholdSec = audioJumpThresholdSec,
+    PresenceHub? presenceHub,
+  }) : _presence = PresencePlaybackReporter(hub: presenceHub),
+       _audioJumpThresholdSec = audioJumpThresholdSec,
+       _imagePauseSec = imagePauseSec,
        _audioHandlerGetter = audioHandler,
        _showFloatingLyric = showFloatingLyric,
        _showMediaNotification = showMediaNotification,
@@ -61,10 +70,19 @@ class AudiobookSession extends ChangeNotifier {
        _defaultFloatingLyricLookup = onFloatingLyricLookup,
        _controlStreams = controlStreams,
        _databaseGetter = database,
+       _statCalendar = statCalendar,
        _studyIdleTimeout = studyIdleTimeout,
        _mediaSeat = mediaSeat {
     mediaSeat?.onPreempted = _onMediaSessionPreempted;
   }
+
+  /// Discord 动态的后台听书来源（`presence_hub.dart`）。reader 在场时由阅读器 / 漫画 /
+  /// PDF 页自己报「在读这本书」，这里清空，避免同一本书两条来源。
+  final PresencePlaybackReporter _presence;
+
+  /// [_presence] 此刻报的书（换书才重置开始时间）与本次开始听的时刻。
+  String? _presenceBookKey;
+  DateTime? _presenceStartedAt;
 
   /// 有声书在系统媒体会话上的座位（与音乐 / 后台视频互斥，见 [MediaSessionOwner]）。
   /// null = 不参与仲裁（测试装置），照旧直接推通知。
@@ -105,6 +123,12 @@ class AudiobookSession extends ChangeNotifier {
   static int _defaultAudioJumpThresholdSec() =>
       kAudiobookJumpThresholdSecDefault;
 
+  /// 「图片暂停」秒数（全局设置 `listening.image_pause`，拍板台 SKqOPc00k6：所有书
+  /// 共用）。闭包注入、每次停留现读：改设置对正在播的会话立即生效，不用重开书。
+  final int Function() _imagePauseSec;
+
+  static int _defaultImagePauseSec() => kAudiobookImagePauseSecDefault;
+
   final FushiAudioHandler? Function() _audioHandlerGetter;
   final bool Function() _showFloatingLyric;
   final bool Function() _showMediaNotification;
@@ -120,6 +144,9 @@ class AudiobookSession extends ChangeNotifier {
   /// 会话在 `AppModel` 字段初始化期构造，那时 `database` 还没 ready。返回 null =
   /// 本会话不记后台听书统计（库尚未打开 / 不关心统计的测试装置），播放本身不受影响。
   final FushiDatabase? Function() _databaseGetter;
+
+  /// 学习时钟段 dateKey 的统计历法（激活配置的偏好，每次派生现取）。
+  final StatCalendar Function() _statCalendar;
 
   /// 后台听书时钟的空闲门（设置项 `reading.stats_idle_timeout_minutes`）。闭包注入、
   /// 每次起表现读，与阅读器「不在建时钟时快照」同律（BUG-2213）。
@@ -301,6 +328,7 @@ class AudiobookSession extends ChangeNotifier {
       // 同书复用：刷新元数据（封面/标题可能更新过）后直接返回。
       _book = info;
       _rewirePersist(existing, persist);
+      _syncPresence();
       notifyListeners();
       return existing;
     }
@@ -310,7 +338,8 @@ class AudiobookSession extends ChangeNotifier {
     }
 
     final AudiobookPlayerController controller = AudiobookPlayerController()
-      ..audioJumpThresholdSec = _audioJumpThresholdSec;
+      ..audioJumpThresholdSec = _audioJumpThresholdSec
+      ..imagePauseSecReader = _imagePauseSec;
     // BUG-2330：全书 cue 必须在 load **之前**灌进去——load 恢复保存位置时要靠
     // cue 推出的各文件时长把全书毫秒拆成（文件下标, 文件内偏移），否则多文件书
     // 只能裸 seek 进文件 0。setAllBookCues 不碰播放器，提前调无副作用；按位置解析
@@ -326,7 +355,6 @@ class AudiobookSession extends ChangeNotifier {
         initialDelayMs: prefs.delayMs,
         initialSpeed: prefs.speed,
         initialPositionMs: prefs.positionMs,
-        initialImagePauseSec: prefs.imagePauseSec,
         initialVolume: prefs.volume,
       );
     } catch (e) {
@@ -383,6 +411,7 @@ class AudiobookSession extends ChangeNotifier {
     }
 
     _subscribeControlStreams(controller);
+    _syncPresence();
     await _startBackgroundSurfaces(controller);
 
     notifyListeners();
@@ -397,7 +426,6 @@ class AudiobookSession extends ChangeNotifier {
     controller.onDelayPersist = persist.onDelayPersist;
     controller.onSpeedPersist = persist.onSpeedPersist;
     controller.onVolumePersist = persist.onVolumePersist;
-    controller.onImagePausePersist = persist.onImagePausePersist;
     controller.onFollowAudioPersist = persist.onFollowAudioPersist;
   }
 
@@ -418,6 +446,7 @@ class AudiobookSession extends ChangeNotifier {
     }
     // BUG-2558：reader 接手统计，后台听书那只必须停——否则同一段时间两只时钟各记一遍。
     _syncStudyClockRunState();
+    _syncPresence();
   }
 
   /// 退出 reader：把 WebView 侧回调清成「无 reader」安全默认，但不 dispose 控制器。
@@ -447,6 +476,7 @@ class AudiobookSession extends ChangeNotifier {
     restoreDefaultSurfaces();
     // BUG-2558：reader 走了，若还在播就由本会话接手计时（「退出书籍页继续听」那一段）。
     _syncStudyClockRunState();
+    _syncPresence();
   }
 
   /// 显式停止会话：dispose 控制器、隐藏悬浮窗、清媒体通知、取消订阅。
@@ -502,6 +532,7 @@ class AudiobookSession extends ChangeNotifier {
     _reader = null;
     _controller = null;
     _book = null;
+    _syncPresence();
     // TODO-831：同步清空 _book/_controller 后立即通知一次，让监听者（书架
     // NowListeningMiniBar）在下面 await stopPlayback / _stopBackgroundSurfaces
     // 之前就见到空会话并收起，不必等末尾那次 notifyListeners。止声/释放解码器的
@@ -684,6 +715,7 @@ class AudiobookSession extends ChangeNotifier {
     if (db == null) return null;
     return _studyClock ??= StudyClock(
       database: db,
+      calendar: _statCalendar,
       mediaKind: kActivityMediaBook,
       mediaKey: book.studyMediaKey,
       title: book.title,
@@ -723,6 +755,53 @@ class AudiobookSession extends ChangeNotifier {
     _studyClock?.touch();
   }
 
+  /// 把 Discord 动态对齐到「后台在听哪本书」：有书、有控制器、reader 不在场才报；播放 /
+  /// 暂停 / 跳转由上报器按锚点判（控制器每次 notify 经这里采样，内容不变不重报）。
+  void _syncPresence() {
+    final SessionBookInfo? book = _book;
+    final AudiobookPlayerController? controller = _controller;
+    if (book == null || controller == null || hasReaderAttached) {
+      if (book == null) {
+        _presenceBookKey = null;
+        _presenceStartedAt = null;
+      }
+      if (_presence.base != null) _presence.clear();
+      return;
+    }
+    if (_presenceBookKey != book.bookKey) {
+      _presenceBookKey = book.bookKey;
+      _presenceStartedAt = DateTime.now();
+    }
+    final int fileIndex = controller.currentFilePosition.fileIndex;
+    // 漫画有声 / TTS 的「文件」是播放端排的静音条目 / 合成句，不是章。
+    final int fileCount = book.cueLayoutId == null && !book.isTtsSource
+        ? controller.audioFiles.length
+        : 0;
+    _presence.report(
+      audiobookPresenceActivity(
+        book,
+        startedAt: _presenceStartedAt,
+        fileIndex: fileCount > 1 ? fileIndex : null,
+        fileCount: fileCount > 1 ? fileCount : null,
+      ),
+      isPlaying: () => controller.isPlaying,
+      // 全书轴，与 totalDuration 同一时基。
+      position: () => _displayPosition(controller.globalPosition),
+      duration: () => controller.totalDuration,
+      speed: () => controller.speed,
+    );
+  }
+
+  /// 本会话唯一的显示汇点（`fushi_seek_target_unwrap` 账本登记的那一处）：最佳已知位置
+  /// （有 seek 在途时就是目标）交给进度显示——媒体通知（文件内）与 Discord 动态（全书轴）。
+  /// 只给显示用；持久化 / wire / 播放器命令不得经这里取位置。
+  static Duration _displayPosition(BestKnownPositionMs at) =>
+      Duration(milliseconds: at.sinkMs);
+
+  /// Discord 动态此刻报的内容（测试用；生产代码不读）。
+  @visibleForTesting
+  PresenceActivity? get debugPresenceActivity => _presence.reported;
+
   /// 结算并放掉后台听书时钟（换书 / 显式停会话 / 释放会话）。
   ///
   /// 同步段（结算 + 封段）在 `stop()` 的首个 await 之前完成，所以这里 `unawaited`
@@ -749,6 +828,7 @@ class AudiobookSession extends ChangeNotifier {
     // 正好是后台听书统计需要的两个信号——起停表对齐判据、播放中喂空闲门。
     _syncStudyClockRunState();
     _touchStudyClockIfPlaying(controller);
+    _syncPresence();
     // 给迷你条 / 任何 session 监听者一次刷新（播放态 / cue 文本变了）。
     notifyListeners();
   }
@@ -819,8 +899,8 @@ class AudiobookSession extends ChangeNotifier {
     final bool full = _showMediaNotification();
     handler.updatePlaybackState(
       playing: controller.isPlaying,
-      // 汇点：媒体通知的进度显示（文件内位置，与 duration 同一时基）。
-      position: Duration(milliseconds: controller.currentFilePosition.sinkMs),
+      // 文件内位置，与 duration 同一时基。
+      position: _displayPosition(controller.currentFilePosition),
       speed: controller.speed,
       duration: controller.duration,
       minimal: !full,
@@ -1105,6 +1185,7 @@ class AudiobookSession extends ChangeNotifier {
     _controller = null;
     _book = null;
     _reader = null;
+    _presence.dispose();
     _mediaSeat?.onPreempted = null;
     super.dispose();
   }
@@ -1219,7 +1300,6 @@ class SessionPrefs {
     required this.delayMs,
     required this.speed,
     required this.positionMs,
-    required this.imagePauseSec,
     required this.volume,
   });
 
@@ -1227,7 +1307,6 @@ class SessionPrefs {
   final int delayMs;
   final double speed;
   final int positionMs;
-  final int imagePauseSec;
   final double volume;
 }
 
@@ -1239,7 +1318,6 @@ class SessionPersistCallbacks {
     required this.onDelayPersist,
     required this.onSpeedPersist,
     required this.onVolumePersist,
-    required this.onImagePausePersist,
     required this.onFollowAudioPersist,
   });
 
@@ -1247,7 +1325,6 @@ class SessionPersistCallbacks {
   final Future<void> Function(int ms) onDelayPersist;
   final Future<void> Function(double speed) onSpeedPersist;
   final Future<void> Function(double volume) onVolumePersist;
-  final Future<void> Function(int sec) onImagePausePersist;
   final Future<void> Function(bool value) onFollowAudioPersist;
 }
 
@@ -1392,3 +1469,26 @@ class AudioControlStreams {
   final Stream<void> skipPreviousStream;
   final Stream<void> toggleFloatingLyricStream;
 }
+
+/// 后台听书的动态作品事实。字幕书（`srt_books`）按 uid 判隐私；EPUB / PDF / 漫画有声与
+/// TTS 朗读按 `epub_books` 的 bookKey 判。章节只在多音频文件时按文件序号报（单文件书
+/// 没有可报的章）。
+PresenceActivity audiobookPresenceActivity(
+  SessionBookInfo book, {
+  DateTime? startedAt,
+  int? fileIndex,
+  int? fileCount,
+}) => PresenceActivity(
+  kind: PresenceKind.audiobook,
+  subject: book.isSrtBookSource
+      ? PresenceSrtBookSubject(book.bookKey)
+      : PresenceBookSubject(book.bookKey),
+  title: book.title,
+  progress: PresenceAudiobookProgress(
+    chapter: fileIndex == null ? null : fileIndex + 1,
+    chapterCount: fileCount,
+  ),
+  startedAt: startedAt,
+  studyMediaKind: kActivityMediaBook,
+  studyMediaKey: book.studyMediaKey,
+);

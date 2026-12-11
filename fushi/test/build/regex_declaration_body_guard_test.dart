@@ -3,6 +3,11 @@
 // `.github/workflows` 与裸 `test` 只是判据自检的合成语料 / 豁免说明里的字面量，不触发。
 // tests-for-changes: fushi/test/**.dart fushi/integration_test/**.dart fushi/tool/**.dart
 // tests-for-changes-ignore: fushi/test fushi/integration_test fushi/tool fushi/lib fushi/assets .github/workflows
+// 整仓源码解析进语法树，单个 tester 就占数 GB：按重型套件切批（dist_plan.dart
+// kDistMemHeavyTag，BUG-5993）。
+@Tags(<String>['mem-heavy'])
+library;
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -84,12 +89,6 @@ const Map<String, Map<String, (String, int)>> _notDartSource =
           1,
         ),
         r'--fushi-srs-surface-container:(#[0-9a-f]{6}|rgba\([^)]*\))': (
-          'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
-          1,
-        ),
-      },
-      'test/srs/srs_card_appearance_test.dart': <String, (String, int)>{
-        r'--fushi-srs-accent:(#[0-9a-f]{6});': (
           'CSS（srsCardAppearanceCss 生成的卡片样式表；fontUrl 回调流进 lib，来源判不了）',
           1,
         ),
@@ -972,6 +971,54 @@ Future<String> snapshot(Runner run) async {
       )).length,
       0,
       reason: 'sink.add 写进去的只是 YAML',
+    );
+  });
+
+  test('判据自检：惰性字段初值与生成器 yield 出来的读盘文本照样追到', () async {
+    // 共享语料（test/helpers/source_corpus.dart）的 `SourceFile.text` 是 `late final` 字段
+    // 初值里读盘；守卫常把文件包成 record 从 `sync*` 里 yield 出来。两条路都追不进去时，
+    // 读出来的 Dart 源码会被判成「纯内存字符串」，拿正则抠值就漏判。
+    Future<List<RegexCapture>> scan(String helper, String use) =>
+        dartSourceRegexCapturesIn(<String, String>{
+          'test/helpers/h.dart': "import 'dart:io';\n$helper\n",
+          'test/a/a_test.dart':
+              "import '../helpers/h.dart';\n"
+              'void main() {\n$use\n}\n',
+        }, 'test/a/a_test.dart');
+    expect(
+      (await scan(
+        'final class Src {\n'
+            '  Src(this.path);\n'
+            '  final String path;\n'
+            '  late final String text = File(path).readAsStringSync();\n'
+            '}\n'
+            "List<Src> sources() => <Src>[Src('lib/a.dart')];",
+        "  for (final Src s in sources()) RegExp(r'x: (\\w+)').firstMatch(s.text);",
+      )).length,
+      1,
+      reason: '实例字段的初值读了 .dart 文件',
+    );
+    expect(
+      (await scan(
+        'Iterable<({String rel, String text})> files() sync* {\n'
+            "  yield (rel: 'a', text: File('lib/a.dart').readAsStringSync());\n"
+            '}',
+        '  for (final ({String rel, String text}) f in files()) {\n'
+            "    RegExp(r'x: (\\w+)').firstMatch(f.text);\n"
+            '  }',
+      )).length,
+      1,
+      reason: 'sync* 生成器 yield 出来的元素读了 .dart 文件',
+    );
+    expect(
+      (await scan(
+        'Iterable<String> files() sync* {\n'
+            "  yield File('assets/a.css').readAsStringSync();\n"
+            '}',
+        "  for (final String t in files()) RegExp(r'x: (\\w+)').firstMatch(t);",
+      )).length,
+      0,
+      reason: 'yield 出来的是 CSS：不是 Dart',
     );
   });
 

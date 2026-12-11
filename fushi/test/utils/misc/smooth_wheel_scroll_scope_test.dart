@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart';
 
+import '../../helpers/source_corpus.dart';
+
 /// BUG-2834（接替 BUG-1960 / BUG-2009 的控制器守卫）：全 app 鼠标滚轮无极滚动。
 ///
 /// 全仓只有根部 [SmoothWheelScrollScope] **一套**滚轮处理：它不挑控制器，普通
@@ -521,11 +523,8 @@ void main() {
   });
 
   test('不得复活按控制器逐个接线的平行滚轮实现', () {
-    for (final FileSystemEntity f in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (f is! File || !f.path.endsWith('.dart')) continue;
-      final String src = f.readAsStringSync();
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final String src = f.text;
       expect(
         src.contains('class FushiScrollController') ||
             src.contains('void pointerScroll('),

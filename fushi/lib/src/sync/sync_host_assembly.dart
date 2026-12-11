@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
@@ -350,6 +351,8 @@ class SyncHostAssembly extends ChangeNotifier
 
   VideoRemoteHost _buildVideoRemoteHost() => VideoRemoteHost(
     favorites: () => FavoriteSentenceRepository(_context.database),
+    // 手机点字幕行查词：电脑是否暂停跟「查词时暂停」走（BUG-5934）。
+    pauseOnLookup: () => ReaderFushiSource.instance.pauseOnLookup,
     favoriteChanges: () =>
         FavoriteSentenceRepository(_context.database).watchChanges(),
     // 点播：手机遥控从电脑视频库里选片、让电脑播放（不必先在电脑上开视频）。
@@ -1040,6 +1043,7 @@ class SyncHostAssembly extends ChangeNotifier
         report.booksRecovered > 0 ||
         report.audiobooksImported > 0 ||
         report.localBookProgressPulled > 0 ||
+        report.bookFinishMarksApplied > 0 ||
         report.collectionsUpdated > 0) {
       // 合集专属同步（仅 collectionsUpdated>0、无书内容导入）也必须刷新书架 tab：
       // 否则后台把合集成员落库后，书架非响应式的 _shelfMapsFuture 永不重载，合集
@@ -1208,12 +1212,15 @@ class SyncHostAssembly extends ChangeNotifier
       mining: service,
       themeColorsProvider: (String? colorScheme) => _browserExtension
           .browserExtensionThemeColorsForView(view, colorScheme),
-      audioSourcesProvider: () => _context.enabledAudioSourcesFrom(
-        _context
-            .audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
-            .where((AudioSourceConfig source) => source.enabled)
-            .toList(growable: false),
-        view.prefs.audioSources,
+      audioSourcesProvider: () => lookupWordAudioEntries(
+        enabledSources: _context.enabledAudioSourcesFrom(
+          _context
+              .audioSourceConfigsFrom(view.prefs.audioSourceConfigs)
+              .where((AudioSourceConfig source) => source.enabled)
+              .toList(growable: false),
+          view.prefs.audioSources,
+        ),
+        prefs: view.prefs,
       ),
       autoReadOnLookupProvider: () =>
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),

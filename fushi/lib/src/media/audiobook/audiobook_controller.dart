@@ -5,6 +5,7 @@ import 'dart:ui' show AppLifecycleState;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/media/media_playback_activity.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
@@ -543,40 +544,24 @@ class AudiobookPlayerController extends ChangeNotifier {
   }
 
   // ── 图片暂停 ───────────────────────────────────────────────────────────────
-  // 遇到图片时自动暂停播放，停留指定秒数后恢复。0 = 不暂停。默认值与持久层同源
-  // （[AudiobookRepository.defaultImagePauseSec]，没存过值的书吃它）。
+  // 遇到图片时自动暂停播放，停留指定秒数后恢复。0 = 不暂停。
 
-  final ValueNotifier<int> imagePauseSec = ValueNotifier<int>(
-    AudiobookRepository.defaultImagePauseSec,
-  );
+  /// 插图停留秒数的读取口（0 = 关）。「图片暂停」是全局设置（拍板台 SKqOPc00k6：所有书
+  /// 共用，不再逐书存），控制器不持有它的副本：会话注入「现读全局偏好」的闭包（与
+  /// [audioJumpThresholdSec] 同一形态，偏好仓库换代也读到当代的值），每次停留现读，改
+  /// 设置对正在播的书立即生效；改值只走偏好仓库（`setAudiobookImagePauseSec`）。缺省 =
+  /// 关（不经会话装配的控制器）。
+  int Function() imagePauseSecReader = _defaultImagePauseSec;
 
-  Future<void> Function(int sec)? onImagePausePersist;
+  static int _defaultImagePauseSec() => kAudiobookImagePauseSecDefault;
+
+  /// 此刻生效的插图停留秒数（规整进 0..[kAudiobookImagePauseSecMax]）。
+  int get imagePauseSec =>
+      normalizeAudiobookImagePauseSec(imagePauseSecReader());
 
   /// 当前是否处于插图停留中（同 DOM 插图 / 整章插图两种，阶段见
   /// [AudiobookPlaybackCoordinator.imageDwell]）。
   bool get isImagePaused => _coord.imageDwell is! NoImageDwell;
-
-  /// 插图停留秒数上限（BUG-3891：设置项改成可自定义秒数的步进器，原先只有
-  /// 0/5/10/15 四档）。
-  static const int maxImagePauseSec = 60;
-
-  /// 从「关」打开插图停留时的初始秒数（所有者 2026-10-31：默认关，打开默认 5 秒）。
-  static const int imagePauseOnSec = 5;
-
-  /// 停留步进器往上调一档：关着时直接到 [imagePauseOnSec]，开着时 +1 秒。
-  /// 往下照常 -1 秒，减到 0 即关。
-  static int imagePauseStepped(int current, int next) =>
-      current == 0 && next > 0 ? imagePauseOnSec : next;
-
-  void setImagePauseSec(int sec) {
-    final int clamped = sec.clamp(0, maxImagePauseSec);
-    if (imagePauseSec.value == clamped) return;
-    imagePauseSec.value = clamped;
-    final Future<void> Function(int)? persist = onImagePausePersist;
-    if (persist != null) {
-      unawaited(persist(clamped));
-    }
-  }
 
   /// BUG-3777 D：阅读器此刻是否对用户可见（reader 按 App 生命周期喂进来）。看不见时
   /// 不发起插图停留，变不可见那一刻在途的停留立即结束并恢复播放（见
@@ -589,7 +574,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 由 reader 页面在同一章 DOM 里检测到音频跨过插图时调用：暂停播放，
   /// [imagePauseSec] 秒后自恢复（调用方不等待）。
   void triggerImagePause() =>
-      _coord.onInlineImageReached(dwellSeconds: imagePauseSec.value);
+      _coord.onInlineImageReached(dwellSeconds: imagePauseSec);
 
   /// TODO-1037：跨章推进经过「独立成章的纯图片页」时的停留。
   ///
@@ -608,7 +593,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// （TODO-2369）。
   Future<void> awaitImageChapterPause() async {
     final int? token = _coord.beginImageChapterDwell(
-      dwellSeconds: imagePauseSec.value,
+      dwellSeconds: imagePauseSec,
     );
     if (token == null) return;
     // 开始停留时发出的通知里监听方就可能把它作废（按暂停等）：那次放行发生在登记
@@ -942,7 +927,6 @@ class AudiobookPlayerController extends ChangeNotifier {
     int initialDelayMs = 0,
     double initialSpeed = 1.0,
     int initialPositionMs = 0,
-    int initialImagePauseSec = AudiobookRepository.defaultImagePauseSec,
     double initialVolume = 1.0,
   }) async {
     // 新一轮加载：旧 Completer 若未完成则补完（防上次 load 异常中断），
@@ -964,7 +948,6 @@ class AudiobookPlayerController extends ChangeNotifier {
       // persist 回调 —— 载入不是用户操作，又把同值写回 Hive 就是循环。
       followAudio.value = initialFollowAudio;
       delayMs.value = initialDelayMs;
-      imagePauseSec.value = initialImagePauseSec;
       // 上一本书的协调状态（屏范围、跨章守卫、显式 seek / 激活落点、插图停留）全部
       // 作废（在途的整章插图停留被放行、不恢复播放，TODO-2389）；跟随开关已换成新书的
       // 值，文字领读据此重算。
@@ -2267,7 +2250,6 @@ class AudiobookPlayerController extends ChangeNotifier {
     _noisySub?.cancel();
     followAudio.dispose();
     delayMs.dispose();
-    imagePauseSec.dispose();
     _clipStateSub?.cancel();
     _clipStateSub = null;
     _clipPositionSub?.cancel();
@@ -2453,7 +2435,7 @@ final class _CoordinatorMainPlayerHolds implements AudiobookMainPlayerHolds {
 
   @override
   bool acquire(AudiobookHoldReason reason) =>
-      _c._mainHolds.acquire(_reason(reason));
+      _c._mainHolds.acquire(_reason(reason), pause: true);
 
   @override
   bool release(AudiobookHoldReason reason, {bool resume = true}) =>

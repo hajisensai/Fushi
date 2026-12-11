@@ -22,6 +22,7 @@ import 'package:fushi/src/media/video/cover_ui/video_poster_detail_hero.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
+import 'package:fushi/src/media/video/media_server/media_server_images.dart';
 import 'package:fushi/src/media/video/media_server/media_server_library.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_user_data_refresh.dart';
 import 'package:fushi/src/media/video/video_watched_marks.dart';
@@ -49,17 +50,17 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi/src/utils/components/fushi_sliver_width_builder.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
 
 /// 剧 / 电影详情（2026-10 M3E 重做）：hero 与本地「系列」详情同一套
 /// （`collection_detail_layout.dart`：fanart / 封面模糊 + 色晕 scrim 大背景、2:3
@@ -492,49 +493,33 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
     );
     final int versionCount =
         _episodeVersions[episode.id]?.length ?? episode.knownVersionCount ?? 0;
-    final _EpisodeMark? choice = await showAppDialog<_EpisodeMark>(
+    // 右键在指针处弹统一右键菜单，长按走面板（[showFushiActionMenu]）。锚点在第一个
+    // await 之前就由它读走（本方法在此之前没有 await）。
+    final _EpisodeMark? choice = await showFushiActionMenu<_EpisodeMark>(
       context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        title: Text(episode.name, maxLines: 2, overflow: TextOverflow.ellipsis),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            FushiListItem(
-              key: const ValueKey<String>('media-server-episode-mark-toggle'),
-              leading: FushiIcon(
-                episode.played ? FushiIcons.visibilityOff : FushiIcons.check,
-              ),
-              title: Text(
-                episode.played ? t.video_mark_unwatched : t.video_mark_watched,
-              ),
-              onTap: () => Navigator.pop(
-                dialogContext,
-                episode.played ? _EpisodeMark.unwatched : _EpisodeMark.watched,
-              ),
-            ),
-            if (index > 0)
-              FushiListItem(
-                key: const ValueKey<String>(
-                  'media-server-episode-mark-through',
-                ),
-                leading: const FushiIcon(FushiIcons.checklist),
-                title: Text(t.video_mark_watched_through),
-                onTap: () => Navigator.pop(dialogContext, _EpisodeMark.through),
-              ),
-            if (versionCount > 1)
-              FushiListItem(
-                key: const ValueKey<String>(
-                  'media-server-episode-pick-version',
-                ),
-                leading: const FushiIcon(FushiIcons.video),
-                title: Text(t.media_server_version_pick_title),
-                onTap: () =>
-                    Navigator.pop(dialogContext, _EpisodeMark.pickVersion),
-              ),
-          ],
+      title: episode.name,
+      actions: <FushiMenuAction<_EpisodeMark>>[
+        FushiMenuAction<_EpisodeMark>(
+          key: const ValueKey<String>('media-server-episode-mark-toggle'),
+          value: episode.played ? _EpisodeMark.unwatched : _EpisodeMark.watched,
+          icon: episode.played ? FushiIcons.visibilityOff : FushiIcons.check,
+          label: episode.played ? t.video_mark_unwatched : t.video_mark_watched,
         ),
-      ),
+        if (index > 0)
+          FushiMenuAction<_EpisodeMark>(
+            key: const ValueKey<String>('media-server-episode-mark-through'),
+            value: _EpisodeMark.through,
+            icon: FushiIcons.checklist,
+            label: t.video_mark_watched_through,
+          ),
+        if (versionCount > 1)
+          FushiMenuAction<_EpisodeMark>(
+            key: const ValueKey<String>('media-server-episode-pick-version'),
+            value: _EpisodeMark.pickVersion,
+            icon: FushiIcons.video,
+            label: t.media_server_version_pick_title,
+          ),
+      ],
     );
     if (choice == null || !mounted) return;
     if (choice == _EpisodeMark.pickVersion) {

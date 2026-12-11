@@ -51,6 +51,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
+
 /// 模型专用下载原语：出现就算模型下载。
 final RegExp _modelPrimitive = RegExp(
   r'ModelFileDownloader\(|MangaOcrModelDownloader\(|\.downloadModel\(',
@@ -59,7 +62,8 @@ final RegExp _modelPrimitive = RegExp(
 /// 能出站：客户端 / 下载器类型（构造或注入都算）、出站调用、响应体 / 响应类型、
 /// HTTP 库的 import。
 final RegExp _network = RegExp(
-  r'\bResumableDownloader\b|\bHttpClient\b|\bcreateAppHttpClient\(|'
+  r'\bResumableDownloader\b|\bHttpClient\b|\bcreateTrustedHttpClient\(|'
+  r'\bcreateAppHttpClient\(|'
   r'\bcreateAppHttpIoClient\(|\bcreateAppDio\(|\bhttp\.Client\b|\bIOClient\b|'
   r'\bDio\b|\.getUrl\(|\.openUrl\(|\bhttp\.get\(|\bHttpClientResponse\b|'
   r'\bStreamedResponse\b|\.bodyBytes\b|'
@@ -77,7 +81,7 @@ final RegExp _writesFile = RegExp(
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
   pending: 8,
-  nonModel: 52,
+  nonModel: 53,
 );
 
 /// 只定义下载流、由 provider 包成 `ModelAsset` 的文件 → (包它的 provider 文件,
@@ -129,6 +133,8 @@ const Map<String, String> _nonModelDownloads = <String, String>{
       'Audiobookshelf 有声书封面（注入的 http.Client，bodyBytes 落盘）',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart': 'Mihon 扩展 / 漫画图片',
   'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': '在线漫画卷',
+  'lib/src/media/metadata/book_art_scrape_service.dart':
+      '书 / 漫画 / 游戏的封面与横幅图片（含 AniList 横幅回落，#5062）',
   'lib/src/media/music/plugin/music_plugin_download.dart': '音乐插件曲目',
   'lib/src/media/music/server/music_server_downloads.dart': '音乐服务器曲目',
   'lib/src/media/novel/online/lnreader_online_book.dart': '在线轻小说章节 / 整本 EPUB',
@@ -193,24 +199,6 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   '../packages/fushi_server/lib/src/self_update/server_self_updater.dart':
       '服务端更新包',
 };
-
-List<String> _libRoots() => <String>[
-  'lib',
-  for (final FileSystemEntity package in Directory('../packages').listSync())
-    if (package is Directory && Directory('${package.path}/lib').existsSync())
-      '${package.path.replaceAll(r'\', '/')}/lib',
-];
-
-Iterable<String> _dartFiles(String root) sync* {
-  for (final FileSystemEntity entity in Directory(
-    root,
-  ).listSync(recursive: true)) {
-    if (entity is! File) continue;
-    final String path = entity.path.replaceAll(r'\', '/');
-    if (!path.endsWith('.dart') || path.endsWith('.g.dart')) continue;
-    yield path;
-  }
-}
 
 /// Dart 源码的极简词法扫描：注释（行注释、可嵌套的块注释）抹成空格；
 /// [blankStrings] 时字符串字面量的内容也抹成空格（引号与插值 `${…}` 里的代码保留）。
@@ -758,9 +746,7 @@ void main() {
     final List<String> providersStillRegistered = <String>[];
     final Set<String> seen = <String>{};
     final Map<String, String> sources = <String, String>{
-      for (final String root in _libRoots())
-        for (final String path in _dartFiles(root))
-          path: File(path).readAsStringSync(),
+      for (final SourceFile f in productDartSources()) f.path: f.text,
     };
     // 注解核对不依附「本文件下载到盘」：委托出去下载的 provider 也要核。
     final List<String> installsCallable = _openInstalls(sources);

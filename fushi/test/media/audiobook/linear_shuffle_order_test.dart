@@ -1,11 +1,12 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:just_audio/just_audio.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// BUG-4957：TTS 朗读每句一个源，长篇十几万句；just_audio 默认 ShuffleOrder
 /// 逐个随机 `List.insert`，构造播放列表 O(n²) 把主线程占到 ANR。
@@ -88,15 +89,12 @@ void main() {
     'lib/ 里只有 concatenateAudiobookSources 一处直接构造 ConcatenatingAudioSource',
     () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        final String norm = e.path.replaceAll(r'\', '/');
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        final String norm = e.path;
         if (norm.endsWith('media/audiobook/linear_shuffle_order.dart')) {
           continue;
         }
-        final String src = e.readAsStringSync();
+        final String src = e.text;
         if (RegExp(r'(?<![\w\[])ConcatenatingAudioSource\(').hasMatch(src)) {
           offenders.add(norm);
         }

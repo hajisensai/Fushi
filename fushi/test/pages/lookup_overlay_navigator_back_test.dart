@@ -60,18 +60,9 @@ class _HostPageState extends State<_HostPage> {
     BuildContext popupContext,
     Offset globalPosition,
   ) async {
-    final RenderBox overlayBox =
-        Overlay.of(popupContext).context.findRenderObject()! as RenderBox;
-    final Offset anchor = overlayBox.globalToLocal(globalPosition);
-    final Size size = overlayBox.size;
     widget.probe.selected = await showFushiMenu<String>(
       context: popupContext,
-      position: RelativeRect.fromLTRB(
-        anchor.dx,
-        anchor.dy,
-        size.width - anchor.dx,
-        size.height - anchor.dy,
-      ),
+      positionBuilder: fushiMenuPointerPosition(globalPosition),
       items: const <PopupMenuEntry<String>>[
         PopupMenuItem<String>(value: 'copy', child: Text('COPY')),
       ],

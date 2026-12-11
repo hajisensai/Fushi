@@ -23,7 +23,8 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../tool/baked_secrets.dart';
-import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 
 /// 仓库根（本测试从 `fushi/` 下跑）。
 final Directory _repo = Directory.current.parent;
@@ -137,13 +138,9 @@ void main() {
       // 按语法树取 import / export 指令（含条件导入的各分支 URI），注释掉的指令不算；
       // `package:fushi/…` 与相对路径都解析成 lib 下的路径再判。
       final Set<String> imported = <String>{};
-      for (final FileSystemEntity e in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        for (final NamespaceDirective d in DartSource.file(
-          e.path,
-        ).unit.directives.whereType<NamespaceDirective>()) {
+      for (final SourceFile e in dartSourcesUnder('lib')) {
+        for (final NamespaceDirective d
+            in e.unit.directives.whereType<NamespaceDirective>()) {
           for (final String? uri in <String?>[
             d.uri.stringValue,
             for (final Configuration c in d.configurations) c.uri.stringValue,

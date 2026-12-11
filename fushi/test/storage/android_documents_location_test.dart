@@ -13,6 +13,7 @@ import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/test_storage_roots.dart';
 
 /// Android 书库根：一律默认内部（BUG-5492：外部 `Android/data` 书库能被文件管理器 /
@@ -931,13 +932,8 @@ void main() {
         r'set(String|Bool)\(\s*androidDocumentsLocationPrefKey',
       );
       final List<String> offenders = <String>[
-        for (final FileSystemEntity e in Directory(
-          'lib',
-        ).listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              write.hasMatch(e.readAsStringSync()))
-            e.path,
+        for (final SourceFile src in dartSourcesUnder('lib'))
+          if (write.hasMatch(src.text)) src.path,
       ];
       expect(offenders, isEmpty);
     });

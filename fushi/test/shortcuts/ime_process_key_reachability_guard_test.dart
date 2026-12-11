@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1432：把「`LogicalKeyboardKey.process` 在 Fushi 出包的 5 个平台上产不出来」
@@ -93,12 +94,8 @@ void main() {
 
   test('lib/ 不再以 LogicalKeyboardKey.process 作判据（死代码不得回流）', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      final String code = maskCommentsAndStrings(entity.readAsStringSync());
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String code = entity.maskedCode;
       if (code.contains('LogicalKeyboardKey.process')) {
         offenders.add(entity.path);
       }

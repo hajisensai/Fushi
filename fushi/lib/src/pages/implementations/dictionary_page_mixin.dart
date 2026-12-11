@@ -6,7 +6,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceMusic, kStatSourceVideo;
+    show FushiDatabase, kStatSourceBook, kStatSourceMusic, kStatSourceVideo;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
@@ -148,7 +148,9 @@ mixin DictionaryPageMixin {
       lookupHostForcesBottomDock ||
       mixinAppModel.popupBottomDockedFor(lookupHostModule);
 
-  /// BUG-1269：本页的快捷键作用域。非空即启用「弹窗内输入交回宿主」的桥。
+  /// BUG-1269：本页的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的
+  /// 四个动作，还交回本页的 [dictionaryPopupForwardedActions]；为空时桥只交回弹窗自己
+  /// 的键（BUG-5968）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标旁，
@@ -166,15 +168,15 @@ mixin DictionaryPageMixin {
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
       const <ShortcutAction>{};
 
-  /// 当前要下发给弹窗的输入表。作用域缺席时为空表——空表**仍会**注入，用来清掉热槽
-  /// WebView 上残留的旧表。
+  /// 当前要下发给弹窗的输入表：恒含弹窗自己四个动作的键；作用域缺席时只有它们。
+  /// 每次都注入，顺带清掉热槽 WebView 上残留的旧表。
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputSurface == null
-      ? const DictionaryPopupInputSpec()
-      : dictionaryPopupInputSpecFor(
-          registry: mixinAppModel.shortcutRegistry,
-          actions: dictionaryPopupForwardedActions,
-        );
+      dictionaryPopupInputSpecFor(
+        registry: mixinAppModel.shortcutRegistry,
+        actions: dictionaryPopupInputSurface == null
+            ? const <ShortcutAction>{}
+            : dictionaryPopupForwardedActions,
+      );
 
   /// 弹窗回传 token 的落地点。
   ///
@@ -189,6 +191,24 @@ mixin DictionaryPageMixin {
   /// 按下）。默认 no-op 故恒 false。
   bool onDictionaryPopupInputToken(String token) => false;
 
+  /// 弹窗回传 token 在本 mixin 宿主上的统一入口：本 mixin 建的嵌套层与自己建弹窗层的
+  /// 宿主（安卓独立查词窗 `PopupDictionaryPage`）都接这一个，弹窗自己四个动作的键在
+  /// 弹窗持焦时也回得到 Dart（BUG-5968）。
+  ///
+  /// BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗虽被停靠屏外却
+  /// 仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就能把对话框**背后**的整条
+  /// 浮层栈关掉（连带清空制卡草稿）。与 barrier 和浮层可见性共用同一道门
+  /// （[lookupPopupHiddenByDialog]）：对话框期间这条通道不落地。
+  void routeDictionaryPopupHostInputToken(String token) {
+    if (lookupPopupHiddenByDialog) return;
+    routeDictionaryPopupInputToken(
+      registry: mixinAppModel.shortcutRegistry,
+      token: token,
+      hostSurface: dictionaryPopupInputSurface,
+      onHostToken: onDictionaryPopupInputToken,
+    );
+  }
+
   /// 指针落在**弹窗矩形之外**、按下鼠标非主键（挂在 [LookupDismissBarrier] 上）。
   ///
   /// 与 `BaseSourcePageState` 的同名钩子同一套契约：弹窗可见期间 barrier 的命中行为是
@@ -199,13 +219,20 @@ mixin DictionaryPageMixin {
   /// 祖先不被后代 opaque 排除（实测派发序列 `[barrier, root]`），故本入口必须认领
   /// 这次按下，否则一次侧键 = 关词典 + 退出整页，与键盘 Esc 分叉。
   void onDismissBarrierNonPrimaryButton(PointerDownEvent event) {
+    // 与弹窗表面回传同一个落地（[routeDictionaryPopupInputToken]）：没声明界面的宿主
+    // （复习页、texthooker、远程视频……）那里弹窗动作的鼠标键也在这一半生效。
     dispatchClaimedMouseAction(event, () {
       final String? token = dictionaryPopupPointerToken(
         buttons: event.buttons,
         spec: dictionaryPopupInputSpec,
       );
       if (token == null) return false;
-      return onDictionaryPopupInputToken(token);
+      return routeDictionaryPopupInputToken(
+        registry: mixinAppModel.shortcutRegistry,
+        token: token,
+        hostSurface: dictionaryPopupInputSurface,
+        onHostToken: onDictionaryPopupInputToken,
+      );
     });
   }
 
@@ -401,16 +428,20 @@ mixin DictionaryPageMixin {
     FavoriteLookupContext? Function()? lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) => mixinAppModel.moduleVisibility.isEnabled(ModuleId.cardCreation)
-      ? (int entryIndex, String matched, String expression, String reading) =>
-            _openAdvancedMiningDialog(
-              webViewKey: webViewKey,
-              entryIndex: entryIndex,
-              matched: matched,
-              expression: expression,
-              reading: reading,
-              lookupContext: lookupContext ?? () => favoriteLookupContext,
-              sentenceSection: sentenceSection,
-            )
+      ? (
+          int entryIndex,
+          String matched,
+          String expression,
+          WordAudioRequest wordAudio,
+        ) => _openAdvancedMiningDialog(
+          webViewKey: webViewKey,
+          entryIndex: entryIndex,
+          matched: matched,
+          expression: expression,
+          wordAudio: wordAudio,
+          lookupContext: lookupContext ?? () => favoriteLookupContext,
+          sentenceSection: sentenceSection,
+        )
       : null;
 
   /// 「高级制卡」（视频 / 首页查词车道）：点某词条的「高级制卡」→ 弹 **app 原生顶层
@@ -428,7 +459,7 @@ mixin DictionaryPageMixin {
     required int entryIndex,
     required String matched,
     required String expression,
-    required String reading,
+    required WordAudioRequest wordAudio,
     required FavoriteLookupContext? Function() lookupContext,
     AdvancedMiningSentenceSection? Function()? sentenceSection,
   }) async {
@@ -478,16 +509,13 @@ mixin DictionaryPageMixin {
               : buildAdvancedMiningWordAudioSection(
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
-                        expression,
-                        reading.isEmpty ? expression : reading,
-                        matched: matched,
+                        wordAudio,
                       ) ??
                       const <Map<String, String>>[],
                   refreshSource: (int sourceIndex) async =>
                       await webViewKey.webViewState
                           ?.listWordAudioChoicesForSource(
-                            expression,
-                            reading.isEmpty ? expression : reading,
+                            wordAudio,
                             sourceIndex,
                           ) ??
                       const <Map<String, String>>[],
@@ -516,7 +544,7 @@ mixin DictionaryPageMixin {
   }
 
   // 今日统计 dateKey 走 stat_activity 的权威实现（statTodayKey），不在此重复格式化。
-  String _statTodayKey() => statTodayKey();
+  String _statTodayKey() => statTodayKey(_mixinPrefs.statCalendar);
 
   // ---------------------------------------------------------------------------
   // Concrete helpers
@@ -707,21 +735,17 @@ mixin DictionaryPageMixin {
   /// 真的开始播放（去重窗口靠它，BUG-1127）。
   @protected
   ///
-  /// [matched] 是查词命中原文：词头带替换写法时本机 TTS 兜底念它（反馈 WJFhjUGaTn，
-  /// 见 `wordAudioTtsText`）。
+  /// [request] 是整个词条上下文（BUG-5946）：命中原文与词典名决定本机 TTS 兜底念什么、
+  /// 用什么语言念。
   Future<bool> playPopupWordAudio(
-    String expression,
-    String reading,
-    DictionaryPopupWebViewState? Function()? popupState, {
-    String matched = '',
-  }) => autoReadWordUnified(
+    WordAudioRequest request,
+    DictionaryPopupWebViewState? Function()? popupState,
+  ) => autoReadWordUnified(
     mixinAppModel,
-    expression,
-    reading,
+    request,
     playInWebView: popupState == null
         ? null
         : DictionaryPopupWebViewState.lazyWordAudioPlayer(popupState),
-    matched: matched,
   );
 
   /// 弹窗词典侧资源（样式 / 媒体 / ♪）的来源，透传给每一层 [DictionaryPopupLayer]。
@@ -963,7 +987,7 @@ mixin DictionaryPageMixin {
     return MinePopupResult.failed(outcome, message: described.message);
   }
 
-  /// Resolves and plays the audio for [expression] / [reading]. [popupState]
+  /// Resolves and plays the audio for the entry [request]. [popupState]
   /// looks up the WebView of the popup layer this lookup rendered into (when
   /// this surface renders results in a popup): auto-read then plays through its
   /// own `<audio>` element — the unified fast path shared with the manual ♪
@@ -972,16 +996,13 @@ mixin DictionaryPageMixin {
   /// may not have mounted its state yet (BUG-5278). Null (e.g. an inline
   /// full-page view with no popup WebView) falls back to the Dart player.
   Future<void> autoReadWord(
-    String expression,
-    String reading, {
+    WordAudioRequest request, {
     DictionaryPopupWebViewState? Function()? popupState,
-    String matched = '',
   }) async {
     await LookupAutoReadCoordinator.instance.runAutomatic(
-      expression: expression,
-      reading: reading,
-      play: () =>
-          playPopupWordAudio(expression, reading, popupState, matched: matched),
+      expression: request.expression,
+      reading: request.reading,
+      play: () => playPopupWordAudio(request, popupState),
     );
   }
 
@@ -1176,9 +1197,10 @@ mixin DictionaryPageMixin {
   ) async {
     try {
       final ({String key, String? title})? origin = minedSentenceOrigin;
-      await mixinAppModel.database.addMinedSentence(
+      final FushiDatabase db = mixinAppModel.database;
+      await db.addMinedSentence(
         source: dictionarySourceType,
-        dateKey: _statTodayKey(),
+        dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
         bookKey: origin?.key,
         documentTitle: origin?.title,
         expression: fields['expression'] ?? '',
@@ -1242,6 +1264,8 @@ mixin DictionaryPageMixin {
       sectionIndex: favContext?.sectionIndex,
       normCharOffset: favContext?.normCharOffset,
       normCharLength: favContext?.normCharLength,
+      primarySubtitle: favContext?.subtitleTracks?.primary,
+      secondarySubtitle: favContext?.subtitleTracks?.secondary,
     );
     FushiToast.show(
       msg: t.word_favorite_added,
@@ -1408,6 +1432,8 @@ mixin DictionaryPageMixin {
       child: _wrapPopupContent(
         wrapContent,
         DictionaryPopupLayer(
+          // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
+          shortcutRouting: DictionaryPopupShortcutRouting.stack,
           result: entry.result,
           restoreScrollTop: entry.restoreScrollTop,
           lookupSession: entry.lookupSession,
@@ -1426,19 +1452,9 @@ mixin DictionaryPageMixin {
           // BUG-1269：弹窗是原生 WebView，指针落上去后宿主收不到键盘/鼠标——把宿主
           // 声明的那些输入交回来（表由注册表当前绑定实时导出，改键立即跟随）。
           inputSpec: dictionaryPopupInputSpec,
-          // BUG-2627：对话框期间（选择句子上下文 / 已制卡动作 / 打开卡片）弹窗
-          // 虽被停靠屏外却仍然挂载，DOM 还可能拿着系统键盘焦点——一个被绑的键就
-          // 能把对话框**背后**的整条浮层栈关掉（连带清空制卡草稿），而用户在对话
-          // 框里什么都看不见。与 barrier（[shouldShowLookupDismissBarrier]）和浮层
-          // 可见性（[parkedPopupLayer] 的 `visible`）共用同一道门：对话框期间这条
-          // 通道也不许落地。
           mineShortcutAction: dictionaryPopupMineShortcutAction,
-          onHostInputToken: dictionaryPopupInputSurface == null
-              ? null
-              : (String token) {
-                  if (lookupPopupHiddenByDialog) return;
-                  onDictionaryPopupInputToken(token);
-                },
+          // 对话框期间不落地（BUG-2627），门在 [routeDictionaryPopupHostInputToken] 里。
+          onHostInputToken: routeDictionaryPopupHostInputToken,
           // TODO-407②：平台/偏好级"滑动关闭"开关（Windows/Linux 默认 false）。
           enableSwipeToClose: ReaderFushiSource.instance.enableSwipeToClose,
           // BUG-2770：触摸 / 触控笔滑关未设置时所有平台默认开（鼠标仍按上一行）。
@@ -1879,10 +1895,8 @@ mixin DictionaryPageMixin {
         final first = result.entries.first;
         if (first.word.isNotEmpty) {
           autoReadWord(
-            first.word,
-            first.reading,
+            WordAudioRequest.fromEntry(first),
             popupState: () => entry.webViewKey.webViewState,
-            matched: lookupEntryMatchedText(first),
           );
         }
       }
@@ -2014,10 +2028,8 @@ mixin DictionaryPageMixin {
         final DictionaryEntry first = result.entries.first;
         if (first.word.isNotEmpty) {
           autoReadWord(
-            first.word,
-            first.reading,
+            WordAudioRequest.fromEntry(first),
             popupState: () => entry.webViewKey.webViewState,
-            matched: lookupEntryMatchedText(first),
           );
         }
       }

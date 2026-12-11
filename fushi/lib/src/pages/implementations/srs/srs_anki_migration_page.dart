@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:external_app_launcher/external_app_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki.dart' show activeAnkiDroidPackageOrMain;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -203,7 +205,9 @@ class _SrsAnkiMigrationPageState extends ConsumerState<SrsAnkiMigrationPage>
 
   Future<void> _openAnkiDroid() async {
     await LaunchApp.openApp(
-      androidPackageName: 'com.ichi2.anki',
+      androidPackageName: await activeAnkiDroidPackageOrMain(
+        FushiChannels.anki,
+      ),
       openStore: true,
     );
   }

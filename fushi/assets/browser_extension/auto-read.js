@@ -31,16 +31,16 @@
     if (opts.enabled !== true) return false;
     if (!Array.isArray(entries) || !entries.length) return false;
     if (!Array.isArray(opts.audioSources) || !opts.audioSources.length) return false;
-    var entry = entries[0] || {};
-    var expression = String(entry.expression || '').trim();
-    if (!expression) return false;
-    var reading = String(entry.reading || '').trim() || expression;
+    // 请求由 popup.js 的 wordAudioRequestOf(entry) 构造（与点 ♪ 同一个构造点，BUG-5946）：
+    // 词条的词典随请求上送，app 的 TTS 兜底按它的语言念。popup.js 在三个表面都先于本文件加载。
+    var requestOf = window.fushiWordAudioRequestOf;
+    if (typeof requestOf !== 'function') return false;
+    var request = requestOf(entries[0]);
+    if (!request.expression.trim()) return false;
     var bridge = window.flutter_inappwebview;
     if (!bridge || typeof bridge.callHandler !== 'function') return false;
     try {
-      Promise.resolve(bridge.callHandler('resolveWordAudio', {
-        expression: expression, reading: reading,
-      })).then(function (url) {
+      Promise.resolve(bridge.callHandler('resolveWordAudio', request)).then(function (url) {
         if (token !== generation || !url) return;
         var play = window.__fushiPlayWordAudioUrl;
         if (typeof play === 'function') play(url);

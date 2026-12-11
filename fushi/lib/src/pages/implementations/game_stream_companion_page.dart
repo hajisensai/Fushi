@@ -6,6 +6,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/models/game_stream_lookup_layout.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
+    show DictionaryPopupShortcutRouting;
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/game_stream_line_font_fit.dart';
@@ -503,6 +505,11 @@ class _GameStreamCompanionPageState extends State<GameStreamCompanionPage>
     return DictionaryPopupLayer(
       result: result,
       webViewKey: _dictionaryKey,
+      // 副屏面板跑在独立引擎里（second_screen_main），那里没有快捷键派发（没有
+      // wrapWithGlobalNavigation / GamepadService）：这块词典的词条导航 / 制卡 / 发音由
+      // 串流页按手柄键转成 [GameStreamCompanionDictionaryCommand] 发过来（[_runCommand]），
+      // 输入归串流页，不进本引擎的登记处。
+      shortcutRouting: DictionaryPopupShortcutRouting.none,
       // Styles come with the result; media and audio are fetched by the
       // stream page, which holds the host connection.
       resourceSource: _controller.resources,

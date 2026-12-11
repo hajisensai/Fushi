@@ -14,6 +14,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 「右键菜单」纳入绑定表（[ShortcutAction.globalContextMenu]）之后的三条不变式：
@@ -410,11 +411,8 @@ void main() {
     // 注释替换成等长空白，偏移原样保留。
     test('lib/ 里不再有 onSecondaryTapDown / onSecondaryTapUp 的手势入口', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = maskComments(entity.readAsStringSync());
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.masked;
         if (source.contains('onSecondaryTapDown') ||
             source.contains('onSecondaryTapUp')) {
           offenders.add(entity.path);
@@ -498,11 +496,8 @@ void main() {
         'GestureDetector(',
       ];
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = maskComments(entity.readAsStringSync());
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.masked;
         for (final String widget in rawGestureWidgets) {
           int at = source.indexOf(widget);
           while (at >= 0) {

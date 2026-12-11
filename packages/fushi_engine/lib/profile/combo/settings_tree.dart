@@ -265,7 +265,8 @@ class SettingsTree {
   /// 全部叶子（深度优先、声明顺序）。
   List<SettingsNode> get leaves => List<SettingsNode>.unmodifiable(_leaves);
 
-  /// 按 id 取节点；不存在抛 [ContractError]（调用方只该传树里登记过的 id）。
+  /// 按 id 取节点；不存在抛 [ContractError]（调用方传了代码里不存在的 id）。存储里读来的 id 用
+  /// [lookup]。
   SettingsNode node(String id) {
     final SettingsNode? n = _nodes[id];
     if (n == null) throw ContractError.value(id, 'id', 'unknown settings node');
@@ -273,6 +274,10 @@ class SettingsTree {
   }
 
   bool contains(String id) => _nodes.containsKey(id);
+
+  /// 按 id 取节点；不存在返回 null。id 来自存储（`split:<叶子>` 标记等，可能是更新版本或坏数据
+  /// 写的）时用它，不走会抛 [ContractError] 的 [node]——那是给代码里写死的 id 用的。
+  SettingsNode? lookup(String id) => _nodes[id];
 
   /// 父节点 id；根节点返回 null。
   String? parentOf(String id) {

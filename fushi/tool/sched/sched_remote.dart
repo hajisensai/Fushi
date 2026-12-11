@@ -30,6 +30,12 @@ const Duration kSchedRemoteIdleRelease = Duration(minutes: 10);
 /// How often the daemon probes every node's health while it has clients.
 const Duration kSchedProbeEvery = Duration(seconds: 60);
 
+/// How long a node's `mem_idle_mb` (SchedProbe.memIdleMb) stands for its
+/// room (sched_model.dart schedRemoteRoomMb): three probe rounds. Older, or
+/// written by a scheduler that does not ask for it, the node has no room
+/// figure and only its limit holds (schedRemoteLimitMb).
+const Duration kSchedMemIdleFresh = Duration(minutes: 3);
+
 /// What a probe found.
 class SchedProbe {
   const SchedProbe({
@@ -39,6 +45,7 @@ class SchedProbe {
     this.freeDiskGb,
     this.minFreeDiskGb,
     this.memTotalMb,
+    this.memIdleMb,
     this.setupWhy,
     this.why,
     this.executables,
@@ -59,6 +66,14 @@ class SchedProbe {
   /// The node's RAM (`mem_total_mb`), from which its memory budget is
   /// derived (SchedNode.memBudgetMb); null when it did not say.
   final int? memTotalMb;
+
+  /// What the node would have available with no fushi work on it
+  /// (`mem_idle_mb`, worker_proc.sh wp_mem_idle_mb: available now plus what
+  /// the works its admission let in have taken): its room for work less
+  /// what it keeps free is schedRemoteRoomMb. Null when it did not say (a
+  /// shim, which admits by no estimate; installed worker files older than
+  /// it).
+  final int? memIdleMb;
 
   /// Non-null: the worker's installed shim is too old for what the daemon
   /// needs (the owner must rerun worker_setup); the text says what.
@@ -153,8 +168,17 @@ enum SchedRemoteFailureKind {
   unreachable,
 
   /// The machine refuses what every prepare needs (distMachineFailureLine):
-  /// the node takes no work for kSchedMachineFailureFor.
+  /// the node is quarantined at once (sched_remote_nodes.dart
+  /// SchedRemoteNodeState.noteInfra), until a trial batch comes to a verdict.
   machine,
+
+  /// A test batch that ran no test -- not one event of `flutter test
+  /// --reporter json` came back -- with no word of the machine refusing it
+  /// (a refusal is [machine]): no verdict on its units, which go elsewhere.
+  /// kSchedNoEventsQuarantineAfter (sched_remote_nodes.dart) of these in a row
+  /// (no verdict between) quarantine the node, whatever their cause
+  /// (BUG-6029).
+  noEvents,
 
   /// worker_prepare failed for this snapshot's dependencies (pub get could
   /// not fetch, Flutter mismatch, native build): jobs with the same
@@ -185,9 +209,13 @@ class SchedRemoteResult {
     this.oomKills,
     this.killedExit,
     this.infraKind,
+    this.tmpGone,
+    this.transcript,
   });
 
-  /// The worker's exit code (distRemoteExitCode applied).
+  /// The worker's exit code: the one its exit line said
+  /// (sched_worker_config.dart kDistExitMarker), else ssh's with
+  /// distRemoteExitCode applied.
   final int exitCode;
   final Duration ran;
 
@@ -199,8 +227,10 @@ class SchedRemoteResult {
   /// With [infra]: set when the batch never started and that was no fault
   /// of its units -- [SchedRemoteFailureKind.busy]: the slot's lock went to
   /// another run while nobody worked on it (worker_slot.sh `handover`), or
-  /// the worker turned the batch down for now. Null: whatever ended it
-  /// counts against the units on that node.
+  /// the worker turned the batch down for now; [SchedRemoteFailureKind
+  /// .machine] / [SchedRemoteFailureKind.noEvents]: a test batch that ran
+  /// no test, the machine refusing it or for no reason it said (BUG-6029).
+  /// Null: whatever ended it counts against the units on that node.
   final SchedRemoteFailureKind? infraKind;
 
   /// The most memory the batch's processes took, as its worker sampled it
@@ -212,7 +242,9 @@ class SchedRemoteResult {
   /// a 0.
   final String? peakNone;
 
-  /// Non-null: the worker ended the batch for passing its ceiling.
+  /// Non-null: the worker ended the batch for passing its ceiling, as its
+  /// exit line said (sched_worker_config.dart DistExitStatus.overCap; never
+  /// from a stderr line, BUG-5993).
   final ({int capMb, int seenMb})? overCap;
 
   /// Non-null: the machine could not admit the batch; nothing ran ([infra]
@@ -220,13 +252,24 @@ class SchedRemoteResult {
   final DistMemShort? memShort;
 
   /// Non-null: processes on the machine were ended by the kernel's OOM
-  /// killer while the batch ran (how many, worker_proc.sh WP_OOM_KILL).
+  /// killer while the batch ran (how many, its exit line's `oom-kill=`,
+  /// DistExitStatus.oomKills).
   final int? oomKills;
 
   /// Non-null: the work ended as a SIGKILL from outside its worker ends it
-  /// (that exit code; worker_proc.sh WP_KILLED, sched_worker_config.dart
-  /// kDistKilledMarker).
+  /// (that exit code, 137 / 247, and its sampler did not end it:
+  /// sched_worker_config.dart DistExitStatus.killedExit).
   final int? killedExit;
+
+  /// Non-null: the batch's own temp directory, or what it put there, was
+  /// gone when the batch ended -- removed from outside while it ran
+  /// (worker_run.sh, sched_worker_config.dart kDistTmpGoneMarker,
+  /// BUG-5973); what was gone.
+  final String? tmpGone;
+
+  /// Non-null: where this machine kept the batch's ssh log, stdout and
+  /// stderr (sched_batch_logs.dart), as it did not end clean.
+  final String? transcript;
 }
 
 /// What one remote batch may take on its node (worker_proc.sh).
@@ -284,7 +327,11 @@ abstract class SchedRemote {
   /// Whether the node can run itest batches (trusted macOS with `itest`).
   bool get runsItests;
 
-  /// The commit slot [slot] holds checked out and prepared, if any.
+  /// The commit slot [slot] holds checked out and prepared, if any. Read
+  /// from the machine's record when this scheduler does not hold the slot,
+  /// so another scheduler here may change it between two calls: read it
+  /// once per use (2026-12-08: `!= null` then `!` on a second read threw in
+  /// a placement round while another scheduler released the slot).
   String? warmCommit(int slot);
 
   /// The slots whose checkout lock this node holds now: taken by [ready] or

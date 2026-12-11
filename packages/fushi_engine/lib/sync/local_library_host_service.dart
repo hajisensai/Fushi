@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
@@ -38,10 +40,12 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         ReaderCharAnchor,
         ReaderPosition,
         ReaderProgressAligned,
+        ReaderProgressGuard,
         ReaderProgressKept,
         ReaderProgressOutcome,
         ReaderProgressStore,
         ReaderProgressWritten,
+        SourceNewer,
         StandaloneSrtTextBinding,
         loadAllAudiobookIdentityRows,
         loadAudiobookIdentityRowsByWireIdentity,
@@ -110,6 +114,7 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart'
     show CanonicalJsonManifest;
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
@@ -128,6 +133,9 @@ import 'package:fushi_engine/media/video/video_clip_exporter.dart'
     show exportVideoClipSourceSegmentViaFfmpeg;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:fushi_engine/sync/register/register_semantics.dart'
+    show registerLwwReplaces;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
@@ -159,6 +167,7 @@ part 'local_library_host_service/audiobooks.part.dart';
 part 'local_library_host_service/videos.part.dart';
 part 'local_library_host_service/video_metadata.part.dart';
 part 'local_library_host_service/sync_state.part.dart';
+part 'local_library_host_service/progress_only.part.dart';
 
 // ── 跨域共享的顶层 helper（原 LocalLibraryHostService 的 private static；mixin 体内看不到宿主类
 //    的 static，故提到库顶层——对包外零可见性变化）。
@@ -328,6 +337,13 @@ abstract class _LibraryHostModule {
   LibraryExclusiveRunner get _runExclusive => _context.runExclusive;
   LibraryExclusiveRunner get _runSyncStateExclusive =>
       _context.runSyncStateExclusive;
+
+  /// 在同步状态窄锁内跑 [body] 并取回它的值（[LibraryExclusiveRunner] 只收 `void` 体）。
+  Future<T> _syncStateLocked<T>(Future<T> Function() body) async {
+    late T result;
+    await _runSyncStateExclusive(() async => result = await body());
+    return result;
+  }
 }
 
 /// 用真实 Fushi 库（Drift DB + [SyncAssetPackageService]）装出来的 host 库服务。
@@ -348,6 +364,7 @@ abstract class _LibraryHostModule {
 /// | [videos] | 上传落盘根、封面目录、封面抽帧、两个字幕语言偏好 |
 /// | [videoMetadata] | 刮削控制器 |
 /// | [syncState] | —（只用上下文） |
+/// | [progressOnly] | —（只用上下文；书 / 有声书 / 视频三个模块持有它） |
 /// | [profile] | 档案传输的开关 / 导出 / 导入 |
 /// | [onlineItems] | 在线书架参与方 |
 ///
@@ -396,6 +413,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
          runExclusive: runExclusive,
          runSyncStateExclusive: runSyncStateExclusive,
        ) {
+    progressOnly = LocalProgressOnlyHost(context: context);
     dictionaries = LocalDictionaryLibraryHost(
       context: context,
       dictionaryResourceRoot: dictionaryResourceRoot,
@@ -407,6 +425,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       adoptOverrideTitle: adoptOverrideTitle,
       bookDiskCleanup: hostDependencies.bookDiskCleanup,
       onlineMangaReader: hostDependencies.onlineMangaReader,
+      progressOnly: progressOnly,
     );
     pdfBooks = hostDependencies.pdfBookImporter.map<PdfBookImportHost>(
       (LibraryPdfBookImporter importer) => LocalPdfBookImportHost(
@@ -429,6 +448,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     audiobooks = LocalAudiobookLibraryHost(
       context: context,
       audioDatabaseRoot: audioDatabaseRoot,
+      progressOnly: progressOnly,
     );
     videos = LocalVideoLibraryHost(
       context: context,
@@ -437,6 +457,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
       videoCoverExtractor: videoCoverExtractor,
       videoSubtitleExplicitLanguage: videoSubtitleExplicitLanguage,
       videoDefaultContentLanguage: videoDefaultContentLanguage,
+      progressOnly: progressOnly,
     );
     videoMetadata = LocalVideoMetadataHost(
       context: context,
@@ -466,6 +487,10 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
 
   /// 宿主可以不给的那几样依赖（[LibraryHostDependencies]）：宿主不开库也能把它交给钩子表。
   final LibraryHostDependencies hostDependencies;
+
+  /// progress-only 记录：host 库里没有的书 / 有声书 / 视频的进度（书 / 有声书 / 视频三个模块的写入路径
+  /// 共用它的「建不建、写记录」判定）。
+  late final LocalProgressOnlyHost progressOnly;
 
   /// 词典。
   late final LocalDictionaryLibraryHost dictionaries;
@@ -514,6 +539,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     manga: HostProvided<MangaLibraryHost>(manga),
     mangaChapterProgress: HostProvided<MangaChapterProgressHost>(manga),
     livePositionWrite: HostProvided<LivePositionWriteHost>(livePositions),
+    progressOnly: HostProvided<ProgressOnlyHost>(progressOnly),
     pdfBooks: pdfBooks,
     tombstones: HostProvided<DeletionTombstoneHost>(syncState),
     peerPushDeletionGate: HostProvided<PeerPushDeletionGate>(syncState),
@@ -540,6 +566,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     ),
     tags: HostProvided<TagSyncHost>(syncState),
     mediaLinks: HostProvided<MediaLinkSyncHost>(syncState),
+    bookFinishMarks: HostProvided<BookFinishMarkSyncHost>(syncState),
     manifestBodies: HostProvided<HostManifestBodyHost>(syncState),
     streamVideos: HostProvided<StreamVideoSyncHost>(videos),
     onlineItems: HostProvided<OnlineLibrarySyncHost>(onlineItems),
@@ -769,12 +796,14 @@ final class LocalLivePositionWriteHost implements LivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => _videos.putVideoPositionChecked(
     id,
     positionMs,
     updatedAtMs,
     episodeIndex: episodeIndex,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -783,11 +812,13 @@ final class LocalLivePositionWriteHost implements LivePositionWriteHost {
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => _audiobooks.putAudiobookPositionChecked(
     identity,
     positionMs,
     updatedAtMs,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -795,7 +826,13 @@ final class LocalLivePositionWriteHost implements LivePositionWriteHost {
     String bookKey,
     RemoteBookProgress progress, {
     List<BookProgressBaseline>? expected,
-  }) => _books.putBookProgressChecked(bookKey, progress, expected: expected);
+    bool createProgressOnly = false,
+  }) => _books.putBookProgressChecked(
+    bookKey,
+    progress,
+    expected: expected,
+    createProgressOnly: createProgressOnly,
+  );
 }
 
 /// 收下对端推来的 PDF 书（反馈 Jq1_ujHa4t）。只有接了 PDF 导入器的宿主才构造得出这个模块（app 与

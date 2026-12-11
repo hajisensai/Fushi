@@ -17,10 +17,9 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// 统计设置弹窗（2026-10-09 统计中心精简，PDF「第一行的四个按钮扔进设置」）：
 /// 页头只剩一颗设置按钮，原先平铺的「重置时刻」与「清空统计」收进这里。
 ///
-///  * 「今日」从几点开始：`FushiDatabase.statDayResetHour`——三域学习段派生 dateKey
+///  * 「今日」从几点开始：`StatCalendar.dayResetHour`（`PreferencesRepository.statCalendar`）——三域学习段派生 dateKey
 ///    的**唯一**输入，所以是统计中心的设置而不是某一域的（2026-09-18 从「阅读」
-///    设置页挪来）。写穿走 [AppModel.setStatDayResetHourByUser]（偏好 + 镜像到 DB 静态
-///    量 + 当前配置复习的翻日时刻，后者随同步到别的设备），即改即生效；只影响之后写入的段，
+///    设置页挪来）。写穿走 [AppModel.setStatDayResetHourByUser]（偏好 + 当前配置复习的翻日时刻，后者随同步到别的设备），即改即生效；只影响之后写入的段，
 ///    历史段不重分桶。行本体复用设置页同款
 ///    [AdaptiveSettingsStepperRow]（键盘 / 手柄左右键调值）；
 ///  * 复习模块开着时在日界下面加一行：这个时刻也是复习的「今天」、随复习数据同步到其它设备；

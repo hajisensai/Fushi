@@ -5,9 +5,10 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart' show V183UpgradeBusyException;
 import 'package:path/path.dart' as p;
 
+import '../../support/dart_executable.dart';
 import 'fixture_db.dart';
 
-/// 子进程编译、装好原生库后打出的第一行：此后从 stdin 逐行收库目录。
+/// 子进程启动后打出的第一行：此后从 stdin 逐行收库目录。
 const String kOpenProcessReady = 'open-process-ready';
 
 /// 子进程每开完一个库打一行：`<前缀><结果>`，结果见 [kOpened] / [kUpgradeBusy] /
@@ -39,6 +40,40 @@ String get openProcessEntry => p.join(
   'support',
   'open_db_process.dart',
 );
+
+/// 用 `dart build cli` 把 [openProcessEntry] 编进 `<outDir>/bundle/`，返回可执行文件路径。
+///
+/// 不用 `dart run <脚本>` 起 JIT 子进程：JIT 子进程的 sqlite3 映射来自 workspace 共享的
+/// `.dart_tool/native_assets.yaml`（kernel service 在 package_config 旁边读），它由最后一个
+/// `dart run` / `dart test` 写、指向那个进程自己的 `dart_native_assets_*` 临时目录，进程退出时
+/// 目录即删；`dart run` 先写后编，中间被并发的另一个 dartdev 进程改写，就会映射到别人的、随时
+/// 消失的目录。`dart build cli` 把 native assets 打进 `bundle/lib/`，映射属于产物自己；
+/// 两个角色跑同一个产物，也只编译一次。
+Future<String> buildOpenProcessExecutable(String outDir) async {
+  final ProcessResult r = await Process.run(dartExecutable(), <String>[
+    'build',
+    'cli',
+    '--target',
+    openProcessEntry,
+    '-o',
+    outDir,
+  ], workingDirectory: p.dirname(fushiCoreTestDirectory));
+  if (r.exitCode != 0) {
+    throw StateError(
+      'dart build cli 失败 ${r.exitCode}:\n${r.stdout}\n${r.stderr}',
+    );
+  }
+  final String exe = p.join(
+    outDir,
+    'bundle',
+    'bin',
+    Platform.isWindows ? 'open_db_process.exe' : 'open_db_process',
+  );
+  if (!File(exe).existsSync()) {
+    throw StateError('dart build cli 没产出 $exe:\n${r.stdout}');
+  }
+  return exe;
+}
 
 /// 用当前代码按 [role] 打开 [dir] 里的库，返回一行结果（[kOpened] / [kUpgradeBusy] /
 /// `error <类型>: <消息>`，消息压成一行）。

@@ -123,8 +123,8 @@ void main() {
       );
     });
 
-    test('replaceItemImagesOfKind：按序落 position、返回被换掉的旧路径', () async {
-      List<StoredPath> dropped = await db.replaceItemImagesOfKind(
+    test('replaceItemImageSlot：按序落 position、整格换掉旧行', () async {
+      bool written = await db.replaceItemImageSlot(
         mediaType: MediaKind.game,
         entryKey: 'g1',
         kind: MediaImageKind.backdrop,
@@ -132,8 +132,10 @@ void main() {
           (path: rootRegistry.toStored('/a.jpg'), sourceUrl: 'https://x/a'),
           (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
+        userChosen: false,
+        yieldToUserChosen: false,
       );
-      expect(dropped, isEmpty);
+      expect(written, isTrue);
       final List<ItemImageRow> rows = await db.getItemImages(
         MediaKind.game,
         'g1',
@@ -144,17 +146,19 @@ void main() {
         ),
         <(int, String)>[(0, '/a.jpg'), (1, '/b.jpg')],
       );
-      dropped = await db.replaceItemImagesOfKind(
+      written = await db.replaceItemImageSlot(
         mediaType: MediaKind.game,
         entryKey: 'g1',
         kind: MediaImageKind.backdrop,
         images: <({StoredPath path, String? sourceUrl})>[
           (path: rootRegistry.toStored('/b.jpg'), sourceUrl: null),
         ],
+        userChosen: false,
+        yieldToUserChosen: false,
       );
-      expect(dropped.map(rootRegistry.resolve), <String>['/a.jpg']);
+      expect(written, isTrue);
       expect(
-        () => db.replaceItemImagesOfKind(
+        () => db.replaceItemImageSlot(
           mediaType: MediaKind.game,
           entryKey: 'g1',
           kind: MediaImageKind.logo,
@@ -162,6 +166,8 @@ void main() {
             (path: rootRegistry.toStored('/l1.png'), sourceUrl: null),
             (path: rootRegistry.toStored('/l2.png'), sourceUrl: null),
           ],
+          userChosen: false,
+          yieldToUserChosen: false,
         ),
         throwsArgumentError,
         reason: '只有 backdrop 允许多张',
@@ -175,13 +181,15 @@ void main() {
     });
 
     Future<void> seedImage(MediaKind kind, String key) =>
-        db.replaceItemImagesOfKind(
+        db.replaceItemImageSlot(
           mediaType: kind,
           entryKey: key,
           kind: MediaImageKind.backdrop,
           images: <({StoredPath path, String? sourceUrl})>[
             (path: rootRegistry.toStored('/img/$key.jpg'), sourceUrl: null),
           ],
+          userChosen: false,
+          yieldToUserChosen: false,
         );
 
     test('删书 / 删字幕书 / 删游戏同事务清行，别的条目不动', () async {

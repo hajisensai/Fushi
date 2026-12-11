@@ -1,6 +1,3 @@
-// tests-for-changes: fushi/lib/i18n/**
-
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +10,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/deletion_disclosure.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:path/path.dart' as p;
+import '../../tool/i18n_source.dart';
 
 /// BUG-1305：删除确认文案与真实删除范围对不上。
 ///
@@ -191,22 +189,17 @@ void main() {
 
   group('BUG-1305 layer3 the copy itself must not contradict behaviour', () {
     test('collection confirm body is domain-neutral in all 17 locales', () {
-      final Directory dir = Directory('lib/i18n');
-      final List<File> files = dir
-          .listSync()
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.i18n.json'))
-          .toList();
-      expect(files.length, 17, reason: 'Slang requires all 17 locale files');
+      final List<String> locales = appI18nLocales();
+      expect(locales.length, 17, reason: 'Slang requires all 17 locales');
 
-      for (final File f in files) {
-        final Map<String, dynamic> json =
-            jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-        final String? message = json['delete_collection_confirm'] as String?;
+      for (final String locale in locales) {
+        final String? message = appI18nTable(
+          locale,
+        )['delete_collection_confirm'];
         expect(
           message,
           isNotNull,
-          reason: 'missing delete_collection_confirm in ${f.path}',
+          reason: 'missing delete_collection_confirm in $locale',
         );
         expect(
           message!.toLowerCase().contains('video') ||
@@ -214,15 +207,13 @@ void main() {
           isFalse,
           reason:
               'the collection delete body is shared by the book, video and '
-              'game libraries, so it must not be video-specific: ${f.path}',
+              'game libraries, so it must not be video-specific: $locale',
         );
       }
     });
 
     test('audiobook wording moved from remove to delete', () {
-      final Map<String, dynamic> en =
-          jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-              as Map<String, dynamic>;
+      final Map<String, dynamic> en = appI18nTable('en');
       expect(en.containsKey('audiobook_delete'), isTrue);
       expect(en.containsKey('audiobook_delete_confirm'), isTrue);
       expect(en.containsKey('audiobook_remove'), isFalse);

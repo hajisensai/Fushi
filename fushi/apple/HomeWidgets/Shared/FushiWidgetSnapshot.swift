@@ -74,6 +74,8 @@ struct FushiWidgetSnapshot: Decodable {
   var generatedAt: Double
   var labels: [String: String]
   var privacy: Privacy
+  /// 这份快照显示的配置（激活配置，或组件实例选的配置，见 [pinned(to:)]）。
+  var profile: ActiveProfile
   var modules: [String: Bool]
   /// 书架（按最近活动倒序，第一张就是「继续」）。
   var shelf: [Media]
@@ -87,20 +89,80 @@ struct FushiWidgetSnapshot: Decodable {
   var heatmap: Heatmap?
   /// 下一个统计日的样子与切换时刻；timeline 在 `rollover.at` 换上（见 [resolved(at:)]）。
   var rollover: Rollover?
+  /// 全部配置（激活配置在前、不带 `blocks`）；单配置时为空。选了配置的组件见 [pinned(to:)]。
+  var profiles: [Profile]
+
+  /// `profiles` 的一项：小组件「编辑」里的配置选项。
+  struct Profile: Decodable {
+    /// Fushi `profiles.id`（组件实例存的就是它，改名不影响）。
+    var id: Int
+    var name: String
+    /// 非激活配置随配置走的块；激活配置为 nil（读顶层）。
+    var blocks: ProfileBlocks?
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      id = c.int("id", default: -1)
+      name = c.string("name")
+      blocks = try? c.decode(ProfileBlocks.self, forKey: AnyKey("blocks"))
+    }
+  }
+
+  /// 与 Dart `buildWidgetSnapshot` 里 `profileBlocks` 同一组键（同一个函数算的）：选了这个配置的
+  /// 组件把它们整块盖到顶层上。`goals` / `week` 只有 Android 用，这里不解。
+  struct ProfileBlocks: Decodable {
+    var today: Today?
+    var month: Month?
+    var streak: Streak?
+    var srs: Srs?
+    var heatmap: Heatmap?
+    var rollover: Rollover?
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      today = try? c.decode(Today.self, forKey: AnyKey("today"))
+      month = try? c.decode(Month.self, forKey: AnyKey("month"))
+      streak = try? c.decode(Streak.self, forKey: AnyKey("streak"))
+      srs = try? c.decode(Srs.self, forKey: AnyKey("srs"))
+      heatmap = try? c.decode(Heatmap.self, forKey: AnyKey("heatmap"))
+      rollover = try? c.decode(Rollover.self, forKey: AnyKey("rollover"))
+    }
+  }
 
   struct Privacy: Decodable {
     var hideTitles: Bool
     var hideDefinitions: Bool
+    /// app 的「隐藏配置名」：开着时标题不带配置名（[withProfile(_:)]）。
+    var hideProfile: Bool
 
-    init(hideTitles: Bool = false, hideDefinitions: Bool = false) {
+    init(hideTitles: Bool = false, hideDefinitions: Bool = false, hideProfile: Bool = false) {
       self.hideTitles = hideTitles
       self.hideDefinitions = hideDefinitions
+      self.hideProfile = hideProfile
     }
 
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: AnyKey.self)
       hideTitles = c.bool("hideTitles")
       hideDefinitions = c.bool("hideDefinitions")
+      hideProfile = c.bool("hideProfile")
+    }
+  }
+
+  /// 顶层 `profile`：名字与「配置多于一个」。
+  struct ActiveProfile: Decodable {
+    var name: String
+    var multi: Bool
+
+    init(name: String = "", multi: Bool = false) {
+      self.name = name
+      self.multi = multi
+    }
+
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: AnyKey.self)
+      name = c.string("name")
+      multi = c.bool("multi")
     }
   }
 
@@ -228,6 +290,10 @@ struct FushiWidgetSnapshot: Decodable {
     var learn: Int
     var review: Int
     var reviewedToday: Int
+    /// 「做完还要多久」（Dart 排好的文案）：`etaShort` 给锁屏圆形（"12m"），`etaLong` 给别处（"~12 min"）。
+    /// 空串 = 不显示（没有待复习卡 / 设置里关了 / 不是 Fushi 复习）。
+    var etaShort: String
+    var etaLong: String
     /// 待复习数的预排（Dart `buildWidgetSrsDueTimeline`）：只有晚于生成时刻的变化点
     /// （学习步到期 / SRS 换日）；「现在」就是 `due`。只有 `fushi` 时有。
     var timeline: [DueStep]
@@ -236,7 +302,8 @@ struct FushiWidgetSnapshot: Decodable {
 
     init(
       provider: String, due: Int = 0, newCount: Int = 0, learn: Int = 0, review: Int = 0,
-      reviewedToday: Int = 0, timeline: [DueStep] = []
+      reviewedToday: Int = 0, etaShort: String = "", etaLong: String = "",
+      timeline: [DueStep] = []
     ) {
       self.provider = provider
       self.due = due
@@ -244,6 +311,8 @@ struct FushiWidgetSnapshot: Decodable {
       self.learn = learn
       self.review = review
       self.reviewedToday = reviewedToday
+      self.etaShort = etaShort
+      self.etaLong = etaLong
       self.timeline = timeline
     }
 
@@ -255,13 +324,21 @@ struct FushiWidgetSnapshot: Decodable {
       learn = c.int("learn")
       review = c.int("review")
       reviewedToday = c.int("reviewedToday")
+      etaShort = c.string("etaShort", default: "")
+      etaLong = c.string("etaLong", default: "")
       timeline = (try? c.decode([DueStep].self, forKey: AnyKey("timeline"))) ?? []
     }
 
-    /// `date` 时刻该显示的待复习数：`at <= date` 的最后一点；一点都没过就是 `due`。
-    func dueCount(at date: Date) -> Int {
+    /// `date` 时刻该显示的待复习数与「做完还要多久」：取 `at <= date` 的最后一点（数与用时同一点，
+    /// 不会一个已换、一个没换）；一点都没过就是自身。
+    func resolved(at date: Date) -> Srs {
       let ms = date.timeIntervalSince1970 * 1000
-      return timeline.last(where: { $0.at <= ms })?.due ?? due
+      guard let step = timeline.last(where: { $0.at <= ms }) else { return self }
+      var out = self
+      out.due = step.due
+      out.etaShort = step.etaShort
+      out.etaLong = step.etaLong
+      return out
     }
   }
 
@@ -269,16 +346,22 @@ struct FushiWidgetSnapshot: Decodable {
     /// epoch 毫秒。
     var at: Double
     var due: Int
+    var etaShort: String
+    var etaLong: String
 
-    init(at: Double, due: Int) {
+    init(at: Double, due: Int, etaShort: String = "", etaLong: String = "") {
       self.at = at
       self.due = due
+      self.etaShort = etaShort
+      self.etaLong = etaLong
     }
 
     init(from decoder: Decoder) throws {
       let c = try decoder.container(keyedBy: AnyKey.self)
       at = c.double("at")
       due = c.int("due")
+      etaShort = c.string("etaShort", default: "")
+      etaLong = c.string("etaLong", default: "")
     }
   }
 
@@ -416,15 +499,17 @@ struct FushiWidgetSnapshot: Decodable {
 
   init(
     day: String, generatedAt: Double, labels: [String: String] = [:], privacy: Privacy = Privacy(),
+    profile: ActiveProfile = ActiveProfile(),
     modules: [String: Bool] = [:], shelf: [Media] = [], today: Today? = nil, month: Month? = nil,
     streak: Streak? = nil, srs: Srs? = nil, vocab: [Vocab] = [], nowPlaying: NowPlaying? = nil,
-    heatmap: Heatmap? = nil, rollover: Rollover? = nil
+    heatmap: Heatmap? = nil, rollover: Rollover? = nil, profiles: [Profile] = []
   ) {
     v = Self.currentVersion
     self.day = day
     self.generatedAt = generatedAt
     self.labels = labels
     self.privacy = privacy
+    self.profile = profile
     self.modules = modules
     self.shelf = shelf
     self.today = today
@@ -435,6 +520,7 @@ struct FushiWidgetSnapshot: Decodable {
     self.nowPlaying = nowPlaying
     self.heatmap = heatmap
     self.rollover = rollover
+    self.profiles = profiles
   }
 
   init(from decoder: Decoder) throws {
@@ -444,6 +530,7 @@ struct FushiWidgetSnapshot: Decodable {
     generatedAt = c.double("generatedAt")
     labels = (try? c.decode([String: String].self, forKey: AnyKey("labels"))) ?? [:]
     privacy = (try? c.decode(Privacy.self, forKey: AnyKey("privacy"))) ?? Privacy()
+    profile = (try? c.decode(ActiveProfile.self, forKey: AnyKey("profile"))) ?? ActiveProfile()
     modules = (try? c.decode([String: Bool].self, forKey: AnyKey("modules"))) ?? [:]
     shelf = (try? c.decode([Media].self, forKey: AnyKey("shelf"))) ?? []
     today = try? c.decode(Today.self, forKey: AnyKey("today"))
@@ -454,6 +541,27 @@ struct FushiWidgetSnapshot: Decodable {
     nowPlaying = try? c.decode(NowPlaying.self, forKey: AnyKey("nowPlaying"))
     heatmap = try? c.decode(Heatmap.self, forKey: AnyKey("heatmap"))
     rollover = try? c.decode(Rollover.self, forKey: AnyKey("rollover"))
+    profiles = (try? c.decode([Profile].self, forKey: AnyKey("profiles"))) ?? []
+  }
+
+  /// 选了配置 `profileId` 的组件实例看到的快照：把该配置的 `blocks` 整块盖到顶层上（含它自己的
+  /// `rollover`，所以先调这个再 [resolved(at:)]）。nil、激活配置（没有 `blocks`）、已删除的配置
+  /// 都保持激活配置。与 Android `WidgetStore.resolveProfile` 同一规则。
+  func pinned(to profileId: Int?) -> FushiWidgetSnapshot {
+    guard let profileId, let entry = profiles.first(where: { $0.id == profileId }),
+      let blocks = entry.blocks
+    else {
+      return self
+    }
+    var out = self
+    out.profile.name = entry.name
+    out.today = blocks.today
+    out.month = blocks.month
+    out.streak = blocks.streak
+    out.srs = blocks.srs
+    out.heatmap = blocks.heatmap
+    out.rollover = blocks.rollover
+    return out
   }
 
   /// `date` 时刻小组件该显示的快照：过了 `rollover.at` 就换上下一个统计日的块（`day`
@@ -469,9 +577,8 @@ struct FushiWidgetSnapshot: Decodable {
       if let value = next.heatmap { out.heatmap = value }
       out.rollover = nil
     }
-    if var srs = out.srs, srs.enabled {
-      srs.due = srs.dueCount(at: date)
-      out.srs = srs
+    if let srs = out.srs, srs.enabled {
+      out.srs = srs.resolved(at: date)
     }
     return out
   }
@@ -490,9 +597,14 @@ struct FushiWidgetSnapshot: Decodable {
     return dates.sorted()
   }
 
-  func label(_ key: String, _ fallback: String) -> String {
-    if let value = labels[key], !value.isEmpty { return value }
-    return fallback
+  func label(_ key: String) -> String { fushiWidgetLabel(key, in: labels) }
+
+  func kindLabel(_ kind: String) -> String { fushiWidgetKindLabel(kind, in: labels) }
+
+  /// 「标题 · 配置名」：配置多于一个、且没开「隐藏配置名」时带上，免得把一个配置的数字看成
+  /// 另一个的。只给内容随配置变的组件（复习、连续学习）用。与 Android `withProfile` 同一规则。
+  func withProfile(_ title: String) -> String {
+    profile.multi && !privacy.hideProfile && !profile.name.isEmpty ? "\(title) · \(profile.name)" : title
   }
 
   /// 模块关着 = false；快照没带该键时按开着处理。
@@ -500,7 +612,7 @@ struct FushiWidgetSnapshot: Decodable {
 
   /// 隐私开关打开时标题换成种类名（与 Android 同口径）。
   func displayTitle(_ media: Media) -> String {
-    privacy.hideTitles ? label("kind_\(media.kind)", media.kind) : media.title
+    privacy.hideTitles ? kindLabel(media.kind) : media.title
   }
 
   /// 「今日一词」：按统计日在最近的词里轮换（同一天固定同一个词）。
@@ -582,3 +694,131 @@ extension KeyedDecodingContainer where K == AnyKey {
     (try? decodeIfPresent(Bool.self, forKey: AnyKey(key))) ?? value
   }
 }
+
+/// 小组件文案：app 推来的（当前语言），否则 app 自己的英文（[fushiWidgetLabelFallbacks]，
+/// 例如 Fushi 还没运行过）。调用处不再各写一份英文兜底。
+func fushiWidgetLabel(_ key: String, in labels: [String: String]?) -> String {
+  if let value = labels?[key], !value.isEmpty { return value }
+  return fushiWidgetLabelFallbacks[key] ?? key
+}
+
+/// `kind_<kind>` 种类名；app 没有这个种类的文案时首字母大写显示（与 Android 同口径）。
+func fushiWidgetKindLabel(_ kind: String, in labels: [String: String]?) -> String {
+  let key = "kind_\(kind)"
+  if let value = labels?[key], !value.isEmpty { return value }
+  return fushiWidgetLabelFallbacks[key] ?? (kind.prefix(1).uppercased() + String(kind.dropFirst()))
+}
+
+/// app 对每个小组件文案键的英文（`lib/src/platform/widget_snapshot_labels.dart` 的
+/// `buildWidgetLabels()`），在 app 推来自己的文案前显示。生成的：
+/// test/platform/home_widgets/widget_native_text_guard_test.dart 重写下面这段
+/// （`FUSHI_WRITE_WIDGET_LABELS=1 flutter test <该文件>`），过期就红。
+// BEGIN GENERATED widget label fallbacks
+let fushiWidgetLabelFallbacks: [String: String] = [
+  "activeDays": "Active days",
+  "agoDays": "{n} d ago",
+  "agoHours": "{n} h ago",
+  "agoMinutes": "{n} min ago",
+  "agoNow": "Just now",
+  "allCaughtUp": "All caught up",
+  "ankiPermission": "AnkiDroid permission needed",
+  "books": "Books",
+  "configPrivacy": "Privacy (titles and definitions)",
+  "configPrivacyFollow": "Follow app setting",
+  "configPrivacyHide": "Hide",
+  "configPrivacyShow": "Show",
+  "configProfile": "Profile (goals and reviews)",
+  "configProfileFollow": "Follow the active profile",
+  "configSave": "Save",
+  "configTheme": "Theme",
+  "configThemeDark": "Dark",
+  "configThemeLight": "Light",
+  "configThemeSystem": "System",
+  "configTitle": "Widget settings",
+  "configVocabAll": "All saved words",
+  "configVocabFavorite": "Favorites",
+  "configVocabMined": "Mined from reading",
+  "configVocabSource": "Vocabulary source",
+  "continueEmpty": "Nothing in progress",
+  "dashboardTitle": "Today's immersion",
+  "downloadFailed": "Failed",
+  "downloadPaused": "Paused",
+  "downloadQueued": "Queued",
+  "downloadsActive": "{n} active",
+  "downloadsTitle": "Downloads",
+  "dueTomorrow": "Due tomorrow",
+  "games": "Games",
+  "goal": "Goal",
+  "goalsMore": "+{n} more",
+  "goalsTitle": "Daily goals",
+  "goalsTitleMixed": "Goals",
+  "kind_audiobook": "Audiobook",
+  "kind_book": "Books",
+  "kind_game": "Games",
+  "kind_manga": "Manga",
+  "kind_music": "Music",
+  "kind_video": "Video",
+  "listening": "Listening",
+  "longest": "Longest",
+  "lookUp": "Look up",
+  "lookup": "Lookup",
+  "lookupCamera": "Camera",
+  "lookupClipboard": "Clipboard",
+  "lookupHint": "Type or paste",
+  "manga": "Manga",
+  "next": "Next",
+  "nextWord": "Next word",
+  "noDownloads": "No active downloads",
+  "noGoals": "Set goals in Fushi",
+  "noVocab": "No vocabulary yet",
+  "nothingPlaying": "Nothing playing",
+  "nowPlaying": "Now playing",
+  "ofGoal": "of goal",
+  "onDeckEmpty": "Nothing in progress",
+  "onDeckNoServers": "No media servers",
+  "onDeckOff": "Server items are off: enable them in the media server settings",
+  "onDeckTitle": "On deck",
+  "openAnki": "Open AnkiDroid",
+  "openToRefresh": "Open Fushi to refresh",
+  "openToSetUp": "Open Fushi to set up",
+  "pause": "Pause",
+  "play": "Play",
+  "previous": "Previous",
+  "providerAnki": "AnkiDroid",
+  "providerFushi": "Fushi SRS",
+  "reading": "Reading",
+  "recent": "Recent",
+  "recentDays": "Last 35 days",
+  "recentHeatmapDays": "Last 112 days",
+  "resume": "Continue",
+  "review": "Review",
+  "reviewNow": "Review now",
+  "reviewedToday": "Reviewed today",
+  "settings": "Settings",
+  "skipBack": "Back {n} s",
+  "skipForward": "Forward {n} s",
+  "srsDone": "Done for today",
+  "srsDue": "Due",
+  "srsEtaHint": "Estimated time to finish",
+  "srsLearn": "Learning",
+  "srsNew": "New",
+  "srsOff": "Review is off",
+  "srsSetup": "Choose a review app",
+  "stats": "Statistics",
+  "streak": "Streak",
+  "streakDays": "days",
+  "streakSrs": "Review streak",
+  "thisMonth": "This month",
+  "today": "Today",
+  "updatedAgo": "Updated {age}",
+  "video": "Video",
+  "vocab": "Vocabulary",
+  "vocabTitle": "Vocabulary of the day",
+  "vsLastWeek": "vs last week",
+  "watching": "Watching",
+  "weekGoalDays": "Goal days",
+  "weekReviews": "Reviews",
+  "weekly": "This week",
+  "zeroTime": "0 min",
+]
+// END GENERATED widget label fallbacks

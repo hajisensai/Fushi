@@ -74,6 +74,7 @@ enum AnkiSettingsPanel { connection, lapis, maintenance, fields }
 /// `SettingsCustomItem.rows` 逐行渲染（每行一个 [AnkiSettingsBody]，与同组的子页
 /// 入口行同一分段规则）；哪些行出现由 schema 侧的 `ankiSectionRowsFor` 决定。
 enum AnkiSectionRow {
+  app,
   profile,
   fetch,
   createLapis,
@@ -390,6 +391,54 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
     await app.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
   }
 
+  /// 「Anki 应用」：装了好几份 AnkiDroid API 应用（官方、并行版、kuma3 Anki）时选
+  /// 卡片发到哪一份。选项与当前结果都来自 native 快照（[ankiDroidAppsProvider]）；
+  /// 选完由 [AnkiViewModel.chooseAnkiDroidApp] 交给 native 并重新拉取牌组 / 笔记类型
+  /// （新那份的权限框也在这一步弹）。
+  Widget _buildAnkiAppRow(AnkiViewModel vm) {
+    final AnkiDroidApps apps = ref.watch(ankiDroidAppsSnapshotProvider);
+    final String? active = apps.activePackage;
+    final String activeLabel = apps.appFor(active)?.label ?? active ?? '';
+    final String? preferred = apps.preferredPackage;
+    final String? subtitle = apps.preferredUnavailable
+        ? (active == null
+              ? t.anki_app_unavailable_none(preferred: preferred!)
+              : t.anki_app_unavailable(preferred: preferred!, app: activeLabel))
+        : (active == null ? null : t.anki_app_using(app: activeLabel));
+    return AdaptiveSettingsPickerRow<String?>(
+      key: const ValueKey<String>('anki-app-picker'),
+      title: t.anki_app_title,
+      subtitle: subtitle,
+      icon: FushiIcons.phone,
+      showIcon: true,
+      selected: preferred,
+      options: <AdaptiveSettingsPickerOption<String?>>[
+        AdaptiveSettingsPickerOption<String?>(
+          value: null,
+          label: t.anki_app_automatic,
+        ),
+        for (final AnkiDroidApp app in apps.apps)
+          AdaptiveSettingsPickerOption<String?>(
+            value: app.packageName,
+            label: app.label,
+          ),
+        // 指定的那份不在了：仍列出来，选中态如实显示用户的选择（副标题说明已回退）。
+        if (apps.preferredUnavailable && apps.appFor(preferred) == null)
+          AdaptiveSettingsPickerOption<String?>(
+            value: preferred,
+            label: preferred!,
+          ),
+      ],
+      onChanged: (String? packageName) {
+        if (packageName == preferred) return;
+        unawaited(() async {
+          await vm.chooseAnkiDroidApp(packageName);
+          ref.invalidate(ankiDroidAppsProvider);
+        }());
+      },
+    );
+  }
+
   /// 「Anki」分组的一行（见 [AnkiSectionRow]）。
   Widget _buildAnkiSectionRow(
     AnkiSectionRow row,
@@ -399,6 +448,10 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
   ) {
     final AnkiSettings settings = uiState.settings;
     return switch (row) {
+      AnkiSectionRow.app => SettingsSearchTarget(
+        id: 'card_creation.anki.app',
+        child: _buildAnkiAppRow(vm),
+      ),
       // showIcon 与同组的刷新 / Lapis 行一致，左栏图标对齐。
       AnkiSectionRow.profile => SettingsSearchTarget(
         id: 'card_creation.anki.profile',

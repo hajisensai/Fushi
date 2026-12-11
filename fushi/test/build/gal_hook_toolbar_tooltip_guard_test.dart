@@ -17,10 +17,10 @@
 //      各的，提示就会指着隔壁那颗按钮；
 //   ⑥ 提示条数与 native 槽位数严格同长——加了第 10 颗按钮却没加文案，下标一
 //      对不上就会整体错位。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 void main() {
   final String toolbarCpp = File(
@@ -199,9 +199,7 @@ void main() {
   });
 
   test('⑥ 每张槽表的提示条数与槽位数同长，且键都在 i18n 里', () {
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final Map<String, dynamic> en = appI18nTable('en');
 
     /// 一张 native 槽表 ↔ 一份 Dart 提示表的对齐检查。
     ///

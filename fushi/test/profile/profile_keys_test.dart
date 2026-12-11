@@ -337,8 +337,11 @@ void main() {
       for (final String key in <String>[
         'reader_font_size',
         'reader_theme',
-        'sync_auto_enabled',
         'favorite_sentences',
+        // 名字带外部工具 / 窗口切词的设置只收紧跨设备同步，仍随 Profile（BUG-5990 只把
+        // 设备通道前缀挪出 Profile）。
+        'anki_deck_name',
+        'reader_window_width',
       ]) {
         expect(
           ProfileKeys.isExcludedPref(key),

@@ -161,10 +161,15 @@ final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
 /// 末尾由阅读器自动写入），口径与书架 `_completedBookKeys` 同源。BUG-2918：首页
 /// 「继续」区判在读必须经 [classifyShelfReadStatus] 查它——阅读器落库的位置是
 /// 末页**首个可见字符**，读到最后一页 position 也永远 < duration，只看进度会把
-/// 读完的书当「在读」并显示四舍五入出的 100%。与 [bookLastReadAtProvider] 同点失效。
-final completedEpubBookKeysProvider = FutureProvider<Set<String>>((ref) async {
+/// 读完的书当「在读」并显示四舍五入出的 100%。
+///
+/// drift watch 流（[FushiDatabase.watchCompletedEpubBookKeys]）：读完集只由数据库
+/// 驱动，任何写口写库后自动推新值，消费方不再手动 invalidate（此前是一次性
+/// FutureProvider，书架菜单 / 批量 / 关书各自失效，ctl / AI ops 的
+/// `setBooksFinished` 调用方根本不失效，合集页与首页就停在旧值）。
+final completedEpubBookKeysProvider = StreamProvider<Set<String>>((ref) {
   final FushiDatabase db = ref.watch(appProvider).database;
-  return db.getCompletedEpubBookKeys();
+  return db.watchCompletedEpubBookKeys().distinct(setEquals);
 });
 
 /// bookKey → `EpubBooks.uid` 换算表（v82）。书架/首页的通货是 MediaItem
@@ -568,8 +573,8 @@ class ReaderFushiSource extends ReaderMediaSource {
     // BUG-777：阅读中位置持续落库刷新 updatedAt，关书回书架时 recency 映射与
     // 书列表同点失效，继续阅读 hero /「最近阅读」排序立即反映本次阅读。
     ref.invalidate(bookLastReadAtProvider);
-    // BUG-2918：读到末尾时阅读器写 completedAt，关书回首页「继续」区立即剔除。
-    ref.invalidate(completedEpubBookKeysProvider);
+    // BUG-2918：读到末尾时阅读器写 completedAt——[completedEpubBookKeysProvider]
+    // 是 drift watch 流，自己推新值，关书时不必再失效。
   }
 
   @override
@@ -1237,12 +1242,18 @@ class ReaderFushiSource extends ReaderMediaSource {
         if (deleteLocalFiles) {
           if (audiobookBefore != null) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(audiobookBefore.audioPaths),
+              await deleteAudiobookLocalFiles(
+                audiobookBefore.audioPaths,
+                fromFolderScan: audiobookBefore.audioFromFolderScan,
+              ),
             );
           }
           for (final SrtBook book in srtBooks) {
             localFileReport = localFileReport.merge(
-              await deleteAudiobookLocalFiles(book.audioPaths),
+              await deleteAudiobookLocalFiles(
+                book.audioPaths,
+                fromFolderScan: book.audioFromFolderScan,
+              ),
             );
           }
           for (final LocalFileDeleteFailure failure
@@ -1470,11 +1481,21 @@ class ReaderFushiSource extends ReaderMediaSource {
     for (final AudiobookSessionRecord r in await AudiobookRepository(
       db,
     ).recordsForBody(bookKey)) {
-      for (final List<String>? paths in <List<String>?>[
-        r.audiobooksRow?.audioPaths,
-        r.srtBook?.audioPaths,
-      ]) {
-        if (await resolveAudiobookHasLocalFiles(paths)) return true;
+      final Audiobook? ab = r.audiobooksRow;
+      if (ab != null &&
+          await resolveAudiobookHasLocalFiles(
+            ab.audioPaths,
+            fromFolderScan: ab.audioFromFolderScan,
+          )) {
+        return true;
+      }
+      final SrtBook? srt = r.srtBook;
+      if (srt != null &&
+          await resolveAudiobookHasLocalFiles(
+            srt.audioPaths,
+            fromFolderScan: srt.audioFromFolderScan,
+          )) {
+        return true;
       }
     }
     return false;

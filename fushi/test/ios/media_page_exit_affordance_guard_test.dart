@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-2362 源码扫描守卫：**媒体页的「离开」不许绑在「一次数据库写入成功」上**，
 /// 而**出口不许是内容的一部分**。
@@ -23,13 +23,7 @@ import '../helpers/source_guard.dart';
 /// 测试造不出来；能守住的是**代码形状**这个契约。
 void main() {
   // 测试运行时 CWD = `fushi/`。
-  final Directory libDir = Directory('lib');
-
-  List<File> dartFiles() => libDir
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
+  List<SourceFile> dartFiles() => dartSourcesUnder('lib');
 
   test('扫描规模哨兵：lib/ 确实被枚举到了', () {
     expectScanScale(
@@ -44,14 +38,14 @@ void main() {
     // `onWillPop` 的定义处（BaseSourcePage）自然含这个名字，按路径豁免。
     const String definitionPath = 'base_source_page.dart';
     final List<String> offenders = <String>[];
-    for (final File file in dartFiles()) {
+    for (final SourceFile file in dartFiles()) {
       if (file.path.endsWith(definitionPath)) {
         continue;
       }
       // 只看真代码：注释里引用旧写法（本次修复就在几处注释里写明了它长什么样）
       // 不算违规，否则这条守卫会把解释自己的文字判成回归。剥离走统一入口
       // `helpers/source_guard.dart`（等长掩码，行式规则挡不住块注释）。
-      final String code = maskComments(file.readAsStringSync());
+      final String code = file.masked;
       if (code.contains('await onWillPop()')) {
         offenders.add(file.path);
       }

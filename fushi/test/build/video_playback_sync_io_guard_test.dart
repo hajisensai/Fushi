@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-5605：视频播放在 UI isolate 上的路径不许同步碰文件系统。
@@ -66,10 +67,12 @@ const Map<String, String> _mediaAllowed = <String, String>{
 };
 
 /// 第 3 层扫描范围：app 与两个纯 Dart 包的全部源码。
+///
+/// 都是整棵 `lib`，经共享语料取（根相对 `fushi/`）。
 const List<String> _boundedProbeRoots = <String>[
-  'fushi/lib/',
-  'packages/fushi_engine/lib/',
-  'packages/fushi_server/lib/',
+  'lib',
+  '../packages/fushi_engine/lib',
+  '../packages/fushi_server/lib',
 ];
 
 /// 第 3 层白名单：允许调有界三态探测的文件 → 为什么它是推测性路径。
@@ -133,7 +136,16 @@ Directory _repo() =>
 String _rel(Directory repo, String path) =>
     p.relative(path, from: repo.path).replaceAll('\\', '/');
 
-Iterable<File> _dartFiles(Directory repo, String entry) sync* {
+/// 一个被扫的文件：仓库相对路径 + 原文。
+typedef _Src = ({String rel, String text});
+
+/// 语料路径（相对 `fushi/`）→ 仓库相对路径。
+String _repoRel(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
+
+/// 第 1、2 层的扫描目标（仓库相对；以 `/` 结尾的是子目录，递归）。
+Iterable<_Src> _dartFiles(Directory repo, String entry) sync* {
   if (entry.endsWith('/')) {
     final Directory dir = Directory(p.join(repo.path, entry));
     expect(dir.existsSync(), isTrue, reason: '扫描根不存在：${dir.path}');
@@ -141,14 +153,14 @@ Iterable<File> _dartFiles(Directory repo, String entry) sync* {
       if (e is File &&
           e.path.endsWith('.dart') &&
           !e.path.endsWith('.g.dart')) {
-        yield e;
+        yield (rel: _rel(repo, e.path), text: e.readAsStringSync());
       }
     }
     return;
   }
   final File file = File(p.join(repo.path, entry));
   expect(file.existsSync(), isTrue, reason: '扫描目标不存在：${file.path}');
-  yield file;
+  yield (rel: _rel(repo, file.path), text: file.readAsStringSync());
 }
 
 void main() {
@@ -197,10 +209,10 @@ void main() {
     int scanned = 0;
     final Map<String, List<String>> offenders = <String, List<String>>{};
     for (final String entry in _uiPathFiles) {
-      for (final File f in _dartFiles(repo, entry)) {
+      for (final _Src f in _dartFiles(repo, entry)) {
         scanned++;
-        final List<String> hits = findSyncFileIo(f.readAsStringSync());
-        if (hits.isNotEmpty) offenders[_rel(repo, f.path)] = hits;
+        final List<String> hits = findSyncFileIo(f.text);
+        if (hits.isNotEmpty) offenders[f.rel] = hits;
       }
     }
     expectScanScale(
@@ -228,11 +240,11 @@ void main() {
     final Set<String> allowedSeen = <String>{};
     final Set<String> seen = <String>{};
     for (final String entry in _mediaScanRoots) {
-      for (final File f in _dartFiles(repo, entry)) {
-        final String rel = _rel(repo, f.path);
+      for (final _Src f in _dartFiles(repo, entry)) {
+        final String rel = f.rel;
         if (!seen.add(rel)) continue;
         scanned++;
-        final List<String> hits = findSyncMediaProbes(f.readAsStringSync());
+        final List<String> hits = findSyncMediaProbes(f.text);
         if (hits.isEmpty) continue;
         if (_mediaAllowed.containsKey(rel)) {
           allowedSeen.add(rel);
@@ -284,15 +296,14 @@ void main() {
   });
 
   test('有界三态探测只用在推测性路径上（第 3 层，BUG-5605 审查后修正）', () {
-    final Directory repo = _repo();
     int scanned = 0;
     final Map<String, List<String>> offenders = <String, List<String>>{};
     final Set<String> allowedSeen = <String>{};
-    for (final String entry in _boundedProbeRoots) {
-      for (final File f in _dartFiles(repo, entry)) {
+    for (final String root in _boundedProbeRoots) {
+      for (final SourceFile f in dartSourcesUnder(root)) {
         scanned++;
-        final String rel = _rel(repo, f.path);
-        final List<String> hits = findBoundedProbeCalls(f.readAsStringSync());
+        final String rel = _repoRel(f.path);
+        final List<String> hits = findBoundedProbeCalls(f.text);
         if (hits.isEmpty) continue;
         if (_boundedProbeCallers.containsKey(rel)) {
           allowedSeen.add(rel);

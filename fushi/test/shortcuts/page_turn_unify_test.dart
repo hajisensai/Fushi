@@ -332,12 +332,20 @@ void main() {
         registry: r,
         actions: forwarded,
       );
+      // 查词弹窗自己四个动作的键恒在表里（BUG-5968：app 内 popup.js 的键盘判定是关的，
+      // 它们只能经回传交回宿主），与翻页规则无关，故不算「翻页独有」的键位。
+      final List<String> popupOwnKeys = dictionaryPopupInputSpecFor(
+        registry: r,
+        actions: const <ShortcutAction>[],
+      ).keyTokens;
+      expect(popupOwnKeys, contains('Ctrl+Enter'), reason: '前提：出厂制卡键');
       // 前提：旧做法确实把翻页的非左右键位截走（否则本用例测不到回归）。
       final List<String> turnOnlyKeys = full.keyTokens
           .where(
             (String t) =>
                 t != 'ArrowLeft' &&
                 t != 'ArrowRight' &&
+                !popupOwnKeys.contains(t) &&
                 dictionaryPopupInputSpecFor(
                   registry: r,
                   actions: turn,
@@ -358,6 +366,11 @@ void main() {
       for (final String t in turnOnlyKeys) {
         expect(spec.keyTokens, isNot(contains(t)), reason: t);
       }
+      expect(
+        spec.keyTokens,
+        containsAll(popupOwnKeys),
+        reason: '弹窗自己的键（制卡等）必须交回宿主，否则弹窗一持焦就按不动',
+      );
       expect(spec.mouseButtons, full.mouseButtons);
     });
 

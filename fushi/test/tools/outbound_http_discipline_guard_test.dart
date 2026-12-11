@@ -54,21 +54,22 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 扫描根：本仓自有的 Dart 生产源码树。**不含** `third_party/` 与 vendored 插件 fork
 /// （`flutter_inappwebview_windows` / `gamepads_*`）——上游产物不归我们管，给它们记账
 /// 只会让每次上游同步都要改这份清单。
 const List<String> kScanRoots = <String>[
-  'fushi/lib',
-  'packages/fushi_engine/lib',
-  'packages/fushi_server/lib',
-  'packages/fushi_core/lib',
-  'packages/fushi_dictionary/lib',
-  'packages/fushi_anki/lib',
-  'packages/fushi_audio/lib',
-  'packages/fushi_platform/lib',
-  'packages/fushi_torrent/lib',
+  'lib',
+  '../packages/fushi_engine/lib',
+  '../packages/fushi_server/lib',
+  '../packages/fushi_core/lib',
+  '../packages/fushi_dictionary/lib',
+  '../packages/fushi_anki/lib',
+  '../packages/fushi_audio/lib',
+  '../packages/fushi_platform/lib',
+  '../packages/fushi_torrent/lib',
 ];
 
 /// **装配点自身**：它们的存在意义就是「建一个配好出口的 client」，当然要碰裸构造。
@@ -160,12 +161,18 @@ const int kRegisteredOutboundFileCount = 23;
 ///
 /// 容忍 `dart format` 折行：`\s*` 跨行匹配 `http\n    .Client(`。
 ///
+/// `createTrustedHttpClient(`（`fushi_net_trust`，BUG-5994）与裸 `HttpClient(` 同判：
+/// 它是全应用唯一的 `HttpClient` 构造点，只装 TLS 信任根、**不装代理**——对代理纪律而言
+/// 它就是裸构造（`tls_trust_single_factory_guard_test.dart` 保证产品代码里不再有字面的
+/// `HttpClient(`）。
+///
 /// `http.<verb>(`：`package:http` 顶层便捷函数（按惯用前缀 `http` 认）。左边界同样排除
 /// 成员访问（`client.http.get(`）与更长的标识符（`_http.get(` / `myhttp.get(`）；名叫
 /// `http` 的**局部变量 / 参数**调 `.get(` 会被一并抓到——那种写法本身就让人分不清是不是
 /// 顶层函数，改个名字即可。
 const Map<String, String> kBareOutboundPatterns = <String, String>{
-  'HttpClient(': r'(?<![A-Za-z0-9_$.])HttpClient\s*\(',
+  'HttpClient(':
+      r'(?<![A-Za-z0-9_$.])(?:HttpClient|createTrustedHttpClient)\s*\(',
   'http.Client(': r'(?<![A-Za-z0-9_$])http\s*\.\s*Client\s*\(',
   'IOClient(': r'(?<![A-Za-z0-9_$.])IOClient\s*\(',
   'Dio(': r'(?<![A-Za-z0-9_$.])Dio\s*\(',
@@ -178,26 +185,15 @@ const Map<String, String> kBareOutboundPatterns = <String, String>{
 Directory _repoRoot() => Directory('..').absolute;
 
 /// 枚举扫描面（与 [findBareOutboundFiles] 共用，好让规模哨兵断言**同一条**扫描路径）。
-List<File> scannedDartFiles() {
-  final String root = _repoRoot().path;
-  final List<File> out = <File>[];
-  for (final String rel in kScanRoots) {
-    final Directory dir = Directory('$root/$rel');
-    if (!dir.existsSync()) continue;
-    for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-      if (e is File && e.path.endsWith('.dart')) out.add(e);
-    }
-  }
-  return out;
-}
+List<SourceFile> scannedDartFiles() => <SourceFile>[
+  for (final String corpusRoot in kScanRoots) ...dartSourcesUnder(corpusRoot),
+];
 
-/// 把绝对路径归一成 `fushi/lib/...` 形式的仓库相对路径。
-String _relativeToRepo(String absolutePath) {
-  final String root = _repoRoot().path.replaceAll(r'\', '/');
-  final String p = absolutePath.replaceAll(r'\', '/');
-  final String prefix = root.endsWith('/') ? root : '$root/';
-  return p.startsWith(prefix) ? p.substring(prefix.length) : p;
-}
+/// 把语料路径（相对 `fushi/`：`lib/...`、`../packages/...`）归一成 `fushi/lib/...` 形式
+/// 的仓库相对路径。
+String _relativeToRepo(String corpusPath) => corpusPath.startsWith('../')
+    ? corpusPath.substring(3)
+    : 'fushi/$corpusPath';
 
 /// 扫出「含裸出站构造」的文件 → 命中的模式名集合。
 ///
@@ -211,8 +207,8 @@ Map<String, Set<String>> findBareOutboundFiles() {
         MapEntry<String, RegExp>(name, RegExp(source, multiLine: true)),
   );
   final Map<String, Set<String>> hits = <String, Set<String>>{};
-  for (final File f in scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(f.readAsStringSync());
+  for (final SourceFile f in scannedDartFiles()) {
+    final String code = maskCommentsAndScriptLines(f.text);
     final Set<String> found = <String>{};
     patterns.forEach((String name, RegExp re) {
       if (re.hasMatch(code)) found.add(name);
@@ -323,6 +319,11 @@ void main() {
       // （第五种判据 `http.<verb>(` 见下一条。）
       expect(
         _matchedPatternsIn('final c = HttpClient();'),
+        contains('HttpClient('),
+      );
+      // 唯一构造点只装信任根不装代理：对代理纪律仍是裸构造。
+      expect(
+        _matchedPatternsIn('final c = createTrustedHttpClient();'),
         contains('HttpClient('),
       );
       expect(

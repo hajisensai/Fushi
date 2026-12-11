@@ -44,6 +44,7 @@ import '../../integration_test/helpers/focus_driver.dart';
 import '../../integration_test/helpers/schema_settings_verifier.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 这些设置在 widget/unit 覆盖 harness 里观测不到「真生效」（消费点在真实
 /// WebView popup.js / 原生通知 / Android-only 更新路径 / 音量键回调 / 单例
@@ -136,6 +137,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/platform/widget_snapshot_test.dart（privacy 原样进快照，内容不随之改变）',
   'widgets/Hide profile name':
       'test/platform/widget_snapshot_test.dart（privacy / profile 原样进快照）',
+  // 「做完还要多久」（#5057）：生效点同样是推给原生侧的快照——关掉时
+  // `WidgetSnapshotSource._showSrsEta` 不读 due_cost，输入里没有 etaMs，快照就不带
+  // 估算文本；harness 设置页里没有小组件。
+  'widgets/Show time to finish':
+      'test/platform/widget_snapshot_test.dart（snapshot carries the estimate text only when cards are due：有 etaMs 才带 etaShort / etaLong）',
   // 首页「继续」混排 Audiobookshelf（opt-in）：生效点是首页 dashboard 的取数与混排，
   // harness 设置页里没有首页。
   'services/Show in Home Continue':
@@ -2060,6 +2066,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // harness 里没有 TTS 引擎。窄测试咬住读写夹范围 + 合成按倍速变速且按倍速分缓存。
   'cardCreation/Fallback voice speed':
       'test/creator/mining_tts_fallback_test.dart',
+  // AI 输出语言：生效点是卡片字段 AI 拼请求时交给模型的语言名（harness 里没有 AI 提供商），
+  // 专项测试咬住写穿 + 语言名 + 空值跟随界面语言。
+  'ai/AI output language': 'test/settings/ai_field_actions_settings_test.dart',
   'ai/Default quality':
       'test/settings/ai_video_download_settings_test.dart + '
       'test/ai/ai_video_acquisition_preferences_test.dart',
@@ -2346,6 +2355,7 @@ void main() {
             // `StreamQueryStore.markAsClosed` 排一个零延时 timer，紧接着的
             // pending-timer 校验必红并挂到 10 分钟超时（同 home_dashboard_page_test
             // 的 bookStreamOverrides）。harness 设置页不测书封，打桩成空书架。
+            completedEpubBookKeysOneShotOverride(),
             fushiBooksProvider.overrideWith(
               (ref, language) async => const <MediaItem>[],
             ),

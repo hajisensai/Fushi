@@ -799,18 +799,24 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   @override
   Future<List<AnkiCardInfo>> listNewCards(String deckName) async {
     final SrsMiner miner = await _requireMiner();
-    final List<SrsNewCardEntry> entries = await miner.store.newCardsInDeck(
-      deckName,
-    );
     final Map<String, String> Function(SrsNoteTypeView type) mappingOf =
         await miner.miningFieldMappingLookup();
     final Map<String, Map<String, String>> mappingByType =
         <String, Map<String, String>>{};
+    final List<SrsNewCardEntry> entries = await miner.store.newCardsInDeck(
+      deckName,
+      fieldsOf: (SrsNoteView note, SrsNoteTypeView type) =>
+          srsRepositionRoleFields(
+            note,
+            type,
+            mappingByType.putIfAbsent(type.id, () => mappingOf(type)),
+          ),
+    );
     return <AnkiCardInfo>[
       for (final SrsNewCardEntry e in entries)
         AnkiCardInfo(
           cardId: SrsIds.ankiNumericId(e.card.id),
-          noteId: SrsIds.ankiNumericId(e.note.id),
+          noteId: SrsIds.ankiNumericId(e.noteId),
           ord: e.ord,
           due: e.position,
           hasStoredPosition: e.card.newPosition != null,
@@ -818,14 +824,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
           queue: e.card.suspended ? -1 : 0,
           modelName: e.noteType.name,
           deckName: deckName,
-          fields: srsRepositionRoleFields(
-            e.note,
-            e.noteType,
-            mappingByType.putIfAbsent(
-              e.noteType.id,
-              () => mappingOf(e.noteType),
-            ),
-          ),
+          fields: e.fields,
         ),
     ];
   }
@@ -909,7 +908,7 @@ Map<String, String> srsRepositionRoleFields(
 
   final String? expression =
       byToken('{expression}') ??
-      noteType.termFieldId ??
+      noteType.effectiveTermFieldId ??
       noteType.fields.firstOrNull?.id;
   final String? reading = byToken('{reading}');
   final String? rank = byToken('{frequency-harmonic-rank}');

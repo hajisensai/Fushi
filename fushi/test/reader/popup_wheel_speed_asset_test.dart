@@ -76,7 +76,7 @@ void main() {
       );
       expect(
         dart,
-        contains('appModel.prefsRepo.popupWheelSpeed'),
+        contains(r'window.__fushiPopupWheelSpeed = ${prefs.popupWheelSpeed};'),
         reason: '注入值必须来自偏好真值，而不是写死常量',
       );
     });

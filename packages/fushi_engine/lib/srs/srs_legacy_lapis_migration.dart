@@ -22,8 +22,6 @@
 /// 也不碰**，重复执行不再写任何东西（幂等）。
 library;
 
-import 'dart:math' show min;
-
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
@@ -368,8 +366,8 @@ Map<String, String> srsPlanLapisFieldFill({
 }
 
 /// 旧 Lapis 迁移预演 / 补迁预演一块物化的笔记数（[SrsLegacyLapisMigrationOps.previewLegacyLapisSource]、
-/// [SrsLegacyLapisMigrationOps.previewLapisBackfill]）。
-const int kSrsLapisPreviewChunk = 500;
+/// [SrsLegacyLapisMigrationOps.previewLapisBackfill]；[SrsNoteIdChunk.split] 的块大小，不超过 [kSrsNoteViewsMax]）。
+const int kSrsLapisPreviewChunk = kSrsNoteViewsMax;
 
 /// 一种可迁移的旧 Lapis 变体（有笔记的）。
 class SrsLegacyLapisSource {
@@ -553,16 +551,14 @@ extension SrsLegacyLapisMigrationOps on SrsDbStore {
     int linked = 0;
     int dropped = 0;
     final List<String> ids = source.noteIds;
-    for (int at = 0; at < ids.length; at += chunk) {
-      final List<String> part = ids.sublist(at, min(at + chunk, ids.length));
-      // 这一块只物化一次：换类型的计划与下面逐条的统计用同一份视图。
-      final Map<String, SrsNoteView?> views = await notes(part);
+    for (final SrsNoteIdChunk block in SrsNoteIdChunk.split(ids, size: chunk)) {
+      final List<String> part = block.ids;
+      // 卡的去向只读卡片缓存（不物化笔记）；下面逐条的字段统计才要这一块的视图。
+      final Map<String, SrsNoteView?> views = await notes(block);
       final SrsNoteTypeChangePreview change = await previewNoteTypeChange(
         noteIds: part,
         targetTypeId: to.id,
-        fieldMap: plan.fieldMap,
         templateMap: templateMap,
-        views: views,
       );
       linked += change.linkedCards;
       dropped += change.droppedCards;
@@ -758,10 +754,9 @@ extension SrsLegacyLapisMigrationOps on SrsDbStore {
             for (final String id in noteIds)
               if (candidates.contains(id)) id,
           ];
-    for (int at = 0; at < ids.length; at += chunk) {
-      final List<String> part = ids.sublist(at, min(at + chunk, ids.length));
-      final Map<String, SrsNoteView?> views = await notes(part);
-      for (final String id in part) {
+    for (final SrsNoteIdChunk block in SrsNoteIdChunk.split(ids, size: chunk)) {
+      final Map<String, SrsNoteView?> views = await notes(block);
+      for (final String id in block.ids) {
         final SrsNoteView? n = views[id];
         if (n == null || n.deletedAt != null || n.noteTypeId != to.id) {
           continue;

@@ -384,10 +384,10 @@ void main() {
 
     test('笔记', () async {
       expect(await a.note(b.note), isNull);
-      expect(await a.notes(<String>[b.note, env.a.note]), <String, Object?>{
-        b.note: isNull,
-        env.a.note: isNotNull,
-      });
+      expect(
+        await a.notesForTesting(<String>[b.note, env.a.note]),
+        <String, Object?>{b.note: isNull, env.a.note: isNotNull},
+      );
       expect(
         await a.entityViews(SrsEntityKind.note, ids: <String>[b.note]),
         isEmpty,

@@ -1,8 +1,8 @@
 // tests-for-changes: fushi/lib/**
 
-import 'dart:io';
-
 import 'package:test/test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 禁止「零尺寸菜单锚点」（BUG-4715）：`MenuAnchor` / `FushiMenuAnchor` 的锚点
 /// 本身是 `SizedBox.shrink()`、再由别处的按钮经 MenuController 打开——菜单从
@@ -38,15 +38,11 @@ void main() {
 
   test('lib/ 里没有零尺寸菜单锚点', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      final String source = entity.readAsStringSync();
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String source = entity.text;
       for (final int offset in zeroSizeMenuAnchors(source)) {
         final int line = '\n'.allMatches(source.substring(0, offset)).length;
-        offenders.add('${entity.path.replaceAll(r'\', '/')}:${line + 1}');
+        offenders.add('${entity.path}:${line + 1}');
       }
     }
     expect(offenders, isEmpty, reason: '零尺寸菜单锚点：\n${offenders.join('\n')}');

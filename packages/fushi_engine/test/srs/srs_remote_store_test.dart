@@ -44,7 +44,7 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   await importAnkiPackage(
     store: store,
     bytes: benchApkg(6),
-    storeMedia: (String name, Uint8List b) async => name,
+    storeMedia: (String name, Uint8List b, String _) async => name,
     options: kFullOptions,
     zstdDecompress: (Uint8List b) => null,
   );
@@ -129,6 +129,8 @@ const Map<String, String> _kReadSkeletons = <String, String>{
       '[{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}|{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:str,r:int,rp:bool,rs:bool,total:int}]',
   'limitUnitLegacyDecks': 'list',
   'todayReviewSummary': '{again:int,ms:int,n:int}',
+  'dueCost':
+      '{all:{learn:int,new:int,review:int,samples:int},roots:map<{learn:int,new:int,review:int,samples:int}>}',
   'deckSummary':
       '{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}',
   'studyState':
@@ -155,8 +157,12 @@ const Map<String, String> _kReadSkeletons = <String, String>{
   'expandFields': 'map',
   'syncConflicts': '{edits:map,items:list}',
   'instantDueCardIds': 'null',
+  'instantRecallNow': 'null',
+  'instantRecallAt': 'null',
   'previewNoteTypeChange':
-      '{from:{id:str,tag:str},plans:[{dropped:list,fields:map,links:map,note:str}],to:{id:str,tag:str}}',
+      '{dropped:int,from:{id:str,tag:str},linked:int,to:{id:str,tag:str}}',
+  'sourceTypeOf': '{type:{id:str,tag:str}}',
+  'noteStates': 'map<{createdAt:int,deletedAt:null,tags:[str],type:str}>',
   'editHistory':
       '[{at:int,device:str,key:str,tagAdded:str,value:null,writer:str}|{at:int,device:str,key:str,value:str,writer:str}]',
   'canonicalIds': '[str]',
@@ -245,6 +251,39 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  // BUG-5950：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
+  group('运行时媒体别名 ma 线格式', () {
+    SrsRenderedCard card(SrsMediaAliases a) => SrsRenderedCard(
+      question: 'q',
+      answer: 'a',
+      css: '',
+      isEmpty: false,
+      mediaAliases: a,
+    );
+
+    test('有别名时发 ma，往返值相等', () {
+      final SrsMediaAliases a = SrsMediaAliases.fromMap(<String, String>{
+        '_bg_day.webp': '${'1' * 40}.webp',
+        '_Logo.png': '${'2' * 40}.png',
+      });
+      final Map<String, Object?> json = SrsRemoteWire.rendered(card(a));
+      expect(json['ma'], a.toWire());
+      final SrsRenderedCard back = SrsRemoteWire.renderedFrom(
+        jsonDecode(jsonEncode(json)),
+      )!;
+      expect(back.mediaAliases, a);
+      expect(back.mediaAliases.storedNameOf('_logo.png'), '${'2' * 40}.png');
+    });
+
+    test('没有别名时不发 ma；老主机不发 ma 解码为空表', () {
+      final Map<String, Object?> json = SrsRemoteWire.rendered(
+        card(SrsMediaAliases.empty),
+      );
+      expect(json.containsKey('ma'), isFalse);
+      expect(SrsRemoteWire.renderedFrom(json)!.mediaAliases.isEmpty, isTrue);
     });
   });
 
@@ -362,6 +401,10 @@ void main() {
           SrsCollectionOp.noteTypeViews: <String, Object?>{
             'ids': <String>[type],
           },
+          SrsCollectionOp.instantRecallAt: <String, Object?>{
+            'cardId': card,
+            'at': <int>[0],
+          },
           SrsCollectionOp.history: <String, Object?>{'card': card},
           SrsCollectionOp.entityEdits: <String, Object?>{
             'kind': SrsEntityKind.note.wire,
@@ -381,6 +424,12 @@ void main() {
             'ids': <String>[note],
           },
           SrsCollectionOp.noteIdsOfType: <String, Object?>{'type': type},
+          SrsCollectionOp.sourceTypeOf: <String, Object?>{
+            'ids': <String>[note],
+          },
+          SrsCollectionOp.noteStates: <String, Object?>{
+            'ids': <String>[note],
+          },
           SrsCollectionOp.browseCommand: <String, Object?>{
             'request': <String, Object?>{'op': SrsKernelOp.browseClose.wire},
           },
@@ -661,6 +710,7 @@ void main() {
     expect(rendered.answer, hostRendered.answer);
     expect(rendered.css, hostRendered.css);
     expect(rendered.fields, hostRendered.fields);
+    expect(rendered.mediaAliases, hostRendered.mediaAliases);
 
     final SrsAnswerPreview preview = SrsRemoteWire.previewFrom(
       await _call(service, 'preview', <String, Object?>{'card': cardId}),
@@ -1075,18 +1125,19 @@ void main() {
             }),
           ),
           (
-            'result.plans[0].dropped',
+            'result.dropped',
             () => SrsRemoteWire.noteTypeChangeFrom(<String, Object?>{
               'from': <String, Object?>{'id': 'a', 'tag': 't'},
               'to': <String, Object?>{'id': 'b', 'tag': 't'},
-              'plans': <Object?>[
-                <String, Object?>{
-                  'note': 'n',
-                  'fields': <String, Object?>{},
-                  'links': <String, Object?>{},
-                  'dropped': 'x',
-                },
-              ],
+              'linked': 0,
+              'dropped': 'x',
+            }),
+          ),
+          (
+            'result',
+            () => SrsRemoteWire.sourceTypeFrom(<String, Object?>{
+              'type': <String, Object?>{'id': 'a', 'tag': 't'},
+              'mixed': true,
             }),
           ),
           (
@@ -1203,7 +1254,7 @@ void main() {
       await importAnkiPackage(
         store: store,
         bytes: benchApkg(6),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );
@@ -1481,6 +1532,39 @@ void main() {
         },
       );
       expect((status, body['error']), (400, SrsRemoteStoreError.badRequest));
+    });
+
+    test('notes 一次至多 kSrsNoteViewsMax 条（BUG-6013）；noteStates 与本机同值', () async {
+      final (SrsDbStore store, SrsRemoteStoreService service, _) =
+          await _setUp();
+      final (int status, Map<String, Object?> body) = await _route(
+        service,
+        <String, Object?>{
+          'profile': _uid,
+          'op': 'notes',
+          'args': <String, Object?>{
+            'ids': <String>[for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i'],
+          },
+        },
+      );
+      expect((status, body['error']), (400, SrsRemoteStoreError.badRequest));
+      final List<String> ids = (await store.entityIds(
+        SrsEntityKind.note,
+      )).toList();
+      expect(ids, isNotEmpty);
+      final Map<String, SrsNoteState> remote = SrsRemoteWire.noteStatesFrom(
+        await _call(service, 'noteStates', <String, Object?>{
+          'ids': <String>[...ids, 'no-such-note'],
+        }),
+      );
+      final Map<String, SrsNoteState> local = await store.noteStates(ids);
+      expect(remote.keys.toSet(), local.keys.toSet());
+      for (final String id in ids) {
+        expect(remote[id]!.tags, local[id]!.tags);
+        expect(remote[id]!.noteTypeId, local[id]!.noteTypeId);
+        expect(remote[id]!.deletedAt, local[id]!.deletedAt);
+        expect(remote[id]!.createdAt, local[id]!.createdAt);
+      }
     });
 
     test('写操作带的集合与主机此刻的不同：409 profile_changed，不执行', () async {

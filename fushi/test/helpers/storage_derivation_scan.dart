@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'declaration_name.dart';
+import 'source_corpus.dart';
 import 'source_mask.dart';
 
 /// 「从数据根手拼目录」派生点的源码扫描（`storage_area_derivation_guard_test.dart` 与
@@ -1278,24 +1279,6 @@ final RegExp _pathContext = RegExp(
   r'(?:\b(?:p|path)\.join(?:All)?\(|Directory\(|File\()',
 );
 
-/// [root] 下全部手写 `.dart`（不含生成文件），路径用 `/`。
-List<File> dartSourcesUnder(String root) {
-  final Directory dir = Directory(root);
-  if (!dir.existsSync()) return const <File>[];
-  return dir
-      .listSync(recursive: true, followLinks: false)
-      .whereType<File>()
-      .where(
-        (File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'),
-      )
-      .toList();
-}
-
-/// 注释换成等长空白后的源码（文档里举的目录名不算派生点）。
-String codeOf(File file) => maskComments(file.readAsStringSync());
-
-String posixPath(File file) => file.path.replaceAll(r'\', '/');
-
 void _count(DerivationCounts counts, String file, String key) {
   final Map<String, int> ofFile = counts[file] ??= <String, int>{};
   ofFile[key] = (ofFile[key] ?? 0) + 1;
@@ -1303,11 +1286,11 @@ void _count(DerivationCounts counts, String file, String key) {
 
 /// 每个文件里的「根 + 路径段」派生点（[rootDerivationSitesIn]），按
 /// [derivationSiteKey]（所在声明 + 段形态）计处数。
-DerivationCounts rootDerivations(Iterable<File> sources) {
+DerivationCounts rootDerivations(Iterable<SourceFile> sources) {
   final DerivationCounts out = <String, Map<String, int>>{};
-  for (final File f in sources) {
-    for (final RootDerivationSite site in rootDerivationSitesIn(codeOf(f))) {
-      _count(out, posixPath(f), derivationSiteKey(site));
+  for (final SourceFile f in sources) {
+    for (final RootDerivationSite site in rootDerivationSitesIn(f.masked)) {
+      _count(out, f.path, derivationSiteKey(site));
     }
   }
   return out;
@@ -1315,28 +1298,29 @@ DerivationCounts rootDerivations(Iterable<File> sources) {
 
 /// [hits]（文件 → 键 → 多出来的处数）里每个键的全部出现位置 `文件:行号  键  段`。同一
 /// 个键在清单里已有几处时，多出来的是其中哪一处分不出来，全部列出。
-String describeRootDerivations(Iterable<File> sources, DerivationCounts hits) =>
-    <String>[
-      for (final File f in sources)
-        if (hits[posixPath(f)] case final Map<String, int> ofFile)
-          for (final RootDerivationSite site in rootDerivationSitesIn(
-            codeOf(f),
-          ))
-            if (ofFile[derivationSiteKey(site)] case final int extra)
-              '${posixPath(f)}:${site.line}  ${derivationSiteKey(site)}  '
-                  '${site.segment}（这个键比清单多 $extra 处）',
-    ].join('\n');
+String describeRootDerivations(
+  Iterable<SourceFile> sources,
+  DerivationCounts hits,
+) => <String>[
+  for (final SourceFile f in sources)
+    if (hits[f.path] case final Map<String, int> ofFile)
+      for (final RootDerivationSite site in rootDerivationSitesIn(f.masked))
+        if (ofFile[derivationSiteKey(site)] case final int extra)
+          '${f.path}:${site.line}  ${derivationSiteKey(site)}  '
+              '${site.segment}（这个键比清单多 $extra 处）',
+].join('\n');
 
 /// 直接调平台接口取 Application Support 目录的文件（应当只有 `AppPaths` 自己）。
-List<String> directPlatformSupportCalls(Iterable<File> sources) => <String>[
-  for (final File f in sources)
-    if (codeOf(f).contains('getApplicationSupportDirectory(')) posixPath(f),
-];
+List<String> directPlatformSupportCalls(Iterable<SourceFile> sources) =>
+    <String>[
+      for (final SourceFile f in sources)
+        if (f.masked.contains('getApplicationSupportDirectory(')) f.path,
+    ];
 
 /// 每个文件里在路径构造上下文中手写出来的登记区域名（[areaNames] 来自登记表），按名字
 /// 计处数。[registryFiles]（登记表自己的定义文件）不算。
 DerivationCounts registeredNameLiterals(
-  Iterable<File> sources, {
+  Iterable<SourceFile> sources, {
   required Set<String> areaNames,
   required Set<String> registryFiles,
 }) {
@@ -1344,10 +1328,10 @@ DerivationCounts registeredNameLiterals(
     '[\'"](${areaNames.map(RegExp.escape).join('|')})[\'"]',
   );
   final DerivationCounts out = <String, Map<String, int>>{};
-  for (final File f in sources) {
-    final String path = posixPath(f);
+  for (final SourceFile f in sources) {
+    final String path = f.path;
     if (registryFiles.any(path.endsWith)) continue;
-    final String code = codeOf(f);
+    final String code = f.masked;
     for (final RegExpMatch m in quoted.allMatches(code)) {
       final int from = m.start < 120 ? 0 : m.start - 120;
       if (!_pathContext.hasMatch(code.substring(from, m.start))) continue;

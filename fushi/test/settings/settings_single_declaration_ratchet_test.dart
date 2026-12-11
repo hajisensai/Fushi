@@ -1,7 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +15,7 @@ import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/settings_destination_body_scan.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -41,14 +41,6 @@ import '../helpers/test_platform_services.dart';
 ///
 /// 剩余迁移登记在 BUG-5664。
 void main() {
-  String rel(File f) => f.path.replaceAll('\\', '/');
-
-  List<File> dartFiles(String dir) => Directory(dir)
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
-
   late SettingsContext settings;
 
   Future<void> captureContext(WidgetTester tester) async {
@@ -182,11 +174,9 @@ void main() {
 
   test('lib/ 下 CtlBodyPage 构造点只减不增（不限文件名）', () {
     final Map<String, int> actual = <String, int>{};
-    for (final File f in dartFiles('lib')) {
-      final int n = identifierCall(
-        'CtlBodyPage',
-      ).allMatches(maskComments(f.readAsStringSync())).length;
-      if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+    for (final SourceFile f in dartSourcesUnder('lib')) {
+      final int n = identifierCall('CtlBodyPage').allMatches(f.masked).length;
+      if (n > 0) actual[f.path.replaceFirst('lib/src/', '')] = n;
     }
     expect(
       actual,
@@ -326,12 +316,9 @@ class Other {
     () {
       Map<String, int> count(String label) {
         final Map<String, int> actual = <String, int>{};
-        for (final File f in dartFiles('lib')) {
-          final int n = settingsDestinationBodyArgCount(
-            f.readAsStringSync(),
-            label,
-          );
-          if (n > 0) actual[rel(f).replaceFirst('lib/src/', '')] = n;
+        for (final SourceFile f in dartSourcesUnder('lib')) {
+          final int n = settingsDestinationBodyArgCount(f.text, label);
+          if (n > 0) actual[f.path.replaceFirst('lib/src/', '')] = n;
         }
         return actual;
       }
@@ -353,14 +340,11 @@ class Other {
 
   test('settings/ 之外手搭 AdaptiveSettingsSection 的文件只减不增', () {
     final Set<String> actual = <String>{
-      for (final File f in dartFiles('lib/src'))
-        if (!rel(f).startsWith('lib/src/settings/') &&
-            !rel(f).endsWith('utils/components/settings_shared.dart') &&
-            containsIdentifierCall(
-              maskComments(f.readAsStringSync()),
-              'AdaptiveSettingsSection',
-            ))
-          rel(f).replaceFirst('lib/src/', ''),
+      for (final SourceFile f in dartSourcesUnder('lib/src'))
+        if (!f.path.startsWith('lib/src/settings/') &&
+            !f.path.endsWith('utils/components/settings_shared.dart') &&
+            containsIdentifierCall(f.masked, 'AdaptiveSettingsSection'))
+          f.path.replaceFirst('lib/src/', ''),
     };
     expect(actual, _handBuiltSettingsSections, reason: _shrinkHint);
   });
@@ -411,7 +395,8 @@ const Set<String> _schemaBodyPages = <String>{
 /// schema 树里带手工 `bodySearchEntries` 的页 → 条目数。
 const Map<String, int> _schemaBodySearchEntries = <String, int>{
   'ai': 2,
-  'cardCreation': 30,
+  // 31：#5054 加了「Anki 应用」行（card_creation.anki.app），Anki 分组仍是手搭 body。
+  'cardCreation': 31,
   'cardCreation/card_creation.connection.open': 9,
   'cardCreation/card_creation.fields.open': 1,
   'cardCreation/card_creation.lapis.open': 6,
@@ -592,6 +577,8 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'lookup/gal_line_tts_settings_page.dart',
   'lookup/gal_line_tts_voice_overrides_page.dart',
   'media/audiobook/asr_transcribe_sheet.dart',
+  // #5049 有声书文件顺序分段、#5060 M4B 导出分段：都嵌在有声书导入 / 制作台里，不是设置页。
+  'media/audiobook/audiobook_file_order_section.dart',
   'media/audiobook/audiobook_import_dialog.dart',
   'media/audiobook/book_import_dialog.dart',
   'media/audiobook/reader_quick_settings_sheet.dart',
@@ -599,6 +586,7 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'media/audiobook/tts/gpt_sovits_local_page.dart',
   'media/audiobook/tts/irodori_local_page.dart',
   'media/audiobook/tts/irodori_voice_pack_page.dart',
+  'media/audiobook/tts/studio/audiobook_m4b_export_section.dart',
   'media/audiobook/tts/studio/tts_cast_lines_page.dart',
   'media/audiobook/tts/studio/tts_studio_page.dart',
   'media/audiobook/tts/studio/tts_studio_rate_limit_panel.dart',

@@ -11,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/scratch_root.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/source_corpus.dart';
+
 /// BUG-4940（反馈 IlyjkPUvJx）：安卓 app 外查词 / 悬浮字幕查词的在线 TTS 兜底
 /// （Edge、Google 翻译等预设）永远没声音。
 ///
@@ -30,13 +32,10 @@ void main() {
   test('the two package binding installers are only called through '
       'installEntryPointHostBindings (or the test config)', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String path = e.path.replaceAll(r'\', '/');
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String path = e.path;
       if (path.endsWith('lib/src/engine_bindings.dart')) continue;
-      final String src = e.readAsStringSync();
+      final String src = e.text;
       for (final String call in <String>[
         'installEngineHostBindings();',
         'installAsrHostBindings();',

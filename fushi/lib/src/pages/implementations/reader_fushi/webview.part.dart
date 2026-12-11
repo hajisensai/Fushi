@@ -23,16 +23,33 @@ class _ReaderResourceResponse {
     required this.statusCode,
     required this.reasonPhrase,
     required this.headers,
-    required this.data,
+    required Uint8List this.data,
     this.contentEncoding,
-  });
+  }) : file = null;
+
+  /// 响应体就是磁盘上 [file] 的原样内容（插图等不经处理链的资源）：不在这里读字节，
+  /// 由传输决定——Android 拦截直接交路径给 WebView（BUG-5671），其余传输读出字节。
+  const _ReaderResourceResponse.file({
+    required this.contentType,
+    required this.statusCode,
+    required this.reasonPhrase,
+    required this.headers,
+    required File this.file,
+    this.contentEncoding,
+  }) : data = null;
 
   final String contentType;
   final String? contentEncoding;
   final int statusCode;
   final String reasonPhrase;
   final Map<String, String> headers;
-  final Uint8List data;
+
+  /// 内存里的响应体；与 [file] 恰有一个非空。
+  final Uint8List? data;
+  final File? file;
+
+  /// 响应体字节（[file] 时读文件）。
+  Future<Uint8List> bytes() async => data ?? await file!.readAsBytes();
 }
 
 extension _ReaderWebView on _ReaderFushiPageState {
@@ -273,6 +290,26 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
     }
 
+    final bool isImage = mime.startsWith('image/');
+    if (!servesStyledHtml &&
+        mime != 'text/css' &&
+        !_isFontMime(mime) &&
+        !_isFontMime(declaredMime)) {
+      // 不经处理链的资源（插图、音视频等）原样下发：不读进内存，由传输交路径或读字节
+      // （BUG-5671：整张插图经 Android 平台通道回包是 Java 堆 OOM 的大户）。缓存策略同下。
+      return _ReaderResourceResponse.file(
+        contentType: mime,
+        contentEncoding: _contentEncodingForMime(mime),
+        statusCode: 200,
+        reasonPhrase: 'OK',
+        headers: <String, String>{
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': isImage ? 'max-age=3600' : 'no-cache',
+        },
+        file: file,
+      );
+    }
+
     Uint8List data = await file.readAsBytes();
 
     // 书自带的字体同样可能错设「x = 0 是竖排基线」（见 clearVerticalBaselineFlag）。
@@ -309,7 +346,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
     // image -> text" chapter round-trip re-reads the file off disk and re-decodes
     // it at full resolution (no-cache defeats the WebView bitmap cache). HTML/CSS
     // stay no-cache because their bytes change when the reader style changes.
-    final bool isImage = mime.startsWith('image/');
+    // (Raw resources that skip the pipeline return earlier as file bodies with the
+    // same policy, BUG-5671.)
     final String cacheControl = isImage ? 'max-age=3600' : 'no-cache';
     return _ReaderResourceResponse(
       contentType: mime,
@@ -434,24 +472,53 @@ extension _ReaderWebView on _ReaderFushiPageState {
       ErrorLogService.instance.log('ReaderFushi.interceptResource', e, stack);
       response = _notFound('resource intercept failed: $url');
     }
-    return WebResourceResponse(
-      contentType: response.contentType,
-      contentEncoding: response.contentEncoding,
-      statusCode: response.statusCode,
-      reasonPhrase: response.reasonPhrase,
-      headers: response.headers,
-      data: response.data,
-    );
+    // BUG-5671：整章 HTML / 插图经平台通道回包会在 Android 主线程解码成 Java byte[]
+    // 撑爆堆；大响应体与原样文件经 [webViewResponse] / [webViewFileResponse] 交路径。
+    final File? file = response.file;
+    try {
+      if (file != null) {
+        return await webViewFileResponse(
+          file,
+          contentType: response.contentType,
+          contentEncoding: response.contentEncoding,
+          statusCode: response.statusCode,
+          reasonPhrase: response.reasonPhrase,
+          headers: response.headers,
+        );
+      }
+      return await webViewResponse(
+        contentType: response.contentType,
+        contentEncoding: response.contentEncoding,
+        statusCode: response.statusCode,
+        reasonPhrase: response.reasonPhrase,
+        headers: response.headers,
+        data: response.data!,
+      );
+    } on FileSystemException catch (e, stack) {
+      ErrorLogService.instance.log('ReaderFushi.interceptResource', e, stack);
+      final _ReaderResourceResponse missing = _notFound(
+        'resource read failed: $url',
+      );
+      return webViewEmptyResponse(
+        contentType: missing.contentType,
+        contentEncoding: missing.contentEncoding,
+        statusCode: missing.statusCode,
+        reasonPhrase: missing.reasonPhrase,
+        headers: missing.headers,
+      );
+    }
   }
 
   Future<CustomSchemeResponse> _loadResourceWithCustomScheme(
     WebResourceRequest request,
   ) async {
     _ReaderResourceResponse response;
+    Uint8List body;
     try {
       response = _isReaderResourceUrl(request.url)
           ? await _readerResourcePayload(request.url)
           : _notFound('unknown custom scheme URL: ${request.url}');
+      body = await response.bytes();
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi.customSchemeResource',
@@ -459,11 +526,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
         stack,
       );
       response = _notFound('custom scheme resource failed: ${request.url}');
+      body = Uint8List(0);
     }
     return CustomSchemeResponse(
       contentType: response.contentType,
       contentEncoding: response.contentEncoding ?? '',
-      data: response.data,
+      data: body,
     );
   }
 

@@ -73,6 +73,10 @@ enum FavoriteTextOnlyReason {
 
   /// 挂了有声书，但收藏的句子在 cue 里对不上。
   audioRangeUnresolved,
+
+  /// 句子对上了，但它所在的那个音频文件不在盘上（其余文件还在）。不拿别的文件
+  /// 顶上——下标是位置，顶上就是错的声音（BUG-6019）。
+  audioFileMissing,
 }
 
 class FavoriteTextOnlyPlan extends FavoriteMiningMediaPlan {
@@ -163,15 +167,17 @@ String composeFavoriteVideoDocumentTitle({
 /// 书 / 有声书 / 歌词收藏 → 媒体计划。
 ///
 /// [cues] / [audioFiles] 是该书挂的有声书（SRT 书或 Sasayaki 有声书，与收藏夹播放按钮
-/// 同一套来源解析）；任一为空 = 没挂有声书 → 纯文字卡。句子定位走
+/// 同一套来源解析）；没有 cue 或本机一个音频文件都没有 = 没挂有声书 → 纯文字卡。
+/// [audioFiles] 是按 `audioFileIndex` 排的槽位，句子所在的文件缺了就是
+/// [FavoriteTextOnlyReason.audioFileMissing]。句子定位走
 /// [CollectionAudioMatcher.findPlaybackRange]（位置优先、文本兜底），与收藏夹「播放这句」
 /// 同一个匹配器。
 FavoriteMiningMediaPlan planAudioFavoriteMedia({
   required FavoriteMiningItem item,
   required List<AudioCue> cues,
-  required List<String> audioFiles,
+  required AudiobookPlaybackFiles audioFiles,
 }) {
-  if (cues.isEmpty || audioFiles.isEmpty) {
+  if (cues.isEmpty || !audioFiles.hasLocalAudio) {
     return const FavoriteTextOnlyPlan(FavoriteTextOnlyReason.noAudiobook);
   }
   final String sentence = item.sentence.trim();
@@ -190,8 +196,12 @@ FavoriteMiningMediaPlan planAudioFavoriteMedia({
       FavoriteTextOnlyReason.audioRangeUnresolved,
     );
   }
+  final AudiobookFileSlot slot = audioFiles.slots[range.audioFileIndex];
+  if (!slot.present) {
+    return const FavoriteTextOnlyPlan(FavoriteTextOnlyReason.audioFileMissing);
+  }
   return FavoriteAudioClipPlan(
-    audioFilePath: audioFiles[range.audioFileIndex],
+    audioFilePath: slot.path,
     startMs: range.startMs,
     endMs: range.endMs,
   );
@@ -338,13 +348,4 @@ class FavoriteBatchSummary {
   final int duplicate;
   final int failed;
   final int skipped;
-}
-
-/// 有声书「文件夹模式」下哪些文件算音频（与收藏夹播放按钮的目录扫描同一扩展名表），
-/// 并按有声书的文件排序规则（[compareAudioFilePath]）排好——cue 的 `audioFileIndex`
-/// 就是这个顺序里的下标。
-List<String> selectAudiobookFilesInRoot(Iterable<String> paths) {
-  final List<String> files = paths.where(AudiobookStorage.isAudioFile).toList()
-    ..sort(compareAudioFilePath);
-  return files;
 }

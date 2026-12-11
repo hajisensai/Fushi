@@ -49,16 +49,49 @@ class FushiTextContextMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (buttonItems.isEmpty) return const SizedBox.shrink();
+    final TextSelectionToolbarAnchors local = textContextMenuAnchorsInOverlay(
+      context,
+      anchors,
+    );
     if (isGlassDesign(context)) {
       // 形态（iOS 胶囊工具条 / macOS 纵向上下文菜单）由 Cupertino 自适应工具条
       // 按平台选；两种都是 Apple 外观。
       return CupertinoAdaptiveTextSelectionToolbar.buttonItems(
-        anchors: anchors,
+        anchors: local,
         buttonItems: buttonItems,
       );
     }
-    return _materialTextContextMenu(context, anchors, buttonItems);
+    return _materialTextContextMenu(context, local, buttonItems);
   }
+}
+
+/// 把 SDK 给的选区菜单锚点（`contextMenuAnchors`，**窗口坐标**）换算到菜单所在
+/// Overlay 的本地坐标。
+///
+/// SDK 的 `ContextMenuController` 把菜单插进根 Overlay，工具条（桌面
+/// `DesktopTextSelectionToolbar`、触屏 `TextSelectionToolbar`、Cupertino 各形态）
+/// 都把锚点当成那个 Overlay 的本地坐标来排版。本应用的根 Overlay 在全局界面缩放
+/// （`FushiAppUiScale` 的 FittedBox）之内，视频侧栏还有自己的一层缩放：直接把窗口
+/// 坐标当本地坐标用，缩放 ≠ 1 时菜单就偏离鼠标 factor≈scale（反馈 LfgX1EKRTa：
+/// 字幕查词卡片右键的「复制 / 全选」不在指针处）。与 `showFushiMenu` 的锚点同一
+/// 口径：沿真实渲染变换链 `globalToLocal`，缩放 = 1 时是恒等变换。
+///
+/// [context] 是菜单 OverlayEntry 里的 context（`contextMenuBuilder` 收到的那个）。
+TextSelectionToolbarAnchors textContextMenuAnchorsInOverlay(
+  BuildContext context,
+  TextSelectionToolbarAnchors anchors,
+) {
+  final RenderObject? overlay = Overlay.maybeOf(
+    context,
+  )?.context.findRenderObject();
+  if (overlay is! RenderBox || !overlay.attached) return anchors;
+  final Offset? secondary = anchors.secondaryAnchor;
+  return TextSelectionToolbarAnchors(
+    primaryAnchor: overlay.globalToLocal(anchors.primaryAnchor),
+    secondaryAnchor: secondary == null
+        ? null
+        : overlay.globalToLocal(secondary),
+  );
 }
 
 Widget _materialTextContextMenu(

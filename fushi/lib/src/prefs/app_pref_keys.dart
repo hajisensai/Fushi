@@ -23,6 +23,8 @@ import 'package:fushi_engine/updates/update_feed_kind.dart'
     show UpdateFeedKind, kUpdateSystemNotificationsPref;
 import 'package:fushi/src/dictionary/dict_style_rules.dart'
     show dictStyleRulesPrefKey;
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart'
+    show kAudiobookImagePauseSecDefault;
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
@@ -50,12 +52,13 @@ import 'package:fushi/src/utils/misc/update_check_cache.dart'
     show updateCheckCachePrefKey;
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
-/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。随 Profile、进备份、
-/// 不跨设备同步（`desktop_` 形状：别的平台没有托盘）——与登记成类型化键之前的生效策略一致。
+/// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。进备份、不跨设备同步、
+/// 不随 Profile（`desktop_` 设备通道形状：别的平台没有托盘，关窗行为是这台电脑的事，
+/// BUG-5990）。
 const PrefKey<bool> kDesktopCloseToTrayPref = PrefKey<bool>(
   'desktop_close_to_tray',
   defaultValue: false,
-  policy: PrefPolicy.profileUnsynced,
+  policy: PrefPolicy.unscoped,
   kind: PrefKind.setting,
 );
 
@@ -103,6 +106,19 @@ final PrefKey<String> kMiningUntimedAudioModePref = PrefKey<String>(
 const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
   'mining_untimed_audio_span_ms',
   defaultValue: kUntimedSentenceAudioWindowDefaultMs,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 有声书「图片暂停」：播放时遇到插图自动暂停的秒数（0 = 关，上限
+/// `kAudiobookImagePauseSecMax`）。全局设置，所有书共用（拍板台 SKqOPc00k6 选 a）；
+/// 此前按书存在 `audiobook_playback_settings.image_pause_sec`（冻结列，不再读写），
+/// 首次启动由 `PreferencesRepository.settleAudiobookImagePauseGlobal` 接续。键名不能以
+/// `audiobook_image_pause_` 开头：那是 v183 退役的逐书键族前缀，写它直接抛。随 Profile、
+/// 可同步（与「返回原位置」跳转距离等其余全局听书设置同一策略）。
+const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
+  'audiobook_pause_on_image_sec',
+  defaultValue: kAudiobookImagePauseSecDefault,
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
@@ -157,6 +173,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kPdfLockHorizontalScrollPref,
   kMiningUntimedAudioModePref,
   kMiningUntimedAudioWindowMsPref,
+  kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」
@@ -171,7 +188,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
   // 按名字兜底的生效策略，行为不变：样式规则不命中任何形状规则 → [PrefPolicy.profile]；
-  // 更新缓存命中 `update_` 前缀（不跨设备同步）→ [PrefPolicy.profileUnsynced]。
+  // 更新缓存命中 `update_` 设备通道前缀（不跨设备同步、不随 Profile）→ [PrefPolicy.unscoped]。
   PrefKey<String>(
     dictStyleRulesPrefKey,
     defaultValue: '',
@@ -181,7 +198,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   PrefKey<String>(
     updateCheckCachePrefKey,
     defaultValue: '',
-    policy: PrefPolicy.profileUnsynced,
+    policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
@@ -747,6 +764,53 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     defaultValue: 0,
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
+  ),
+  // ── Discord 动态（docs/specs/2026-11-28-discord-presence.md）─────────────
+  // 普通设置：随 Profile、可同步、进备份。私密 / 上锁 / NSFW 不发是硬规则，不是偏好。
+  // 总开关默认关（拍板 pr4659）。
+  PrefKey<bool>(
+    'discord_presence_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_detail',
+    defaultValue: 'full',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_name',
+    defaultValue: 'fushi',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'discord_presence_kinds_off',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_cover',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_elapsed',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 「检测到 Discord 在运行，可以开启」提示弹过没有：本安装的状态，不随 Profile 切换
+  // （切 Profile 不该再弹一次）。
+  PrefKey<bool>(
+    'discord_presence_offer_shown',
+    defaultValue: false,
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
   ),
 ];
 

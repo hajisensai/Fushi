@@ -4,7 +4,7 @@
 // 背景（PR #4759 复审）：索引是生成物，以前按 `merge=union` 逐行并集合并——两边各加一条
 // bug 时两边的「共 N 条」计数行都留下（develop 上一度攒到 16 行），两边都带进同一条时
 // 那一行重复（BUG-5653 两行）。合并驱动按索引行的键（文件名）三方合并，计数行与行序
-// 重新生成：合并结果与在合并后的 docs/bugs/ 上 reindex 逐字节相同（`check` 通过）。
+// 重新生成：合并结果与在合并后的 docs/bugs/ 上 reindex 逐字节相同（`check --index` 通过）。
 //
 // 下面的临时 git 仓库只是 fixture，守的是 `tool/bug.dart`。
 // tests-for-changes-ignore: docs/BUGS.md docs/bugs
@@ -289,7 +289,7 @@ void main() {
     int check(Directory root) => bug.runInBugRepoScope(
       () {
         bug.bugRepoRoot = root.path;
-        return bug.cmdCheck();
+        return bug.cmdCheck(index: true);
       },
       logOut: (_) {},
       logWarn: (_) {},

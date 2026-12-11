@@ -29,8 +29,17 @@ enum LivePushStatus {
   /// 远端确认停在上报值：调用方可以记基线。
   confirmed,
 
-  /// 远端没采纳（较新戳胜出 / 条目不存在 / 回执不可识别）：不记基线。
+  /// 远端没采纳（较新戳胜出 / 回执不可识别）：不记基线。
   rejected,
+
+  /// 远端没有这个条目、也没有它的 progress-only 记录，这次也没建（没请求
+  /// `createProgressOnly`，或远端不认识这项能力）：同 [rejected] 处理（不记基线），
+  /// 调用方据此判断「对端缺这本书」而不是「对端拒收了旧值」。
+  hostMissing,
+
+  /// 请求了 `createProgressOnly`，但远端的 progress-only 记录已到上限
+  /// （`progressOnlyLimitReached`）：同 [rejected] 处理，并在同步报告里提示。
+  hostLimitReached,
 
   /// 远端此刻的值已不是判定时读到的那份（对端在判定后又写过）：不写、不记基线，
   /// 交给下一轮按新事实重新判定。

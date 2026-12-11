@@ -151,7 +151,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// - 音频断链 → 错误语气「音频文件丢失」；
   /// - EPUB 有声书配对行 → 与 EPUB 有声书卡同规则（BUG-728：进度读共享 EpubBooks
   ///   行；标了读完按配对 bookKey 命中 [_completedBookKeys]）；
-  /// - 纯字幕书 → 「字幕书」，有进度真值时再接阅读状态，没有就不画进度条。
+  /// - 纯字幕书 → 「字幕书」，有进度真值时再接阅读状态，没有就不画进度条；字幕没能分到
+  ///   各音频文件（`SrtBook.cuesNotSplitFiles`，拍板台 pr4882b）时换警示语气，悬停给出探
+  ///   不出时长的文件（与 EPUB 有声书「部分对齐」同一提示层级，优先于「对端有更新」）。
   _ShelfMetaSpec _srtBookMeta(
     SrtBook book,
     MediaItem srtItem, {
@@ -193,6 +195,21 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         tooltip: meta.tooltip,
       );
     }
+    final List<String>? cuesNotSplit = book.cuesNotSplitFiles;
+    if (cuesNotSplit != null) {
+      return _ShelfMetaSpec(
+        key: _kSrtCuesNotSplitMetaKey,
+        status: hasProgress
+            ? '${t.shelf_card_meta_cues_not_split} · '
+                  '${_readProgressLabel(fraction, completed: completed)}'
+            : t.shelf_card_meta_cues_not_split,
+        icon: FushiIcons.warning,
+        tone: ShelfMetaTone.warning,
+        progress: hasProgress ? fraction : null,
+        completed: completed || fraction >= 1,
+        tooltip: t.audiobook_cue_split_failed(files: cuesNotSplit.join(', ')),
+      );
+    }
     if (updateAvailable) {
       return _ShelfMetaSpec(
         status:
@@ -220,7 +237,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     // TODO-919 / BUG-441：占位/封面 fallback 图标随卡片类型走——EPUB 有声书配对行
     // 用耳机，纯字幕书用字幕，与副行保持同一判据。
     final IconData fallbackIcon = isEpubBackedAudiobookSrt(book)
-        ? Icons.headphones_outlined
+        ? FushiIcons.audiobook
         : Icons.subtitles_outlined;
     // TODO-1191：SRT 卡封面优先用「编辑信息」弹窗写入的 override thumbnail（经
     // [MediaSource.setOverrideThumbnailFromMediaItem]，与 EPUB 等其它书卡同源）。
@@ -327,249 +344,608 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
+  /// 字幕书 / 有声书卡的长按菜单：与书卡同一份登记表（[BookMenuAction]），按卡片
+  /// 种类（[BookMenuHost.forSrtBook]）派生，不再另抄一份清单（BUG-5827）。
   List<DialogAction> _srtExtraActions(
     BuildContext dialogContext,
     SrtBook book, {
     VoidCallback? removeFromCollection,
-  }) {
-    final String bookKey = book.bookKey;
-    final MediaItem item = _srtBookMediaItem(book);
-    // 与 EPUB 卡菜单同款：一次快照，逐条按模块过滤通往别的模块的项。
+  }) => _bookMenuActions(
+    _BookMenuTarget.srtCard(
+      book: book,
+      item: _srtBookMediaItem(book),
+      menuContext: dialogContext,
+      removeFromCollection: removeFromCollection,
+    ),
+  );
+
+  /// 书卡 / 字幕书卡菜单的唯一构建点（BUG-5827）：按 [BookMenuAction] 的声明顺序，
+  /// 只取登记在本卡种类上的动作；有声工作台入口组由 [BookMenuAction.audioWorkbench]
+  /// 一处排序（组内各项在 [_bookMenuAction] 里自己返回空，或像独立字幕书的「重新导入」
+  /// 那样留在原来的快捷位）。
+  List<DialogAction> _bookMenuActions(_BookMenuTarget target) {
+    // 本菜单是书卡通往**别的模块**的集散地（听书 / 漫画 / 在线服务），一次快照后
+    // 逐条按模块过滤：被关掉的模块不留可点位置。
     final ModuleVisibility modules = _moduleVisibility;
-    return [
-      DialogDangerAction(
-        label: t.dialog_delete,
-        onPressed: () async {
-          Navigator.pop(dialogContext);
-          await _confirmDeleteSrtBook(book);
-        },
-      ),
-      // 合集详情页成员卡：补「移出合集」（网格右键 / 长按与键盘/手柄长按 A 都走这
-      // 一个菜单，BUG-2969）。排在整理段最前：整理段只平铺前
-      // [MediaItemDialogFrame.organizeMaxRows] 行，排在后面会被挤进「更多 ›」。
-      ..._removeFromCollectionActions(dialogContext, removeFromCollection),
-      // 2026-10 体验优化：「音频文件丢失」此前只在角标 Tooltip 里（触屏看不到），
-      // 菜单里只有一颗不说原因的「重新定位文件」快捷键。改为列表首项，文案把
-      // 原因和动作一起说出来。
-      if (_srtBookHasMissingAudio(book) &&
-          modules.isEnabled(ModuleId.listening))
-        DialogListAction(
-          label: '${t.audiobook_audio_missing} · ${t.audiobook_relocate}',
-          icon: Icons.find_replace_outlined,
-          group: DialogActionGroup.content,
-          onPressed: () async {
-            Navigator.pop(dialogContext);
-            await _relocateSrtBookAudio(book);
-          },
-        ),
-      // 反馈 IHgBrvHizT：断链书卡此前只有「重新定位」一条出路（且随听书模块门控），
-      // 错误态副行关不掉。下面几项都在书架卡菜单里就能处理、不用进书，也不通往别的
-      // 模块，所以不按模块过滤；每一项都有对应的撤销项。
-      ..._srtMissingAudioActions(dialogContext, book),
-      // 纯字幕（standalone）有声书的「从互联对端重新拉取」：host 上重新转录 / 换了
-      // 字幕之后把新字幕（或整本）拉回来。与 EPUB 书卡的同名两项同一语义、同一套
-      // 拉取与导入（只更新字幕不动音频，本机进度 / 断点 / 调轴保留）。判据是「对端
-      // 按 uid 列着这本独立字幕书」（[_remoteSrtRefetchFor]）——BUG-4197：收下来的
-      // 字幕书 bookKey 指向收端再生成的正文，不再为空，旧的 bookKey 为空判据会把
-      // 入口藏掉。EPUB 有声书的配对行对端不按 uid 列，命不中，入口仍在 EPUB 书卡上。
-      // host 上这本在本机下载之后换过音频 / 字幕（内容版本不同）时，「重新下载」改叫
-      // 「下载更新」并排到第一项（书卡副行同时提示「对端有更新」）。
-      if (modules.isEnabled(ModuleId.listening) &&
-          _remoteSrtRefetchFor(book.uid) != null)
-        ..._remoteRefetchActions(
-          updateAvailable: _remoteAudiobookHasUpdate(
-            remoteAudiobookRevisionKeyForSrt(book.uid),
+    return <DialogAction>[
+      for (final BookMenuAction action in BookMenuAction.values)
+        if (action.hosts.contains(target.host))
+          ..._bookMenuAction(action, target, modules),
+    ];
+  }
+
+  /// [action] 在 [target] 这张卡上的菜单项（运行时条件不满足时为空）。
+  ///
+  /// [BookMenuAction.hosts] 已经决定了这张卡上**有没有**这一项；这里只判运行时条件，
+  /// 并按卡片身份分派（书卡的标签 / 合集 / 隐私 / 删除落在 `epub_books`，字幕书卡的落在
+  /// `srt_books`）。[_BookMenuTarget.menuContext] 是要收起的那个菜单的 context。
+  List<DialogAction> _bookMenuAction(
+    BookMenuAction action,
+    _BookMenuTarget target,
+    ModuleVisibility modules,
+  ) {
+    final MediaItem item = target.item;
+    final String bookKey = target.bookKey;
+    final SrtBook? book = target.srtBook;
+    final BuildContext menu = target.menuContext;
+    final bool listening = modules.isEnabled(ModuleId.listening);
+    bool offers(BookMenuAction a) => a.hosts.contains(target.host);
+    switch (action) {
+      case BookMenuAction.delete:
+        return <DialogAction>[
+          DialogDangerAction(
+            label: t.dialog_delete,
+            onPressed: book == null
+                ? () => _confirmDeleteEpub(item, bookKey)
+                : () async {
+                    Navigator.pop(menu);
+                    await _confirmDeleteSrtBook(book);
+                  },
           ),
-          refreshSubtitles: () async {
-            final RemoteAudiobookInfo remote = _remoteSrtRefetchFor(book.uid)!;
-            Navigator.pop(dialogContext);
-            await _refetchRemoteSrtAudiobook(remote, subtitlesOnly: true);
-          },
-          redownload: () async {
-            final RemoteAudiobookInfo remote = _remoteSrtRefetchFor(book.uid)!;
-            Navigator.pop(dialogContext);
-            await _refetchRemoteSrtAudiobook(remote, subtitlesOnly: false);
-          },
-        ),
-      // 三库页对称：与 EPUB / 视频 / 游戏卡一样，「重命名」排在列表项首位。落的是
-      // 显示名覆盖层，SrtBooks.title 不动（同 bookKey 换身份的理由）。
-      DialogListAction(
-        label: t.book_rename,
-        icon: Icons.drive_file_rename_outline,
-        slot: ItemMenuSlot.edit,
-        onPressed: () => _renameBook(dialogContext, item),
-      ),
-      // 拍板 left3612（「设置封面也能用刮削封面」各媒体都要）：有声书 / 字幕书卡与
-      // EPUB 卡对称直挂「在线刮削封面」。此前只能进详情页或「编辑信息」的封面字段
-      // 才找得到；流程与 EPUB 卡同一个 [_scrapeBookItem]（详情页「刮削」也走它），
-      // 封面落 override 层、条目资料落 `(srt, uid)`。刮削要打第三方 API，属「在线
-      // 服务」模块。
-      if (modules.isEnabled(ModuleId.services))
-        DialogListAction(
-          label: t.book_scrape_cover,
-          icon: FushiIcons.imageSearch,
-          slot: ItemMenuSlot.edit,
-          onPressed: () async {
-            Navigator.pop(dialogContext);
-            await _scrapeBookItem(item);
-          },
-        ),
-      // 元数据详情页（与视频卡「详情」同一套海报面板外观）：封面 / 刮削资料 /
-      // 进度 / 开始阅读 / 刮削。
-      DialogListAction(
-        label: t.book_detail_open_action,
-        icon: FushiIcons.info,
-        slot: ItemMenuSlot.primary,
-        onPressed: () => _openSrtDetail(dialogContext, book),
-      ),
-      // 单卡「加入合集」：与 EPUB 卡菜单对称，纯字幕书（bookKey 为空）也可加入；
-      // entryKey 编码与 shelfSelectionToEntry 对 'srt_<uid>' 选择键的解码一致（= uid）。
-      // 合集详情页成员卡语境（已注入「移出合集」）不显示——同一条目在详情页语境下
-      // 再加合集没有意义。
-      if (removeFromCollection == null)
-        DialogListAction(
-          label: t.add_to_collection,
-          icon: Icons.collections_bookmark_outlined,
-          onPressed: () async {
-            Navigator.pop(dialogContext);
-            await _addSrtToCollection(book);
-          },
-        ),
-      // 统一三库页卡菜单：SRT 卡与 EPUB/视频/游戏卡对称含「标签」项（用户
-      // 2026-07-28 拍板推翻 TODO-455；内部自行收起本对话框）。身份 =
-      // SrtBooks.uid（与合集/批量选择键解码一致）。
-      // 内容语言：决定正文用哪条字体链。SRT 文件本身不声明语言，只能手动指定。
-      // 配对 SRT 书（bookKey 非空）的正文由 EpubBooks 行承载，语言在书卡菜单里改；
-      // 这一项写的是 SrtBooks.language，standalone 书开场时读它（_applySrtBookLanguage）。
-      DialogListAction(
-        label: t.book_language_action,
-        icon: Icons.translate,
-        group: DialogActionGroup.settings,
-        onPressed: () async {
-          Navigator.pop(dialogContext);
-          await showContentLanguagePicker(
-            context: context,
-            title: t.book_language_action,
-            description: t.book_language_description,
-            current: book.language,
-            autoDetected: '',
-            onSelected: (String? tag) =>
-                appModel.database.updateSrtBookLanguage(book.uid, tag),
-          );
-        },
-      ),
-      DialogListAction(
-        label: t.tag_label,
-        icon: Icons.sell_outlined,
-        onPressed: () => _openMediaTagPicker(
-          MediaRef(kind: MediaKind.srt, entryKey: book.uid),
-        ),
-      ),
-      // 隐私：分级（公开 / 上锁；字幕书没有出站路径，没有「私密」级）与 NSFW
-      // （身份 = SrtBooks.uid）。
-      mediaPrivacyAction(
-        context,
-        db: appModel.database,
-        kind: TagHostKind.srt,
-        entryKey: book.uid,
-        title: item.title,
-      ),
-      // 「重新导入」：音频 + 字幕两半一起换。旧入口叫「导入音频」且只能换音频，
-      // 字幕书的字幕在首次导入后全仓无处可换（用户报「有声书没办法重新导入 /
-      // 导不了字幕文件」）。对 bookKey 为空的孤儿字幕书同样可见——它们才是最需要
-      // 换字幕的一类（首次导入 cue 解析失败才会落成孤儿）。
-      if (modules.isEnabled(ModuleId.listening))
-        DialogQuickAction(
-          label: t.srt_book_reimport,
-          icon: Icons.headphones_outlined,
-          onPressed: () async {
-            Navigator.pop(dialogContext);
-            await _openSrtBookReimport(book);
-          },
-        ),
-      // 「添加书籍文件」：下载 + 自动转录出来的有声书正文是 cue 生成的，拿到对应
-      // EPUB 后此前无处可配（反馈 Q0kWQNkF2f / Ulw9gIyZGk）。EPUB 有声书的配对行
-      // 已有用户的正文，不给。
-      if (modules.isEnabled(ModuleId.listening) && srtBookCanAttachEpub(book))
-        DialogQuickAction(
-          label: t.srt_book_attach_epub,
-          icon: FushiIcons.books,
-          onPressed: () async {
-            Navigator.pop(dialogContext);
-            await _attachEpubToSrtBook(book);
-          },
-        ),
-      if (bookKey.isNotEmpty) ...[
-        // 与 EPUB 卡菜单对称：手动「标记为已读完 / 取消」。有声书完成状态与 EPUB 共用
-        // 同一 EpubBooks.completedAt（按配对 bookKey），故复用同一 [_toggleBookCompleted]。
-        DialogListAction(
-          label: _completedBookKeys.contains(bookKey)
-              ? t.book_mark_uncompleted_action
-              : t.book_mark_completed_action,
-          icon: _completedBookKeys.contains(bookKey)
-              ? Icons.check_circle
-              : Icons.check_circle_outline,
-          group: DialogActionGroup.progress,
-          slot: ItemMenuSlot.primary,
-          selected: _completedBookKeys.contains(bookKey),
-          onPressed: () => _toggleBookCompleted(bookKey),
-        ),
-        // 与 EPUB 卡菜单对称：「重置阅读状态」。后台听书时钟对配对字幕书也可能按
-        // SRT uid 记账，所以统计身份带上 uid。
-        DialogListAction(
-          label: t.library_progress_reset_action,
-          icon: Icons.restart_alt_outlined,
-          group: DialogActionGroup.progress,
-          onPressed: () =>
-              _resetBookReadingState(item, bookKey, srtUid: book.uid),
-        ),
-        // TODO-1191：与 EPUB 卡菜单对称补「查看插画」。仅在该 SRT 书有对应
-        // EpubBooks 行（[_epubBackedBookKeys] 命中 = extractDir 存在）时展示，
-        // 复用 EPUB 侧同一 [_openIllustrations]（自行 Navigator.pop + 打开
-        // [IllustrationsViewerPage] = 阅读器内同一份插图册，无插图时页面友好
-        // 占位）。菜单里的「选择封面
-        // 图片」动作已移除——选封面统一走「编辑信息」弹窗的封面字段（EPUB / SRT 皆可）。
-        if (_epubBackedBookKeys.contains(bookKey))
-          DialogQuickAction(
+        ];
+      case BookMenuAction.removeFromCollection:
+        // 合集详情页成员卡：补「移出合集」（网格右键 / 长按与键盘/手柄长按 A 都走这
+        // 一个菜单，BUG-2969）。排在整理段最前：整理段只平铺前
+        // [MediaItemDialogFrame.organizeMaxRows] 行，排在后面会被挤进「更多 ›」。
+        return _removeFromCollectionActions(menu, target.removeFromCollection);
+      case BookMenuAction.relocateMissingAudio:
+        // 2026-10 体验优化：「音频文件丢失」此前只在角标 Tooltip 里（触屏看不到），
+        // 菜单里只有一颗不说原因的「重新定位文件」快捷键。改为列表首项，文案把
+        // 原因和动作一起说出来。
+        if (book == null || !_srtBookHasMissingAudio(book) || !listening) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
+            label: '${t.audiobook_audio_missing} · ${t.audiobook_relocate}',
+            icon: Icons.find_replace_outlined,
+            group: DialogActionGroup.content,
+            onPressed: () async {
+              Navigator.pop(menu);
+              await _relocateSrtBookAudio(book);
+            },
+          ),
+        ];
+      case BookMenuAction.missingAudioHandling:
+        // 反馈 IHgBrvHizT：断链书卡此前只有「重新定位」一条出路（且随听书模块门控），
+        // 错误态副行关不掉。这几项都在书架卡菜单里就能处理、不用进书，也不通往别的
+        // 模块，所以不按模块过滤；每一项都有对应的撤销项。
+        if (book == null) return const <DialogAction>[];
+        return _srtMissingAudioActions(menu, book);
+      case BookMenuAction.illustrations:
+        // 「查看插画」不属于有声流程：低频项，收进「更多」（#4b）。字幕书卡只在该
+        // bookKey 有 EpubBooks 行（[_epubBackedBookKeys] = extractDir 存在）时展示
+        // （TODO-1191）；复用同一 [_openIllustrations]（无插图时页面友好占位）。
+        if (book != null && !_epubBackedBookKeys.contains(bookKey)) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
             label: t.view_illustrations,
             icon: Icons.image_outlined,
+            group: DialogActionGroup.content,
             onPressed: () => _openIllustrations(item, bookKey),
           ),
-        DialogListAction(
-          label: t.profile_book_profile,
-          icon: Icons.account_circle_outlined,
-          group: DialogActionGroup.settings,
-          onPressed: () => _openBookProfilePicker(item, bookKey),
-        ),
-        DialogListAction(
-          label: t.book_css_editor_edit_css,
-          icon: Icons.code_outlined,
-          group: DialogActionGroup.settings,
-          onPressed: () {
-            Navigator.pop(dialogContext);
-            _openCssEditor(bookKey);
-          },
-        ),
-        // TODO-1068：SRT/有声书卡长按菜单对称补「悬浮字幕」项（与 EPUB 侧
-        // extraActions 一致）。复用同一 i18n key、同一回调、同一平台门控；
-        // bookKey 非空才可用，_toggleFloatingLyricFromShelf 按 bookKey 解析。
-        if (FloatingLyricChannel.supported &&
-            modules.isEnabled(ModuleId.listening))
-          // 2026-10 体验优化：开启态不再拼「悬浮字幕 ✓」（看不出点了是开还是关），
-          // 改成明确的「关闭悬浮字幕」+ 不同图标。
+        ];
+      case BookMenuAction.audioWorkbench:
+        return _bookMenuAudioWorkbench(target, modules, offers);
+      case BookMenuAction.importAudiobook ||
+          BookMenuAction.reimportAudiobook ||
+          BookMenuAction.removeAudiobook ||
+          BookMenuAction.importMangaAudio ||
+          BookMenuAction.makeAudiobook ||
+          BookMenuAction.mangaAudioWorkbench:
+        // 由 [BookMenuAction.audioWorkbench] 一处排（拍板 Ew0AxAgycu）。
+        return const <DialogAction>[];
+      case BookMenuAction.attachEpub:
+        // 「添加书籍文件」：下载 + 自动转录出来的有声书正文是 cue 生成的，拿到对应
+        // EPUB 后此前无处可配（反馈 Q0kWQNkF2f / Ulw9gIyZGk）。EPUB 有声书的配对行
+        // 已有用户的正文，不给。
+        if (book == null || !listening || !srtBookCanAttachEpub(book)) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogQuickAction(
+            label: t.srt_book_attach_epub,
+            icon: FushiIcons.books,
+            onPressed: () async {
+              Navigator.pop(menu);
+              await _attachEpubToSrtBook(book);
+            },
+          ),
+        ];
+      case BookMenuAction.remoteAudiobookDownload:
+        // BUG-2505：本地已有这本书、还没有它的有声书、而对端有配套有声书 → 给一个
+        // 显式的补拉入口。远端卡按「本端已有」被整条藏掉后，这里是唯一能到达对端
+        // 有声书的地方（候选表见 [_RemoteBookState.audiobookOnly]）。
+        if (!listening || _remoteAudiobookOnlyFor(bookKey) == null) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
           DialogListAction(
-            label: _isBackgroundListeningBook(bookKey)
+            label: t.remote_book_audiobook_download,
+            icon: FushiIcons.cloudDownload,
+            group: DialogActionGroup.content,
+            onPressed: () => _downloadRemoteAudiobookOnly(
+              _remoteAudiobookOnlyFor(bookKey)!,
+              bookKey,
+            ),
+          ),
+        ];
+      case BookMenuAction.remoteAudiobookRefetch:
+        // 本机已有有声书、对端也有：host 上重新转录 / 换了字幕之后，从这里把新字幕
+        // （或整本有声书）重新拉回来。只更新字幕不动音频，进度 / 断点 / 统计都保留。
+        // host 上这本在本机下载之后换过音频 / 字幕时，「重新下载」改叫「下载更新」并
+        // 排到第一项（书卡副行同时提示「对端有更新」）。
+        if (!listening) return const <DialogAction>[];
+        // 纯字幕（standalone）有声书：判据是「对端按 uid 列着这本独立字幕书」
+        // （[_remoteSrtRefetchFor]）——BUG-4197：收下来的字幕书 bookKey 指向收端再生成
+        // 的正文，不再为空，按 bookKey 为空判会把入口藏掉。
+        if (book != null && _remoteSrtRefetchFor(book.uid) != null) {
+          return _remoteRefetchActions(
+            updateAvailable: _remoteAudiobookHasUpdate(
+              remoteAudiobookRevisionKeyForSrt(book.uid),
+            ),
+            refreshSubtitles: () async {
+              final RemoteAudiobookInfo remote = _remoteSrtRefetchFor(
+                book.uid,
+              )!;
+              Navigator.pop(menu);
+              await _refetchRemoteSrtAudiobook(remote, subtitlesOnly: true);
+            },
+            redownload: () async {
+              final RemoteAudiobookInfo remote = _remoteSrtRefetchFor(
+                book.uid,
+              )!;
+              Navigator.pop(menu);
+              await _refetchRemoteSrtAudiobook(remote, subtitlesOnly: false);
+            },
+          );
+        }
+        // 书的有声书（对端按 bookKey 列）：书卡，以及顶替书卡的 EPUB 有声书卡——
+        // 本机有了有声书，书卡就被有声书卡藏掉了，入口只挂在书卡上等于够不到。
+        if (bookKey.isEmpty || _remoteAudiobookRefetchFor(bookKey) == null) {
+          return const <DialogAction>[];
+        }
+        return _remoteRefetchActions(
+          updateAvailable: _remoteAudiobookHasUpdate(
+            remoteAudiobookRevisionKeyForBook(bookKey),
+          ),
+          refreshSubtitles: () => _refetchRemoteAudiobook(
+            _remoteAudiobookRefetchFor(bookKey)!,
+            bookKey,
+            subtitlesOnly: true,
+          ),
+          redownload: () => _refetchRemoteAudiobook(
+            _remoteAudiobookRefetchFor(bookKey)!,
+            bookKey,
+            subtitlesOnly: false,
+          ),
+        );
+      case BookMenuAction.rename:
+        // 三库页对称：视频卡 / 游戏卡的菜单里「重命名」都排在列表项首位。落的是显示名
+        // 覆盖层，epub_books.title / srt_books.title 不动（同 bookKey 换身份的理由）。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.book_rename,
+            icon: Icons.drive_file_rename_outline,
+            slot: ItemMenuSlot.edit,
+            onPressed: () => _renameBook(menu, item),
+          ),
+        ];
+      case BookMenuAction.detail:
+        // 元数据详情页（与视频卡「详情」同一套海报面板外观）：封面 / 刮削资料 /
+        // 进度 / 开始阅读 / 刮削。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.book_detail_open_action,
+            icon: FushiIcons.info,
+            slot: ItemMenuSlot.primary,
+            onPressed: book == null
+                ? () => _openEpubDetail(item)
+                : () => _openSrtDetail(menu, book),
+          ),
+        ];
+      case BookMenuAction.fileLocation:
+        // 桌面才有文件管理器契约（[currentRevealHost] 在移动端返回 null）——整条隐藏，
+        // 而不是画一个点了没反应的按钮。漫画卷要手改 mokuro 数据时，这一条直接把书目录
+        // 里的 manga.json 选中，省掉「书在哪个 bookKey 目录」这层猜。
+        if (currentRevealHost() == null) return const <DialogAction>[];
+        return <DialogAction>[
+          DialogListAction(
+            label: t.media_file_location_open,
+            icon: FushiIcons.folderOpen,
+            slot: ItemMenuSlot.more,
+            onPressed: () => _openBookFileLocation(bookKey),
+          ),
+        ];
+      case BookMenuAction.stats:
+        // 右键 / 长按反查本书的学习统计。身份带上字幕书 uid：后台听书时钟对字幕书
+        // 按 uid 记账（`SessionBookInfo.studyMediaKey`），与删统计同口径。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.media_stats_action,
+            icon: FushiIcons.statistics,
+            group: DialogActionGroup.progress,
+            onPressed: () => _openItemStatistics(item, <String>{
+              if (bookKey.isNotEmpty) bookKey,
+              if (book != null) book.uid,
+            }),
+          ),
+        ];
+      case BookMenuAction.tracking:
+        // 追踪（MangaBaka / AniList）：链接、待确认的匹配、手动搜索。
+        if (!isMediaTrackingEnabled(modules)) return const <DialogAction>[];
+        return <DialogAction>[
+          DialogListAction(
+            label: t.media_tracking_track_action,
+            icon: FushiIcons.tracking,
+            group: DialogActionGroup.progress,
+            onPressed: () => _openBookTracking(bookKey),
+          ),
+        ];
+      case BookMenuAction.completed:
+        // 有声书完成状态与书共用同一 EpubBooks.completedAt（按 bookKey）。
+        final bool completed = _completedBookKeys.contains(bookKey);
+        return <DialogAction>[
+          DialogListAction(
+            label: completed
+                ? t.book_mark_uncompleted_action
+                : t.book_mark_completed_action,
+            icon: completed ? Icons.check_circle : Icons.check_circle_outline,
+            group: DialogActionGroup.progress,
+            slot: ItemMenuSlot.primary,
+            selected: completed,
+            onPressed: () => _toggleBookCompleted(bookKey),
+          ),
+        ];
+      case BookMenuAction.resetProgress:
+        // 误点开一本书后把它变回「没读过」：进度归零 + 取消读完 + 离开继续阅读，
+        // 学习记录可选只撤最近一次 / 全清（默认不动），见 [_resetBookReadingState]。
+        // 后台听书时钟对字幕书按 uid 记账，所以统计身份带上 uid。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.library_progress_reset_action,
+            icon: Icons.restart_alt_outlined,
+            group: DialogActionGroup.progress,
+            onPressed: () =>
+                _resetBookReadingState(item, bookKey, srtUid: book?.uid),
+          ),
+        ];
+      case BookMenuAction.scrapeCover:
+        // 统一三库页刮削入口：卡菜单直达「在线刮削封面」（拍板 left3612：有声书 /
+        // 字幕书卡同样直挂）。流程与详情页「刮削」同一个 [_scrapeBookItem]，封面落
+        // override 层。刮削要打第三方 API，属「在线服务」模块。
+        if (!modules.isEnabled(ModuleId.services)) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
+            label: t.book_scrape_cover,
+            icon: FushiIcons.imageSearch,
+            slot: ItemMenuSlot.edit,
+            onPressed: () async {
+              Navigator.pop(menu);
+              await _scrapeBookItem(item);
+            },
+          ),
+        ];
+      case BookMenuAction.addToCollection:
+        // 单卡「加入合集」：与批量三档共用同一 DAO 路径。合集详情页成员卡语境（已注入
+        // 「移出合集」）不显示——同一条目在详情页语境下再加合集没有意义。书卡身份从
+        // bookKey 起步、落库前换算成 uid（v83 成员表键）；字幕书卡 entryKey = uid。
+        if (target.removeFromCollection != null) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
+            label: t.add_to_collection,
+            icon: Icons.collections_bookmark_outlined,
+            onPressed: book == null
+                ? () => _addEpubToCollection(item, bookKey)
+                : () async {
+                    Navigator.pop(menu);
+                    await _addSrtToCollection(book);
+                  },
+          ),
+        ];
+      case BookMenuAction.tags:
+        // 统一三库页卡菜单：与视频 / 游戏卡对称含「标签」项（用户 2026-07-28 拍板推翻
+        // TODO-455）。书卡身份 = bookKey，字幕书卡身份 = SrtBooks.uid。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.tag_label,
+            icon: Icons.sell_outlined,
+            onPressed: () => _openMediaTagPicker(
+              book == null
+                  ? MediaRef(kind: MediaKind.epub, entryKey: bookKey)
+                  : MediaRef(kind: MediaKind.srt, entryKey: book.uid),
+            ),
+          ),
+        ];
+      case BookMenuAction.workLinks:
+        // 跨模块「同一作品」（作品图谱）：书没有详情页，区块装进弹窗。有声书卡与书卡
+        // 是同一本书，端点同为 (book, bookKey)。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.media_link_add,
+            icon: FushiIcons.link,
+            slot: ItemMenuSlot.edit,
+            onPressed: () =>
+                _showWorkLinks((kind: MediaLinkKind.book, key: bookKey)),
+          ),
+        ];
+      case BookMenuAction.privacy:
+        // 隐私：分级与 NSFW。书卡（本地书 / 漫画没有外部分级可依）身份 = bookKey；
+        // 字幕书卡身份 = SrtBooks.uid（与书卡一样有公开 / 私密 / 上锁三级）。
+        return <DialogAction>[
+          mediaPrivacyAction(
+            context,
+            db: appModel.database,
+            kind: book == null ? TagHostKind.epub : TagHostKind.srt,
+            entryKey: book == null ? bookKey : book.uid,
+            title: item.title,
+          ),
+        ];
+      case BookMenuAction.profile:
+        return <DialogAction>[
+          DialogListAction(
+            label: t.profile_book_profile,
+            icon: Icons.account_circle_outlined,
+            group: DialogActionGroup.settings,
+            onPressed: () => _openBookProfilePicker(item, bookKey),
+          ),
+        ];
+      case BookMenuAction.language:
+        // 内容语言：决定正文用哪条字体链，写在**承载正文**的那一行。书卡与 EPUB
+        // 有声书配对行的正文是 epub_books 行（阅读器开书读 EpubBooks.language）；正文
+        // 由字幕生成 / 没有书行的字幕书，阅读器读的是 SrtBooks.language
+        // （_applySrtBookLanguage）。SRT 文件本身不声明语言，只能手动指定。
+        return <DialogAction>[
+          DialogListAction(
+            label: t.book_language_action,
+            icon: Icons.translate,
+            group: DialogActionGroup.settings,
+            onPressed: book == null || !srtBookCanAttachEpub(book)
+                ? () => _openBookLanguagePicker(bookKey)
+                : () => _openSrtBookLanguagePicker(menu, book),
+          ),
+        ];
+      case BookMenuAction.cssEditor:
+        return <DialogAction>[
+          DialogListAction(
+            label: t.book_css_editor_edit_css,
+            icon: Icons.code_outlined,
+            group: DialogActionGroup.settings,
+            onPressed: () {
+              Navigator.pop(menu);
+              _openCssEditor(bookKey);
+            },
+          ),
+        ];
+      case BookMenuAction.convertFormat:
+        // 「书 ↔ 漫画」转化：恰好是「这本书用哪个阅读器打开」的开关。方向由当前卡
+        // 自己的源标识决定（`mediaSourceIdentifier` 由 `EpubBooks.format` 派生）。
+        //
+        // ⚠️ 模块门控**只关一个方向**：漫画关掉时不再提供「转成漫画」（那是把书送进
+        // 一个够不到的库）；反向的「转回书」**恒可用**——已经是 manga 格式的书被
+        // [filterShelfEntriesByMangaSplit] 从普通书架排除、漫画库又不可达，把回程也
+        // 关掉就等于把这些书永久锁死。
+        final bool isManga = _isMangaItem(item);
+        if (!isManga && !modules.isEnabled(ModuleId.manga)) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
+            label: isManga
+                ? t.book_convert_to_book_action
+                : t.book_convert_to_manga_action,
+            icon: isManga ? FushiIcons.books : FushiIcons.readingMode,
+            group: DialogActionGroup.content,
+            onPressed: () => _convertBookFormat(
+              bookKey,
+              isManga ? BookFormatTarget.book : BookFormatTarget.manga,
+            ),
+          ),
+        ];
+      case BookMenuAction.mangaSeries:
+        // 漫画作品页：卡片点击已经先进这里，但键盘/手柄用户长按 A 弹的是本对话框，
+        // 没有这一条就只能从对话框退出去再确认一次卡片。从作品页「管理本卷」打开时
+        // 不给（作品页已在栈上）。
+        if (!_isMangaItem(item) ||
+            !modules.isEnabled(ModuleId.manga) ||
+            target.fromSeriesPage) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
+            label: t.manga_series_open_series,
+            icon: FushiIcons.readingMode,
+            slot: ItemMenuSlot.primary,
+            onPressed: () {
+              Navigator.pop(context);
+              unawaited(
+                Navigator.of(context).push(
+                  adaptivePageRoute<void>(
+                    context: context,
+                    builder: (BuildContext context) => MangaSeriesPage(
+                      target: _mangaSeriesTarget(bookKey, item),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ];
+      case BookMenuAction.floatingLyric:
+        // TODO-291 阶段2：「悬浮字幕」= 用该书起一个后台听书会话（无正在播则用该书
+        // 启动 + 拉起悬浮窗），该书已是活动会话则改为「关闭悬浮字幕」。属听书模块；
+        // 平台门 = 有原生悬浮窗后端（FloatingLyricChannel.supported）。
+        if (!(FloatingLyricChannel.supported && listening)) {
+          return const <DialogAction>[];
+        }
+        final bool active = _isBackgroundListeningBook(bookKey);
+        return <DialogAction>[
+          DialogListAction(
+            label: active
                 ? t.floating_lyric_stop_action
                 : t.floating_lyric_toggle_action,
-            icon: _isBackgroundListeningBook(bookKey)
+            icon: active
                 ? Icons.subtitles_off_outlined
                 : Icons.subtitles_outlined,
             group: DialogActionGroup.progress,
-            selected: _isBackgroundListeningBook(bookKey),
+            selected: active,
             onPressed: () => _toggleFloatingLyricFromShelf(bookKey),
           ),
-      ],
-    ];
+        ];
+    }
+  }
+
+  /// 有声工作台入口组（拍板 Ew0AxAgycu 方案 a，见 [bookCardAudioWorkbenchActions]）：
+  /// 「导入」在上、「制作」紧随，同为工作台级、都不进「更多」。每一项先看登记表
+  /// （[offers]）再看运行时条件。
+  ///
+  /// * 小说书卡：导入有声书 → 制作有声书；
+  /// * 有声书卡（配对行）：重新导入（音频 + 字幕两半）→ 制作有声书（同一本书，工作室
+  ///   本就支持已有音频的书：替换提醒、重新生成所选、补未配音句子、导出）→ 移除有声书
+  ///   （只删有声书、保留书，拍板 pr4880b）；
+  /// * 独立字幕书卡：重新导入（与有声书卡同组同外观，拍板 pr4881c）；
+  /// * 漫画卡：导入漫画有声 → 有声漫画工作台（受漫画模块门控，导入与工作台里的导入
+  ///   步骤同一个函数 [pickAndImportMangaAudio]）。
+  List<DialogAction> _bookMenuAudioWorkbench(
+    _BookMenuTarget target,
+    ModuleVisibility modules,
+    bool Function(BookMenuAction action) offers,
+  ) {
+    final MediaItem item = target.item;
+    final String bookKey = target.bookKey;
+    final BuildContext menu = target.menuContext;
+    final bool listening = modules.isEnabled(ModuleId.listening);
+    // 「导入有声书」只给能挂有声书的书（EPUB / PDF）；ctl 挂音频的拒绝分支与这里
+    // 共用 [BookFormat.supportsAudiobook]。「有声书工作室」的判据只在
+    // [audiobookStudioAvailable]（阅读器听书入口与有声书面板同一个）。
+    final bool canAttachAudiobook =
+        offers(BookMenuAction.importAudiobook) &&
+        ReaderFushiSource.mediaItemSupportsAudiobook(item) &&
+        listening;
+    final SrtBook? srtBook = target.srtBook;
+    final SrtBook? reimportBook =
+        offers(BookMenuAction.reimportAudiobook) && listening ? srtBook : null;
+    // 「移除有声书」只给配对行（I1 单一判据 [isPairedSrtBookRow]）：它名下的有声书
+    // 删掉后书还在；正文由字幕生成 / 没有书行的字幕书没有「另一半」，删它就是
+    // 「删除」。不随听书模块门控：书架上就能处理卡住的书，不用先进阅读器。
+    final SrtBook? removeBook =
+        offers(BookMenuAction.removeAudiobook) &&
+            srtBook != null &&
+            isPairedSrtBookRow(uid: srtBook.uid, bookKey: srtBook.bookKey)
+        ? srtBook
+        : null;
+    final bool canOpenAudiobookStudio =
+        offers(BookMenuAction.makeAudiobook) &&
+        audiobookStudioAvailable(
+          format: ReaderFushiSource.formatForMediaSourceKey(
+            item.mediaSourceIdentifier,
+          ),
+          listeningEnabled: listening,
+          bookKey: bookKey,
+          subtitleBookUid: target.srtBook?.uid,
+        );
+    final bool canOpenMangaWorkbench =
+        offers(BookMenuAction.mangaAudioWorkbench) &&
+        _isMangaItem(item) &&
+        modules.isEnabled(ModuleId.manga) &&
+        MangaAudioWorkbenchEntry.isAvailable;
+    return bookCardAudioWorkbenchActions(
+      importAudiobook: canAttachAudiobook
+          ? () => _openAudiobookImport(item, bookKey)
+          : null,
+      reimportAudiobook: reimportBook == null
+          ? null
+          : () async {
+              Navigator.pop(menu);
+              await _openSrtBookReimport(reimportBook);
+            },
+      removeAudiobook: removeBook == null
+          ? null
+          : () async {
+              Navigator.pop(menu);
+              await _removeAudiobookFromShelf(removeBook);
+            },
+      makeAudiobook: canOpenAudiobookStudio
+          ? () => _openAudiobookStudio(bookKey)
+          : null,
+      importMangaAudio:
+          offers(BookMenuAction.importMangaAudio) &&
+              canOpenMangaWorkbench &&
+              listening
+          ? () => _importMangaAudio(bookKey)
+          : null,
+      openMangaWorkbench: canOpenMangaWorkbench
+          ? () {
+              Navigator.pop(context);
+              unawaited(
+                MangaAudioWorkbenchEntry.open(context, bookKey: bookKey),
+              );
+            }
+          : null,
+      mangaWorkbenchStatus: () =>
+          MangaAudioWorkbenchEntry.statusLine(context, bookKey),
+    );
+  }
+
+  /// 有声书卡「移除有声书」（拍板 pr4880b）：只删有声书、保留书，走与有声工作台
+  /// 「删除有声书」同一个 [confirmAndRemoveAudiobook]（按身份级联删配对行与 cue）。
+  /// 以「引用原文件」导入、被旧版删掉有声书的存量书，配对行残留、书架上仍是有声书卡，
+  /// 此前只能用整本删除的「删除」。
+  Future<void> _removeAudiobookFromShelf(SrtBook book) async {
+    final bool removed = await confirmAndRemoveAudiobook(
+      context: context,
+      repo: AudiobookRepository(appModel.database),
+      bookKey: book.bookKey,
+      message: t.audiobook_card_remove_confirm,
+    );
+    if (!removed || !mounted) return;
+    _refreshSrtBooks();
+    ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    _rebuild(() {});
+  }
+
+  /// 正文由字幕生成 / 没有书行的字幕书的内容语言（SrtBooks.language，阅读器开书时
+  /// 由 _applySrtBookLanguage 读）。选择器 UI 与书 / 词典共用。
+  Future<void> _openSrtBookLanguagePicker(
+    BuildContext dialogContext,
+    SrtBook book,
+  ) async {
+    Navigator.pop(dialogContext);
+    await showContentLanguagePicker(
+      context: context,
+      title: t.book_language_action,
+      description: t.book_language_description,
+      current: book.language,
+      autoDetected: '',
+      onSelected: (String? tag) =>
+          appModel.database.updateSrtBookLanguage(book.uid, tag),
+    );
   }
 
   /// 单卡「加入合集」（SRT/有声书卡菜单入口）：弹共享的合集选择弹窗（新建合集
@@ -606,7 +982,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         // TODO-1094：SRT 无自选封面且未关联 EPUB 封面时，长按对话框显示与网格
         // `_buildSrtCover` 同判据的占位图标（耳机/字幕），而非整块隐藏封面区。
         coverFallbackIcon: isEpubBackedAudiobookSrt(book)
-            ? Icons.headphones_outlined
+            ? FushiIcons.audiobook
             : Icons.subtitles_outlined,
         extraActions: (_) => _srtExtraActions(
           ctx,
@@ -707,9 +1083,26 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
   /// 落库（EPUB 有声书配对行连同 `audiobooks` 行同一事务改写，进度不动）。
   /// 复用与导入一致的「引用原路径」语义（重选的桌面真实路径直接存）。
   Future<void> _relocateSrtBookAudio(SrtBook book) async {
-    final List<String> picked = await _pickSrtAudioFiles();
-    if (picked.isEmpty || !mounted) return;
+    final List<String> selected = await _pickSrtAudioFiles();
+    if (selected.isEmpty || !mounted) return;
     final SrtBookRepository repository = SrtBookRepository(appModel.database);
+    // 重新定位 = 同一批文件挪了位置：按文件名回到原来的下标（BUG-6020），给用户看
+    // 的就是要写下的那个顺序。
+    final List<String> picked = await repository.relocationOrder(
+      book.uid,
+      selected,
+    );
+    if (!mounted) return;
+    // 选完即写库：多个文件时先让用户看一眼字幕会按什么顺序对应它们。
+    final bool orderConfirmed = await confirmAudiobookFileOrder(
+      context: context,
+      paths: picked,
+      title: t.audiobook_relocate_order_title,
+      message: t.audiobook_relocate_order_message,
+      confirmLabel: t.audiobook_relocate,
+      icon: FushiIcons.audiobook,
+    );
+    if (!orderConfirmed || !mounted) return;
     SrtBookRelocateResult result = await repository.relocateAudioPaths(
       book.uid,
       picked,
@@ -736,9 +1129,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       );
       if (!mounted) return;
     }
+    final List<String> written;
     switch (result) {
-      case SrtBookRelocated():
-        break;
+      case SrtBookRelocated(:final List<String> audioPaths):
+        written = audioPaths;
       case SrtBookRelocateCountChanged():
         // 已带 allowCountChange 重来，不会再回这个结果。
         return;
@@ -766,8 +1160,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       case SrtBookRelocateNotFound():
         return;
     }
-    book.audioPaths = picked;
-    book.audioRoot = null;
+    book
+      ..audioPaths = written
+      ..audioRoot = null
+      ..storedAudioRoot = null;
     if (mounted) {
       _refreshSrtBooks();
       _rebuild(() {});
@@ -1323,7 +1719,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           db,
         ).findByUid(key.substring(4));
         if (book == null) continue;
-        if (await resolveAudiobookHasLocalFiles(book.audioPaths)) return true;
+        if (await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          fromFolderScan: book.audioFromFolderScan,
+        )) {
+          return true;
+        }
         if (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: db,
@@ -1652,7 +2053,10 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
 
   Future<void> _confirmDeleteSrtBook(SrtBook book) async {
     final bool hasLocalFiles =
-        await resolveAudiobookHasLocalFiles(book.audioPaths) ||
+        await resolveAudiobookHasLocalFiles(
+          book.audioPaths,
+          fromFolderScan: book.audioFromFolderScan,
+        ) ||
         (book.bookKey.isNotEmpty &&
             await ReaderFushiSource.instance.hasLocalFiles(
               db: appModel.database,
@@ -1752,20 +2156,22 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         .startBackgroundListening(bookKey);
     if (!mounted) return;
     switch (result) {
-      case BackgroundListenResult.started:
+      case BackgroundListenStarted():
         break;
-      case BackgroundListenResult.noAudio:
+      case BackgroundListenNoAudio():
         FushiToast.show(
           msg: t.floating_lyric_no_audio,
           severity: ToastSeverity.error,
         );
-        break;
-      case BackgroundListenResult.loadFailed:
+      case BackgroundListenAudioIncomplete(
+        :final AudiobookLaunchAudioIncomplete refusal,
+      ):
+        showAudiobookAudioIncomplete(refusal);
+      case BackgroundListenLoadFailed():
         FushiToast.show(
           msg: t.audiobook_load_error,
           severity: ToastSeverity.error,
         );
-        break;
     }
     _rebuild(() {});
   }
@@ -1837,15 +2243,20 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     _rebuild(() {});
   }
 
-  /// 书卡菜单「查看统计」：关掉菜单后按本书身份反查统计（书 / 漫画同走 bookKey）。
-  Future<void> _openItemStatistics(MediaItem item, String bookKey) async {
+  /// 书卡 / 字幕书卡菜单「查看统计」：关掉菜单后按本书身份反查统计。[mediaKeys] 是
+  /// 书域统计身份（书 / 漫画是 bookKey，字幕书再加 uid：后台听书时钟对字幕书按 uid
+  /// 记账，见 `SessionBookInfo.studyMediaKey`）。
+  Future<void> _openItemStatistics(
+    MediaItem item,
+    Set<String> mediaKeys,
+  ) async {
     Navigator.pop(context);
     await showMediaItemStatsDialog(
       context,
       database: appModel.database,
       target: MediaItemStatsTarget(
         mediaKind: kActivityMediaBook,
-        mediaKeys: <String>{bookKey},
+        mediaKeys: mediaKeys,
         title: item.title,
       ),
     );
@@ -1907,11 +2318,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     );
   }
 
-  /// 重置阅读状态之后：书列表（进度）、最近阅读时刻、读完集合与书架映射一起重取。
+  /// 重置阅读状态之后：书列表（进度）、最近阅读时刻与书架映射一起重取；读完集合是
+  /// drift watch 流（completedEpubBookKeysProvider），清标记后自己推新值。
   void _afterReadingStateReset() {
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     ref.invalidate(bookLastReadAtProvider);
-    ref.invalidate(completedEpubBookKeysProvider);
     _shelfMapsFuture = _loadShelfMaps();
     _rebuild(() {});
   }
@@ -2026,8 +2437,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       appModel: appModel,
       allowedExtensions: audioExtensions,
     );
-    paths.sort(compareAudioFilePath);
-    return paths;
+    return orderAudiobookFiles(paths);
   }
 
   Future<void> _openAudiobookImport(MediaItem item, String bookKey) async {

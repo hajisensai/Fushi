@@ -1,10 +1,7 @@
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import '../../tool/i18n_sync.dart';
+import '../../tool/i18n_source.dart';
 
 /// 守卫 BUG-4505：非中文界面里冒出简体中文。
 ///
@@ -49,14 +46,7 @@ const String _simplifiedOnlyChars =
 
 final RegExp _han = RegExp(r'[㐀-䶿一-鿿豈-﫿]');
 
-Map<String, dynamic> _readLocale(String locale) {
-  final String name = locale == 'en'
-      ? 'strings.i18n.json'
-      : 'strings_$locale.i18n.json';
-  final File file = File(p.join(Directory.current.path, 'lib', 'i18n', name));
-  expect(file.existsSync(), isTrue, reason: '$name 应存在于 ${file.path}');
-  return jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-}
+Map<String, dynamic> _readLocale(String locale) => appI18nTable(locale);
 
 Set<String> _hanCharsOf(String value) =>
     _han.allMatches(value).map((RegExpMatch m) => m.group(0)!).toSet();

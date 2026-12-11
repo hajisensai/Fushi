@@ -1,0 +1,15 @@
+## BUG-5940 · 浏览器全选一万多条笔记「更改笔记类型」：每改一次映射内存再涨一截，涨到 8.7 GB 后闪退
+- **报告**：2026-11-30（用户转述：Windows，全选 10914 条 Fushi 卡片笔记 → 更改笔记类型，CPU 79% / 内存 92%（Fushi 8.7 GB），随后闪退；平时 Fushi 约 500 MB；「每改一次映射，占用就更大」）
+- **真实性**：✅ 真 bug，按用户规模复现（10914 条合成 Fushi 卡片笔记，每条约 37 KB 字段正文）：建库后 517 MB → 打开页面 1.3 GB → 6 次快速改映射 5.4 GB（峰值 6.0 GB），每次慢速改映射约 1.46 GB、约 10 秒。根因（修前行号）：
+  - `packages/fushi_engine/lib/srs/srs_note_type_store.dart:826`（`SrsNoteTypeSessionOps.sourceTypeOf`）只为认出共同的源类型就 `notes(noteIds)` 整批物化笔记（内核 `read note_views`：每条笔记的全部修改行 + 字段正文，`native/fushi_fsrs/src/store/gen4/cmd/reads.rs` `note_views`）；远程复习时这一整批视图还要经线搬到客户端。
+  - `srs_note_type_store.dart:644`（`storePreviewNoteTypeChange`）再整批物化一遍、按 `srsPlanNoteTypeChange` 给每条笔记算出全部新字段值，整批计划留在 `SrsNoteTypeChangePreview.plans` 里——而页面只用「会丢掉几张卡」这一个数，它只取决于卡片与模板映射，与字段正文无关。远程复习的回包（`srs_remote_store.dart` `noteTypeChange`）把整批计划连同全部新字段值过线。
+  - `fushi/lib/src/pages/implementations/srs/srs_change_note_type_page.dart:109`（`_update`）连**字段**映射的每次改动都重跑整批预演；`_previewSeq` 只丢弃过期结果、不取消在途的预演，读命令在 `SrsCoreWorkers` 工作池里并行，快速改几次映射就有几份整批物化同时在内存里。
+  - `srs_note_type_store.dart:701`（`_changeNoteTypeLocal`）执行时又整批物化一遍、攒出整批 `List<SrsEditSpec>` 交给 `writeChange`。BUG-5176 已把旧 Lapis 迁移的同一机制收进内核 `writeRetype`，其备注里点名的这条通用路径当时未改。
+- **[x] ① 已修复** — 「更改笔记类型」三段都不再在 Dart 侧物化笔记：
+  - 认源类型提升为复习会话能力 `SrsCollection.sourceTypeOf`：本机库按块只读笔记缓存的 ID / 类型两列（`storeSourceTypeOf`，没对上的 ID 才问一次规范 ID）；远程库新增只增的目录操作 `sourceTypeOf`（回类型引用，或说明「类型不一」/「笔记不存在」，客户端抛与本机相同的 `ArgumentError`）。
+  - 预演只读卡片缓存的几列，按块算（卡的去向抽成 `fushi_srs` 的 `srsPlanCardLinks`，`srsPlanNoteTypeChange` 复用它），`SrsNoteTypeChangePreview` 只有 `linkedCards` / `droppedCards` 计数，不再接 `fieldMap`、不再有 `plans` / `edits`；远程回包同样只搬计数（线格式第 5 代尚未进任何正式版，就地改形状，金样已更新）。
+  - 执行改走内核 `writeRetype`（逐块读、算、写，同 BUG-5176），Dart 只给类型层面的计划。
+  - 页面只在换目标类型、改模板映射时重算预演，改字段映射不再触发。
+  - 修后同一探针：打开页面 + 6 次快速改映射 + 执行，见 PR 描述的前后对比。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/srs/srs_change_note_type_scale_test.dart`：205 条笔记（跨内核一块 200 条的边界）认源类型、预演、执行三段 Dart 侧单次物化笔记数都为 0（`srsDebugMaxNotesPerRead`），分块与整块结果相同，类型不一 / 笔记不存在照旧抛 `ArgumentError`，执行后字段按映射对调、复习历史随迁。写入结果与修前 Dart 算法逐条相同由 `srs_bulk_ops_equivalence_test.dart`「更改笔记类型」钉住（现在比的是内核路径）；`srs_write_preread_cost_test.dart` 换笔记类型的语句数 3 → 2；远程往返 `fushi/test/srs/srs_remote_review_test.dart`；线格式金样 `srs_collection_ops_test.dart` / `srs_remote_store_test.dart`。
+- **备注**：同一机制（`SrsDbStore.notes()` 收齐整批视图）在别处还有：撤销记录器 `_currentValues`（批量删笔记 / 改标签）、`srsBatchEditTags`、批量改字段 / 查找替换 `_plan`、删字段前的 `notesWithFieldContent`、远程 `notes` 操作无上限、apkg / 捐赠导出、CSV 导入、AnkiConnect 批量动作。需要按类改（`notes()` 结构上不再能整批收齐 + 守卫），波及面跨多个模块，另行拍板，不在本条范围。

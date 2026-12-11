@@ -59,6 +59,13 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.todayReviews,
     SrsRemoteWire.todayReviewsFrom,
   ),
+  dueCost<void, SrsDueCosts>(
+    'dueCost',
+    _noArgs,
+    _noReq,
+    SrsRemoteWire.dueCost,
+    SrsRemoteWire.dueCostFrom,
+  ),
   deckSummary<String, SrsDeckSummary?>(
     'deckSummary',
     _deckArgs,
@@ -119,10 +126,12 @@ enum SrsCollectionOp<Req, Res> {
     SrsRemoteWire.preview,
     SrsRemoteWire.previewFrom,
   ),
+
+  /// 笔记的物化视图；一次至多 [kSrsNoteViewsMax] 个不同的 ID（[SrsCollection.notes] 的同一上限，客户端按块问）。
   notes<List<String>, List<SrsKernelView>>(
     'notes',
     _idsArgs,
-    _idsReq,
+    _noteViewsReq,
     _viewsRes,
     SrsRemoteWire.kernelViewsFrom,
   ),
@@ -186,6 +195,24 @@ enum SrsCollectionOp<Req, Res> {
     _asIs,
     _optStringsFrom,
   ),
+
+  /// 卡 id → 此刻 RWKV 回忆率（只有有限值）；null = RWKV 用不了。
+  instantRecallNow<void, Map<String, double>?>(
+    'instantRecallNow',
+    _noArgs,
+    _noReq,
+    _asIs,
+    _optDoubleMapFrom,
+  ),
+
+  /// 一张按 RWKV 排队的卡在各个时刻的 RWKV 回忆率（与请求的时刻同序）；null = 画不了。
+  instantRecallAt<SrsRecallAtRequest, List<double>?>(
+    'instantRecallAt',
+    _recallAtArgs,
+    _recallAtReq,
+    _asIs,
+    _optDoublesFrom,
+  ),
   previewNoteTypeChange<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>(
     'previewNoteTypeChange',
     _typeChangeArgs,
@@ -222,6 +249,26 @@ enum SrsCollectionOp<Req, Res> {
     _idsOfTypeReq,
     _asIs,
     SrsRemoteWire.stringsFrom,
+  ),
+
+  /// 「更改笔记类型」认源类型：回类型引用，或说明为什么认不出（类型不一、笔记不存在）——客户端据此抛与本机库相同的
+  /// [ArgumentError]（主机的异常过线只剩一个 400，分不出这两种情况）。
+  sourceTypeOf<List<String>, SrsRemoteSourceType>(
+    'sourceTypeOf',
+    _idsArgs,
+    _idsReq,
+    SrsRemoteWire.sourceType,
+    SrsRemoteWire.sourceTypeFrom,
+  ),
+
+  /// 笔记的类型 / 标签 / 删除 / 创建时刻（[SrsCollection.noteStates]，不带正文）；一次至多 [kSrsEntityViewsBatchMax]
+  /// 个 ID，客户端分批。
+  noteStates<List<String>, Map<String, SrsNoteState>>(
+    'noteStates',
+    _idsArgs,
+    _canonicalReq,
+    SrsRemoteWire.noteStates,
+    SrsRemoteWire.noteStatesFrom,
   ),
 
   /// 浏览命令是查询会话（结果可能很大），不进幂等缓存；浏览里的批量改走写操作。请求里的命令只能是内核目录里
@@ -513,6 +560,7 @@ typedef SrsStudyQuery = ({
   Set<String> exclude,
   SrsCustomStudy? custom,
 });
+typedef SrsRecallAtRequest = ({String cardId, List<int> atMs});
 typedef SrsExpandFieldsRequest = ({
   Map<String, String> fields,
   bool dropMissing,
@@ -610,6 +658,12 @@ Map<String, Object?> _idsArgs(List<String> ids) => <String, Object?>{
 };
 List<String> _idsReq(_Args a) => a.strings('ids');
 
+List<String> _noteViewsReq(_Args a) {
+  final List<String> ids = a.strings('ids');
+  if (ids.toSet().length > kSrsNoteViewsMax) _badRequest();
+  return ids;
+}
+
 List<String> _canonicalReq(_Args a) {
   final List<String> ids = a.strings('ids');
   if (ids.length > kSrsEntityViewsBatchMax) _badRequest();
@@ -641,6 +695,19 @@ SrsEntityRef? _conflictReq(_Args a) {
   final String? id = a.optStr('entityId');
   return id == null ? null : (kind: a.kind('entityKind'), id: id);
 }
+
+Map<String, Object?> _recallAtArgs(SrsRecallAtRequest r) => <String, Object?>{
+  'cardId': r.cardId,
+  'at': r.atMs,
+};
+SrsRecallAtRequest _recallAtReq(_Args a) => (
+  cardId: a.str('cardId'),
+  atMs: <int>[
+    for (final Object? v
+        in (a.raw('at') as List<Object?>?) ?? const <Object?>[])
+      (v! as num).toInt(),
+  ],
+);
 
 Map<String, Object?> _expandArgs(SrsExpandFieldsRequest r) => <String, Object?>{
   'fields': r.fields,
@@ -901,6 +968,20 @@ bool _boolFrom(Object? json) => json == true;
 
 List<String>? _optStringsFrom(Object? json) =>
     json == null ? null : SrsRemoteWire.stringsFrom(json);
+
+List<double>? _optDoublesFrom(Object? json) => json == null
+    ? null
+    : <double>[
+        for (final Object? v in json as List<Object?>) (v! as num).toDouble(),
+      ];
+
+Map<String, double>? _optDoubleMapFrom(Object? json) => json == null
+    ? null
+    : <String, double>{
+        for (final MapEntry<String, Object?> e
+            in (json as Map<String, Object?>).entries)
+          e.key: (e.value! as num).toDouble(),
+      };
 
 Object? _viewsRes(List<SrsKernelView> views) => <Object?>[
   for (final SrsKernelView v in views) SrsRemoteWire.kernelView(v),

@@ -186,11 +186,34 @@ final Set<String> kDistCapabilityTags = <String>{
   for (final DistHostExecutable e in kDistHostExecutables) e.capability,
 };
 
+/// The tag of a suite whose own tester takes several GB (a guard that
+/// parses the whole repo's sources into syntax trees), declared in
+/// dart_test.yaml. Not a capability -- any node runs it -- but its memory
+/// weight ([SuiteRequirement.memHeavy], [kDistMemHeavySuiteMb]): batches
+/// are cut so that no more of them than the node's ceiling holds run in
+/// one `flutter test` (sched_policy.dart schedMemHeavyMost). BUG-5993: five
+/// such guards in one `--concurrency=5` batch took it past the 12 GB
+/// ceiling on self-mac every time, since a batch was booked by its size
+/// alone.
+const String kDistMemHeavyTag = 'mem-heavy';
+
+/// What one [kDistMemHeavyTag] suite adds to its batch while it runs, in
+/// MB (BUG-5993, self-mac 2026-12-07..09: a batch holding one of the five
+/// whole-repo AST guards peaked at 7-9 GB, against ~3.5 GB of flutter_tools
+/// and light testers: 4-5.5 GB each).
+const int kDistMemHeavySuiteMb = 5120;
+
+/// What a test batch takes with no [kDistMemHeavyTag] suite in it, in MB:
+/// flutter_tools and its frontend (~3.3 GB, heavy_budget.dart) and the
+/// light testers beside it.
+const int kDistTestBatchBaseMb = 4096;
+
 /// Where one suite has to run, derived from its source text.
 class SuiteRequirement {
   const SuiteRequirement({
     this.platforms = const <DistPlatform>{},
     this.capabilities = const <String>{},
+    this.memHeavy = false,
   });
 
   /// Empty: once, on any worker. Otherwise once on *each* listed platform
@@ -199,6 +222,10 @@ class SuiteRequirement {
 
   /// Every one of these must be among the worker's capabilities.
   final Set<String> capabilities;
+
+  /// The suite carries [kDistMemHeavyTag]: its tester alone takes
+  /// [kDistMemHeavySuiteMb].
+  final bool memHeavy;
 }
 
 /// Reads the platform gates and capability tags out of a test file.
@@ -281,12 +308,14 @@ SuiteRequirement scanSuiteRequirement(String source) {
       ..addAll(narrowed.isEmpty ? admitted : narrowed);
   }
   final Set<String> capabilities = <String>{};
+  bool memHeavy = false;
   void addTags(Iterable<_Tok> value) {
     for (final _Tok t in value) {
       final String? tag = t.string;
       if (tag != null && kDistCapabilityTags.contains(tag)) {
         capabilities.add(tag);
       }
+      if (tag == kDistMemHeavyTag) memHeavy = true;
     }
   }
 
@@ -316,7 +345,11 @@ SuiteRequirement scanSuiteRequirement(String source) {
     }
   }
   capabilities.addAll(_hostExecutablesStarted(toks));
-  return SuiteRequirement(platforms: platforms, capabilities: capabilities);
+  return SuiteRequirement(
+    platforms: platforms,
+    capabilities: capabilities,
+    memHeavy: memHeavy,
+  );
 }
 
 /// One test's own platform gate: a `testOn:` or a `skip:` named argument,
@@ -1424,7 +1457,11 @@ SuiteRequirement applyDistPin(
   Set<DistPlatform>? pin,
 ) => pin == null
     ? scanned
-    : SuiteRequirement(platforms: pin, capabilities: scanned.capabilities);
+    : SuiteRequirement(
+        platforms: pin,
+        capabilities: scanned.capabilities,
+        memHeavy: scanned.memHeavy,
+      );
 
 /// Cost model of one suite inside a `flutter test` process, in "weight"
 /// milliseconds: its CI-measured run time plus the compile + tester start-up
@@ -1441,6 +1478,7 @@ class DistUnit {
     required this.weightMs,
     this.platform,
     this.capabilities = const <String>{},
+    this.memHeavy = false,
   });
 
   /// Suite path relative to `fushi/` (`test/...`).
@@ -1450,6 +1488,9 @@ class DistUnit {
   /// Null: any platform.
   final DistPlatform? platform;
   final Set<String> capabilities;
+
+  /// [SuiteRequirement.memHeavy].
+  final bool memHeavy;
 
   bool get pinned => platform != null || capabilities.isNotEmpty;
 
@@ -1479,6 +1520,7 @@ List<DistUnit> distUnits({
         weightMs: weights[path]! + kDistSuiteOverheadMs,
         platform: platform,
         capabilities: requirements[path]?.capabilities ?? const <String>{},
+        memHeavy: requirements[path]?.memHeavy ?? false,
       ),
 ];
 

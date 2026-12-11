@@ -30,7 +30,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupEntryMatchedText;
+    show WordAudioRequest;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
@@ -601,7 +601,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _resultWebViewKey,
       lookupContext: () => _resultLookupContext,
       sentenceSection: _capturedSentenceSection,
-    )?.call(index, handoff.matched, handoff.expression, handoff.reading);
+    )?.call(index, handoff.matched, handoff.expression, handoff.wordAudio);
   }
 
   /// 主窗结果里没有这个词条（两边词典配置不同步、读音对不上之类）。结果已经摆在
@@ -704,12 +704,14 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   @override
   bool onDictionaryPopupInputToken(String token) {
     // 首页分派计划含 universal 层（「返回上一级」就在那里）。
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.home,
     );
-    if (action != ShortcutAction.globalBack) return false;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (hit.action != ShortcutAction.globalBack) return false;
     if (!_escapeMinimizesWindow) return false;
     unawaited(_minimizeWindowFromLookupPage());
     return true;
@@ -1997,10 +1999,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           final entry = result.entries.first;
           if (entry.word.isNotEmpty) {
             autoReadWord(
-              entry.word,
-              entry.reading,
+              WordAudioRequest.fromEntry(entry),
               popupState: () => _resultWebViewKey.currentState,
-              matched: lookupEntryMatchedText(entry),
             );
           }
         }
@@ -2216,6 +2216,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                       ),
                       DictionaryPopupWebView(
                         key: _resultWebViewKey,
+                        // 结果区是查词页的正文、不是弹窗：弹窗动作只作用于从它点出来的
+                        // 浮层栈（[SharedLookupPopupHost] 的 controller 登记）。它若也
+                        // 登记，查词页一有结果就算「弹窗可见」，键盘 / 手柄的弹窗键会
+                        // 落到结果区而不是盖在上面的浮层。
+                        shortcutRouting: DictionaryPopupShortcutRouting.none,
                         result: _result!,
                         // TODO-617：顶层查词把 WebView 局部 localRect 经结果 WebView 的 render box
                         // localToGlobal 映成屏幕坐标（popupWordScreenRect），与根 Overlay 弹窗同系。
@@ -2370,6 +2375,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             // 弹窗可见时 barrier 吃掉全部指针，页面根收不到——「浮窗矩形
             // 之外」按鼠标非主键这半边只能在这里接（见钩子文档）。
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,

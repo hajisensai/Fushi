@@ -29,6 +29,7 @@ final class LibraryHostModules {
     required this.manga,
     required this.mangaChapterProgress,
     required this.livePositionWrite,
+    required this.progressOnly,
     required this.pdfBooks,
     required this.tombstones,
     required this.peerPushDeletionGate,
@@ -51,6 +52,7 @@ final class LibraryHostModules {
     required this.videoMetadataOrdering,
     required this.tags,
     required this.mediaLinks,
+    required this.bookFinishMarks,
     required this.manifestBodies,
     required this.streamVideos,
     required this.onlineItems,
@@ -78,6 +80,9 @@ final class LibraryHostModules {
 
   /// live 位置写入的结果回执与前置条件（BUG-4431）。
   final HostSlot<LivePositionWriteHost> livePositionWrite;
+
+  /// 替对端记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录）。
+  final HostSlot<ProgressOnlyHost> progressOnly;
 
   /// 收下对端推来的 PDF 书。
   final HostSlot<PdfBookImportHost> pdfBooks;
@@ -145,6 +150,9 @@ final class LibraryHostModules {
   /// 作品图谱清单。
   final HostSlot<MediaLinkSyncHost> mediaLinks;
 
+  /// 书的读完标记清单（BUG-5948）。
+  final HostSlot<BookFinishMarkSyncHost> bookFinishMarks;
+
   /// 清单体的引擎侧整包编码。
   final HostSlot<HostManifestBodyHost> manifestBodies;
 
@@ -161,6 +169,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.manga', manga),
     HostSlotEntry('library.mangaChapterProgress', mangaChapterProgress),
     HostSlotEntry('library.livePositionWrite', livePositionWrite),
+    HostSlotEntry('library.progressOnly', progressOnly),
     HostSlotEntry('library.pdfBooks', pdfBooks),
     HostSlotEntry('library.tombstones', tombstones),
     HostSlotEntry('library.peerPushDeletionGate', peerPushDeletionGate),
@@ -183,6 +192,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.videoMetadataOrdering', videoMetadataOrdering),
     HostSlotEntry('library.tags', tags),
     HostSlotEntry('library.mediaLinks', mediaLinks),
+    HostSlotEntry('library.bookFinishMarks', bookFinishMarks),
     HostSlotEntry('library.manifestBodies', manifestBodies),
     HostSlotEntry('library.streamVideos', streamVideos),
     HostSlotEntry('library.onlineItems', onlineItems),

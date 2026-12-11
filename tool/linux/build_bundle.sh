@@ -57,6 +57,8 @@ pubspec_version="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' fus
 version="${FUSHI_BUILD_NAME:-$pubspec_version}"
 build_args=(--build-name "$version" --dart-define="FUSHI_BUILD_VERSION=$version")
 [[ -n "${FUSHI_BUILD_NUMBER:-}" ]] && build_args+=(--build-number "$FUSHI_BUILD_NUMBER")
+# Discord activity application id (public value; unset = feature not offered in this build).
+[[ -n "${FUSHI_DISCORD_APP_ID:-}" ]] && build_args+=(--dart-define="FUSHI_DISCORD_APP_ID=$FUSHI_DISCORD_APP_ID")
 (cd fushi && rm -rf build/linux && flutter build linux --release --no-pub "${build_args[@]}")
 
 BUNDLE=/src/fushi/build/linux/x64/release/bundle
@@ -102,6 +104,21 @@ if [[ "$missing" != 0 ]]; then
   echo "bundle is missing required pieces (see MISS above)" >&2
   exit 1
 fi
+
+step "unwinder load order (BUG-5961)"
+# libflutter_linux_gtk.so exports part of LLVM libunwind's _Unwind_* ABI. If it
+# precedes libgcc_s in the executable's DT_NEEDED list, every C++ exception in
+# g++-built code (plugins, runner) ends in std::terminate, even when caught
+# (fushi/linux/runner/CMakeLists.txt links libgcc_s first for that reason).
+needed="$(readelf -d "$BUNDLE/fushi" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+gcc_at="$(grep -n -x 'libgcc_s.so.1' <<<"$needed" | sed -n 1p | cut -d: -f1)"
+flutter_at="$(grep -n -x 'libflutter_linux_gtk.so' <<<"$needed" | sed -n 1p | cut -d: -f1)"
+if [[ -z "$gcc_at" || -z "$flutter_at" || "$gcc_at" -gt "$flutter_at" ]]; then
+  echo "fushi must list libgcc_s.so.1 before libflutter_linux_gtk.so in DT_NEEDED; got:" >&2
+  echo "$needed" >&2
+  exit 1
+fi
+echo "ok   libgcc_s.so.1 (#$gcc_at) before libflutter_linux_gtk.so (#$flutter_at)"
 
 step "unresolved shared-library dependencies (should be only distro runtime deps)"
 find "$BUNDLE" -maxdepth 2 -type f \( -name 'fushi' -o -name '*.so*' \) -print0 \

@@ -85,6 +85,7 @@ class MangaBakaSeries {
     this.startDate,
     this.rating,
     this.genres = const <String>[],
+    this.aniListId,
   });
 
   /// 简介纯文本（源站是英文 Markdown，已去掉强调 / 链接标记，见
@@ -141,6 +142,10 @@ class MangaBakaSeries {
   /// 系列主封面。
   final MangaBakaRawImage? cover;
 
+  /// MangaBaka 给这个系列记的 AniList media id（`source.anilist.id`）；没有为 null。
+  /// 「获取各卷封面与横幅」在 MangaBaka 没有横幅时按它去 AniList 取横幅，不按标题猜。
+  final int? aniListId;
+
   bool get isMerged => state == 'merged' && mergedWith != null;
 
   /// 成人向（不自动采用，见 book_art_matcher）。
@@ -195,6 +200,8 @@ class MangaBakaSeries {
     final Object? published = json['published'];
     final num? rating = _num(json['rating']);
     final String? description = _string(json['description']);
+    final Object? source = json['source'];
+    final Object? aniList = source is Map ? source['anilist'] : null;
     return MangaBakaSeries(
       id: id,
       state: _string(json['state']) ?? 'active',
@@ -216,6 +223,7 @@ class MangaBakaSeries {
       startDate: published is Map ? _string(published['start_date']) : null,
       rating: rating == null || rating <= 0 ? null : rating / 10,
       genres: _strings(json['genres']),
+      aniListId: aniList is Map ? _positiveInt(aniList['id']) : null,
     );
   }
 }
@@ -385,6 +393,11 @@ int? _int(Object? value) => switch (value) {
   final int v => v,
   final num v => v.toInt(),
   final String v => int.tryParse(v.trim()),
+  _ => null,
+};
+
+int? _positiveInt(Object? value) => switch (_int(value)) {
+  final int v when v > 0 => v,
   _ => null,
 };
 

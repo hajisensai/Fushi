@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 查词弹窗静态设置段的**去重完整性**守卫。
@@ -32,10 +33,9 @@ void main() {
     final Directory libDir = Directory('lib');
     expect(libDir.existsSync(), isTrue, reason: '必须在 fushi/ 下跑（工作目录应含 lib/）');
 
-    final List<File> callers = <File>[];
-    for (final FileSystemEntity entity in libDir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String src = entity.readAsStringSync();
+    final List<SourceFile> callers = <SourceFile>[];
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String src = entity.text;
       if (!containsCodeLine(src, 'buildStackRenderScript(')) continue;
       // 跳过定义处本身（它声明返回类型，调用点不会）。
       if (containsCodeLine(src, 'StackRenderScript buildStackRenderScript(')) {
@@ -52,8 +52,8 @@ void main() {
           '此时必须回来按行为重新推导扫描面，而不是让它静默通过',
     );
 
-    for (final File caller in callers) {
-      final String src = caller.readAsStringSync();
+    for (final SourceFile caller in callers) {
+      final String src = caller.text;
       final String path = caller.path;
       expect(
         containsCodeLine(src, '.commit('),

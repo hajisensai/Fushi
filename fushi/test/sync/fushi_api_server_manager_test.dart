@@ -27,10 +27,8 @@ class _FakeLookup implements FushiRemoteLookupService {
     required int maximumTerms,
   }) async => null;
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 void main() {

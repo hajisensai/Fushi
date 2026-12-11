@@ -129,8 +129,13 @@ class MediaCollectionGridDetailPage extends StatefulWidget {
     this.aiClientFactory,
     this.artScrape,
     this.trackingSection,
+    this.onPickBanner,
     super.key,
   });
+
+  /// 「横幅…」：弹面板给合集挑横版背景（附加图组 backdrop，用户选的上来源锁），
+  /// 返回横幅是否变了。null = 不出入口（宿主没装配）。
+  final Future<bool> Function()? onPickBanner;
 
   /// The card's "Tracking" section under its members (series links of book
   /// and manga cards: one link counts every volume). Null = none (tracking
@@ -281,14 +286,6 @@ class _MediaCollectionGridDetailPageState
   String? _backdropPath;
   String? _logoPath;
 
-  /// 「获取各卷封面与横幅」下到的系列横幅（[BookArtStore.backdropForCollection]，
-  /// 成员多数票那张；只有书 / 漫画合集、且确实下到过才非 null）。合集自己没有
-  /// 背景图时它顶上 hero 背景带。[_reload] 与刮削层变更时重算，build 零 IO。
-  String? _artBannerPath;
-
-  /// 正在监听的刮削层变更（[CollectionArtScrape.changes]）；没传 [artScrape] 为 null。
-  Listenable? _artChanges;
-
   /// 全部标签（筛选面板取名 / 色）与合集自身的标签（hero）。
   List<BookTagRow> _allTags = const <BookTagRow>[];
   List<BookTagRow> _collectionTags = const <BookTagRow>[];
@@ -329,31 +326,8 @@ class _MediaCollectionGridDetailPageState
     } else {
       onTeardown(() {}, slot: #memberInfo);
     }
-    final Listenable? artChanges = widget.artScrape?.changes;
-    _artChanges = artChanges;
-    if (artChanges != null) {
-      listenTo(artChanges, _onArtStoreChanged, slot: #artChanges);
-    } else {
-      onTeardown(() {}, slot: #artChanges);
-    }
     _reload();
   }
-
-  /// 刮削层写入 / 清除（本页按钮、ops 路由、单本编辑弹窗都走它）后重算横幅。
-  void _onArtStoreChanged() => unawaited(_refreshArtBanner());
-
-  /// 按当前成员重算横幅；算完时成员已被 [_reload] 换掉就丢弃（那次 reload 自带横幅）。
-  Future<void> _refreshArtBanner() async {
-    if (!mounted) return;
-    final List<MediaCollectionItemRow> rows = _rows;
-    final String? next = await _artBannerFor(rows);
-    if (!mounted || !identical(rows, _rows)) return;
-    if (next != _artBannerPath) setState(() => _artBannerPath = next);
-  }
-
-  /// [rows] 里书成员的合集横幅路径；没有刮削层 / 没下到为 null。
-  Future<String?> _artBannerFor(List<MediaCollectionItemRow> rows) async =>
-      (await widget.artScrape?.bannerFor(rows))?.path;
 
   void _onMemberInfoChanged() {
     if (mounted) setState(() {});
@@ -369,16 +343,6 @@ class _MediaCollectionGridDetailPageState
       } else {
         onTeardown(() {}, slot: #memberInfo);
       }
-    }
-    final Listenable? changes = widget.artScrape?.changes;
-    if (!identical(changes, _artChanges)) {
-      _artChanges = changes;
-      if (changes != null) {
-        listenTo(changes, _onArtStoreChanged, slot: #artChanges);
-      } else {
-        onTeardown(() {}, slot: #artChanges);
-      }
-      unawaited(_refreshArtBanner());
     }
   }
 
@@ -428,7 +392,6 @@ class _MediaCollectionGridDetailPageState
       images,
       MediaImageKind.logo,
     );
-    final String? artBannerPath = await _artBannerFor(rows);
     CollectionMemberSort? savedSort;
     if (!_sortPrefLoaded) {
       final String? raw = await db.getPref(
@@ -458,7 +421,6 @@ class _MediaCollectionGridDetailPageState
       _scrapeMeta = scrapeMeta;
       _backdropPath = backdropPath;
       _logoPath = logoPath;
-      _artBannerPath = artBannerPath;
       _loading = false;
       _selected.retainWhere(
         (String key) => rows.any(
@@ -468,7 +430,8 @@ class _MediaCollectionGridDetailPageState
     });
   }
 
-  /// [images] 里 [kind] 种类、position 最小且文件还在的那张的路径；没有为 null。
+  /// [images] 里 [kind] 种类、文件还在的第一张（用户选的优先，再按 position）的
+  /// 路径；没有为 null。
   static Future<String?> _firstExistingImage(
     List<MediaImageRow> images,
     MediaImageKind kind,
@@ -481,10 +444,11 @@ class _MediaCollectionGridDetailPageState
                   rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
             )
             .toList()
-          ..sort(
-            (MediaImageRow a, MediaImageRow b) =>
-                a.position.compareTo(b.position),
-          );
+          ..sort((MediaImageRow a, MediaImageRow b) {
+            // 用户在「横幅…」里选的那张（v187 段 8 来源锁）先于刮削的。
+            if (a.userChosen != b.userChosen) return a.userChosen ? -1 : 1;
+            return a.position.compareTo(b.position);
+          });
     for (final MediaImageRow row in rows) {
       final String path = rootRegistry.localPathOrEmpty(row.path);
       if (await File(path).exists()) return path;
@@ -899,6 +863,13 @@ class _MediaCollectionGridDetailPageState
               tooltip: t.collection_detail_save_order,
               onTap: () => _saveViewOrder(arranged),
             ),
+          if (widget.onPickBanner != null)
+            FushiIconButton(
+              key: const ValueKey<String>('collection_detail_banner'),
+              icon: FushiIcons.image,
+              tooltip: t.media_banner_action,
+              onTap: _pickBanner,
+            ),
           if (_artScrapeAvailable) ...<Widget>[
             FushiIconButton(
               icon: FushiIcons.imageSearch,
@@ -1096,6 +1067,13 @@ class _MediaCollectionGridDetailPageState
           icon: FushiIcons.download,
           onTap: () => _saveViewOrder(arranged),
         ),
+      if (widget.onPickBanner != null)
+        FushiIconButton(
+          key: const ValueKey<String>('collection_detail_header_banner'),
+          tooltip: t.media_banner_action,
+          icon: FushiIcons.image,
+          onTap: _pickBanner,
+        ),
       if (_artScrapeAvailable) ...<Widget>[
         FushiIconButton(
           key: const ValueKey<String>('collection_detail_art_scrape'),
@@ -1117,6 +1095,22 @@ class _MediaCollectionGridDetailPageState
         onTap: _delete,
       ),
     ];
+  }
+
+  bool _bannerOpen = false;
+
+  /// 「横幅…」：换了 / 移除了就重读合集图组（hero 背景）并通知宿主刷新书架色块。
+  Future<void> _pickBanner() async {
+    final Future<bool> Function()? pick = widget.onPickBanner;
+    if (pick == null || _bannerOpen) return;
+    _bannerOpen = true;
+    try {
+      if (!await pick() || !mounted) return;
+      widget.onChanged();
+      await _reload();
+    } finally {
+      _bannerOpen = false;
+    }
   }
 
   bool get _artScrapeAvailable {
@@ -1668,16 +1662,14 @@ class _MediaCollectionGridDetailPageState
   /// 会打开的那本）的刮削资料与横版海报；都没有为 null（头部保持原样）。只读
   /// [_reload] 预取的字段，零 IO。
   ///
-  /// 背景带优先级：合集自己的背景图 > 「获取各卷封面与横幅」下到的系列横幅
-  /// （[_artBannerPath]，用户在本合集上主动取的、系列级）> 借来那卷的背景图 >
-  /// 没有（hero 用封面模糊垫底）。
+  /// 背景带优先级：合集自己的背景图 > 借来那卷的背景图 > 没有（hero 用封面模糊
+  /// 垫底）；合集有资料行但没有背景图时文字资料用自己的、背景图照样借
+  /// （[fushiCollectionSeriesInfo]，与书架 / 首页同一口径）。「获取各卷封面与横幅」
+  /// 的系列横幅就贴在每卷的背景图上（BUG-6012），经借来那卷显示，与书详情页 /
+  /// 首页 / 书架同一份，本页不另读第二处。
   ({FushiSeriesMeta meta, String? summary})? _collectionSeries() {
     final String? backdropPath = _backdropPath;
     final String? logoPath = _logoPath;
-    final String? bannerPath = _artBannerPath;
-    final ImageProvider? banner = bannerPath == null
-        ? null
-        : resizedFileImage(File(bannerPath));
     final FushiSeriesMeta? own = collectionSeriesMeta(
       scrape: _scrapeMeta,
       backdrop: backdropPath == null
@@ -1686,26 +1678,14 @@ class _MediaCollectionGridDetailPageState
       logo: logoPath == null ? null : resizedFileImage(File(logoPath)),
       countLabel: null,
     );
-    if (own != null) {
-      final String? summary = _scrapeMeta?.summary?.trim();
-      return (
-        meta: own.backdrop == null && banner != null
-            ? own.withBackdrop(banner)
-            : own,
-        summary: summary == null || summary.isEmpty ? null : summary,
-      );
-    }
-    final ({FushiSeriesMeta meta, String? summary})? borrowed = widget
-        .collectionSeriesFallback
-        ?.call();
-    if (borrowed == null) {
-      return banner == null
-          ? null
-          : (meta: FushiSeriesMeta(backdrop: banner), summary: null);
-    }
-    final String? summary = borrowed.summary?.trim();
+    final FushiSeriesInfo? series = fushiCollectionSeriesInfo(
+      own: own == null ? null : (meta: own, summary: _scrapeMeta?.summary),
+      borrowed: () => widget.collectionSeriesFallback?.call(),
+    );
+    if (series == null) return null;
+    final String? summary = series.summary?.trim();
     return (
-      meta: banner == null ? borrowed.meta : borrowed.meta.withBackdrop(banner),
+      meta: series.meta,
       summary: summary == null || summary.isEmpty ? null : summary,
     );
   }
@@ -2469,7 +2449,7 @@ class _MemberListRow extends StatelessWidget {
     final CollectionMemberInfo? info = entry.info;
     final double? progress = info == null
         ? null
-        : (info.completed ? 1.0 : info.progress);
+        : (info.finished ? 1.0 : info.progress);
     final String? status = !showStatus || info == null
         ? null
         : switch (info.readStatus) {

@@ -92,7 +92,7 @@ AggregateOwnerCommand<(TransferableTypedData, String)>
 encodeLocalManifestCommand(HostedManifestKind<CanonicalJsonManifest> kind) =>
     (AggregateOwnerContext context) async {
       final Uint8List bytes = utf8.encode(
-        (await kind.loadLocal(context.db)).canonicalJson(),
+        (await kind.loadHostView(context.db)).canonicalJson(),
       );
       return (
         TransferableTypedData.fromList(<TypedData>[bytes]),
@@ -181,7 +181,7 @@ AggregateOwnerCommand<TransferableTypedData> applyIncomingLwwManifestCommand(
   final Object? session = context.session;
   context.session = null;
   await kind.apply(context.db, (session! as _DecodedIncoming).manifest);
-  final String json = (await kind.loadLocal(context.db)).canonicalJson();
+  final String json = (await kind.loadHostView(context.db)).canonicalJson();
   return TransferableTypedData.fromList(<TypedData>[utf8.encode(json)]);
 };
 

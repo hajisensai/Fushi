@@ -38,6 +38,7 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
+import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -55,6 +56,7 @@ import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 const String _kProfile = '01928c3e-0000-7000-8000-0000000000bb';
 
@@ -272,6 +274,7 @@ void main() {
     srsCardFaceBuilderProvider.overrideWithValue(
       (BuildContext context, SrsCardFace face) => SrsPlainCardFace(face: face),
     ),
+    completedEpubBookKeysOneShotOverride(),
     fushiBooksProvider.overrideWith((ref, language) async => <MediaItem>[]),
     bookLastReadAtProvider.overrideWith((ref) async => <String, int>{}),
     epubBookUidByKeyProvider.overrideWith((ref) async => <String, String>{}),
@@ -600,6 +603,54 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('$ds · 「做完还要多久」：计数 × 内核每卡用时，挂在大字下', (
+      WidgetTester tester,
+    ) async {
+      useSize(tester, const Size(1280, 900));
+      await tester.runAsync(() async {
+        await useSrs(target: SrsMiningTarget.srs);
+        await storeSrsOnly(const HomeWidgetSize(2, 1));
+        for (final String w in <String>['食べる', '飲む', '走る']) {
+          await store.createNote(
+            noteTypeId: store.lapisNoteTypeId,
+            fieldsById: <String, String>{
+              srsLapisFieldId(_kProfile, 'Expression'): w,
+              srsLapisFieldId(_kProfile, 'MainDefinition'): 'meaning',
+            },
+          );
+        }
+      });
+      await tester.pumpWidget(app(dashboard(), apple: apple));
+      await settle(tester);
+      final SrsDueCosts costs = (await tester.runAsync(store.dueCost))!;
+      // 还没有作答：每卡按默认用时（新卡 20 秒 + 一轮学习步 20 秒），也没有哪个顶层牌组有自己的一份。
+      expect(costs.all.samples, 0);
+      expect(costs.roots, isEmpty);
+      final List<SrsDeckSummary> decks = (await tester.runAsync(
+        store.deckSummaries,
+      ))!;
+      // 按顶层牌组各乘各的每卡用时（[SrsDueCosts.etaFor]），与只用整体那份的 3 张新卡相同。
+      final Duration total = costs.etaFor(decks);
+      expect(
+        total,
+        costs.all.etaFor(newCount: 3, learnCount: 0, reviewCount: 0),
+      );
+      final String expected = t.srs_due_eta_to_finish(
+        eta: formatSrsDueEta(total).long,
+      );
+      final Finder eta = find.descendant(
+        of: panel,
+        matching: find.byKey(const ValueKey<String>('home-srs-panel-eta')),
+      );
+      expect(eta, findsOneWidget);
+      expect(
+        tester.widget<Text>(eta).textSpan!.toPlainText(),
+        contains(expected),
+      );
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
     // 网格格子定高：封面网格（卡片外观）与拼贴（海报色块）都是骨架与加载完、
     // 有卡与没卡同一高度。宽网格 2×1 档（计数 + 开始按钮都挂）。
     for (final ShellContentLayout layout in ShellContentLayout.values) {
@@ -833,15 +884,11 @@ void main() {
                   isTrue,
                   reason: '$tag $name「$s」$r 超出卡片 $box',
                 );
-                // 自然宽度放得下（softWrap:false 的单行被横向挤掉也算截断）。
-                final TextPainter tp = TextPainter(
-                  text: p.text,
-                  textDirection: TextDirection.ltr,
-                  textScaler: p.textScaler,
-                  maxLines: 1,
-                )..layout();
-                final bool fitsOneLine = tp.width <= p.size.width + 0.5;
-                tp.dispose();
+                // 自然宽度放得下（softWrap:false 的单行被横向挤掉也算截断）。用段落自己量：行内图标
+                // （WidgetSpan）的尺寸只有段落知道，另起 TextPainter 量不了。
+                final bool fitsOneLine =
+                    p.getMaxIntrinsicWidth(double.infinity) <=
+                    p.size.width + 0.5;
                 expect(
                   fitsOneLine || p.maxLines != 1 || p.softWrap,
                   isTrue,

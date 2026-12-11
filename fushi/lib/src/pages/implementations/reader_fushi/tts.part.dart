@@ -21,9 +21,23 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   Future<TtsMediaVoice?> _ttsMediaVoice() async =>
       _ttsServices.voiceForMedia(await _ttsMediaVoiceScope());
 
+  /// 本书能不能进「有声书工作室」：与书架书卡 / 有声书卡菜单同一个判据
+  /// （[audiobookStudioAvailable]，BUG-5827）。听书入口（没挂有声书时）与有声书面板
+  /// （挂着有声书 / 朗读时）都按它露出工作室——以前只有听书入口有，挂上音频后顶栏
+  /// 按钮与快捷键 B 改开有声书面板，工作室就够不到了。
+  bool get _canOpenAudiobookStudio => audiobookStudioAvailable(
+    format: _session.format,
+    listeningEnabled: _moduleVisibility.isEnabled(ModuleId.listening),
+    bookKey: widget.bookKey,
+    subtitleBookUid: _audioCues.srtBookUid,
+  );
+
   /// 没挂有声书时听书入口（顶栏按钮 / 快捷键 B / 底栏）弹的选择。
   Future<void> _openListenEntry() async {
     if (!_moduleVisibility.isEnabled(ModuleId.listening)) return;
+    // 本书有录音有声书、只是缺了文件：先说清楚为什么没在播，再给朗读 / 导入入口。
+    final AudiobookLaunchAudioIncomplete? refusal = _audiobookLaunchRefusal;
+    if (refusal != null) showAudiobookAudioIncomplete(refusal);
     final TtsServices tts = _ttsServices;
     await tts.seedBuiltinVoiceIfUnset();
     final TtsMediaVoice? voice = await _ttsMediaVoice();
@@ -62,12 +76,13 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
             label: t.audiobook_tts_import_audiobook,
             icon: FushiIcons.importFile,
           ),
-          FushiChoiceOption<_ListenEntryChoice>(
-            value: _ListenEntryChoice.makeAudiobook,
-            label: t.audiobook_studio_title,
-            subtitle: t.audiobook_studio_hint,
-            icon: FushiIcons.audiobook,
-          ),
+          if (_canOpenAudiobookStudio)
+            FushiChoiceOption<_ListenEntryChoice>(
+              value: _ListenEntryChoice.makeAudiobook,
+              label: t.audiobook_studio_title,
+              subtitle: t.audiobook_studio_hint,
+              icon: FushiIcons.audiobook,
+            ),
         ],
       ),
     );

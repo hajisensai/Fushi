@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -12,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/source_guard.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-2969：合集详情页成员的右键 / 长按菜单曾是详情页自绘的「打开 / 移出」两项，
 /// 与书架书卡的菜单（标签 / 标记读完 / 删除 / 重命名…）不是一回事——合集内选不了
@@ -153,11 +156,100 @@ void main() {
     });
 
     test('卡片菜单含「标签」项（合集内也能选标签）', () {
+      // BUG-5827：书卡菜单委托给登记表构建点（书卡 / 有声书卡 / 合集成员卡同一个）。
       final String actions = methodBody(
         main,
         'List<DialogAction> _epubExtraActions(',
       );
-      expect(actions.contains('label: t.tag_label'), isTrue);
+      expect(actions.contains('_bookMenuActions('), isTrue);
+      final String build = methodBody(
+        books,
+        'List<DialogAction> _bookMenuAction(',
+      );
+      expect(build.contains('label: t.tag_label'), isTrue);
+    });
+
+    test('合集成员读完判据只有一处：_bookReadStatus → classifyShelfReadStatus', () {
+      final String helper = methodBody(
+        main,
+        'ShelfReadStatus _bookReadStatus(',
+      );
+      expect(
+        containsIdentifierCall(helper, 'classifyShelfReadStatus'),
+        isTrue,
+        reason: '读完判据必须与书架筛选 / 统计共用 classifyShelfReadStatus',
+      );
+      for (final String sig in <String>[
+        'CollectionMemberInfo? _collectionMemberInfo(',
+        'CollectionMemberInfo? _slotContinueInfo(',
+        'bool _matchesReadStatusFilter(',
+        'double? _collectionReadFraction(',
+      ]) {
+        expect(
+          containsIdentifierCall(methodBody(main, sig), '_bookReadStatus'),
+          isTrue,
+          reason: '$sig 必须经 _bookReadStatus 判读完，不另写一套',
+        );
+      }
+    });
+
+    test('读完集由 drift watch 驱动：写点不手动失效 provider、不手改镜像', () {
+      // 写点只写库；新值经 completedEpubBookKeysProvider（watch 流）推到 build 里的
+      // listen，由它同步 _completedBookKeys、重绘并通知合集详情页重算。
+      final RegExp assign = RegExp(r'_completedBookKeys\s*=(?!=)');
+      for (final String sig in <String>[
+        'Future<void> _toggleBookCompleted(',
+        'Future<void> _setCollectionMembersCompleted(',
+      ]) {
+        final String body = maskComments(methodBody(main, sig));
+        expect(
+          containsIdentifier(body, 'completedEpubBookKeysProvider'),
+          isFalse,
+          reason: '$sig 不该再手动失效 completedEpubBookKeysProvider',
+        );
+        expect(
+          assign.hasMatch(body),
+          isFalse,
+          reason: '$sig 不该手改 _completedBookKeys 镜像',
+        );
+      }
+      final String build = maskComments(methodBody(main, 'Widget build('));
+      final int listenAt = build.indexOf(
+        'ref.listen<AsyncValue<Set<String>>>(completedEpubBookKeysProvider',
+      );
+      expect(listenAt, isNonNegative);
+      final String listener = build.substring(listenAt, listenAt + 600);
+      expect(containsIdentifierCall(listener, '_rebuild'), isTrue);
+      expect(
+        containsIdentifierCall(listener, '_bumpMemberInfoRevision'),
+        isTrue,
+      );
+
+      final String source = maskComments(
+        File(
+          'lib/src/media/sources/reader_fushi_source.dart',
+        ).readAsStringSync(),
+      );
+      expect(
+        RegExp(
+          r'completedEpubBookKeysProvider\s*=\s*StreamProvider<Set<String>>',
+        ).hasMatch(source),
+        isTrue,
+      );
+      expect(source.contains('watchCompletedEpubBookKeys()'), isTrue);
+
+      // 按类：全 lib 不许再有人手动失效这条流（失效只会重订阅，掩盖漏推）。
+      final List<String> offenders = <String>[
+        for (final SourceFile f in dartSourcesUnder(
+          'lib',
+          generated: GeneratedSources.include,
+        ))
+          if (RegExp(
+            r'invalidate\(\s*completedEpubBookKeysProvider',
+          ).hasMatch(f.masked))
+            f.path,
+      ];
+      expect(offenders, isEmpty);
     });
   });
 }

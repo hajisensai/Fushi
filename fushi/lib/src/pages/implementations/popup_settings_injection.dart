@@ -17,6 +17,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -33,7 +34,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/popup_document_skin.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupWordAudioPlaysNatively;
+    show lookupWordAudioEntries, lookupWordAudioPlaysNatively;
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/dictionary_language_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -257,6 +258,7 @@ void debugResetDictionaryFontStyleMemo() {
 /// 「哪些字体算数、按什么语言分流」是同一判据（BUG-1868 那类分叉的教训）。
 typedef _DictionaryFontInputs = ({
   List<Map<String, dynamic>> fonts,
+  List<Map<String, dynamic>> uiFonts,
   List<String> allowedDirectories,
   List<DictionaryLanguageEntry> dictionaryLanguages,
   String defaultContentLanguage,
@@ -271,6 +273,8 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
   ProfileSettingsView? view,
 }) {
   final List<Map<String, dynamic>> fonts = settings.dictionaryFonts;
+  // 软件界面字体（appUi 目标）：弹窗里的界面文案节点用它，不吃词典字体。
+  final List<Map<String, dynamic>> uiFonts = settings.appUiFonts;
   final List<String> allowedDirectories = <String>[
     AppStorageArea.customFonts.pathUnder(appModel.appDirectory.path),
   ];
@@ -298,11 +302,12 @@ _DictionaryFontInputs _resolveDictionaryFontInputs(
       .join('|');
   return (
     fonts: fonts,
+    uiFonts: uiFonts,
     allowedDirectories: allowedDirectories,
     dictionaryLanguages: dictionaryLanguages,
     defaultContentLanguage: defaultContentLanguage,
     fingerprint:
-        '${DictionaryFontCss.fontListFingerprint(fonts, allowedDirectories: allowedDirectories)}|$languageFingerprint|$defaultContentLanguage',
+        '${DictionaryFontCss.fontListFingerprint(fonts, allowedDirectories: allowedDirectories)}|ui:${DictionaryFontCss.fontListFingerprint(uiFonts, allowedDirectories: allowedDirectories)}|$languageFingerprint|$defaultContentLanguage',
   );
 }
 
@@ -459,7 +464,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
       ) ??
       '';
   final String cacheKey =
-      '${inputs.fingerprint}|$lookupLanguage|${defaultTargetPlatform.name}';
+      '${inputs.fingerprint}|$lookupLanguage|${defaultTargetPlatform.name}|${LocaleSettings.currentLocale.languageTag}';
   if (cacheKey == slot.key) {
     return (cacheKey: cacheKey, cacheToken: slot.token, js: slot.value);
   }
@@ -487,8 +492,32 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
     defaultLanguage: defaultContentLanguage,
     suppressWeightSynthesis: css.faceSources.isNotEmpty,
   );
-  if (languageCss.isNotEmpty || css.fontFaces.isNotEmpty) {
-    final String styleCss = '${css.fontFaces}\n$languageCss';
+  // 界面文案节点的字体（软件界面字体链）：@font-face 并进同一个 <style>，规则排在语言
+  // 分流之后（同特异性靠后写胜出）。
+  final ({
+    String fontFamily,
+    String fontFaces,
+    List<String> families,
+    List<DictionaryFontFaceSource> faceSources,
+  })
+  uiCss = DictionaryFontCss.build(
+    inputs.uiFonts,
+    allowedDirectories: allowedDirectories,
+    fontUrlBuilder: fontUrlBuilder,
+  );
+  final String uiRuleCss = dictionaryUiFontCss(
+    appUiFontChain(
+      customFamilies: uiCss.families,
+      locale: LocaleSettings.currentLocale.flutterLocale,
+      platform: defaultTargetPlatform,
+    ),
+    suppressWeightSynthesis: uiCss.faceSources.isNotEmpty,
+  );
+  if (languageCss.isNotEmpty ||
+      css.fontFaces.isNotEmpty ||
+      uiCss.fontFaces.isNotEmpty) {
+    final String styleCss =
+        '${css.fontFaces}\n${uiCss.fontFaces}\n$languageCss\n$uiRuleCss';
     final String styleJson = jsonEncode(styleCss);
     // popup.js 的 dictionaryLanguageOf 读这张表，给 structured content 的逐节点
     // lang 标注一个权威来源——没有它，纯汉字的中文释义会被字符检测判成 'ja'
@@ -804,41 +833,68 @@ ${_popupEntriesMetaJs(result, pending: pending, idle: idle)}
 ''';
 }
 
-/// 查词弹窗「上/下一个词条」的滚轮绑定 JSON（注入成 `window.__fushiEntryWheelBindings`）。
+/// 查词弹窗 scope 每个动作在 popup.js 里的动作 id（`fushiPopupRunAction(id)` 的参数，
+/// 也是注入表 `__fushiPopupWheelBindings` / `__fushiPopupKeyBindings` 的键）。
 ///
-/// 这两个动作的执行体在 popup.js —— 弹窗内容是 WebView，滚轮事件先到它的 JS，Dart
-/// 侧根本收不到（也不该收：只有指针真在弹窗内才算数）。所以「可改键」这件事就是把
-/// 注册表里的绑定翻译成 JS 能直接比对的形状：
+/// 这是 Dart → popup.js 动作名的**唯一登记源**：两张注入表都从这张表派生，不再各写
+/// 一份动作清单。它与 `ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup)`
+/// 的键集相等、与 popup.js 的 `FUSHI_POPUP_ACTIONS` 值集相等，由
+/// `popup_entry_wheel_binding_test` 钉死：scope 加了动作却没在这里登记，测试就红，
+/// 而不是等到运行时在查词窗渲染路径上抛。此前两张表各自手写动作清单：滚轮表只写了
+/// 上 / 下一个词条，设置页却按 scope 给制卡 / 发音也开了滚轮入口——绑上后指针在弹窗
+/// 上滚动毫无反应。
+const Map<ShortcutAction, String> popupScopeJsActionIds =
+    <ShortcutAction, String>{
+      ShortcutAction.popupNextEntry: 'next',
+      ShortcutAction.popupPrevEntry: 'prev',
+      ShortcutAction.popupMineEntry: 'mine',
+      ShortcutAction.popupPlayAudio: 'audio',
+    };
+
+/// 按 [popupScopeJsActionIds] 把 dictionaryPopup scope 全部动作编码成 popup.js 的绑定表。
+Map<String, Object> _popupScopeBindingTable(
+  List<Map<String, Object>> Function(ShortcutAction action) encode,
+) {
+  return <String, Object>{
+    for (final MapEntry<ShortcutAction, String> entry
+        in popupScopeJsActionIds.entries)
+      entry.value: encode(entry.key),
+  };
+}
+
+/// 修饰键集合 → popup.js 比对用的小写名表（排序后下发，JS 侧做全等比对）。
+List<String> _popupModifierNames(Set<ModifierKey> modifiers) =>
+    modifiers.map((ModifierKey m) => m.label.toLowerCase()).toList()..sort();
+
+/// 查词弹窗 scope 的**滚轮**绑定 JSON（注入成 `window.__fushiPopupWheelBindings`）。
+///
+/// 指针在弹窗上时滚轮先到弹窗 WebView 的 JS，Dart 侧收不到；指针在弹窗矩形之外时
+/// 由 `LookupDismissBarrier` 按宿主计划在 Dart 侧解析（`resolveDictionaryPopupWheelAction`）。
+/// 两个落点执行同一批动作，所以这里把 scope **全部动作**的滚轮绑定都下发，形状：
 ///
 /// ```json
-/// {"next":[{"dir":"down","mods":["alt"]}],"prev":[{"dir":"up","mods":["alt"]}]}
+/// {"next":[{"dir":"down","mods":["alt"]}],"prev":[{"dir":"up","mods":["alt"]}],
+///  "mine":[],"audio":[]}
 /// ```
 ///
 /// `dir` 取 `WheelEvent.deltaY` 的符号，`mods` 是必须**恰好**按下的修饰键集合
 /// （popup.js 侧全等比对，Alt+滚轮绝不会被 Ctrl+Alt+滚轮误触）。绑定为空时发空表，
-/// popup.js 据此关掉该方向（而不是回退到默认，否则用户清空绑定等于没清）。
-String popupEntryWheelBindingsJson(FushiShortcutRegistry registry) {
+/// popup.js 据此关掉该动作（而不是回退到默认，否则用户清空绑定等于没清）。
+String popupWheelBindingsJson(FushiShortcutRegistry registry) {
   // 注册表与偏好一起装载（主进程 / 弹窗进程初始化里 loadShortcutRegistry 紧跟偏好装载），
-  // 装载前读直接抛 PrefsNotLoadedError：空表在 popup.js 那边是「用户关掉了这个方向」，
+  // 装载前读直接抛 PrefsNotLoadedError：空表在 popup.js 那边是「用户关掉了这个动作」，
   // 回落平台默认又是拿出厂值冒充用户设置，两样都不下发。
-  List<WheelBinding> bindingsOf(ShortcutAction action) =>
-      registry.bindingsFor(action).wheelBindings;
-  List<Map<String, Object>> encode(ShortcutAction action) =>
-      <Map<String, Object>>[
-        for (final WheelBinding b in bindingsOf(action))
+  return jsonEncode(
+    _popupScopeBindingTable(
+      (ShortcutAction action) => <Map<String, Object>>[
+        for (final WheelBinding b in registry.bindingsFor(action).wheelBindings)
           <String, Object>{
             'dir': b.direction == WheelDirection.up ? 'up' : 'down',
-            'mods':
-                b.modifiers
-                    .map((ModifierKey m) => m.label.toLowerCase())
-                    .toList(growable: false)
-                  ..sort(),
+            'mods': _popupModifierNames(b.modifiers),
           },
-      ];
-  return jsonEncode(<String, Object>{
-    'next': encode(ShortcutAction.popupNextEntry),
-    'prev': encode(ShortcutAction.popupPrevEntry),
-  });
+      ],
+    ),
+  );
 }
 
 /// 一个逻辑键在 JS `KeyboardEvent.key` 里的名字（小写归一）。
@@ -854,7 +910,7 @@ String _webKeyName(LogicalKeyboardKey key) {
 
 /// 查词弹窗 scope 的**键盘**绑定 JSON（注入成 `window.__fushiPopupKeyBindings`）。
 ///
-/// 形状与 [popupEntryWheelBindingsJson] 同构，只是把 `dir` 换成 `key`：
+/// 形状与 [popupWheelBindingsJson] 同构，只是把 `dir` 换成 `key`：
 ///
 /// ```json
 /// {"mine":[{"key":"enter","mods":["ctrl"]}],"next":[],"prev":[]}
@@ -871,29 +927,18 @@ String _webKeyName(LogicalKeyboardKey key) {
 /// Ctrl+Shift+Enter 误触）。空表 = 未绑/用户清空 → popup.js 关掉该动作的键盘触发（而不是
 /// 回退默认，否则「清空」等于没清）。注册表装载前读抛，理由同滚轮那条。
 String popupKeyBindingsJson(FushiShortcutRegistry registry) {
-  List<InputBinding> bindingsOf(ShortcutAction action) =>
-      registry.bindingsFor(action).keyboardBindings;
-  List<Map<String, Object>> encode(ShortcutAction action) =>
-      <Map<String, Object>>[
-        for (final InputBinding b in bindingsOf(action))
+  return jsonEncode(
+    _popupScopeBindingTable(
+      (ShortcutAction action) => <Map<String, Object>>[
+        for (final InputBinding b
+            in registry.bindingsFor(action).keyboardBindings)
           <String, Object>{
             'key': _webKeyName(b.key),
-            'mods':
-                b.modifiers
-                    .map((ModifierKey m) => m.label.toLowerCase())
-                    .toList(growable: false)
-                  ..sort(),
+            'mods': _popupModifierNames(b.modifiers),
           },
-      ];
-  return jsonEncode(<String, Object>{
-    'mine': encode(ShortcutAction.popupMineEntry),
-    'next': encode(ShortcutAction.popupNextEntry),
-    'prev': encode(ShortcutAction.popupPrevEntry),
-    // P2 新增「播放发音」：键盘默认为空（默认只有手柄 Y），但 scope 开着键盘通道，
-    // 用户绑上后 app 外裸 WebView2 表面照样要生效——注入表必须与 scope 动作全集
-    // 同步（popup_mine_key_binding_test 钉着）。
-    'audio': encode(ShortcutAction.popupPlayAudio),
-  });
+      ],
+    ),
+  );
 }
 
 /// 「＋」按钮的制卡快捷键提示整句（如 `Create card (Ctrl+Enter)`）。[action] 为 null
@@ -1062,7 +1107,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   );
   final ({String cacheKey, Object cacheToken, String js}) fontStyle =
       _dictionaryFontStyleJsMemo(appModel, fontUrlBuilder: fontUrlBuilder);
-  final String wheelBindingsJson = popupEntryWheelBindingsJson(
+  final String wheelBindingsJson = popupWheelBindingsJson(
     appModel.shortcutRegistry,
   );
   // 弹窗键盘绑定只对 **app 外**的裸 WebView2 表面（全局查词窗 / 剪贴板面板）下发真值。
@@ -1076,7 +1121,14 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     theme.platform,
     options.mineShortcutAction,
   );
-  final String audioSourcesJson = jsonEncode(appModel.enabledAudioSources);
+  final PreferencesRepository prefs = appModel.prefsRepo;
+  // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5944）。
+  final String audioSourcesJson = jsonEncode(
+    lookupWordAudioEntries(
+      enabledSources: appModel.enabledAudioSources,
+      prefs: prefs,
+    ).entries,
+  );
   final String lookupAudioVolume = ReaderFushiSource
       .instance
       .lookupAudioVolumeGain
@@ -1145,7 +1197,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
 
   // 词条头按钮的顺序 / 隐藏 / 额外制卡按钮（拍板台 b1JDe8McbS）。偏好层按原始串
   // memo 了解析结果，这里的 jsonEncode 只有十来个槽位。
-  final PreferencesRepository prefs = appModel.prefsRepo;
   final String headerButtonsJson = jsonEncode(
     prefs.popupHeaderButtons.toPopupJson(),
   );
@@ -1261,11 +1312,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // POPUP_EINK_{WHEEL,TOUCH}_VIEWPORT_FRACTION（那两个常量退为缺省/非法时的回退）。
     window.__fushiPopupInstantScrollWheelStep = ${prefs.popupInstantScrollWheelStep};
     window.__fushiPopupInstantScrollTouchStep = ${prefs.popupInstantScrollTouchStep};
-    // 查词弹窗「上/下一个词条」的滚轮绑定（ShortcutAction.popupNextEntry /
-    // popupPrevEntry，默认 Alt+滚轮下/上）。popup.js 的 wheel 监听读它，命中即调
-    // fushiFocusDictionaryEntryMove 并吃掉该事件（不滚动内容）。三种 in-app 弹窗
-    // 都经此 head 注入；浏览器扩展没有这条注入通道，用 popup.js 里的同款默认值。
-    window.__fushiEntryWheelBindings = $wheelBindingsJson;
+    // 查词弹窗 scope 全部动作的滚轮绑定（词条导航默认 Alt+滚轮下/上，制卡 / 发音
+    // 默认不绑）。popup.js 的 wheel 监听读它，命中即经 fushiPopupRunAction 执行并吃掉
+    // 该事件（不滚动内容）。指针在弹窗上时滚轮只到 JS，Dart 收不到，故 in-app 与
+    // app 外都下发真值；浏览器扩展没有这条注入通道，用 popup.js 里的同款默认值。
+    window.__fushiPopupWheelBindings = $wheelBindingsJson;
     // 查词弹窗 scope 的键盘绑定：制卡（popupMineEntry，默认 Ctrl+Enter）+ 上/下一个词条
     // （默认无键盘绑定，走 Alt+滚轮）。popup.js 的 keydown 监听读它并分派。
     // null = 本宿主由 Dart 派发，JS 侧不参与（见上方 popupKeyBindings 的注释）；

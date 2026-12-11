@@ -7,6 +7,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/audiobook/audiobook_cue_file_split.dart'
+    show CueFileSplitFailed;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
@@ -16,6 +18,7 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show srtBookHasGeneratedBody;
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/own_route_exit.dart';
+import 'package:fushi/src/media/import/audiobook_health_summary.dart';
 import 'package:fushi/src/media/import/import_progress_card.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf/audiobookshelf_subtitle_dialog.dart'
     show chooseAudiobookshelfServerSubtitleFile, orderedServerSubtitles;
@@ -27,6 +30,7 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/import/import_flow_mixin.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
+import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -137,6 +141,13 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
     bookKey: widget.book.bookKey,
   );
 
+  /// 导入会用的音频顺序：新选了就是新选的，否则是这本书已存的列表。
+  List<String> get _orderPreviewPaths {
+    final List<String>? picked = _audioPaths;
+    if (picked != null && picked.isNotEmpty) return picked;
+    return widget.book.audioPaths ?? const <String>[];
+  }
+
   String get _currentAudioLabel {
     final List<String>? picked = _audioPaths;
     if (picked != null && picked.isNotEmpty) {
@@ -214,11 +225,20 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
                   ],
                 ),
               ),
+              // 新选的（已按 orderAudiobookFiles 排好）或已存的（原样）——就是导入
+              // 会用的那份。
+              if (_orderPreviewPaths.length > 1) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap),
+                FushiStaggeredEntrance(
+                  index: 1,
+                  child: AudiobookFileOrderSection(paths: _orderPreviewPaths),
+                ),
+              ],
               if (_subtitlePath != null && _bodyIsGenerated) ...<Widget>[
                 SizedBox(height: tokens.spacing.gap),
                 // 换字幕会连带重建正文：与其它导入对话框同一种提示条。
                 FushiStaggeredEntrance(
-                  index: 1,
+                  index: 2,
                   child: FushiInlineNotice(
                     message: t.srt_book_reimport_subtitle_hint,
                     icon: FushiIcons.info,
@@ -274,8 +294,7 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
       allowedExtensions: AudiobookStorage.audioExtensionsNoDot,
     );
     if (!mounted || paths.isEmpty) return;
-    paths.sort(compareAudioFilePath);
-    setState(() => _audioPaths = paths);
+    setState(() => _audioPaths = orderAudiobookFiles(paths));
   });
 
   Future<void> _pickSubtitle() => _runPicker(() async {
@@ -419,10 +438,22 @@ class SrtBookReimportDialogState extends State<SrtBookReimportDialog>
           ),
         );
         if (mounted) {
-          FushiToast.show(
-            msg: t.audiobook_import_success,
-            severity: ToastSeverity.success,
-          );
+          // BUG-5957：cue 没能分到各音频文件时书照常更新，但提示不能只说成功。
+          final CueFileSplitFailed? cuesNotSplit = outcome.cuesNotSplit;
+          if (cuesNotSplit != null) {
+            FushiToast.show(
+              msg:
+                  '${t.audiobook_import_success}\n'
+                  '${summarizeCuesNotSplit(cuesNotSplit)}',
+              toastLength: Toast.LENGTH_LONG,
+              severity: ToastSeverity.warning,
+            );
+          } else {
+            FushiToast.show(
+              msg: t.audiobook_import_success,
+              severity: ToastSeverity.success,
+            );
+          }
           closeOwnRoute(context, outcome);
         }
       },

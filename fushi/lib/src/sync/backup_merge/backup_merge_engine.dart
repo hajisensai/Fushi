@@ -74,6 +74,7 @@ import 'package:fushi_engine/sync/game_identity_index.dart'
         GameIdentityUnknown;
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
     show
+        BookFinishMarksManifestKind,
         CollectionsManifestKind,
         HostedManifestKind,
         ManifestKind,
@@ -774,6 +775,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
           );
         case OnlineLibraryManifestKind():
           throw StateError('online library is not merged from backups');
+        case BookFinishMarksManifestKind():
+          throw StateError('book finish marks are not merged from backups');
       }
     }
   }
@@ -2969,6 +2972,12 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
   SyncKindId.collections => const BackupMergeViaKernel(),
   SyncKindId.tags => const BackupMergeViaKernel(),
   SyncKindId.mediaLinks => const BackupMergeViaKernel(),
+  SyncKindId.bookFinishMarks => const BackupMergeExcluded(
+    'the mark pair (completed_at + completed_stamp_at) lives on epub_books, '
+    'which bookContent copies row-wise for books this device lacks; books '
+    'both sides already have keep their local mark (the kernel lands into '
+    'epub_books, the direct-write table bookContent owns)',
+  ),
   SyncKindId.videoMetadata => const BackupMergeOwnStep(
     'scrape metadata rides on the video_books rows',
   ),
@@ -3060,6 +3069,10 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // v137：字幕书与远端音频的绑定。服务器配置 id 只在本机设置里有意义，合并进来
       // 只会造出指向不存在服务器的绑定。
       'remote_audio_bindings',
+      // v187：互联 host 的 progress-only 记录——client 重建，合并进来会给本机种下别处
+      // host 替别的 client 记的进度。
+      'progress_only_books',
+      'progress_only_positions',
       // v153：服务器托管词典的本机目录。键含本机配对的 hostId（老配对是本机记的服务器
       // 地址），目录列由本机刷新建立；顺序 / 开关随配置快照走，不靠备份合并。
       'remote_dictionary_metadata',

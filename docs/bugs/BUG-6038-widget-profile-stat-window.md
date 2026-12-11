@@ -1,0 +1,16 @@
+## BUG-6038 · 钉在非激活配置上的桌面小组件按激活配置的周起始日 / 统计日界算
+- **报告**：2026-12-10（拍板台 `design-widget-profile-stat-window`，来源 PR #4851 审查：小组件按配置出块后，非激活配置的周目标 / 周格 / 今天 / 换日时刻仍是激活配置的）
+- **真实性**：✅ 真 bug（统计历法是进程级静态镜像）。
+  - 「一周从星期几开始」与「今日重置整点」是 Profile 设置，却被镜像成两个进程级静态量：`fushi/lib/src/stats/stat_window.dart:87` `static int weekStartDay`、`packages/fushi_core/lib/src/database/database_statistics.part.dart:309-314` `static int _statDayResetHour`。偏好仓库登记 `PrefMirror('stats.dayBoundary')`（`fushi/lib/src/models/preferences_repository.dart:458-459`）只把激活配置的值推进去，服务端 `ServerPrefs` 也登记同一条。
+  - 统计代码（`StatWindow`、目标窗口 `study_goal_period.dart`、小组件 `widget_snapshot.dart` 的 `weekStart` / `_splitPeriodGoal`）一律读这两个静态量，不收参数。`widget_snapshot_source._collectOtherProfiles` 给其他配置算块时复用激活配置的 `StatWindow`，`profileBlocks` 的 `rollover` 也用顶层的 `nextDayAt`。结果是其他配置的周目标分子、月 / 热力图的 `weekStart`、今天、换日时刻都是激活配置的。
+  - 同类问题：镜像只在「激活配置的偏好已装载」时才对，DB 层写入（`addActivityEvent` / `insertGalgameSession` / `recordMiningEvent` / 编辑会话）派生 dateKey 时读的是这个静态量，后台连接、纯 DB 测试、无头进程拿到的是进程里残留的值。
+- **[x] ① 已修复（机制）**：删除两个静态镜像与 `PrefMirror`。新建按值传递的历法 `StatCalendar`（`packages/fushi_core/lib/src/database/stat_calendar.dart`，含日界、周起始日以及 dateKey、周起点、到下一边界的算术）：
+  - 读侧：`StatWindow(now, calendar)` 带着自己的历法，目标窗口 / 范围 / 趋势 / 热力图 / 小组件一律从窗口或参数取。调用方从所用配置的偏好取（激活配置用 `PreferencesRepository.statCalendar`，其他配置用 `loadSettingsView(id).prefs.statCalendar`，服务端用 `ServerPrefs.statCalendar`）。
+  - 写侧：DB 层派生 dateKey 现读偏好表（`FushiDatabase.resolveActiveStatCalendar`，与 `resolveActiveProfileId` 同一处），不要求缓存已装载。学习时钟（`StudyClock`）的历法改为必填注入。
+  - 小组件：每个配置用自己的 `StatWindow`，`WidgetProfileInput` 带自己的 `day` / `nextDayAt`。
+- **[x] ② 已加自动化测试**：
+  - `fushi/test/platform/widget_snapshot_test.dart`「another profile computes with its own calendar」：断言其他配置的 `weekStart`、`rollover` 和今天都按自己的历法算。
+  - `fushi/test/stats/stat_window_test.dart`：同一时刻两份历法各算各的。
+  - `fushi/test/stats/stat_date_key_test.dart`：`resolveActiveStatCalendar` 不需要缓存装载，DB 写入口按它派生。
+  - 结构守卫 `fushi/test/stats/stat_calendar_no_process_mirror_guard_test.dart`：不许有可变静态量承载周起始日 / 日界，不许为这两个键登记 `PrefMirror`，两个偏好键只许在 `StatCalendar` / 偏好仓库 / 键登记表里读。
+- **备注**：

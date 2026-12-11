@@ -22,6 +22,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -54,7 +59,7 @@ void main() {
         candidateLanguages: const <String>['ja', 'ko', 'en'],
         daily: const <StatFact>[],
         mediaLanguages: const <String, String>{},
-        window: StatWindow(DateTime(2026, 10, 23)),
+        window: StatWindow(DateTime(2026, 10, 23), _kCal),
       );
 
   StudyGoalSheetResult? lastResult;

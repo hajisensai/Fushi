@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -71,9 +73,10 @@ void main() {
       }
     });
 
-    test('形状兜底只有两条：凭据、不可移植设置（后者只收紧同步）', () {
+    test('形状兜底只有三条：凭据、设备通道（不同步也不随 Profile）、不可移植设置（只收紧同步）', () {
       expect(kFushiPrefRegistry.shapeRules, <PrefShapeRule>[
         PrefKeyRegistry.credentialShapeRule,
+        kDeviceChannelShapeRule,
         kNonPortableSettingShapeRule,
       ]);
       final PrefPolicy p = kFushiPrefRegistry.policyOf('some_window_size');
@@ -82,6 +85,43 @@ void main() {
       expect(p.backedUp, isTrue);
       expect(p.backup, PrefBackup.settings);
       expect(p.redacted, isFalse);
+    });
+
+    // BUG-5990：设备通道前缀下的键（未登记的靠形状兜底，登记的靠构造期「声明不得比名字
+    // 宽」）一个都不随 Profile——否则切到一个没开过同步的 Profile，剪枝就把本机的同步 /
+    // 互联开关删回默认。按类守：真实登记表里每个这样的名字、每个前缀造的新名字都查。
+    test('BUG-5990：设备通道前缀下的键全部不随 Profile、不跨设备同步、照旧进备份', () {
+      final List<String> keys = <String>[
+        for (final String key in sampleKeys())
+          if (kDeviceChannelShapeRule.matches(key)) key,
+        for (final String prefix in DeviceChannelShapeRule.prefixes)
+          '${prefix}brand_new_switch',
+      ];
+      expect(keys.length, greaterThan(50));
+      for (final String key in keys) {
+        final PrefPolicy policy = kFushiPrefRegistry.policyOf(key);
+        expect(policy.profileScoped, isFalse, reason: key);
+        expect(ProfileKeys.isExcludedPref(key), isTrue, reason: key);
+        expect(policy.syncable, isFalse, reason: key);
+      }
+      // 不是凭据 / 设备本地的通道键仍随备份设置类恢复（策略 = unscoped）。
+      for (final String key in <String>[
+        'sync_interconnect_enabled',
+        'sync_auto_enabled',
+        'interconnect_sync_content',
+        'backup_brand_new_switch',
+      ]) {
+        expect(kFushiPrefRegistry.policyOf(key), PrefPolicy.unscoped);
+      }
+      // 只挪前缀，不挪切词：Anki / 窗口这类切词命中的设置仍随 Profile。
+      expect(
+        kFushiPrefRegistry.policyOf('anki_deck_name').profileScoped,
+        isTrue,
+      );
+      expect(
+        kFushiPrefRegistry.policyOf('some_window_size').profileScoped,
+        isTrue,
+      );
     });
 
     // BUG-5618：形状兜底以前不看登记，键族的运行时段（书的标识、书名、视频名）撞上
@@ -219,6 +259,32 @@ void main() {
         "'src:reader_fushi:srs_card_fonts') "
         "AND instr(key, 'override_title://') = 0",
       );
+    });
+
+    // 名字没命中不可移植形状、以前按普通设置同步 / 随 Profile 的设备角色键（与
+    // `mine_to_server` 同类，#4911）：点名登记后的生效策略。
+    test('设备角色键：本机对外开的服务设备本地，通道开关不同步不随 Profile', () {
+      for (final String key in <String>[
+        PreferencesRepository.fushiApiServerEnabledKey,
+        PreferencesRepository.fushiApiPortKey,
+        PreferencesRepository.fushiApiAccessModeKey,
+        PreferencesRepository.fushiApiAllowedNetworksKey,
+      ]) {
+        expect(kFushiPrefRegistry.policyOf(key), PrefPolicy.local, reason: key);
+        expect(kKnownPreferenceKeys, isNot(contains(key)), reason: key);
+      }
+      for (final String key in <String>[
+        'leaderboard_follow_paired_login',
+        'srs_sync_auto',
+      ]) {
+        expect(
+          kFushiPrefRegistry.policyOf(key),
+          PrefPolicy.unscoped,
+          reason: key,
+        );
+        expect(ProfileKeys.isExcludedPref(key), isTrue, reason: key);
+        expect(kKnownPreferenceKeys, isNot(contains(key)), reason: key);
+      }
     });
   });
 

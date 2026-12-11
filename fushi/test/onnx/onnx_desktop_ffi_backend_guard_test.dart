@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart' show maskComments;
 
 /// 仓库根（测试 cwd 是 fushi/）。
@@ -50,13 +51,10 @@ String _read(Directory root, String relative) => File(
 ).readAsStringSync();
 
 /// `fushi/lib` 下全部 .dart（相对仓库根、正斜杠）。
-Map<String, String> _libSources(Directory root) {
-  final Directory lib = Directory(p.join(root.path, 'fushi', 'lib'));
+Map<String, String> _libSources() {
   return <String, String>{
-    for (final FileSystemEntity e in lib.listSync(recursive: true))
-      if (e is File && e.path.endsWith('.dart') && !e.path.endsWith('.g.dart'))
-        p.relative(e.path, from: root.path).replaceAll(r'\', '/'): e
-            .readAsStringSync(),
+    for (final SourceFile e in dartSourcesUnder('lib'))
+      'fushi/${e.path}': e.text,
   };
 }
 
@@ -109,7 +107,7 @@ void main() {
 
   test('lib/ 只有两个移动端后端文件 import flutter_onnxruntime', () {
     final List<String> offenders = <String>[
-      for (final MapEntry<String, String> e in _libSources(root).entries)
+      for (final MapEntry<String, String> e in _libSources().entries)
         if (!_pluginBackendFiles.contains(e.key) &&
             maskComments(e.value).contains('package:flutter_onnxruntime/'))
           e.key,
@@ -125,7 +123,7 @@ void main() {
 
   test('后端工厂只在 onnx_backend.dart 构造（OCR 的移动端工厂只在其定义文件）', () {
     final List<String> offenders = <String>[];
-    for (final MapEntry<String, String> e in _libSources(root).entries) {
+    for (final MapEntry<String, String> e in _libSources().entries) {
       if (e.key == _backendSelector) continue;
       for (final String name in _factoryConstructions(e.value)) {
         // 定义处的构造器声明 / super 调用不算。

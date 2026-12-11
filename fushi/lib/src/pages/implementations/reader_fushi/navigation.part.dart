@@ -45,6 +45,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // BUG-1052：失败路径也要起阅读计时——遮罩已摘、书能读，却一秒都不记时长
     // （字数照常累计 ⇒ 速度又爆表）。
     _studyClock.ensure();
+    _syncReaderPresence();
     FushiToast.show(
       msg: failure.cause == RestoreAbandonCause.watchdogExpired
           ? t.reader_content_timeout
@@ -121,6 +122,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 图片双页（spread）文档就绪：spread 路径只发 `spreadReady`、从不发
   /// `onRestoreComplete`，这是它这次导航的落地回执。
   void _onSpreadReady() {
+    // 新文档的弹窗键开关按当前可见性补推（[readerPopupKeyBridgeTokens]）。
+    _popupKeySync.documentReady();
     // BUG-2424：spread 内容就绪同样是一个 content-ready 完成点，积压的翻页意图在
     // 这里重放（与 _onRestoreComplete 对齐）。
     unawaited(_replayPendingPageTurn());
@@ -134,6 +137,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       currentReaderSection: _currentChapter,
       success: true,
     );
+    _syncReaderPresence();
   }
 
   void _onRestoreComplete({required bool revealed}) {
@@ -192,6 +196,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 抹掉。[ReaderStudyClockController.ensure] 的 start() 对已在跑的时钟是 no-op，重排版
     // 不打断计时。
     _studyClock.ensure();
+    // Discord 动态跟着落定的章走（首开 / 跨章 / 重恢复都经这里）。
+    _syncReaderPresence();
     // 字数账本（ReadUnitLedger）在恢复完成时**不碰**：不播种（旧标量水位要在这里
     // 播种，漏一处就是幻象字数，BUG-1107 / 2168），也不再判「原位恢复」——离开当前
     // 单元的结算已经在**离开那一刻**做掉（[_beginNavigation] 与同章跳转入口统一
@@ -1046,8 +1052,21 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // 键桥：按注册表当前绑定导出（改键即时跟随），外加与正文逐字同款的裸 Space 桥
     // （`onSpaceKey`，经 resolveReaderSpaceOverride 分流有声书播放/暂停 vs 翻页）。
     // 两座桥各自裹 IIFE + 幂等安装守卫，同一 document 共存互不覆盖。
+    // 弹窗动作的键走 `popupKeys`，只在有可见弹窗时截获（[readerPopupKeyBridgeTokens]）。
+    final List<String> spreadTokens = spreadKeyBridgeTokens(
+      appModel.shortcutRegistry,
+    );
+    final String spreadBridge = webViewKeyBridgeScript(
+      handlerName: 'onSpreadKey',
+      keys: spreadTokens,
+      popupKeys: readerPopupKeyBridgeTokens(
+        appModel.shortcutRegistry,
+        alwaysTokens: spreadTokens,
+      ),
+      viaEventBridge: true,
+    );
     final String keyBridgeScript =
-        '${webViewKeyBridgeScript(handlerName: 'onSpreadKey', keys: spreadKeyBridgeTokens(appModel.shortcutRegistry), viaEventBridge: true)}\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '], viaEventBridge: true)}';
+        '$spreadBridge\n${webViewKeyBridgeScript(handlerName: 'onSpaceKey', keys: const <String>[' '], viaEventBridge: true)}';
 
     final String html = buildSpreadPageHtml(
       // 调用方 [_navigateToSpread] 已在 [_beginNavigation] 里递增代际。
@@ -1555,6 +1574,8 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   /// 由 [ReadingPositionDriver] 在 [_acceptsPositionWrites] 为真、[PersistIssued] 已告诉
   /// 位置机之后调用。
   Future<void> _persistPosition(ReadingAnchor anchor) async {
+    // Discord 动态的进度跟落库同一节奏（防抖后的已提交位置），不逐次滚动采样刷新。
+    _syncReaderPresence();
     final int section = anchor.section;
     final double progress = anchor.progress;
     final int charOffset = anchor.charOffset;

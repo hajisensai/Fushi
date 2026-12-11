@@ -92,6 +92,9 @@ Map<String, int> studyReviewsByDateKey({
 
 /// 记录 + 统计 → 目标输入。限定了语言的目标按 [StudyGoalLanguageScope.includes]
 /// 过滤日面，各语言另算一份沉浸量（[WidgetGoalsInput.languageImmersion]）。
+///
+/// [window] 必须按 [prefs] 那份配置的历法建（`StatWindow(now, prefs.statCalendar)`）：
+/// 目标的周 / 月窗口跟着 [window] 的历法走，配错就是按别的配置的周与日界算。
 WidgetGoalsInput buildStudyGoalsInput({
   required PreferencesRepository prefs,
   required List<StudyGoal> goals,
@@ -100,8 +103,13 @@ WidgetGoalsInput buildStudyGoalsInput({
   required StatWindow window,
   required Map<String, int> minedByDay,
 }) {
+  assert(
+    window.calendar == prefs.statCalendar,
+    'StatWindow built with the calendar of another profile',
+  );
   final StudyGoalUnitChoice unitChoice = prefs.readingGoalTextUnit;
   return WidgetGoalsInput(
+    calendar: window.calendar,
     goals: goals,
     languageImmersion: <String, WidgetImmersionInput>{
       for (final String language in <String>{
@@ -668,8 +676,15 @@ StudyGoal? studyGoalStatsCharsGoal(Iterable<StudyGoal> goals) {
 /// 选出的那条）自己周期窗口的起点，没有字数目标时只要今天。环的分子与首页 / 小组件
 /// 同一个 [computeStudyGoals]，喂进去的日面必须盖住整个目标窗口——回退到月目标时
 /// 只读本周会漏掉本月更早的字数（HBK-AUDIT-219）。
-String studyGoalStatsCharsFactsFrom(StudyGoal? goal, String todayKey) =>
-    studyGoalWindowStart(goal?.period ?? StudyGoalPeriod.daily, todayKey);
+String studyGoalStatsCharsFactsFrom(
+  StudyGoal? goal,
+  String todayKey,
+  StatCalendar calendar,
+) => studyGoalWindowStart(
+  goal?.period ?? StudyGoalPeriod.daily,
+  todayKey,
+  calendar: calendar,
+);
 
 /// 「语言目标」格里的一个环位：[progress] 为 null 时是空环（这一周期没有目标）。
 class StudyGoalRingSlot {

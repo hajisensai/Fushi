@@ -58,6 +58,12 @@ import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/second_screen/companion/companion_page_link.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dart';
@@ -81,6 +87,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show SurfaceShortcutHit, resolveSurfaceShortcut;
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
 import 'package:fushi/src/srs/srs_card_tts_audio.dart'
     show SrsTtsResolution, srsResolveTtsSound;
@@ -221,6 +229,24 @@ List<String> srsReviewBridgeTokens(FushiShortcutRegistry registry) {
   return tokens;
 }
 
+/// 卡面键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5968：卡面持焦时弹窗的键也要
+/// 回到 Dart），**只在有可见弹窗时**截获——卡片模板脚本平时照常收到这些键。已在
+/// [srsReviewBridgeTokens] 里的不重复。
+List<String> srsReviewPopupBridgeTokens(FushiShortcutRegistry registry) {
+  final List<String> always = srsReviewBridgeTokens(registry);
+  final List<String> tokens = <String>[];
+  for (final ShortcutAction action in ShortcutAction.actionsForScope(
+    ShortcutScope.dictionaryPopup,
+  )) {
+    for (final InputBinding binding
+        in registry.bindingsFor(action).keyboardBindings) {
+      final String token = binding.bridgeToken;
+      if (!always.contains(token) && !tokens.contains(token)) tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
 /// 卡面缩放：每档 10%，范围 60%–200%。
 const double _kZoomStep = 0.1;
 const double _kZoomMin = 0.6;
@@ -263,6 +289,36 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   bool _busy = false;
   bool _finished = false;
   Object? _error;
+
+  /// Discord 动态的「在复习闪卡」来源（`presence_hub.dart`）。只报牌组语言与剩余张数（D7：
+  /// 不报连胜 / 保持率）；每答一张计数就变，hub 据此判「人还在」。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到剩余张数；排空了（复习完）就清空。牌组没有自己的语言，复习页给卡面
+  /// 用的是默认内容语言，这里同口径。
+  void _syncPresence() {
+    // 计数可能在本页卸载后的 await 回来才落（`ref` 那时已不可读）。
+    if (!mounted || _presence.isClosed) return;
+    final int left = _newCount + _learnCount + _reviewCount;
+    if (left <= 0) {
+      _presence.update(null);
+      return;
+    }
+    final String language = ref.read(appProvider).defaultContentLanguage;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.review,
+        subject: const PresenceReviewSubject(),
+        title: '',
+        progress: PresenceReviewProgress(
+          language: language.isEmpty ? null : srsPresenceLanguageName(language),
+          cardsLeft: left,
+        ),
+        startedAt: _presenceStartedAt,
+      ),
+    );
+  }
 
   /// 队列空了之后，库在本页之外变了（同步拉入新卡、别处取消暂停 / 改期）又排得出卡：「复习完」页给一个回到复习的
   /// 入口（[_recheckFinished]），不自动把卡塞到用户眼前。只在 [_finished] 时有意义，出卡 / 再次排空时清掉。
@@ -430,6 +486,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   @override
   void initState() {
     super.initState();
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.close);
     _audio = SrsCardAudioSequencer(ref.read(srsCardAudioOutputProvider));
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
@@ -591,6 +649,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _reviewCount = sum?.reviewCount ?? 0;
     _reviewMinutesLeft = sum?.reviewMinutesLeft;
     _deckTitle = sum?.fullName;
+    _syncPresence();
   }
 
   Future<void> _refreshCounts() async => _applyCounts(await _deckSummary());
@@ -1580,8 +1639,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   Future<void> _reviewFieldAi() async {
     final SrsCardDetail? detail = _detail;
     if (detail == null) return;
-    final AppModel appModel = ref.read(appProvider);
-    final AiProviderConfig? provider = srsFieldAiProvider(appModel);
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
+    final AiProviderConfig? provider = srsFieldAiProvider(prefs);
     if (provider == null) return;
     final List<SrsFieldDef> candidates = _aiFieldsOf(detail);
     final SrsCardSelection? sel = _editSelection;
@@ -1603,7 +1662,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final String? value = await _focusOwnership.guardOverlay(
       () => showSrsFieldAiFor(
         context,
-        appModel: appModel,
+        prefs: prefs,
         provider: provider,
         noteType: detail.noteType,
         field: field,
@@ -1816,6 +1875,23 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       if (HardwareKeyboard.instance.isAltPressed) ModifierKey.alt,
       if (HardwareKeyboard.instance.isMetaPressed) ModifierKey.meta,
     };
+    // 查词弹窗自己的键（词条导航 / 制卡 / 发音）先于下面那道「弹窗开着吞翻面 / 评分键」
+    // 的门：那道门按裸键名吞 Enter，Ctrl+Enter 制卡原本在这里被吃掉（BUG-5968）。
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      final SurfaceShortcutHit? popupHit = resolveSurfaceShortcut(
+        _shortcuts,
+        ShortcutSurface.srsReview,
+        KeyboardShortcutInput(
+          event.logicalKey,
+          modifiers: modifiers,
+          physicalKey: event.physicalKey,
+        ),
+        isRepeat: event is KeyRepeatEvent,
+      );
+      if (popupHit != null && popupHit.ranOnPopup) {
+        return KeyEventResult.handled;
+      }
+    }
     // 查词弹窗开着：Esc 与绑在「关闭词典」/「返回上一级」上的键关一层，翻面 / 评分键吞掉。
     final KeyEventResult? lookup = _lookup.guardKey(
       event,
@@ -1878,8 +1954,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     LogicalKeyboardKey key,
     Set<ModifierKey> modifiers, {
     PhysicalKeyboardKey? physicalKey,
-  }) => switch (_shortcuts.resolve(
-    ShortcutSurface.srsReview,
+  }) => switch (_shortcuts.resolveInLayers(
+    // 只问页面层：弹窗自己的键在 [_onKey] / [_onBridgeKey] 里先处理过了。
+    ShortcutSurface.srsReview.resolutionLayers(dictionaryPopupVisible: false),
     KeyboardShortcutInput(key, modifiers: modifiers, physicalKey: physicalKey),
   )) {
     ShortcutAction.srsReviewDismissDict || ShortcutAction.globalBack => true,
@@ -1890,8 +1967,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 只取本页动作；「返回上一级」不在页内执行，冒泡给根上的兜底（键桥那一路除外，
   /// 见 [_onBridgeKey]）。
   ShortcutAction? _resolvePageAction(ShortcutInput input) {
-    final ShortcutAction? hit = _shortcuts.resolve(
-      ShortcutSurface.srsReview,
+    // 只问页面层：弹窗自己的键在 [_onKey] 里先经共享入口处理过了（BUG-5968）。
+    final ShortcutAction? hit = _shortcuts.resolveInLayers(
+      ShortcutSurface.srsReview.resolutionLayers(dictionaryPopupVisible: false),
       input,
     );
     return hit?.scope == ShortcutScope.srsReview ? hit : null;
@@ -1991,11 +2069,29 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     return _bridgeKeys;
   }
 
+  /// 卡面键桥的弹窗键表（[srsReviewPopupBridgeTokens]），同样按内容复用实例。
+  List<String> _popupBridgeKeys = const <String>[];
+
+  List<String> _currentPopupBridgeKeys() {
+    final List<String> fresh = srsReviewPopupBridgeTokens(_shortcuts);
+    if (!listEquals(fresh, _popupBridgeKeys)) _popupBridgeKeys = fresh;
+    return _popupBridgeKeys;
+  }
+
   /// WebView 持焦时经键盘桥回传的 token：反解析成绑定后走与 Flutter 焦点路径同一个
   /// `resolve`；本页没中的再按 universal 解析「返回上一级」（桥已
   /// preventDefault 掐掉了这次按键，不自己兜底它就被吞了）。
   void _onBridgeKey(String token) {
     final InputBinding? binding = InputBinding.fromBridgeToken(token);
+    // 弹窗自己的键先于「弹窗开着整条吞掉」的门（BUG-5968，与 [_onKey] 同理）。
+    final SurfaceShortcutHit? hit = binding == null
+        ? null
+        : resolveSurfaceShortcut(
+            _shortcuts,
+            ShortcutSurface.srsReview,
+            KeyboardShortcutInput.binding(binding),
+          );
+    if (hit != null && hit.ranOnPopup) return;
     if (_lookup.guardBridgeToken(
       token,
       dismiss:
@@ -2005,11 +2101,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     )) {
       return;
     }
-    if (binding == null) return;
-    final ShortcutAction? action = _shortcuts.resolve(
-      ShortcutSurface.srsReview,
-      KeyboardShortcutInput.binding(binding),
-    );
+    final ShortcutAction? action = hit?.action;
     if (action == null) return;
     // 桥已 preventDefault 掐掉了这次按键，「返回上一级」不自己兜底就被吞了。
     if (action == ShortcutAction.globalBack) {
@@ -2042,8 +2134,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 那个可缩放的全屏查看；关掉后焦点回复习页（WebView 拿走过 OS 焦点）。
   void _viewCardImage(String src) {
     final Uri? url = src.startsWith('data:') ? null : Uri.tryParse(src);
-    final String? name = url == null ? src : srsMediaNameFromUrl(url);
-    if (name == null) return;
+    final String? requested = url == null ? src : srsMediaNameFromUrl(url);
+    if (requested == null) return;
+    // 卡片脚本运行时拼出的原名（BUG-5950）按笔记类型的媒体别名换成内容名，与卡面拦截器同一规则。
+    final String name =
+        _rendered?.mediaAliases.storedNameOf(requested) ?? requested;
     srsRunLogged('SrsReview.viewCardImage', () async {
       final Widget? picture = srsCardImageWidget(
         name,
@@ -2769,6 +2864,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     required SrsCardGestureArming gestureArming,
   }) {
     final List<String> bridgeKeys = _currentBridgeKeys();
+    final List<String> popupBridgeKeys = _currentPopupBridgeKeys();
     final bool inlineEdit = ref.watch(srsReviewInlineEditProvider);
     // 选区上报给「复习时编辑」与「朗读选中文字」共用（[_editSelection]）。
     final bool reportSelection =
@@ -2779,6 +2875,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final Object inputs = (
       reportSelection,
       bridgeKeys,
+      popupBridgeKeys,
       gestureArming,
       detail?.card.id,
       detail?.noteType.builtinKey,
@@ -2802,9 +2899,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           ? rendered.answer
           : rendered.question,
       css: rendered?.css ?? '',
+      mediaAliases: rendered?.mediaAliases ?? SrsMediaAliases.empty,
       languageCode: language.isEmpty ? null : language,
       onBridgeKey: _onBridgeKey,
       bridgeKeys: bridgeKeys,
+      popupBridgeKeys: popupBridgeKeys,
       fushiCard: detail?.noteType.builtinKey == kSrsBuiltinFushiCardKey,
       pageZoom: zoom == 1 ? null : zoom,
       onZoomWheel: _zoomWheel,
@@ -3855,4 +3954,14 @@ class _SrsSwipeHintBadgeState extends State<SrsSwipeHintBadge> {
       ),
     );
   }
+}
+
+/// 动态里的语言名：语言自称（「日本語」），去掉 [contentLanguageLabelOf] 附带的
+/// ` (标签)`；不认识的标签原样返回。
+String srsPresenceLanguageName(String tag) {
+  final String label = contentLanguageLabelOf(tag);
+  final String suffix = ' ($tag)';
+  return label.endsWith(suffix)
+      ? label.substring(0, label.length - suffix.length)
+      : label;
 }

@@ -27,8 +27,9 @@ pub enum IntColumn {
     Today = 5,
     Flag = 6,
     Ordinal = 7,
+    /// 没有间隔（按 RWKV 回忆率排队的复习卡）为 [DUE_NONE]。
     Interval = 8,
-    /// 没有到期日（新卡）为 `i64::MIN`。
+    /// 没有到期日（新卡、按 RWKV 回忆率排队的复习卡）为 [DUE_NONE]。
     Due = 9,
     Reps = 10,
     Lapses = 11,
@@ -838,7 +839,7 @@ impl Corpus {
                 cand.into_iter()
                     .filter(|&i| {
                         let a = col[i as usize];
-                        !(*column == IntColumn::Due && a == DUE_NONE) && cmp.ints(a, *v)
+                        a != DUE_NONE && cmp.ints(a, *v)
                     })
                     .collect()
             }

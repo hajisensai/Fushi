@@ -91,6 +91,46 @@ void main() {
       expect(emphasis(actions), <bool>[true]);
     });
 
+    test('有声书卡（BUG-5827）：重新导入占「导入」位在上（主色），制作有声书紧随', () {
+      final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
+        reimportAudiobook: () => fired.add('reimport'),
+        makeAudiobook: () => fired.add('make'),
+      );
+      expect(labels(actions), <String>[
+        t.srt_book_reimport,
+        t.audiobook_studio_title,
+      ]);
+      expect(emphasis(actions), <bool>[true, false]);
+      for (final DialogWorkbenchAction a in actions) {
+        expect(a.menuSlot, ItemMenuSlot.workbench);
+      }
+      actions[0].onPressed();
+      actions[1].onPressed();
+      expect(fired, <String>['reimport', 'make']);
+    });
+
+    test('有声书卡：移除有声书排在重新导入之后、制作之前，中性色', () {
+      final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
+        reimportAudiobook: () => fired.add('reimport'),
+        removeAudiobook: () => fired.add('remove'),
+        makeAudiobook: () => fired.add('make'),
+      );
+      expect(labels(actions), <String>[
+        t.srt_book_reimport,
+        t.audiobook_card_remove,
+        t.audiobook_studio_title,
+      ]);
+      expect(emphasis(actions), <bool>[true, false, false]);
+    });
+
+    test('纯字幕书卡（不能进工作室）：只有重新导入，且是主色', () {
+      final List<DialogWorkbenchAction> actions = bookCardAudioWorkbenchActions(
+        reimportAudiobook: () => fired.add('reimport'),
+      );
+      expect(labels(actions), <String>[t.srt_book_reimport]);
+      expect(emphasis(actions), <bool>[true]);
+    });
+
     test('都不可用：一项都不出', () {
       expect(bookCardAudioWorkbenchActions(), isEmpty);
     });
@@ -237,25 +277,38 @@ void main() {
   });
 
   test('书卡菜单的有声入口只由 bookCardAudioWorkbenchActions 构建（源码守卫）', () {
+    // BUG-5827：书卡与有声书卡的菜单由登记表（BookMenuAction）在 books.part.dart 的
+    // 构建点一处派生，主壳的 _epubExtraActions 只委托过去。两处合起来只许有一次
+    // 工作台排序调用，且不另起同名入口。
     final String shelf = File(
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
     ).readAsStringSync();
-    final int start = shelf.indexOf('List<DialogAction> _epubExtraActions(');
-    expect(start, isNonNegative);
-    final String menu = shelf.substring(start);
+    final String books = File(
+      'lib/src/pages/implementations/reader_history/books.part.dart',
+    ).readAsStringSync();
+    final String menus = '$shelf\n$books';
     expect(
-      RegExp(r'\.\.\.bookCardAudioWorkbenchActions\(').allMatches(menu).length,
+      RegExp(r'\bbookCardAudioWorkbenchActions\(').allMatches(menus).length,
       1,
     );
-    // 不在书卡菜单里另起一份同名入口（旧的「导入有声书」普通行 / 工作台行）。
+    final int start = books.indexOf(
+      'List<DialogAction> _bookMenuAudioWorkbench(',
+    );
+    expect(start, isNonNegative);
+    expect(
+      books.indexOf('return bookCardAudioWorkbenchActions(', start),
+      isNonNegative,
+    );
+    // 不在菜单里另起一份同名入口（旧的「导入有声书」普通行 / 工作台行）。
     for (final String label in <String>[
       't.audiobook_import',
+      't.srt_book_reimport',
       't.audiobook_studio_title',
       't.manga_audio_workbench_title',
       't.manga_audio_import',
     ]) {
       expect(
-        RegExp('label: ${RegExp.escape(label)},').hasMatch(menu),
+        RegExp('label: ${RegExp.escape(label)},').hasMatch(menus),
         isFalse,
         reason: '$label 只能由 bookCardAudioWorkbenchActions 排',
       );

@@ -813,6 +813,7 @@ jobs:
           --build-name "${{ steps.channel.outputs.build_version_name }}"
           --build-number "${{ steps.channel.outputs.release_sequence }}"
           --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+          --dart-define="FUSHI_DISCORD_APP_ID=${{ vars.FUSHI_DISCORD_APP_ID }}"
           --extra-gen-snapshot-options=--save-debugging-info=${{ github.workspace }}/fushi/build/windows-dart-symbols/app.windows-x64.symbols
       # 符号文件必须属于包里这份 app.so（build-id 一致）且真带符号 / 行号表，否则留了也白留。
       # 只是诊断件，不挡发版（continue-on-error，同 Android）。
@@ -2276,6 +2277,7 @@ jobs:
           --build-name "${{ steps.channel.outputs.build_version_name }}"
           --build-number "${{ steps.channel.outputs.release_sequence }}"
           --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+          --dart-define="FUSHI_DISCORD_APP_ID=${{ vars.FUSHI_DISCORD_APP_ID }}"
       # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac。`flutter build macos
       # --release` 默认出 universal，靠 Runner 工程的 EXCLUDED_ARCHS = x86_64（Flutter
       # 会把它透传给 xcodebuild）收成 arm64；这一步钉住它真的生效了，后面各 helper 的
@@ -3478,6 +3480,8 @@ jobs:
         env:
           FUSHI_BUILD_NAME: ${{ steps.channel.outputs.build_version_name }}
           FUSHI_BUILD_NUMBER: ${{ steps.channel.outputs.release_sequence }}
+          # Discord 动态的应用 ID（仓库变量，公开值；没配 = 本构建不提供该功能）。
+          FUSHI_DISCORD_APP_ID: ${{ vars.FUSHI_DISCORD_APP_ID }}
         run: |
           set -euo pipefail
           docker build -t fushi-linux-build tool/linux
@@ -3485,7 +3489,7 @@ jobs:
           # The checkout is mounted as is (CI has no host-side .dart_tool to protect,
           # unlike build_in_docker.sh), so the baked secret stubs above are included.
           docker run --rm -v "$PWD:/src" -v "$PWD/build/linux-dist:/out" \
-            -e FUSHI_SOURCE_COMMIT="$GITHUB_SHA" -e FUSHI_BUILD_NAME -e FUSHI_BUILD_NUMBER \
+            -e FUSHI_SOURCE_COMMIT="$GITHUB_SHA" -e FUSHI_BUILD_NAME -e FUSHI_BUILD_NUMBER             -e FUSHI_DISCORD_APP_ID \
             -e FUSHI_MIHON_RUNTIME_DIR=/src/build/mihon-runtime \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
             fushi-linux-build bash /src/tool/linux/build_bundle.sh

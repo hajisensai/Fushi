@@ -2328,6 +2328,28 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
     color: inherit;
 }
 
+/* 拍板 design-clipboard-overlay-whole — 应用外覆盖窗根卡顶部的源文本条（popup.js
+   __fushiRenderSourceStrip）。字号与词头同级（.expression 的 26px，应用内
+   SourceLookupTextPanel 的 kPopupHeadwordFontSize 同一约定）；长文在条自己的限高视口里
+   滚（约 4 行），不把释义挤出卡片。命中高亮复用 .fushi-dict-highlight：与卡内命中、
+   应用内源文本条同色（BUG-3267）。 */
+.fushi-source-strip {
+    font-size: 26px;
+    line-height: 1.5;
+    max-height: 6em;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    padding: 8px 0 6px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--outline-variant, rgba(128, 128, 128, 0.32)));
+}
+
+.fushi-source-strip-char {
+    cursor: pointer;
+    border-radius: 4px;
+}
+
 html[data-theme="light"] {
     color-scheme: light;
     --background-color: #fff;
@@ -4703,8 +4725,9 @@ html.eink.global-lookup body {
 }
 
 /* 拍板台 b1JDe8McbS：Apple 设计系统下的额外制卡按钮（覆盖上面统一的 44pt 圆形图标按钮）。
-   html.fushi-glass-host 开头，生成器整条丢弃（扩展没有 Apple 设计系统）。 */
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button {
+   与 Apple 层其余规则同根（html.fushi-apple:not(.eink)，用户 2026-11-29：桌面全局查词窗、
+   扩展、app 内弹窗同一层，宿主透不透明不影响设计系统外观）。 */
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button {
     width: auto;
     min-width: 44px;
     padding: 6px 10px;
@@ -4714,19 +4737,19 @@ html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-s
     color: var(--md-primary, var(--primary-color));
 }
 
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button:where(:not(:disabled)):active {
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button:where(:not(:disabled)):active {
     border-radius: 22px;
 }
 
 /* 方案按钮的制卡态在 Apple 下与「+」同口径：✓ 回前景色，最新可改 ✓↩ 用系统绿。 */
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.duplicate {
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button.duplicate {
     color: var(--text-color);
 }
 
-html.fushi-glass-host.fushi-apple .header-buttons > .inline-action-button.mine-scheme-button.latest {
+html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-button.latest {
     color: #34c759;
 }
 
-html.fushi-glass-host.fushi-apple[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
+html.fushi-apple:not(.eink)[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
     color: #30d158;
 }

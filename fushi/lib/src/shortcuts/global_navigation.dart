@@ -22,6 +22,8 @@ import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
     show keyTypesIntoFocusedTextField;
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show tryDictionaryPopupShortcut;
 import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
@@ -623,6 +625,17 @@ void _handleGlobalPointerDown(
   GlobalOpenAiAssistant? openAiAssistant,
   GlobalOpenPendingCards? openPendingCards,
 ) {
+  // app 根计划里查词弹窗覆盖层排在最前（与键盘兜底的 tryDictionaryPopupShortcut 同
+  // 口径）：弹窗可见、而更内层（barrier / 弹窗表面 / 页面）都没认领的按下，先问弹窗
+  // 动作。更内层已认领时 dispatchClaimedMouseAction 直接让路，不会二次执行。
+  final int? button = domMouseButtonFromPointerButtons(event.buttons);
+  if (button != null &&
+      dispatchClaimedMouseAction(
+        event,
+        () => tryDictionaryPopupShortcut(registry, MouseShortcutInput(button)),
+      )) {
+    return;
+  }
   final ShortcutAction? action = resolveMouseBindingAction(
     registry: registry,
     buttons: event.buttons,
@@ -970,6 +983,25 @@ Widget wrapWithGlobalNavigation({
             tryDictionaryPopupGamepadButton(registry, nativeButton)) {
           return KeyEventResult.handled;
         }
+      }
+      // BUG-5968：同一层的键盘一侧——app 根层表里查词弹窗覆盖层排在最前，没有页面处理
+      // 器的界面（设置 / 书架 / 对话框……）与页面让路的键都在这里问它。要打进文本框的
+      // 字符键不问（用户把弹窗动作绑成裸字母后，在输入框里打字不能翻词条）。
+      if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+          GamepadButton.fromKeyEvent(event) == null &&
+          !keyTypesIntoFocusedTextField(event) &&
+          tryDictionaryPopupShortcut(
+            registry,
+            KeyboardShortcutInput(
+              event.logicalKey,
+              modifiers: _pressedModifiers(),
+              physicalKey: focusedEditableText() == null
+                  ? event.physicalKey
+                  : null,
+            ),
+            isRepeat: event is KeyRepeatEvent,
+          )) {
+        return KeyEventResult.handled;
       }
       // app 根兜底：按分派计划 [ShortcutSurface.appRoot] 逐层解析（返回上一级 →
       // 焦点导航 → 整页滚动 → global 命令），与桌面手柄 `GamepadService` 同一张表、

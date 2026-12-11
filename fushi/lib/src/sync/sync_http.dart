@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:meta/meta.dart';
@@ -27,7 +28,7 @@ const Duration kSyncConnectionTimeout = Duration(seconds: 60);
 /// 返回的 client 归调用方所有（用完自己 `close()`）。需要与旁人共享连接池的，用
 /// [obtainSyncHttpClient]。
 Future<http.Client> createSyncHttpClient() async {
-  final HttpClient io = HttpClient()
+  final HttpClient io = createTrustedHttpClient()
     ..connectionTimeout = kSyncConnectionTimeout;
   await applyAppProxy(io);
   return IOClient(io);

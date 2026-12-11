@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// 源码守卫：锁定「视频长按弹菜单 + 视频纳入共享标签系统」的修复，防止回归到
 /// 「长按 == 打开（无菜单）」「视频卡无标签」的旧行为。
@@ -187,7 +188,7 @@ void main() {
         src,
         'Future<void> _pickSubtitle(VideoBookRow book)',
       );
-      final String i18n = _read('lib/i18n/strings.i18n.json');
+      final String i18n = appI18nText('en');
 
       expect(menuBody.contains('label: t.video_import_pick_subtitle'), isTrue);
       expect(

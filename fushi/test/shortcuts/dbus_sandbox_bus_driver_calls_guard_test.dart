@@ -2,9 +2,10 @@
 // tests-for-changes: packages/*/*
 // tests-for-changes: packages/*/lib/**
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-5624 — inside the Flatpak the session bus is xdg-dbus-proxy with
 /// `--filter`. On the bus driver (`org.freedesktop.DBus`) it lets through only
@@ -53,23 +54,14 @@ void main() {
   });
 
   test('no D-Bus Peer calls in code shipped in the Flatpak', () {
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
-      for (final FileSystemEntity e in Directory('../packages').listSync())
-        if (e is Directory && Directory('${e.path}/lib').existsSync())
-          Directory('${e.path}/lib'),
-    ];
     final List<String> offenders = <String>[];
     int dbusFiles = 0;
-    for (final Directory root in roots) {
-      for (final FileSystemEntity f in root.listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        final String source = f.readAsStringSync();
-        if (!source.contains("import 'package:dbus/")) continue;
-        dbusFiles++;
-        for (final String hit in offendersIn(source)) {
-          offenders.add('${f.path}:$hit');
-        }
+    for (final SourceFile f in productDartSources()) {
+      final String source = f.text;
+      if (!source.contains("import 'package:dbus/")) continue;
+      dbusFiles++;
+      for (final String hit in offendersIn(source)) {
+        offenders.add('${f.path}:$hit');
       }
     }
     expect(

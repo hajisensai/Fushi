@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 架构重构 B1 / B4 / B6 的结构守卫。
@@ -104,8 +105,9 @@ void main() {
         'lib/src/sync/sync_remote_channel.dart': 1,
       };
       final Map<String, int> actual = <String, int>{
-        for (final File f in dartFilesUnder('lib'))
-          if (countIn(f) > 0) rel(f): countIn(f),
+        for (final SourceFile f in dartSourcesUnder('lib'))
+          if (typeTest.allMatches(f.masked).isNotEmpty)
+            f.path: typeTest.allMatches(f.masked).length,
       };
       expect(actual, ledger);
     },
@@ -169,7 +171,8 @@ void main() {
   // 放到别的目录的互联 client 就绕过去了。
   test('碰互联的文件不自建传输：一律经 InterconnectHostChannel', () {
     final RegExp ownTransport = RegExp(
-      r'\bHttpClient\(|\bhttp\.Client\(|\bIOClient\(|\bcreatePinnedHttpClient\('
+      r'\bHttpClient\(|\bcreateTrustedHttpClient\(|\bhttp\.Client\(|\bIOClient\('
+      r'|\bcreatePinnedHttpClient\('
       r'|\bcreatePinnedHttpPackageClient\(|\bWebDavOps\(|\.openUrl\('
       r'|\bcreateAppHttpClient\(|\bcreateAppHttpIoClient\(',
     );
@@ -190,16 +193,16 @@ void main() {
       'lib/src/models/app_model.dart':
           'app 的普通出站 client（下载 / 更新检查 / 远程发音源字节），不发互联请求',
     };
-    final List<File> files = <File>[
-      for (final File f in dartFilesUnder('lib'))
-        if (touchesInterconnect.hasMatch(codeOf(f))) f,
+    final List<SourceFile> files = <SourceFile>[
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (touchesInterconnect.hasMatch(f.masked)) f,
     ];
     expect(files.length, greaterThan(60));
     final Map<String, int> hits = <String, int>{
-      for (final File f in files)
-        if (!allowed.containsKey(rel(f)) &&
-            ownTransport.allMatches(codeOf(f)).isNotEmpty)
-          rel(f): ownTransport.allMatches(codeOf(f)).length,
+      for (final SourceFile f in files)
+        if (!allowed.containsKey(f.path) &&
+            ownTransport.allMatches(f.masked).isNotEmpty)
+          f.path: ownTransport.allMatches(f.masked).length,
     };
     expect(
       hits,
@@ -218,9 +221,9 @@ void main() {
     }
     // 明文连接只有通道层那一个进程级共享 client：别处不再各持一个。
     final Map<String, int> plainOwners = <String, int>{
-      for (final File f in files)
-        if (RegExp(r'\b_ownedPlain\b|\bplainClient:').hasMatch(codeOf(f)))
-          rel(f): 1,
+      for (final SourceFile f in files)
+        if (RegExp(r'\b_ownedPlain\b|\bplainClient:').hasMatch(f.masked))
+          f.path: 1,
     };
     expect(plainOwners, isEmpty, reason: '明文 client 由通道层共享池持有');
     expect(
@@ -256,11 +259,11 @@ void main() {
     }
     // 发能力请求的只有通道。
     final Map<String, int> requesters = <String, int>{
-      for (final File f in dartFilesUnder('lib'))
-        if (RegExp(r'''['"]/api/capabilities['"]''').hasMatch(codeOf(f)))
-          rel(f): RegExp(
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (RegExp(r'''['"]/api/capabilities['"]''').hasMatch(f.masked))
+          f.path: RegExp(
             r'''['"]/api/capabilities['"]''',
-          ).allMatches(codeOf(f)).length,
+          ).allMatches(f.masked).length,
     };
     expect(requesters, <String, int>{
       // 请求本身。
@@ -275,14 +278,16 @@ void main() {
       r'''\[['"]liveLibrary['"]\]|\[kHostCapabilityGroup\]''',
     );
     final Map<String, int> hits = <String, int>{
-      for (final String dir in <String>[
-        'lib',
-        '../packages/fushi_engine/lib',
-        '../packages/fushi_server/lib',
+      for (final SourceFile f in <SourceFile>[
+        for (final String corpusRoot in const <String>[
+          'lib',
+          '../packages/fushi_engine/lib',
+          '../packages/fushi_server/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ])
-        for (final File f in dartFilesUnder(dir))
-          if (manualParse.hasMatch(codeOf(f)))
-            rel(f): manualParse.allMatches(codeOf(f)).length,
+        if (manualParse.hasMatch(f.masked))
+          f.path: manualParse.allMatches(f.masked).length,
     };
     expect(hits, <String, int>{
       '../packages/fushi_engine/lib/sync/kinds/host_capability.dart': 1,
@@ -311,27 +316,27 @@ void main() {
     ];
     expect(paths.length, greaterThan(8));
     expect(paths.toSet().length, paths.length, reason: '两个种类登记了同一条路径');
-    final List<File> files = <File>[
-      for (final String dir in <String>[
+    final List<SourceFile> files = <SourceFile>[
+      for (final String corpusRoot in const <String>[
         'lib',
         '../packages/fushi_engine/lib',
         '../packages/fushi_server/lib',
       ])
-        ...dartFilesUnder(dir),
+        ...dartSourcesUnder(corpusRoot),
     ];
     expect(files.length, greaterThan(500));
     final Map<String, List<String>> writtenIn = <String, List<String>>{
       for (final String path in paths) path: <String>[],
     };
-    for (final File f in files) {
-      final String code = codeOf(f);
+    for (final SourceFile f in files) {
+      final String code = f.masked;
       if (!code.contains('/api/')) continue;
       for (final String path in paths) {
         final RegExp literal = RegExp(
           '${RegExp.escape(path)}(?![A-Za-z0-9_/-])',
         );
         for (int n = literal.allMatches(code).length; n > 0; n--) {
-          writtenIn[path]!.add(rel(f));
+          writtenIn[path]!.add(f.path);
         }
       }
     }

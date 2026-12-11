@@ -614,7 +614,13 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   }
 
   Widget _buildOverlay(BuildContext overlayContext) {
-    if (!mounted || !_routeCurrent) return const SizedBox.shrink();
+    // 本页被别的路由盖住时整棵浮层卸掉（不然盖在新路由上面）——但查词会话自己的对话框
+    // （高级制卡等，[runWithLookupPopupHidden]）例外：弹窗只停靠屏外，webview 必须活着，
+    // 对话框确认时还要回点那层弹窗的「+」。卸掉它 = 回点时 State 已释放，制卡报
+    // 「查词弹窗已经关掉了」（反馈 F-B3nyup5x）。
+    if (!mounted || (!_routeCurrent && !lookupPopupHiddenByDialog)) {
+      return const SizedBox.shrink();
+    }
     return LookupOverlayNavigator(
       child: FushiAppUiScaleNeutralizer(
         child: Theme(
@@ -650,6 +656,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             onPointerHover: _onBarrierHover,
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,
           ),
@@ -807,7 +814,12 @@ const String kSrsCardLookupScript =
   }
   function send(o){
     o.vw = window.innerWidth; o.vh = window.innerHeight;
-    try { window.flutter_inappwebview.callHandler('$kSrsGestureHandler', JSON.stringify(o)); } catch (e) {}
+    var s = JSON.stringify(o);
+    // 卡面里经能力网关转发（BUG-5962，手势 handler 只以秘密名字注册）；没有网关的宿主
+    // （浏览器标签页）照旧直调公开名。
+    var g = window.__fushiSrsGated;
+    if (typeof g === 'function') { g('$kSrsGestureHandler', s); return; }
+    try { window.flutter_inappwebview.callHandler('$kSrsGestureHandler', s); } catch (e) {}
   }
   function nowMs(){ return Date.now(); }
   var cur = null;      // 当前这一次按下
@@ -954,27 +966,33 @@ const String kSrsCardLookupScript =
     flushFirst(q);
   }
   window.__fushiSrsLookupTap = end;
+  // 只认可信输入（BUG-5952）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
+  // 合成的 touch / pointer / mouse 事件不算数。
+  function real(e){ return !!e && e.isTrusted === true; }
   document.addEventListener('touchstart', function(e){
+    if (!real(e)) return;
     if (e.touches.length !== 1) { abort(); return; }
     var t = e.touches[0]; start(t.clientX, t.clientY, e.target, true);
   }, {passive: true});
   document.addEventListener('touchmove', function(e){
+    if (!real(e)) return;
     var t = e.touches[0]; if (t) move(t.clientX, t.clientY);
   }, {passive: true});
   document.addEventListener('touchend', function(e){
+    if (!real(e)) return;
     var t = e.changedTouches[0]; if (t) end(t.clientX, t.clientY);
   }, {passive: true});
   document.addEventListener('touchcancel', abort);
   document.addEventListener('pointerdown', function(e){
-    if (e.pointerType === 'touch' || e.button !== 0) return;
+    if (!real(e) || e.pointerType === 'touch' || e.button !== 0) return;
     start(e.clientX, e.clientY, e.target, e.pointerType === 'pen');
   }, {passive: true});
   document.addEventListener('pointermove', function(e){
-    if (e.pointerType === 'touch') return;
+    if (!real(e) || e.pointerType === 'touch') return;
     move(e.clientX, e.clientY);
   }, {passive: true});
   document.addEventListener('pointerup', function(e){
-    if (e.pointerType === 'touch' || e.button !== 0) return;
+    if (!real(e) || e.pointerType === 'touch' || e.button !== 0) return;
     end(e.clientX, e.clientY);
   }, {passive: true});
   document.addEventListener('pointercancel', function(e){
@@ -983,6 +1001,7 @@ const String kSrsCardLookupScript =
   });
   var hx = -1, hy = -1;
   document.addEventListener('mousemove', function(e){
+    if (!real(e)) return;
     var g = gate();
     if (g.hostHover || g.open) return;
     if (!e.shiftKey && !g.hover) { hx = -1; hy = -1; return; }

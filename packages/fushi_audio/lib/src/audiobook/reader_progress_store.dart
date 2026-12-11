@@ -186,9 +186,12 @@ final class ReaderProgressStore {
     switch (_decide(write, current)) {
       case _KeepRow():
         return ReaderProgressKept(currentPosition);
-      case _AlreadyInPlace():
+      case _AlreadyInPlace(:final BookPosition? anchorFill):
+        if (anchorFill != null) await _db.putBookPosition(anchorFill);
         if (alongside != null) await alongside();
-        return ReaderProgressAligned(currentPosition!);
+        if (anchorFill == null) return ReaderProgressAligned(currentPosition!);
+        final BookPosition? filled = await _db.getBookPosition(write.bookUid);
+        return ReaderProgressAligned(readerPositionOfBookPosition(filled!));
       case _WriteRow(:final BookPosition row):
         await _db.putBookPosition(row);
         if (alongside != null) await alongside();
@@ -231,6 +234,13 @@ final class ReaderProgressStore {
         stamp = write.raiseAboveLocal && sourceStamp <= localStamp
             ? localStamp + 1
             : capFutureSyncStamp(write.sourceStamp, nowMs: nowMs);
+      case RelocatedProgressWrite(:final int expectedUpdatedAt):
+        // 同一个位置换了坐标，不是一次阅读：库里还是决定时读到的那一行才写，时间戳
+        // 原样（不顶「最近阅读」、不在按时间戳的同步里压过别的设备）。
+        if (current == null || storedStamp != expectedUpdatedAt) {
+          return const _KeepRow();
+        }
+        stamp = storedStamp;
       case _SessionProgressWrite(
         :final ReaderProgressMark base,
         :final ReaderAnchorOf anchorOf,
@@ -250,7 +260,9 @@ final class ReaderProgressStore {
           // 库里已是同一个位置（只差时间戳）：不再写一遍，但位置在位——附带写入照跑、
           // 会话基线挪到现行行（与 [ReaderProgressSession.reconcile] 的 aligned 同一条规则）。
           case ReaderSessionVerdict.aligned:
-            return const _AlreadyInPlace();
+            return _AlreadyInPlace(
+              anchorFill: _anchorFill(write.charAnchor, current!),
+            );
           case ReaderSessionVerdict.keepSession:
             stamp = _localStamp(localStamp, nowMs);
         }
@@ -263,6 +275,24 @@ final class ReaderProgressStore {
         charOffset: _charOffsetValue(write, current),
         updatedAt: stamp,
       ),
+    );
+  }
+
+  /// 会话写入的位置已在位（[ReaderSessionVerdict.aligned]）时，库里那一行原本没有精确锚
+  /// （别的写者只给了分数：同步、Kavita、互联采用来的位置；按 [ReaderCharAnchor.sameAs]
+  /// 这时测得的锚与它是同一个位置），会话测到了：只补上锚，`updatedAt` 原样（同一个位置
+  /// 多一项坐标，不是一次阅读，不能借此在新者胜里胜出、也不顶「最近阅读」）。其余情况不写。
+  static BookPosition? _anchorFill(
+    ReaderCharAnchor anchor,
+    BookPosition current,
+  ) {
+    if (anchor is! ExactCharAnchor || current.charOffset >= 0) return null;
+    return BookPosition(
+      bookUid: current.bookUid,
+      sectionIndex: current.sectionIndex,
+      normCharOffset: current.normCharOffset,
+      charOffset: anchor.offset,
+      updatedAt: current.updatedAt,
     );
   }
 
@@ -343,9 +373,11 @@ final class _KeepRow extends _Decision {
   const _KeepRow();
 }
 
-/// 会话写入的位置库里已经是（只差时间戳）：不写，但位置在位。
+/// 会话写入的位置库里已经是（只差时间戳）：不换戳，位置在位。[anchorFill] 非空时只补上
+/// 库里原本没有的精确锚（戳原样，见 [ReaderProgressStore._anchorFill]）。
 final class _AlreadyInPlace extends _Decision {
-  const _AlreadyInPlace();
+  const _AlreadyInPlace({required this.anchorFill});
+  final BookPosition? anchorFill;
 }
 
 /// 书级进度（文字书行或单章漫画的章状态投影）→ 模型。
@@ -472,6 +504,25 @@ final class AdoptedProgressWrite extends ReaderProgressWrite {
   final int sourceStamp;
   final ReaderProgressGuard guard;
   final bool raiseAboveLocal;
+}
+
+/// 同一个位置换了一套坐标（不是一次阅读）：字幕书正文按 cue 重建、章的划分变了，按句子
+/// 身份把旧坐标迁到新正文（`remapSubtitleBodyAnchors`）。
+///
+/// 库里那一行仍是迁移时读到的那一行（`updatedAt == [expectedUpdatedAt]`）才写；被别的
+/// 写者改过（阅读器 / 同步在中途落了新位置）就放弃，新位置本来就在新坐标里。落地的
+/// `updatedAt` 原样保留：迁移不是阅读，不能借此在「新者胜」里胜出、也不顶「最近阅读」；
+/// 别的设备各自在自己重建正文时按同一规则迁移。
+final class RelocatedProgressWrite extends ReaderProgressWrite {
+  const RelocatedProgressWrite({
+    required super.bookUid,
+    required super.sectionIndex,
+    required super.normCharOffset,
+    required super.charAnchor,
+    required this.expectedUpdatedAt,
+  });
+
+  final int expectedUpdatedAt;
 }
 
 /// 外来位置的落地条件。来源时刻 [AdoptedProgressWrite.sourceStamp] 原样交来即可：超出

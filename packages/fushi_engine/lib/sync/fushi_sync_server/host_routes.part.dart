@@ -144,6 +144,12 @@ final class _HostFeatures {
         () => _m?.bookProgressBatch.valueOrNull,
       );
 
+  late final InterconnectFeature<ProgressOnlyHost> progressOnly =
+      InterconnectFeature<ProgressOnlyHost>(
+        'progressOnly',
+        () => _m?.progressOnly.valueOrNull,
+      );
+
   late final InterconnectFeature<MangaLibraryHost> manga =
       InterconnectFeature<MangaLibraryHost>(
         'manga',
@@ -169,6 +175,12 @@ final class _HostFeatures {
       InterconnectFeature<MediaLinkSyncHost>(
         'mediaLinks',
         () => _m?.mediaLinks.valueOrNull,
+      );
+
+  late final InterconnectFeature<BookFinishMarkSyncHost> bookFinishMarks =
+      InterconnectFeature<BookFinishMarkSyncHost>(
+        'bookFinishMarks',
+        () => _m?.bookFinishMarks.valueOrNull,
       );
 
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
@@ -756,6 +768,27 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
           ),
         ],
       ),
+      // 替 client 记住 host 库里没有的书 / 有声书 / 视频的进度（progress-only 记录，设计稿
+      // docs/specs/2026-11-28-progress-only-books-design.md）。老 host 无此能力位 → client 不把本机独有的
+      // 有声书 / 视频算进进度 sweep，并提示升级对端。书的记录走逐本 / 批量书进度端点，这里只有有声书 /
+      // 视频位置记录的批量读。
+      _HostModule(
+        'libraryProgressOnly',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(const <String>[
+            kLiveLibraryProgressOnlyCapability,
+          ], f.progressOnly),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            const InterconnectPath.exact(kProgressOnlyPositionsPath),
+            f.progressOnly,
+            (InterconnectRequest r, ProgressOnlyHost host) =>
+                _handleProgressOnlyPositions(r.raw, host),
+            methods: _kGet,
+          ),
+        ],
+      ),
       _HostModule(
         'libraryLocalAudio',
         capabilities: <InterconnectCapability>[
@@ -1033,6 +1066,30 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                   kMediaLinksManifestKind,
                   read: host.getMediaLinkManifest,
                   merge: host.mergeMediaLinkManifest,
+                ),
+          ),
+        ],
+      ),
+      // 书的读完标记清单（BUG-5948）。老 host 没有这条路由 → client 记「对端版本过旧」。
+      _HostModule(
+        'libraryBookFinishMarks',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(
+            _syncCapability(SyncKindId.bookFinishMarks),
+            f.bookFinishMarks,
+          ),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            _syncPath(SyncKindId.bookFinishMarks),
+            f.bookFinishMarks,
+            (InterconnectRequest r, BookFinishMarkSyncHost host) =>
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kBookFinishMarksManifestKind,
+                  read: host.getBookFinishMarkManifest,
+                  merge: host.mergeBookFinishMarkManifest,
                 ),
           ),
         ],

@@ -162,15 +162,19 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     return graphemeCount;
   }
 
-  /// 查词按住播放（页内浮层、副屏查词页、选词光标同一入口，各是一个
-  /// [PlaybackHoldReason]）：视频正在播才暂停并欠一次续播，全部放手后据此恢复
-  /// （BUG-072）。查词前本就暂停 / 递归查词（已暂停）时不暂停也不欠，重复调用无副作用
+  /// 查词按住播放（页内浮层、副屏查词页同一入口，各是一个 [PlaybackHoldReason]）：
+  /// 「查词时暂停」开着且视频正在播才暂停并欠一次续播，全部放手后据此恢复（BUG-072）；
+  /// 开关关着只登记持有、照常播放（BUG-5934，开关与阅读器 / 漫画朗读共用）。
+  /// 查词前本就暂停 / 递归查词（已暂停）时不暂停也不欠，重复调用无副作用
   /// （副屏接手查词时调一次，副屏回报「查词已打开」再调一次）。
   /// 性能（弹窗弹出慢）：暂停是副作用，不该卡住弹窗推送。media_kit/libmpv 的
   /// pause() 在桌面有 IPC 往返延迟，所以 [PlaybackHoldTarget.pause] 不等它。
   void _pauseForLookup(PlaybackHoldReason reason) {
     if (_controller == null) return;
-    _playbackHolds.acquire(reason);
+    _playbackHolds.acquire(
+      reason,
+      pause: ReaderFushiSource.instance.pauseOnLookup,
+    );
   }
 
   /// 副屏查词页上为本页打开的查词关闭了（[resume]：用户关的）或随副屏一起消失
@@ -203,6 +207,27 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
     episodeIndex: _favoriteSectionIndex,
     isPlaylist: _favoriteIsPlaylist,
   );
+
+  /// 收藏这句那一刻冻结的主 / 副字幕原文（v187，拍板台
+  /// `design-favorite-mining-subtitle-tracks`）：[cue] 未 pad 的区间按所属流的调轴换到播放器轴
+  /// 取，与本页即时制卡、网页档入队同一实现（[VideoPlayerController.subtitleTrackTextsForCueRange]）。
+  /// 本页的收藏句（查词星标 / 字幕列表）与收藏词上下文都经它，批量制卡据此带双字幕。
+  /// 没有锚点 cue（无查词命中的收藏）时为 null。
+  SubtitleTrackTexts? _favoriteSubtitleTracksFor(AudioCue? cue) => cue == null
+      ? null
+      : _controller?.subtitleTrackTextsForCueRange(
+          anchor: cue,
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+        );
+
+  /// 遥控（手机）收藏的那一行 [cue] 的主 / 副字幕原文：遥控行只带自己的字幕时基区间与所属流
+  /// 调轴（[VideoRemoteCue.delayMs]），换到播放器轴后与 [_favoriteSubtitleTracksFor] 同一取法。
+  SubtitleTrackTexts? _remoteFavoriteSubtitleTracksFor(VideoRemoteCue cue) =>
+      _controller?.subtitleTrackTextsInWindow(
+        windowStartMs: miningClipTimeMs(cue.startMs, cue.delayMs),
+        windowEndMs: miningClipTimeMs(cue.endMs, cue.delayMs),
+      );
 
   /// 收藏/取消收藏当前查词所在的字幕句（视频端，TODO-047 ④）。来源标
   /// [kFavoriteSentenceSourceVideo]、记 [dateKey]=今日键，使其计入视频统计的「收藏语句」
@@ -269,6 +294,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
       final ({String bookUid, int ms})? anchor = cue == null
           ? null
           : _libraryAnchorAt(cue.startMs);
+      final SubtitleTrackTexts? tracks = _favoriteSubtitleTracksFor(cue);
       await repo.add(
         FavoriteSentence(
           // 视频标题尚未加载（_title==null）时回退到 bookUid，保证 bookTitle 永远非空
@@ -283,13 +309,17 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
               ? null
               : (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
           expression: headword?.expression,
           reading: headword?.reading,
           originSourceId: _favoriteOriginSourceId,
           originLocator: _favoriteOriginLocatorFor(
             anchor?.bookUid ?? _activeBookUid,
           ),
+          primarySubtitle: tracks?.primary,
+          secondarySubtitle: tracks?.secondary,
         ),
       );
     }
@@ -472,6 +502,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
       // 镜像可能落后于页外来源（收藏夹页、同步合并）：库里已有就不写第二条。
       // 锚点按句子所属那一行换算（原盘「全部播放」= 那一集，BUG-5356）。
       final ({String bookUid, int ms}) anchor = _libraryAnchorAt(cue.startMs);
+      final SubtitleTrackTexts? tracks = _favoriteSubtitleTracksFor(cue);
       await repo.add(
         FavoriteSentence(
           text: sentence,
@@ -482,9 +513,13 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
           normCharOffset: anchor.ms,
           normCharLength: (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
           originSourceId: _favoriteOriginSourceId,
           originLocator: _favoriteOriginLocatorFor(anchor.bookUid),
+          primarySubtitle: tracks?.primary,
+          secondarySubtitle: tracks?.secondary,
         ),
       );
     }

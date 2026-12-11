@@ -339,7 +339,8 @@ void main() {
   });
 
   /// 一个非 Lapis 的笔记类型：字段 Word / Meaning / Sentence，词条字段 = Word。
-  Future<String> createVocabType() async {
+  /// [termField] = false：像从 Anki 导入的笔记类型那样不设单词字段（BUG-5943）。
+  Future<String> createVocabType({bool termField = true}) async {
     const String id = 'nt-vocab';
     await store.importEvents(<SrsEvent>[
       SrsEntityEvent(
@@ -379,7 +380,7 @@ void main() {
         front: '{{fld:fw}}',
         back: '{{fld:fm}}',
       ).toValue(),
-      SrsFieldKeys.termField: 'fw',
+      if (termField) SrsFieldKeys.termField: 'fw',
     });
     return id;
   }
@@ -475,6 +476,27 @@ void main() {
       )).result,
       MineResult.duplicate,
     );
+  });
+
+  test('BUG-5943：没设单词字段的笔记类型（Anki 导入）按字段名认：查词能查到、「不允许重复」挡得住', () async {
+    final String type = await createVocabType(termField: false);
+    final SrsNoteTypeView view = (await store.noteType(type))!;
+    expect(view.termFieldId, isNull, reason: '没有显式设置');
+    expect(view.effectiveTermFieldId, 'fw', reason: '字段名 Word 认成单词字段');
+    await store.createNote(
+      noteTypeId: type,
+      fieldsById: const <String, String>{'fw': '猫', 'fm': 'cat'},
+    );
+    final SrsMiningAnkiRepository repo = repoFor(_FakeAnki());
+    expect(await repo.isDuplicate('猫', 'ねこ'), isTrue, reason: '查词弹窗的复习标记');
+    expect(
+      (await repo.mineEntry(
+        rawPayloadJson: _payload('猫', 'ねこ'),
+        context: bookContext(),
+      )).result,
+      MineResult.duplicate,
+    );
+    expect(await repo.isDuplicate('犬', 'いぬ'), isFalse);
   });
 
   test('落地：非 Lapis 类型第一字段映射成空 → 拒绝建卡', () async {
@@ -1362,12 +1384,21 @@ void main() {
       required bool srsEnabled,
       required SrsMiningTarget target,
       bool mineToServer = false,
+      bool hostingInterconnect = false,
     }) async {
-      final _TargetAppModel app = _TargetAppModel(
-        target,
-        mineToServer: mineToServer,
-      );
+      final _TargetAppModel app = _TargetAppModel(target);
       await wireMemoryPrefs(app);
+      if (mineToServer) {
+        // 开关只在互联开着的客户端上生效（#4911）：现场是「已配对的客户端开着开关」。
+        await app.prefsRepo.setMineToServer(true);
+        await app.prefsRepo.setPref(
+          SyncRepository.interconnectEnabledPrefKey,
+          true,
+        );
+      }
+      if (hostingInterconnect) {
+        await app.prefsRepo.setPref(SyncRepository.serverEnabledPrefKey, true);
+      }
       final ProviderContainer c = ProviderContainer(
         overrides: <Override>[
           platformServicesProvider.overrideWithValue(testPlatformServices()),
@@ -1456,6 +1487,22 @@ void main() {
       );
     });
 
+    test('#4911：本机是互联主机时，同步带来的开关不让卡往外转', () async {
+      final BaseAnkiRepository repo = (await container(
+        srsEnabled: true,
+        target: SrsMiningTarget.srs,
+        mineToServer: true,
+        hostingInterconnect: true,
+      )).read(ankiRepositoryProvider);
+      expect(
+        ankiRepositoryChainLabel(repo),
+        allOf(
+          isNot(contains('RemoteMiningAnkiRepository')),
+          contains('SrsMiningAnkiRepository'),
+        ),
+      );
+    });
+
     test('目标是 Anki：重排快照仍落在 Anki 的目录', () async {
       final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
@@ -1487,14 +1534,11 @@ void main() {
 }
 
 class _TargetAppModel extends AppModel {
-  _TargetAppModel(this._target, {bool mineToServer = false})
-    : _mineToServer = mineToServer,
-      super(testPlatformServices()) {
+  _TargetAppModel(this._target) : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
   }
 
   final SrsMiningTarget _target;
-  final bool _mineToServer;
 
   @override
   SyncHostAssembly createSyncHost() => _MemoryMiningClientSyncHost(this);
@@ -1516,9 +1560,6 @@ class _TargetAppModelPrefs extends PreferencesRepository {
 
   @override
   SrsMiningTarget get srsMiningTarget => _app._target;
-
-  @override
-  bool get mineToServer => _app._mineToServer;
 }
 
 /// 后端类型支持重排、但连着的那一端缺原生接口（新版 AnkiConnect 无

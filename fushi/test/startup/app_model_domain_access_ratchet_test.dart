@@ -16,6 +16,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_mask.dart';
 
 const String _kBaselinePath =
@@ -37,14 +38,10 @@ int countDomainAccess(String source) =>
 
 Map<String, int> _actual() {
   final Map<String, int> out = <String, int>{};
-  for (final FileSystemEntity e in Directory('lib').listSync(recursive: true)) {
-    if (e is! File || !e.path.endsWith('.dart') || e.path.endsWith('.g.dart')) {
-      continue;
-    }
-    final String path = e.path.replaceAll(r'\', '/');
-    if (_kExempt.contains(path)) continue;
-    final int n = countDomainAccess(e.readAsStringSync());
-    if (n > 0) out[path] = n;
+  for (final SourceFile e in dartSourcesUnder('lib')) {
+    if (_kExempt.contains(e.path)) continue;
+    final int n = countDomainAccess(e.text);
+    if (n > 0) out[e.path] = n;
   }
   return out;
 }

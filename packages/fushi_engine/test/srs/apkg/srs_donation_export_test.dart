@@ -323,7 +323,7 @@ void main() {
       await importAnkiPackage(
         store: s,
         bytes: _ankiApkg(),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: const SrsAnkiImportOptions(
           mergeNoteTypes: true,
           updateNotes: SrsImportUpdateCondition.never,
@@ -415,7 +415,7 @@ void main() {
         sha256.convert(utf8.encode(guid)).toString().substring(0, 10);
 
     Future<String> guidOf(String noteId) async =>
-        (await s.notes(<String>[noteId]))[noteId]!.guid;
+        (await s.notesForTesting(<String>[noteId]))[noteId]!.guid;
 
     test('revlog / 来源 / 元信息 / 脱敏 / 词头', () async {
       final File f = await export();

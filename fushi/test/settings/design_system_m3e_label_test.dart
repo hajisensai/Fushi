@@ -1,9 +1,7 @@
-// tests-for-changes: fushi/lib/i18n/**
-
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// 用户 2026-10-05 先把外观页设计系统选项改名「M3E」，2026-10-17 再拍板
 /// 「M3E 改名 Material」：选项与 tooltip 都显示「Material」，用户可见文案里
@@ -47,17 +45,13 @@ void main() {
   });
 
   test('i18n 文案不再把设计系统称作 M3E / MD3 / Material Design 3', () {
-    final Directory dir = Directory('lib/i18n');
     final RegExp banned = RegExp(r'\bM3E\b|\bMD3\b|Material Design 3');
     final List<String> hits = <String>[];
-    for (final FileSystemEntity f in dir.listSync()) {
-      if (f is! File || !f.path.endsWith('.i18n.json')) continue;
-      final Map<String, dynamic> json =
-          jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-      json.forEach((String key, dynamic value) {
-        if (value is String && banned.hasMatch(value)) {
-          hits.add('${f.uri.pathSegments.last}: $key');
-        }
+    final List<String> locales = appI18nLocales();
+    expect(locales.length, 17);
+    for (final String locale in locales) {
+      appI18nTable(locale).forEach((String key, String value) {
+        if (banned.hasMatch(value)) hits.add('$locale: $key');
       });
     }
     expect(hits, isEmpty);

@@ -52,8 +52,9 @@ extension _VideoSubtitleCaret on _VideoFushiPageState {
       _showOsd(t.no_sentence_selected, severity: ToastSeverity.error);
       return;
     }
-    // 与 _lookupAt 同一暂停入口：仅在播时欠一次续播，fire-and-forget 暂停。
-    _pauseForLookup(PlaybackHoldReason.caret);
+    // 与查词同一份记账：仅在播时欠一次续播，fire-and-forget 暂停。不看「查词时
+    // 暂停」：字幕随播放换掉，光标就失锚（见本扩展的暂停契约）。
+    _playbackHolds.acquire(PlaybackHoldReason.caret, pause: true);
     // 迁移追踪的初值来自**进入时的播放态**（见 [SubtitleCaretPauseTracker]）：
     // 本来就暂停时进光标不会调 pause、播放态不翻转、播放器也不再通知，恒 false 的
     // 初值会让「外部恢复播放自动退光标」永久失效。

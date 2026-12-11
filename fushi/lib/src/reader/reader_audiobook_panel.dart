@@ -86,6 +86,7 @@ class ReaderAudiobookPanel extends StatefulWidget {
     required this.chapterLabel,
     required this.coverPath,
     this.onAudioImport,
+    this.onOpenAudiobookStudio,
     this.onPickAlignment,
     this.onTranscribe,
     this.onStopTts,
@@ -118,6 +119,10 @@ class ReaderAudiobookPanel extends StatefulWidget {
   final String? coverPath;
 
   final VoidCallback? onAudioImport;
+
+  /// 「有声书工作室」（BUG-5827）：挂着有声书 / 朗读时顶栏按钮与快捷键 B 打开的是
+  /// 本面板，工作室要在「工具」卡里有一颗按钮。null = 本书不能进工作室，不渲染。
+  final VoidCallback? onOpenAudiobookStudio;
   final VoidCallback? onPickAlignment;
   final VoidCallback? onTranscribe;
 
@@ -780,6 +785,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
           icon: const FushiIcon(FushiIcons.importFile, size: 18),
           label: Text(t.audio_import),
         ),
+      ?_buildStudioButton(closeThen),
     ];
     return ReaderPanelCard(
       key: const ValueKey<String>('fushi_audiobook_source_card'),
@@ -859,6 +865,24 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
   }
 
   /// TTS 朗读时的「音频来源」卡：当前声音 + 引擎，操作是换声音 / 停止朗读。
+  /// 「工具」卡里的「有声书工作室」按钮（录音有声书与 TTS 朗读两种来源卡共用）。
+  /// 先关面板再开工作室（与同排其它资源操作同一约定）；没有回调时不渲染。按钮自带
+  /// 文字标签，读屏按标签朗读；外观随设计系统分派（[FushiFilledButton]）。
+  Widget? _buildStudioButton(void Function(VoidCallback action) closeThen) {
+    final VoidCallback? open = widget.onOpenAudiobookStudio;
+    if (open == null) return null;
+    return Semantics(
+      identifier: 'fushi.reader.audiobook.studio',
+      child: FushiFilledButton.tonalIcon(
+        key: const ValueKey<String>('fushi_audiobook_panel_studio'),
+        size: FushiButtonSize.xs,
+        onPressed: () => closeThen(open),
+        icon: const FushiIcon(FushiIcons.voice, size: 18),
+        label: Text(t.audiobook_studio_title),
+      ),
+    );
+  }
+
   Widget _buildTtsSourceCard(ThemeData theme, TtsReadAlong tts) {
     void closeThen(VoidCallback action) {
       Navigator.of(context).pop();
@@ -931,6 +955,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                   icon: const FushiIcon(FushiIcons.stop, size: 18),
                   label: Text(t.audiobook_tts_stop),
                 ),
+              ?_buildStudioButton(closeThen),
             ],
           ),
         ],
@@ -1060,7 +1085,8 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
       if (ctrl != null ||
           widget.onPickAlignment != null ||
           widget.onTranscribe != null ||
-          widget.onAudioImport != null) ...<Widget>[
+          widget.onAudioImport != null ||
+          widget.onOpenAudiobookStudio != null) ...<Widget>[
         ReaderPanelSectionLabel(t.reader_audiobook_section_tools),
         _buildSourceCard(theme, ctrl),
       ],
@@ -1697,18 +1723,9 @@ class _SleepTimerChip extends StatelessWidget {
         selected: remaining != null,
         showCheckmark: false,
         onSelected: (_) async {
-          final RenderObject? box = anchor.findRenderObject();
-          final RenderObject? overlay = Overlay.of(
-            anchor,
-          ).context.findRenderObject();
-          if (box is! RenderBox || overlay is! RenderBox) return;
-          final Offset at = box.localToGlobal(Offset.zero, ancestor: overlay);
           final int? choice = await showFushiMenu<int>(
             context: anchor,
-            position: RelativeRect.fromRect(
-              at & box.size,
-              Offset.zero & overlay.size,
-            ),
+            positionBuilder: fushiMenuAnchorPosition(anchor),
             items: <PopupMenuEntry<int>>[
               PopupMenuItem<int>(
                 value: 0,

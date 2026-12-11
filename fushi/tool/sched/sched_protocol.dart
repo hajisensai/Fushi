@@ -304,7 +304,146 @@ const int kSchedProtocol = 1;
 /// congested, waited out for kSchedCongestedFor (60 min) instead of being
 /// handed back after kSchedStalledFor: an older daemon would end Mac-only
 /// suites NOT RUN after 10 minutes of other gates' batches on the Mac.
-const int kSchedGeneration = 36;
+///
+/// 37: a remote batch is judged by the exit line its worker script writes
+/// last on stdout (sched_worker_config.dart DistExitLine, distRemoteEnd;
+/// BUG-5974) under a nonce the daemon sends each step (`DIST_EXIT_NONCE`,
+/// a shim's `exit-line <nonce>` when its hello says `exit_line=yes`): only
+/// that exact line, as the last one, counts. With it, its code is the
+/// verdict (the work's own 255 is red); without it, ssh's 255 is a lost
+/// connection and a negative code a remote process ended abnormally (a
+/// signal), both infra -- for every ssh step, the control steps included.
+/// An older daemon took every 255 for a lost connection and passed a -1 on
+/// as the tests' exit code. Each batch's ssh runs with `-E <file> -o LogLevel=DEBUG1`; a batch
+/// that does not end clean keeps its ssh log, stdout and stderr under
+/// <heavyStateDir>/dist-batch-logs (sched_batch_logs.dart, bounded), named
+/// in daemon.log; a batch whose temp directory was gone at its end says so
+/// to the job (SchedRemoteResult.tmpGone, BUG-5973). A batch whose stdout
+/// is still open kSchedOutputDrain after its ssh exited is infra (cut on
+/// the way, BUG-5983), and a trusted worker's `"scratchDir"` goes to its
+/// batches as DIST_SCRATCH_DIR (BUG-5982).
+///
+/// 38: a node whose batches keep ending in infra failures (3 in a row from
+/// 2 jobs, any kind) is quarantined in the machine's record until a
+/// single-unit trial batch comes to a verdict (sched_remote_nodes.dart
+/// SchedRemoteNodeState.noteInfra, BUG-5975); the old machine failure is
+/// its immediate trigger. An older daemon ignores the quarantine and keeps
+/// sending a failing node whole batches (wight-win: 205 of 207 infra).
+/// This machine's dist_test batches book what batches of their memory key
+/// measured here, not the test ceiling (BUG-5976): an older daemon books
+/// 12 GB for each and leaves this machine's slots idle behind its budget.
+/// A remote step whose far end was not seen to end (ssh 255 without the
+/// exit line, a signal, a kill the far end did not confirm) leaves its slot
+/// unsettled on the machine's record (SchedRemoteSlotRecord.unsettled), and
+/// whichever scheduler here takes it next reclaims it -- ends what is left
+/// there -- before any batch (BUG-5980): an older daemon let the next batch
+/// start beside the last one under the same tenure.
+///
+/// 40 (two branches each took 39 with different behaviour; neither 39
+/// reached develop, so the union is 40): other machines take work only
+/// from the machine's shared daemon. A private daemon (`serve --private`) gives no job another machine
+/// (SchedDaemon.drivesRemotes); its checkout's clients hand every job that
+/// may go elsewhere to the shared daemon over the delegate wire
+/// ([kSchedDelegatePurpose]), which the shared daemon serves whatever the
+/// client's generation, so those jobs queue in the one fair order with
+/// everyone else's (decision infra-sched-private-daemon-fairness: a private
+/// daemon's full dist_test held a 12 GB slot of self-linux outside it). An
+/// older shared daemon refuses delegation (the client then keeps the job
+/// here); an older private daemon still drives other machines. And a
+/// trusted node's probe reports what its admission could grant with no
+/// fushi work there (`mem_idle_mb`, worker_proc.sh wp_mem_idle_mb): its
+/// room (sched_model.dart schedRemoteRoomMb), to which estimates, batch
+/// sizes and the node's budget are held (decision
+/// infra-sched-remote-limit-vs-admission: an unmeasured analyze asked
+/// self-mac for its 13056 MB limit against 11.5 GB available idle and was
+/// refused every time). An older daemon asks for the limit.
+///
+/// Also in 40: how a remote work ended is its exit line's alone
+/// (BUG-5993): the worker writes `over-cap=<cap>/<seen>` (its sampler ended it past its
+/// ceiling) and `oom-kill=<n>` into that line (sched_worker_config.dart
+/// DistExitStatus), a SIGKILL from outside is read from the code, and the
+/// stderr lines `over-cap` / `oom-kill` / `killed` are gone; a step sent a
+/// nonce whose work ran (ssh 0, or output on stdout) and brought no exit
+/// line is infra (DistRemoteNoExitLine). An older daemon read the sampler's
+/// end from a stderr line that self-mac's long batches lost, and took
+/// `flutter test`'s 0 after the sampler's TERM for a verdict: 100+ suites
+/// went down as red. Test units carry `memHeavy` (dist_plan.dart
+/// kDistMemHeavyTag): a batch holds no more of them than its ceiling
+/// (sched_model.dart schedMemHeavyMost) and its worker's estimate is at
+/// least what they take (schedMemHeavyNeedMb); an older daemon cut batches
+/// by time alone and put five whole-repo AST guards in one.
+///
+/// 41: a test batch that failed without one test event ran no test and is
+/// no verdict on its units (BUG-6029): they go elsewhere. With a line that
+/// says the machine refuses it (distNodeRefusalLine: a file of the checkout
+/// held by a process outside the batch, access denied) the node is
+/// quarantined at once (SchedRemoteFailureKind.machine); otherwise two in a
+/// row since a verdict quarantine it (SchedRemoteFailureKind.noEvents,
+/// kSchedNoEventsQuarantineAfter). An older daemon took such a batch's exit
+/// 1 for a verdict: wight-win, its sqlite3.dll held by a stray process,
+/// ended every batch in 40 s and 1017 suites went down as new reds that
+/// never started.
+///
+/// 42: a test batch whose runner exited non-zero before the harness
+/// reported a result (no done event) with no test error in it is no
+/// verdict either (DistBatchResult.runAborted, BUG-6030): the dist job
+/// re-runs it once on another node like a timed-out batch. An older
+/// daemon took it for a verdict: local `flutter test` dying with exit 255
+/// and an empty stderr mid-batch put every suite it had not started down
+/// as a new red that never started (111 in one gate run).
+///
+/// 43: what a batch books against a remote node's budget is held to the
+/// node's room (SchedJob.bookMbOn, schedRoomBookMb, BUG-6031), so a job the
+/// node is available to always fits there with nothing else booked; the
+/// limit still judges the unheld measurement. An older daemon booked a
+/// measurement past the room as is: 3 Mac-only suites queued "self-mac
+/// 0/9444 MB booked, needs 9984 MB" for over an hour, a memory wait no
+/// stall clock bounds.
+const int kSchedGeneration = 43;
+
+/// The delegate wire's version: the part of the protocol
+/// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
+/// what they carry -- units, work, snapshot) that a client of any
+/// generation uses to hand the machine's shared daemon a job
+/// (sched_client.dart; hello purpose [kSchedDelegatePurpose] with
+/// `delegate` = this). The shared daemon serves such a client whatever its
+/// generation as long as this number is its own. Bump it for any change of
+/// those messages' fields, of what they carry, or of what the daemon does
+/// with them that a client of the other number would get wrong:
+/// test/tools/sched_protocol_test.dart pins the delegate surface per
+/// version. A client whose number differs runs its jobs on this machine
+/// only, saying why, until its branch and the shared daemon agree again.
+const int kSchedDelegateProtocol = 1;
+
+/// The hello purpose of a delegating client ([kSchedDelegateProtocol]).
+const String kSchedDelegatePurpose = 'delegate';
+
+/// The messages of the delegate wire (both ways): a job's, `placeable`
+/// and `status`. Leases are never delegated: a checkout's leases stay with
+/// its own daemon.
+const Set<String> kSchedDelegateMessages = <String>{
+  'submit',
+  'localDone',
+  'more',
+  'cancel',
+  'placeable',
+  'status',
+  'queued',
+  'failed',
+  'runLocal',
+  'cancelLocal',
+  'remoteStarted',
+  'remoteLine',
+  'note',
+  'remoteDone',
+  'remoteLost',
+  'unplaceable',
+  'jobDone',
+  'jobEnded',
+  'statusReply',
+  'placeableReply',
+  'retiring',
+};
 
 /// The oldest client generation a daemon serves ([kSchedGeneration] is the
 /// newest). Raise it -- with a new [kSchedGeneration] -- when the daemon
@@ -333,6 +472,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'pid',
     'purpose',
     'distConfig',
+    'delegate',
   ],
   'lease': <String>[
     'id',
@@ -386,8 +526,15 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
   ],
   'retire': <String>['generation'],
   // daemon -> client
-  'welcome': <String>['proto', 'generation', 'pid', 'session', 'hash'],
-  'refuse': <String>['why', 'proto', 'generation'],
+  'welcome': <String>[
+    'proto',
+    'generation',
+    'pid',
+    'session',
+    'hash',
+    'delegate',
+  ],
+  'refuse': <String>['why', 'proto', 'generation', 'delegate'],
   'queued': <String>['id', 'ahead', 'etaMs', 'why'],
   'granted': <String>['id', 'slot', 'waitedMs', 'env', 'hold'],
   'hopeless': <String>['id', 'etaMs', 'waitedMs'],
@@ -439,6 +586,7 @@ Map<String, Object?> schedUnitToJson(SchedUnit unit) => <String, Object?>{
     'platforms': <String>[for (final DistPlatform p in unit.platforms!) p.name],
   if (unit.capabilities.isNotEmpty)
     'capabilities': unit.capabilities.toList()..sort(),
+  if (unit.memHeavy) 'memHeavy': true,
 };
 
 /// Decodes a unit encoded by [schedUnitToJson].
@@ -455,6 +603,7 @@ SchedUnit schedUnitFromJson(Map<String, Object?> j) => SchedUnit(
   capabilities: j['capabilities'] == null
       ? const <String>{}
       : (j['capabilities']! as List<Object?>).cast<String>().toSet(),
+  memHeavy: j['memHeavy'] == true,
 );
 
 /// The `lease` message fields of a local lease request (sched_client.dart

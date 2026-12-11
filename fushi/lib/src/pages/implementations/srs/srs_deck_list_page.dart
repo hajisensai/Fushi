@@ -39,6 +39,8 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/home_tab.dart'
     show HomeTab, homeShellTabNotifier;
 import 'package:fushi/src/pages/implementations/srs/apple/apple_srs_charts.dart';

@@ -37,6 +37,7 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/deletion_tombstone_bundle.dart';
 import 'package:fushi/src/sync/book_change_gate.dart';
@@ -47,6 +48,7 @@ import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart'
@@ -438,6 +440,11 @@ class SyncRunReport {
   /// [needsLocalLibraryRefresh]。
   int onlineLibraryItemsApplied = 0;
 
+  /// 本轮从对端落到本机的书「读完标记」数（标记或取消标记，BUG-5948，
+  /// `book_finish_mark_sync.dart`）。书架的「已读完」角标 / 筛选与首页要刷新，计入
+  /// [needsLocalLibraryRefresh]。落地不报给追番（那是对端标记时已报过的事）。
+  int bookFinishMarksApplied = 0;
+
   /// 7c：本轮从互联 host 落到本地的视频刮削元数据作品数（`applyRemoteVideoMetadata`）。
   /// >0 时合集详情页 / 视频卡的简介、评分、分集名会变，计入 [needsLocalLibraryRefresh]。
   int videoMetadataUpdated = 0;
@@ -564,6 +571,21 @@ class SyncRunReport {
   bool hasPeerGap(SyncPeerGapDimension dimension) =>
       peerGaps.any((SyncPeerGap g) => g.dimension == dimension);
 
+  /// 本轮 host 以「progress-only 记录已满」拒建过记录（`progressOnlyLimitReached`，设计稿
+  /// 2026-11-28 progress-only §6.3）。类型留给 UI：手动同步摘要据此提示去 host 清理。
+  bool progressOnlyLimitReached = false;
+
+  /// 记一次「host 的 progress-only 记录已满」：每轮只记一条 [errors] 行
+  /// （[kSyncProgressOnlyLimitReachedMessage]，任务面板经 `localizedSyncTaskError`
+  /// 换成本地化说明）。
+  void noteProgressOnlyLimitReached() {
+    if (progressOnlyLimitReached) return;
+    progressOnlyLimitReached = true;
+    (errors as _ObservedErrorList).addFailure(
+      const SyncFailure.raw(kSyncProgressOnlyLimitReachedMessage),
+    );
+  }
+
   /// 本轮已经按能力位判过的维度——不论判下来记没记、能力表读没读到。同一维度在
   /// 一轮里可能走不通很多次（删除推送逐条墓碑），判定与「能力表读不到」的错误行
   /// 每轮每维度都只该出一次（`_notePeerGapLive`）。
@@ -622,6 +644,7 @@ class SyncRunReport {
       videoMetadataUpdated > 0 ||
       streamVideosPulled > 0 ||
       onlineLibraryItemsApplied > 0 ||
+      bookFinishMarksApplied > 0 ||
       serviceConfigsImported > 0 ||
       sourcesShared > 0 ||
       settingsImported > 0;
@@ -652,6 +675,7 @@ class SyncRunReport {
     tagsUpdated += other.tagsUpdated;
     mediaLinksUpdated += other.mediaLinksUpdated;
     onlineLibraryItemsApplied += other.onlineLibraryItemsApplied;
+    bookFinishMarksApplied += other.bookFinishMarksApplied;
     videoMetadataUpdated += other.videoMetadataUpdated;
     streamVideosPulled += other.streamVideosPulled;
     streamVideosPushed += other.streamVideosPushed;
@@ -670,6 +694,8 @@ class SyncRunReport {
     for (final SyncPeerGap g in other.peerGaps) {
       if (!hasPeerGap(g.dimension)) peerGaps.add(g);
     }
+    progressOnlyLimitReached =
+        progressOnlyLimitReached || other.progressOnlyLimitReached;
     conflicts.addAll(other.conflicts);
     deletionCandidates.addAll(other.deletionCandidates);
     // 逐槽位取 max：两条通道的复核时刻各归各的轴，绝不折成一个标量（那会用一条
@@ -1257,13 +1283,14 @@ class SyncOrchestrator {
     return report;
   }
 
-  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱（标签增删与合集变更由同一个
-  /// 观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
+  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱 + 书的读完标记（标签增删、合集
+  /// 变更与读完标记的改动由同一个观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
   /// （审查 #4）。
   static const Set<SyncKindId> collectionsOnlyKinds = <SyncKindId>{
     SyncKindId.collections,
     SyncKindId.tags,
     SyncKindId.mediaLinks,
+    SyncKindId.bookFinishMarks,
   };
 
   /// 只跑**一类资产、一个方向**的轻量传输 —— 设置页「词典 / 本地音频数据库」两行

@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_corpus.dart';
 
 import '../helpers/video_progress_seed.dart';
 
@@ -523,11 +524,9 @@ void main() {
 
   test('every route into the detail page gets the disc entry', () {
     // 原盘入口是详情页自身能力：没有可漏传的回调参数。
+    // 生成文件（strings.g.dart 等）是译文 / 生成器输出，不会出现回调参数名，不收。
     final String lib = <String>[
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (f is File && f.path.endsWith('.dart')) f.readAsStringSync(),
+      for (final SourceFile f in dartSourcesUnder('lib')) f.text,
     ].join('\n');
     expect(lib, isNot(contains('onOpenDiscMenu')));
     final String page = File(

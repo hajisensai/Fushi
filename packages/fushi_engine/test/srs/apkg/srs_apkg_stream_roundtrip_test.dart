@@ -86,7 +86,7 @@ Future<Map<String, Object?>> _materialized(SrsDbStore s) async {
   final SrsDeckTree tree = await s.deckTree();
   final List<String> noteIds = (await s.entityIds(SrsEntityKind.note)).toList()
     ..sort();
-  final Map<String, SrsNoteView?> notes = await s.notes(noteIds);
+  final Map<String, SrsNoteView?> notes = await s.notesForTesting(noteIds);
   final Map<String, List<String>> dump = await dumpSrsState(s);
   String deckName(String? id) => id == null
       ? '-'
@@ -220,7 +220,7 @@ void main() {
       store: b,
       file: pkg,
       options: kFullOptions,
-      storeMedia: (String name, Uint8List bytes) async {
+      storeMedia: (String name, Uint8List bytes, String _) async {
         stored[name] = bytes;
         return name;
       },
@@ -303,7 +303,7 @@ void main() {
       store: a,
       file: edited,
       options: update,
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
     );
     expect(rep.notesUpdated, notes);
     expect(rep.notesAdded, 0);
@@ -317,7 +317,7 @@ void main() {
     );
 
     final SrsNoteTypeView basic = (await a.noteType(basicTypeId(a)))!;
-    final Map<String, SrsNoteView?> after = await a.notes(
+    final Map<String, SrsNoteView?> after = await a.notesForTesting(
       await a.entityIds(SrsEntityKind.note),
     );
     for (final SrsNoteView? n in after.values) {
@@ -339,7 +339,7 @@ void main() {
       store: a,
       file: edited,
       options: update,
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
     );
     expect(again.notesUpdated, 0);
     expect(again.notesSkipped, notes);
@@ -391,14 +391,14 @@ void main() {
         store: x,
         file: latest,
         options: kFullOptions,
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         zstdDecompressFile: zstdFile,
       );
       final SrsImportReport ry = await importAnkiPackageFile(
         store: y,
         file: legacy,
         options: kFullOptions,
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
       );
       expect(rx.latestFormat, isTrue);
       expect(rx.notesAdded, ry.notesAdded);
@@ -416,7 +416,7 @@ void main() {
           store: x,
           file: bad,
           options: kFullOptions,
-          storeMedia: (String name, Uint8List b) async => name,
+          storeMedia: (String name, Uint8List b, String _) async => name,
           zstdDecompressFile: zstdFile,
         ),
         throwsA(
@@ -440,7 +440,7 @@ void main() {
         importAnkiPackageFile(
           store: s,
           file: f,
-          storeMedia: (String name, Uint8List b) async => name,
+          storeMedia: (String name, Uint8List b, String _) async => name,
           zstdDecompressFile: (String i, String o) => false,
         ),
         throwsA(

@@ -52,7 +52,8 @@ Commands (cwd anywhere inside the repo):
       `NAME=VALUE` lines that point a test host at those libraries: `<CRATE>_LIB=<dir>/<loaded library>`
       and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`; last `FUSHI_HOST_LIBS_BUILT=server|all` (see
       HOST_LIBS_BUILT_ENV: the caller built every library of that scope from this source, so `host-stale`
-      answers `external`). Exits 1 when a library is not on disk.
+      answers `external`). A CI job that built the app's packaged prebuilts and runs the app sets
+      `FUSHI_HOST_LIBS_BUILT=app` itself (HOST_LIBS_SCOPE_APP). Exits 1 when a library is not on disk.
   get <crate> <field[.field...]>
       one registry value (strings raw, lists one item per line, everything else JSON).
   paths <crate>
@@ -666,9 +667,19 @@ STATUS_EXTERNAL = "external"  # the caller built what this run loads (FUSHI_HOST
 # headless server's tests load) or `all` -- and the run it sets up loads nothing else. A declaration of
 # the caller, not a guess from which variables happen to be set: the server gate exports five of the
 # eight libraries and must not be taken for a stale checkout.
+#
+# `app` is the third scope, set by hand (no `host-test-env` writes it): a CI platform job that built every
+# library `flutter build <platform>` packages from this source (its own build_* steps, or the native
+# artifact store keyed by this source) and then runs the app itself (ci/comprehensive-test, `flutter
+# drive`), not a test host. What that run loads is exactly those packaged prebuilts, so there is no
+# `<CRATE>_LIB` to require -- only the files. Without it the gate took the job's release libraries for
+# stale test libraries (they carry no `test_features`, no stamp), rebuilt every crate in test form
+# (~15-20 min on a runner), and the app smoke then packaged the test builds instead of what ships.
 HOST_LIBS_BUILT_ENV = "FUSHI_HOST_LIBS_BUILT"
 HOST_LIBS_SCOPE_SERVER = "server"
 HOST_LIBS_SCOPE_ALL = "all"
+HOST_LIBS_SCOPE_APP = "app"
+HOST_LIBS_SCOPES = (HOST_LIBS_SCOPE_SERVER, HOST_LIBS_SCOPE_ALL, HOST_LIBS_SCOPE_APP)
 
 
 def host_stale(
@@ -677,7 +688,9 @@ def host_stale(
     """(status, [(state, crate, library)]) for the libraries of `host_local_libs` (see `host-stale`).
 
     With HOST_LIBS_BUILT_ENV set (by `host-test-env`), every `<CRATE>_LIB` of its scope must be set too,
-    and the answer is `external`: nothing under prebuilt/ is loaded by that run.
+    and the answer is `external`: nothing under prebuilt/ is loaded by that run. With the `app` scope
+    (see HOST_LIBS_SCOPE_APP) every prebuilt `flutter build <platform>` packages must exist instead, and
+    the answer is `external` for those files.
 
     Otherwise a `<CRATE>_LIB` the caller set is the caller's: the test host loads that file instead of
     the one under prebuilt/, it is not checked, and it is always listed (`override`). It stands in only
@@ -686,10 +699,19 @@ def host_stale(
     """
     built = env.get(HOST_LIBS_BUILT_ENV, "")
     if built:
-        if built not in (HOST_LIBS_SCOPE_SERVER, HOST_LIBS_SCOPE_ALL):
+        if built not in HOST_LIBS_SCOPES:
             raise RegistryError(
-                f"{HOST_LIBS_BUILT_ENV}={built!r}: expected {HOST_LIBS_SCOPE_SERVER!r} or {HOST_LIBS_SCOPE_ALL!r}"
+                f"{HOST_LIBS_BUILT_ENV}={built!r}: expected one of {', '.join(repr(x) for x in HOST_LIBS_SCOPES)}"
             )
+        if built == HOST_LIBS_SCOPE_APP:
+            packaged = app_packaged_libs(crates, platform)
+            absent = [rel for _c, rel in packaged if not os.path.isfile(str(root / rel))]
+            if absent:
+                raise RegistryError(
+                    f"{HOST_LIBS_BUILT_ENV}={built} says the caller built what `flutter build {platform}` packages, "
+                    f"but {', '.join(absent)} does not exist"
+                )
+            return STATUS_EXTERNAL, [("external", c.name, rel) for c, rel in packaged]
         scope = host_test_libs(crates, platform, built == HOST_LIBS_SCOPE_SERVER)
         unset = [f"{c.env_prefix}_LIB" for c, _plain, _lib in scope if not env.get(f"{c.env_prefix}_LIB")]
         if unset:
@@ -728,6 +750,12 @@ def host_stale(
     else:
         status = STATUS_FRESH
     return status, rows
+
+
+def app_packaged_libs(crates: Sequence[Crate], platform: str) -> List[Tuple[Crate, str]]:
+    """(crate, library) for every prebuilt `flutter build <platform>` packages (packaged_prebuilt), relative
+    to the repo root: the plain library, never the `id_audit` variant (that one is not bundled)."""
+    return [(c, plain) for c, plain, _loaded in host_test_libs(crates, platform, False) if packaged_prebuilt(c, platform)]
 
 
 def required_everywhere(crate: Crate, platform: str) -> bool:

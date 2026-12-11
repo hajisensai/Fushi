@@ -226,7 +226,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 - `lib/src/utils/` -- 工具（87 文件）
 - `lib/src/profile/` -- Profile 系统（4 文件）
 - `lib/src/anki/` -- Anki ViewModel（3 文件）
-- `lib/i18n/` -- 国际化（17 语言 + 生成文件）
+- `i18n_src/` -- 国际化真相源（`<域>/<语言>.json`，17 语言）；`lib/i18n/` -- 生成的 `strings.g.dart`（不入库）
 - 仓库根 `tools/browser-extension/` -- 浏览器扩展（content.js / background.js）
 
 ## 变更记录 (Changelog)

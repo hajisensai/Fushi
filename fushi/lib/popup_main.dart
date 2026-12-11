@@ -41,7 +41,6 @@ void popupMain() {
     () async {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
       installTopLevelErrorHooks(
-        onFlutterError: FlutterError.presentError,
         onPlatformError: (Object error, StackTrace stack) => false,
       );
       // 本 engine 不跑 main()：引擎数据根 / 日志等装配点自己装，否则在线 TTS
@@ -70,9 +69,11 @@ void popupMain() {
 
       await FushiDicts.preloadTransforms();
       final appModel = container.read(appProvider);
-      // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关（闭包每次现读；偏好装载前
-      // 的判法在 AppModel.mineNoticeFilter 里）。
-      FushiToast.mineNoticeFilter = appModel.prefsRepo.mineNoticeShown;
+      // 弹窗进程的制卡结果 toast 同样听「制卡提示」开关。闭包每次现读：这里排在
+      // initialiseForDictionaryPopup() 之前，偏好还没装载，当场读 prefsRepo 会抛
+      // PrefsNotLoadedError、弹窗进程连初始化都起不了（BUG-6040）。
+      FushiToast.mineNoticeFilter = (MineToastStatus status) =>
+          appModel.prefsRepo.mineNoticeShown(status);
       unawaited(appModel.initialiseForDictionaryPopup());
     },
     topLevelZoneErrorHandler((Object exception, StackTrace stack) {

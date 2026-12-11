@@ -11,7 +11,7 @@ import 'package:fushi/src/utils/net/ffmpeg_relay_route.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show MiningMediaCompression, FfmpegFailureReporter;
+    show FfmpegFailureReporter, FfmpegRemoteInputRoute, MiningMediaCompression;
 
 import '../helpers/source_guard.dart';
 
@@ -36,6 +36,7 @@ class _FakeRepo implements BaseAnkiRepository {
 
 class _Spy {
   final List<String> calls = <String>[];
+  final List<String> audioInputs = <String>[];
 
   Future<String?> takeGif({
     required String inputPath,
@@ -69,6 +70,7 @@ class _Spy {
     double? gainDb,
   }) async {
     calls.add('audio');
+    audioInputs.add(inputPath);
     return outputPath;
   }
 
@@ -143,6 +145,49 @@ void main() {
     expect(spy.calls, contains('audio'));
   });
 
+  test('外挂音轨与视频同口径取登记的替代地址（HLS master → 选中那一档）', () async {
+    // 反馈 8OMfE31tl3 / MvAdeotHAK / PzJ3y1FuNT：外挂音轨也经中继登记后，master 的
+    // 选档同样要落到音频抽取的输入上；过去引擎只对 mediaSource 取替代地址。
+    const String audioMaster =
+        'http://cdn.example-hoster.net:443/audio/ja/master';
+    const String audioVariant = 'http://cdn.example-hoster.net:443/audio/ja/hi';
+    final FfmpegRemoteInputRouteResolver? previous =
+        ffmpegRemoteInputRouteResolver;
+    addTearDown(() => ffmpegRemoteInputRouteResolver = previous);
+    ffmpegRemoteInputRouteResolver = (String input) => input == audioMaster
+        ? const FfmpegRemoteInputRoute(input: audioVariant)
+        : null;
+    final _Spy spy = _Spy();
+    await ImmersionMiningEngine(
+      gifExtractor: spy.takeGif,
+      audioExtractor: spy.takeAudio,
+      frameExtractor: spy.takeFrame,
+      audioMaterializer: _noMaterialize,
+    ).mine(
+      ImmersionMiningRequest(
+        fields: const <String, String>{'expression': 'x'},
+        mediaSource: 'http://cdn.example-hoster.net:443/hls/index',
+        audioSource: audioMaster,
+        clipStartMs: 1000,
+        clipEndMs: 3000,
+        sentence: 's',
+        documentTitle: 'Episode 1',
+        source: AnkiMiningSource.video,
+        requireAudio: true,
+        mediaSourceRouteReady: Future<void>.value(),
+      ),
+      compression: MiningMediaCompression.resolve(
+        imageTier: 1,
+        audioTier: 0,
+        audioFormat: SentenceAudioFormat.aac,
+        format: MiningAnimatedFormat.gif,
+      ),
+      tempDir: tmp.path,
+      repo: _FakeRepo(),
+    );
+    expect(spy.audioInputs, <String>[audioVariant]);
+  });
+
   test('frozen() 保留登记信号：入队后换集也等点击那一刻的登记', () {
     final Future<void> ready = Future<void>.value();
     expect(_request(ready).frozen().mediaSourceRouteReady, same(ready));
@@ -183,15 +228,38 @@ void main() {
       expect(call, greaterThanOrEqualTo(0));
       final String guard = src.substring(src.lastIndexOf('if (', call), call);
       expect(guard, contains('videoMiningInputUsesPlaybackRelay('));
+      expect(guard, contains('remoteClient: remoteClient'));
       expect(
-        guard,
-        contains('remoteClient: _backend.capability<RemoteVideoClient>()'),
+        RegExp(
+          r'RemoteVideoClient\? remoteClient = _backend\s*\.capability<RemoteVideoClient>\(\);',
+        ).hasMatch(src),
+        isTrue,
       );
       expect(
         src.substring(call, src.indexOf(';', call)),
-        contains('controller.isHlsStream()'),
-        reason: '判 HLS 以播放器识别的容器为准，在线源播放列表常不带 .m3u8',
+        contains('isHls: playingStream ? controller.isHlsStream() : null'),
+        reason:
+            '主流判 HLS 以播放器识别的容器为准（在线源播放列表常不带 .m3u8）；'
+            '外挂音轨播放器不单独报容器，交给登记按正文判',
       );
+    });
+
+    test('外挂音轨与视频同一条中继（反馈 8OMfE31tl3 / MvAdeotHAK / PzJ3y1FuNT）', () {
+      // 播放器 `audio-add` 外挂音轨也经 nativePlaybackUri 走中继；制卡 ffmpeg 过去对它
+      // 直连原地址，扩展给的 HLS 音轨分片伪装成图片 → `Invalid data found when
+      // processing input` → required audio missing。
+      final String body = methodBody(src, '_ffmpegPlaybackInput(');
+      expect(
+        body,
+        contains('viaPlaybackRelay(rawAudioSource, playingStream: false)'),
+      );
+      expect(body, contains('audioSource: audioSource'));
+      expect(
+        body,
+        isNot(contains('audioSource: controller.miningAudioSource')),
+      );
+      // 登记信号覆盖两路：任何一路改道都要等。
+      expect(body, contains('registrations.add(relayed.ready)'));
     });
   });
 }

@@ -422,3 +422,11 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   `library.organize.run`, the scrape claims or `links.infer`. Link inference also depends on the
   app-only snapshot loader in `fushi/lib/src/media/links/media_link_inference_host.dart`. Needed
   first: an undoable server `library.organize.run` and a host hook for link inference.
+- **Audiobook studio (novel text-to-speech)**: the `tts.studio.*` ops (chapters, voices, job
+  status, unvoiced lines, render / cancel / retry; declarations in
+  `packages/fushi_cli/lib/src/ops/specs/tts_studio_ops.dart`, bound in
+  `fushi/lib/src/ops/ctl_tts_studio_routes.dart`) are app-only. The server has no TTS engine,
+  no voice presets and no render queue, so the server catalog has no `server.tts.*`
+  counterpart and `fushi_server ctl` has no `tts-studio` group. Serving them would first need
+  a server TTS host (providers, preset store, `TtsRenderQueue` with a durable job dir, ffmpeg
+  encode) — not a wiring change.

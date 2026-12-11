@@ -7,8 +7,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:fushi_cli/fushi_cli.dart' show CtlCall, CtlRoute;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_projections.dart';
@@ -2382,6 +2384,24 @@ void main() {
           r.cardId: r,
       };
       expect(byId[cards[0]]!.dueInDays, isNull);
+      // 行自己说清「按回忆率、此刻会不会出」：只给 null 时浏览页把整个 RWKV 牌组都显示成今天到期。
+      expect(
+        byId[cards[0]]!.due,
+        isA<SrsBrowseDueByRecall>().having(
+          (SrsBrowseDueByRecall d) => d.dueNow,
+          'dueNow',
+          isTrue,
+        ),
+      );
+      expect(
+        byId[cards[1]]!.due,
+        isA<SrsBrowseDueByRecall>().having(
+          (SrsBrowseDueByRecall d) => d.dueNow,
+          'dueNow',
+          isFalse,
+        ),
+        reason: 'R 0.95 高于目标：按回忆率排队，但今天不出',
+      );
       await browse.close();
 
       final Map<String, SrsTermStatus> term = await f.store.lookupTermStatus(
@@ -2397,6 +2417,148 @@ void main() {
       expect(fallback.byRecall, 0);
       expect(fallback.total, 3);
     });
+
+    // ctl / CLI / AI 读到的卡：按回忆率排队的复习卡写明 byRecall 与此刻会不会出，不给存下的 dueDay（那个不排队，
+    // 被当成到期日就是浏览页把整个 RWKV 牌组显示成今天到期的同一类错）。
+    test(
+      'ctl / 浏览：srs/notes 与 srs/notes/:id 标出按回忆率排队与 dueNow；RWKV 用不了时回到存下的到期日',
+      () async {
+        final _Fixture f = await _Fixture.create();
+        final List<String> cards = await f.cards(2);
+        await f.graduate(cards);
+        final _FakeBackend backend = _FakeBackend()..defaultR = 0.95;
+        final SrsRwkvService service = f.service(backend);
+        f.store.rwkv = service;
+        await service.start();
+        await _settled(service);
+        f.advance(kDay);
+        backend.setR(cards[0], 0.42);
+        final List<CtlRoute> routes = srsCtlRoutes(
+          SrsCtlHost(open: (String? _) async => SrsCtlTarget(f.store)),
+        );
+        Future<Map<String, Object?>> get(
+          String path, [
+          Map<String, Object?> body = const <String, Object?>{},
+        ]) async {
+          for (final CtlRoute route in routes) {
+            if (route.method != 'GET') continue;
+            final Map<String, String>? params = route.match(path);
+            if (params == null) continue;
+            return (await route.invoke(
+                  CtlCall(
+                    method: 'GET',
+                    path: path,
+                    params: params,
+                    body: body,
+                  ),
+                ))!
+                as Map<String, Object?>;
+          }
+          throw StateError('没有路由 $path');
+        }
+
+        final Map<String, Map<String, Object?>> items =
+            <String, Map<String, Object?>>{
+              for (final Object? i
+                  in (await get('$kSrsCtlRoot/notes', <String, Object?>{
+                        'mode': 'cards',
+                      }))['items']!
+                      as List<Object?>)
+                (i! as Map<String, Object?>)['cardId']! as String:
+                    i as Map<String, Object?>,
+            };
+        expect(items[cards[0]], containsPair('byRecall', true));
+        expect(items[cards[0]], containsPair('dueNow', true));
+        expect(items[cards[0]], containsPair('dueInDays', null));
+        expect(items[cards[1]], containsPair('dueNow', false));
+
+        for (final (String card, bool due) in <(String, bool)>[
+          (cards[0], true),
+          (cards[1], false),
+        ]) {
+          final String noteId = (await f.store.cardRow(card))!.noteId;
+          final Map<String, Object?> json =
+              ((await get('$kSrsCtlRoot/notes/$noteId'))['cards']!
+                          as List<Object?>)
+                      .single!
+                  as Map<String, Object?>;
+          expect(json, containsPair('byRecall', true));
+          expect(json, containsPair('dueNow', due));
+          expect(json.containsKey('dueDay'), isFalse, reason: '存下的到期日不排队，不给');
+          expect(
+            json.containsKey('intervalDays'),
+            isFalse,
+            reason: '存下的间隔是 FSRS 排的，RWKV 不按它出卡',
+          );
+        }
+
+        // 保持率：按回忆率排队的卡给 RWKV 此刻的回忆率（与统计页同一来源），不是 FSRS 曲线。
+        final SrsBrowseSession browse = SrsBrowseSession(f.store);
+        final Map<String, SrsBrowseRow> rows = <String, SrsBrowseRow>{
+          for (final SrsBrowseRow r in await (await browse.query()).all())
+            r.cardId: r,
+        };
+        await browse.close();
+        expect(rows[cards[0]]!.retention, closeTo(0.42, 1e-6));
+        expect(rows[cards[1]]!.retention, closeTo(0.95, 1e-5));
+        // 间隔：同理没有（显示「—」），不给存下的 FSRS 间隔。
+        expect(rows[cards[0]]!.intervalDays, isNull);
+        expect(rows[cards[1]]!.intervalDays, isNull);
+        // 暂停 / 搁置的 RWKV 复习卡在浏览页照样列出、照样按回忆率排队口径：保持率也是 RWKV 回忆率（与统计页
+        // 同一批卡），不因为此刻不出就没有。
+        await f.store.setSuspended(cards[0], true);
+        await f.store.buryUntil(
+          cards[1],
+          (await f.store.dayContext()).dayIndexOf(f.store.now().$1) + 1,
+        );
+        expect(await f.store.instantRecallNow(), <String, Matcher>{
+          cards[0]: closeTo(0.42, 1e-6),
+          cards[1]: closeTo(0.95, 1e-5),
+        });
+        final SrsBrowseSession held = SrsBrowseSession(f.store);
+        final Map<String, SrsBrowseRow> heldRows = <String, SrsBrowseRow>{
+          for (final SrsBrowseRow r in await (await held.query()).all())
+            r.cardId: r,
+        };
+        await held.close();
+        expect(heldRows[cards[0]]!.retention, closeTo(0.42, 1e-6));
+        expect(heldRows[cards[1]]!.retention, closeTo(0.95, 1e-5));
+        await f.store.setSuspended(cards[0], false);
+        await f.store.buryUntil(cards[1], null);
+        // 检查器「历史」页的曲线：同一张卡在各个时刻的 RWKV 回忆率，与请求的时刻同序。
+        final int nowMs = f.store.now().$1;
+        expect(
+          await f.store.instantRecallAt(cards[0], <int>[nowMs, nowMs + kDay]),
+          <Matcher>[closeTo(0.42, 1e-6), closeTo(0.42, 1e-6)],
+        );
+        expect(await f.store.instantRecallAt('nope', <int>[nowMs]), isNull);
+
+        // RWKV 用不了：照旧按存下的到期日，不标 byRecall。
+        await service.close();
+        expect(await f.store.instantRecallNow(), isNull);
+        expect(await f.store.instantRecallAt(cards[0], <int>[nowMs]), isNull);
+        final String noteId = (await f.store.cardRow(cards[1]))!.noteId;
+        final Map<String, Object?> fallback =
+            ((await get('$kSrsCtlRoot/notes/$noteId'))['cards']!
+                        as List<Object?>)
+                    .single!
+                as Map<String, Object?>;
+        expect(fallback.containsKey('byRecall'), isFalse);
+        expect(fallback['dueDay'], isA<int>());
+        expect(fallback['intervalDays'], isA<int>());
+        final SrsBrowseSession fallbackBrowse = SrsBrowseSession(f.store);
+        for (final SrsBrowseRow r
+            in await (await fallbackBrowse.query()).all()) {
+          expect(
+            r.due,
+            isA<SrsBrowseDueInDays>(),
+            reason: 'RWKV 用不了：浏览也按存下的到期日',
+          );
+          expect(r.intervalDays, isNotNull, reason: '也照旧给存下的间隔');
+        }
+        await fallbackBrowse.close();
+      },
+    );
   });
 
   // 上面的用例没走到的编排分支，补进对拍记录（support/srs_rwkv_transcript.dart）。

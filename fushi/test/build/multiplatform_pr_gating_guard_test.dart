@@ -416,8 +416,9 @@ void main() {
       // linux-server 不编 app（fushi_server 闭包不依赖 package:fushi），不跑生成。
       '.github/actions/gen-i18n/action.yml': apps,
       'fushi/tool/gen_i18n.dart': apps,
-      // i18n json / slang 配置只改 Dart 生成物，同「只改 Dart」：main.yml 的 analyze + 全量测试兜底。
-      'fushi/lib/i18n/en.i18n.json': <String>{},
+      'fushi/tool/i18n_source.dart': apps,
+      // i18n 源文件 / slang 配置只改 Dart 生成物，同「只改 Dart」：main.yml 的 analyze + 全量测试兜底。
+      'fushi/i18n_src/video/en.json': <String>{},
       'fushi/slang.yaml': <String>{},
     };
     final List<String> wrong = <String>[
@@ -674,9 +675,10 @@ void main() {
       'lib.fushidicts_create.restype',
       'cp -a fushi/assets/transforms',
       'fushi_server dict add',
-      '"lookup":{"dictionary":true',
+      // #4998：冒烟判据按 JSON 结构判（jq -e），不按 CLI 的紧凑排版 grep。
+      "jq -e '.lookup.dictionary == true'",
       'fushi_server serve --config',
-      '"backend":"embedded"',
+      "jq -e '.downloads.backend == \"embedded\"'",
       'name: fushi_server-linux-x64',
     ]) {
       expect(server, contains(needle), reason: 'linux-server 丢了：$needle');

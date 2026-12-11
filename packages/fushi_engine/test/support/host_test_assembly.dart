@@ -74,6 +74,7 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
       manga: _probe<MangaLibraryHost>(library),
       mangaChapterProgress: _probe<MangaChapterProgressHost>(library),
       livePositionWrite: _probe<LivePositionWriteHost>(library),
+      progressOnly: _probe<ProgressOnlyHost>(library),
       pdfBooks: _probe<PdfBookImportHost>(library),
       tombstones: _probe<DeletionTombstoneHost>(library),
       peerPushDeletionGate: _probe<PeerPushDeletionGate>(library),
@@ -96,6 +97,7 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
       videoMetadataOrdering: _probe<VideoMetadataOrderingHost>(library),
       tags: _probe<TagSyncHost>(library),
       mediaLinks: _probe<MediaLinkSyncHost>(library),
+      bookFinishMarks: _probe<BookFinishMarkSyncHost>(library),
       manifestBodies: _probe<HostManifestBodyHost>(library),
       streamVideos: _probe<StreamVideoSyncHost>(library),
       onlineItems: _probe<OnlineLibrarySyncHost>(library),
@@ -488,6 +490,7 @@ LibraryHostModules replaceLibraryModules(
   manga: base.manga,
   mangaChapterProgress: base.mangaChapterProgress,
   livePositionWrite: livePositionWrite ?? base.livePositionWrite,
+  progressOnly: base.progressOnly,
   pdfBooks: base.pdfBooks,
   tombstones: base.tombstones,
   peerPushDeletionGate: base.peerPushDeletionGate,
@@ -510,6 +513,7 @@ LibraryHostModules replaceLibraryModules(
   videoMetadataOrdering: base.videoMetadataOrdering,
   tags: base.tags,
   mediaLinks: base.mediaLinks,
+  bookFinishMarks: base.bookFinishMarks,
   manifestBodies: manifestBodies ?? base.manifestBodies,
   streamVideos: base.streamVideos,
   onlineItems: base.onlineItems,
@@ -729,12 +733,14 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => inner.putVideoPositionChecked(
     id,
     positionMs,
     updatedAtMs,
     episodeIndex: episodeIndex,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -743,11 +749,13 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => inner.putAudiobookPositionChecked(
     identity,
     positionMs,
     updatedAtMs,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -755,5 +763,11 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     String bookKey,
     RemoteBookProgress progress, {
     List<BookProgressBaseline>? expected,
-  }) => inner.putBookProgressChecked(bookKey, progress, expected: expected);
+    bool createProgressOnly = false,
+  }) => inner.putBookProgressChecked(
+    bookKey,
+    progress,
+    expected: expected,
+    createProgressOnly: createProgressOnly,
+  );
 }

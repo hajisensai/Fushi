@@ -118,7 +118,7 @@ abstract final class ReaderPositionWriters {
       'packages/fushi_engine/lib/sync/local_library_host_service/books.part.dart',
       commitKind,
       1,
-      '本机作互联 host 时对端 putBookProgress（寄存器裁决后比较后写入）',
+      '本机作互联 host 时对端来源书级进度的唯一提交点 _commitHostBookProgress：对端 putBookProgress（寄存器裁决后比较后写入）与 progress-only 书记录收养（来源严格较新才落）共用',
     ),
     Allowance(
       'fushi/lib/src/media/kavita/kavita_book_service.dart',
@@ -137,6 +137,12 @@ abstract final class ReaderPositionWriters {
       commitKind,
       1,
       '作品页给单章漫画标已读 / 未读：章状态仓按形态转交书级进度仓（读完标记随同一事务）',
+    ),
+    Allowance(
+      'packages/fushi_engine/lib/media/audiobook/subtitle_body_anchor_remap.dart',
+      commitKind,
+      1,
+      '字幕书正文按 cue 重建后按句子迁移阅读位置（RelocatedProgressWrite：同一位置换坐标，行未被改过才写、时间戳原样）',
     ),
     Allowance(
       'fushi/lib/src/media/library_progress_reset.dart',

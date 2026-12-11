@@ -274,7 +274,13 @@ MiningTtsVoiceSource miningTtsVoiceSourceOf(TtsServices services) =>
 
 /// 单词音频 TTS 兜底**念什么字**：查词播放与制卡兜底共用这一处取词口径。
 ///
-/// 默认念读音（空则词头）。词头 / 读音里带替换写法（斜杠：英语习惯表达词典的
+/// 读音是**假名 / 谚文**（[phoneticScriptLanguageOf] 非 null）时念读音，否则念词头。
+/// 日语 / 韩语词典的读音是给汉字 / 汉字词标的表音写法，念它能避开 TTS 把汉字读错
+/// （生 = せい / なま）；而中文词典的读音是拼音 / 注音 / 粤拼、别的语言是 IPA / 罗马字，
+/// 那是给人看的转写，TTS 拿到 `qiǎng` 只会照拉丁字母念，必须念词头（搶）才对
+/// （BUG-5945）。读音空时同样念词头。
+///
+/// 词头 / 读音里带替换写法（斜杠：英语习惯表达词典的
 /// `quite a/the something`、`instead of somebody/something`）时，TTS 会把斜杠连同
 /// 两侧的备选一起念出来（「quite a slash the something」，反馈 WJFhjUGaTn）——这时
 /// 改念查词命中的**原文**（[matched]，即句子里实际出现的那个写法，如 `quite some`）。
@@ -286,7 +292,9 @@ String wordAudioTtsText({
   required String reading,
   String matched = '',
 }) {
-  final String headword = reading.isNotEmpty ? reading : expression;
+  final String headword = phoneticScriptLanguageOf(reading) != null
+      ? reading
+      : expression;
   final String source = matched.trim();
   if (source.isEmpty) return headword;
   if (!_hasAlternateSlash(headword) || _hasAlternateSlash(source)) {

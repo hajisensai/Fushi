@@ -453,29 +453,44 @@ wp_reap "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
-    test('the work ends by saying what it took: its peak, and that it was '
-        'ended past its ceiling', () async {
+    test('the work ends by saying what it took (its peak, on stderr) and, in '
+        'its exit line with the code, that it was ended past its ceiling '
+        '(BUG-5993: the stderr line was lost, flutter\'s 0 went down as a '
+        'verdict)', () async {
+      const String nonce = '00112233445566778899aabbccddeeff';
       File('$checkout/runner.sh').writeAsStringSync('''
 export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 wp_work_begin "\$1" run
 echo 4321 > "\$wp_peak_file"
 echo "4000 4321" > "\$wp_peak_file.over"
-wp_work_end "\$1"
+wp_over && echo over
+wp_work_end "\$1" 0
 ls "\$1" | grep -c '^peak' || true
+wp_exit 0
 ''');
       final ProcessResult r = await Process.run(
         bash,
         <String>['$checkout/runner.sh', state],
         environment: workerScriptEnv(<String, String>{
           'DIST_ALIVE_EVERY': '60',
+          'DIST_EXIT_NONCE': nonce,
         }),
       );
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final List<String> err = '${r.stderr}'.trim().split('\n');
-      expect(err, contains('$kDistOverCapMarker 4000 4321'));
       expect(err, contains('$kDistPeakMarker 4321'));
-      expect('${r.stdout}'.trim(), '0', reason: 'its files are gone');
+      expect('${r.stderr}', isNot(contains('over-cap')));
+      final List<String> out = '${r.stdout}'.trim().split('\n');
+      expect(out, <String>[
+        'over',
+        '0',
+        '$kDistExitMarker $nonce 0 $kDistExitOverCapField=4000/4321',
+      ], reason: 'its files are gone, the exit line is last');
+      expect(
+        DistExitLine(nonce).status(out.last),
+        const DistExitStatus(code: 0, overCap: (capMb: 4000, seenMb: 4321)),
+      );
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('a work with no peak measured says so in its place: not sampled is '
@@ -599,19 +614,23 @@ wp_work_end "\$state"
     test(
       'the sampler keeps the peak of the work\'s process group and ends it '
       'past DIST_MEM_CAP_MB (2026-12-02: self-linux OOM-killed full analyzes '
-      'instead)',
+      'instead), and the exit line says so even when the work exits 0 on '
+      'its TERM as flutter test does (BUG-5993)',
       () async {
+        const String nonce = '00112233445566778899aabbccddeeff';
         File('$checkout/runner.sh').writeAsStringSync('''
 export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
 state=\$1
 wp_work_begin "\$state" run
-wp_spawn bash -c 'x=\$(head -c 300000000 /dev/zero | tr "\\0" a); sleep 60' < /dev/null
+wp_spawn bash -c 'trap "exit 0" TERM; x=\$(head -c 300000000 /dev/zero | tr "\\0" a); sleep 60 & wait' < /dev/null
 pid=\$wp_child
 wait "\$pid"
-echo "rc=\$?"
+rc=\$?
+echo "rc=\$rc"
 wp_reap "\$pid"
-wp_work_end "\$state"
+wp_work_end "\$state" "\$rc"
+wp_exit "\$rc"
 ''');
         final Stopwatch sw = Stopwatch()..start();
         final ProcessResult r = await Process.run(
@@ -621,19 +640,19 @@ wp_work_end "\$state"
             'DIST_ALIVE_EVERY': '60',
             'DIST_MEM_EVERY': '1',
             'DIST_MEM_CAP_MB': '100',
+            'DIST_EXIT_NONCE': nonce,
           }),
         );
-        expect('${r.stdout}', isNot(contains('rc=0')), reason: '${r.stderr}');
+        // The work took the TERM and exited 0, as flutter test does.
+        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
+        expect(r.exitCode, 0, reason: '${r.stderr}');
         expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
-        final String over = '${r.stderr}'
-            .split('\n')
-            .firstWhere((String l) => l.startsWith(kDistOverCapMarker));
-        final List<String> w = over
-            .substring(kDistOverCapMarker.length)
-            .trim()
-            .split(' ');
-        expect(w.first, '100');
-        expect(int.parse(w.last), greaterThan(100));
+        final DistExitStatus? said = DistExitLine(
+          nonce,
+        ).status('${r.stdout}'.trim().split('\n').last);
+        expect(said?.code, 0, reason: '${r.stdout}');
+        expect(said?.overCap?.capMb, 100, reason: '${r.stdout}');
+        expect(said!.overCap!.seenMb, greaterThan(100));
         expect('${r.stderr}', contains(kDistPeakMarker));
       },
       // Git Bash cannot see the resident memory of the Windows programs it
@@ -739,6 +758,40 @@ echo started
         expect('${r.stdout}', isNot(contains('started')));
         expect('${r.stderr}'.trim(), '$kDistMemShortMarker 7500 8000 0 1000');
         expect(File('$state/holder').existsSync(), isFalse);
+      }, timeout: const Timeout(Duration(minutes: 2)));
+
+      // Decision infra-sched-remote-limit-vs-admission: the scheduler's
+      // limit came from the RAM, the admission from what is available.
+      test('what the machine would have with no fushi work (mem_idle_mb, '
+          'what the scheduler holds a batch to): available now plus what '
+          'the live reservations have taken; dead or stale ones add '
+          'nothing', () async {
+        Directory('$checkout/.mem').createSync(recursive: true);
+        final ProcessResult gone = await Process.run(bash, <String>[
+          '-c',
+          'echo \$\$',
+        ], environment: workerScriptEnv());
+        final String dead = '${gone.stdout}'.trim();
+        File(
+          '$checkout/.mem/res.$dead',
+        ).writeAsStringSync('$dead 1 6000 4000 9999999999\n');
+        File('$checkout/runner.sh').writeAsStringSync(
+          runner('''
+start=\$(wp_start \$\$)
+echo "\$\$ \$start 6000 2500 9999999999" > "\$DIST_MEM_DIR/res.live"
+echo "\$\$ \$start 6000 3000 1" > "\$DIST_MEM_DIR/res.stale"
+wp_mem_idle_mb
+ls "\$DIST_MEM_DIR" | grep -c '^res'
+'''),
+        );
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+        ], environment: workerScriptEnv(env(5000, 0)));
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        expect('${r.stdout}'.trim().split('\n'), <String>[
+          '7500',
+          '3',
+        ], reason: 'read only: the next admission drops the dead');
       }, timeout: const Timeout(Duration(minutes: 2)));
 
       test('a reservation whose owner is gone, or that nobody renewed, '
@@ -871,6 +924,146 @@ wp_reap "\$pid"
     });
   });
 
+  // BUG-5973 (2026-12-08): a batch on self-mac lost its TMPDIR halfway
+  // (PathNotFoundException in its session directory). The checkout lock's
+  // owner is a tenure every scheduler of one coordinator shares, so "the
+  // lock is the caller's" let a second step onto a checkout that a live one
+  // worked on; it overwrote the holder record, and its start-up sweep took
+  // every tmp-* (and peak.*) for a killed batch's.
+  group('one work per checkout (worker_proc.sh wp_claim, wp_sweep_dead)', () {
+    setUp(() => lock(_runA));
+
+    test('a second step of the same run is turned away busy while the first '
+        'still works, and the first keeps its holder record; once the first '
+        'is gone the step goes ahead', () async {
+      File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+wp_work_begin "\$1" run
+echo "started \$\$"
+sleep "\${2:-0}"
+wp_work_end "\$1" 0
+''');
+      final Process first = await Process.start(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+        '300',
+      ], environment: workerScriptEnv());
+      final StringBuffer firstOut = StringBuffer();
+      first.stdout
+          .transform(const SystemEncoding().decoder)
+          .listen(firstOut.write);
+      first.stderr.drain<void>().ignore();
+      await until(() => firstOut.toString().contains('started'));
+      final String holder = read('holder');
+      final ProcessResult second = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ], environment: workerScriptEnv());
+      expect(second.exitCode, kDistShimBusy, reason: '${second.stderr}');
+      expect('${second.stderr}', contains('busy: run (pid '));
+      expect('${second.stderr}', contains('still works on this checkout'));
+      expect('${second.stdout}', isNot(contains('started')));
+      expect(read('holder'), holder, reason: 'the first one\'s record stays');
+      // The first is ended (as the scheduler's reclaim does): its record
+      // now names a process that is gone.
+      Process.runSync(bash, <String>[
+        '$tool/worker_kill.sh',
+      ], environment: workerScriptEnv());
+      await first.exitCode.timeout(const Duration(seconds: 30));
+      File('$state/holder').writeAsStringSync('$holder\n');
+      final ProcessResult third = await Process.run(bash, <String>[
+        '$checkout/runner.sh',
+        state,
+      ], environment: workerScriptEnv());
+      expect(third.exitCode, 0, reason: '${third.stderr}');
+      expect('${third.stdout}', contains('started'));
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('the start-up sweep removes only what a work that is gone left: a '
+        'live batch\'s temp directory and peak files stay, whatever their '
+        'name says', () async {
+      File('$checkout/sweep.sh').writeAsStringSync(r'''
+. "$1/worker_proc.sh"
+d=$2/sweep
+mkdir -p "$d"
+sleep 300 &
+live=$!
+bash -c 'exit 0' &
+dead=$!
+wait "$dead"
+mkdir "$d/tmp-$live" "$d/tmp-$dead" "$d/tmp-$$" "$d/tmp-$live-reused"
+printf 'pid=%s start=%s started=0\n' "$live" "$(wp_start "$live")" \
+  > "$d/tmp-$live/.fushi-batch"
+# The same pid as a live process, the start time of another: gone.
+printf 'pid=%s start=%s started=0\n' "$live" "not-its-start" \
+  > "$d/tmp-$live-reused/.fushi-batch"
+touch "$2/peak.$live" "$2/peak.$live.over" "$2/peak.$dead" "$2/peak.$dead.none"
+wp_sweep_dead "$d" tmp- report
+wp_sweep_dead "$2" peak.
+echo "live=$live dead=$dead self=$$"
+ls "$d"
+ls "$2" | grep '^peak'
+kill "$live"
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/sweep.sh',
+        tool,
+        state,
+      ], environment: workerScriptEnv());
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      final List<String> out = '${r.stdout}'.trim().split('\n');
+      final Map<String, String> ids = <String, String>{
+        for (final String w in out.first.split(' '))
+          w.split('=').first: w.split('=').last,
+      };
+      final String live = ids['live']!;
+      final String dead = ids['dead']!;
+      final String self = ids['self']!;
+      expect(out.skip(1), <String>[
+        'tmp-$live',
+        'peak.$live',
+        'peak.$live.over',
+      ]);
+      final String err = '${r.stderr}';
+      for (final String gone in <String>[
+        'tmp-$dead',
+        'tmp-$self',
+        'tmp-$live-reused',
+      ]) {
+        expect(
+          err,
+          contains('$kDistSweptMarker $state/sweep/$gone (by pid $self; '),
+        );
+      }
+      expect(err, isNot(contains('sweep/tmp-$live ')));
+      expect(err, contains('its process is gone'));
+    });
+
+    test('a prepare ends with its exit code and the step\'s nonce as the '
+        'last stdout line, also one of its command\'s own 255; the command '
+        'never sees the nonce; with none sent, no line (BUG-5974)', () async {
+      const String nonce = '0123456789abcdef0123456789abcdef';
+      final ProcessResult r = await watch(
+        r'echo "ran nonce=${DIST_EXIT_NONCE:-}"; exit 255',
+        env: <String, String>{'DIST_EXIT_NONCE': nonce},
+      );
+      expect(r.exitCode, 255, reason: '${r.stderr}');
+      final List<String> out = '${r.stdout}'.trim().split('\n');
+      expect(out, contains('ran nonce='));
+      expect(out.last, '$kDistExitMarker $nonce 255');
+
+      for (final String sent in <String>['', 'not-hex']) {
+        final ProcessResult n = await watch(
+          'echo ran; exit 3',
+          env: <String, String>{'DIST_EXIT_NONCE': sent},
+        );
+        expect(n.exitCode, 3, reason: '${n.stderr}');
+        expect('${n.stdout}', isNot(contains(kDistExitMarker)), reason: sent);
+      }
+    });
+  });
+
   // Every scheduler generation installs develop's worker scripts on a
   // trusted machine (sched_worker_scripts.dart), so develop's scripts take
   // the calls of every generation still running (docs/agent/heavy-lease.md).
@@ -993,7 +1186,10 @@ wp_work_end "\$1"
           '$tool/worker_kill.sh',
         ], environment: workerScriptEnv());
         expect(r.exitCode, 0, reason: '${r.stderr}');
-        await p.exitCode.timeout(const Duration(seconds: 20));
+        // 挂死兜底，不是预算：等的是 watch 进程真的退出。Windows 本机满载批次里
+        // （#5075 门，193 个 suite 同批）Git Bash 起 taskkill / ps 都慢，20 秒等不到
+        // 而单跑 3 秒；用例超时 2 分钟，这里给到 90 秒。
+        await p.exitCode.timeout(const Duration(seconds: 90));
         expect(alive(grandchild), isFalse);
         expect(File('$state/holder').existsSync(), isFalse);
       },

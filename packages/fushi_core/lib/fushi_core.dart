@@ -9,6 +9,7 @@ export 'src/database/collection_order.dart';
 export 'src/database/collection_organize.dart';
 export 'src/database/collection_book_identity.dart';
 export 'src/database/database.dart';
+export 'src/database/stat_calendar.dart';
 export 'src/database/database_background_work.dart';
 export 'src/database/database_host_context.dart';
 export 'src/database/galgame_cover_origin.dart';
@@ -38,12 +39,8 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         kPickedVideoCopiesArea,
         managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
-export 'src/database/migrations/v183/runner.dart'
-    show
-        V183SnapshotLock,
-        kV183SnapshotLockSuffix,
-        kV183SnapshotStepId,
-        kV183SnapshotSuffix;
+export 'src/database/upgrade_lock.dart'
+    show DatabaseUpgradeLock, kDatabaseUpgradeLockSuffix;
 export 'src/database/migrations/v183/segment.dart';
 export 'src/database/migrations/v183/segments.dart'
     show
@@ -79,6 +76,7 @@ export 'src/database/people_tables.dart';
 export 'src/database/theme_song_span_tables.dart';
 export 'src/database/video_content_fingerprint_tables.dart';
 export 'src/database/pref_codec.dart';
+export 'src/database/restore_points.dart';
 export 'src/database/profile_media_kind.dart';
 export 'src/database/source_library_kind.dart';
 export 'src/database/music_source_member.dart';

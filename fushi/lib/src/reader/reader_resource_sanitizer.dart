@@ -67,17 +67,10 @@ abstract final class ReaderResourceSanitizer {
   /// 其余几步不产生文本节点——去 `loading` 属性只改属性、合并插图只插 `<img>`、head 注入
   /// 只往 `<head>` 里加样式与 meta——所以映射表与下发出去的那份逐项相同（Rust 侧
   /// `text_map_comes_from_the_served_html` 钉住）。[chapterHtml] 是已解码的章节文本。
-  /// 输出解析不了时返回 null（`package:html` 会抛异常的输入）。
-  static ChapterTextMap? chapterTextMap(String chapterHtml) {
-    return _native
-        .chapterHtml(
-          _utf8(chapterHtml),
-          steps:
-              ReaderSanitizeNative.stepXhtml | ReaderSanitizeNative.inputIsText,
-          withTextMap: true,
-        )
-        .textMap;
-  }
+  /// 输出解析不了时返回 null（`package:html` 会抛异常的输入）。实现只有一份
+  /// （[ReaderSanitizeNative.chapterTextMapOfText]，引擎的字幕书锚点迁移同用它）。
+  static ChapterTextMap? chapterTextMap(String chapterHtml) =>
+      _native.chapterTextMapOfText(chapterHtml);
 
   /// 书内 CSS 整条链：原始字节进、最终 UTF-8 字节出（非 UTF-8 字节容忍，HBK-AUDIT-118）。
   static Uint8List sanitizeCssBytes(Uint8List raw) => _native.css(raw);

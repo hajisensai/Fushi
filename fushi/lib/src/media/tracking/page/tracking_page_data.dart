@@ -393,9 +393,7 @@ final class TrackingPageData {
           for (final TrackingSeriesMember member
               in seriesCoverage[mapping.id]?.members ??
                   const <TrackingSeriesMember>[])
-            if (member.state == TrackingSeriesMemberState.noNumber ||
-                member.state == TrackingSeriesMemberState.otherSeries)
-              ofSeriesVolume(mapping, member),
+            if (member.state.needsUser) ofSeriesVolume(mapping, member),
       ],
       linked: snapshot.mappings,
       linkGroups: groupTrackingLinks(<TrackingLinkedEntry>[

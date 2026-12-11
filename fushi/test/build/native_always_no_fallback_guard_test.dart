@@ -3,6 +3,11 @@
 // tests-for-changes: packages/*/lib/**
 // tests-for-changes: packages/*/*
 
+// 整仓源码解析进语法树，单个 tester 就占数 GB：按重型套件切批（dist_plan.dart
+// kDistMemHeavyTag，BUG-5993）。
+@Tags(<String>['mem-heavy'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/ast_receiver.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 守卫：登记表（`native/crates.json`）里 `required: always` 的原生库，Dart 侧不得把「加载失败」
@@ -3916,18 +3923,23 @@ List<_AlwaysCrate> _alwaysCrates(String repo) {
 
 /// app 与各包的产品代码（仓库相对路径 → 源码）。生成文件不看。
 Map<String, String> _dartSources(String repo) {
-  final List<Directory> roots = <Directory>[
-    Directory(p.join(repo, 'fushi', 'lib')),
-    for (final Directory pkg in Directory(
-      p.join(repo, 'packages'),
-    ).listSync().whereType<Directory>())
-      for (final String sub in const <String>['lib', 'bin'])
-        Directory(p.join(pkg.path, sub)),
-  ];
   final Map<String, String> out = <String, String>{};
-  for (final Directory root in roots) {
-    if (!root.existsSync()) continue;
-    for (final File f in root.listSync(recursive: true).whereType<File>()) {
+  // app 的 lib 与各包的 lib 走共享语料。
+  for (final SourceFile f in productDartSources()) {
+    out[f.path.startsWith('../')
+        ? f.path.substring('../'.length)
+        : 'fushi/${f.path}'] = f.text.replaceAll(
+      '\r\n',
+      '\n',
+    );
+  }
+  // 各包的 bin/ 不在共享语料的根里（语料只收 lib），照旧自己列。
+  for (final Directory pkg in Directory(
+    p.join(repo, 'packages'),
+  ).listSync().whereType<Directory>()) {
+    final Directory bin = Directory(p.join(pkg.path, 'bin'));
+    if (!bin.existsSync()) continue;
+    for (final File f in bin.listSync(recursive: true).whereType<File>()) {
       if (!f.path.endsWith('.dart') || f.path.endsWith('.g.dart')) continue;
       out[p.relative(f.path, from: repo).replaceAll(r'\', '/')] = f
           .readAsStringSync()

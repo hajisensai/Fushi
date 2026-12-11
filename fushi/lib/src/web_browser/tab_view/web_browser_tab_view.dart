@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
@@ -773,14 +774,18 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
 
   // ── 新窗口 ───────────────────────────────────────────────────────────
 
-  Future<bool> _onCreateWindow(CreateWindowAction action) async {
+  Future<bool> _onCreateWindow(
+    InAppWebViewController controller,
+    CreateWindowAction action,
+  ) async {
     final String? origin = _originOf(_tab.url);
     if (origin != null &&
         WebBrowserSiteSettings(
               _prefs,
             ).decision(origin, WebBrowserSitePermission.popups) ==
             WebBrowserPermissionDecision.block) {
-      return false;
+      // 不开：false 在 Android 以外会把地址载进当前标签页（BUG-5963）。
+      return declineWebViewNewWindow(controller, action);
     }
     final WebUri? raw = action.request.url;
     widget.host.openTab(
@@ -953,21 +958,19 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       ocrAvailable: ocr,
     );
     if (items.isEmpty) return;
-    final RenderBox? overlay =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final Offset at =
+    // 没有指针坐标（键盘 / 手柄唤出）时锚在网页视图（或本页）中央；窗口坐标到菜单
+    // 路由 Overlay 的换算由 showFushiContextMenu 做。
+    final RenderObject? fallbackBox = _webViewBox ?? context.findRenderObject();
+    final Offset? at =
         globalPosition ??
-        (_webViewBox?.localToGlobal(_webViewBox!.size.center(Offset.zero)) ??
-            overlay.size.center(Offset.zero));
-    final Offset local = overlay.globalToLocal(at);
+        (fallbackBox is RenderBox && fallbackBox.hasSize
+            ? fallbackBox.localToGlobal(fallbackBox.size.center(Offset.zero))
+            : null);
+    if (at == null) return;
     final WebBrowserContextMenuItem? picked =
-        await showFushiMenu<WebBrowserContextMenuItem>(
+        await showFushiContextMenu<WebBrowserContextMenuItem>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromLTWH(local.dx, local.dy, 0, 0),
-            Offset.zero & overlay.size,
-          ),
+          globalPosition: at,
           items: <PopupMenuEntry<WebBrowserContextMenuItem>>[
             for (final WebBrowserContextMenuItem item in items)
               FushiPopupMenuItem<WebBrowserContextMenuItem>(
@@ -1443,8 +1446,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
                 _pendingHttpStatus = response.statusCode;
               }
             },
-        onCreateWindow: (InAppWebViewController _, CreateWindowAction action) =>
-            _onCreateWindow(action),
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction action) =>
+                _onCreateWindow(controller, action),
         onCloseWindow: (InAppWebViewController _) => widget.host.closeTab(_tab),
         onZoomScaleChanged:
             (InAppWebViewController _, double oldScale, double newScale) =>

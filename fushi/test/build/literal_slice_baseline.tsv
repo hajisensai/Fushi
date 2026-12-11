@@ -833,7 +833,6 @@ test/third_party/media_kit_video_visibility_notifier_guard_test.dart	1
 test/tools/app_icon_guard_test.dart	3
 test/tools/apple_signing_workflow_guard_test.dart	2
 test/tools/book_format_discipline_guard_test.dart	1
-test/tools/bugs_per_file_guard_test.dart	2
 test/tools/bump_rolling_release_tag_script_test.dart	1
 test/tools/dict_legacy_marker_guard_test.dart	1
 test/tools/dist_host_exe_guard_test.dart	1

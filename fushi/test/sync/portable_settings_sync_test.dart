@@ -14,6 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
+import '../helpers/pref_key_source_scan.dart';
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 
@@ -44,6 +45,16 @@ void main() {
       'sync_device_id': 'device identity',
       'sync_settings_enabled': 'the settings-sync switch itself',
       'backup_merge_import_settings': 'device behaviour of backup import',
+      'mine_to_server': 'device role: hand cards to the paired host (#4911)',
+      'mine_to_server_targets': 'per paired host of this device',
+      // 名字不带 `sync_` / `interconnect_` 前缀的设备角色 / 通道开关（点名登记）
+      'leaderboard_follow_paired_login':
+          'device role: join the paired host account',
+      'srs_sync_auto': 'sync channel switch of this device',
+      'yomitan_api_server_enabled': 'server this device runs',
+      'yomitan_api_port': 'port of the server this device runs',
+      'fushi_api_access_mode': 'who may connect to this device',
+      'fushi_api_allowed_networks': 'networks allowed to reach this device',
       // 本库状态标记 / 界面布局（ProfileKeys）
       'prefs_version': 'database change counter',
       'first_time_setup': 'install state',
@@ -121,6 +132,53 @@ void main() {
       // 登记成「不同步」的固定键一个都不可移植（旧实现只认 Profile 排除 + 内容固定键）。
       for (final String key in unsyncable.keys) {
         expect(PortableSettingsPolicy.isPortable(key), isFalse, reason: key);
+      }
+    });
+
+    // 按类守（BUG-6021 / BUG-6022）：「这台设备的角色 / 通道」的唯一登记处是
+    // `SyncRepository.prefKeyDefs`（`app_pref_keys.dart` 文件头），它和 `sync_repository.dart`
+    // 自己读写的键全是本机的同步 / 互联通道配置（通道开关、配对、本机当主机 / 当 client 的
+    // 角色）。以前靠 `sync_` / `interconnect_` 前缀被形状兜底挡住，名字不带前缀的就漏成普通
+    // 设置跨设备同步（`leaderboard_follow_paired_login`、`srs_sync_auto`、`mine_to_server`）。
+    // 两个面都查：登记表里的每一条（结构上，名字怎么起都挡住），和源码里每个偏好读写调用点
+    // 的键（按语法树解析常量，漏登记的新键也挡住）。
+    test('SyncRepository 登记的与读写的偏好键一个都不可移植（名字不靠前缀）', () {
+      final List<String> leaks = <String>[
+        for (final PrefKeyDef def in SyncRepository.prefKeyDefs)
+          if (def.policy.syncable) def is PrefKey ? def.name : '$def',
+      ];
+      expect(
+        leaks,
+        isEmpty,
+        reason: 'SyncRepository.prefKeyDefs 是设备本地键的登记处，登记成可同步就自相矛盾',
+      );
+
+      final String source = File(
+        'lib/src/sync/sync_repository.dart',
+      ).readAsStringSync();
+      final Map<String, Set<String>> consts = extractStringConsts(source);
+      final Set<String> accessed = <String>{
+        for (final PrefKeyCall c in prefKeyCalls(
+          source,
+          fileConsts: consts,
+          globalConsts: consts,
+        ))
+          if (c.origin == PrefKeyOrigin.constant) ...c.keys,
+      };
+      expect(accessed.length, greaterThan(50), reason: '扫描面塌了守卫就是假绿');
+      expect(
+        accessed,
+        containsAll(<String>[
+          'leaderboard_follow_paired_login',
+          'srs_sync_auto',
+        ]),
+      );
+      for (final String key in accessed) {
+        expect(
+          PortableSettingsPolicy.isPortable(key),
+          isFalse,
+          reason: '$key 是本机的通道 / 互联配置，不能作为设置跨设备同步',
+        );
       }
     });
 

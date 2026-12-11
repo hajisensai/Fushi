@@ -114,7 +114,7 @@ void main() {
       final SrsImportReport r = await importAnkiPackage(
         store: store,
         bytes: bytes,
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );

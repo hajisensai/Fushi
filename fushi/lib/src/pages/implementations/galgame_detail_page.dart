@@ -13,6 +13,13 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/media/banner/banner_picker_sheet.dart'
+    show BannerPickerTarget, showBannerPickerSheet;
+import 'package:fushi/src/media/banner/game_banner_sources.dart'
+    show loadGameBannerPickerTarget;
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart';
 import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
@@ -207,7 +214,10 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     );
     final Map<String, int> daily = await _loadRange(game.id, _rangeDays);
     // 会话行的 dateKey 是统计日（BUG-5700），「今日」也按统计日取。
-    final String todayKey = StatWindow(DateTime.now()).todayKey;
+    final String todayKey = StatWindow(
+      DateTime.now(),
+      ref.read(activeStatCalendarProvider),
+    ).todayKey;
     final Map<String, int> today = await _repo.dailySeconds(
       game.id,
       fromDateKey: todayKey,
@@ -228,7 +238,10 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
 
   /// 查最近 [days] 个统计日（含今日）的每日秒数。
   Future<Map<String, int>> _loadRange(String gameId, int days) {
-    final List<String> keys = StatWindow(DateTime.now()).lastDayKeys(days);
+    final List<String> keys = StatWindow(
+      DateTime.now(),
+      ref.read(activeStatCalendarProvider),
+    ).lastDayKeys(days);
     return _repo.dailySeconds(
       gameId,
       fromDateKey: keys.first,
@@ -783,6 +796,13 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
           onSelected: () => unawaited(_scrapeFromHero(game)),
         ),
         MediaDetailMenuItem(
+          key: const ValueKey<String>('galgame_detail_banner'),
+          icon: FushiIcons.image,
+          label: t.media_banner_action,
+          enabled: !_bannerOpen,
+          onSelected: () => unawaited(_openBanner(game)),
+        ),
+        MediaDetailMenuItem(
           icon: FushiIcons.edit,
           label: t.game_detail_tab_edit,
           onSelected: () => _showTab(2),
@@ -794,6 +814,30 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
         ),
       ],
     );
+  }
+
+  bool _bannerOpen = false;
+
+  /// Hero「更多 › 横幅…」：给游戏挑横版背景（`item_images`，用户选的上来源锁，之后
+  /// 的游戏刮削不覆盖）。在线来源跟刮削同一道「在线服务」模块门。
+  Future<void> _openBanner(GalgameEntry game) async {
+    if (_bannerOpen) return;
+    setState(() => _bannerOpen = true);
+    try {
+      final BannerPickerTarget target = await loadGameBannerPickerTarget(
+        db: _appModel.database,
+        gameId: game.id,
+        onlineEnabled: _appModel.moduleVisibility.isEnabled(ModuleId.services),
+      );
+      if (!mounted) return;
+      final bool changed = await showBannerPickerSheet(
+        context: context,
+        target: target,
+      );
+      if (changed && mounted) await _load();
+    } finally {
+      if (mounted) setState(() => _bannerOpen = false);
+    }
   }
 
   /// Hero「更多 › 刮削元数据」：与编辑 tab、库页卡菜单同一个统一刮削弹窗。
@@ -1153,7 +1197,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     final Color? onTone = toned?.onContainer;
     final Color muted = onTone ?? theme.colorScheme.onSurfaceVariant;
     final List<StatDayData> points = buildGalgameRangeChartData(
-      DateTime.now(),
+      StatWindow(DateTime.now(), ref.read(activeStatCalendarProvider)),
       _rangeDays,
       _dailyRange,
     );
@@ -1694,16 +1738,16 @@ class _GalgameHookStatusCard extends StatelessWidget {
   }
 }
 
-/// 纯函数：把最近 [days] 个统计日（以 [end] 所属统计日为最后一天，含当天；
+/// 纯函数：把最近 [days] 个统计日（以窗口 [end] 的今日为最后一天，含当天；
 /// [StatWindow.lastDayKeys]，与会话行 dateKey 同一语义，BUG-5700）的每日秒数铺成
 /// 每日时长柱的数据点（缺省天为 0，保证整段区间都有点位）。值落 [StatDayData.ms]
 /// （秒 × 1000），与视频统计同款走时长纵轴。返回顺序按日期升序（旧 → 新）。
 List<StatDayData> buildGalgameRangeChartData(
-  DateTime end,
+  StatWindow end,
   int days,
   Map<String, int> secondsByDay,
 ) => <StatDayData>[
-  for (final String key in StatWindow(end).lastDayKeys(days))
+  for (final String key in end.lastDayKeys(days))
     StatDayData(dateKey: key)..ms = (secondsByDay[key] ?? 0) * 1000,
 ];
 

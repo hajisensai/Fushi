@@ -101,6 +101,19 @@ void main() {
         );
       },
     );
+
+    test('mine receipt is resolved in finally, with no Dart-side deadline', () {
+      // 每次调用必回执靠 finally，不靠超时：超时回「失败」时写卡仍在后台跑，
+      // 会把成功报成失败、用户重试重复制卡（BUG-5636，PR #4683 集成修正）。
+      expect(src.contains('runOverlayMineWithDeadline('), isFalse);
+      expect(src.contains('kOverlayMineReceiptTimeout'), isFalse);
+      final int handle = src.indexOf('Future<void> _handleMineBridge(');
+      expect(handle, greaterThanOrEqualTo(0));
+      final int finallyAt = src.indexOf('} finally {', handle);
+      final int resolveAt = src.indexOf('resolveBridge(id, reply)', finallyAt);
+      expect(finallyAt, greaterThan(handle));
+      expect(resolveAt, greaterThan(finallyAt));
+    });
   });
 
   test('C++ overlay DEFERS mineEntry / duplicateCheck', () {

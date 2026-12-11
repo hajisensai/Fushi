@@ -15,6 +15,8 @@ import 'package:media_kit_video/media_kit_video.dart'
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarReader;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/utils/components/fushi_adaptive_action_strip.dart';
@@ -84,8 +86,6 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart'
-    show statTodayKey;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show
         RemoteFavoriteVideoPage,
@@ -635,19 +635,28 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
 
   @override
   bool onDictionaryPopupInputToken(String token) {
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return false;
+    if (hit == null) return false;
+    // 弹窗自己的键已在弹窗上执行（BUG-5968），其余已绑视频键先关顶层浮层。
+    if (hit.ranOnPopup) return true;
     _popNestedPopupAt(_popup.lastVisibleIndex);
     return true;
   }
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
     _controller.bindSeekBackend(_seekLedger);
     attachLookupCounter(_popup);
     // 生命周期 → [_studyClockGate]（本页不是 WidgetsBindingObserver）。
@@ -1028,12 +1037,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }
 
   void _onKeyToken(String token) {
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: _appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return;
+    if (hit == null || hit.ranOnPopup) return;
+    final ShortcutAction action = hit.action;
     if (_popup.hasVisiblePopup) {
       _popNestedPopupAt(_popup.lastVisibleIndex);
       return;
@@ -1187,6 +1197,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         // + 阅读面同一空闲设置）——网页档只是换了播放宿主，统计语义不该因此分叉。
         clock: StudyClock(
           database: db,
+          calendar: _activeStatCalendar,
           mediaKind: kActivityMediaVideo,
           mediaKey: widget.bookUid,
           title: row.title,
@@ -2108,6 +2119,16 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       _favoritedKeys.contains(_favKey(cue.text, cue.startMs)) ||
       _favoritedKeys.contains(_favKey(cue.text, null));
 
+  /// 收藏这句那一刻冻结的主 / 副字幕原文（v187，拍板台
+  /// `design-favorite-mining-subtitle-tracks`）：[cue] 未 pad 的区间按所属流调轴换到播放器轴
+  /// 取，与本页入队制卡同一实现，批量制卡据此带双字幕。
+  SubtitleTrackTexts? _favoriteSubtitleTracksFor(AudioCue cue) =>
+      _controller.subtitleTrackTextsForCueRange(
+        anchor: cue,
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+      );
+
   Future<void> _toggleFavoriteCue(AudioCue cue) async {
     final String sentence = cue.text.trim();
     if (sentence.isEmpty) return;
@@ -2125,6 +2146,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         }
       }
     } else {
+      final SubtitleTrackTexts? tracks = _favoriteSubtitleTracksFor(cue);
       await repo.add(
         FavoriteSentence(
           text: sentence,
@@ -2135,7 +2157,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           normCharOffset: cue.startMs,
           normCharLength: (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
           source: kFavoriteSentenceSourceVideo,
-          dateKey: statTodayKey(),
+          dateKey: await _appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
+          primarySubtitle: tracks?.primary,
+          secondarySubtitle: tracks?.secondary,
         ),
       );
     }
@@ -2203,7 +2229,11 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   }) async {
     final String term = subtitleLookupTerm(sentence, graphemeIndex);
     if (term.isEmpty) return;
-    _playbackHolds.acquire(PlaybackHoldReason.lookup);
+    // 「查词时暂停」与视频页 / 阅读器共用（BUG-5934）。
+    _playbackHolds.acquire(
+      PlaybackHoldReason.lookup,
+      pause: ReaderFushiSource.instance.pauseOnLookup,
+    );
     _lastLookupCue = resolveVideoLookupAnchorCue(
       overrideCue: overrideCue,
       currentCue: _controller.currentCue,
@@ -2376,6 +2406,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
                             ReaderFushiSource.instance.enableTouchSwipeToClose,
                         sensitivity:
                             ReaderFushiSource.instance.dismissSwipeSensitivity,
+                        shortcutSurface: dictionaryPopupInputSurface,
                         // 弹窗可见时 barrier 吃掉全部指针，页面根收不到——「浮窗矩形
                         // 之外」按鼠标非主键这半边只能在这里接（见钩子文档）。
                         onNonPrimaryButtonDown:
@@ -2707,6 +2738,12 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       },
       command: _runRemoteCommand,
       mine: _mineRemoteCue,
+      // 手机收藏的那一行：行上的字幕时基区间按所属流调轴换到播放器轴取，与本页收藏同一取法。
+      favoriteSubtitleTracks: (VideoRemoteCue cue) =>
+          _controller.subtitleTrackTextsInWindow(
+            windowStartMs: miningClipTimeMs(cue.startMs, cue.delayMs),
+            windowEndMs: miningClipTimeMs(cue.endMs, cue.delayMs),
+          ),
       previewAudio: (VideoRemoteCue anchor, int startMs, int endMs) async {
         final ({int clipStartMs, int clipEndMs}) window = _remoteMiningWindow(
           anchor,

@@ -116,6 +116,8 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'book_tombstones': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.books,
   }),
+  // 独立字幕书无类别、恒随包；EPUB 有声书的配对行与它的 audiobooks 行同一身份，
+  // 由 `_retainAudiobooks` 按身份一起删（BUG-5955 同类）。
   'srt_books': BackupTableRule.rowLevel('无类别：独立字幕书架条目恒随包'),
 
   // ── 有声书 ──
@@ -442,6 +444,9 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   // v145：曲目 uid 别名，设备本地（见 _deviceLocalTables）。
   'music_track_uid_aliases': BackupTableRule.deviceLocal(),
   'remote_audio_bindings': BackupTableRule.deviceLocal(),
+  // v187：互联 host 的 progress-only 记录，设备本地（见 _deviceLocalTables）。
+  'progress_only_books': BackupTableRule.deviceLocal(),
+  'progress_only_positions': BackupTableRule.deviceLocal(),
   // v153：服务器托管词典的本机目录行，键是本机配对的 hostId（见 _deviceLocalTables）。
   'remote_dictionary_metadata': BackupTableRule.deviceLocal(),
 

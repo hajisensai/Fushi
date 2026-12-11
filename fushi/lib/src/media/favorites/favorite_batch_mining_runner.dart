@@ -12,7 +12,6 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -151,7 +150,7 @@ class FavoriteBatchMiningRunner {
     return planAudioFavoriteMedia(
       item: item,
       cues: audio?.cues ?? const <AudioCue>[],
-      audioFiles: audio?.audioFiles ?? const <String>[],
+      audioFiles: audio?.audioFiles ?? AudiobookPlaybackFiles.none,
     );
   }
 
@@ -173,6 +172,8 @@ class FavoriteBatchMiningRunner {
         stillFrameAtMs: plan.startMs,
         sentence: item.sentence,
         cueSentence: item.sentence.isEmpty ? null : item.sentence,
+        // 收藏那一刻冻结的主 / 副字幕原文（v187）：与视频页即时制卡同一份载体。
+        subtitleTracks: item.subtitleTracks,
         documentTitle: plan.documentTitle.isEmpty ? null : plan.documentTitle,
         source: AnkiMiningSource.video,
         bookTitleTag: tagTitles
@@ -465,7 +466,7 @@ class FavoriteBatchMiningRunner {
     try {
       await _db.addMinedSentence(
         source: minedSentenceSourceOf(item),
-        dateKey: statTodayKey(),
+        dateKey: await _db.resolveActiveStatDateKey(DateTime.now()),
         expression: fields['expression'] ?? item.expression,
         reading: fields['reading'] ?? item.reading,
         glossary: fields['glossary'] ?? '',
@@ -518,7 +519,7 @@ class FavoriteBatchMiningRunner {
     if (material == null) return null;
     return _AudiobookSource(
       cues: material.cues,
-      audioFiles: <String>[for (final File f in material.audioFiles) f.path],
+      audioFiles: material.audioFiles,
     );
   }
 }
@@ -527,7 +528,9 @@ class _AudiobookSource {
   const _AudiobookSource({required this.cues, required this.audioFiles});
 
   final List<AudioCue> cues;
-  final List<String> audioFiles;
+
+  /// 按 `audioFileIndex` 排的槽位（与播放同一个解析，缺的文件占着自己的下标）。
+  final AudiobookPlaybackFiles audioFiles;
 }
 
 @immutable
@@ -564,6 +567,9 @@ class _TextContext {
     cueSentence: sentenceAudioPath != null && item.sentence.isNotEmpty
         ? item.sentence
         : null,
+    // 收藏那一刻冻结的主 / 副字幕原文（v187）。视频收藏纯文字落卡（文件不在 / 网页视频）
+    // 也照样带：字幕原文是收藏时记下的文本，不依赖媒体还在不在。
+    subtitleTracks: item.subtitleTracks,
     documentTitle: documentTitle.isEmpty ? null : documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,

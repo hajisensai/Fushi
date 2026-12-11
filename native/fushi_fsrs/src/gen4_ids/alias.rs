@@ -89,6 +89,10 @@ pub struct LogEv {
     pub anchor_at: Option<i64>,
     /// undo 点名的日志。
     pub revokes: Option<Id>,
+    /// 重映射日志的原日志 ID 文本（日志 `remapOf`，`anki_import_rules::remap_origin`；BUG-5768）。
+    pub remap_of: Option<String>,
+    /// 挂在已删除 Anki 卡上的日志：来源卡 id（日志 `ankiDeletedCard`，`anki_import_rules::deleted_card_origin`）。
+    pub deleted_anki_card: Option<i64>,
 }
 
 /// 一条带旧 dot 的修改记录：写入者内的序号，与它的 HLC 物理时刻、计数。
@@ -462,6 +466,7 @@ pub fn resolve(ev: &Evidence, limits: &Limits) -> Aliases {
     r.root_fallbacks();
     r.rounds();
     r.flatten();
+    r.deleted_cards();
     r.derived_logs();
     r.flatten();
     r.repair_undos();
@@ -1208,23 +1213,64 @@ impl<'a> Resolver<'a> {
 
     // ---------------------------------------------------------------- 日志
 
-    /// 导入日志 / 锚点：ID 确实是「日志里记的卡 + revlog id / 锚点时刻」按公式派生的，规范 ID 就按规范卡重算。
+    /// 已删除 Anki 卡（`rules::deleted_anki_card`，挂来源包里卡已删、revlog 还在的复习）：日志带着来源卡 id，卡 ID 确实
+    /// 是「某个盐下的内置默认牌组 + 来源卡 id」按公式派生的，规范 ID 按规范默认牌组重算。没带来源卡 id 的验不上
+    /// （它不出现在任何别的操作里）。要在 [Resolver::derived_logs] 之前：挂在它上面的导入日志按卡的规范 ID 派生。
+    fn deleted_cards(&mut self) {
+        let ev = self.ev;
+        let canonical_deck = rules::builtin_default_deck(rules::CANONICAL);
+        // 规范默认牌组与它在每个盐下的别名（旧库的默认牌组带 profile 盐）。
+        let decks: Vec<Id> = self
+            .rooted_aliases(rules::builtin_default_deck)
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect();
+        for l in &ev.logs {
+            let Some(cid) = l.deleted_anki_card else {
+                continue;
+            };
+            if self.out.map.contains_key(&l.card) {
+                continue;
+            }
+            self.out.hashes += decks.len() as u64;
+            if decks
+                .iter()
+                .any(|d| rules::deleted_anki_card(d, cid) == l.card)
+            {
+                let canonical = rules::deleted_anki_card(&canonical_deck, cid);
+                self.set(l.card, canonical, How::Derived);
+            }
+        }
+    }
+
+    /// 导入日志 / 锚点 / 重映射日志：ID 确实是「日志里记的卡 + revlog id / 锚点时刻 / 原日志 ID」按公式派生的，规范 ID
+    /// 就按规范卡重算。重映射日志的原 ID 以前不随日志带，验不上，增量证明每次都退回整表重算（BUG-5768）。
     fn derived_logs(&mut self) {
         let ev = self.ev;
         for l in &ev.logs {
             if self.out.map.contains_key(&l.id) {
                 continue;
             }
-            self.out.hashes += 2;
+            self.out.hashes += 3;
             let card = self.out.canonical(&l.card);
-            let canonical = match (l.anki_revlog_id, l.anchor_at) {
-                (Some(a), _) if rules::imported_revlog(&l.card, a) == l.id => {
-                    rules::imported_revlog(&card, a)
-                }
-                (_, Some(at)) if rules::import_anchor(&l.card, at) == l.id => {
-                    rules::import_anchor(&card, at)
-                }
-                _ => continue,
+            let canonical = if let Some(a) = l
+                .anki_revlog_id
+                .filter(|a| rules::imported_revlog(&l.card, *a) == l.id)
+            {
+                rules::imported_revlog(&card, a)
+            } else if let Some(at) = l
+                .anchor_at
+                .filter(|at| rules::import_anchor(&l.card, *at) == l.id)
+            {
+                rules::import_anchor(&card, at)
+            } else if let Some(o) = l
+                .remap_of
+                .as_deref()
+                .filter(|o| rules::remapped_log(&l.card, o) == l.id)
+            {
+                rules::remapped_log(&card, o)
+            } else {
+                continue;
             };
             self.set(l.id, canonical, How::Derived);
         }

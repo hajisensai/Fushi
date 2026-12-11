@@ -4,9 +4,9 @@
 // ConstrainedBox 定宽、里面再手包滚动的写法（那会变成外壳一层 + 手包一层的嵌套
 // 滚动）。这里静态扫 lib/：`content:` 之后紧跟（几行内）手包滚动的 FushiAlertDialog
 // 调用点只允许白名单里的「定高日志 / 显式限高区域」。
-import 'dart:io';
-
 import 'package:test/test.dart';
+
+import '../../helpers/source_corpus.dart';
 
 /// 有意保留内层滚动的调用点：路径 → 允许的处数与原因。
 const Map<String, (int, String)> _allowed = <String, (int, String)>{
@@ -92,14 +92,11 @@ int _manualScrollSites(String src) {
 void main() {
   test('FushiAlertDialog 调用点不手包 SingleChildScrollView（定宽外壳里也不行）', () {
     final Map<String, int> found = <String, int>{};
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String src = e.readAsStringSync();
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String src = e.text;
       if (!src.contains('FushiAlertDialog(')) continue;
       final int n = _manualScrollSites(src);
-      if (n > 0) found[e.path.replaceAll(r'\', '/')] = n;
+      if (n > 0) found[e.path] = n;
     }
     final List<String> offenders = <String>[
       for (final MapEntry<String, int> f in found.entries)

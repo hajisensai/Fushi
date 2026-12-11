@@ -10,6 +10,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import '../helpers/lookup_pause_host_scan.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_corpus.dart';
 
 /// 拍板台 8ldy3d8XFA（取代用户建议 q16Apecgbg 的全局开关）：「制卡后行为」按模块
 /// 单选——留弹窗 / 关弹窗不续播 / 关弹窗并续播，视频默认关弹窗并续播。
@@ -292,15 +293,10 @@ void main() {
       // 只写注释的空体、`=> null`、多个注解都不影响判断。
       final List<String> hosts = <String>[];
       final List<String> emptyBodied = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final List<LookupPauseHost> found = scanLookupPauseHosts(
-          entity.readAsStringSync(),
-        );
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final List<LookupPauseHost> found = scanLookupPauseHosts(entity.text);
         if (found.isEmpty) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+        final String path = entity.path;
         hosts.add(path);
         for (final LookupPauseHost host in found) {
           expect(

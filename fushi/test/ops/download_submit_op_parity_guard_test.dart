@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 拍板台 q0otHl9KCO：「下载动画」对话框能把种子交给下载管线，CLI / 控制通道却没有对应
@@ -41,8 +42,8 @@ List<File> _dartFiles(String dir) => <File>[
 
 String _posix(String path) => path.replaceAll(r'\', '/');
 
-bool _isOpSurface(File f) {
-  final String path = _posix(f.path);
+bool _isOpSurface(SourceFile f) {
+  final String path = f.path;
   return _opSurfaceDirs.any((String dir) => path.startsWith('$dir/'));
 }
 
@@ -64,7 +65,7 @@ bool _calls(String source, String name) {
 }
 
 void main() {
-  final List<File> appLib = _dartFiles('lib');
+  final List<SourceFile> appLib = dartSourcesUnder('lib');
   final List<File> opSurface = <File>[
     for (final String dir in _opSurfaceDirs) ..._dartFiles(dir),
   ];
@@ -73,9 +74,8 @@ void main() {
     final String name = entry.key;
     test('提交函数 $name：界面调了它，操作面也要调（或写明由谁覆盖）', () {
       final List<String> uiCallers = <String>[
-        for (final File f in appLib)
-          if (!_isOpSurface(f) && _calls(f.readAsStringSync(), name))
-            _posix(f.path),
+        for (final SourceFile f in appLib)
+          if (!_isOpSurface(f) && _calls(f.text, name)) f.path,
       ];
       final List<String> opCallers = <String>[
         for (final File f in opSurface)

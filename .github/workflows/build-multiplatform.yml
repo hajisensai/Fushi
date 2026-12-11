@@ -178,7 +178,7 @@ jobs:
           echo "event=$EVENT all=$all changed files: $(wc -l < "$files")"
           cat "$files"
 
-          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/patched_pub\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
+          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
           smoke='^fushi/(integration_test/(app_smoke_test\.dart$|test_helpers\.dart$|support/|helpers/)|tool/(comprehensive_test_runner\.dart$|generate_test_fixtures\.dart$|test_flow/))'
           windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
@@ -977,7 +977,9 @@ jobs:
             --config "$cfg/fushi_server.yaml"
           dicts="$(build/fushi_server_linux/bundle/bin/fushi_server dict ls --json --config "$cfg/fushi_server.yaml")"
           echo "$dicts"
-          grep -q '"name":"ci-smoke","type":"term"' <<< "$dicts" \
+          # 本步所有判据都按 JSON 结构判（jq -e），不按字面排版 grep：CLI 的 --json 改成缩进输出
+          # （fushi_cli cli_output.dart formatJson，BUG-5646）后，字面 grep 永远落空，导入成功也判红。
+          jq -e 'any(.[]; .name == "ci-smoke" and .type == "term")' <<< "$dicts" > /dev/null \
             || { echo "::error::dict add did not land the smoke dictionary"; exit 1; }
           build/fushi_server_linux/bundle/bin/fushi_server serve --config "$cfg/fushi_server.yaml" \
             > "$cfg/serve.log" 2>&1 &
@@ -991,22 +993,24 @@ jobs:
           echo "$status"
           # here-string 而不是 `echo "$x" | grep -q`：pipefail 下写端吃 SIGPIPE 会把命中读成
           # 未命中（BUG-2804）。
-          grep -q '"backend":"embedded"' <<< "$status" \
+          jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null \
             || { echo "::error::embedded torrent engine not resolved (bundled .so not loaded)"; cat "$cfg/serve.log"; exit 1; }
           models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
-          grep -q '"asr":\[' <<< "$models" || { echo "::error::models endpoint failed"; cat "$cfg/serve.log"; exit 1; }
-          grep -q '"error"' <<< "$models" && { echo "::error::an ASR language failed to plan (onnxruntime not loadable?)"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+          jq -e '.asr | type == "array"' <<< "$models" > /dev/null \
+            || { echo "::error::models endpoint failed"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+          jq -e '[(.asr[]?, .ocrModels[]?) | objects | select(has("error"))] | length == 0' <<< "$models" > /dev/null \
+            || { echo "::error::an ASR / OCR model failed to plan (onnxruntime not loadable?)"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
           # 词典引擎在 serve 里也加载成功：互联能力位 lookup.dictionary=true（加载失败时
           # 查词路由不接线、这里是 false），再经 admin 代理真查一次——「食べた」要靠随包
           # 变形表去屈折才命中「食べる」，同时验 .so 与 share/fushi/transforms 两样随包件。
           caps="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/host/capabilities)"
-          grep -q '"lookup":{"dictionary":true' <<< "$caps" \
+          jq -e '.lookup.dictionary == true' <<< "$caps" > /dev/null \
             || { echo "::error::dictionary engine not loaded in serve (bundled libfushidicts_ffi.so)"; echo "$caps"; cat "$cfg/serve.log"; exit 1; }
           lookup="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' -H 'Content-Type: application/json' \
             -d '{"term":"食べた"}' http://127.0.0.1:48780/api/admin/host/lookup/dictionary)"
           # 词典里只有「食べる」一条、查询串是「食べた」：响应里出现「食べる」只能是命中
           # （不去屈折时前缀扫描只会试「食べた / 食べ / 食」，全落空）。
-          grep -qF '食べる' <<< "$lookup" \
+          jq -e '[.. | strings | select(contains("食べる"))] | length > 0' <<< "$lookup" > /dev/null \
             || { echo "::error::lookup of 食べた did not deinflect to 食べる (transforms not bundled?)"; echo "$lookup"; cat "$cfg/serve.log"; exit 1; }
           kill $pid; wait $pid || true
           cat "$cfg/serve.log"
@@ -1792,6 +1796,12 @@ jobs:
       - name: Run macOS comprehensive automation contract
         if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         id: macos_smoke
+        # 本 job 上面已按本次源码编好（或按源码键从原生产物库取回）`flutter build macos` 随包的每个
+        # prebuilt，appSmoke 跑的就是这个 app：声明 FUSHI_HOST_LIBS_BUILT=app（tool/native_crates.py
+        # HOST_LIBS_SCOPE_APP），原生库核对答 external、不再把这些发布形态的库当成过期测试库整批重编
+        # （macOS 白耗约 20 分钟、还把随包的库换成测试形态；Windows 上重编中途无输出地死掉，判红）。
+        env:
+          FUSHI_HOST_LIBS_BUILT: app
         run: bash ci/comprehensive-test.sh --platform=macos --only=appSmoke
       # The runner captures child output in report files. Print failure tails in
       # Actions logs so secret masking applies; the failed smoke step stays red.
@@ -2789,6 +2799,12 @@ jobs:
       - name: Run Windows comprehensive automation contract
         if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         id: windows_smoke
+        # 本 job 上面已按本次源码编好（或按源码键从原生产物库取回）`flutter build windows` 随包的每个
+        # prebuilt，appSmoke 跑的就是这个 app：声明 FUSHI_HOST_LIBS_BUILT=app（tool/native_crates.py
+        # HOST_LIBS_SCOPE_APP），原生库核对答 external、不再把这些发布形态的库当成过期测试库整批重编
+        # （macOS 白耗约 20 分钟、还把随包的库换成测试形态；Windows 上重编中途无输出地死掉，判红）。
+        env:
+          FUSHI_HOST_LIBS_BUILT: app
         run: .\ci\comprehensive-test.ps1 -Platform windows -Only appSmoke
       # Keep diagnostic output in Actions logs for secret masking, as on macOS.
       - name: Show Windows appSmoke failure logs

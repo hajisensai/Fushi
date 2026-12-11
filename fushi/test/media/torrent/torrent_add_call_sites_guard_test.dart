@@ -23,9 +23,9 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/source/line_info.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../../helpers/ast_receiver.dart';
+import '../../helpers/source_corpus.dart';
 
 /// 扫描的源码根（相对 `fushi/`）。
 const List<String> _roots = <String>[
@@ -128,14 +128,16 @@ Future<void> f() async {
     final Map<String, List<String>> offenders = <String, List<String>>{};
     int scanned = 0;
     for (final String root in _roots) {
-      final Directory dir = Directory(root);
-      expect(dir.existsSync(), isTrue, reason: '扫描根 $root 不存在（路径变了要同步本守卫）');
-      for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      expect(
+        Directory(root).existsSync(),
+        isTrue,
+        reason: '扫描根 $root 不存在（路径变了要同步本守卫）',
+      );
+      for (final SourceFile entity in dartSourcesUnder(root)) {
         scanned++;
-        final String rel = p.posix.joinAll(p.split(entity.path));
+        final String rel = entity.path;
         if (_allowed.contains(rel)) continue;
-        final List<String> hits = _addCallLines(entity.readAsStringSync());
+        final List<String> hits = _addCallLines(entity.text);
         if (hits.isNotEmpty) offenders[rel] = hits;
       }
     }

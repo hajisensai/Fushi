@@ -100,7 +100,7 @@ DecodedComboRows decodeComboRows(
         sharedUid = e.value;
       } else {
         final String leafId = k.key.substring(kComboSplitKeyPrefix.length);
-        if (tree.contains(leafId) && tree.node(leafId).isLeaf) {
+        if (tree.lookup(leafId)?.isLeaf ?? false) {
           splitLeaves.add(leafId);
         }
       }

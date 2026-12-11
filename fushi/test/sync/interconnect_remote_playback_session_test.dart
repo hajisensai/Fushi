@@ -63,6 +63,7 @@ class _CountingLiveWrites extends DelegatingLivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) {
     _owner.puts++;
     return super.putVideoPositionChecked(
@@ -71,6 +72,7 @@ class _CountingLiveWrites extends DelegatingLivePositionWriteHost {
       updatedAtMs,
       episodeIndex: episodeIndex,
       expectedPositionsMs: expectedPositionsMs,
+      createProgressOnly: createProgressOnly,
     );
   }
 }

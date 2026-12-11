@@ -28,6 +28,8 @@ import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -46,13 +48,6 @@ import '../helpers/test_platform_services.dart';
 ///   （`packages/fushi_lints/lib/src/ledger/preferences_via_prefs_core.dart`）。
 ///
 /// Tests run with CWD = `fushi/`.
-Iterable<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart') && !f.path.endsWith('.g.dart'));
-
-String _rel(File f) => f.path.replaceAll('\\', '/');
-
 /// 掩掉注释后的源码（守卫只看代码，文档里可以提旧名字）。
 String _code(File f) => maskComments(f.readAsStringSync());
 
@@ -129,7 +124,7 @@ void main() {
           key: 'hover_auto_lookup',
           value: false,
         );
-        expect(FushiDatabase.statDayResetHour, 0);
+        expect(repo.statCalendar.dayResetHour, 0);
 
         int repoNotified = 0;
         int themeNotified = 0;
@@ -153,12 +148,15 @@ void main() {
         expect(events.single.cause, cause);
         expect(theme.designSystemPreference.designSystem, 'glass');
         expect(repo.statDayResetHour, 4);
-        expect(FushiDatabase.statDayResetHour, 4, reason: '登记的镜像被重放');
+        expect(
+          repo.statCalendar.dayResetHour,
+          4,
+          reason: '统计历法从同一份缓存现读（没有进程级镜像），整表替换后即是新值',
+        );
         expect(reader.fontSize, 28);
         expect(source.hoverAutoLookup, isTrue);
         expect(repoNotified, greaterThan(0));
         expect(themeNotified, greaterThan(0));
-        FushiDatabase.statDayResetHour = 0;
       });
     }
 
@@ -263,7 +261,7 @@ void main() {
         throwsA(isA<PrefsNotLoadedError>()),
       );
       expect(
-        () => app.prefsRepo.mineToServer,
+        () => app.prefsRepo.mineToServerSwitch,
         throwsA(isA<PrefsNotLoadedError>()),
       );
       // 以前「装载前给默认值」的那批也一样抛（复审盘点删掉的分支：模块门控、下载、发现源、
@@ -459,7 +457,6 @@ void main() {
       listenable.removeListener(onChanged);
       await repo.setStatDayResetHour(5);
       expect(notified, 1);
-      FushiDatabase.statDayResetHour = 0;
     });
   });
 
@@ -467,10 +464,10 @@ void main() {
     test('连接上的 PrefsCore 只经 appPrefsCore 取（否则读写绕开作品叠加层）', () {
       final RegExp direct = RegExp(r'\.prefsCore\b');
       final List<String> offenders = <String>[
-        for (final File f in _dartFiles('lib'))
-          if (_rel(f) != 'lib/src/models/prefs_core_access.dart' &&
-              direct.hasMatch(_code(f)))
-            _rel(f),
+        for (final SourceFile f in dartSourcesUnder('lib'))
+          if (f.path != 'lib/src/models/prefs_core_access.dart' &&
+              direct.hasMatch(f.masked))
+            f.path,
       ];
       expect(
         offenders,
@@ -486,8 +483,8 @@ void main() {
         r'WorkProfileScope\.instance\s*\.\s*(write|overlayRaw|covers|overlaySnapshot)\(',
       );
       final List<String> offenders = <String>[
-        for (final File f in _dartFiles('lib'))
-          if (bypass.hasMatch(_code(f))) _rel(f),
+        for (final SourceFile f in dartSourcesUnder('lib'))
+          if (bypass.hasMatch(f.masked)) f.path,
       ];
       expect(
         offenders,
@@ -563,7 +560,9 @@ void main() {
         ),
         isTrue,
       );
-      // 登记点只有这几处：登记表、偏好仓库（统计日界 / 弹幕配置）、主题、服务端。
+      // 登记点只有这几处：登记表、偏好仓库（弹幕配置）、主题。统计日界 / 周起始日不是
+      // 镜像（按值经 StatCalendar 传，拍板 design-widget-profile-stat-window），服务端
+      // 也就没有登记点。
       final Map<String, int> registrations = _scan(
         RegExp(r'\.registerMirror\('),
       );
@@ -571,15 +570,11 @@ void main() {
         'lib/src/models/app_pref_mirrors.dart': 1,
         'lib/src/models/preferences_repository.dart': 1,
         'lib/src/models/theme_notifier.dart': 1,
-        '../packages/fushi_server/lib/src/server_prefs.dart': 1,
       });
       final String repo = _code(
         File('lib/src/models/preferences_repository.dart'),
       );
-      for (final String name in <String>[
-        "name: 'stats.dayBoundary'",
-        "name: 'video.danmakuConfig'",
-      ]) {
+      for (final String name in <String>["name: 'video.danmakuConfig'"]) {
         expect(repo.contains(name), isTrue, reason: name);
       }
     });
@@ -613,8 +608,8 @@ void main() {
         'refreshPrefCache',
       ]) {
         final List<String> hits = <String>[
-          for (final File f in _dartFiles('lib'))
-            if (_code(f).contains(gone)) _rel(f),
+          for (final SourceFile f in dartSourcesUnder('lib'))
+            if (f.masked.contains(gone)) f.path,
         ];
         expect(hits, isEmpty, reason: '$gone 是已删除的手工刷新入口');
       }
@@ -657,9 +652,9 @@ void main() {
 
       // 逐文件核对：这张表就是 F3 逐页迁移的待迁清单。
       final Map<String, int> actual = <String, int>{};
-      for (final File f in _dartFiles('lib')) {
-        final int n = 'ref.watch(appProvider)'.allMatches(_code(f)).length;
-        if (n > 0) actual[_rel(f)] = n;
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final int n = 'ref.watch(appProvider)'.allMatches(f.masked).length;
+        if (n > 0) actual[f.path] = n;
       }
       final List<String> grown = <String>[
         for (final MapEntry<String, int> e in actual.entries)
@@ -683,22 +678,13 @@ void main() {
   });
 }
 
-/// 守卫扫描面：app 的 `lib/` 与每个包的 `lib/`（键是相对 `fushi/` 的路径）。
-List<String> _scanRoots() => <String>[
-  'lib',
-  for (final FileSystemEntity e in Directory('../packages').listSync())
-    if (e is Directory && Directory('${e.path}/lib').existsSync())
-      '${_rel(File(e.path))}/lib',
-]..sort();
-
 /// 扫描面里每个文件命中 [pattern] 的次数（只看代码，不看整行注释）。
 Map<String, int> _scan(RegExp pattern) {
   final Map<String, int> hits = <String, int>{};
-  for (final String root in _scanRoots()) {
-    for (final File f in _dartFiles(root)) {
-      final int n = pattern.allMatches(_code(f)).length;
-      if (n > 0) hits[_rel(f)] = n;
-    }
+  // 守卫扫描面：app 的 `lib/` 与每个包的 `lib/`（键是相对 `fushi/` 的路径）。
+  for (final SourceFile f in productDartSources()) {
+    final int n = pattern.allMatches(f.masked).length;
+    if (n > 0) hits[f.path] = n;
   }
   return hits;
 }
@@ -743,7 +729,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,
   'lib/src/pages/implementations/music/music_plugin_pages.dart': 1,
   'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/srs/srs_field_ai_action.dart': 1,
   'lib/src/pages/implementations/srs/srs_field_info_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_history_page.dart': 1,
   'lib/src/pages/implementations/srs/srs_remote_review_page.dart': 1,

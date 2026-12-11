@@ -14,6 +14,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/storage_test_owners.dart';
 
@@ -141,18 +142,15 @@ void main() {
       r'StorageEntryDeletability\.(?:no|confirm|cacheBulk)\b',
     );
     final Set<String> actual = <String>{
-      for (final String root in const <String>[
-        'lib',
-        '../packages/fushi_engine/lib',
-        '../packages/fushi_server/lib',
+      for (final SourceFile e in <SourceFile>[
+        for (final String corpusRoot in const <String>[
+          'lib',
+          '../packages/fushi_engine/lib',
+          '../packages/fushi_server/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ])
-        for (final FileSystemEntity e in Directory(
-          root,
-        ).listSync(recursive: true))
-          if (e is File &&
-              e.path.endsWith('.dart') &&
-              literal.hasMatch(codeOf(e.path)))
-            e.path.replaceAll(r'\', '/'),
+        if (literal.hasMatch(e.masked)) e.path,
     };
     expect(actual, <String>{
       // 登记表：区域 / 根的默认可删性。
@@ -188,6 +186,7 @@ void main() {
         EpubImageIndexStorageOwner,
         ScratchSessionsOwner,
         Anime4kPresetsStorageOwner,
+        RestorePointsStorageOwner,
       },
     );
     expect(owners.files.deletesPlainFiles, isTrue);

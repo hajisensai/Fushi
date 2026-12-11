@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/audiobook/audiobook_launch_result.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_start_request.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
@@ -27,16 +28,32 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。
-enum BackgroundListenResult {
-  /// 已启动后台听书会话。
-  started,
+/// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。每种结局一个类型，
+/// UI 按 `switch` 穷举——「音频缺文件」要带上缺的是哪个文件，不能混进「没有音频」。
+sealed class BackgroundListenResult {
+  const BackgroundListenResult();
+}
 
-  /// 该书没有可播放的有声书 / 字幕书（无记录或无音频文件）。
-  noAudio,
+/// 已启动后台听书会话。
+final class BackgroundListenStarted extends BackgroundListenResult {
+  const BackgroundListenStarted();
+}
 
-  /// 找到了音频但加载失败。
-  loadFailed,
+/// 该书没有可播放的有声书 / 字幕书（无记录或无音频文件）。
+final class BackgroundListenNoAudio extends BackgroundListenResult {
+  const BackgroundListenNoAudio();
+}
+
+/// 登记了本机音频但缺文件，不起会话（BUG-6019）；[refusal] 说缺的是哪几个。
+final class BackgroundListenAudioIncomplete extends BackgroundListenResult {
+  const BackgroundListenAudioIncomplete(this.refusal);
+
+  final AudiobookLaunchAudioIncomplete refusal;
+}
+
+/// 找到了音频但加载失败。
+final class BackgroundListenLoadFailed extends BackgroundListenResult {
+  const BackgroundListenLoadFailed();
 }
 
 /// [AudiobookSessionHost] 对宿主（AppModel）的最小接口：每次用到时现读（不在构造时绑定某一代）。
@@ -78,10 +95,8 @@ abstract interface class AudiobookSessionContext {
     VoidCallback? onShown,
   });
 
-  /// 把一本书解析成后台听书的启动请求（没有可播放的音频为 null）。
-  Future<AudiobookSessionStartRequest?> resolveAudiobookSessionStart(
-    String bookKey,
-  );
+  /// 把一本书解析成后台听书的启动请求（[AudiobookSessionLauncher.resolve]）。
+  Future<AudiobookLaunchResult> resolveAudiobookSessionStart(String bookKey);
 }
 
 /// 有声书会话这一域（架构重构 F7 第二轮）。进程级；状态变化经本类自己的通知发出
@@ -107,6 +122,7 @@ class AudiobookSessionHost extends ChangeNotifier {
           floatingLyricStyle: appLevelFloatingLyricStyle,
           floatingLyricVisibleLines: () => _prefsRepo.floatingLyricVisibleLines,
           audioJumpThresholdSec: () => _prefsRepo.audiobookJumpThresholdSec,
+          imagePauseSec: () => _prefsRepo.audiobookImagePauseSec,
           floatingLyricClickLookup: () => _prefsRepo.floatingLyricClickLookup,
           // app 级（无 reader attach）桌面悬浮窗点词：Windows 优先弹 867 app 外全局
           // 查词覆盖窗（TODO-872，主窗最小化/被遮挡也看得见）；覆盖窗不可用才回落
@@ -140,6 +156,7 @@ class AudiobookSessionHost extends ChangeNotifier {
           // BUG-2558：后台听书（reader 已 dispose）期间的学习统计写入方。两个 getter 都是
           // 闭包——库没开时给 null（会话按「不记统计 / 不监听 cue 表」降级），不去碰连接。
           database: () => _context.isDatabaseReady ? _context.database : null,
+          statCalendar: () => _prefsRepo.statCalendar,
           studyIdleTimeout: () => _prefsRepo.readingIdleTimeout,
           // 与音乐 / 后台视频争同一个系统媒体会话：后开播的认领，被抢的暂停。
           mediaSeat: _audioCtrl.seat(MediaSessionOwner.audiobook),
@@ -229,10 +246,14 @@ class AudiobookSessionHost extends ChangeNotifier {
     String bookKey,
   ) async {
     await _audioCtrl.initialiseHandler();
-    final AudiobookSessionStartRequest? req = await _context
-        .resolveAudiobookSessionStart(bookKey);
-    if (req == null) {
-      return BackgroundListenResult.noAudio;
+    final AudiobookSessionStartRequest req;
+    switch (await _context.resolveAudiobookSessionStart(bookKey)) {
+      case AudiobookLaunchReady(:final AudiobookSessionStartRequest request):
+        req = request;
+      case AudiobookLaunchNoAudio():
+        return const BackgroundListenNoAudio();
+      case final AudiobookLaunchAudioIncomplete refusal:
+        return BackgroundListenAudioIncomplete(refusal);
     }
     // 开启悬浮窗偏好，让 session.start 的 _startBackgroundSurfaces 自动拉起悬浮窗。
     if (!_prefsRepo.showFloatingLyric) {
@@ -249,14 +270,14 @@ class AudiobookSessionHost extends ChangeNotifier {
         remote: req.remote,
         companion: req.companion,
       );
-      if (controller == null) return BackgroundListenResult.loadFailed;
+      if (controller == null) return const BackgroundListenLoadFailed();
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'AudiobookSessionHost.startBackgroundListening',
         e,
         stack,
       );
-      return BackgroundListenResult.loadFailed;
+      return const BackgroundListenLoadFailed();
     }
     // 无正在播则用该书开播（用户决策④：无正在播 → 用该书启动）。
     final controller = audiobookSession.controller;
@@ -264,7 +285,7 @@ class AudiobookSessionHost extends ChangeNotifier {
       await controller.play();
     }
     notifyListeners();
-    return BackgroundListenResult.started;
+    return const BackgroundListenStarted();
   }
 
   /// 停止后台听书会话（迷你条 / 悬浮窗关闭 → 完全停止）。

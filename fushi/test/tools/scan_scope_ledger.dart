@@ -5,6 +5,8 @@
 //   还是「写明为什么不用声明」。
 // - [kBroadScopeGlobs]：声明了宽泛扫描面（整个仓库 / 整个 fushi/ / 整个 packages/）的文件 →
 //   这些 glob 与理由。宽泛声明让这个测试随那棵树里的任何改动都跑，写在这里供复核。
+// - [kWholeTreeListings]：不经共享语料（`test/helpers/source_corpus.dart`）、自己递归列整棵
+//   源码树的文件 → 处数与理由。棘轮：只减不增。
 library;
 
 import '../helpers/scan_scope_check.dart';
@@ -33,11 +35,6 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/test/build/entry_point_host_bindings_guard_test.dart': (
     sites: 1,
     reason: _fixture,
-  ),
-  'fushi/test/build/ffi_guard_first_guard_test.dart': (
-    sites: 1,
-    reason:
-        '接了 ffi_exports! 的绑定包 lib（运行时按 spec 筛出），由本文件声明的 packages/*/lib/** 覆盖',
   ),
   'fushi/test/build/native_always_no_fallback_guard_test.dart': (
     sites: 1,
@@ -88,6 +85,10 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/audiobook/srt_book_reimport_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
+  'fushi/test/media/audiobook/tts/studio/tts_chapter_set_test.dart': (
     sites: 1,
     reason: _fixture,
   ),
@@ -208,7 +209,7 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
-  'fushi/test/srs/srs_card_media_test.dart': (sites: 1, reason: _fixture),
+  'fushi/test/srs/srs_card_media_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/srs/srs_media_store_test.dart': (sites: 3, reason: _fixture),
   'fushi/test/srs/srs_style_dedup_app_test.dart': (sites: 1, reason: _fixture),
   'fushi/test/srs/srs_sync_scheduler_test.dart': (sites: 3, reason: _fixture),
@@ -247,6 +248,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/tools/dist_shim_test.dart': (sites: 3, reason: _fixture),
+  'fushi/test/tools/sched_batch_logs_test.dart': (sites: 2, reason: _fixture),
   'fushi/test/tools/dist_snapshot_test.dart': (
     sites: 1,
     reason: '在临时目录里建的 git 仓库上跑 ls-files（fixture），不是本仓库',
@@ -289,15 +291,25 @@ kUnscopedListings = <String, UnscopedListing>{
         '不列目录，工作目录是该文件最近的 git 检出根（运行时）；行 669 列各依赖包自己的目录找 '
         'LICENSE 文件，包目录是 cargo / pub 解析出的位置（运行时给）',
   ),
+  'fushi/tool/i18n_source.dart': (
+    sites: 5,
+    reason:
+        '列 `<appDir>/i18n_src` 与其下的域目录：appDir 是构造参数（工具取 Platform.script，'
+        '测试取工作目录或临时目录），追不到根；读的仓库树就是 fushi/i18n_src，由本文件头的 '
+        '`// tests-for-changes: fushi/i18n_src/**` 覆盖',
+  ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
     reason:
         '行 1481 dirSize 递归列命令行 --out 给的输出目录（运行时参数）算产物体积，'
         '不是仓库树；这是抓取官网预览素材的命令行入口，不被测试 import',
   ),
-  'fushi/tool/sched/sched_dist_job.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_dist_job.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/sched/sched_suites.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_worker_scripts.dart': (
     sites: 1,
     reason: _toolRuntime,
@@ -307,7 +319,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason:
         '行 404 递归列 `<toolDir>/sched` 算 daemon 的行为哈希：toolDir 是 daemon 启动时由 '
         'Platform.script 求出的 fushi/tool，追不到（列的就是 fushi/tool/sched，本文件经 import '
-        '闭包已随它变）；行 659 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
+        '闭包已随它变）；schedSweepBin 列 daemon 的 kernel 缓存目录清旧产物，是运行时目录',
   ),
   'fushi/tool/test_flow/dist_snapshot.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/test_flow/heavy_analyze_path.dart': (
@@ -323,8 +335,26 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _toolRuntime,
   ),
   'fushi/tool/tests_for_changes.dart': (
+    sites: 2,
+    reason:
+        'RepoFs 按需列仓库里任意目录（选测器的文件系统视图），由本文件声明的 ** 覆盖；'
+        '根由调用方运行时给（local_gate 拿门的临时 worktree、local_gate_reuse_test 拿 fixture 目录建 RepoFs）',
+  ),
+  'fushi/tool/local_gate.dart': (
     sites: 1,
-    reason: 'RepoFs 按需列仓库里任意目录（选测器的文件系统视图），由本文件声明的 ** 覆盖',
+    reason:
+        'packageReadsChanged 列门的临时 worktree 里被改动的那个包（路径运行时给），'
+        '读的是该包自己的源码；被测时用的是 local_gate_reuse_test 建的 fixture 目录',
+  ),
+  'fushi/tool/test_flow/local_gate_reuse.dart': (
+    sites: 2,
+    reason: _toolRuntime,
+  ),
+  'fushi/tool/test_flow/local_gate_lock.dart': (
+    sites: 1,
+    reason:
+        'reapDeadGateRuns 列门的锁目录（<git common dir>/fushi-local-gate/locks，'
+        '运行时给），找持有者已死的账本；被测时用 local_gate_lock_test 建的临时目录',
   ),
   'fushi/tool/worktree_seed/test_kernel_seed.dart': (
     sites: 1,
@@ -338,6 +368,12 @@ kUnscopedListings = <String, UnscopedListing>{
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
+  'fushi/test/tools/local_gate_reuse_test.dart': (
+    globs: <String>{'fushi/**', 'packages/**'},
+    reason:
+        '守 local_gate 的 analyze 复用键：递归扫 fushi/ 与 packages/ 的全部 Dart 源码与 pubspec，'
+        '断言没有 import / part / path 依赖伸进 docs/、.github/、.claude/（这些路径不进 analyze 键）',
+  ),
   'fushi/test/helpers/scan_scope_check.dart': (
     globs: <String>{'**'},
     reason: '判定读全仓库的文件清单（根下出现了哪些扩展名）',
@@ -345,6 +381,15 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
   'fushi/test/tools/scan_scope_declaration_guard_test.dart': (
     globs: <String>{'**'},
     reason: '判定读全仓库的文件清单（根下出现了哪些扩展名）',
+  ),
+  'fushi/test/android/ankidroid_package_single_source_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason: '共享语料递归列整个 packages/ 再筛各包 lib：AnkiDroid 包名字面量出现在任一包的产品代码里都算违规',
+  ),
+  'fushi/test/media/audiobook/audiobook_file_order_guard_test.dart': (
+    globs: <String>{'packages/**'},
+    reason:
+        '共享语料递归列整个 packages/（跳过 test）找 compareAudioFilePath 的全部调用点，任一包新增调用都要过棘轮',
   ),
   'fushi/test/anki/auto_reposition_repository_delegation_test.dart': (
     globs: <String>{'packages/**'},
@@ -450,3 +495,30 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
         '仓库根就是工作目录 fushi/',
   ),
 };
+
+/// 不经共享语料、自己递归列整棵源码树（`fushi/lib`、`fushi/lib/src`、`packages/<包>/lib`）的
+/// 文件 → 处数与理由。整树扫描一律走 `source_corpus.dart`（进程内只读一次、默认不读生成文件）；
+/// 只有它确实给不了的才登记在这里。
+const Map<String, UnscopedListing> kWholeTreeListings =
+    <String, UnscopedListing>{
+      'fushi/test/build/windows_junction_sites_guard_test.dart': (
+        sites: 1,
+        reason:
+            '一次 git ls-files 取 12 棵树（fushi/lib 只是其一，另有 packages 整层、native、tool、'
+            '.github 下的 sh / ps1 / py / rs / kt 等脚本与原生源码），按扩展名分给 Dart 与脚本两套判据；'
+            '只取已跟踪文件，未入库的 strings.g.dart 本来不在内',
+      ),
+      'fushi/test/platform/platform_channel_manifest_guard_test.dart': (
+        sites: 1,
+        reason:
+            '_sources 对 lib 根已在函数入口分流到共享语料（判据按值求根、不分路径，仍把 lib 算进这处'
+            '列目录）；这处实际列的是原生工程与各包整包目录里的 Dart / Java / Kotlin / Swift / '
+            'ObjC / C++ 源码，去注释文本由本文件按路径缓存一次',
+      ),
+      'fushi/test/tools/fushi_rename_guard_test.dart': (
+        sites: 1,
+        reason:
+            '路径形态扫描要连 lib 下的 .json / .md（i18n 源文案等）一起扫，语料只收 .dart；'
+            '它的 .dart 扫描（setUpAll）已走共享语料',
+      ),
+    };

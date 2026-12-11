@@ -17,6 +17,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart'
     show srsFushiExtEntry;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
@@ -292,15 +293,17 @@ class _Exporter {
       for (final SrsCardCacheRow c in all)
         if (!c.hidden && (scope == null || scope.contains(c.deckId))) c.noteId,
     };
-    // 笔记、卡片历史各按块一次预读；卡按笔记先分好组（以前每条笔记各查三次、每张卡各查四五次，
-    // 每条笔记还把全部卡片行过滤一遍——平方级，BUG-3543）。
-    final List<SrsNoteView> notes = <SrsNoteView>[
-      for (final SrsNoteView? n in (await store.notes(noteIds)).values)
-        if (n != null && n.deletedAt == null) n,
+    // 卡片历史按块一次预读；卡按笔记先分好组（以前每条笔记各查三次、每张卡各查四五次，每条笔记还把全部卡片行
+    // 过滤一遍——平方级，BUG-3543）。第一趟（范围、类型、牌组、crt）只要类型 / 删除 / 创建时刻：读笔记缓存行；
+    // 字段正文到写笔记行时才按块读视图、写完即丢（BUG-6013：以前整个范围的视图连同修改记录一次收齐）。
+    final Map<String, SrsNoteState> states = await store.noteStates(noteIds);
+    final List<String> notes = <String>[
+      for (final String id in noteIds)
+        if (states[id] case final SrsNoteState n when n.deletedAt == null) id,
     ];
-    notes.sort((SrsNoteView a, SrsNoteView b) {
-      final int c = a.createdAt.compareTo(b.createdAt);
-      return c != 0 ? c : a.id.compareTo(b.id);
+    notes.sort((String a, String b) {
+      final int c = states[a]!.createdAt.compareTo(states[b]!.createdAt);
+      return c != 0 ? c : a.compareTo(b);
     });
 
     final Map<String, List<SrsCardCacheRow>> visibleCardsOf =
@@ -310,9 +313,9 @@ class _Exporter {
     }
     final Map<String, SrsCardHistory> histories = await store
         .histories(<String>[
-          for (final SrsNoteView n in notes)
+          for (final String n in notes)
             for (final SrsCardCacheRow c
-                in visibleCardsOf[n.id] ?? const <SrsCardCacheRow>[])
+                in visibleCardsOf[n] ?? const <SrsCardCacheRow>[])
               c.id,
         ]);
     final Map<String, SrsNoteTypeView> types = <String, SrsNoteTypeView>{};
@@ -322,23 +325,23 @@ class _Exporter {
     int minDueDay = today;
     // 脱敏：没有一张（模板还在的）卡有复习日志的笔记不进包。
     final Set<String> unreviewed = <String>{};
-    for (final SrsNoteView n in notes) {
-      final SrsNoteTypeView? t =
-          types[n.noteTypeId] ?? await store.noteType(n.noteTypeId);
+    for (final String n in notes) {
+      final String typeId = states[n]!.noteTypeId;
+      final SrsNoteTypeView? t = types[typeId] ?? await store.noteType(typeId);
       if (t == null) continue;
       if (redaction != null &&
-          !(visibleCardsOf[n.id] ?? const <SrsCardCacheRow>[]).any(
+          !(visibleCardsOf[n] ?? const <SrsCardCacheRow>[]).any(
             (SrsCardCacheRow c) =>
                 _hasReview(histories[c.id]!) &&
                 t.templates.any((SrsTemplateDef x) => x.id == c.templateId),
           )) {
-        unreviewed.add(n.id);
+        unreviewed.add(n);
         continue;
       }
-      types[n.noteTypeId] = t;
+      types[typeId] = t;
       final List<_ExportCard> cs = <_ExportCard>[];
       for (final SrsCardCacheRow c
-          in visibleCardsOf[n.id] ?? const <SrsCardCacheRow>[]) {
+          in visibleCardsOf[n] ?? const <SrsCardCacheRow>[]) {
         final SrsCardHistory h = histories[c.id]!;
         cs.add(_ExportCard(c, h));
         String? d = tree[c.deckId] == null ? store.defaultDeckId : c.deckId;
@@ -353,10 +356,10 @@ class _Exporter {
           minDueDay = min(minDueDay, due);
         }
       }
-      cardsOf[n.id] = cs;
+      cardsOf[n] = cs;
     }
     if (unreviewed.isNotEmpty) {
-      notes.removeWhere((SrsNoteView n) => unreviewed.contains(n.id));
+      notes.removeWhere(unreviewed.contains);
     }
     // crt 取最早到期日之前：review 卡的 due（相对 crt 的天数）恒非负。
     final int crtDay = minDueDay;
@@ -377,7 +380,13 @@ class _Exporter {
             'profileUid': store.profileUid,
           });
     final Database db = sqlite3.open(dbFile.path);
-    final Set<String> mediaRefs = <String>{};
+    // 包内媒体：导出名 → 本机媒体库里的文件名。字段引用的是本机名，两边相同；模板 / CSS 引用的按
+    // [_planTemplateMedia] 定的名字导出（原名 / 下划线开头，BUG-5958）；笔记类型的媒体别名
+    // （[SrsNoteTypeView.mediaAliases]）另把本机文件按原下划线名再放一份，卡面脚本在运行时拼出的名字到 Anki 里
+    // 照样找得到（BUG-5950）。
+    final Map<String, String> mediaRefs = <String, String>{};
+    // 定名时已读出的本机媒体（本机名 → 字节，null = 本机没有），写包时不再读一遍。
+    final Map<String, Uint8List?> loaded = <String, Uint8List?>{};
     try {
       db.execute(_schema11);
       final PreparedStatement insNote = db.prepare(
@@ -417,93 +426,101 @@ class _Exporter {
       int newPos = 0;
       try {
         db.execute('BEGIN');
-        for (final SrsNoteView n in notes) {
-          final SrsNoteTypeView? t = types[n.noteTypeId];
-          if (t == null) continue;
-          // 释义样式去重的引用行展开回内联 `<style>`：导出包自包含，AnkiDroid / AnkiMobile
-          // 不必认识 `<link>`、也不必带共享样式文件（Fushi 回导时会重新去重）。
-          final SrsApkgRedaction? red = redaction;
-          final List<String> values = red != null
-              ? red.fieldValues(n, t)
-              : <String>[
-                  for (final SrsFieldDef f in t.fields)
-                    await store.expandStyles(n.field(f.id)),
-                ];
-          for (final String v in values) {
-            mediaRefs.addAll(srsMediaRefsIn(v));
-          }
-          final String sort = values.isEmpty
-              ? ''
-              : ankiStripHtml(values.first).trim();
-          final int nid = SrsIds.ankiNumericId(n.id);
-          insNote.execute(<Object?>[
-            nid,
-            red != null ? _hashedGuid(n.guid) : n.guid,
-            t.ankiNum,
-            nowSecs,
-            -1,
-            red != null || n.tags.isEmpty ? '' : ' ${n.tags.join(' ')} ',
-            values.join('\x1f'),
-            sort,
-            _checksum(sort),
-            0,
-            '',
-          ]);
-          if (n.source != null) extNotes[n.guid] = n.source!.toJson();
-          extCreatedAt[n.guid] = n.createdAt;
-          for (final _ExportCard ec in cardsOf[n.id] ?? const <_ExportCard>[]) {
-            final SrsCardCacheRow c = ec.row;
-            final int tplPos = t.templates.indexWhere(
-              (SrsTemplateDef x) => x.id == c.templateId,
-            );
-            if (tplPos < 0) continue;
-            final int cid = SrsIds.ankiNumericId(c.id);
-            final SrsScheduleResult s = ec.history.state;
-            final String deck = tree[c.deckId] == null
-                ? store.defaultDeckId
-                : c.deckId;
-            // 不带学习进度：一律作为新卡（按出卡顺序排位）、去掉暂停，同 Anki「不含学习
-            // 进度」导出。
-            final bool asNew = !options.withScheduling;
-            final List<Object?> sched = asNew
-                ? <Object?>[0, 0, newPos, 0]
-                : _cardSchedule(s, crtDay: crtDay, newPos: newPos);
-            if (asNew || s.queue == SrsQueue.newCard) newPos++;
-            insCard.execute(<Object?>[
-              cid,
+        // 按创建时刻的顺序逐块读视图写笔记行（[SrsNoteViewChunks.forEachNoteViews]），一次只持有一块。
+        await store.forEachNoteViews(notes, (
+          Map<String, SrsNoteView?> chunk,
+        ) async {
+          for (final SrsNoteView? n in chunk.values) {
+            // 两趟之间被彻底清除的笔记（没有视图了）不写。
+            if (n == null) continue;
+            final SrsNoteTypeView? t = types[states[n.id]!.noteTypeId];
+            if (t == null) continue;
+            // 释义样式去重的引用行展开回内联 `<style>`：导出包自包含，AnkiDroid / AnkiMobile
+            // 不必认识 `<link>`、也不必带共享样式文件（Fushi 回导时会重新去重）。
+            final SrsApkgRedaction? red = redaction;
+            final List<String> values = red != null
+                ? red.fieldValues(n, t)
+                : <String>[
+                    for (final SrsFieldDef f in t.fields)
+                      await store.expandStyles(n.field(f.id)),
+                  ];
+            for (final String v in values) {
+              _addMediaRefs(mediaRefs, srsMediaRefsIn(v));
+            }
+            final String sort = values.isEmpty
+                ? ''
+                : ankiStripHtml(values.first).trim();
+            final int nid = SrsIds.ankiNumericId(n.id);
+            insNote.execute(<Object?>[
               nid,
-              _ankiDeckId(deck),
-              t.isCloze ? max(0, c.clozeOrd - 1) : tplPos,
+              red != null ? _hashedGuid(n.guid) : n.guid,
+              t.ankiNum,
               nowSecs,
               -1,
-              sched[0], // type
-              c.suspended && !asNew ? -1 : sched[1], // queue
-              sched[2], // due
-              asNew ? 0 : s.scheduledDays,
-              sched[3], // factor
-              asNew ? 0 : s.reps,
-              asNew ? 0 : s.lapses,
+              red != null || n.tags.isEmpty ? '' : ' ${n.tags.join(' ')} ',
+              values.join('\x1f'),
+              sort,
+              _checksum(sort),
               0,
-              0,
-              0,
-              c.flag,
               '',
             ]);
-            if (asNew) continue;
-            for (final SrsReviewLog l in ec.history.all) {
-              ext?.addLog(l.toJson());
-              // 「更改笔记类型」继承来的前身卡日志：记下它在包里归哪张卡，回导时跟到这张卡上。
-              if (l.cardId != c.id) extLogCards[l.id] = cid;
-            }
-            for (final SrsReviewLog l in ec.history.effective) {
-              if (red != null
-                  ? l.kind == SrsLogKind.review
-                  : _revlogKinds.contains(l.kind)) {
-                revlogQueue.add((l, cid));
+            if (n.source != null) extNotes[n.guid] = n.source!.toJson();
+            extCreatedAt[n.guid] = n.createdAt;
+            for (final _ExportCard ec
+                in cardsOf[n.id] ?? const <_ExportCard>[]) {
+              final SrsCardCacheRow c = ec.row;
+              final int tplPos = t.templates.indexWhere(
+                (SrsTemplateDef x) => x.id == c.templateId,
+              );
+              if (tplPos < 0) continue;
+              final int cid = SrsIds.ankiNumericId(c.id);
+              final SrsScheduleResult s = ec.history.state;
+              final String deck = tree[c.deckId] == null
+                  ? store.defaultDeckId
+                  : c.deckId;
+              // 不带学习进度：一律作为新卡（按出卡顺序排位）、去掉暂停，同 Anki「不含学习
+              // 进度」导出。
+              final bool asNew = !options.withScheduling;
+              final List<Object?> sched = asNew
+                  ? <Object?>[0, 0, newPos, 0]
+                  : _cardSchedule(s, crtDay: crtDay, newPos: newPos);
+              if (asNew || s.queue == SrsQueue.newCard) newPos++;
+              insCard.execute(<Object?>[
+                cid,
+                nid,
+                _ankiDeckId(deck),
+                t.isCloze ? max(0, c.clozeOrd - 1) : tplPos,
+                nowSecs,
+                -1,
+                sched[0], // type
+                c.suspended && !asNew ? -1 : sched[1], // queue
+                sched[2], // due
+                asNew ? 0 : s.scheduledDays,
+                sched[3], // factor
+                asNew ? 0 : s.reps,
+                asNew ? 0 : s.lapses,
+                0,
+                0,
+                0,
+                c.flag,
+                '',
+              ]);
+              if (asNew) continue;
+              for (final SrsReviewLog l in ec.history.all) {
+                ext?.addLog(l.toJson());
+                // 「更改笔记类型」继承来的前身卡日志：记下它在包里归哪张卡，回导时跟到这张卡上。
+                if (l.cardId != c.id) extLogCards[l.id] = cid;
+              }
+              for (final SrsReviewLog l in ec.history.effective) {
+                if (red != null
+                    ? l.kind == SrsLogKind.review
+                    : _revlogKinds.contains(l.kind)) {
+                  revlogQueue.add((l, cid));
+                }
               }
             }
           }
-        }
+        });
 
         // revlog id = 原生日志 occurredAt；撞号按 (时刻, 日志 ID) 排序依次 +1 ms。
         revlogQueue.sort(((SrsReviewLog, int) a, (SrsReviewLog, int) b) {
@@ -555,11 +572,26 @@ class _Exporter {
                         .indexed)
                   num: i + 1,
               };
+        // 字段引用都已进 [mediaRefs]（它们的名字不能改），模板 / CSS 引用的再在剩下的名字里定名。
+        final Map<String, Map<String, String>> templateRenames =
+            red != null || loadMedia == null
+            ? const <String, Map<String, String>>{}
+            : await _planTemplateMedia(
+                types.values,
+                mediaRefs,
+                loaded,
+                loadMedia,
+              );
         final Map<String, Object?> models = <String, Object?>{
           for (final SrsNoteTypeView t in types.values)
             '${t.ankiNum}': red != null
                 ? _redactedModelJson(t, red, nowSecs, typeNo[t.ankiNum]!)
-                : _modelJson(t, nowSecs, mediaRefs),
+                : _modelJson(
+                    t,
+                    nowSecs,
+                    mediaRefs,
+                    templateRenames[t.id] ?? const <String, String>{},
+                  ),
         };
         if (red != null) _numberDecks(tree, usedDecks);
         final (Map<String, Object?> decks, Map<String, Object?> dconf) =
@@ -653,8 +685,11 @@ class _Exporter {
       final Map<String, String> mediaJson = <String, String>{};
       if (loadMedia != null) {
         int i = 0;
-        for (final String name in mediaRefs.toList()..sort()) {
-          final Uint8List? b = await loadMedia(name);
+        for (final String name in mediaRefs.keys.toList()..sort()) {
+          final String stored = mediaRefs[name]!;
+          final Uint8List? b = loaded.containsKey(stored)
+              ? loaded[stored]
+              : await loadMedia(stored);
           if (b == null) continue;
           zip.addArchiveFile(nativeDeflatedArchiveFile('$i', b));
           mediaJson['$i'] = name;
@@ -824,10 +859,160 @@ class _Exporter {
     radix: 16,
   );
 
+  /// 引用到的本机媒体：导出名就是本机名。
+  static void _addMediaRefs(Map<String, String> media, Iterable<String> refs) {
+    for (final String r in refs) {
+      media.putIfAbsent(r, () => r);
+    }
+  }
+
+  /// 笔记类型 [t] 的媒体别名里下划线开头的原名：本机文件按原名再导出一份（卡面脚本运行时拼出的名字在 Anki
+  /// 里找得到；模板 / CSS 静态引用的也在这里先占住原名）。两个笔记类型把同一个原名指向内容不同的文件时先到的
+  /// 算数（Anki 的媒体目录是平的，一个名字只能有一份），记日志；静态引用的那一方由 [_planTemplateMedia] 另起名。
+  /// 不以下划线开头的原名不按原名放：Anki「检查媒体」会把只被模板 / CSS 引用的这种文件列成未使用。
+  static void _addMediaAliases(Map<String, String> media, SrsNoteTypeView t) {
+    for (final MapEntry<String, String> e in t.mediaAliases.asMap.entries) {
+      if (!e.key.startsWith('_')) continue;
+      final String? had = media[e.key];
+      if (had == null) {
+        media[e.key] = e.value;
+      } else if (had != e.value) {
+        engineLog.logDiagnostic(
+          'SrsApkgExport',
+          'media alias ${e.key} of note type ${t.id} -> ${e.value} '
+              'conflicts with $had already exported under that name; kept the first',
+        );
+      }
+    }
+  }
+
+  /// 模板 / CSS 引用的媒体在包里叫什么（BUG-5958）：笔记类型 id → 「本机名 → 导出名」（同名的不列），选中的名字
+  /// 同时登记进 [media]（导出名 → 本机名）。调用前 [media] 里已是字段引用（名字不能改）。
+  ///
+  /// Anki「检查媒体」只数笔记字段里的引用，模板 / CSS 引用的文件不以下划线开头就算「未使用」（rslib
+  /// media/check.rs）；Anki 导出也只带模板 / CSS 里下划线开头的文件（rslib text.rs
+  /// `extract_underscored_references`）。所以导出名依次取：
+  /// 1. 别名表里的原名（导入时记下的，[SrsMediaAliases]；不以下划线开头的原名前面补 `_`）；
+  /// 2. 本机名本身以下划线开头就用它，否则 `_` + 本机名（Fushi 里建的笔记类型、本修复以前导入的牌组）；
+  /// 已被内容不同的文件占了就退到下一个，再退到 `_<k>_<本机名>`。
+  ///
+  /// 只改本机确有其文件的引用（[loadMedia] 读得到，读到的存进 [loaded]）：模板里的 `{{字段}}`、脚本里碰巧长得
+  /// 像文件名的字符串不动。没给 [loadMedia]（不带媒体）时不调用。
+  Future<Map<String, Map<String, String>>> _planTemplateMedia(
+    Iterable<SrsNoteTypeView> types,
+    Map<String, String> media,
+    Map<String, Uint8List?> loaded,
+    SrsMediaLoad loadMedia,
+  ) async {
+    // 运行时别名改不了模板（名字是脚本拼的），先占原名；静态引用改得了，让它们后定。
+    for (final SrsNoteTypeView t in types) {
+      _addMediaAliases(media, t);
+    }
+    final Map<String, Map<String, String>> out =
+        <String, Map<String, String>>{};
+    for (final SrsNoteTypeView t in types) {
+      final Map<String, String> original = _exportNamesOf(t.mediaAliases);
+      bool known(String n) =>
+          original.containsKey(n) || SrsMediaStore.isContentName(n);
+      final List<String> refs = <String>{
+        for (final String text in <String>[
+          for (final SrsTemplateDef tpl in t.templates) ...<String>[
+            tpl.front,
+            tpl.back,
+          ],
+          t.css,
+        ]) ...<String>{
+          ...srsMediaRefsIn(text, includeStatic: true),
+          ...srsStaticMediaTokensIn(text, known),
+        },
+      }.toList()..sort();
+      final Map<String, String> renames = <String, String>{};
+      for (final String stored in refs) {
+        if (!_isRenamableRef(stored)) {
+          media.putIfAbsent(stored, () => stored);
+          continue;
+        }
+        if (!loaded.containsKey(stored)) {
+          loaded[stored] = await loadMedia(stored);
+        }
+        if (loaded[stored] == null) {
+          media.putIfAbsent(stored, () => stored);
+          continue;
+        }
+        final String name = _claimExportName(media, stored, <String>[
+          ?original[stored],
+          stored.startsWith('_') ? stored : '_$stored',
+        ]);
+        if (name != stored) renames[stored] = name;
+      }
+      if (renames.isNotEmpty) out[t.id] = renames;
+    }
+    return out;
+  }
+
+  /// 别名表 [a] 反过来：本机名 → 导出名（原名；不以下划线开头的补 `_`）。几个原名指向同一份文件时取下划线开头的、
+  /// 再按原名序取第一个（内容相同，引用全改成这一个即可；其余下划线原名照样由 [_addMediaAliases] 放进包）。
+  /// 放进引号 / `url()` 里不安全的原名（[_isSafeExportName]）不用。
+  static Map<String, String> _exportNamesOf(SrsMediaAliases a) {
+    final Map<String, String> out = <String, String>{};
+    for (final bool underscored in <bool>[true, false]) {
+      for (final MapEntry<String, String> e in a.asMap.entries) {
+        if (e.key.startsWith('_') != underscored) continue;
+        final String name = underscored ? e.key : '_${e.key}';
+        if (_isSafeExportName(name)) out.putIfAbsent(e.value, () => name);
+      }
+    }
+    return out;
+  }
+
+  /// 依次试 [candidates]（不安全的跳过），第一个没被别的文件占的给 [stored]；都占了就 `_<k>_<本机名>`。都不行
+  /// （本机名本身就放不进引用）= 不改名。
+  static String _claimExportName(
+    Map<String, String> media,
+    String stored,
+    List<String> candidates,
+  ) {
+    bool take(String name) {
+      if (!_isSafeExportName(name)) return false;
+      final String? had = media[name];
+      if (had != null && had != stored) return false;
+      media[name] = stored;
+      return true;
+    }
+
+    for (final String c in candidates) {
+      if (take(c)) return c;
+    }
+    for (int k = 2; k < media.length + 3; k++) {
+      final String c = '_${k}_$stored';
+      if (take(c)) return c;
+    }
+    media.putIfAbsent(stored, () => stored);
+    return stored;
+  }
+
+  /// 模板 / CSS 里的这个引用能不能改名：名字合规（[srsIsMediaAliasName]）、不是 `{{字段}}` 占位。
+  static bool _isRenamableRef(String name) =>
+      srsIsMediaAliasName(name) && !name.contains('{') && !name.contains('}');
+
+  /// 能原样放进模板 / CSS 引用（引号、`url()`、属性值）且导入时按同一个名字读回来的导出名：合规、以下划线开头、
+  /// 不含空白与 `"'()%&<>[]{}#?\`（这些要转义或会被当成 URL 的一部分，[srsRewriteMediaRefs] 不转义）。
+  static bool _isSafeExportName(String name) {
+    if (!name.startsWith('_') || !srsIsMediaAliasName(name)) return false;
+    for (final int c in name.codeUnits) {
+      if (c <= 0x20 || _unsafeInRef.contains(c)) return false;
+    }
+    return true;
+  }
+
+  static final Set<int> _unsafeInRef = r'''"'()%&<>[]{}#?\'''.codeUnits.toSet();
+
+  /// [renames]：模板 / CSS 引用的本机名 → 导出名（[_planTemplateMedia]）。
   Map<String, Object?> _modelJson(
     SrsNoteTypeView t,
     int nowSecs,
-    Set<String> mediaRefs,
+    Map<String, String> mediaRefs,
+    Map<String, String> renames,
   ) {
     final Map<String, String> idToName = <String, String>{
       for (final SrsFieldDef f in t.fields) f.id: f.name,
@@ -835,11 +1020,18 @@ class _Exporter {
     final List<Map<String, Object?>> tmpls = <Map<String, Object?>>[];
     for (int i = 0; i < t.templates.length; i++) {
       final SrsTemplateDef tpl = t.templates[i];
-      final String q = templateIdsToNames(tpl.front, idToName);
-      final String a = templateIdsToNames(tpl.back, idToName);
-      mediaRefs
-        ..addAll(srsMediaRefsIn(q, includeStatic: true))
-        ..addAll(srsMediaRefsIn(a, includeStatic: true));
+      final String q = srsRewriteMediaRefs(
+        templateIdsToNames(tpl.front, idToName),
+        renames,
+        anyStatic: true,
+      );
+      final String a = srsRewriteMediaRefs(
+        templateIdsToNames(tpl.back, idToName),
+        renames,
+        anyStatic: true,
+      );
+      _addMediaRefs(mediaRefs, srsMediaRefsIn(q, includeStatic: true));
+      _addMediaRefs(mediaRefs, srsMediaRefsIn(a, includeStatic: true));
       tmpls.add(<String, Object?>{
         'name': tpl.name,
         'ord': i,
@@ -853,7 +1045,8 @@ class _Exporter {
         if (tpl.ankiNum != null) 'id': tpl.ankiNum,
       });
     }
-    mediaRefs.addAll(srsMediaRefsIn(t.css, includeStatic: true));
+    final String css = srsRewriteMediaRefs(t.css, renames, anyStatic: true);
+    _addMediaRefs(mediaRefs, srsMediaRefsIn(css, includeStatic: true));
     final List<int> allOrds = <int>[
       for (int i = 0; i < t.fields.length; i++) i,
     ];
@@ -887,7 +1080,7 @@ class _Exporter {
             if (t.fields[i].ankiNum != null) 'id': t.fields[i].ankiNum,
           },
       ],
-      'css': t.css,
+      'css': css,
       'latexPre': _latexPre,
       'latexPost': '\\end{document}',
       'latexsvg': false,

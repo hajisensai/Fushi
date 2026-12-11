@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +5,7 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 import '../../helpers/source_guard.dart';
+import '../../../tool/i18n_source.dart';
 
 /// BUG-1320：超时长上限此前被并进 unsupportedRange，同章长选区被误报
 /// 「跨章或跨音频文件」。守卫三件事：
@@ -93,14 +93,8 @@ void main() {
       // 改常量必须同步文案，本测试让漂移当场红。
       expect(kAudiobookClipMaxDurationMs, 5 * 60 * 1000);
 
-      final Map<String, dynamic> en =
-          json.decode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-              as Map<String, dynamic>;
-      final Map<String, dynamic> zh =
-          json.decode(
-                File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync(),
-              )
-              as Map<String, dynamic>;
+      final Map<String, dynamic> en = appI18nTable('en');
+      final Map<String, dynamic> zh = appI18nTable('zh-CN');
       expect(en['audiobook_export_clip_too_long'], contains('5 minutes'));
       expect(zh['audiobook_export_clip_too_long'], contains('5 分钟'));
     });

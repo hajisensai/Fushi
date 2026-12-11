@@ -23,6 +23,7 @@ import 'package:fushi/src/shortcuts/page_scroll_shortcuts.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart';
 
 /// dictionaryPopup scope 的手柄兜底（手柄重设计 P2）：页面 Actions **未消费**的
 /// 按钮，在有可见查词弹窗时按弹窗绑定解析并执行（词条导航/制卡/发音）。桌面轮询
@@ -37,12 +38,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 bool tryDictionaryPopupGamepadButton(
   FushiShortcutRegistry registry,
   GamepadButton button,
-) {
-  final DictionaryPopupGamepadHooks? hooks =
-      DictionaryPopupGamepadRegistry.current;
-  if (hooks == null) return false;
-  return dispatchDictionaryPopupGamepadButton(hooks, registry, button);
-}
+) => tryDictionaryPopupShortcut(registry, GamepadShortcutInput(button));
 
 /// TODO-1066 — globalExternal scope 的手柄触发：把 app 外全局查词（默认键盘
 /// Ctrl+Alt+D）也开放给手柄按钮。命中并成功派发返回 true。
@@ -72,32 +68,21 @@ bool tryGlobalExternalLookupGamepadButton(
   return true;
 }
 
-/// 页面手柄处理器在 [surface] 上的统一解析入口：按分派计划逐层比对，查词弹窗可见时
-/// 连同该界面层表里声明的弹窗覆盖层一起（位置由计划决定，不由页面手写）。命中覆盖层
-/// 的弹窗动作就地在可见弹窗上执行，返回 `ranOnPopup: true`；命中页面层返回该动作交
-/// 页面执行；都没命中返回 null（交回 [GamepadService] 的 app 根兜底）。
+/// 页面手柄处理器在 [surface] 上的统一解析入口：键盘与手柄共用的
+/// [resolveSurfaceShortcut]（按分派计划逐层比对，查词弹窗可见时连同该界面层表里声明的
+/// 弹窗覆盖层一起，命中弹窗动作就地在可见弹窗上执行，返回 `ranOnPopup: true`）。命中
+/// 页面层返回该动作交页面执行；都没命中返回 null（交回 [GamepadService] 的 app 根兜底）。
 ({ShortcutAction action, bool ranOnPopup})? resolveSurfaceGamepadButton(
   FushiShortcutRegistry registry,
   ShortcutSurface surface,
   GamepadButton button,
-) {
-  final DictionaryPopupGamepadHooks? popup =
-      DictionaryPopupGamepadRegistry.current;
-  final ShortcutAction? action = registry.resolveInLayers(
-    surface.resolutionLayers(dictionaryPopupVisible: popup != null),
-    GamepadShortcutInput(button),
-  );
-  if (action == null) return null;
-  final bool ranOnPopup =
-      popup != null && runDictionaryPopupGamepadAction(popup, action);
-  return (action: action, ranOnPopup: ranOnPopup);
-}
+) => resolveSurfaceShortcut(registry, surface, GamepadShortcutInput(button));
 
-/// 按 dictionaryPopup scope 解析 [button] 并在 [hooks] 上执行。只给 app 根一侧的
-/// 派发器用：[tryDictionaryPopupGamepadButton]（app 内弹窗兜底）与 P5 的游戏内卡片
-/// 独占路由（[GalIngameLookupGamepadRoute]）。页面（含视频页弹窗面上的模态选词光标）
-/// 一律经 [resolveSurfaceGamepadButton] 解析，不自己取 `DictionaryPopupGamepadRegistry`
-/// 再派发（`shortcut_surface_plan_test` 守着）。
+/// 按 dictionaryPopup scope 解析 [button] 并在 [hooks] 上执行。只给 P5 的游戏内卡片
+/// 独占路由（[GalIngameLookupGamepadRoute]）用：那张卡片不进 app 内弹窗登记处，钩子是
+/// 显式传进来的。app 内弹窗的兜底走 [tryDictionaryPopupGamepadButton]；页面（含视频页
+/// 弹窗面上的模态选词光标）一律经 [resolveSurfaceGamepadButton] 解析
+/// （`shortcut_surface_plan_test` 守着）。
 bool dispatchDictionaryPopupGamepadButton(
   DictionaryPopupGamepadHooks hooks,
   FushiShortcutRegistry registry,
@@ -107,30 +92,7 @@ bool dispatchDictionaryPopupGamepadButton(
     ShortcutSurface.dictionaryPopup,
     GamepadShortcutInput(button),
   );
-  return action != null && runDictionaryPopupGamepadAction(hooks, action);
-}
-
-/// 在 [hooks] 指向的可见弹窗上执行查词弹窗的手柄动作；[action] 不是弹窗动作返回 false。
-bool runDictionaryPopupGamepadAction(
-  DictionaryPopupGamepadHooks hooks,
-  ShortcutAction action,
-) {
-  switch (action) {
-    case ShortcutAction.popupNextEntry:
-      unawaited(hooks.entryMove(true));
-      return true;
-    case ShortcutAction.popupPrevEntry:
-      unawaited(hooks.entryMove(false));
-      return true;
-    case ShortcutAction.popupMineEntry:
-      unawaited(hooks.mineFirstEntry());
-      return true;
-    case ShortcutAction.popupPlayAudio:
-      unawaited(hooks.playFirstAudio());
-      return true;
-    default:
-      return false;
-  }
+  return action != null && runDictionaryPopupAction(hooks, action);
 }
 
 /// Intent dispatched for a physical gamepad button on platforms where Flutter

@@ -379,7 +379,6 @@ class TtsReadAlong extends ChangeNotifier {
         delayMs: 0,
         speed: tts.store.speed,
         positionMs: 0,
-        imagePauseSec: 0,
         volume: 1.0,
       ),
       persist: SessionPersistCallbacks(
@@ -387,7 +386,6 @@ class TtsReadAlong extends ChangeNotifier {
         onDelayPersist: (_) async {},
         onSpeedPersist: tts.store.setSpeed,
         onVolumePersist: (_) async {},
-        onImagePausePersist: (_) async {},
         onFollowAudioPersist: (_) async {},
       ),
       cues: cues,

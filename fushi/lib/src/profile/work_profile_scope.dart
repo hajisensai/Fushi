@@ -13,7 +13,7 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preference_keys.dart'
-    show kWorkProfileSessionPrefKey;
+    show kMiningTtsFallbackVoicePref, kWorkProfileSessionPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
@@ -96,7 +96,9 @@ Map<ComboScope, int> parseWorkProfileSessionLayers(String raw) {
 /// * 视频字幕样式：[WorkProfileScope.videoSubtitleStylePrefKeys]；
 /// * 复习制卡目标：[WorkProfileScope.srsMiningPrefKeys]（目标 / 牌组 / 笔记类型 / 字段映射）；
 /// * Anki 制卡设置：牌组 / 笔记类型 / 字段映射 / 标签 / 查重范围（[ankiOverrides]）；
-/// * 查词：词典启用 / 顺序过滤（[view] 的 `lookupFilters`）。
+/// * 查词：词典启用 / 顺序过滤（[view] 的 `lookupFilters`）；
+/// * 按配置停放的设备本地键里随作品走的那些（[WorkProfileScope.workParkedDeviceLocalPrefKeys]：
+///   查词 / 制卡发音兜底声音）：读绑定配置停放的值，会话内写入落到它的停放键。
 ///
 /// 会话期间对这些设置的写入落到组合自己的行，离开作品时会话整个丢掉，读回落到全局——没有
 /// 任何「切回去」的写入，崩溃 / 杀进程也不会把全局配置留在作品配置上。
@@ -123,7 +125,7 @@ class WorkProfileSession {
            : Map<String, int?>.of(leafSources),
        prefs = <String, String>{
          for (final MapEntry<String, String> e in view.prefsMap.entries)
-           if (WorkProfileScope.isWorkScopedPrefKey(e.key)) e.key: e.value,
+           if (WorkProfileScope.coversPrefKey(e.key)) e.key: e.value,
        },
        ankiOverrides = view.ankiSnapshot.isEmpty
            ? null
@@ -287,6 +289,24 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
         ThemeNotifier.isProfileThemePrefKey(key);
   }
 
+  /// 按配置停放的设备本地键（`ProfileRepository.perProfileDeviceLocalPrefs`）里**随作品会话走**
+  /// 的那些（反馈 6ofWIkd6O1 / BUG-6006）：会话期间读绑定配置停放的值（视图
+  /// `ProfileRepository.loadWorkComboView` 已按最高绑定层取好），写入落到最高绑定层的停放键
+  /// （`ProfileRepository.writeWorkScopedPref`）——全局 live 值不动。
+  ///
+  /// 兜底声音：有声书指定了配置，查词 ♪ / 自动发音 / 制卡单词音频 / 复习卡 TTS 的兜底声音都要
+  /// 跟着那份配置走；所有消费方照常经 `prefsRepo` 读，由覆盖层统一接管，不各自去问作品视图。
+  /// 页面背景图片（同为停放键）暂不在列：它的孤儿图片清扫按 live / 停放键扫，接进会话前要
+  /// 先改清扫口径（BUG-6006 ③）。
+  static const Set<String> workParkedDeviceLocalPrefKeys = <String>{
+    kMiningTtsFallbackVoicePref,
+  };
+
+  /// 作品会话覆盖层接管的全部偏好键：作品级键（[isWorkScopedPrefKey]）+ 随作品走的停放键
+  /// （[workParkedDeviceLocalPrefKeys]）。
+  static bool coversPrefKey(String key) =>
+      isWorkScopedPrefKey(key) || workParkedDeviceLocalPrefKeys.contains(key);
+
   /// 当前生效的会话；null = 没有打开的作品带着作品级配置。
   WorkProfileSession? get active => _sessions.isEmpty ? null : _sessions.last;
 
@@ -310,7 +330,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   bool get isActive => active != null;
 
   @override
-  bool covers(String key) => isWorkScopedPrefKey(key);
+  bool covers(String key) => coversPrefKey(key);
 
   /// 会话里 [key] 的原始编码值；null = 没有会话，或绑定配置里没有这个键（按默认值，与切到
   /// 该配置后的行为一致）。
@@ -340,9 +360,15 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     } else {
       session.prefs[key] = raw;
     }
-    final SettingKey settingKey = SettingKey(ProfileKeys.categoryPref, key);
-    final int target = session.targetProfileIdFor(settingKey);
-    session._markWritten(settingKey, target);
+    final int target;
+    if (workParkedDeviceLocalPrefKeys.contains(key)) {
+      // 停放键不属于任何组合叶子：读的是最高绑定层的停放值，写也落到那一层。
+      target = session._topProfileId;
+    } else {
+      final SettingKey settingKey = SettingKey(ProfileKeys.categoryPref, key);
+      target = session.targetProfileIdFor(settingKey);
+      session._markWritten(settingKey, target);
+    }
     try {
       await session._writer(target, key, raw);
     } catch (e, stack) {

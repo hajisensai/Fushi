@@ -5,9 +5,12 @@
 //
 // What became of a task is [SchedTaskOutcome], defined here once: the
 // daemon writes it into the journal (`outcome`) and the stats count by it.
-// A `busy` task never ran (the remote slot was held by another run, e.g. an
-// older checkout's dist_test): it is listed apart, and counts neither as a
-// batch, nor toward occupancy, nor toward the queue times.
+// A `busy` task never ran: the remote slot was held by another run (e.g. an
+// older checkout's dist_test), or its worker refused the batch for memory
+// before it started (infra `memory: ...`). Both are listed apart, each by
+// name, and count neither as a batch, nor toward occupancy, nor toward the
+// queue times. (BUG-5977: both were "busy (slot held by another run)", so
+// self-mac's 970 memory refusals in 7 days read as 1034 slot clashes.)
 //
 // Per node, over the batches (every task but the busy ones):
 // - how many, by outcome, and their run time in all;
@@ -291,6 +294,7 @@ class SchedNodeStats {
     required this.batches,
     required this.byOutcome,
     required this.busy,
+    this.memoryRefused = 0,
     required this.ranUs,
     required this.slots,
     required this.occupancy,
@@ -304,8 +308,13 @@ class SchedNodeStats {
   final int batches;
   final Map<SchedTaskOutcome, int> byOutcome;
 
-  /// Tasks that met the slot held by another run.
+  /// Tasks that never ran: the slot held by another run, or (counted in
+  /// [memoryRefused] too) the worker refused the batch for memory.
   final int busy;
+
+  /// Of [busy]: the batches its worker refused for memory before they
+  /// started (infra `memory: ...`).
+  final int memoryRefused;
   final int ranUs;
   final int slots;
 
@@ -376,6 +385,12 @@ SchedNodeStats _nodeStats(
     batches: ran.length,
     byOutcome: byOutcome,
     busy: all.length - ran.length,
+    memoryRefused: <SchedTaskRecord>[
+      for (final SchedTaskRecord t in all)
+        if (t.outcome == SchedTaskOutcome.busy &&
+            (t.infra?.startsWith('memory:') ?? false))
+          t,
+    ].length,
     ranUs: ranUs,
     slots: slots,
     occupancy: window == null
@@ -392,15 +407,26 @@ String _span(int seconds) => seconds < 120
     ? '${seconds ~/ 60}m${(seconds % 60).toString().padLeft(2, '0')}s'
     : '${seconds ~/ 3600}h${((seconds % 3600) ~/ 60).toString().padLeft(2, '0')}m';
 
-/// One line per node over the window [since]..[until] (see the file header).
+/// One line per node over the window [since]..[until] (see the file
+/// header); then what the machine's node records hold against a node now
+/// ([health], sched_remote_nodes.dart schedNodeHealthNow: its quarantine,
+/// or infra failures in a row).
 String renderSchedNodeStats(
   List<SchedTaskRecord> tasks, {
   required DateTime since,
   required DateTime until,
+  Map<String, String> health = const <String, String>{},
 }) {
   final StringBuffer out = StringBuffer();
+  void healthLines() {
+    for (final String node in health.keys.toList()..sort()) {
+      out.writeln('  ${node.padRight(12)} now: ${health[node]}');
+    }
+  }
+
   if (tasks.isEmpty) {
     out.writeln('scheduler nodes: no finished task on record');
+    healthLines();
     return out.toString();
   }
   final ({int fromUs, int toUs})? window = schedStatsWindow(
@@ -429,8 +455,10 @@ String renderSchedNodeStats(
       'occupancy ${s.occupancy == null ? '-' : s.occupancy!.toStringAsFixed(2)} '
       'of ${s.slots} slot(s), '
       'queued p50 ${_span(s.queuedP50)} / p90 ${_span(s.queuedP90)}'
-      '${s.busy == 0 ? '' : '; ${s.busy} busy (slot held by another run, never ran)'}',
+      '${s.busy - s.memoryRefused == 0 ? '' : '; ${s.busy - s.memoryRefused} busy (slot held by another run, never ran)'}'
+      '${s.memoryRefused == 0 ? '' : '; ${s.memoryRefused} refused for memory by its worker (never ran)'}',
     );
   }
+  healthLines();
   return out.toString();
 }

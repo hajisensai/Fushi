@@ -22,6 +22,8 @@ import 'package:fushi/src/mining/galgame_line_voice_window.dart';
 import 'package:fushi/src/mining/gal_loopback_voice_detector.dart';
 import 'package:fushi/src/mining/galgame_play_tracker.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/mining/gal_hook_tick_clock.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/gal_measured_text_feed.dart';
@@ -901,6 +903,8 @@ class GalHookSessionController extends ChangeNotifier {
     GalInjectorResolver? injectorResolver,
     DateTime Function()? now,
     bool? isWindows,
+    // Discord 动态（`presence_hub.dart`）的汇总点；测试注入独立实例。
+    PresenceHub? presenceHub,
     // 滚动窗口录制（制卡「视频片段」画面）的启停口。默认走 runner 的
     // window_capture channel；测试注入 fake，避免碰 MethodChannel。
     GalWindowRecordingStart? startWindowRecording,
@@ -992,6 +996,7 @@ class GalHookSessionController extends ChangeNotifier {
        _windowListLoader = windowListLoader ?? WindowCaptureChannel.listWindows,
        _injectorResolver = injectorResolver ?? defaultInjectorResolver,
        _now = now ?? DateTime.now,
+       _presenceHub = presenceHub ?? PresenceHub.instance,
        _isWindows = isWindows ?? Platform.isWindows,
        _startWindowRecording =
            startWindowRecording ?? _defaultStartWindowRecording,
@@ -1521,6 +1526,10 @@ class GalHookSessionController extends ChangeNotifier {
   /// 避免 start 时急切解引用未初始化的 late 字段。
   FushiDatabase? Function()? _activityDatabaseResolver;
 
+  /// 游玩时钟段 dateKey 的统计历法（激活配置的偏好），与 [_activityDatabaseResolver]
+  /// 一起由 [attachActivityDatabase] 注入。
+  StatCalendar Function()? _activityCalendarResolver;
+
   /// 由桌面启动流程注入的窗口超分编排器（见 [attachMagpieUpscaling]）。
   ///
   /// 可空是刻意的：超分是**纯附加能力**，未注入（测试替身、非 Windows、用户没开）时
@@ -1550,6 +1559,10 @@ class GalHookSessionController extends ChangeNotifier {
 
   /// 登记进 [ExitFlushRegistry] 的退出清理回调；未注入超分时为 null。
   ExitFlushCallback? _magpieExitFlush;
+
+  /// Discord 动态的汇总点与本会话的槽位（只报库内游戏：隐私要能按 `galgames.id` 判）。
+  final PresenceHub _presenceHub;
+  PresenceSlot? _presence;
 
   /// 当前会话归属的游戏显示名（窗口标题 / 可执行文件名）；null = 无可归属标题。
   String? _activityGameTitle;
@@ -3552,6 +3565,7 @@ class GalHookSessionController extends ChangeNotifier {
     _activityPendingChars = 0;
     _activityGameTitle = null;
     _activityGameKey = null;
+    _endPresence();
     if (_state.phase == GalHookSessionPhase.idle && _audioSource == null) {
       _setState(
         _state.copyWith(
@@ -5750,6 +5764,7 @@ class GalHookSessionController extends ChangeNotifier {
   /// [gameExitedCount] 通知器（BUG-4002 移植时补）。
   @override
   void dispose() {
+    _endPresence();
     unawaited(_stopTyranoDom(notify: false));
     _gameExitTimer?.cancel();
     _gameExitTimer = null;
@@ -5760,8 +5775,15 @@ class GalHookSessionController extends ChangeNotifier {
   /// 注入统计落库用的 DB 惰性解析器（桌面启动流程
   /// [GalHookTextOverlayController.start] 调用一次；首行有归属台词到达时才解析，
   /// App 尚未初始化完则返回 null、字数先攒着）。是首页「游戏」活动的唯一数据来源。
-  void attachActivityDatabase(FushiDatabase? Function() resolve) {
+  ///
+  /// [calendar] 是段 dateKey 的统计历法（激活配置的偏好，每次派生现取）：与库一起注入，
+  /// 没有「只有库句柄、自己去猜日界」的路径。
+  void attachActivityDatabase(
+    FushiDatabase? Function() resolve, {
+    required StatCalendar Function() calendar,
+  }) {
     _activityDatabaseResolver = resolve;
+    _activityCalendarResolver = calendar;
   }
 
   /// 注入窗口超分编排器（桌面启动流程 [GalHookTextOverlayController.start] 调用一次）。
@@ -5980,6 +6002,46 @@ class GalHookSessionController extends ChangeNotifier {
     _activityGameTitle = trimmed.isEmpty ? null : trimmed;
     _activityGameKey = mediaKey == null || mediaKey.isEmpty ? null : mediaKey;
     _ensureActivityClock();
+    _beginPresence();
+  }
+
+  /// 开一段游戏动态：换游戏 / 新会话时把上一段清掉，按 `galgames.id` 从库里读回条目
+  /// （成人向标记要合并刮削源才准，见 [galgameEntryFromRow]）后再报。读不到条目
+  /// （不在库 / DB 未接上）就不报——判不了成人向宁可不发。只上报，不碰任何 hook 行为。
+  void _beginPresence() {
+    final String? gameId = _activityGameKey;
+    final PresenceSlot slot = _presence ??= _presenceHub.open();
+    slot.update(null);
+    if (gameId == null) return;
+    unawaited(_resolvePresence(slot, gameId, startedAt: _now()));
+  }
+
+  Future<void> _resolvePresence(
+    PresenceSlot slot,
+    String gameId, {
+    required DateTime startedAt,
+  }) async {
+    final FushiDatabase? database = _activityDatabaseResolver?.call();
+    if (database == null) return;
+    final GalgameEntry entry;
+    try {
+      final GalgameRow? row = await database.getGalgame(gameId);
+      if (row == null) return;
+      entry = galgameEntryFromRow(
+        row,
+        sources: await database.getGalgameSources(gameId),
+      );
+    } on Object {
+      return;
+    }
+    // 读库期间换了游戏 / 停了会话：这段结果作废。
+    if (slot.isClosed || _activityGameKey != gameId) return;
+    slot.update(galgamePresenceActivity(entry, startedAt: startedAt));
+  }
+
+  void _endPresence() {
+    _presence?.close();
+    _presence = null;
   }
 
   /// 本会话的字数时钟；有归属身份且 DB 已接上时才建（并起表），否则 null。
@@ -5992,9 +6054,11 @@ class GalHookSessionController extends ChangeNotifier {
     final String? mediaKey = _activityGameKey;
     if (title == null || mediaKey == null) return null;
     final FushiDatabase? database = _activityDatabaseResolver?.call();
-    if (database == null) return null;
+    final StatCalendar Function()? calendar = _activityCalendarResolver;
+    if (database == null || calendar == null) return null;
     final StudyClock clock = StudyClock(
       database: database,
+      calendar: calendar,
       mediaKind: kActivityMediaGame,
       mediaKey: mediaKey,
       title: title,
@@ -8603,3 +8667,19 @@ class _TyranoDomVoiceGroup {
   /// 这一句入库后的 texthooker 行 id（续行折叠后指向最新一行）。
   String? lineId;
 }
+
+/// 一局 galgame 的动态作品事实。空闲判定靠 hook 字数时钟的 touch（`kActivityMediaGame` /
+/// `galgames.id`，与 [GalHookSessionController] 的活动时钟同一身份）。封面只用刮削源给的
+/// 远程 URL（`GalgameMetadataDraft.coverUrl`），本地封面不报。
+PresenceActivity galgamePresenceActivity(
+  GalgameEntry entry, {
+  required DateTime startedAt,
+}) => PresenceActivity(
+  kind: PresenceKind.game,
+  subject: PresenceGameSubject(entry.id, adult: entry.isNsfw),
+  title: entry.displayName,
+  remoteCoverUrl: presenceRemoteCoverUrl(entry.metadata.coverUrl),
+  startedAt: startedAt,
+  studyMediaKind: kActivityMediaGame,
+  studyMediaKey: entry.id,
+);

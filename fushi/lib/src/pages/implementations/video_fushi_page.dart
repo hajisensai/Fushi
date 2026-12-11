@@ -473,6 +473,8 @@ import 'package:fushi/src/shortcuts/window_fullscreen_hosts.dart'
 import 'package:fushi/src/shortcuts/shortcut_action.dart'
     show ShortcutAction, ShortcutScope;
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show runDictionaryPopupShortcut;
 import 'package:fushi/src/shortcuts/shortcut_labels.dart'
     show ShortcutActionLabel;
 import 'package:fushi/src/media/video/video_foreground_layers.dart'
@@ -555,6 +557,10 @@ import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_frame_timing_probe.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider, activeStatCalendarReader;
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart'
@@ -583,6 +589,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/reader/reader_statistics_sheet.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
@@ -3757,6 +3764,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       normCharLength: cue == null
           ? null
           : (cue.endMs - cue.startMs).clamp(0, 1 << 31).toInt(),
+      subtitleTracks: _favoriteSubtitleTracksFor(cue),
     );
   }
 
@@ -4415,9 +4423,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   late final ScopedRelease _exitFlushRelease;
   late final ScopedRelease _displayClaimRelease;
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.dispose);
     // 诊断时间轴（2026-09-22，用户：分析视频为什么卡顿 / 查词为什么卡）。探针自己判
     // 开关，关着时 start() 立即返回、连回调都不注册——默认路径零开销。
     _frameProbe.start();
@@ -4677,7 +4694,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _enterBackgroundAudio(controller);
       return;
     }
-    _playbackHolds.acquire(PlaybackHoldReason.background);
+    _playbackHolds.acquire(PlaybackHoldReason.background, pause: true);
   }
 
   /// 拍板台 42UUu_kcwD-media：进入「后台继续放声音」。
@@ -7993,10 +8010,141 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     };
   }
 
+  /// Discord 动态的「在看这个视频」来源（`presence_hub.dart`）：跟观看统计同一个身份点
+  /// （[_ensureWatchTracker]）走，播放 / 暂停 / 跳转由上报器盯控制器按锚点判。
+  final PresencePlaybackReporter _presence = PresencePlaybackReporter();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// [_presence] 此刻报的视频（换片才重查封面）。
+  String? _presenceUid;
+
+  /// 把动态对齐到本页此刻播的视频。只报有本地 `video_books` 行的视频（隐私要能按
+  /// bookUid 判）：互联远端 / 直接播放的媒体服务器集没有本地身份，不报；回看态与原盘
+  /// 菜单里也不报。合集连播报合集名 + 集号（与选集轨道同一套解析），否则报视频标题。
+  void _syncVideoPresence(VideoPlayerController controller, String title) {
+    final VideoBookRow? row = _bookRow;
+    final String uid = _watchStatsIdentity.$1;
+    if (_sourceReviewActive ||
+        _discLearningBlocked ||
+        // 调用方随路由交进来的远端条目（互联对端 / 媒体服务器直接串流 / 在线源）：条目只
+        // 在该来源内有 id，本机库里没有它（[VideoPlaybackBackend.favoriteOriginSourceId]
+        // 同一判据）。
+        _backend.favoriteOriginSourceId != null ||
+        // 流式原盘的 [_bookRow] 是只作身份的伪行（[_initRemoteDisc]），库里没有它。
+        widget.remoteDisc != null ||
+        row == null ||
+        row.bookUid != uid) {
+      _presenceUid = null;
+      _presence.clear();
+      return;
+    }
+    final String? series = _playlistTitle?.trim();
+    final bool inSeries =
+        series != null && series.isNotEmpty && _episodes.length > 1;
+    int? episode;
+    String? episodeTitle;
+    if (inSeries &&
+        _currentEpisode >= 0 &&
+        _currentEpisode < _episodes.length &&
+        _episodes[_currentEpisode].bookUid == uid) {
+      final _PlaylistEpisodeRef ref = _episodes[_currentEpisode];
+      episode = ref.episodeNumber;
+      if (episode == null) {
+        // 与选集轨道（[_episodePanelEntries]）同口径：整批解析文件名集号，原盘分集按顺序编号。
+        final List<String> keys = <String>[
+          for (final _PlaylistEpisodeRef e in _episodes)
+            e.path.isNotEmpty ? e.path : e.title,
+        ];
+        episode =
+            discEpisodeOrdinalsOf(keys)[_currentEpisode] ??
+            parsedEpisodeNumbersOf(keys)[_currentEpisode];
+      }
+      episodeTitle = ref.displayTitle;
+    }
+    final BlurayMenuEpisode? axis = _discMenuActiveEpisode;
+    final int axisStart = axis?.startMs ?? 0;
+    final int? axisLength = axis == null || axis.endMs <= axis.startMs
+        ? null
+        : axis.endMs - axis.startMs;
+    final Uri? knownCover = _presenceUid == uid
+        ? _presence.base?.remoteCoverUrl
+        : null;
+    _presence.report(
+      PresenceActivity(
+        kind: PresenceKind.video,
+        subject: PresenceVideoSubject(uid),
+        title: inSeries ? series : (title.isEmpty ? row.title : title),
+        progress: PresenceEpisodeProgress(
+          episode: episode,
+          episodeTitle: episodeTitle,
+        ),
+        remoteCoverUrl: knownCover,
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaVideo,
+        studyMediaKey: uid,
+      ),
+      source: controller,
+      isPlaying: () => controller.isPlaying,
+      position: () {
+        final int? ms = controller.positionMs;
+        return ms == null
+            ? null
+            : Duration(milliseconds: (ms - axisStart).clamp(0, 1 << 52));
+      },
+      duration: () {
+        final int? ms = axisLength ?? controller.durationMs;
+        return ms == null || ms <= 0 ? null : Duration(milliseconds: ms);
+      },
+      speed: () => controller.speed,
+    );
+    if (_presenceUid != uid) {
+      _presenceUid = uid;
+      unawaited(_resolveVideoPresenceCover(uid));
+    }
+  }
+
+  /// 刮削到的海报远程地址（`video_metadata_images` 的 poster，作品挂在合集或单视频上）；
+  /// 本地封面不报。
+  Future<void> _resolveVideoPresenceCover(String uid) async {
+    try {
+      final FushiDatabase db = appModel.database;
+      final int? collectionId = widget.playlistCollectionId;
+      final VideoMetadataWorkRow? work =
+          (collectionId == null
+              ? null
+              : await db.resolveVideoMetadataWorkForCollection(collectionId)) ??
+          await db.getVideoMetadataWorkByBook(uid);
+      if (work == null) return;
+      final List<VideoMetadataImageRow> images = await db
+          .getVideoMetadataImages(workId: work.id);
+      final List<VideoMetadataImageRow> posters =
+          images.where((VideoMetadataImageRow i) => i.kind == 'poster').toList()
+            ..sort(
+              (VideoMetadataImageRow a, VideoMetadataImageRow b) =>
+                  a.position.compareTo(b.position),
+            );
+      Uri? cover;
+      for (final VideoMetadataImageRow poster in posters) {
+        cover = presenceRemoteCoverUrl(poster.remoteUrl);
+        if (cover != null) break;
+      }
+      if (cover == null || !mounted || _presenceUid != uid) return;
+      final Uri found = cover;
+      _presence.updateBase(
+        (PresenceActivity base) => presenceWithCover(base, found),
+      );
+    } on Object catch (e, st) {
+      ErrorLogService.instance.log('VideoFushiPage.presenceCover', e, st);
+    }
+  }
+
   /// Start fresh at the explicit continue action; review playback never feeds
   /// the watch coverage ledger, completion callbacks, or study clock.
   void _ensureWatchTracker(VideoPlayerController controller, String title) {
     if (_sourceReviewActive || _discLearningBlocked) return;
+    // 动态与观看统计同一个身份点；回看与原盘菜单在上一行就拒了（两者都不报动态：回看态
+    // 只会从开页起、到「继续观看」止，进原盘菜单时 [_presence] 已随采集器一起清掉）。
+    _syncVideoPresence(controller, title);
     // 每次 load 按当前身份建 / 复用观看统计采集器（换片复用同一 controller 实例）。
     // BUG-2587 之前门是「[_bookRow] 非空 = 书架书」：媒体服务器（Jellyfin / Emby）与
     // 互联远端播放没有 VideoBooks 行，观看时长 / 字幕字数一秒不进学习统计——本机播的
@@ -8047,6 +8195,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             // 每集独立页面（pushReplacement 换集）→ _activeBookUid 恒为当前集。
             clock: StudyClock(
               database: db,
+              calendar: _activeStatCalendar,
               mediaKind: kActivityMediaVideo,
               mediaKey: uid,
               title: title,
@@ -9889,6 +10038,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                             sensitivity: ReaderFushiSource
                                 .instance
                                 .dismissSwipeSensitivity,
+                            shortcutSurface: dictionaryPopupInputSurface,
                             onPointerHover: _onDismissBarrierHover,
                             // BUG-1995：指针在**浮窗之外**按侧键时唯一还能接到事件的
                             // 地方（barrier 命中行为 opaque，页面根 Listener 收不到）。
@@ -10160,19 +10310,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     return true;
   }
 
-  /// 「点弹窗里的加号」的键盘入口（视频页）。阅读器有等价的
-  /// [ShortcutAction.readerCreateCardFromPopup]（caret.part.dart），视频页此前完全没有，
-  /// 是 app 内制卡快捷键最大的缺口。执行体与鼠标点击完全同源——回 WebView 点那颗
-  /// `.mine-button`，复用它的三态（＋/✓/✓↩︎）、单飞门与查重逻辑，Dart 侧不另造制卡路径。
-  void _mineFromTopPopup() {
-    final int idx = _topVisiblePopupIndex;
-    if (idx < 0) return; // 没有可见浮层：不消费，也没什么可制卡的
-    final DictionaryPopupWebViewState? popup =
-        _popup.entries[idx].webViewKey.webViewState;
-    if (popup == null) return;
-    unawaited(popup.mineFirstVisibleEntry());
-  }
-
   /// BUG-924：关掉当前顶层可见词典浮层（复用 [_handleBackOrExit] / [_onDismissBarrierTap]
   /// 同款逐层关调用，index 0 保留隐藏热槽 BUG-092）。键盘 / 手柄 / 裸空格三条输入通道在
   /// 浮层可见时统一调它先关浮层。
@@ -10227,12 +10364,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   bool onDictionaryPopupInputToken(String token) {
     // 按视频页分派计划解析（含「返回上一级」），与页面派发同一张表。
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
       surface: ShortcutSurface.video,
     );
-    if (action == null) return false;
+    if (hit == null) return false;
+    // 弹窗自己的键（词条导航 / 制卡 / 发音）已在弹窗上执行，不再当「任一键关浮层」。
+    if (hit.ranOnPopup) return true;
+    final ShortcutAction action = hit.action;
     // videoEnterCaret：选词光标激活期不再「任一键先关浮层」（那会把正在手柄导航
     // 的弹窗关掉）；Enter=对光标查词/激活、Esc=光标语义退层，其余吞掉。
     if (_handleCaretPopupInputToken(action)) return true;
@@ -10798,6 +10938,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoKeyboardDispatch.swallowRepeat:
         // 吃掉，什么都不做——见 VideoKeyboardDispatch.swallowRepeat 的文档。
         return true;
+      case VideoKeyboardDispatch.popup:
+        // 查词弹窗的四个动作（词条导航 / 制卡 / 发音）：执行体不在 videoActionCallbacks
+        // 里，与手柄同一个弹窗执行体（BUG-5968）。
+        runDictionaryPopupShortcut(resolution.action!);
+        return true;
       case VideoKeyboardDispatch.dismissPopup:
         _dismissTopVisiblePopup();
         return true;
@@ -10807,11 +10952,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             action != ShortcutAction.globalBack &&
             action != ShortcutAction.globalToggleFullscreen &&
             action != ShortcutAction.videoToggleFullscreen) {
-          return true;
-        }
-        // 制卡属于 dictionaryPopup scope，执行体不在 videoActionCallbacks 里。
-        if (action == ShortcutAction.popupMineEntry) {
-          _mineFromTopPopup();
           return true;
         }
         // 「返回上一级」的执行体是本页的逐级退出阶梯，整条不碰播放器
@@ -14957,33 +15097,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final VideoPlayerController? controller = _controller;
     final BuildContext? ctx = _videoControlsContext;
     if (controller == null || ctx == null || !ctx.mounted) return;
-    final RenderObject? renderObject = ctx.findRenderObject();
-    if (renderObject is! RenderBox || !renderObject.hasSize) return;
-    // showMenu 用 [ctx] 最近的 Navigator（rootNavigator:false）的 Overlay 作菜单宿主；
-    // [RelativeRect] 须落在该 Overlay 的坐标系。取同一个 Overlay 的 RenderBox 作变换
-    // 目标，使锚点与菜单宿主同系（FittedBox 缩放残差被 ancestor 变换吸收，BUG-260）。
-    final RenderObject? overlayObject = Overlay.of(
-      ctx,
-    ).context.findRenderObject();
-    if (overlayObject is! RenderBox || !overlayObject.hasSize) return;
-    // 右键点：globalPosition 先回 controls 本地（真实空间），再沿真实渲染变换链映射到
-    // Overlay 坐标系（吃掉中和器还原 + 全局 FittedBox 缩放的所有变换）。
-    final Offset localInControls = renderObject.globalToLocal(globalPosition);
-    final Offset anchor = renderObject.localToGlobal(
-      localInControls,
-      ancestor: overlayObject,
-    );
-    final Size overlaySize = overlayObject.size;
-    final RelativeRect position = RelativeRect.fromLTRB(
-      anchor.dx,
-      anchor.dy,
-      overlaySize.width - anchor.dx,
-      overlaySize.height - anchor.dy,
-    );
+    // 锚点只给窗口坐标：showFushiContextMenu 在菜单路由实际所在的 Overlay 上沿真实
+    // 渲染变换链换算（中和器还原 + 全局 FittedBox 缩放都被吸收，BUG-260 同族收口）。
     unawaited(
-      showFushiMenu<VoidCallback>(
+      showFushiContextMenu<VoidCallback>(
         context: ctx,
-        position: position,
+        globalPosition: globalPosition,
         items: _buildVideoContextMenuItems(controller),
       ).then((VoidCallback? action) {
         action?.call();
@@ -15007,22 +15126,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   List<PopupMenuEntry<VoidCallback>> _buildVideoContextMenuItems(
     VideoPlayerController controller,
   ) {
-    PopupMenuItem<VoidCallback> item(
+    FushiPopupMenuItem<VoidCallback> item(
       IconData icon,
       String label,
       VoidCallback onSelected,
-    ) {
-      return PopupMenuItem<VoidCallback>(
-        value: onSelected,
-        child: Row(
-          children: <Widget>[
-            FushiIcon(icon, size: _videoControlIconSize),
-            const SizedBox(width: 12),
-            Expanded(child: Text(label)),
-          ],
-        ),
-      );
-    }
+    ) => FushiPopupMenuItem<VoidCallback>(
+      value: onSelected,
+      icon: icon,
+      label: label,
+    );
 
     return <PopupMenuEntry<VoidCallback>>[
       if (controller

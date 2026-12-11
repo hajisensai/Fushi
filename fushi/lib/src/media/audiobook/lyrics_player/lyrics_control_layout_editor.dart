@@ -138,22 +138,12 @@ class LyricsControlLayoutEditor extends StatelessWidget {
     BuildContext chipContext,
     LyricsControlItem item,
   ) async {
-    final RenderObject? box = chipContext.findRenderObject();
-    final RenderObject? overlay = Overlay.of(
-      chipContext,
-    ).context.findRenderObject();
-    if (box is! RenderBox || overlay is! RenderBox) return;
-    final Offset topLeft = box.localToGlobal(Offset.zero, ancestor: overlay);
-    final RelativeRect position = RelativeRect.fromRect(
-      topLeft & box.size,
-      Offset.zero & overlay.size,
-    );
     final LyricsControlSlot current = layout.core.slotOf(item);
     final List<LyricsControlItem> siblings = _itemsIn(current);
     final int at = siblings.indexOf(item);
     final String? choice = await showFushiMenu<String>(
       context: chipContext,
-      position: position,
+      positionBuilder: fushiMenuAnchorPosition(chipContext),
       items: <PopupMenuEntry<String>>[
         if (current != LyricsControlSlot.hidden && at > 0)
           PopupMenuItem<String>(

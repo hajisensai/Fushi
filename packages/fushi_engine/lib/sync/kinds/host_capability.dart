@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show
         kLiveLibraryDeletionTombstonesCapability,
         kLiveLibraryLocalAudioContentIdCapability,
+        kLiveLibraryProgressOnlyCapability,
         kLiveLibraryVideoDeletionCapability,
         kVideoClipAudioDiscTitleAngleCapability,
         kVideoClipAudioDiscTitleCapability,
@@ -73,7 +74,11 @@ enum HostCapability {
   serviceConfig('serviceConfig'),
   sourceShare(kInterconnectSourceShareFeature),
   pluginRelay(kInterconnectPluginRelayFeature),
-  profileTransfer('profileTransfer');
+  profileTransfer('profileTransfer'),
+  bookFinishMarks('bookFinishMarks'),
+
+  /// host 替配对 client 记住它库里没有的书 / 有声书 / 视频的进度（`ProgressOnlyHost`）。
+  progressOnly(kLiveLibraryProgressOnlyCapability);
 
   const HostCapability(this.wireKey);
 

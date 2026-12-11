@@ -105,7 +105,11 @@ window.flutter_inappwebview = {
           //      句子一直在页面 DOM 里，扩展装着与 app 阅读器同源的取句函数却没人调用。
           // ② 是这次补上的那一级：用户在 B 站挂了外挂字幕，轨就在 `fushiActiveFullTrack()` 里，
           // 面板和覆盖层都在用它，制卡却直接从 ① 掉到 ③ → 卡上没有句子。
-          var cueText = (typeof extractNetflixCueText === 'function')
+          // 词在页面正文里（YouTube 评论区等，ctx.pageOrigin）：字幕不是它的例句来源——
+          // Netflix DOM 字幕、当前字幕行都不取，页面所在句压过它们（仅次于用户显式的多句合一草稿
+          // 与弹窗内选区）。
+          var pageOrigin = !!(ctx && ctx.pageOrigin);
+          var cueText = (!pageOrigin && typeof extractNetflixCueText === 'function')
             ? extractNetflixCueText(netflixSubtitleContainer()) : '';
           var trackText = (ctx && ctx.window) ? (ctx.window.text || '') : '';
           // 多句合一（⓪，最高）：用户在「调整上下文」里选了上/下文 → 合成句（整轨
@@ -114,6 +118,7 @@ window.flutter_inappwebview = {
           var pageSentence = (ctx && ctx.pageSentence) ? ctx.pageSentence : '';
           var sentence = ctxSentence || cueText || trackText
             || (args[0] && args[0].popupSelectionText) || pageSentence || '';
+          // pageOrigin 时 cueText / trackText 已是空（window 为 null），上式自然落到弹窗选区 → 页面句。
           // TODO-1271：判据是**能不能拿到可裁的原始媒体**，不是站点名（见 `fushiClipSource`）。
           // `mode:'queue'` = 必须先回放/逐条解析才拿得到媒体（Netflix 录制、YouTube 批量），
           // 只适合「看完一集统一生成」，保持既有行为不动。其余一切页面——普通网页、以及有字幕轨
@@ -122,13 +127,15 @@ window.flutter_inappwebview = {
           // `<video>` 里却一张图都不带。
           // 也不误报「没找到当前字幕」（那条只对入队路成立：批量生成必须有时间窗；立即出卡没有
           // 字幕也照样是一张合法的词卡，用户报过「这也不是视频，哪来的字幕」）。
-          if (!(ctx && ctx.clip && ctx.clip.mode === 'queue')) {
+          // 页面正文里的词（pageOrigin）没有字幕可录：即便站点是批量队列站（YouTube / Netflix）也走立即出卡，
+          // 且不带字幕时间窗 / 剪辑来源 / 视频帧——例句与视频此刻的画面无关。
+          if (pageOrigin || !(ctx && ctx.clip && ctx.clip.mode === 'queue')) {
             var msg = { type: 'mine', fields: args[0], sentence: sentence };
             // 主字幕原文（`{primary-subtitle}`）：与入队路同一个来源（fushiMineContext）。
             if (ctx && ctx.primarySubtitle) msg.primarySubtitle = ctx.primarySubtitle;
             // 当前解码帧（不是截屏，见 frame-capture.js 文件头）。DRM 页面取不到 → 不带图，
             // 照旧出纯文本卡，绝不改用截屏兜底。
-            var frame = (typeof fushiCaptureCurrentFrame === 'function')
+            var frame = (!pageOrigin && typeof fushiCaptureCurrentFrame === 'function')
               ? fushiCaptureCurrentFrame() : null;
             if (frame && frame.base64) msg.screenshotBase64 = frame.base64;
             // 有当前字幕行 → 把时间窗一并带上：服务端据此从原始流裁句子音频/动图
@@ -148,7 +155,7 @@ window.flutter_inappwebview = {
                 msg.mineAtMs = ctx.mineAtV;
               }
             }
-            if (ctx && ctx.clip && ctx.clip.mode === 'immediate') {
+            if (!pageOrigin && ctx && ctx.clip && ctx.clip.mode === 'immediate') {
               msg.clipSourceKind = ctx.clip.kind;
               msg.clipSourceId = ctx.clip.id;
               // 分 P / 分集号：B 站不同分 P 是不同 cid，少了它服务端会去裁第 1 P 的音轨
@@ -347,17 +354,16 @@ window.flutter_inappwebview = {
         try { window.open(args[0], '_blank'); } catch (_) { /* no-op */ }
         return Promise.resolve(null);
       case 'resolveWordAudio':
-        // 单词音频①解析：popup.js 点 ♪ → 传 {expression,reading}。经 background 向 server
+        // 单词音频①解析：popup.js 点 ♪ → 传 wordAudioRequestOf(entry)（BUG-5946），整个请求
+        // 原样转交 background（不挑字段：挑字段正是词典名 / 命中原文丢失的原因）。经 background 向 server
         // POST /api/lookup/audio（Basic auth，与 lookup/mine 同链路），拿回可直接播放的
         // /api/lookup/audio/file?id= 短命 URL（不新协议，复用 sync server 既有音频端点）。
         // 命中返 URL 字符串，未命中/失败返 null → popup 显示 ✕（graceful，与 app 一致）。
         return (async function () {
           try {
-            var a = args[0] || {};
             var resp = await chrome.runtime.sendMessage({
               type: 'lookupAudio',
-              expression: a.expression || '',
-              reading: a.reading || '',
+              request: args[0] || {},
             });
             return (resp && resp.ok && resp.url) ? resp.url : null;
           } catch (_) {
@@ -373,11 +379,9 @@ window.flutter_inappwebview = {
         // [{name, variant, url}]。旧 app 无该端点（404）/ 失败 → 空列表，popup.js 显示「暂无发音」。
         return (async function () {
           try {
-            var l = args[0] || {};
             var resp = await chrome.runtime.sendMessage({
               type: 'lookupAudioList',
-              expression: l.expression || '',
-              reading: l.reading || '',
+              request: args[0] || {},
             });
             return (resp && resp.ok && Array.isArray(resp.audioSources)) ? resp.audioSources : [];
           } catch (_) {

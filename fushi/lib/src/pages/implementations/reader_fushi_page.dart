@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui show Image;
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
@@ -58,6 +59,8 @@ import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, deriveSurfaceRolesFrom;
@@ -68,7 +71,10 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
         dictionaryPopupTopActionConstraints,
         kDictionaryPopupTopActionIconSize;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
-    show DictionaryPopupInputSpec, withPopupArrowPageTurnKeys;
+    show
+        DictionaryPopupInputSpec,
+        resolveDictionaryPopupInputToken,
+        withPopupArrowPageTurnKeys;
 import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_progress_conflict_dialog.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -86,8 +92,10 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/audiobook/audiobook_launch_refusal.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_launcher.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -144,6 +152,8 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show extractAudioSegmentViaFfmpeg;
 import 'package:fushi/src/media/display_title.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/range_playback.dart';
@@ -153,7 +163,6 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart'
     show KavitaProgress;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebViewState, MinePopupResult;
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/book_profile_context.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
@@ -239,6 +248,7 @@ import 'package:fushi/src/reader/reader_status_bar_layout.dart';
 import 'package:fushi/src/reader/reader_status_footer.dart';
 import 'package:fushi/src/stats/lyrics_read_unit.dart';
 import 'package:fushi/src/stats/read_unit_ledger.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
@@ -250,6 +260,7 @@ import 'package:fushi/src/webview/parked_webview_slot.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
@@ -301,6 +312,8 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
         resolveSurfaceGamepadButton;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveSurfaceShortcutAction, runDictionaryPopupShortcut;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
@@ -1057,6 +1070,23 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
   ShortcutAction.globalBack,
 ];
 
+/// spread / 歌词文档键桥的 `popupKeys`：查词弹窗自己四个动作的键（BUG-5968：文档持焦时
+/// 弹窗的键也要回到 Dart，解析走阅读器计划，弹窗可见时覆盖层先命中，
+/// [_executeShortcutAction] 在弹窗上执行）。**只在有可见弹窗时**截获（页面用
+/// [DictionaryPopupKeyBridgeSync] 推开关）：平时这些键只对弹窗有意义，截走就是白白吞掉
+/// 文档的按键。导出规则同 [spreadKeyBridgeTokens]（裸 Space 恒排除），已在同一座桥
+/// 恒截获表 [alwaysTokens] 里的不重复。
+List<String> readerPopupKeyBridgeTokens(
+  FushiShortcutRegistry registry, {
+  required List<String> alwaysTokens,
+}) => <String>[
+  for (final String token in spreadKeyBridgeTokens(
+    registry,
+    actions: ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+  ))
+    if (!alwaysTokens.contains(token)) token,
+];
+
 /// 把 `onSpreadKey` / `onLyricsKey` 回传的 [binding] 解析成动作：与 Flutter 焦点路径
 /// **同一张**阅读器分派计划（[ShortcutSurface.reader]：reader → audiobook →
 /// universal），改键对两条路一起生效、页面专属键永远优先于兜底。
@@ -1067,7 +1097,8 @@ const List<ShortcutAction> kSpreadBridgedActions = <ShortcutAction>[
 ShortcutAction? resolveSpreadKeyBridgeAction(
   FushiShortcutRegistry registry,
   InputBinding binding,
-) => registry.resolve(
+) => resolveSurfaceShortcutAction(
+  registry,
   ShortcutSurface.reader,
   KeyboardShortcutInput.binding(binding),
 );
@@ -1464,6 +1495,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     implements ReaderAudiobookView, DictionaryCaretHost {
   InAppWebViewController? _controller;
 
+  /// spread / 歌词文档键桥里弹窗动作的键只在有可见查词弹窗时截获
+  /// （[readerPopupKeyBridgeTokens]）：开关跟随登记处推进两个 WebView 的当前文档，
+  /// 新文档就绪时补推（`_onSpreadReady` / `_onLyricsDocumentReady`）。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(
+        evaluate: (String source) async {
+          for (final InAppWebViewController? c in <InAppWebViewController?>[
+            _controller,
+            _lyrics.controller,
+          ]) {
+            await c?.evaluateJavascript(source: source);
+          }
+          return null;
+        },
+      );
+
   /// 查词弹窗下的正文：歌词模式时是盖在书上的歌词 WebView，否则是书页 WebView。
   @override
   Object? get popupBodyWebViewId =>
@@ -1496,6 +1543,56 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     bookKey: widget.bookKey,
     database: appModelNoUpdate.database,
   );
+
+  /// Discord 动态的「在读这本书」来源（`presence_hub.dart`）。空闲判定靠本页 StudyClock
+  /// 经 `StudyClock.activitySink` 喂的 touch（[PresenceActivity.studyMediaKey] = bookKey）。
+  /// 槽位在 initState 里登记撤销。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到当前书与已提交的阅读位置（章级粒度；重复内容由 hub 去重）。回看态 /
+  /// 身份还查不清（无 EPUB 行、字幕书 uid 未解析）时不报——隐私要能判才发。调用点：
+  /// 恢复落定 / 失败（[_studyClock] 起表的同一批收尾）、位置落库、字幕书 uid 绑定、
+  /// 回看会话变化。
+  void _syncReaderPresence() {
+    if (!mounted) return;
+    final EpubBook? book = _session.book;
+    final String? srtUid = _audioCues.srtBookUid;
+    final bool hasBookRow = _session.hasBookRow;
+    final PresenceSubject? subject = hasBookRow
+        ? PresenceBookSubject(widget.bookKey)
+        : (srtUid == null ? null : PresenceSrtBookSubject(srtUid));
+    if (book == null || subject == null || _mining.reviewActive) {
+      _presence.update(null);
+      return;
+    }
+    final int chapterCount = book.chapters.length;
+    final ReadingAnchor? at = _position.state.committed;
+    final int chapter = at?.section ?? _currentChapter;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.book,
+        subject: subject,
+        title: hasBookRow
+            ? displayTitleForBook(bookKey: widget.bookKey, rawTitle: book.title)
+            : displayTitleForBook(srtUid: srtUid, rawTitle: book.title),
+        progress: PresenceReadingProgress(
+          chapter: chapter >= 0 && chapter < chapterCount ? chapter + 1 : null,
+          chapterCount: chapterCount > 0 ? chapterCount : null,
+          fraction: readerPresenceBookFraction(
+            _chapterCharCounts,
+            chapter: chapter,
+            chapterProgress: at != null && at.section == chapter
+                ? at.progress
+                : 0.0,
+          ),
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
 
   /// TODO-1204：查词计数归属本书——[title] 与阅读统计 tile 的聚合键（[EpubBook.title]，
   /// 见 study_segments 的 mediaKey）对齐，[bookKey] 存书身份。
@@ -1720,6 +1817,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       _studyClock.sync();
       unawaited(_syncAndFlushPosition());
     }
+    // 回看态不报动态：进出回看都重对一次。
+    _syncReaderPresence();
     setState(() {});
   }
 
@@ -1935,6 +2034,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 全书 cue 缓存与逐句音频判据、SRT 切章映射、查词坐标索引、音频槽已落定。
   /// 生命周期 = 音频槽绑定（解绑时 [ReaderAudioCueSet.clear]）。
   final ReaderAudioCueSet _audioCues = ReaderAudioCueSet();
+
+  /// 本书登记了本机音频、但缺文件，所以没起有声书会话（[_resolveAudioSlot] 写）。
+  /// 听书按钮 / B 键据此先告诉用户缺的是哪个文件，再给朗读 / 导入入口。
+  AudiobookLaunchAudioIncomplete? _audiobookLaunchRefusal;
 
   /// 歌词模式子域（G6）：模式与切换、歌词 WebView（复用 / 停放 / renderer 死亡换代）、
   /// 文档代次、cue 窗口、歌词阅读位置、插图与「弹出停留」、歌词主题都归它；编排在
@@ -2460,9 +2563,20 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   late final ScopedRelease _exitFlushRelease;
   late final ScopedRelease _liveHooksRelease;
 
+  /// 学习时钟段 dateKey 的统计历法读取器（激活配置，绑在 ProviderContainer 上）：
+  /// initState 里取一次，时钟在页面卸载后的收尾 flush 照样能调。
+  late final StatCalendar Function() _activeStatCalendar;
+
   @override
   void initState() {
     super.initState();
+    _activeStatCalendar = activeStatCalendarReader(
+      ProviderScope.containerOf(context, listen: false),
+    );
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.close);
+    // BUG-5968 / BUG-5604：弹窗键开关挂在进程级的弹窗登记处上，建好即登记撤销。
+    onTeardown(_popupKeySync.dispose);
     _mining.attachReview(
       SourceReviewScope.read(context),
       onChanged: _onSourceReviewChanged,
@@ -2475,6 +2589,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _studyClock = ReaderStudyClockController(
       createClock: () => StudyClock(
         database: appModel.database,
+        calendar: _activeStatCalendar,
         mediaKind: kActivityMediaBook,
         mediaKey: widget.bookKey,
         title: _session.book?.title ?? widget.bookKey,
@@ -2727,7 +2842,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // v82：子表（阅读位置/揭图）键 = 书稳定 uid，一次解析存进会话。空 uid（不应
     // 出现，v81 回填兜底）视同缺失——相关写入跳过，不拿 bookKey 兜底。换根同时
     // 作废上一本的取章加载器 / 缺图补取 / 字数口径与换表账。
-    _session.beginBook(root: extractRoot, uid: bookRow?.uid);
+    _session.beginBook(
+      root: extractRoot,
+      uid: bookRow?.uid,
+      format: bookRow == null ? null : BookFormat.parseOrEpub(bookRow.format),
+    );
     _session.adoptOnline(
       chapterLoader:
           lnReaderOnlineChapterLoaderFor(
@@ -4819,11 +4938,20 @@ $liveConfigJs
         },
       );
 
-  /// 弹窗回传的裸 ← / → 走与键盘焦点路径同一个 [_resolveReaderArrowKey]（阅读方向 /
-  /// 反转开关校正），再经 [_executeShortcutAction] 关弹窗并翻页；其余 token 交回基类
-  /// （「返回上一级」/「只关词典」= 关整条弹窗栈）。
+  /// 弹窗自己的键（词条导航 / 制卡 / 发音）先在弹窗上执行——阅读器计划里弹窗覆盖层排在
+  /// 页面层之前（BUG-5968）。弹窗回传的裸 ← / → 走与键盘焦点路径同一个
+  /// [_resolveReaderArrowKey]（阅读方向 / 反转开关校正），再经 [_executeShortcutAction]
+  /// 关弹窗并翻页；其余 token 交回基类（「返回上一级」/「只关词典」= 关整条弹窗栈）。
   @override
   bool onDictionaryPopupInputToken(String token) {
+    if (resolveDictionaryPopupInputToken(
+          registry: appModel.shortcutRegistry,
+          token: token,
+          surface: ShortcutSurface.reader,
+        )?.ranOnPopup ??
+        false) {
+      return true;
+    }
     final InputBinding? binding = InputBinding.deserialize(token);
     if (binding != null &&
         binding.modifiers.isEmpty &&
@@ -5260,3 +5388,24 @@ class ReaderLyricsModeHintDialog extends StatelessWidget {
 /// 换章快照淡出时长（经 [fushiMotionDuration] 门控：墨水屏与系统「减弱动态效果」
 /// 下瞬时撤掉，原先只看墨水屏）。
 const Duration _kChapterTransitionFade = Duration(milliseconds: 140);
+
+/// 全书进度（0..1，取两位小数——动态只需百分比粒度，免得逐像素滚动刷新）：前面各章字数 +
+/// 本章已读比例 × 本章字数，除以全书字数。字数还没算出来时为 null。
+double? readerPresenceBookFraction(
+  List<int> chapterCharCounts, {
+  required int chapter,
+  required double chapterProgress,
+}) {
+  if (chapter < 0 || chapter >= chapterCharCounts.length) return null;
+  int total = 0;
+  int before = 0;
+  for (int i = 0; i < chapterCharCounts.length; i++) {
+    total += chapterCharCounts[i];
+    if (i < chapter) before += chapterCharCounts[i];
+  }
+  if (total <= 0) return null;
+  final double read =
+      (before + chapterProgress.clamp(0.0, 1.0) * chapterCharCounts[chapter]) /
+      total;
+  return (read.clamp(0.0, 1.0) * 100).round() / 100;
+}

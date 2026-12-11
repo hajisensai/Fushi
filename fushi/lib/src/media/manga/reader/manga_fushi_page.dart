@@ -35,7 +35,10 @@ import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
     show openTtsVoiceSettingsPage;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
+import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -279,6 +282,57 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   EpubBookRow? _bookRow;
 
+  /// Discord 动态的「在读这部漫画」来源（`presence_hub.dart`）；空闲判定靠本页
+  /// StudyClock 的 touch（studyMediaKey = widget.bookKey，与时钟同一身份）。槽位在
+  /// initState 里登记撤销。
+  final PresenceSlot _presence = PresenceHub.instance.open();
+  final DateTime _presenceStartedAt = DateTime.now();
+
+  /// 把动态对齐到当前作品 / 章 / 页（页级粒度；重复内容由 hub 去重）。回看态、
+  /// 加载失败、本章未下载时不报。在线书架条目的标题报作品名、话号报章号；
+  /// 本地卷报书名（过 display-title 门面）。调用点：翻页（[_onReaderPageChanged]）、
+  /// 换章装上 / 本章未下载 / 装载失败、回看会话变化。
+  void _syncPresence() {
+    if (!mounted) return;
+    final EpubBookRow? row = _bookRow;
+    if (row == null ||
+        _loadFailed ||
+        _chapterNotDownloaded ||
+        _payload == null ||
+        _review.active) {
+      _presence.update(null);
+      return;
+    }
+    final OnlineMangaLibraryEntry? entry = _loader.shelfEntry;
+    final int chapterIndex = _loader.shelfChapterIndex;
+    final OnlineMangaChapter? chapter =
+        entry != null &&
+            chapterIndex >= 0 &&
+            chapterIndex < entry.chapters.length
+        ? entry.chapters[chapterIndex]
+        : null;
+    final int pageCount = _payload?.images.length ?? 0;
+    _presence.update(
+      PresenceActivity(
+        kind: PresenceKind.manga,
+        subject: PresenceBookSubject(row.bookKey),
+        title: entry != null && entry.series.title.trim().isNotEmpty
+            ? entry.series.title.trim()
+            : displayTitleForBook(bookKey: row.bookKey, rawTitle: row.title),
+        progress: PresenceMangaProgress(
+          chapter: mangaPresenceChapterNumber(chapter?.number),
+          page: pageCount > 0
+              ? _nav.currentPage.clamp(0, pageCount - 1) + 1
+              : null,
+          pageCount: pageCount > 0 ? pageCount : null,
+        ),
+        startedAt: _presenceStartedAt,
+        studyMediaKind: kActivityMediaBook,
+        studyMediaKey: widget.bookKey,
+      ),
+    );
+  }
+
   /// 桌面控制通道遥控面（见 [_MangaPageSessionRemote]）。
   late final _MangaPageSessionRemote _sessionRemote = _MangaPageSessionRemote(
     this,
@@ -401,6 +455,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       if (row != null) _bookRow = row;
       _loadFailed = true;
     });
+    _syncPresence();
   }
 
   /// 整卷 / 直读 OCR（任务观察、边看边识别、Lens 闸门、重排候选），见
@@ -602,6 +657,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   @override
   void initState() {
     super.initState();
+    // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
+    onTeardown(_presence.close);
     _frameProbe.start();
     _frameProbeRelease = onTeardown(_frameProbe.stop);
     // 装配点：各子对象共用同一份偏好仓库（经 Provider 取一次，不直取 AppModel）。
@@ -1049,6 +1106,8 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _panels.reset();
     _panels.prewarm();
     _nav.publishCurrentPage();
+    // 换章可能落在同一页号上（页号通知不响）：动态按新章重对一次。
+    _syncPresence();
     // A chapter switch can land on the same page index (no notifier event).
     _companion.syncClaim();
     _companion.publishNow();
@@ -1097,6 +1156,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
       _ocr.clearChapterFlags();
       _chapterNotDownloaded = true;
     });
+    _syncPresence();
   }
 
   @override
@@ -1425,7 +1485,10 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   void reviewHostChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // 回看态不报动态：进出回看都重对一次。
+    _syncPresence();
+    setState(() {});
   }
 
   @override
@@ -1671,6 +1734,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     _companion.publishNow();
     _controllerLookup.onPageChanged();
     _readAloud.onPageChanged(page);
+    _syncPresence();
   }
 
   // ── MangaReaderInputHost ─────────────────────────────────────────────
@@ -2829,4 +2893,12 @@ class _MangaPageSessionRemote implements ReaderSessionRemote {
 
   @override
   Future<bool> goToBookPercent(double percent) async => false;
+}
+
+/// 动态里的话号（原文形态）：12.0 → `12`，12.5 → `12.5`；没有章号时为 null。
+String? mangaPresenceChapterNumber(double? number) {
+  if (number == null || number.isNaN || number.isInfinite) return null;
+  return number == number.roundToDouble()
+      ? number.toInt().toString()
+      : number.toString();
 }

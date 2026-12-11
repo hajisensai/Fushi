@@ -1,6 +1,4 @@
 // tests-for-changes: fushi/lib/**
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 
 import 'initstate_resource_scan.dart';
@@ -22,9 +20,7 @@ import 'initstate_resource_scan.dart';
 /// 零容忍：`lib/` 下出现一处裸挂即红。
 void main() {
   test('生命周期方法挂的外部资源一律经 StateResourceScope 登记（零容忍）', () {
-    final List<RawAttachment> actual = scanLifecycleRawAttachments(
-      Directory('lib'),
-    );
+    final List<RawAttachment> actual = scanLifecycleRawAttachments('lib');
     expect(
       actual.map((RawAttachment a) => a.toString()).toList(),
       isEmpty,

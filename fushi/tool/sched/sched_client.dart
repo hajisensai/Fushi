@@ -10,8 +10,24 @@
 // Which daemon: the checkout's scope (sched_launch.dart schedScope) -- the
 // machine's shared daemon when this checkout's scheduler is the released
 // one, else a private daemon of this checkout. A private client never
-// talks to, retires or replaces the shared daemon; it replaces its own
-// private daemon whenever that runs other code (another source hash).
+// retires or replaces the shared daemon with its own code; it replaces its
+// own private daemon whenever that runs other code (another source hash).
+//
+// Other machines take work only from the shared daemon (generation 40,
+// decision infra-sched-private-daemon-fairness): a private daemon gives
+// none (SchedDaemon.drivesRemotes), so a private client hands every job
+// that may go elsewhere -- one with a snapshot and another machine among
+// its nodes -- to the shared daemon over the delegate wire
+// (sched_protocol.dart kSchedDelegateProtocol, [SchedDelegateLink]), where
+// it queues in the one fair order with everyone else's work and the shared
+// daemon places its batches here or elsewhere like any job's. Leases and
+// jobs pinned here stay with the private daemon. No shared daemon running
+// (or an older generation than origin/develop's): the client starts the
+// released one -- origin/develop's tool/, exported, started by its own
+// `sched.dart ensure` (sched_launch.dart schedEnsureReleased) -- never its
+// own code. The shared daemon refusing the delegation (an older one
+// without it, another delegate protocol): the job runs on this machine
+// only, through the private daemon, and says why.
 //
 // Connect: <state>/sched/endpoint.json names the daemon's loopback port, pid,
 // protocol and generation, plus a random token the connection must present.
@@ -407,6 +423,15 @@ abstract class SchedClient {
     Map<String, String>? environment,
   }) => _connect(purpose: purpose, log: log, environment: environment);
 
+  /// A private checkout's client: leases and jobs pinned to this machine
+  /// go to [own] (its private daemon), every job that may go to another
+  /// machine to the machine's shared daemon through [link] (see the top of
+  /// this file).
+  static SchedClient privateScope({
+    required SchedClient own,
+    required SchedDelegateLink link,
+  }) => _PrivateScopeClient(own, link);
+
   /// Off mode (CI / FUSHI_HEAVY=off / nested): the reason, else null.
   String? get off;
 
@@ -474,8 +499,44 @@ Future<SchedClient> _connect({
   if (skip != null) return _OffClient(skip);
   final String? toolDir = schedToolDir();
   final SchedScope scope = schedScope(environment: env, toolDir: toolDir);
-  final Directory state = scope.stateDir;
   if (!scope.shared) log?.call('sched: ${scope.why}');
+  final String? found = toolDir == null
+      ? heavyOffloadConfig(env, '.')
+      : heavyOffloadConfig(env, Directory(toolDir).parent.path);
+  // Absolute: the daemon's working directory is not this one.
+  final String? distConfig = found == null ? null : File(found).absolute.path;
+  final SchedClient own = await _connectScope(
+    scope: scope,
+    toolDir: toolDir,
+    purpose: purpose,
+    env: env,
+    distConfig: distConfig,
+    log: log,
+  );
+  if (scope.shared) return own;
+  return SchedClient.privateScope(
+    own: own,
+    link: SchedDelegateLink(
+      heavyDir: scope.heavyDir,
+      toolDir: toolDir,
+      environment: env,
+      distConfig: distConfig,
+      log: log,
+    ),
+  );
+}
+
+/// Connects to [scope]'s daemon, starting it (or a newer build of it) when
+/// needed.
+Future<SchedClient> _connectScope({
+  required SchedScope scope,
+  required String? toolDir,
+  required String purpose,
+  required Map<String, String> env,
+  required String? distConfig,
+  void Function(String line)? log,
+}) async {
+  final Directory state = scope.stateDir;
   // A private daemon must run this checkout's code: another build of it
   // (the branch moved on) is replaced, like an older generation.
   final String? ownHash = scope.shared || toolDir == null
@@ -485,11 +546,6 @@ Future<SchedClient> _connect({
       e.proto == kSchedProtocol &&
       e.generation >= kSchedGeneration &&
       (ownHash == null || e.hash == ownHash);
-  final String? found = toolDir == null
-      ? heavyOffloadConfig(env, '.')
-      : heavyOffloadConfig(env, Directory(toolDir).parent.path);
-  // Absolute: the daemon's working directory is not this one.
-  final String? distConfig = found == null ? null : File(found).absolute.path;
   Object? lastProblem;
   for (int attempt = 0; attempt < 4; attempt++) {
     final SchedEndpoint? ep = SchedEndpoint.read(state);
@@ -529,6 +585,7 @@ Future<SchedClient> _connect({
         log: log,
         heavyDir: scope.heavyDir,
         idleExit: scope.shared ? null : kSchedPrivateIdleExit,
+        private: !scope.shared,
       );
     } on Object catch (e) {
       lastProblem = e;
@@ -536,6 +593,251 @@ Future<SchedClient> _connect({
     }
   }
   throw StateError('sched: could not connect to the scheduler: $lastProblem');
+}
+
+/// The daemon whose endpoint is in [stateDir], connected for [purpose], or
+/// null when none answers; never starts one.
+Future<SchedClient?> schedConnectAt(
+  Directory stateDir, {
+  required String purpose,
+  String? distConfig,
+}) async {
+  final SchedEndpoint? ep = SchedEndpoint.read(stateDir);
+  if (ep == null) return null;
+  return (await _hello(ep, purpose, distConfig)).client;
+}
+
+/// The machine's shared daemon (`<heavyDir>/sched`) over a delegate
+/// session, or null when none answers or it refuses; never starts one
+/// (`heavy.dart --status` of a private checkout).
+Future<SchedClient?> schedDelegateExisting(Directory heavyDir) async {
+  final SchedEndpoint? ep = SchedEndpoint.read(
+    Directory('${heavyDir.path}/sched'),
+  );
+  if (ep == null) return null;
+  return (await _helloDelegate(ep, null)).client;
+}
+
+/// Whether [r] may run on another machine: it has a snapshot to send and
+/// its nodes (all, when unset) name one besides this machine.
+bool schedJobMayGoElsewhere(SchedJobRequest r) =>
+    r.snapshot != null &&
+    (r.nodes == null || r.nodes!.any((String n) => n != kSchedLocalNode));
+
+/// [r] pinned to this machine: no snapshot, so no daemon sends it
+/// elsewhere.
+SchedJobRequest schedJobHereOnly(SchedJobRequest r) => SchedJobRequest(
+  kind: r.kind,
+  label: r.label,
+  cwd: r.cwd,
+  worktreeRoot: r.worktreeRoot,
+  units: r.units,
+  work: r.work,
+  localBookMb: r.localBookMb,
+  localBookMeasured: r.localBookMeasured,
+  localCapMb: r.localCapMb,
+  localAllowed: r.localAllowed,
+  flutterVersion: r.flutterVersion,
+  prepareKey: r.prepareKey,
+  nodes: r.nodes,
+  light: r.light,
+  worktreeExclusive: r.worktreeExclusive,
+  runKey: r.runKey,
+  waitMax: r.waitMax,
+  maxRun: r.maxRun,
+);
+
+/// Starts the released scheduler as the machine's shared daemon unless a
+/// current one already runs (sched_launch.dart schedEnsureReleased).
+typedef SchedEnsureReleasedFn =
+    Future<void> Function({
+      required String toolDir,
+      required Directory heavyDir,
+      required Map<String, String> environment,
+      required String? distConfig,
+      void Function(String line)? log,
+    });
+
+/// What a delegate hello came to.
+typedef SchedDelegateHello = ({
+  SchedClient? client,
+
+  /// The answering daemon's generation (null: nothing answered).
+  int? generation,
+  String? why,
+});
+
+/// A private checkout's way to the machine's shared daemon: one delegate
+/// session (hello purpose kSchedDelegatePurpose), opened at the first job
+/// that may go to another machine and kept for the client's life. Opening
+/// it starts the released scheduler when no shared daemon answers, or when
+/// the one that does is older than the released generation (origin/develop
+/// sched_generation.json): that is the daemon a released checkout would
+/// start, never this checkout's own code. A shared daemon that answers and
+/// refuses (no delegation in its generation, another delegate protocol)
+/// leaves [link] without a client and with the reason.
+class SchedDelegateLink {
+  SchedDelegateLink({
+    required this.heavyDir,
+    required this.toolDir,
+    required this.environment,
+    required this.distConfig,
+    this.log,
+    SchedReleased? Function(String toolDir)? released,
+    SchedEnsureReleasedFn? ensureReleased,
+  }) : _released = released ?? schedReadReleased,
+       _ensureReleased = ensureReleased ?? schedEnsureReleased;
+
+  /// The machine's heavy directory: the shared daemon's state is its
+  /// `sched/`.
+  final Directory heavyDir;
+
+  /// This checkout's tool/ (null: no released scheduler can be started
+  /// from here).
+  final String? toolDir;
+  final Map<String, String> environment;
+  final String? distConfig;
+  final void Function(String line)? log;
+  final SchedReleased? Function(String toolDir) _released;
+  final SchedEnsureReleasedFn _ensureReleased;
+
+  Future<SchedDelegateHello>? _link;
+
+  /// The session, opened once; its [SchedDelegateHello.why] says why there
+  /// is none.
+  Future<SchedDelegateHello> link() => _link ??= _open();
+
+  /// The session when [link] has been opened and has one.
+  Future<SchedClient?> get opened async =>
+      _link == null ? null : (await _link!).client;
+
+  Directory get _sharedState => Directory('${heavyDir.path}/sched');
+
+  Future<SchedDelegateHello> _open() async {
+    final SchedDelegateHello first = await _hello();
+    if (first.client != null) return first;
+    final String? tool = toolDir;
+    final SchedReleased? rel = tool == null ? null : _released(tool);
+    final int? answered = first.generation;
+    final bool start =
+        answered == null || (rel != null && answered < rel.generation);
+    if (!start) return first;
+    if (tool == null || rel == null) {
+      return (
+        client: null,
+        generation: answered,
+        why:
+            '${first.why}; the released scheduler cannot be started from '
+            'here ($kSchedReleasedRef:$kSchedGenerationFile cannot be read)',
+      );
+    }
+    log?.call(
+      'sched: starting the released scheduler (generation '
+      '${rel.generation}, $kSchedReleasedRef) for the jobs that may go to '
+      'other machines',
+    );
+    try {
+      await _ensureReleased(
+        toolDir: tool,
+        heavyDir: heavyDir,
+        environment: environment,
+        distConfig: distConfig,
+        log: log,
+      );
+    } on Object catch (e) {
+      return (
+        client: null,
+        generation: answered,
+        why: 'the released scheduler did not start: $e',
+      );
+    }
+    return _hello();
+  }
+
+  Future<SchedDelegateHello> _hello() async {
+    final SchedEndpoint? ep = SchedEndpoint.read(_sharedState);
+    if (ep == null) {
+      return (client: null, generation: null, why: 'no shared scheduler runs');
+    }
+    return _helloDelegate(ep, distConfig);
+  }
+}
+
+/// A delegate hello to [ep] (kSchedDelegatePurpose): accepted whatever this
+/// client's generation when the daemon speaks kSchedDelegateProtocol.
+Future<SchedDelegateHello> _helloDelegate(
+  SchedEndpoint ep,
+  String? distConfig,
+) async {
+  final Socket socket;
+  try {
+    socket = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      ep.port,
+      timeout: const Duration(seconds: 3),
+    );
+  } on Object catch (e) {
+    return (
+      client: null,
+      generation: null,
+      why: 'the shared scheduler does not answer on port ${ep.port}: $e',
+    );
+  }
+  final SchedWire wire = SchedWire(socket);
+  final _Router router = _Router(wire);
+  wire.send(
+    schedMessage('hello', <String, Object?>{
+      'proto': kSchedProtocol,
+      'generation': kSchedGeneration,
+      'token': ep.token,
+      'pid': pid,
+      'purpose': kSchedDelegatePurpose,
+      'distConfig': distConfig,
+      'delegate': kSchedDelegateProtocol,
+    }),
+  );
+  final Map<String, Object?>? first = await router.first.timeout(
+    const Duration(seconds: 15),
+    onTimeout: () => null,
+  );
+  final int? generation = first?['generation'] as int?;
+  if (first != null &&
+      first['t'] == 'welcome' &&
+      first['delegate'] == kSchedDelegateProtocol) {
+    final _DaemonClient client = _DaemonClient(
+      wire,
+      '${first['session']}',
+      first['pid'] as int? ?? ep.pid,
+    );
+    router.onMessage = client._onMessage;
+    return (client: client, generation: generation, why: null);
+  }
+  await wire.close();
+  if (first == null) {
+    return (
+      client: null,
+      generation: null,
+      why: 'the shared scheduler did not answer hello',
+    );
+  }
+  if (first['why'] == 'retiring') {
+    // On its way out (it drops its endpoint): as good as none running, so
+    // the released one is started (SchedDelegateLink._open).
+    return (
+      client: null,
+      generation: null,
+      why: 'the shared scheduler (pid ${ep.pid}) is retiring',
+    );
+  }
+  return (
+    client: null,
+    generation: generation,
+    why:
+        'the shared scheduler (pid ${ep.pid}, generation $generation) takes '
+        'no delegated job from this checkout (delegate protocol '
+        '$kSchedDelegateProtocol): '
+        '${first['t'] == 'welcome' ? 'it does not speak the delegate protocol' : first['why']}',
+  );
 }
 
 /// What a hello came to: a [client], or why not.
@@ -1144,6 +1446,157 @@ class _DaemonJob implements SchedJobHandle {
   void cancel() {
     if (_finished) return;
     _client._send(schedMessage('cancel', <String, Object?>{'id': id}));
+  }
+}
+
+/// A private checkout's client ([SchedClient.privateScope]).
+class _PrivateScopeClient implements SchedClient {
+  _PrivateScopeClient(this._own, this._link);
+
+  final SchedClient _own;
+  final SchedDelegateLink _link;
+  SchedClient? _shared;
+  int _seq = 0;
+
+  @override
+  String? get off => _own.off;
+
+  /// Either session lost: the entry connects again (both anew).
+  @override
+  bool get lost => _own.lost || (_shared?.lost ?? false);
+
+  @override
+  Future<SchedLease> lease(
+    SchedLeaseRequest request, {
+    void Function(SchedQueued update)? onQueue,
+  }) => _own.lease(request, onQueue: onQueue);
+
+  @override
+  SchedJobHandle submit(SchedJobRequest r) {
+    if (!schedJobMayGoElsewhere(r)) return _own.submit(r);
+    return _DeferredJob(
+      'd${++_seq}',
+      _link.link().then((SchedDelegateHello h) {
+        final SchedClient? shared = h.client;
+        if (shared != null) {
+          _shared = shared;
+          return (handle: shared.submit(r), note: null);
+        }
+        return (
+          handle: _own.submit(schedJobHereOnly(r)),
+          note:
+              'other machines are not used: ${h.why}; this job runs on this '
+              'machine only (a private scheduler gives other machines no '
+              'work)',
+        );
+      }),
+    );
+  }
+
+  @override
+  Future<SchedStatus> status() async {
+    final SchedStatus own = await _own.status();
+    final SchedClient? shared = await _link.opened;
+    if (shared == null) return own;
+    return SchedStatus(<String>[
+      ...own.lines,
+      'the shared scheduler (jobs this checkout handed to it):',
+      ...(await shared.status()).lines,
+    ]);
+  }
+
+  @override
+  Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async {
+    final SchedClient? shared = (await _link.link()).client;
+    if (shared == null) {
+      return <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
+    }
+    _shared = shared;
+    return shared.placeable(r);
+  }
+
+  @override
+  Future<void> close() async {
+    await _own.close();
+    final SchedClient? shared = await _link.opened;
+    await shared?.close();
+  }
+}
+
+/// A job whose handle comes once its daemon is known ([_PrivateScopeClient]
+/// opens the delegate session first): events are forwarded as they come,
+/// calls are passed on in the order they were made.
+class _DeferredJob implements SchedJobHandle {
+  _DeferredJob(this.id, Future<({SchedJobHandle handle, String? note})> inner) {
+    _inner = inner.then(
+      (({SchedJobHandle handle, String? note}) x) {
+        final String? note = x.note;
+        if (note != null) _ctl.add(SchedNote(note));
+        x.handle.events.listen((SchedJobEvent e) {
+          if (e is SchedJobEnded) _finished = true;
+          _ctl.add(e);
+        }, onDone: () => unawaited(_ctl.close()));
+        return x.handle;
+      },
+      onError: (Object e, StackTrace st) {
+        _finished = true;
+        _ctl.add(SchedJobEnded(SchedFailed('$e')));
+        unawaited(_ctl.close());
+        return Future<SchedJobHandle>.error(e, st);
+      },
+    );
+    // Its error is the job's end above; calls made after it go nowhere.
+    unawaited(_inner.then((_) {}, onError: (Object _) {}));
+  }
+
+  @override
+  final String id;
+  final StreamController<SchedJobEvent> _ctl =
+      StreamController<SchedJobEvent>();
+  late final Future<SchedJobHandle> _inner;
+  bool _finished = false;
+
+  @override
+  Stream<SchedJobEvent> get events => _ctl.stream;
+
+  void _then(void Function(SchedJobHandle h) call) => unawaited(
+    _inner.then((SchedJobHandle h) {
+      try {
+        call(h);
+      } on StateError {
+        // The job ended on its way here (more() after its end): as late
+        // as a call made after it.
+      }
+    }, onError: (Object _) {}),
+  );
+
+  @override
+  void localDone(
+    String task, {
+    int? exitCode,
+    Duration? ran,
+    int? peakMb,
+    String? infra,
+  }) => _then(
+    (SchedJobHandle h) => h.localDone(
+      task,
+      exitCode: exitCode,
+      ran: ran,
+      peakMb: peakMb,
+      infra: infra,
+    ),
+  );
+
+  @override
+  void more(List<SchedUnit> units, {Map<int, String> avoid = const {}}) {
+    if (_finished) throw StateError('job $id is over; more() comes too late');
+    _then((SchedJobHandle h) => h.more(units, avoid: avoid));
+  }
+
+  @override
+  void cancel() {
+    if (_finished) return;
+    _then((SchedJobHandle h) => h.cancel());
   }
 }
 

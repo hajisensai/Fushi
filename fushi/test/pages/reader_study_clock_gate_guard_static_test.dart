@@ -227,7 +227,7 @@ void main() {
       // （SessionBookInfo）各填一处，填的都是转手来的那个值。
       final String resolve = methodBody(
         launcher,
-        'Future<AudiobookSessionStartRequest?> resolve(String bookKey)',
+        'Future<AudiobookLaunchResult> resolve(String bookKey)',
       );
       expect(
         'statsMediaKey: bookKey'.allMatches(resolve),
