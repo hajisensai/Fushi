@@ -8,7 +8,9 @@
 //   GET    /v1/decisions/:id                      单条
 //   POST   /v1/decisions          {items:[…]}     写入待拍事项（同 id 已存在的跳过、不覆盖）→ {inserted, skipped}
 //   POST   /v1/decisions/:id/notes   {text}       以 Claude 身份留言（记下签发密钥的开发者）
-//   POST   /v1/decisions/:id/close   {state: done|dropped, text}  结单 / 撤回
+//   POST   /v1/decisions/:id/close   {state: done|dropped, text}  结单 / 撤回（同一批里解除等着本条的父项并给它们留言）
+//   POST   /v1/decisions/:id/block   {on|external|ask:{title, choices?}, text}  挂等待（迁移 0033）→ {blocked_on, child}
+//   POST   /v1/decisions/:id/unblock {text}       解除等待 → {was}
 //   POST   /v1/decisions/:id/verdict {v}          按开发者留言校正决定（do|skip|…|choice:<key>；与 CLI 一样记为无署名）
 //   POST   /v1/decisions/:id/files?name=<文件名>   请求体 = 文件原始字节，附一个附件（≤ 10 MB，每条 ≤ 10 个）
 //   GET    /v1/decisions/:id/files/:n             取第 n 个附件
@@ -24,9 +26,10 @@ import { ANY } from './router.js';
 import { isDeveloper } from './roles.js';
 import { API_KEY_LIMITS, apiKeyAccount, createApiKey, listApiKeys, revokeApiKey } from './api_keys.js';
 import {
-  ADD_NOTE_SQL, CLOSE_DECISION_SQL, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS, INSERT_DECISION_SQL, SET_VERDICT_SQL,
-  cleanDecisionText, decisionFileResponse, decisionFileType, decisionMigrationFields, decisionStage, getDecision,
-  insertDecisionArgs, listDecisions, normalizeDecision, parseChoices, parseDecisionFiles, revokeDecisionFileShare, shareDecisionFile,
+  ADD_NOTE_SQL, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS, INSERT_DECISION_SQL, SET_VERDICT_SQL,
+  blockDecisionPlan, cleanDecisionText, closeDecisionPlan, decisionFileResponse, decisionFileType, decisionMigrationFields, decisionReader,
+  decisionStage, getDecision, insertDecisionArgs, listDecisions, normalizeDecision, parseChoices, parseDecisionFiles,
+  revokeDecisionFileShare, runDecisionPlan, shareDecisionFile, unblockDecisionPlan,
 } from './decisions.js';
 
 export const DECISION_KEY_PREFIX = 'fdk_';
@@ -112,11 +115,13 @@ export function decisionKeyAccount(env, request, now) {
  * 个人密钥能拿到的事项字段白名单。listDecisions / getDecision 是网页与 wrangler CLI 共用的完整行，
  * 联表带着关联反馈的标题 / 正文 / 附件（feedback_*）和拍板人账户 id（verdict_by）；密钥的约定是
  * 碰不到反馈和账户数据，所以这里按白名单逐字段挑，新加的列不在名单里就不出去。
- * verdict_nick / 留言 nick 是拍板台上本来就展示的开发者署名，claude_at 是 CLI 算 stage 要用的。
+ * verdict_nick / 留言 nick 是拍板台上本来就展示的开发者署名，claude_at / blocked_on 是 CLI 算 stage 要用的；
+ * blocked_title / blocking 是拍板台内部的事项标题（所等子事项、仍在等本条的父项）。
  */
 const API_ITEM_FIELDS = Object.freeze([
   'id', 'kind', 'title', 'ask', 'pros', 'cons', 'choices', 'source', 'original', 'rec', 'state', 'resolution',
   'verdict', 'choice', 'verdict_at', 'verdict_nick', 'claude_at', 'files', 'created_at', 'updated_at',
+  'blocked_on', 'blocked_at', 'blocked_note', 'blocked_title', 'blocking',
 ]);
 const API_NOTE_FIELDS = Object.freeze(['id', 'author', 'nick', 'body', 'created_at']);
 
@@ -222,6 +227,18 @@ function nonce() {
 const APPEND_AGENT_FILE_SQL = `UPDATE decisions SET files = json_insert(COALESCE(files, '[]'), '$[#]', json(?2)), updated_at = ?3
   WHERE id = ?1 AND state = 'open' AND json_array_length(COALESCE(files, '[]')) < ?4`;
 
+/**
+ * 执行挂 / 解等待的写计划；关键那条没改到行（读完之后别人抢先改了）→ 409 block_conflict。
+ * batch 是一个事务，其余语句都带同样的条件，不命中时一并不生效。
+ * @param {object} env
+ * @param {import('./decisions.js').DecisionWritePlan} r
+ */
+async function checkedRun(env, r) {
+  const res = await runDecisionPlan(env, r.plan);
+  const hit = res[r.check];
+  if (!hit || !hit.meta || hit.meta.changes !== 1) throw new HttpError(409, 'block_conflict', '这条刚被别人改了，重读后再试');
+}
+
 /** 删附件的乐观锁：files 列仍是读到的那一份才写，并发改动 → 409。 */
 const REPLACE_FILES_SQL = 'UPDATE decisions SET files = ?2, updated_at = ?3 WHERE id = ?1 AND files = ?4';
 
@@ -272,12 +289,23 @@ async function routeDecisionsApi(request, env, url, now, dev) {
   }
   if ((m = /^\/v1\/decisions\/([A-Za-z0-9_-]{1,40})\/close$/.exec(path)) && method === 'POST') {
     const body = await readJson(request, SMALL_BODY_MAX);
-    if (body.state !== 'done' && body.state !== 'dropped') throw new HttpError(400, 'bad_state');
-    const text = invalid(() => cleanDecisionText(body.text, DECISION_LIMITS.resolutionMax, '处理结果'));
-    if (!text) throw new HttpError(400, 'invalid', '结单要写处理结果');
+    const plan = closeDecisionPlan(m[1], body.state, body.text, now, dev.id);
     await existing(env, m[1]);
-    await env.DB.prepare(CLOSE_DECISION_SQL).bind(m[1], body.state, text, now).run();
+    await runDecisionPlan(env, plan);
     return json({ ok: true }, 200, noStore);
+  }
+  if ((m = /^\/v1\/decisions\/([A-Za-z0-9_-]{1,40})\/block$/.exec(path)) && method === 'POST') {
+    const body = await readJson(request, SMALL_BODY_MAX);
+    const target = { on: body.on, external: body.external, ask: body.ask };
+    const r = await blockDecisionPlan(decisionReader(env), m[1], target, body.text, now, dev.id);
+    await checkedRun(env, r);
+    return json({ ok: true, blocked_on: r.blockedOn, child: r.child }, 200, noStore);
+  }
+  if ((m = /^\/v1\/decisions\/([A-Za-z0-9_-]{1,40})\/unblock$/.exec(path)) && method === 'POST') {
+    const body = await readJson(request, SMALL_BODY_MAX);
+    const r = await unblockDecisionPlan(decisionReader(env), m[1], body.text, now, dev.id);
+    await checkedRun(env, r);
+    return json({ ok: true, was: r.was }, 200, noStore);
   }
   if ((m = /^\/v1\/decisions\/([A-Za-z0-9_-]{1,40})\/verdict$/.exec(path)) && method === 'POST') {
     const body = await readJson(request, SMALL_BODY_MAX);
