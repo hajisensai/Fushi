@@ -77,6 +77,7 @@ add_library(fushidicts STATIC
     fushidicts_src/hash/union_filter.cpp
     fushidicts_src/hash/key_index.cpp
     fushidicts_src/hash/dict_index.cpp
+    fushidicts_src/hash/headword_index.cpp
     fushidicts_src/importer.cpp
     fushidicts_src/memory/memory.cpp
     fushidicts_src/zip/zip.cpp
@@ -93,6 +94,7 @@ add_library(fushidicts STATIC
     fushidicts_src/scan/ruby_reading.cpp
     fushidicts_src/deinflector.cpp
     fushidicts_src/query.cpp
+    fushidicts_src/headword_browser.cpp
     fushidicts_src/lookup.cpp
     fushidicts_src/tokenize.cpp
     fushidicts_src/util/redirect_glossary.cpp

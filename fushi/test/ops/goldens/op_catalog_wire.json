@@ -80,11 +80,6 @@
     "POST /api/admin/library/curate/links/music",
     "GET /api/admin/library/agent/map",
     "POST /api/admin/library/agent/changes",
-    "GET /api/admin/dictionary-pack",
-    "POST /api/admin/dictionary-pack/download",
-    "POST /api/admin/dictionary-pack/cancel",
-    "DELETE /api/admin/dictionary-pack",
-    "POST /api/admin/dictionary-pack/import",
     "GET /api/admin/dictionaries",
     "PUT /api/admin/dictionaries/:name",
     "DELETE /api/admin/dictionaries/:name",
@@ -107,6 +102,8 @@
     "POST /api/admin/anki/pending/discard-failed",
     "POST /api/admin/anki/pending/:id/retry",
     "DELETE /api/admin/anki/pending/:id",
+    "GET /api/admin/dictionaries/headwords",
+    "GET /api/admin/dictionaries/article",
     "GET /api/admin/settings",
     "GET /api/admin/settings/:key",
     "PUT /api/admin/settings/:key",
@@ -2024,155 +2021,6 @@
       },
       "needsConfirmation": false
     },
-    "dict.pack.cancel": {
-      "describe": {
-        "id": "dict.pack.cancel",
-        "summary": "Pause the recommended pack download (the partial file is kept). Undo resumes it.",
-        "method": "POST",
-        "path": "/api/admin/dictionary-pack/cancel",
-        "risk": "write",
-        "undoable": true,
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": false
-    },
-    "dict.pack.discard": {
-      "describe": {
-        "id": "dict.pack.discard",
-        "summary": "Delete the paused, partially downloaded recommended pack file from disk.",
-        "method": "DELETE",
-        "path": "/api/admin/dictionary-pack",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "confirm",
-            "type": "boolean",
-            "description": "User confirmed deleting the partial download.",
-            "userGate": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": true
-    },
-    "dict.pack.download": {
-      "describe": {
-        "id": "dict.pack.download",
-        "summary": "Start (or resume) downloading the recommended pack in the background; poll dict.pack.status. Undo cancels the download (the partial file is kept for resuming).",
-        "method": "POST",
-        "path": "/api/admin/dictionary-pack/download",
-        "risk": "write",
-        "undoable": true,
-        "params": [
-          {
-            "name": "wait",
-            "type": "boolean",
-            "description": "Block until the download finishes (can take hours)."
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "wait": {
-            "type": "boolean",
-            "description": "Block until the download finishes (can take hours)."
-          }
-        },
-        "required": []
-      },
-      "needsConfirmation": false
-    },
-    "dict.pack.import": {
-      "describe": {
-        "id": "dict.pack.import",
-        "summary": "Import the downloaded recommended pack (a Fushi backup) by merging or replacing data; the app restarts when done.",
-        "method": "POST",
-        "path": "/api/admin/dictionary-pack/import",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "mode",
-            "type": "string",
-            "description": "merge keeps existing data; replace overwrites it.",
-            "required": true,
-            "enum": [
-              "merge",
-              "replace"
-            ]
-          },
-          {
-            "name": "categories",
-            "type": "stringList",
-            "description": "Backup categories to import; default all in the pack."
-          },
-          {
-            "name": "importSettings",
-            "type": "boolean",
-            "description": "Also import settings from the pack."
-          },
-          {
-            "name": "confirm",
-            "type": "boolean",
-            "description": "User confirmed importing the pack.",
-            "userGate": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "mode": {
-            "type": "string",
-            "description": "merge keeps existing data; replace overwrites it.",
-            "enum": [
-              "merge",
-              "replace"
-            ]
-          },
-          "categories": {
-            "type": "array",
-            "description": "Backup categories to import; default all in the pack.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "importSettings": {
-            "type": "boolean",
-            "description": "Also import settings from the pack."
-          }
-        },
-        "required": [
-          "mode"
-        ]
-      },
-      "needsConfirmation": true
-    },
-    "dict.pack.status": {
-      "describe": {
-        "id": "dict.pack.status",
-        "summary": "Status of the recommended pack (dictionaries + pronunciation audio, about 9.5 GB): download stage, progress, whether it is ready to import.",
-        "method": "GET",
-        "path": "/api/admin/dictionary-pack",
-        "risk": "read",
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": false
-    },
     "dict.recommended.list": {
       "describe": {
         "id": "dict.recommended.list",
@@ -2445,6 +2293,137 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "dictionary.article.get": {
+      "describe": {
+        "id": "dictionary.article.get",
+        "summary": "Full entry for one headword of one dictionary: every record under that key, as plain text with markup stripped (optionally the HTML too). The key must match exactly; find it with dictionary.headwords.search.",
+        "method": "GET",
+        "path": "/api/admin/dictionaries/article",
+        "risk": "read",
+        "params": [
+          {
+            "name": "dictionary",
+            "type": "string",
+            "description": "Dictionary name (from dictionary.headwords.search).",
+            "required": true
+          },
+          {
+            "name": "headword",
+            "type": "string",
+            "description": "Exact headword key as returned by dictionary.headwords.search.",
+            "required": true
+          },
+          {
+            "name": "maxChars",
+            "type": "integer",
+            "description": "Cap on returned text, all records together (default 4000, max 50000)."
+          },
+          {
+            "name": "html",
+            "type": "boolean",
+            "description": "Also return each record's raw HTML (not truncated)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "dictionary": {
+            "type": "string",
+            "description": "Dictionary name (from dictionary.headwords.search)."
+          },
+          "headword": {
+            "type": "string",
+            "description": "Exact headword key as returned by dictionary.headwords.search."
+          },
+          "maxChars": {
+            "type": "integer",
+            "description": "Cap on returned text, all records together (default 4000, max 50000)."
+          },
+          "html": {
+            "type": "boolean",
+            "description": "Also return each record's raw HTML (not truncated)."
+          }
+        },
+        "required": [
+          "dictionary",
+          "headword"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "dictionary.headwords.search": {
+      "describe": {
+        "id": "dictionary.headwords.search",
+        "summary": "Search the headword lists of imported dictionaries (like the dictionary browse view): per dictionary, the matching headwords in dictionary order with a total count. Only dictionaries whose headword index is ready are searched; \"notReady\" lists the rest. Read the full entry with dictionary.article.get.",
+        "method": "GET",
+        "path": "/api/admin/dictionaries/headwords",
+        "risk": "read",
+        "params": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\".",
+            "required": true
+          },
+          {
+            "name": "match",
+            "type": "string",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "enum": [
+              "prefix",
+              "exact",
+              "suffix",
+              "contains"
+            ]
+          },
+          {
+            "name": "dictionaries",
+            "type": "stringList",
+            "description": "Dictionary names to search, in this order. Omit for every enabled term dictionary in the user's order. In an HTTP query string, give one value with the names separated by newlines."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Headwords per dictionary (default 20, max 200)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\"."
+          },
+          "match": {
+            "type": "string",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "enum": [
+              "prefix",
+              "exact",
+              "suffix",
+              "contains"
+            ]
+          },
+          "dictionaries": {
+            "type": "array",
+            "description": "Dictionary names to search, in this order. Omit for every enabled term dictionary in the user's order. In an HTTP query string, give one value with the names separated by newlines.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Headwords per dictionary (default 20, max 200)."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "needsConfirmation": false
     },
     "disc.list": {
       "describe": {

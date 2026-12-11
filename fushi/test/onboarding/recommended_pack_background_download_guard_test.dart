@@ -12,10 +12,13 @@ import '../helpers/source_guard.dart';
 /// `_packCancelToken?.cancel()`。于是「点下载 → 走下一步 → 走完向导」这条最普通
 /// 的路径上，向导一 pop 就把 9.5 GB 的下载静默掐断，用户既没被告知、也没有任何
 /// 地方还能看到它。所以这里守三件事：
-/// 1. 向导页自己不再持有取消令牌/下载器（否则「后台下载」随时可能被 dispose 掐断）；
+/// 1. 向导页自己不持有取消令牌/下载器（否则「后台下载」随时可能被 dispose 掐断）；
 /// 2. 任务的所有权在 `AppModel` 上的 controller 里；
-/// 3. 存在一个**不依赖向导**的可见入口（设置 → 通用 › 性能与上手那一行），否则「在后台跑」
-///    等于没跑。
+/// 3. 存在一个**不依赖向导**的可见入口（首页迷你条），否则「在后台跑」等于没跑。
+///
+/// 2026-12-10 用户拍板：推荐包走整份备份导入、不安全，新手引导里的推荐包步骤、
+/// 设置 › 通用里的下载行、CLI / 控制通道的 dict pack-* 全部下线（代码留着以备加回）；
+/// 向导页从此不再碰推荐包下载，第 1 条照样守着，防止将来加回时重走 BUG-2097 的形状。
 void main() {
   String read(String relativePath) =>
       maskCommentsAndStrings(File(relativePath).readAsStringSync());
@@ -23,14 +26,7 @@ void main() {
   const String wizardPath =
       'lib/src/pages/implementations/onboarding_wizard_page.dart';
   const String appModelPath = 'lib/src/models/app_model.dart';
-  const String systemSchemaPath =
-      'lib/src/settings/settings_schema_system.dart';
-  const String generalSchemaPath =
-      'lib/src/settings/settings_schema_general.dart';
-  const String schemaWidgetsPath =
-      'lib/src/settings/settings_schema_widgets.dart';
   const String homePagePath = 'lib/src/pages/implementations/home_page.dart';
-  const String settingsHomePath = 'lib/src/settings/settings_home_page.dart';
   const String controllerPath =
       'lib/src/onboarding/recommended_pack_download_controller.dart';
 
@@ -48,11 +44,6 @@ void main() {
       isFalse,
       reason: '下载器实例必须由 app 级 controller 持有，页面只是视图',
     );
-    expect(
-      code.contains('_packController.start('),
-      isTrue,
-      reason: '下载入口必须走 app 级 controller，页面不再自己发起',
-    );
   });
 
   test('推荐包下载任务的所有权挂在 AppModel 上', () {
@@ -66,41 +57,6 @@ void main() {
       code.contains('recommendedPackDownloadController.dispose()'),
       isTrue,
       reason: 'app 级 controller 必须在 AppModel.dispose 里收口',
-    );
-  });
-
-  test('存在一个不依赖新手引导的进度入口，且随阶段实时显隐', () {
-    final String schema = read(systemSchemaPath);
-    expect(
-      schema.contains('RecommendedPackDownloadRow('),
-      isTrue,
-      reason: '「在后台下载」如果没有任何地方看得到，等于没在下载',
-    );
-    expect(
-      schema.contains('recommendedPackDownloadController'),
-      isTrue,
-      reason: '设置里那一行必须读同一个 app 级 controller，不能自建状态',
-    );
-    // 下载阶段是异步事件：那一行所在分组经 liveListenable 声明它，分组组件
-    // 自己订阅（ListenableBuilder 随组件卸载自动摘掉订阅）。不订阅那一行就停在
-    // 进页面那一刻的旧状态。行的构造在系统 schema 里，挂载它的分组在通用页，
-    // 所以订阅必须出现在**挂这一行的那个分组**里，而不是随便哪个分组。
-    final String general = read(generalSchemaPath);
-    final Match? subscribed = RegExp(
-      r'liveListenable:[^;]*recommendedPackDownloadController\s*\.stage'
-      r'[\s\S]*?items:[^\]]*buildRecommendedPackDownloadItem\(\)',
-    ).firstMatch(general);
-    expect(subscribed, isNotNull, reason: '下载阶段是异步事件，不订阅它那一行就停在进页面那一刻的旧状态');
-    expect(
-      subscribed!.group(0)!.contains('SettingsSection('),
-      isFalse,
-      reason: '订阅与推荐包那一行必须在同一个分组里',
-    );
-    final String widgets = read(schemaWidgetsPath);
-    expect(
-      widgets.contains('section.liveListenable'),
-      isTrue,
-      reason: '分组组件必须订阅 liveListenable，否则声明了也没人听',
     );
   });
 
@@ -161,25 +117,6 @@ void main() {
         reason: '$wideLayout 必须用共用的宽屏内容区，否则这套布局看不见迷你条',
       );
     }
-  });
-
-  test('设置页宽屏内联路径同样订阅下载阶段', () {
-    // 宽屏（>=720，桌面主用形态）详情是内联渲染的：订阅落在两条路径共用的分组
-    // 组件（SettingsSchemaSection）里，内联与 push 出去的详情页同一份订阅；宿主页
-    // 不得再各自整页 setState（那会让日志 / 下载事件逐帧重建整页设置行）。
-    final String settingsHome = read(settingsHomePath);
-    expect(
-      settingsHome.contains('MaterialSettingsRenderer'),
-      isTrue,
-      reason: '宽屏内联详情必须走共享渲染器（经 SettingsSchemaSection 订阅）',
-    );
-    expect(
-      settingsHome.contains(
-        'recommendedPackDownloadController.stage.addListener',
-      ),
-      isFalse,
-      reason: '宿主页整页订阅会把每次阶段变化放大成整页重建；订阅归分组组件',
-    );
   });
 
   test('状态机认得「盘上有半截但没在下」这一态', () {

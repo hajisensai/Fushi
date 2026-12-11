@@ -42,8 +42,6 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
   'importFromFile':
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
-  'importRecommendedPackFile':
-      'covered: fushi_cli dict pack-import（/api/admin/dictionary-pack/import）',
   'lib/src/models/local_audio_manager.dart#importFile':
       'covered: 设置动作的 CLI 入口（settings/audio_sources_cli.dart，fushi_cli config run）；设置页与 CLI 都直接调它',
   'importShaderFile':
@@ -114,6 +112,12 @@ const Map<String, String> _notRouted = <String, String>{
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',
+  // 推荐包走整份备份导入、不安全：CLI / 控制通道的 dict pack-* 与新手引导入口已于
+  // 2026-12-10 下线（用户拍板），代码保留以备以后加回，只剩首页迷你条这一个 app 内入口。
+  'importRecommendedPackFile':
+      'ui-only: 推荐包导入（dict pack-import 已于 2026-12-10 下线），只经 importDownloadedRecommendedPack 由首页迷你条发起',
+  'importDownloadedRecommendedPack':
+      'ui-only: 推荐包导入（dict pack-import 已于 2026-12-10 下线），只剩首页迷你条入口',
   // ── 待补（docs/bugs/BUG-*-cli-ui-only-ops-gaps.md 盘点清单） ────────────────────────────────────────
   'lib/src/media/music/music_audio_intake_port.dart#importMusicFiles':
       'covered: 端口接口声明；实现 MusicAudioIntake.importMusicFiles 经 fushi_cli music import 调用',

@@ -111,6 +111,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
   final List<CtlRoute> routes = <CtlRoute>[
     ...buildLibraryCtlRoutes(context),
     ...buildDictionaryCtlRoutes(context),
+    ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),

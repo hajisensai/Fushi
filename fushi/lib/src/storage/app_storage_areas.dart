@@ -394,6 +394,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// 复习历史捐赠待补传的附加文件 `<support>/srs_donation_pending/<donorId>-<updatedAt>.extras.json.gz`
+  /// （`srs/donation/srs_donation_flow.dart`）：附加文件上传失败时留下，下次查服务端状态补传，对不上
+  /// 服务端那份 `.revlog` 就删（补传的续传状态，归 control）。丢了只是那份捐赠缺附加文件，下次捐赠重新带上。
+  srsDonationPending(
+    id: 'srs_donation_pending',
+    root: StorageRootId.support,
+    relativePath: 'srs_donation_pending',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 有声书渲染队列 `<support>/tts_render_jobs.json`（单个状态文件）。
   ttsRenderJobs(
     id: 'tts_render_jobs',

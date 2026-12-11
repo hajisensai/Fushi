@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "Sem créditos ou cota",
   "ai_error_rate_limited": "Limite de requisições atingido, tente novamente mais tarde",
   "ai_error_reasoning_unsupported": "Este modelo não aceita a configuração de raciocínio. Defina Raciocínio como Desligado para este provedor nas configurações de IA.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "O host não entendeu a solicitação. Atualize os dois dispositivos para a mesma versão",
   "ai_error_relay_disabled": "O host desativou o compartilhamento da sua IA com dispositivos pareados",
   "ai_error_relay_host_not_paired": "Este host não está mais pareado com este dispositivo. Pareie novamente ou remova este provedor",

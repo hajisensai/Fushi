@@ -20,6 +20,8 @@ String aiFailureText(String code) {
     'empty_response' => t.ai_error_empty_response,
     // `kAiOutputLimitCode`：推理模型把输出额度全花在思考上（BUG-5469）。
     'output_limit' => t.ai_error_output_limit,
+    // `kAiRefusalCode`：安全机制拒答（Anthropic `refusal` / OpenAI `content_filter` / Gemini `SAFETY`）。
+    'refused' => t.ai_error_refused,
     // `kAiEndpointErrorCode`：服务端 2xx 回了一份错误体（多半是接口地址不对）。
     'endpoint_error' => t.ai_error_endpoint,
     'provider_not_configured' => t.ai_error_not_configured,

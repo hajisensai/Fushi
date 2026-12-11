@@ -195,6 +195,14 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
+  // 词典翻阅里隐藏的键前缀（spec 2026-12-10-mdx-browse-mode D17）：`{词典名: [前缀, ...]}`
+  // JSON。按词典配置的阅读偏好，随 Profile；设置界面在第 4 批。
+  PrefKey<String>(
+    'dict_browse_hidden_key_prefixes',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   PrefKey<String>(
     updateCheckCachePrefKey,
     defaultValue: '',

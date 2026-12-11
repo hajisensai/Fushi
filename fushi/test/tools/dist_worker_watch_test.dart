@@ -453,6 +453,84 @@ wp_reap "\$pid"
       timeout: const Timeout(Duration(minutes: 2)),
     );
 
+    /// A Windows process [pid] (a Windows pid, not an msys one) is running.
+    bool windowsAlive(String pid) =>
+        '${Process.runSync('tasklist', <String>['/FI', 'PID eq $pid', '/NH']).stdout}'
+            .contains(RegExp('\\b$pid\\b'));
+
+    test(
+      'Windows: a program the work started is ended with the work even when '
+      'its parent is long gone (its job; 2026-12-10: three flutter_testers '
+      'sat on wight-win for six hours after their flutter tool, one holding '
+      'build/native_assets/windows/sqlite3.dll, and every later build there '
+      'failed)',
+      () async {
+        // powershell starts ping and exits: ping hangs off no tree, msys or
+        // Windows -- a flutter_tester whose flutter tool is gone.
+        File('$checkout/orphan.sh').writeAsStringSync(r'''
+powershell.exe -NoProfile -Command '(Start-Process ping.exe -ArgumentList "-n 300 127.0.0.1" -WindowStyle Hidden -PassThru).Id' > "$1/orphan"
+''');
+        File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+state=\$1
+wp_spawn env bash "$checkout/orphan.sh" "\$state" < /dev/null
+pid=\$wp_child
+wp_wait "\$pid"
+echo "rc=\$?"
+wp_reap "\$pid"
+''');
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: workerScriptEnv());
+        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
+        final String orphan = read('orphan');
+        expect(orphan, matches(RegExp(r'^\d+$')), reason: '${r.stderr}');
+        try {
+          expect(
+            '${r.stderr}',
+            // ping, and the console host Start-Process gave it.
+            matches(RegExp(r'ending what the work left running \(\d+ Windows')),
+          );
+          // wp_reap returns once its job is ended: no wait here.
+          expect(windowsAlive(orphan), isFalse);
+        } finally {
+          Process.runSync('taskkill', <String>['/F', '/PID', orphan]);
+        }
+      },
+      skip: Platform.isWindows ? null : 'Git Bash only',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
+    test(
+      'Windows: the job lasts as long as the work, not as its first Windows '
+      'process (an msys program that execs another, as `env` does, leaves '
+      'its own at once)',
+      () async {
+        File('$checkout/runner.sh').writeAsStringSync('''
+export DIST_TENURE=$_runA
+. "$tool/worker_proc.sh"
+state=\$1
+wp_spawn env bash -c 'ping -n 3 127.0.0.1 > /dev/null; echo done > "\$0/done"' "\$state" < /dev/null
+pid=\$wp_child
+wp_wait "\$pid"
+echo "rc=\$?"
+wp_reap "\$pid"
+''');
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/runner.sh',
+          state,
+        ], environment: workerScriptEnv());
+        expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
+        expect(read('done'), 'done');
+        expect('${r.stderr}', isNot(contains('no Windows job')));
+        expect('${r.stderr}', isNot(contains('left running')));
+      },
+      skip: Platform.isWindows ? null : 'Git Bash only',
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+
     test('the work ends by saying what it took (its peak, on stderr) and, in '
         'its exit line with the code, that it was ended past its ceiling '
         '(BUG-5993: the stderr line was lost, flutter\'s 0 went down as a '
@@ -1216,7 +1294,13 @@ wait "\$pid"
       ], environment: workerScriptEnv());
       expect(r.exitCode, 0, reason: '${r.stderr}');
       final String grandchild = read('grandchild');
-      expect(alive(grandchild), isTrue);
+      if (Platform.isWindows) {
+        // The work's job (wp_spawn) ends with its script: nothing stays
+        // for worker_kill.sh, which still clears the record.
+        await until(() => !alive(grandchild), seconds: 20);
+      } else {
+        expect(alive(grandchild), isTrue);
+      }
       expect(File('$state/holder').existsSync(), isTrue);
       final ProcessResult k = Process.runSync(bash, <String>[
         '$tool/worker_kill.sh',

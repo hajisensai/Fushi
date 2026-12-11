@@ -220,6 +220,19 @@ class GeminiWireAdapter implements AiWireAdapter {
     return calls;
   }
 
+  /// 安全过滤 / 禁止内容 / 屏蔽词表 / 敏感个人信息。
+  @override
+  Set<String> get refusalStopReasons => const <String>{
+    'SAFETY',
+    'PROHIBITED_CONTENT',
+    'BLOCKLIST',
+    'SPII',
+  };
+
+  /// 思考签名走 [AiChatToolCall.providerMeta]（`thoughtSignature`），不另存内容块。
+  @override
+  AiProviderContent? parseReplayContent(Map<Object?, Object?> body) => null;
+
   @override
   String? parseStopReason(Map<Object?, Object?> body) {
     final Object? reason = _firstCandidate(body)?['finishReason'];

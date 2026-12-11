@@ -278,6 +278,7 @@ class MusicTrackList extends ConsumerStatefulWidget {
     this.shrinkWrap = false,
     this.showTrackNumbers = false,
     this.header,
+    this.leading,
     this.style = MusicViewStyle.list,
   }) : _tracks = tracks,
        _entries = null,
@@ -295,6 +296,7 @@ class MusicTrackList extends ConsumerStatefulWidget {
     this.playlist,
     this.source,
     this.header,
+    this.leading,
     this.style = MusicViewStyle.list,
   }) : _entries = entries,
        _tracks = null;
@@ -329,6 +331,10 @@ class MusicTrackList extends ConsumerStatefulWidget {
   /// 外壳页头的高度（`MediaQuery.paddingOf(context).top`），头部与第一行之间隔一档
   /// [musicDetailHeroGap]。
   final Widget? header;
+
+  /// 排在最前、随列表一起滚的一块（曲库「歌曲」分区的「继续收听」，自带与下方
+  /// 内容的间距）。与 [header] 不同，不让出外壳页头高度；[shrinkWrap] 时不画。
+  final Widget? leading;
 
   /// 曲目排成单列曲目行（缺省）或多列封面色块（[MusicTrackBlock]，重设计外壳下）。
   /// 可重排的歌单恒为单列行（拖拽把手只在行上）。
@@ -698,6 +704,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
       );
     }
     final Widget? header = shrinkWrap ? null : widget.header;
+    final Widget? leading = shrinkWrap ? null : widget.leading;
     if (musicCoverBlocksActive(buildContext, widget.style)) {
       return _withSelection(
         MusicStyledCollection(
@@ -718,6 +725,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
                     tokens.spacing.section,
                   ),
                 ),
+          leading: leading,
           header: header,
           headerGap: musicDetailHeroGap(buildContext, tokens.spacing.gap),
           rowBuilder: (BuildContext c, int i) => _row(c, i, mode),
@@ -726,7 +734,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
         ),
       );
     }
-    final int lead = header == null ? 0 : 1;
+    final int lead = (leading == null ? 0 : 1) + (header == null ? 0 : 1);
     return _withSelection(
       FushiEntranceScope(
         child: ListView.builder(
@@ -751,7 +759,8 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
                 ),
           itemCount: entries.length + lead,
           itemBuilder: fushiStaggeredItemBuilder((BuildContext c, int i) {
-            if (header != null && i == 0) {
+            if (i < lead) {
+              if (leading != null && i == 0) return leading;
               return Padding(
                 padding: EdgeInsets.only(
                   bottom: musicDetailHeroGap(c, tokens.spacing.gap),
