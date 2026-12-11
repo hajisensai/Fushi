@@ -182,8 +182,9 @@ AiChatFailure? aiChatReplyFailure({
   required bool hasToolCalls,
   required String? stopReason,
 }) {
-  if (isAiChatStopRefusal(stopReason))
+  if (isAiChatStopRefusal(stopReason)) {
     return const AiChatFailure(kAiRefusalCode);
+  }
   if (text.trim().isEmpty && !hasToolCalls) {
     return aiChatEmptyReplyFailure(stopReason);
   }
