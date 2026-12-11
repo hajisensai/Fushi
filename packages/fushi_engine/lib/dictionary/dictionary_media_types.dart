@@ -106,12 +106,40 @@ class DictionaryMediaRequest {
       isStylesheet ? bytes : inkDictionaryMedia(bytes, path, ink);
 }
 
+/// 词典资源根的 host：`image://dict/<编码后的词典名>/<相对路径>`（BUG-6052）。
+///
+/// 与 `?dictionary=&path=` 扁平形不同，这是**层级化**的 URL：词典名与路径都在 path
+/// 里，相对引用（`new URL('sub/x.js', 本脚本 src)`、`../style.css`、沙箱文档的
+/// `<base href>`）按 URL 规则解析后仍落在同一本词典的资源根内——与 GoldenDict 的
+/// `bres://<词典>/` 同一个模型。MDX 词典脚本常以自己的 `src` 为基址再加载同包资源
+/// （moopoint 物書堂转换版的检索占位壳），扁平形做不到。
+const String kDictionaryResourceHost = 'dict';
+
 /// 解析弹窗里的词典媒体 URL：
 ///  - `image://?dictionary=<名>&path=<相对路径>[&ink=<rrggbb>]`（外字 / `<img>`）；
+///  - `image://dict/<编码后的词典名>/<相对路径>`（层级化资源根，见
+///    [kDictionaryResourceHost]；路径各段分别编码，`..` 越级一律拒）；
 ///  - `dictmedia://<编码后的路径>?dictionary=<名>`（词典 `<link>` 样式表，路径在 host）。
-/// 不是这两种 scheme、或词典名 / 路径为空时返回 null。
+/// 不是这几种形状、或词典名 / 路径为空时返回 null。
 DictionaryMediaRequest? parseDictionaryMediaUrl(Uri url) {
   final String dictionary = url.queryParameters['dictionary'] ?? '';
+  if (url.scheme == kDictionaryImageScheme &&
+      url.host == kDictionaryResourceHost &&
+      !url.queryParameters.containsKey('dictionary')) {
+    final List<String> segments = url.pathSegments;
+    if (segments.length < 2 || segments.first.isEmpty) return null;
+    // pathSegments 已逐段解码；词典名里的 `/` 在 URL 里是 %2F，仍是第一段。
+    final String? path = safeDictionaryMediaPath(segments.skip(1).join('/'));
+    if (path == null) return null;
+    return DictionaryMediaRequest(
+      dictionary: segments.first,
+      path: path,
+      isStylesheet: false,
+      ink: parseDictionaryMediaInk(
+        url.queryParameters[kDictionaryMediaInkParam],
+      ),
+    );
+  }
   if (url.scheme == kDictionaryImageScheme) {
     final String path = normalizeDictionaryMediaPath(
       url.queryParameters['path'] ?? '',
