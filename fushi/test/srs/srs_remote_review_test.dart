@@ -217,6 +217,20 @@ class _HostRwkv implements SrsRwkvScheduling, SrsRwkvStatusSource {
   }) async => ready ? List<double>.filled(cards.length, 0.1) : null;
 
   @override
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
+  }) async {
+    final List<List<double>> out = <List<double>>[];
+    for (final int at in atMs) {
+      final List<double>? r = await currentRetrievability(cards, nowMs: at);
+      if (r == null) return null;
+      out.add(r);
+    }
+    return out;
+  }
+
+  @override
   Future<void> onAnswered(String cardId, SrsReviewLog log) async {}
 
   @override

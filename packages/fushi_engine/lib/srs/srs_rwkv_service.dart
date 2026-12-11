@@ -573,6 +573,8 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         await _scoreInputs(_callOf(r.u32()), r.i64(), w);
       case RwkvSchedWire.fxQueryRows:
         await _queryRowsFor(_callOf(r.u32()), r, w);
+      case RwkvSchedWire.fxQueryRowsAt:
+        await _queryRowsAt(_callOf(r.u32()), r.i64s(), w);
       case RwkvSchedWire.fxIngesting:
         w.boolean(store.sync2Ingesting);
       case RwkvSchedWire.fxIngestSettled:
@@ -841,6 +843,23 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
       ..i64s(q.anchors);
   }
 
+  /// 命令 [call] 的全部候选卡在 [times] 各个时刻的查询行（时刻在外、卡在内）：最后一条保留评分只读一次。
+  Future<void> _queryRowsAt(
+    _Call call,
+    List<int> times,
+    RwkvSchedWriter w,
+  ) async {
+    final SrsDeckTree tree = call.tree ?? await store.deckTree();
+    final SrsDayContext day = call.day ?? await store.dayContext();
+    final ({List<SrsRwkvNowCard> cards, Int64List anchors}) now =
+        await _nowCards(call.cards, tree);
+    final BytesBuilder rows = BytesBuilder(copy: false);
+    for (final int at in times) {
+      rows.add(srsRwkvNowRows(now.cards, nowMs: at, day: day).bytes);
+    }
+    w.bytes(rows.takeBytes());
+  }
+
   /// [cards] 在时刻 [atMs] 的查询行（每张卡最后一条保留评分）与锚点（那条评分的时刻；没有 = -1）。
   ///
   /// 最后一条保留评分读缓存层物化好的表（[SrsDbStore.rwkvLastRatings]，一次表读）：冷启动分数表是空的、统计又
@@ -850,6 +869,20 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
     SrsDeckTree tree,
     SrsDayContext day,
     int atMs,
+  ) async {
+    final ({List<SrsRwkvNowCard> cards, Int64List anchors}) now =
+        await _nowCards(cards, tree);
+    return (
+      rows: srsRwkvNowRows(now.cards, nowMs: atMs, day: day),
+      anchors: now.anchors,
+    );
+  }
+
+  /// [cards] 建查询行要的输入（数字身份 + 最后一条保留评分）与锚点（那条评分的时刻；没有 = -1）。与时刻无关：几个
+  /// 时刻的查询行共用一份。
+  Future<({List<SrsRwkvNowCard> cards, Int64List anchors})> _nowCards(
+    List<SrsRwkvCandidate> cards,
+    SrsDeckTree tree,
   ) async {
     final Int64List anchors = Int64List(cards.length);
     final List<SrsRwkvLastRating?> lasts = await store.rwkvLastRatings(<String>[
@@ -876,7 +909,7 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
         queue: SrsQueue.review,
       ));
     }
-    return (rows: srsRwkvNowRows(now, nowMs: atMs, day: day), anchors: anchors);
+    return (cards: now, anchors: anchors);
   }
 
   /// 卡 → 数字身份（53 位 hash，与 Anki 导出同一套），每卡 4 个：卡 / 笔记 / 牌组 / 预设（= 参数归属牌组）。
@@ -990,25 +1023,53 @@ class SrsRwkvService implements SrsRwkvScheduling, SrsRwkvStatusSource {
   Future<List<double>?> instantRetrievability(
     List<SrsRwkvCandidate> cards, {
     required int atMs,
-  }) => _score(RwkvSchedWire.cmdInstant, cards, atMs);
+  }) => _score(
+    RwkvSchedWire.cmdInstant,
+    cards,
+    (RwkvSchedWriter w) => w.i64(atMs),
+  );
 
   @override
   Future<List<double>?> currentRetrievability(
     List<SrsRwkvCandidate> cards, {
     required int nowMs,
-  }) => _score(RwkvSchedWire.cmdCurrent, cards, nowMs);
+  }) async =>
+      (await currentRetrievabilityAt(cards, atMs: <int>[nowMs]))?.single;
 
-  /// 打分命令。null = 没就绪（内核已顺手开始准备）或打分失败（内核已转「出错」）——都不出卡。
+  @override
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
+  }) async {
+    final List<double>? flat = await _score(
+      RwkvSchedWire.cmdCurrent,
+      cards,
+      (RwkvSchedWriter w) => w.i64s(atMs),
+    );
+    if (flat == null) return null;
+    final int n = cards.length;
+    if (n > 0 && flat.length != n * atMs.length) {
+      throw InvariantError(
+        'SrsRwkvService: ${flat.length} scores for ${atMs.length} times x $n cards',
+      );
+    }
+    // 内核的结果时刻在外、卡在内（native/fushi_rwkv/src/sched/mod.rs）。
+    return <List<double>>[
+      for (int t = 0; t < atMs.length; t++)
+        n == 0 ? const <double>[] : flat.sublist(t * n, (t + 1) * n),
+    ];
+  }
+
+  /// 打分命令（[at] 写时刻参数：排队是一个时刻，「此刻」打分是一组时刻）。null = 没就绪（内核已顺手开始准备）或
+  /// 打分失败（内核已转「出错」）——都不出卡。
   Future<List<double>?> _score(
     int command,
     List<SrsRwkvCandidate> cards,
-    int atMs,
+    void Function(RwkvSchedWriter w) at,
   ) async {
     final RwkvSchedReader? r = await _run(
       command,
-      args: (RwkvSchedWriter w) => w
-        ..u32(cards.length)
-        ..i64(atMs),
+      args: (RwkvSchedWriter w) => at(w..u32(cards.length)),
       cards: cards,
       scoring: true,
       spawn: true,

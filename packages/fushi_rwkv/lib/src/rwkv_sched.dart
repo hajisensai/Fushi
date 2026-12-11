@@ -58,6 +58,7 @@ abstract final class RwkvSchedWire {
   static const int fxRebuildHook = 13;
   static const int fxOpenBackend = 14;
   static const int fxBackend = 15;
+  static const int fxQueryRowsAt = 16;
 
   // 宿主后端模式下的后端调用。
   static const int bkReplay = 1;
