@@ -50,8 +50,67 @@ function rewriteDictionaryMediaPath(rawPath, dictName) {
     return `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(normalized)}${dictMediaInkQuery(normalized)}`;
 }
 
-function rewriteDictLinks(html, dictName) {
+/* BUG-6052：词典资源根的层级化 URL `image://dict/<词典名>/<相对路径>`（解析见 fushi_engine
+   parseDictionaryMediaUrl / kDictionaryResourceHost）。沙箱文档以它为 <base href>，词典脚本的
+   src 也指向它：脚本拿到真实的 document.currentScript.src，再用相对路径加载同包资源（MDX 阅读器
+   的通行做法，GoldenDict 是 bres://<词典>/）时仍落在同一本词典里。扁平的
+   `image://?dictionary=&path=` 把词典名放在 query 里，相对解析会把它丢掉。 */
+function dictResourceBaseUrl(dictName) {
+    return `image://dict/${encodeURIComponent(dictName)}/`;
+}
+
+function dictResourceUrl(rawPath, dictName) {
+    const trimmed = `${rawPath}`.trim();
+    if (!trimmed || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(trimmed)) {
+        return null;
+    }
+    // MDD 里的资源名不带 query / fragment（`foo.js?v=2` 取的是 foo.js）。
+    const normalized = normalizeDictMediaPath(trimmed.replace(/[?#][\s\S]*$/, ''));
+    if (!normalized) return null;
+    return dictResourceBaseUrl(dictName) + normalized.split('/').map(encodeURIComponent).join('/');
+}
+
+/* BUG-6052：导入时被内联进 styles.css 的样式表（MDX 旁的散 css，弹窗给它加了作用域），
+   原生导入在 styles.css 第一行写 `/* fushi-inlined-stylesheets: ["style.css"] *\/`（名字按
+   normalizeDictMediaPath 规范化、JSON 里的 `/` 写成 `\/`）。这些样式已经生效，媒体库里也
+   没有它们，释义里指向它们的 <link> 再去取只会 404——改写链接时直接丢掉。没有标记（导入
+   未内联任何样式表）就什么都不跳过。 */
+const DICT_INLINED_STYLESHEETS_RE = /^\/\* fushi-inlined-stylesheets: (\[.*?\]) \*\//;
+const __dictInlinedStylesheetsCache = new Map();
+
+function dictInlinedStylesheets(css) {
+    const text = typeof css === 'string' ? css : '';
+    const cached = __dictInlinedStylesheetsCache.get(text);
+    if (cached) return cached;
+    const names = new Set();
+    const match = DICT_INLINED_STYLESHEETS_RE.exec(text);
+    if (match) {
+        try {
+            const list = JSON.parse(match[1]);
+            if (Array.isArray(list)) {
+                for (const name of list) {
+                    if (typeof name === 'string') names.add(normalizeDictMediaPath(name).toLowerCase());
+                }
+            }
+        } catch (_) { /* 标记坏了就当没有，照旧取 */ }
+    }
+    if (__dictInlinedStylesheetsCache.size >= 64) __dictInlinedStylesheetsCache.clear();
+    __dictInlinedStylesheetsCache.set(text, names);
+    return names;
+}
+
+// [href] 指向的样式表是否已经内联进了 [dictName] 的 styles.css（[css] 缺省取 window.dictionaryStyles）。
+function dictStylesheetIsInlined(href, dictName, css) {
+    const sheet = css !== undefined ? css
+        : (typeof window !== 'undefined' && window.dictionaryStyles ? window.dictionaryStyles[dictName] : '');
+    const names = dictInlinedStylesheets(sheet);
+    if (!names.size) return false;
+    return names.has(normalizeDictMediaPath(`${href}`.replace(/[?#][\s\S]*$/, '')).toLowerCase());
+}
+
+function rewriteDictLinks(html, dictName, dictCss) {
     return html.replace(/<link[^>]*href=['"]([^'"]+)['"][^>]*>/gi, (match, href) => {
+        if (dictStylesheetIsInlined(href, dictName, dictCss)) return '';
         const normalized = normalizeDictMediaPath(href);
         return `<link rel="stylesheet" href="dictmedia://${encodeURIComponent(normalized)}?dictionary=${encodeURIComponent(dictName)}">`;
     }).replace(/<img\b[^>]*\bsrc=(['"])([^'"]+)\1[^>]*>/gi, (match, quote, src) => {
@@ -68,6 +127,10 @@ function rewriteDictLinks(html, dictName) {
    不同，`<math><mtext><table><mglyph><style><img onerror>` 这类结构会在第二次解析时复活脚本。 */
 function rewriteDictLinksInTree(root, dictName) {
     root.querySelectorAll('link[href]').forEach((link) => {
+        if (dictStylesheetIsInlined(link.getAttribute('href'), dictName)) {
+            link.remove();
+            return;
+        }
         const normalized = normalizeDictMediaPath(link.getAttribute('href'));
         const stylesheet = link.ownerDocument.createElement('link');
         stylesheet.setAttribute('rel', 'stylesheet');
