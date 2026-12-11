@@ -1,0 +1,215 @@
+// 查词事件的 Dart 绑定（SrsDbStore.recordLookup / lookupEventsBetween / lookupEventsForWord / lookupEventsAll，
+// 内核 native/fushi_fsrs/src/store/gen4/cmd/lookups.rs）经真实内核钉住：
+//
+// - 写进去什么读出来什么（全部字段、候选、卡 ID、各来源）；同一个事件 ID 再记返回 false、不多出一条；
+// - 时间窗 [from, to)、词键（词头 + 读音 / 只给词头）；
+// - 全量流式读跨多页不重不漏、顺序 = (时刻, 事件 ID)；
+// - 记一条是改投影的本机写：推进本机修订号、发变更；坏的事件内核拒绝、什么都不写；
+// - 线上值：来源 / 词键来源的线上值与内核冻结的表相同，认不得的新值按 other / local 读。
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:test/test.dart';
+
+import 'apkg/apkg_test_support.dart' show FakeFsrsEngine;
+import 'support/srs_test_storage.dart';
+
+const String kUid = '01928c3e-0000-7000-8000-00000000d7a6';
+
+Future<SrsDbStore> _open(SrsStorage storage) => SrsDbStore.open(
+  core: storage.core,
+  profileUid: kUid,
+  deviceId: 'dev',
+  engine: const FakeFsrsEngine(),
+  fallbackRolloverHour: () => 4,
+);
+
+String _uuid(int n) =>
+    '0193a1b2-0000-7000-8000-${n.toRadixString(16).padLeft(12, '0')}';
+
+SrsLookupEvent _event(
+  int n,
+  int at, {
+  String headword = '鯨',
+  String reading = 'くじら',
+  SrsLookupSource source = SrsLookupSource.reader,
+}) => SrsLookupEvent(
+  id: _uuid(0x1000 + n),
+  atMs: at,
+  headword: headword,
+  reading: reading,
+  keySource: SrsLookupKeySource.jmdict,
+  source: source,
+  dwellMs: 100 + n,
+);
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  test('写进去什么读出来什么；同一个事件 ID 只记一次；窗口与词键', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final SrsDbStore s = await _open(storage);
+    final int rev0 = s.revision;
+    final SrsLookupEvent full = SrsLookupEvent(
+      id: _uuid(1),
+      atMs: 1000,
+      headword: '鯨',
+      reading: 'くじら',
+      keySource: SrsLookupKeySource.local,
+      source: SrsLookupSource.srsReview,
+      dwellMs: 4321,
+      cardId: _uuid(0xc0a7d),
+      candidates: const <SrsLookupKey>[(headword: '勇魚', reading: 'いさな')],
+    );
+    final Future<SrsStoreChange> change = s.changes.first;
+    expect(await s.recordLookup(full), isTrue);
+    await change;
+    expect(s.revision, greaterThan(rev0), reason: '本机写推进修订号');
+    expect(await s.recordLookup(full), isFalse, reason: '同一个事件 ID 不再写');
+
+    final List<SrsLookupSource> sources = SrsLookupSource.values;
+    for (int i = 0; i < sources.length; i++) {
+      expect(
+        await s.recordLookup(
+          _event(
+            i,
+            2000 + i * 1000,
+            headword: i.isEven ? '猫' : '鯨',
+            reading: i == 3 ? 'げい' : (i.isEven ? 'ねこ' : 'くじら'),
+            source: sources[i],
+          ),
+        ),
+        isTrue,
+      );
+    }
+    final List<SrsLookupEvent> all = await s.lookupEventsBetween();
+    expect(all.length, 1 + sources.length);
+    expect(all.first, full);
+    expect(<SrsLookupSource>[
+      for (final SrsLookupEvent e in all.skip(1)) e.source,
+    ], sources);
+
+    final List<SrsLookupEvent> window = await s.lookupEventsBetween(
+      fromMs: 3000,
+      toMs: 5000,
+    );
+    expect(
+      <int>[for (final SrsLookupEvent e in window) e.atMs],
+      <int>[3000, 4000],
+    );
+
+    final List<SrsLookupEvent> kujira = await s.lookupEventsForWord(
+      '鯨',
+      reading: 'くじら',
+    );
+    expect(
+      <int>[for (final SrsLookupEvent e in kujira) e.atMs],
+      <int>[1000, 3000, 7000],
+    );
+    expect((await s.lookupEventsForWord('鯨')).length, 4);
+    expect((await s.lookupEventsForWord('鯨', fromMs: 3500)).length, 2);
+    expect(await s.lookupEventsForWord('無'), isEmpty);
+
+    // 另开的副本对象读到同一份（落在库里、不在副本内存里）。
+    final SrsDbStore other = await _open(storage);
+    expect(await other.lookupEventsBetween(), all);
+  });
+
+  test('全量流式读跨多页不重不漏，同一时刻按事件 ID 排', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final SrsDbStore s = await _open(storage);
+    // 25 条，时刻成对相同，事件 ID 倒着记：读出的顺序仍是 (时刻, 事件 ID)。
+    for (int n = 24; n >= 0; n--) {
+      await s.recordLookup(_event(n, 1000 + (n ~/ 2) * 10));
+    }
+    final List<SrsLookupEvent> want = await s.lookupEventsBetween();
+    expect(want.length, 25);
+    for (int i = 1; i < want.length; i++) {
+      final SrsLookupEvent a = want[i - 1];
+      final SrsLookupEvent b = want[i];
+      expect(
+        a.atMs < b.atMs || (a.atMs == b.atMs && a.id.compareTo(b.id) < 0),
+        isTrue,
+        reason: '$a / $b',
+      );
+    }
+    for (final int pageSize in <int>[1, 4, 25, 26, 2000]) {
+      expect(
+        await s.lookupEventsAll(pageSize: pageSize).toList(),
+        want,
+        reason: 'pageSize $pageSize',
+      );
+    }
+  });
+
+  test('坏的事件内核拒绝、什么都不写', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final SrsDbStore s = await _open(storage);
+    final List<SrsLookupEvent> bad = <SrsLookupEvent>[
+      const SrsLookupEvent(
+        id: 'not-a-uuid',
+        atMs: 1,
+        headword: '鯨',
+        reading: '',
+        keySource: SrsLookupKeySource.jmdict,
+        source: SrsLookupSource.reader,
+      ),
+      SrsLookupEvent(
+        id: _uuid(1),
+        atMs: -1,
+        headword: '鯨',
+        reading: '',
+        keySource: SrsLookupKeySource.jmdict,
+        source: SrsLookupSource.reader,
+      ),
+      SrsLookupEvent(
+        id: _uuid(2),
+        atMs: 1,
+        headword: '',
+        reading: '',
+        keySource: SrsLookupKeySource.jmdict,
+        source: SrsLookupSource.reader,
+      ),
+      SrsLookupEvent(
+        id: _uuid(3),
+        atMs: 1,
+        headword: '鯨',
+        reading: '',
+        keySource: SrsLookupKeySource.jmdict,
+        source: SrsLookupSource.reader,
+        cardId: 'card-1',
+      ),
+    ];
+    for (final SrsLookupEvent e in bad) {
+      await expectLater(s.recordLookup(e), throwsA(anything), reason: '$e');
+    }
+    expect(await s.lookupEventsBetween(), isEmpty);
+  });
+
+  test('线上值与内核冻结的表相同；认不得的新值按 other / local 读', () {
+    expect(
+      <String>[for (final SrsLookupSource v in SrsLookupSource.values) v.wire],
+      <String>['reader', 'video', 'galgame', 'global', 'srs_review', 'other'],
+    );
+    expect(
+      <String>[
+        for (final SrsLookupKeySource v in SrsLookupKeySource.values) v.wire,
+      ],
+      <String>['jmdict', 'local'],
+    );
+    final SrsLookupEvent e = SrsLookupEvent.fromJson(<String, Object?>{
+      'id': _uuid(9),
+      'at': 5,
+      'headword': '鯨',
+      'reading': '',
+      'keySrc': 'dictpack',
+      'source': 'browser',
+      'dwellMs': 0,
+      'cardId': null,
+      'candidates': <Object?>[],
+    });
+    expect(e.source, SrsLookupSource.other);
+    expect(e.keySource, SrsLookupKeySource.local);
+    expect(SrsLookupEvent.fromJson(_event(1, 2).toJson()), _event(1, 2));
+  });
+}

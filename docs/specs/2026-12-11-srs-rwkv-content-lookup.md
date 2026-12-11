@@ -75,11 +75,28 @@
 各块并行实现，接口以此为准；实现中发现必须改的，改这里并在回报里写明。
 
 ### A. 查词事件存储（Rust `native/fushi_fsrs`）
-- sync2 新操作体 `Lookup`（只增不改、带 HLC；旧读者按现有未知体规则跳过，`min_reader` 按需抬），投影表 `srs_lookup_events`（按 profile），一次查词 = 弹窗关闭时写一条。
-- 字段：`id`（事件 UUID）、`at_ms`（弹窗打开时刻）、`headword`、`reading`、`key_src`（`jmdict` / `local`）、`candidates`（其余候选词键，可空）、
-  `source`（`reader` / `video` / `galgame` / `global` / `srs_review` / `other`）、`dwell_ms`、`card_id`（这次弹窗里制卡的卡，可空）。
-- 内核命令：记一条；按时间窗 / 按词键读；为捐赠导出按 profile 全量流式读。随同步收发、彻底清除 / 删 profile 时一并清。
-- Dart 绑定在 `packages/fushi_engine/lib/srs/`（`SrsDbStore` 上的方法 + 远程 `SrsCollection` 不需要）。
+
+> 2026-12-11 实现时按代码现状改写（原文写的「sync2 操作体 / `srs_lookup_events` / UUIDTEXT」是协议 3 的说法，现行同步是协议 4 新代存储）。
+
+- **操作**：协议 4 的种类 16 `Lookup`（`native/fushi_fsrs/src/gen4/op.rs` `Lookup4`，只增不改，op 键 = 设备 + seq 自带先后，无单独 HLC 字段）。
+  不认识种类 16 的旧版本按现有未知种类规则原样存、原样转发、不投影，**不抬 `minReader`**（仍是 4）；新版本开这样的库时缓存层就地升级
+  `LookupFill`（`CACHE_RULES` 10，`store/gen4/cache.rs`）把真相里的查词补进投影。承袭日志（heritage）拒绝种类 16。
+- **线格式**：`id` 键 | 掩码 | `at` | 词头 | 读音 | `key_src` 码 | `source` 码 | [`dwell_ms`] | [`card`] | [候选 n + (词头, 读音)×n]；
+  码表冻结只加不改：`key_src` = `jmdict` / `local`，`source` = `reader` / `video` / `galgame` / `global` / `srs_review` / `other`；
+  将来的新值写成 255 + 文本（老版本读成原文，Dart 读成 `other` / `local`）。默认值（停留 0、无卡、无候选）不写；候选最多 256 个。
+- **投影**：派生表 `lookup_ix`（按集合 `col`，主键 `(col, at, id, k)`，索引 `lookup_id (col, id)`、`lookup_word (col, hw, rd, at, id)`），
+  schema `40029`（从 40027 / 40028 只加对象、就地升级）。
+- **命令**（`store/gen4/cmd/lookups.rs`，经 `ffsrs_store_sync2` 分派，登记在 `op_catalog.rs`）：
+  - `lookup_record {event}`：改投影的本机写（进写锁、回包带本机状态行、同步发出去）；同一个事件 ID 在集合里只记一次（回 `recorded: false`）；
+    卡 ID 落库时归一。只读副本（查词弹窗辅助进程）上被拒，记录要交给主进程。
+  - `lookup_read {from?, to?, headword?, reading?, after?, limit?}`：读快照、不进写锁；按 `(at, 事件 ID)` 升序（各设备同序），
+    `limit` 默认 1000、上限 10000，回包 `{events, next}`，`next` 是不透明游标，原样放进下一页的 `after`，null = 读完。卡 ID 按读的这一刻归一。
+- **清除**：删 profile（`profile_purge`）连同真相里的查词操作与投影一起删。**实体级彻底清除（`purge`）不覆盖查词**：清除目标表
+  `purge_targets_v1` 是段签名的一部分、冻结，查词操作没有清除目标；要删查词就删 profile。
+- **Dart 绑定**（`packages/fushi_engine/lib/srs/srs_lookup_events.dart` 值类型，`SrsDbStore` 上的方法；远程 `SrsCollection` 不需要）：
+  `Future<bool> recordLookup(SrsLookupEvent)`、`Future<List<SrsLookupEvent>> lookupEventsBetween({int? fromMs, int? toMs})`、
+  `Future<List<SrsLookupEvent>> lookupEventsForWord(String headword, {String? reading, int? fromMs, int? toMs})`、
+  `Stream<SrsLookupEvent> lookupEventsAll({int pageSize = 2000})`。
 
 ### B. 查词入口接线（`fushi/lib`）
 - 单一入口 `LookupEventRecorder`（打开 → 关闭 / 制卡 → 写一条）；所有弹窗查词点（阅读器、视频、galgame、全局 / 词典页、复习页、互联 host 代查）都经它，
