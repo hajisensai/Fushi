@@ -448,6 +448,9 @@ class _RemoteDownloadTasksSectionState
                     onPressed: () => unawaited(
                       openInterconnectNetworkCheckPage(
                         context,
+                        services: ref.read(
+                          interconnectNetworkCheckServicesProvider,
+                        ),
                         focusUrl: o.host.anchorUrl,
                       ),
                     ),

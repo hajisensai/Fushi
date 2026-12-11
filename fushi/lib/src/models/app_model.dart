@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi/src/sync/interconnect_network_check.dart'
+    show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
 
 import 'package:fushi_engine/updates/release_model.dart';
@@ -468,6 +470,21 @@ final Provider<PreferencesRepository> preferencesRepositoryProvider =
         ref,
         ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
       ),
+    );
+
+/// 本代的互联网络检测服务（配对列表仓库 + 偏好仓库，随库会话换代）。打开检测页、弹
+/// 「连不上主机 · 检测网络」提示的调用方读它注入：检测页本身不 import `AppModel`（否则会
+/// 被设置 / 主页 / 助手页拖进大 import 环）。
+final Provider<InterconnectNetworkCheckServices>
+interconnectNetworkCheckServicesProvider =
+    Provider<InterconnectNetworkCheckServices>(
+      (Ref<InterconnectNetworkCheckServices> ref) =>
+          InterconnectNetworkCheckServices(
+            repo: SyncRepository(
+              ref.watch(appProvider.select((AppModel m) => m.database)),
+            ),
+            prefs: ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
+          ),
     );
 
 /// 本代的主题（配色、界面缩放、自定义主题、纸张）。

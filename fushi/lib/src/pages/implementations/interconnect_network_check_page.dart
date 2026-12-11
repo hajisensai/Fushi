@@ -9,13 +9,11 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/pages/implementations/interconnect_network_guide_page.dart';
 import 'package:fushi/src/sync/interconnect_network_check.dart';
 import 'package:fushi/src/sync/interconnect_network_probe.dart';
-import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -37,40 +35,26 @@ import 'package:material_ui/material_ui.dart';
 typedef InterconnectRelocationApplier =
     Future<bool> Function(InterconnectRelocationSuggestion suggestion);
 
-/// 从 app 装配真实依赖并打开检测页；[focusUrl] 是出错那台设备的任一地址（检测完
+/// 打开检测页；[services] 由调用方从 `interconnectNetworkCheckServicesProvider` 读来
+/// 注入（本文件不 import `AppModel`）。[focusUrl] 是出错那台设备的任一地址（检测完
 /// 滚到它）。
 Future<void> openInterconnectNetworkCheckPage(
   BuildContext context, {
+  required InterconnectNetworkCheckServices services,
   String? focusUrl,
-}) => _pushCheckPage(
-  Navigator.of(context),
-  _appModelOf(context),
-  focusUrl: focusUrl,
-);
-
-AppModel _appModelOf(BuildContext context) =>
-    ProviderScope.containerOf(context, listen: false).read(appProvider);
-
-/// 真实的「换成新地址」落库口（改配对列表 + 跟着改按 URL 存的下载执行设备偏好）。
-InterconnectRelocationApplier _appApplier(AppModel appModel) =>
-    (InterconnectRelocationSuggestion s) => applyInterconnectRelocation(
-      SyncRepository(appModel.database),
-      s,
-      readExecutionHostUrl: () => appModel.prefsRepo.downloadExecutionHostUrl,
-      writeExecutionHostUrl: appModel.prefsRepo.setDownloadExecutionHostUrl,
-    );
+}) => _pushCheckPage(Navigator.of(context), services, focusUrl: focusUrl);
 
 Future<void> _pushCheckPage(
   NavigatorState navigator,
-  AppModel appModel, {
+  InterconnectNetworkCheckServices services, {
   String? focusUrl,
 }) => navigator.push<void>(
   adaptivePageRoute<void>(
     context: navigator.context,
     builder: (BuildContext context) => InterconnectNetworkCheckPage(
-      deps: InterconnectNetworkCheckDeps.of(SyncRepository(appModel.database)),
+      deps: services.deps,
       focusUrl: focusUrl,
-      applyRelocation: _appApplier(appModel),
+      applyRelocation: services.applyRelocation,
     ),
   ),
 );
@@ -78,10 +62,11 @@ Future<void> _pushCheckPage(
 /// 「连不上主机」的报错：原文后面带「检测网络」（打开检测页并定位到 [hostUrl] 那台
 /// 设备）。[hostUrl] 非空时同时在后台核一次这台设备：手输地址不通、局域网里按设备
 /// ID 找到了它的新地址，就再弹一条带「换成新地址」的提示（确认后才改），用户不必
-/// 先进检测页。
+/// 先进检测页。[services] 同 [openInterconnectNetworkCheckPage]。
 void showInterconnectUnreachableNotice(
   BuildContext context,
   String message, {
+  required InterconnectNetworkCheckServices services,
   required String? hostUrl,
   Duration duration = const Duration(seconds: 6),
 }) {
@@ -91,7 +76,6 @@ void showInterconnectUnreachableNotice(
     FushiToast.show(msg: message);
     return;
   }
-  final AppModel appModel = _appModelOf(context);
   messenger.showSnackBar(
     FushiSnackBar(
       content: Text(message),
@@ -99,23 +83,23 @@ void showInterconnectUnreachableNotice(
       action: SnackBarAction(
         label: t.interconnect_netcheck_open_check,
         onPressed: () =>
-            unawaited(_pushCheckPage(navigator, appModel, focusUrl: hostUrl)),
+            unawaited(_pushCheckPage(navigator, services, focusUrl: hostUrl)),
       ),
     ),
   );
   if (hostUrl != null) {
-    unawaited(_offerRelocation(messenger, navigator, appModel, hostUrl));
+    unawaited(_offerRelocation(messenger, navigator, services, hostUrl));
   }
 }
 
 Future<void> _offerRelocation(
   ScaffoldMessengerState messenger,
   NavigatorState navigator,
-  AppModel appModel,
+  InterconnectNetworkCheckServices services,
   String hostUrl,
 ) async {
   final InterconnectPeerCheck? peer = await checkInterconnectPeerOwning(
-    InterconnectNetworkCheckDeps.of(SyncRepository(appModel.database)),
+    services.deps,
     hostUrl,
   );
   final InterconnectRelocationSuggestion? s = peer?.suggestion;
@@ -137,7 +121,7 @@ Future<void> _offerRelocation(
             navigator.context,
             deviceName: peer.name,
             suggestion: s,
-            apply: _appApplier(appModel),
+            apply: services.applyRelocation,
           ),
         ),
       ),
@@ -230,10 +214,10 @@ class _InterconnectNetworkCheckPageState
         final BuildContext? target = _focusKey.currentContext;
         if (target == null || !target.mounted) return;
         unawaited(
-          Scrollable.ensureVisible(
+          FushiFocusScroll.ensureVisible(
             target,
             alignment: 0.2,
-            duration: fushiMotionDuration(context, FushiMotion.medium),
+            duration: FushiMotion.medium,
           ),
         );
       });
@@ -368,7 +352,7 @@ class _InterconnectNetworkCheckPageState
             time: TimeOfDay.fromDateTime(report.checkedAt).format(context),
             seconds: (report.elapsed.inMilliseconds / 1000).toStringAsFixed(1),
           );
-    return AdaptiveSettingsSection(
+    return InterconnectReportGroup(
       key: const ValueKey<String>('netcheck-summary'),
       children: <Widget>[
         AdaptiveSettingsRow(
@@ -406,7 +390,7 @@ class _InterconnectNetworkCheckPageState
     final InterconnectPeerCheck? focus = widget.focusUrl == null
         ? null
         : report.peerOwning(widget.focusUrl!);
-    return AdaptiveSettingsSection(
+    return InterconnectReportGroup(
       key: const ValueKey<String>('netcheck-peers'),
       title: t.interconnect_netcheck_section_peers,
       children: <Widget>[
@@ -436,7 +420,7 @@ class _InterconnectNetworkCheckPageState
         ? ''
         : report.local.globalV6.first.ip;
     final String? egress = report.publicV4.ip;
-    return AdaptiveSettingsSection(
+    return InterconnectReportGroup(
       key: const ValueKey<String>('netcheck-device'),
       title: t.interconnect_netcheck_section_device,
       children: <Widget>[
@@ -472,7 +456,7 @@ class _InterconnectNetworkCheckPageState
           key: const ValueKey<String>('netcheck-v6'),
           leading: _ToneGlyph(report.v6Tone),
           title: t.interconnect_netcheck_v6_title,
-          subtitle: switch (report.v6Verdict) {
+          subtitle: _withProbeReason(switch (report.v6Verdict) {
             InterconnectV6Verdict.global => t.interconnect_netcheck_v6_global(
               address: v6Address,
             ),
@@ -481,7 +465,7 @@ class _InterconnectNetworkCheckPageState
             InterconnectV6Verdict.localOnly =>
               t.interconnect_netcheck_v6_local_only,
             InterconnectV6Verdict.none => t.interconnect_netcheck_v6_none,
-          },
+          }, report.local.hasGlobalV6 ? report.publicV6 : null),
           trailing: report.v6Verdict == InterconnectV6Verdict.global
               ? null
               : FushiTextButton(
@@ -493,7 +477,7 @@ class _InterconnectNetworkCheckPageState
           key: const ValueKey<String>('netcheck-v4'),
           leading: _ToneGlyph(report.v4Tone),
           title: t.interconnect_netcheck_v4_title,
-          subtitle: switch (report.v4Verdict) {
+          subtitle: _withProbeReason(switch (report.v4Verdict) {
             InterconnectPublicV4Verdict.onDevice =>
               t.interconnect_netcheck_v4_on_device(ip: egress ?? ''),
             InterconnectPublicV4Verdict.routerPublic =>
@@ -506,7 +490,7 @@ class _InterconnectNetworkCheckPageState
               t.interconnect_netcheck_v4_behind_router(ip: egress ?? ''),
             InterconnectPublicV4Verdict.unknown =>
               t.interconnect_netcheck_v4_unknown,
-          },
+          }, report.publicV4),
           trailing: FushiTextButton(
             onPressed: () => _openGuide(InterconnectNetworkGuideTab.publicV4),
             child: Text(t.interconnect_netcheck_explain),
@@ -543,7 +527,7 @@ class _InterconnectNetworkCheckPageState
         t.interconnect_netcheck_remote_unknown_hint,
       ),
     };
-    return AdaptiveSettingsSection(
+    return InterconnectReportGroup(
       key: const ValueKey<String>('netcheck-remote'),
       title: t.interconnect_netcheck_section_remote,
       children: <Widget>[
@@ -555,6 +539,14 @@ class _InterconnectNetworkCheckPageState
       ],
     );
   }
+}
+
+/// [verdict] 后面接上出口回显没测到的原因（[InterconnectPublicIpResult.detail]：DNS /
+/// 连接 / TLS / HTTP 的原文）。回显到了或这一族不参与判定（[probe] 为 null）时原样返回。
+String _withProbeReason(String verdict, InterconnectPublicIpResult? probe) {
+  final String? detail = probe?.detail;
+  if (detail == null) return verdict;
+  return '$verdict\n${t.interconnect_netcheck_probe_reason(reason: detail)}';
 }
 
 /// 一台设备：状态 + 逐地址结果；有「换成新地址」建议时下面挂一条提示。

@@ -132,6 +132,7 @@
   "interconnect_netcheck_p2p_unavailable": "Unavailable right now (not connected to a relay)",
   "interconnect_netcheck_peers_empty": "No paired devices yet",
   "interconnect_netcheck_privacy_note": "Checking your exit IP contacts Fushi’s own server (rank.fushi.moe), which only echoes your IP back and keeps no record.",
+  "interconnect_netcheck_probe_reason": "Reason: ${reason}",
   "interconnect_netcheck_relocate_apply": "Use new address",
   "interconnect_netcheck_relocate_confirm_body": "Replace the address you typed for “${device}”, ${from}, with ${to}. The new address was found on your LAN by device ID and verified to be the same device.",
   "interconnect_netcheck_relocate_confirm_title": "Switch to the new address?",

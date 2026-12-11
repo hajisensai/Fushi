@@ -3121,6 +3121,7 @@ class _HomePageState extends BasePageState<HomePage>
           showInterconnectUnreachableNotice(
             context,
             downloadExecutionUnreachableMessage(unreachable),
+            services: ref.read(interconnectNetworkCheckServicesProvider),
             hostUrl: unreachable.url,
           );
           return;
@@ -3229,6 +3230,7 @@ class _HomePageState extends BasePageState<HomePage>
             showInterconnectUnreachableNotice(
               context,
               t.download_execution_host_unreachable,
+              services: ref.read(interconnectNetworkCheckServicesProvider),
               hostUrl: host.anchorUrl,
             );
           }

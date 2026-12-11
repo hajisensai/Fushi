@@ -11,6 +11,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/models/app_model.dart'
+    show interconnectNetworkCheckServicesProvider;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -439,6 +442,10 @@ Future<RemoteAiAgentSession?> _openFreshRemoteAiAgent(
         showInterconnectUnreachableNotice(
           context,
           t.ai_agent_remote_unreachable(device: deviceLabel),
+          services: ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(interconnectNetworkCheckServicesProvider),
           hostUrl: host.anchorUrl,
         );
         return null;

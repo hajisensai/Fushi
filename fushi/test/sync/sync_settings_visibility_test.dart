@@ -524,10 +524,11 @@ void main() {
         );
         // C2：对端列表 + LAN 发现（整页最高的两个 widget）挪进子页「配对与设备」，
         // host 模式开关与「已配对设备可以…」授权挪进子页「主机服务」；主页「设备」
-        // 区只留两行带实时摘要的入口。
+        // 区只留两行带实时摘要的入口，外加打开「网络检测」页的动作行。
         expect(idsOf(dest.sections[1]), <String>[
           'interconnect.devices',
           'interconnect.host',
+          'interconnect.network_check',
         ]);
         expect(dest.sections[1].visible, isNotNull);
         final SettingsNavigationItem devices =

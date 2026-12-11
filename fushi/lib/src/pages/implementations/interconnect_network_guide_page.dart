@@ -22,9 +22,11 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -179,7 +181,7 @@ class _InterconnectNetworkGuidePageState
         ),
         SizedBox(height: tokens.spacing.gap),
       ],
-      AdaptiveSettingsSection(
+      InterconnectReportGroup(
         key: const ValueKey<String>('guide-fixed-step1'),
         title: t.interconnect_netcheck_guide_fixed_step1,
         children: <Widget>[
@@ -198,7 +200,7 @@ class _InterconnectNetworkGuidePageState
         ],
       ),
       _gap(tokens),
-      AdaptiveSettingsSection(
+      InterconnectReportGroup(
         key: const ValueKey<String>('guide-fixed-step2'),
         title: t.interconnect_netcheck_guide_fixed_step2,
         footer: mac == null
@@ -266,7 +268,7 @@ class _InterconnectNetworkGuidePageState
     final InterconnectNetworkReport? report = _report;
     final bool hosting = report?.hosting ?? false;
     return <Widget>[
-      AdaptiveSettingsSection(
+      InterconnectReportGroup(
         key: const ValueKey<String>('guide-ipv6'),
         title: t.interconnect_netcheck_guide_v6_section,
         children: <Widget>[
@@ -300,7 +302,7 @@ class _InterconnectNetworkGuidePageState
     final InterconnectNetworkReport? report = _report;
     final bool hosting = report?.hosting ?? false;
     return <Widget>[
-      AdaptiveSettingsSection(
+      InterconnectReportGroup(
         key: const ValueKey<String>('guide-v4-cgnat'),
         title: t.interconnect_netcheck_guide_v4_cgnat_title,
         children: <Widget>[
@@ -311,7 +313,7 @@ class _InterconnectNetworkGuidePageState
         ],
       ),
       _gap(tokens),
-      AdaptiveSettingsSection(
+      InterconnectReportGroup(
         key: const ValueKey<String>('guide-v4-options'),
         title: t.interconnect_netcheck_guide_v4_options,
         children: <Widget>[
@@ -343,6 +345,43 @@ class _InterconnectNetworkGuidePageState
   Future<void> _copy(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     FushiToast.show(msg: t.interconnect_netcheck_guide_copied);
+  }
+}
+
+/// 网络检测报告 / 网络指南里的一组行：可选组标题 + 设计系统分组列表
+/// （[FushiGroupedList]：MD3 分段卡组 / Apple inset grouped）+ 可选组下说明。
+///
+/// 这两页是诊断报告与操作指南，不是设置项（没有存着的值，不进设置搜索 / CLI；进入它们
+/// 的那一行「网络检测」照常在设置 schema 里声明），所以不借设置分组组件
+/// `AdaptiveSettingsSection`。两套设计系统的差异全在 [FushiGroupedList] 与
+/// [FushiSectionTitle] 里，本组件只做排列。
+class InterconnectReportGroup extends StatelessWidget {
+  const InterconnectReportGroup({
+    super.key,
+    this.title,
+    required this.children,
+    this.footer,
+  });
+
+  final String? title;
+  final List<Widget> children;
+
+  /// 贴在分组下方的说明。
+  final Widget? footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? title = this.title;
+    final Widget? footer = this.footer;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (title != null) FushiSectionTitle.group(title),
+        FushiGroupedList(children: children),
+        if (footer != null) ...<Widget>[const SizedBox(height: 6), footer],
+      ],
+    );
   }
 }
 

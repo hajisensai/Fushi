@@ -803,8 +803,10 @@ SettingsDestination buildInterconnectDestination() {
               '网络检测是交互页面：实时探测已配对设备与本机网络，并在页面里给出换地址确认与'
               '处理指南',
             ),
-            onTap: (SettingsContext ctx) =>
-                openInterconnectNetworkCheckPage(ctx.context),
+            onTap: (SettingsContext ctx) => openInterconnectNetworkCheckPage(
+              ctx.context,
+              services: ctx.ref.read(interconnectNetworkCheckServicesProvider),
+            ),
           ),
         ],
       ),
