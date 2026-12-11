@@ -390,7 +390,8 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     }
   }
 
-  /// 把 [data] 加密成 age 文件（`age-encryption.org/v1`，二进制），收件人是 X25519 公钥 [recipient]（`age1…`）。
+  /// 把 [data] 加密成 age 文件（`age-encryption.org/v1`，二进制），收件人是原生后量子混合公钥 [recipient]
+  /// （`age1pq1…`，ML-KEM-768 + X25519；只认这一种，经典 X25519 `age1…` 与插件收件人一律拒收）。
   /// 捐赠内容上传前在设备端加密（native/fushi_fsrs/src/donation_seal.rs，
   /// docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）。收件人非法抛 [SrsAgeRecipientException]，
   /// 其余失败抛 [StateError]。阻塞到加密完——大数据在后台 isolate 里调。
@@ -643,14 +644,16 @@ class NativeSrsOptimizerControl implements SrsOptimizerControl {
 }
 
 /// [FfiFsrsEngine.zstdDecompressFile] 的结果（与 native 的 `ZSTD_FILE_*` 同序）。
-/// [FfiFsrsEngine.ageEncrypt] 的收件人不是合法的 X25519 age 公钥（`age1…`）。
+/// [FfiFsrsEngine.ageEncrypt] 的收件人不是合法的后量子 age 公钥（`age1pq1…`）：格式错、是私钥，或是经典 X25519
+/// （`age1…`）/ 插件等其他收件人类型（内核只认后量子一种，不降级）。
 final class SrsAgeRecipientException implements Exception {
   const SrsAgeRecipientException(this.recipient);
 
   final String recipient;
 
   @override
-  String toString() => 'SrsAgeRecipientException: not an X25519 age recipient';
+  String toString() =>
+      'SrsAgeRecipientException: not a post-quantum age recipient (age1pq1…)';
 }
 
 enum SrsZstdFileResult {

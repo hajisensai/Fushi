@@ -35,7 +35,7 @@
 复用 `docs/specs/2026-11-26-srs-review-donation.md` 的 donorId / donorKey / 撤回 / R2 捐赠配额池，不另建一套。
 
 - **新对象**：`srs-donations/<donorId>.content.age`（age 密文），与 `.revlog` 同生同删（撤回一并删；用户关掉「词与查词数据」时单独立即删）；**不出现在 anki-rwkv feed**（feed 只列 `.revlog` / 附加文件）。
-- **加密**：设备端用内置的 Fushi 公钥做公钥封装加密（X25519 + AEAD 一类），Worker 与 R2 只见密文；私钥不在任何服务端。
+- **加密**：设备端用内置的 Fushi 公钥做后量子公钥封装加密（age 原生 ML-KEM-768 + X25519 混合收件人，所有者 2026-12-11 拍板），Worker 与 R2 只见密文；私钥不在任何服务端。
 - **内容**（卡片 / 笔记 / 牌组 id 与 `.revlog` 用同一套本机随机映射，才能对齐；时间用相对天数 + 当日内偏移）：
   - 卡片的词：**全部上传原文**（词头 + 读音），不设白名单（所有者 2026-12-11 拍板）。只用**黑名单**排除：
     ① 用户在捐赠页排除的牌组 / 卡片——这些卡上的词也不随查词出去（关联到它们、或词键相同的查词只留时刻 / 来源 / 停留）；② 格式确定的私密信息（邮箱、URL、带分隔符的电话号码），这类只传属性（字数、文字种类）。
@@ -124,7 +124,9 @@
 
 ### C. 捐赠内容上传
 - 导出（与 `.revlog` 同一套 id 映射）：卡片的词（全部原文，黑名单见上）+ 全部查词事件（相对天 + 当日毫秒）。
-- 加密：age 格式（`age-encryption.org/v1`，X25519 收件人），在 Rust 内核里加密；公钥是 app 内常量（训练账户生成，见 D）。
+- 加密：age 格式（`age-encryption.org/v1`），收件人只认原生后量子混合公钥 `age1pq1…`（ML-KEM-768 + X25519，stanza
+  `mlkem768x25519`，即 age >= 1.3 `age-keygen` 的默认密钥；所有者 2026-12-11 拍板从 X25519 改成后量子，那时还没上传过任何内容，
+  不留 X25519 兼容）。经典 X25519 / tag / ssh / 插件收件人内核一律拒收，没有降级路径。在 Rust 内核里加密；公钥是 app 内常量（训练账户生成，见 D）。
 - 上传 `PUT /v1/srs-donations/:donorId/content`（Bearer donorKey，body = age 密文，≤ 64 MiB，魔数 `age-encryption.org/v1`，头 `x-donation-revlog-updated-at` 对齐），
   存 R2 `srs-donations/<donorId>.content.age`，占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。
 - 单独删除 `DELETE /v1/srs-donations/:donorId/content`（Bearer donorKey，幂等）：删对象、字节还给捐赠池、清 `content_*` 列，`.revlog` 与附加文件不动，
@@ -200,10 +202,14 @@
     即算相同（宁可多藏）。同词头不同读音是另一个词，照常传。没被排除的牌组里有同一个词的卡，那张卡的词照常传（它不属于被排除的牌组）。黑名单②（`srsDonationTextIsPrivate`）：邮箱、URL（`scheme://` 或 `www.域名`）、带分隔符的电话号码
     （三段及以上数字、段间空格 / `.` / `-` / 括号 / 长音符 `ー`，数字共 9～15 位、末段至少 3 位；日期 `2024-12-11` 与 ISBN 不算），全角 ASCII
     先转半角；词头或读音任一命中即 `private`，查词候选里命中的那个候选丢掉。
-  - 加密：Rust `native/fushi_fsrs/src/donation_seal.rs`（age 0.13，只开 `legacy` 特性 = X25519 收件人；C 入口 `ffsrs_age_encrypt`，
-    ABI 9），Dart `FfiFsrsEngine.ageEncrypt`。明文只在导出 isolate 的内存里，落盘与上传的只有密文。
-  - 收件人公钥：app 常量 `fushi/lib/src/srs/donation/srs_donation_content_recipient.dart` `kSrsDonationContentRecipient`，**null = 训练账户
-    密钥还没生成**，这时整项「暂不可用」、只传 `.revlog` 与附加文件，没有占位密钥。
+  - 加密：Rust `native/fushi_fsrs/src/donation_seal.rs`（age 0.13 的 `age::pq::Recipient`，关掉默认的 `legacy` 特性——经典收件人的
+    加密在编译期就不存在；C 入口 `ffsrs_age_encrypt`，ABI 9，收件人非法 / 非后量子回 `AGE_ENCRYPT_BAD_RECIPIENT`），Dart
+    `FfiFsrsEngine.ageEncrypt`（抛 `SrsAgeRecipientException`）。与 age v1.4.0 Go CLI 的互通由 `#[ignore]` 测试
+    `donation_seal::tests::decrypts_with_the_age_cli` 实测（`FUSHI_AGE_CLI_DIR=<age 解压目录> cargo test --profile quick --lib --
+    --ignored decrypts_with_the_age_cli`）。训练端解密：pyrage 1.4.0（age 0.12）没有原生后量子身份，要走 age CLI，或给 pyrage 用
+    `age-plugin-pq -identity` 转成的插件身份。明文只在导出 isolate 的内存里，落盘与上传的只有密文。
+  - 收件人公钥：app 常量 `fushi/lib/src/srs/donation/srs_donation_content_recipient.dart` `kSrsDonationContentRecipient`（必须是
+    `age1pq1…`，守卫 `srs_donation_content_recipient_test.dart` 经内核核对），**null = 训练账户后量子密钥还没生成**，这时整项「暂不可用」、只传 `.revlog` 与附加文件，没有占位密钥。
   - 上传顺序 `.revlog` → 附加文件 → 内容文件（`SrsDonationClient.uploadContent`）；后两者失败不算捐赠失败，密文留在
     `srs_donation_pending/<donorId>-<updatedAt>.content.age` 待补传（用户之后关掉了就删掉不传）。
   - 关掉这一项立即删服务端的内容文件（`deleteSrsDonationContent` → `SrsDonationClient.deleteContent`，同时丢掉待补传的内容文件）：

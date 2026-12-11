@@ -19,8 +19,40 @@ import 'revlog_dataset_decoder.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-000000000002';
 
-/// age 规范示例里的 X25519 收件人（合法公钥；测试只验证「加密成功、只落密文」，不解密）。
+/// 一次性的后量子 age 收件人（`age1pq1…`，age v1.4.0 `age-keygen` 生成、私钥当场丢弃；测试只验证「加密成功、
+/// 只落密文」，不解密——解密互通由 Rust `donation_seal` 的测试覆盖）。
 const String kTestRecipient =
+    'age1pq1ccmha0jmp4jvsk88rj83m6u846suvjtgy5zaw5dqmdj4yxrffu99tf4crajkrsd'
+    't0j7lndsxd6jjappfksnvc5w6jykpuuc3wha6zlcq4h9ecll0fylzxacmum2rn9hz2sh0e'
+    'xhg0yfyqz70qsahtaqz0upnkexxp3gdk36vxmykazf88e4qp92m7cu0xvcpxjurdadfsnc'
+    '70zqtg52v7ccvnvcg4qztzt3lq45vlgs6wzk9rcwg58pcnx0ckvh6gp0sj3tdjhunme059'
+    'h600xyxktqwl4clp7gf5na2n4pyjjstfws5n5rnuxmyewn8fgg3kq9jv23tvxnef73f5h5'
+    'kg7yrsjag2p0slu2takcphfhh3tzfkw5x0fz409tw53gk5eetzkw7qq0tvk97hqqx8ty5r'
+    '8ku0rqnzf8gknpu6xy3m0g3zpaznylyh24aaxqgq239wt5sm8njwuqvfg55mxc55c6htz4'
+    'j0256kwsnqj2hjptd7trpf0ghpe7xfc4xtg7yd9ex07wvwva3k9w4cyql82q2nwm7mq6sh'
+    'vu85lc9pfslk5aq3vuc2w92myczjfrjpyjqzmq3kemhz4dqvr665clj8yy2cn9ukznyju4'
+    'xxwdvwuyh3d8akszcwahfd943knnpy63yxfka2n87wvswpp6vatdzz0wkh6ryzmpg253hy'
+    'wvyr6a5vrx9nl8her2u7zwxlu380rgznxvc0qxj586hq3j3fw48ln9ecaq2kpvkhs9n6e9'
+    '8ggs64lzrp7a2s8n5gemsuecwhu3jhmtk0lez80a200hx5khpp5vlndvg9jpmehj54f0xm'
+    'tprjgj8vhzqxzlf8nlpseuvvygv9fmdpuamn3mgtuw4fgqntdxqksaxuftjg36e8dnndn4'
+    'azeddurympaqhz8q9cmvt5cmwt2tlvjmthwpj04rqshpefsd9q4nfg326mm5e8p0pknup2'
+    'swssfdmyd66w2w8mkmugmwsnyfrlj3kja2hz3v88pmt482fd8ymxgkj3lq2nn94drhp2k5'
+    'tw5cp5gyazzu4t2sehyhcqqx60xna5w5nf7quwj5rjldmv359rp63zf0jktx9qlnnhsl93'
+    'e5q8vke5klyxaccg65z4ckkh88yptsms2sc6hr2yktzl6jfvdpctpxzwgq9j7t6e7yuafy'
+    'h3nptz2tv9xph6v6zcerfsnckpk2qnykkxqhw8pfp27du8rlcx5hewtvtpslmm3jltv7px'
+    '3m49gqyhg2ecxxpggfwh0gnrt0mjal34sqwuv5gm43nu4uscwdgj0a6f0cgs97a7g276dd'
+    '6z3pne926jr3ckdjzjuseyvfmktxtgxudqweaclpzrj7x38sv7ymg9wwayq889fhhxxf64'
+    '0zhqx4seleprtney6rlgx4rtw5ye9c529ch0jws8w7ucwr729y8pa9srl5ahfkzpxeszxn'
+    'se7fv8hrvhtjcr9pffrrm97pyuc4ks092d7dvc7eqks5p6892nxqm7xljx543w5jlz4rl4'
+    'q4znv4j4xajhqgjjgcxxq4e42als0zxdmz62f0wk6p3ycrrhue0lhn9zl3p80qsrngc4fl'
+    'anzmkmmxyelpn0q4un8zej3nqr92dl2npv77uy3vfy28f0vp6rqe4swernz369ugsj3u6k'
+    'ffl48relw3nl6skjg65yz3pvp3efujh5wx8xutuflx79zl8d933mj95k4dh97pc2f6hzh3'
+    'hz3nd0ksgcaemcn6v50rfklvzmsxs6vtsuh45nz2sxcvvqvf3z7nv4ka8vx4eyz7f5hwtv'
+    'tv56vcjd73rm7sgxmcmtdsmd0nkp9ffkgjp8n53weukhsh9mj6pz48adxl7eva9ul4hjk6'
+    '9ymdz3enkuvct4ja994w7k5qsze8nmx0e2u52ryp3v99lhss007prddanhrrptgpjx258';
+
+/// age 规范示例里的经典 X25519 收件人：合法公钥，但内核只认后量子，拒收。
+const String kX25519Recipient =
     'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p';
 
 String _uuid(int n) =>
@@ -562,20 +594,30 @@ void main() {
       );
     });
 
-    test('FfiFsrsEngine.ageEncrypt：每次密文不同，收件人非法抛 SrsAgeRecipientException', () {
-      final Uint8List plain = Uint8List.fromList(utf8.encode('x' * 100000));
-      final Uint8List a = FfiFsrsEngine.ageEncrypt(kTestRecipient, plain);
-      final Uint8List b = FfiFsrsEngine.ageEncrypt(' $kTestRecipient\n', plain);
-      expect(a.length, greaterThan(plain.length));
-      expect(a, isNot(equals(b)));
-      expect(
-        FfiFsrsEngine.ageEncrypt(kTestRecipient, Uint8List(0)).sublist(0, 21),
-        utf8.encode('age-encryption.org/v1'),
-      );
-      expect(
-        () => FfiFsrsEngine.ageEncrypt('age1nope', plain),
-        throwsA(isA<SrsAgeRecipientException>()),
-      );
-    });
+    test(
+      'FfiFsrsEngine.ageEncrypt：每次密文不同，收件人非法或非后量子抛 SrsAgeRecipientException',
+      () {
+        final Uint8List plain = Uint8List.fromList(utf8.encode('x' * 100000));
+        final Uint8List a = FfiFsrsEngine.ageEncrypt(kTestRecipient, plain);
+        final Uint8List b = FfiFsrsEngine.ageEncrypt(
+          ' $kTestRecipient\n',
+          plain,
+        );
+        expect(a.length, greaterThan(plain.length));
+        expect(a, isNot(equals(b)));
+        expect(
+          FfiFsrsEngine.ageEncrypt(kTestRecipient, Uint8List(0)).sublist(0, 21),
+          utf8.encode('age-encryption.org/v1'),
+        );
+        expect(kTestRecipient, startsWith('age1pq1'));
+        for (final String bad in <String>['age1nope', kX25519Recipient]) {
+          expect(
+            () => FfiFsrsEngine.ageEncrypt(bad, plain),
+            throwsA(isA<SrsAgeRecipientException>()),
+            reason: bad,
+          );
+        }
+      },
+    );
   });
 }

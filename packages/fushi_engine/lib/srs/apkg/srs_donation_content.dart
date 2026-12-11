@@ -3,7 +3,7 @@
 /// `tool/rwkv_train/fushi_rwkv_train/content.py` 按它读；改格式就升 [srsDonationContentVersion] 并两边同改）。
 ///
 /// 明文只在内存里存在：`exportSrsDonationFile`（srs_donation_export.dart）拿 [buildSrsDonationContent] 的结果直接交给
-/// Rust 内核加密（`FfiFsrsEngine.ageEncrypt`，age X25519），落盘与上传的只有密文。
+/// Rust 内核加密（`FfiFsrsEngine.ageEncrypt`，后量子 age 收件人 `age1pq1…`），落盘与上传的只有密文。
 ///
 /// - 卡：`.revlog` 的 `cards` 每张一行，id 是同一套映射（[SrsRevlogDatasetExport.cardSources]，不另算）。词取笔记缓存的
 ///   `term_key` / `reading_key`——内核按笔记类型的单词字段算好的那一份（去 HTML / 注音括号 / 空白、全角 ASCII 转半角、

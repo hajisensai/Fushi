@@ -178,7 +178,7 @@ final class SrsDonationContentRequest {
   /// 密文写到这里（`<donorId>.content.age`）。
   final String path;
 
-  /// age X25519 收件人（`age1…`，app 内常量）。
+  /// 后量子 age 收件人（`age1pq1…`，app 内常量）。
   final String recipient;
 
   /// 捐赠页排除的牌组（含子牌组）：这些牌组里的卡只留 id。

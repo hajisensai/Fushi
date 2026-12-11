@@ -77,7 +77,8 @@ use serde_json::{Value, json};
 /// `STORE_LEGACY_UNMIGRATED`）；`ffsrs_store_sync2` 的命令经新代分发器；迁移的全局命令 `gen4_migrate_*` 走 [dispatch]。
 /// 同列车（G7-6）另删协议 1 主库搬迁的 `ffsrs_store_legacy_abort` / `_begin` / `_commit` / `_mark_none` / `_page` /
 /// `_state`（换代后只报 Unwired）；ABI 8 尚未发布（develop 仍是 7），所以不另升 9，verify_abi.sh 下界同步改 35。
-/// 9：加 `ffsrs_age_encrypt`（捐赠内容的设备端 age 加密，donation_seal.rs）。
+/// 9：加 `ffsrs_age_encrypt`（捐赠内容的设备端 age 加密，donation_seal.rs；收件人只认后量子 `age1pq1…`，
+/// 9 尚未发布（develop 仍是 8），从 X25519 改成后量子不另升版本）。
 pub const ABI_VERSION: i32 = 9;
 
 /// 钉定的 fsrs-rs 源码版本，写进参数组的 algorithmRev：crates.io `fsrs = "=7.0.0"` 包内 `.cargo_vcs_info.json`
@@ -932,7 +933,7 @@ pub const AGE_ENCRYPT_FAILED: i32 = 3;
 pub const AGE_ENCRYPT_PANIC: i32 = 4;
 
 /// 把 `data[..len]` 加密成 age 文件（`age-encryption.org/v1`），收件人是 `recipient`（UTF-8、NUL 结尾的
-/// X25519 公钥 `age1…`）。成功回密文缓冲（长度写进 `out_len`，用 [ffsrs_free_bytes] 释放）、`status` 写
+/// 原生后量子混合公钥 `age1pq1…`；X25519 / 插件等其他收件人回 `AGE_ENCRYPT_BAD_RECIPIENT`）。成功回密文缓冲（长度写进 `out_len`，用 [ffsrs_free_bytes] 释放）、`status` 写
 /// `AGE_ENCRYPT_OK`；失败回空指针、`status` 写原因（`AGE_ENCRYPT_*`）。`status` / `out_len` 不能为空。
 #[no_mangle]
 pub extern "C" fn ffsrs_age_encrypt(
@@ -1540,10 +1541,9 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)] // X25519 收件人：见 donation_seal.rs 文件头。
     fn age_encrypt_c_entry_round_trips_and_reports_bad_recipients() {
         use std::io::Read as _;
-        let id = age::x25519::Identity::generate();
+        let id = age::pq::Identity::generate();
         let recipient = CString::new(id.to_public().to_string()).unwrap();
         let plain = b"fushi donation content".repeat(5000);
         let (mut out_len, mut status) = (0usize, -1i32);
@@ -1566,10 +1566,13 @@ mod tests {
         assert_eq!(status, AGE_ENCRYPT_OK);
         ffsrs_free_bytes(ptr, out_len);
 
-        let bad = CString::new("age1nope").unwrap();
-        let ptr = ffsrs_age_encrypt(bad.as_ptr(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
-        assert!(ptr.is_null());
-        assert_eq!(status, AGE_ENCRYPT_BAD_RECIPIENT);
+        // 非法串与合法但非后量子的 X25519 公钥（age 规范示例）都回 BAD_RECIPIENT。
+        for bad in ["age1nope", "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p"] {
+            let bad = CString::new(bad).unwrap();
+            let ptr = ffsrs_age_encrypt(bad.as_ptr(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
+            assert!(ptr.is_null());
+            assert_eq!(status, AGE_ENCRYPT_BAD_RECIPIENT);
+        }
 
         let ptr = ffsrs_age_encrypt(std::ptr::null(), plain.as_ptr(), plain.len(), &mut out_len, &mut status);
         assert!(ptr.is_null());
