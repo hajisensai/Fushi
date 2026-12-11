@@ -39,7 +39,7 @@
 | 词典页宽窄两套布局：`_isWideLayout`（expanded ≥ 840）→ `_buildWideLayout`（左栏搜索 + 历史，右栏结果），窄屏单栏 | `fushi/lib/src/pages/implementations/home_dictionary_page.dart:847`、`:969`、`:1012`、`:1100`、`:1161` |
 | 结果区与弹窗共用 `DictionaryPopupWebView`，输入是 `DictionarySearchResult`；`onLinkClick(query, rect)` 只给查询词 | `fushi/lib/src/pages/implementations/dictionary_popup_webview.dart:433`、`:478`、`:545` |
 | 弹窗里 MDX 的 `entry://词` 现在取**可见文字**转成重查（BUG-767 / BUG-2456），`entry://#id` 是页内跳转 | `fushi/assets/browser_extension/vendor/popup.js:11629-11660`、`:4760`、`:11724` |
-| 词典格式标识 `formatKey`，MDX 是 `'mdict'` | `packages/fushi_dictionary/lib/src/engine/dictionary.dart:149`；`formats/mdict_format.dart:14` |
+| 词典格式标识 `formatKey`：`MdictFormat.uniqueKey` 是 `'mdict'`，但本机导入（MDX / DSL / Yomitan 都走 native 导入器）一律以 `'yomichan'` 落库，**不能按 formatKey 认 MDX**；可翻阅与否看引擎 `headwordStates`（Yomitan 等回 `unsupported`）。第 4 批 itest 实测发现 | `packages/fushi_dictionary/lib/src/engine/dictionary.dart:149`；`fushi/lib/src/models/dictionary_import_manager.dart`（`persistDictionary(formatKey: 'yomichan')`） |
 | DB schema v187；查词历史表存整份结果 JSON | `packages/fushi_core/lib/src/database/db_schema_version.dart:8`；`tables.dart:520-525`（`DictionaryHistory`） |
 | 偏好键经登记表声明 | `fushi/lib/src/prefs/app_pref_keys.dart`（例 `:351-356`）；读写在 `fushi/lib/src/models/preferences_repository.dart`（例 `:3510-3516`）；设置项在 `fushi/lib/src/settings/settings_schema_lookup.dart` |
 | 词典域操作仍是手写 `CtlRoute`（旧路径只减不增），`specs/` 下还没有 dictionary 域的 `OpSpec` | `fushi/lib/src/ops/ctl_dictionary_routes.dart:49-287`；`packages/fushi_cli/lib/src/ops/specs/` |

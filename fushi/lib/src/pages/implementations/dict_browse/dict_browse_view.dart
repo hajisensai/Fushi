@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 词典页的两种模式（spec §7.1）。
 enum DictionaryPageMode { lookup, browse }
@@ -139,8 +140,25 @@ class DictBrowseSession extends ChangeNotifier {
     unawaited(refresh());
   }
 
-  /// 重读词典组与各本状态，完成后通知（[groupRevision] +1）。
+  /// 重读词典组与各本状态，完成后通知（[groupRevision] +1）。先问齐全部可见词条词典的
+  /// 索引状态，把不能翻阅的（Yomitan 等）排出词典组——组的语言、计数都只看可翻阅的。
   Future<void> refresh() async {
+    final List<String> names = groups.termDictionaryNames();
+    try {
+      final Map<String, HeadwordIndexState> states = names.isEmpty
+          ? const <String, HeadwordIndexState>{}
+          : await engine.states(names);
+      if (_disposed) return;
+      groups.unsupported = <String>{
+        for (final String n in names)
+          if ((states[n] ?? HeadwordIndexState.unsupported) ==
+              HeadwordIndexState.unsupported)
+            n,
+      };
+    } on Object catch (e, stack) {
+      // 问不到就沿用上一次的判断；控制器自己再按状态分可翻阅 / 建索引中。
+      ErrorLogService.instance.log('DictBrowseSession.refresh', e, stack);
+    }
     await controller.refreshGroup();
     if (_disposed) return;
     groupRevision++;

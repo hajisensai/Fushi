@@ -38,7 +38,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
-    show Dictionary, DictionaryType, FushiDicts, MdictFormat;
+    show Dictionary, DictionaryType, FushiDicts;
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart'
@@ -722,8 +722,9 @@ SettingsDestination buildLookupDestination() {
                     label: t.dict_browse_default_dictionary_auto,
                   ),
                   for (final Dictionary d in c.appModel.dictRepo.dictionaries)
-                    if (d.type == DictionaryType.term &&
-                        d.formatKey == MdictFormat.instance.uniqueKey)
+                    // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
+                    // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
+                    if (d.type == DictionaryType.term)
                       SettingsSegmentOption<String>(
                         value: d.name,
                         label: d.effectiveDisplayName,

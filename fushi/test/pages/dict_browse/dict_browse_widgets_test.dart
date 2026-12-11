@@ -88,16 +88,8 @@ DictBrowseSession _mdxSession(
 }) => DictBrowseSession(
   prefs: prefs,
   dictionaries: () => <Dictionary>[
-    Dictionary(
-      name: 'DAIJIRIN',
-      formatKey: MdictFormat.instance.uniqueKey,
-      order: 0,
-    ),
-    Dictionary(
-      name: 'KOUJIEN',
-      formatKey: MdictFormat.instance.uniqueKey,
-      order: 1,
-    ),
+    Dictionary(name: 'DAIJIRIN', formatKey: 'yomichan', order: 0),
+    Dictionary(name: 'KOUJIEN', formatKey: 'yomichan', order: 1),
   ],
   selection: () => DictionarySelection.nothingHidden,
   engine: engine,
@@ -712,5 +704,34 @@ void main() {
     await prefs.forgetDictBrowseDictionaries(<String>['A', 'B']);
     expect(prefs.dictBrowseHiddenKeyPrefixesRaw, '');
     expect(prefs.dictBrowseVerticalDictionaries, isEmpty);
+  });
+
+  testWidgets('本机导入都以 yomichan 落库：词典组按引擎状态认可翻阅的，不看 formatKey', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine();
+    final DictBrowseSession s = DictBrowseSession(
+      prefs: prefs,
+      dictionaries: () => <Dictionary>[
+        // Yomitan 词典排在最前：引擎回 unsupported，不能进组、也不能左右组的语言。
+        Dictionary(name: 'YOMI', formatKey: 'yomichan', order: 0),
+        Dictionary(name: 'DAIJIRIN', formatKey: 'yomichan', order: 1),
+        Dictionary(name: 'KOUJIEN', formatKey: 'yomichan', order: 2),
+      ],
+      selection: () => DictionarySelection.nothingHidden,
+      engine: engine,
+    );
+    addTearDown(s.dispose);
+    await tester.runAsync(s.refresh);
+    expect(s.groups.unsupported, <String>{'YOMI'});
+    expect(
+      s.controller.readyDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN', 'KOUJIEN'],
+    );
+    expect(
+      s.groups.allVisible().map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN', 'KOUJIEN'],
+    );
   });
 }
