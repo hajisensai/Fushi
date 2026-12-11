@@ -82,14 +82,29 @@ function Invoke-Icacls([string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "icacls $($arguments -join ' ') failed ($LASTEXITCODE)" }
 }
 
-# Replace the ACL of a tree: owner Administrators (so the creator loses its implicit WRITE_DAC), every
-# explicit ACE left by whoever created the files dropped, no inheritance from above, exactly $grants on top
-# and inherited below.
-function Set-TreeAcl([string]$path, [string[]]$grants) {
+# Replace the ACL of a directory (and, unless -TopOnly, of everything below it) with exactly $grants.
+# - Ownership goes to Administrators via takeown /A (SeTakeOwnershipPrivilege). `icacls /setowner` is not
+#   used: it was refused ("拒绝访问") on trees the operator created, leaving the operator as owner and so
+#   able to rewrite the ACL (implicit WRITE_DAC).
+# - The DACL is written whole (protected, SYSTEM only) before the grants are added, so nothing survives
+#   from before: `/inheritance:r` + `/grant:r` keep unrelated explicit ACEs, e.g. the creator's logon-session
+#   SID (S-1-5-5-x-y) that an elevated New-Item puts in the default DACL of a directory with nothing to inherit.
+# - Children are reset to inherit only (no explicit ACEs left by whoever created them).
+function Set-TreeAcl([string]$path, [string[]]$grants, [switch]$TopOnly) {
     if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
-    Invoke-Icacls @($path, '/setowner', $admins, '/T', '/C', '/Q')
-    Invoke-Icacls @($path, '/reset', '/T', '/C', '/Q')
-    Invoke-Icacls (@($path, '/inheritance:r', '/grant:r') + $grants)
+    $takeown = @('/F', $path, '/A')
+    if (-not $TopOnly) { $takeown += '/R' }
+    $null | & takeown.exe @takeown | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "takeown $path failed ($LASTEXITCODE)" }
+    $acl = Get-Acl -LiteralPath $path
+    $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)')
+    Set-Acl -LiteralPath $path -AclObject $acl
+    Invoke-Icacls (@($path, '/grant:r') + $grants)
+    if (-not $TopOnly -and (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1)) {
+        Invoke-Icacls @((Join-Path $path '*'), '/reset', '/T', '/C', '/Q')
+    }
+    $owner = (Get-Acl -LiteralPath $path).Owner
+    if ($owner -ne 'BUILTIN\Administrators') { throw "owner of $path is $owner, expected BUILTIN\Administrators" }
 }
 
 # Grantee strings used by Deploy-Code; switched to "*<SID>" once the account exists.
@@ -205,19 +220,15 @@ New-ItemProperty -Path $hide -Name $Account -Value 0 -PropertyType DWord -Force 
 
 # ---- 3./4. code + ACLs --------------------------------------------------------------------------------
 $ro = @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "*${operatorSid}:(OI)(CI)RX", "*${accountSid}:(OI)(CI)RX")
-Invoke-Icacls @($Root, '/setowner', $admins, '/C', '/Q')
-Invoke-Icacls @($Root, '/inheritance:r', '/grant:r', "${admins}:F", "${system}:F", "*${operatorSid}:RX", "*${accountSid}:RX")
+Set-TreeAcl $Root @("${admins}:F", "*${operatorSid}:RX", "*${accountSid}:RX") -TopOnly
 Set-TreeAcl $paths.python $ro
 Set-TreeAcl $paths.venv $ro
 $script:accountGrant = "*$accountSid"
 $script:operatorGrant = "*$operatorSid"
 Deploy-Code
-# secrets\: created once and never re-ACL'd recursively (administrators cannot even list it afterwards).
-if (-not (Test-Path -LiteralPath $paths.secrets)) {
-    New-Item -ItemType Directory -Path $paths.secrets | Out-Null
-    Invoke-Icacls @($paths.secrets, '/setowner', $admins, '/C', '/Q')
-    Invoke-Icacls @($paths.secrets, '/inheritance:r', '/grant:r', "${system}:(OI)(CI)F", "*${accountSid}:(OI)(CI)M")
-}
+# secrets\: only fushitrain (+ SYSTEM). Enforced on every run, directory level only: its files inherit from
+# it, and administrators lose access (takeown still lets an admin re-take the directory to fix it).
+Set-TreeAcl $paths.secrets @("*${accountSid}:(OI)(CI)M") -TopOnly
 Set-TreeAcl $paths.public @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "*${accountSid}:(OI)(CI)M", "*${operatorSid}:(OI)(CI)RX")
 Set-TreeAcl $paths.data @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "*${operatorSid}:(OI)(CI)M", "*${accountSid}:(OI)(CI)RX")
 foreach ($d in $paths.donations, $paths.tables) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
