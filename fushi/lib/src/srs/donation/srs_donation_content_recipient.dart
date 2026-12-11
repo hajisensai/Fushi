@@ -12,8 +12,9 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// 训练账户的 age X25519 公钥；null 见文件头。
-const String? kSrsDonationContentRecipient = null;
+/// 训练账户的 age X25519 公钥（2026-12-11 由 `setup_train_account.ps1` 在 `fushitrain` 下生成）。
+const String? kSrsDonationContentRecipient =
+    'age1dejtu2ng48gdeuxdlr6zzdq8ajunty3pwl8w4xc5ygwc9snjsfuq8fzj9f';
 
 /// 内容上传用的收件人（null = 不可用）。测试覆盖成测试密钥。
 final Provider<String?> srsDonationContentRecipientProvider = Provider<String?>(

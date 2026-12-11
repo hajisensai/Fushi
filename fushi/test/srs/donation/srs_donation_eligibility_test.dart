@@ -395,6 +395,9 @@ void main() {
           ),
           srsDonationStatusProvider.overrideWith(() => remote),
           srsDonationClockProvider.overrideWithValue(() => now),
+          // 这一组测「了解并捐赠 / 旧格式」两道门，与词与查词数据无关：收件人钉成不可用，
+          // 不随 app 里提交的真实公钥变（有收件人时的 content 提示见上面「横幅接服务端状态」）。
+          srsDonationContentRecipientProvider.overrideWithValue(null),
         ],
       );
       addTearDown(c.dispose);
@@ -464,7 +467,12 @@ void main() {
         overrides: <Override>[
           srsHomeStatsProvider.overrideWith((Ref ref) async => stats),
           srsDonationPrefsProvider.overrideWithValue(
-            const SrsDonationPrefsState(never: true, reformatPrompted: true),
+            // 三道本机门全关：不再提示、旧格式提示已处理、词与查词数据已提示过（真实收件人下这道门也在）。
+            const SrsDonationPrefsState(
+              never: true,
+              reformatPrompted: true,
+              contentPrompted: true,
+            ),
           ),
           srsDonationStatusProvider.overrideWith(() => remote),
           srsDonationClockProvider.overrideWithValue(() => now),
