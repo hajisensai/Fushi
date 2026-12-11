@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/module_registry.dart'
-    show isSettingsDestinationVisible;
+    show moduleOfSettingsDestination;
 import 'package:fushi/src/settings/setting_applicability.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -158,7 +158,9 @@ final class SettingsDestination {
   /// 模块关掉 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选，三条渲染路径共用），
   /// 再叠纯展示的 [visible]。模块门由 [id] 派生，不在各分类里另写一份。
   bool isVisible(SettingsContext context) =>
-      isSettingsDestinationVisible(id, context.appModel.moduleVisibility) &&
+      settingModulesEnabled(<ModuleId>[
+        ?moduleOfSettingsDestination(id),
+      ], context) &&
       (visible?.call(context) ?? true);
 
   /// 换掉 [body]、其余字段原样保留的副本。替换正文（例如测试里把正文换成接假

@@ -114,7 +114,7 @@ Expression? _namedArg(AstNode? owner, String label) {
     _ => null,
   };
   if (args == null) return null;
-  for (final Expression e in args.arguments) {
+  for (final AstNode e in args.arguments) {
     if (e is NamedArgument && e.name.lexeme == label) {
       return e.argumentExpression;
     }

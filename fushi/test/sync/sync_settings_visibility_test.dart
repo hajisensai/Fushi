@@ -153,6 +153,8 @@ void main() {
         ]);
         expect(idsOf(dest.sections[3]), <String>[
           'sync.auto_sync',
+          // 复习数据的自动同步：云通道与互联通道都读它，摆在恒显示的这一区。
+          'sync.srs_auto_sync',
           'sync.server_mode_note',
           'sync.sync_now',
           'sync.compare',
