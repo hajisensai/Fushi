@@ -81,6 +81,7 @@ dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wr
 > `0027_srs_donations.sql`（SRS 捐赠四张新表 + `media_usage.donation_bytes` 捐赠配额池）：没迁移就部署时捐赠上传 / 撤回 / 统计会 500（其余接口不受影响）——**先迁移**。
 > `0033_srs_donation_format.sql`（`srs_donations.format`，捐赠改交 `.revlog`）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；迁移后旧 Worker 照常（列有默认值）。
 > `0034_srs_donation_extras.sql`（`srs_donations.extras_bytes` / `extras_updated_at`，捐赠附加文件）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
+> `0035_srs_donation_content.sql`（`srs_donations.content_bytes` / `content_updated_at`，捐赠内容密文）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
 > `0029_srs_donation_feeds.sql`（新表 `srs_donation_feeds`；删 `srs_donation_batches` 与 `srs_donation_withdrawals.reported_batch`）：没迁移就部署时 feed 下载 / 管理与撤回会 500——**先迁移**；迁移后、部署前旧 Worker 的撤回会 500（只有一次部署的窗口）。
 > 例如 `0006_feedback_dev_notes.sql`：新代码的处理台列表显式选 `ai_summary` 列，没迁移就部署时 `/v1/dev/feedback` 与网页 `/dev` 会整页 500（反馈人接口不受影响）。迁移只加列，先迁移、旧代码照跑不受影响。
 > `0011_install_stats.sql`（`installs` / `install_days` 两张表 + `feedback.install_id`）：没迁移就部署时 `POST /v1/ping`、反馈提交、处理台详情与定时清理都会 500——**这条迁移碰了反馈提交，务必先迁移**。
@@ -197,7 +198,7 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 社交写（好友 / 屏蔽 / 举报）按账户每小时 120 次限流（`LIMITS.socialWritePerHour`）。被管理员隐藏的账户
 不出现在任何列表里，也不能被加好友或屏蔽。
 
-## SRS 复习历史捐赠（迁移 0027 / 0029 / 0033 / 0034，`src/srs_donations.js`）
+## SRS 复习历史捐赠（迁移 0027 / 0029 / 0033 / 0034 / 0035，`src/srs_donations.js`）
 
 用户自愿把复习历史捐给 anki-rwkv 训练调度模型（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。2026-12 起新客户端交 Anki 研究数据集
 `.revlog`（`anki.stats.Dataset` 的 protobuf 字节，只有复习记录与 id，不含任何卡面内容；头 `x-donation-format: revlog`），
@@ -210,17 +211,27 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 gzip JSON，存为同一 donorId 的第二个对象 `srs-donations/<donorId>.extras.json.gz`，同占捐赠池。它逐条对齐当时那份 `.revlog`：
 上传必须带那份的 `updatedAt`，`.revlog` 重传时旧附加文件删掉；撤回一并删。可选：旧客户端没有它，照常。
 
+内容文件（迁移 0035，设计 `docs/specs/2026-12-11-srs-rwkv-content-lookup.md`「C」）：卡片的词与查词事件由客户端本机 age（X25519 收件人）加密后上传，存为
+`srs-donations/<donorId>.content.age`，同占捐赠池；服务端只见密文。对齐规则同附加文件（带 `.revlog` 的 `updatedAt`，`.revlog` 重传 / 撤回时删）。
+**不进 anki-rwkv feed**（清单、下载路径都不认它），只给 Fushi 自用：管理端清单 + 逐个下载，脚本 `scripts/srs_content_pull.mjs` 增量拉到本机目录。
+
 | 方法 | 路径 | 鉴权 | 作用 |
 |---|---|---|---|
 | PUT | `/v1/srs-donations/:donorId` | Bearer donorKey | body = 捐赠文件原始字节（必须 `Content-Length`，≤ 64 MiB，流式写 R2），头 `x-donation-format`（`revlog`；不带 = `apkg`；其他 400 `bad_format`）/ `x-donation-reviews` / `x-donation-cards` / 可选 `x-donation-app-version`；魔数：apkg 是 zip（415 `not_a_zip`），revlog 首字节是 Dataset 字段 tag（415 `not_a_revlog`）→ `{donated: true, reviews, cards, updatedAt, format}`。首次上传的 key 认领该 ID（库里只存 SHA-256），之后换 key 403 `donor_key_mismatch`；每 donorId 每小时 2 次、每 IP 每日 128 MiB（429 `upload_quota_daily`） |
 | PUT | `/v1/srs-donations/:donorId/extras` | Bearer donorKey | 附加文件（gzip，≤ 16 MiB，415 `not_gzip`），头 `x-donation-revlog-updated-at` = 对齐的 `.revlog` 的 `updatedAt`；没有 `.revlog` 409 `no_revlog`，对不上 409 `revlog_changed`；每 donorId 每小时 4 次 → 状态（同 GET） |
-| GET | `/v1/srs-donations/:donorId` | Bearer donorKey | `{donated, reviews, cards, updatedAt, format, extrasBytes?, extrasUpdatedAt?}`，无记录 `{donated: false}`（app 见 `format: 'apkg'` 提示一次重传；`revlog` 而无 `extrasUpdatedAt` 时补传附加文件） |
-| DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件（含附加文件）与行、记撤回（立即出现在 feed 清单的 `withdrawn`）→ `{donated: false}`，幂等 |
+| PUT | `/v1/srs-donations/:donorId/content` | Bearer donorKey | age 密文（魔数 `age-encryption.org/v1`，415 `not_age`；≤ 64 MiB），头 `x-donation-revlog-updated-at` 同 extras（409 `no_revlog` / `revlog_changed`）；每 donorId 每小时 4 次；IP 日额度与配额池同 `.revlog` → 状态（同 GET） |
+| GET | `/v1/srs-donations/:donorId` | Bearer donorKey | `{donated, reviews, cards, updatedAt, format, extrasBytes?, extrasUpdatedAt?, contentBytes?, contentUpdatedAt?}`，无记录 `{donated: false}`（app 见 `format: 'apkg'` 提示一次重传；`revlog` 而无 `extrasUpdatedAt` 时补传附加文件） |
+| DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件（含附加文件、内容密文）与行、记撤回（立即出现在 feed 清单的 `withdrawn`）→ `{donated: false}`，幂等 |
 | POST | `/v1/admin/srs-donations/feeds` | Basic | body `{label}` 签发长期 feed（token 只给这一次，库里存哈希，不过期）→ `{id, label, createdAt, url, token}` |
 | DELETE | `/v1/admin/srs-donations/feeds/:id` | Basic | 吊销 feed（幂等，不存在 404）→ `{id, revokedAt}` |
 | GET | `/v1/srs-donations/stats` | 无（公开） | `{donors, reviews}`：捐赠者数与复习条数合计（无记录各为 0）；其他方法 405，走 READ_LIMITER |
-| GET | `/v1/admin/srs-donations` | Basic | 统计（含各格式份数 `formats: {apkg, revlog}`、捐赠池占用 `pool: {usedBytes, quotaBytes}`、撤回数 `withdrawals`）与全部 feed |
+| GET | `/v1/admin/srs-donations` | Basic | 统计（含各格式份数 `formats: {apkg, revlog}`、捐赠池占用 `pool: {usedBytes, quotaBytes}`、撤回数 `withdrawals`、有内容密文的份数与字节 `content: {donors, bytes}`）与全部 feed |
+| GET | `/v1/admin/srs-donations/content` | Basic | 内容密文清单 `{format: 'fushi-srs-donation-content', version: 1, files: [{donorId, bytes, updatedAt, revlogUpdatedAt, etag, path}], withdrawn: [{donorId, withdrawnAt}]}` |
+| GET | `/v1/admin/srs-donations/content/:donorId` | Basic | 下载一份内容密文（attachment，ETag，`If-None-Match` 命中 304；没有 404） |
 | GET | `/d/srs-donations/<token>/`、`…/<donorId>.revlog`（旧的 `.apkg`）、`…/<donorId>.extras.json.gz`、`…/withdrawn.txt` | 链接即凭据 | 实时 JSON 清单（有附加文件的条目带 `extrasUrl` / `extrasBytes` / `extrasEtag`）/ 文件下载（attachment）/ 撤回 ID，均带 ETag（`If-None-Match` 命中 304）；吊销后或已撤回 404 |
+
+拉内容密文（只落密文，私钥不在这里）：`ADMIN_USER=… ADMIN_PASS=… node scripts/srs_content_pull.mjs [--out D:\fushi-train\data\donations]`，
+增量（目录里 `.pull-state.json` 记 etag），撤回的与清单里已没有的（`.revlog` 重传使旧内容作废）删本地副本；有下载失败退出码 1。
 
 签发一次：`ADMIN_USER=… ADMIN_PASS=… node scripts/srs_donation_feed.mjs create anki-rwkv` 打印长期链接交给作者（token 只出现这一次；
 泄露或丢了用 `revoke <id>` 吊销再签发；不带命令 = `stats` 看数字与全部 feed）。作者自行定时拉清单（ETag 304）。捐赠者数到 30 的提醒不在服务端做：所有者本地的 kaguya bot（fushi-bot）每小时轮询

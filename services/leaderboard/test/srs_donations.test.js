@@ -1,9 +1,13 @@
 // SRS 复习历史捐赠（src/srs_donations.js，迁移 0027）：上传 / 覆盖 / 查询 / 撤回、限流与配额、长期 feed 下载（迁移 0029）、公开统计。
 import { describe, expect, it } from 'vitest';
 import { call, makeEnv, nextIp } from './harness.js';
-import { SRS_DONATION_LIMITS, donationKey, donorKeyHash, extrasKey } from '../src/srs_donations.js';
+import { SRS_DONATION_LIMITS, contentKey, donationKey, donorKeyHash, extrasKey } from '../src/srs_donations.js';
 import { poolQuota } from '../src/budget.js';
 import { parseArgs, requestOf } from '../scripts/srs_donation_feed.mjs';
+import { parseArgs as pullArgs, planSync, pullContent } from '../scripts/srs_content_pull.mjs';
+import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const NOW = Date.UTC(2026, 10, 26, 12);
 const HOUR = 3600 * 1000;
@@ -420,6 +424,210 @@ describe('附加文件（迁移 0034）', () => {
     expect(env.MEDIA.store.has(donationKey(d.id, 'revlog'))).toBe(false);
     expect(donationBytes(env)).toBe(0);
     expect(otherPools(env)).toEqual({ bytes: 0, video_bytes: 0 });
+  });
+});
+
+/** age 魔数开头的假内容密文（ASCII，便于按文本比对）。 */
+function contentBody(n = 60, fill = 0x41) {
+  const b = new Uint8Array(n).fill(fill);
+  b.set(new TextEncoder().encode('age-encryption.org/v1').slice(0, n), 0);
+  return b;
+}
+
+function putContent(env, d, bytes, revlogUpdatedAt, opts = {}) {
+  const headers = {
+    Authorization: `Bearer ${opts.key ?? d.key}`,
+    'Content-Type': 'application/octet-stream',
+    'CF-Connecting-IP': opts.ip ?? nextIp(),
+    'Content-Length': String(bytes.length),
+    'x-donation-revlog-updated-at': revlogUpdatedAt === null ? null : String(revlogUpdatedAt),
+  };
+  for (const [k, v] of Object.entries(headers)) if (v === null) delete headers[k];
+  return call(env, 'PUT', `/v1/srs-donations/${d.id}/content`, { body: bytes, headers, now: opts.now ?? NOW });
+}
+
+const adminContent = (env, path = '', opts = {}) =>
+  call(env, 'GET', `/v1/admin/srs-donations/content${path}`, { headers: { ...basic, ...(opts.headers || {}) }, now: opts.now ?? NOW + 10 });
+
+describe('内容文件（迁移 0035）', () => {
+  it('对齐 .revlog 上传：存第三个对象、状态带 content*、占池；feed 清单与下载都不认它', async () => {
+    const env = makeEnv();
+    const d = donor(200);
+    expect((await put(env, d, revlog(50), { format: 'revlog' })).status).toBe(200);
+    const body = contentBody(60);
+    const r = await putContent(env, d, body, NOW, { now: NOW + 5 });
+    expect(r.status).toBe(200);
+    expect(r.data).toEqual({
+      donated: true, reviews: 1234, cards: 200, updatedAt: NOW, format: 'revlog', contentBytes: 60, contentUpdatedAt: NOW + 5,
+    });
+    expect(contentKey(d.id)).toBe(`srs-donations/${d.id}.content.age`);
+    expect(env.MEDIA.store.get(contentKey(d.id)).bytes).toEqual(body);
+    expect(donationBytes(env)).toBe(110);
+    expect((await withKey(env, 'GET', d, { now: NOW + 6 })).data).toMatchObject({ contentBytes: 60, contentUpdatedAt: NOW + 5 });
+    // feed：清单不带 content 字段，.content.age 下载 404，且不污染 .revlog 的 etag / 字节。
+    const f = await feed(env);
+    const m = await call(env, 'GET', pathOf(f.url), { now: NOW + 10 });
+    expect(m.data.files).toHaveLength(1);
+    expect(JSON.stringify(m.data)).not.toContain('content');
+    expect((await call(env, 'GET', pathOf(`${f.url}${d.id}.content.age`), { now: NOW + 10 })).status).toBe(404);
+    expect((await call(env, 'GET', pathOf(`${f.url}content.age`), { now: NOW + 10 })).status).toBe(404);
+    // 管理统计带内容份数；附加文件与内容文件互不影响。
+    expect((await putExtras(env, d, extrasBody(40), NOW, { now: NOW + 7 })).data).toMatchObject({
+      extrasBytes: 40, contentBytes: 60,
+    });
+    const s = await call(env, 'GET', '/v1/admin/srs-donations', { headers: basic, now: NOW + 10 });
+    expect(s.data.content).toEqual({ donors: 1, bytes: 60 });
+  });
+
+  it('校验：魔数 415 not_age、缺头 400、对不上 409、无 .revlog 409、换 key 403、过大 413、缺长度 411', async () => {
+    const env = makeEnv();
+    const d = donor(201);
+    expect((await putContent(env, d, contentBody(), NOW)).data.error).toBe('no_revlog');
+    await put(env, d, apkg(50));
+    expect((await putContent(env, d, contentBody(), NOW)).data.error).toBe('no_revlog');
+    await put(env, d, revlog(50), { format: 'revlog', now: NOW + 3 * HOUR });
+    const t = NOW + 3 * HOUR;
+    expect((await putContent(env, d, contentBody(), NOW, { now: t })).data.error).toBe('revlog_changed');
+    const bad = contentBody();
+    bad[0] = 0x42;
+    expect((await putContent(env, d, bad, t, { now: t })).data.error).toBe('not_age');
+    expect((await putContent(env, d, extrasBody(60), t, { now: t })).data.error).toBe('not_age');
+    expect((await putContent(env, d, contentBody(), null, { now: t })).data.error).toBe('bad_revlog_updated_at');
+    expect((await putContent(env, d, contentBody(), t, { now: t, key: donor(202).key })).status).toBe(403);
+    expect((await putContent(env, d, contentBody(10), t, { now: t })).status).toBe(413);
+    expect((await call(env, 'PUT', `/v1/srs-donations/${d.id}/content`, {
+      body: contentBody(), now: t, headers: { Authorization: `Bearer ${d.key}`, 'x-donation-revlog-updated-at': String(t) },
+    })).status).toBe(411);
+    expect((await call(env, 'GET', `/v1/srs-donations/${d.id}/content`, { headers: { Authorization: `Bearer ${d.key}` }, now: t })).status).toBe(405);
+    expect(env.MEDIA.store.has(contentKey(d.id))).toBe(false);
+    expect(row(env, d.id)).toMatchObject({ content_bytes: null, content_updated_at: null });
+    expect(donationBytes(env)).toBe(50);
+  });
+
+  it('限流（每 donorId 每小时 4 次）与配额池满 507，失败不留预占', async () => {
+    const env = makeEnv();
+    const d = donor(203);
+    await put(env, d, revlog(50), { format: 'revlog' });
+    for (let i = 0; i < SRS_DONATION_LIMITS.contentUploadsPerDonorHour; i++) {
+      expect((await putContent(env, d, contentBody(30 + i), NOW, { now: NOW + 1 + i })).status).toBe(200);
+    }
+    const r = await putContent(env, d, contentBody(30), NOW, { now: NOW + 100 });
+    expect(r.status).toBe(429);
+    expect(r.data.error).toBe('rate_limited');
+    const full = makeEnv({ DONATION_QUOTA_BYTES: '120' });
+    const e = donor(204);
+    await put(full, e, revlog(50), { format: 'revlog' });
+    expect((await putContent(full, e, contentBody(100), NOW)).status).toBe(507);
+    expect(donationBytes(full)).toBe(50);
+    expect(full.MEDIA.store.has(contentKey(e.id))).toBe(false);
+  });
+
+  it('.revlog 重传：旧内容删掉、列清空、字节归还；撤回：内容一并删、整份归还', async () => {
+    const env = makeEnv();
+    const d = donor(205);
+    await put(env, d, revlog(50), { format: 'revlog' });
+    expect((await putContent(env, d, contentBody(60), NOW)).status).toBe(200);
+    const r = await put(env, d, revlog(60), { format: 'revlog', now: NOW + 3 * HOUR });
+    expect(r.data).not.toHaveProperty('contentUpdatedAt');
+    expect(env.MEDIA.store.has(contentKey(d.id))).toBe(false);
+    expect(row(env, d.id)).toMatchObject({ bytes: 60, content_bytes: null, content_updated_at: null });
+    expect(donationBytes(env)).toBe(60);
+    expect((await putContent(env, d, contentBody(70), NOW + 3 * HOUR, { now: NOW + 3 * HOUR + 1 })).status).toBe(200);
+    expect(donationBytes(env)).toBe(130);
+    expect((await withKey(env, 'DELETE', d, { now: NOW + 4 * HOUR })).status).toBe(200);
+    expect(env.MEDIA.store.has(contentKey(d.id))).toBe(false);
+    expect(donationBytes(env)).toBe(0);
+    expect(otherPools(env)).toEqual({ bytes: 0, video_bytes: 0 });
+  });
+
+  it('管理端：清单（Basic）、逐个下载（ETag 304）、撤回出现在 withdrawn；无凭据 401、无内容 404', async () => {
+    const env = makeEnv();
+    const a = donor(210);
+    const b = donor(211);
+    const c = donor(212);
+    await put(env, a, revlog(50), { format: 'revlog' });
+    await put(env, b, revlog(50), { format: 'revlog' });
+    await put(env, c, revlog(50), { format: 'revlog' });
+    await putContent(env, a, contentBody(60, 0x41), NOW, { now: NOW + 1 });
+    await putContent(env, b, contentBody(70, 0x42), NOW, { now: NOW + 2 });
+    await withKey(env, 'DELETE', c, { now: NOW + 3 });
+    expect((await call(env, 'GET', '/v1/admin/srs-donations/content', { now: NOW + 10 })).status).toBe(401);
+    const m = await adminContent(env);
+    expect(m.status).toBe(200);
+    expect(m.data.format).toBe('fushi-srs-donation-content');
+    expect(m.data.files).toEqual([
+      { donorId: a.id, bytes: 60, updatedAt: NOW + 1, revlogUpdatedAt: NOW, etag: `"c${NOW + 1}-60"`, path: `/v1/admin/srs-donations/content/${a.id}` },
+      { donorId: b.id, bytes: 70, updatedAt: NOW + 2, revlogUpdatedAt: NOW, etag: `"c${NOW + 2}-70"`, path: `/v1/admin/srs-donations/content/${b.id}` },
+    ]);
+    expect(m.data.withdrawn).toEqual([{ donorId: c.id, withdrawnAt: NOW + 3 }]);
+    const dl = await adminContent(env, `/${b.id}`);
+    expect(dl.status).toBe(200);
+    expect(dl.data).toBe(new TextDecoder().decode(contentBody(70, 0x42)));
+    expect(dl.res.headers.get('Content-Disposition')).toBe(`attachment; filename="${b.id}.content.age"`);
+    expect((await adminContent(env, `/${b.id}`, { headers: { 'If-None-Match': `"c${NOW + 2}-70"` } })).status).toBe(304);
+    expect((await adminContent(env, `/${c.id}`)).status).toBe(404);
+    expect((await adminContent(env, `/${donor(213).id}`)).status).toBe(404);
+    expect((await call(env, 'GET', `/v1/admin/srs-donations/content/${a.id}`, { now: NOW + 10 })).status).toBe(401);
+  });
+});
+
+describe('scripts/srs_content_pull.mjs', () => {
+  const A = 'a'.repeat(32);
+  const B = 'b'.repeat(32);
+  const C = 'c'.repeat(32);
+
+  it('parseArgs 默认目录与 --out / --base', () => {
+    expect(pullArgs([]).out).toBe('D:\\fushi-train\\data\\donations');
+    expect(pullArgs(['--out', 'x', '--base', 'https://h.test/'])).toEqual({ out: 'x', base: 'https://h.test' });
+    expect(() => pullArgs(['--out'])).toThrow(/needs a value/);
+    expect(() => pullArgs(['--nope'])).toThrow(/unknown/);
+  });
+
+  it('planSync：只下新 / 变了的，删撤回的与清单里没有的', () => {
+    const manifest = { files: [{ donorId: A, etag: '"1"' }, { donorId: B, etag: '"2"' }], withdrawn: [{ donorId: C }] };
+    expect(planSync(manifest, { [A]: '"1"', [B]: '"old"', [C]: '"9"' }, [A, B, C])).toEqual({ download: [B], remove: [C] });
+    expect(planSync(manifest, { [A]: '"1"' }, [])).toEqual({ download: [A, B], remove: [] });
+  });
+
+  it('端到端（对真 Worker）：增量下载、重复拉取不重下、撤回后删本地副本', async () => {
+    const env = makeEnv();
+    const a = donor(220);
+    const b = donor(221);
+    for (const [d, n] of [[a, 60], [b, 70]]) {
+      await put(env, d, revlog(50), { format: 'revlog' });
+      await putContent(env, d, contentBody(n, 0x41 + n % 7), NOW, { now: NOW + 1 });
+    }
+    const hits = [];
+    const fetchFn = async (url, init) => {
+      const u = new URL(url);
+      hits.push(u.pathname);
+      const r = await call(env, 'GET', u.pathname, { headers: init.headers, now: NOW + 10 });
+      // call() 已把体读成文本：这里的内容全是 ASCII，按文本还原即可。
+      return new Response(typeof r.data === 'string' ? r.data : JSON.stringify(r.data), { status: r.status });
+    };
+    const out = mkdtempSync(join(tmpdir(), 'srs-pull-'));
+    try {
+      const auth = basic.Authorization;
+      const r1 = await pullContent({ out, base: 'https://x.test', auth, fetchFn });
+      expect(r1).toMatchObject({ downloaded: [a.id, b.id], removed: [], failed: [], unchanged: 0 });
+      expect(new Uint8Array(readFileSync(join(out, `${a.id}.content.age`)))).toEqual(contentBody(60, 0x41 + 60 % 7));
+      expect(readdirSync(out).sort()).toEqual([`${a.id}.content.age`, `${b.id}.content.age`, '.pull-state.json'].sort());
+      hits.length = 0;
+      const r2 = await pullContent({ out, base: 'https://x.test', auth, fetchFn });
+      expect(r2).toMatchObject({ downloaded: [], removed: [], unchanged: 2 });
+      expect(hits).toEqual(['/v1/admin/srs-donations/content']);
+      // b 撤回 → 本地删；a 内容重传 → 重下。
+      await withKey(env, 'DELETE', b, { now: NOW + 5 });
+      await putContent(env, a, contentBody(80, 0x50), NOW, { now: NOW + 6 });
+      const r3 = await pullContent({ out, base: 'https://x.test', auth, fetchFn });
+      expect(r3).toMatchObject({ downloaded: [a.id], removed: [b.id], failed: [] });
+      expect(existsSync(join(out, `${b.id}.content.age`))).toBe(false);
+      expect(new Uint8Array(readFileSync(join(out, `${a.id}.content.age`)))).toEqual(contentBody(80, 0x50));
+      // 错误凭据：清单 401 直接抛。
+      await expect(pullContent({ out, base: 'https://x.test', auth: 'Basic bad', fetchFn })).rejects.toThrow(/401/);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
   });
 });
 
