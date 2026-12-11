@@ -67,7 +67,8 @@ void main() {
         services: partialAppHostServices(
           remoteLookupServiceFactory: () {
             builds++;
-            throw StateError('start attempted');
+            // 运行期起服务失败（Exception）：控制器记日志、不崩；编程错误（Error）不该被它吞。
+            throw Exception('start attempted');
           },
         ),
       );

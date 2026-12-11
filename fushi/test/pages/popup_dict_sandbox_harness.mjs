@@ -732,11 +732,13 @@ try {
       document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
       await ${SETTLE};
       const lis = () => [...document.querySelectorAll('ol > li')];
-      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
-        lis()[2].style.display === 'none';) {
+      // 等事件而不是等墙钟：只有脚本的占位记录要等沙箱回报 empty 才收起，稍后填内容的
+      // 记录要等它的脚本跑完才重新显示；两件事都发生了再读（真不发生由整份 harness 的看门狗判红）。
+      // 以前「8 s 内等第三条 + 固定 600 ms 等第二条」在负载高的机器上第二条还没收起就读了。
+      while (lis()[1].style.display !== 'none' ||
+        lis()[2].style.display === 'none') {
         await new Promise((r) => setTimeout(r, 20));
       }
-      await new Promise((r) => setTimeout(r, 600));
       return { hidden: lis().map((li) => li.style.display === 'none'), listStyle: document.querySelector('ol').style.listStyle };
     })()`);
     assert.deepEqual(r.hidden, [true, true, false, false],

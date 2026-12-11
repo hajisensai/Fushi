@@ -2147,67 +2147,74 @@ void main() {
     });
   });
 
-  test('登记面：git 能跑的入口都在 tool/git_hooks/ 下，且都在实跑场景里', () async {
-    final GitConfigVerdict scan = await registeredGitCommands();
-    expect(
-      scan.scannedFiles,
-      containsAll(<String>[
-        'tool/setup_worktree.ps1',
-        'tool/bootstrap.sh',
-        'tool/git_hooks/install.sh',
-        '.github/workflows/release-desktop.yml',
-      ]),
-      reason: '扫描面（git ls-files 派生）没覆盖到已知的 git 配置写入源',
-    );
-    expect(
-      scan.problems,
-      isEmpty,
-      reason:
-          '受跟踪文件里有认不出来或不许的 git 配置写法：键名与值都要写成字面量；'
-          '真的不会让 git 执行任何东西的键加进 _inertKey，单个文件里的特例加进 '
-          '_reviewedNonCommandWrites 并写明理由：\n${scan.problems.join('\n')}',
-    );
-    final Map<String, String> registered = scan.commands;
-    for (final String key in <String>['merge.fushi-bugs-index.driver']) {
+  test(
+    '登记面：git 能跑的入口都在 tool/git_hooks/ 下，且都在实跑场景里',
+    () async {
+      final GitConfigVerdict scan = await registeredGitCommands();
       expect(
-        scan.sources[key],
-        'tool/git_hooks/install.sh',
-        reason: '解析器没认出 install.sh 注册的合并驱动 $key，登记面扫描失效',
+        scan.scannedFiles,
+        containsAll(<String>[
+          'tool/setup_worktree.ps1',
+          'tool/bootstrap.sh',
+          'tool/git_hooks/install.sh',
+          '.github/workflows/release-desktop.yml',
+        ]),
+        reason: '扫描面（git ls-files 派生）没覆盖到已知的 git 配置写入源',
       );
-    }
-    final Set<String> entries = <String>{...hookScripts()};
-    for (final MapEntry<String, String> e in registered.entries) {
-      final RegExpMatch? m = _entryCommand.firstMatch(e.value);
       expect(
-        m,
-        isNotNull,
+        scan.problems,
+        isEmpty,
         reason:
-            '${scan.sources[e.key]}：${e.key} 写成「${e.value}」。不在无害白名单里的键都当作 '
-            'git 会执行的命令，必须整串就是 `sh tool/git_hooks/<入口>.sh [%O %A %B …]`'
-            '（不许再用 ; && | 链别的命令），入口先 '
-            'fushi_drop_git_env 再起 Dart（直接 dart / flutter 会把共用 SDK 的版本缓存写坏）；'
-            '确实不执行任何东西的键加进 _inertKey',
+            '受跟踪文件里有认不出来或不许的 git 配置写法：键名与值都要写成字面量；'
+            '真的不会让 git 执行任何东西的键加进 _inertKey，单个文件里的特例加进 '
+            '_reviewedNonCommandWrites 并写明理由：\n${scan.problems.join('\n')}',
       );
-      entries.add(m!.group(1)!);
-    }
-    expect(entries, contains('gen_i18n.sh'), reason: '钩子块调用的脚本没认出来');
-    expect(
-      entries,
-      covered,
-      reason: 'git 入口与实跑场景不一致：新入口要在本文件加实跑场景，删掉的入口从 covered 里去掉',
-    );
-    final Set<String> onDisk = Directory('${repoRoot.path}/tool/git_hooks')
-        .listSync()
-        .whereType<File>()
-        .map((File f) => f.uri.pathSegments.last)
-        .where((String n) => n.endsWith('.sh'))
-        .toSet();
-    expect(
-      onDisk.difference(helpers),
-      covered,
-      reason: 'tool/git_hooks/ 下的脚本除 helpers 外都是 git 入口，都要有实跑场景',
-    );
-  });
+      final Map<String, String> registered = scan.commands;
+      for (final String key in <String>['merge.fushi-bugs-index.driver']) {
+        expect(
+          scan.sources[key],
+          'tool/git_hooks/install.sh',
+          reason: '解析器没认出 install.sh 注册的合并驱动 $key，登记面扫描失效',
+        );
+      }
+      final Set<String> entries = <String>{...hookScripts()};
+      for (final MapEntry<String, String> e in registered.entries) {
+        final RegExpMatch? m = _entryCommand.firstMatch(e.value);
+        expect(
+          m,
+          isNotNull,
+          reason:
+              '${scan.sources[e.key]}：${e.key} 写成「${e.value}」。不在无害白名单里的键都当作 '
+              'git 会执行的命令，必须整串就是 `sh tool/git_hooks/<入口>.sh [%O %A %B …]`'
+              '（不许再用 ; && | 链别的命令），入口先 '
+              'fushi_drop_git_env 再起 Dart（直接 dart / flutter 会把共用 SDK 的版本缓存写坏）；'
+              '确实不执行任何东西的键加进 _inertKey',
+        );
+        entries.add(m!.group(1)!);
+      }
+      expect(entries, contains('gen_i18n.sh'), reason: '钩子块调用的脚本没认出来');
+      expect(
+        entries,
+        covered,
+        reason: 'git 入口与实跑场景不一致：新入口要在本文件加实跑场景，删掉的入口从 covered 里去掉',
+      );
+      final Set<String> onDisk = Directory('${repoRoot.path}/tool/git_hooks')
+          .listSync()
+          .whereType<File>()
+          .map((File f) => f.uri.pathSegments.last)
+          .where((String n) => n.endsWith('.sh'))
+          .toSet();
+      expect(
+        onDisk.difference(helpers),
+        covered,
+        reason: 'tool/git_hooks/ 下的脚本除 helpers 外都是 git 入口，都要有实跑场景',
+      );
+    },
+    // 本测试先触发整仓登记面扫描（[registeredGitCommands]，空闲机十几秒的计算），
+    // 默认 30 s 的预算按的是普通单测；分片满载的机器上它会超。按工作量给预算，
+    // 与下面同样要读这份扫描的实跑测试一致。
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 
   test(
     '实跑：linked worktree 里 checkout / merge / 合并驱动起的 Dart 都看不到 GIT_DIR',
