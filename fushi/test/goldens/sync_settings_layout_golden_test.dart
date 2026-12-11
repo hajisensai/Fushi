@@ -184,11 +184,12 @@ void main() {
   // height：互联页后来又长了（宽屏多 6 px、窄屏多 322 px，整页不再落在视口里，
   // `_expectWholePageVisible` 红；BUG-5916 跑 local_gate 时查出），视口随之加高。
   // #5110 在「设备」区加了「网络检测」入口行，窄屏又长 94 px，4200 → 4300。
+  // #5110 与 #5133（互联角色并存）合流后窄屏再超 10 px，4300 → 4400。
   for (final ({String name, double width, double height, double syncHeight})
       size
       in <({String name, double width, double height, double syncHeight})>[
         (name: 'wide', width: 900, height: 2500, syncHeight: 4200),
-        (name: 'narrow', width: 400, height: 4300, syncHeight: 6800),
+        (name: 'narrow', width: 400, height: 4400, syncHeight: 6800),
       ]) {
     testWidgets('sync & backup page · ${size.name}', (
       WidgetTester tester,
