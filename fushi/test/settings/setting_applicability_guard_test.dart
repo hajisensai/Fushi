@@ -33,11 +33,11 @@ const String _kApplicabilityLibrary =
 /// 读这些名字的 `visible:` 闭包是在按设备事实（模块开关、互联角色）决定显隐。
 const Set<String> _deviceFactNames = <String>{
   'interconnectActive',
-  '_isHostingInterconnect',
   'interconnectEnabled',
   'serverEnabled',
-  'interconnectEnabledCached',
-  'interconnectServerEnabledCached',
+  'hasClientConnection',
+  'interconnectRolesOf',
+  'syncRoleFactsOf',
   'isSettingsDestinationVisible',
   'moduleVisibility',
   'isAiModuleEnabled',
@@ -54,28 +54,16 @@ const Set<String> _presentationTypes = <String>{
   'SettingsBodySearchEntry',
 };
 
-/// 拍板台事项：互联角色（关 / client / host）在运行时还没有单一判据。
-const String _kRolePending = '待拍板 interconnect-role-single-source';
-
 /// 逐条核过、暂时仍按设备事实写 `visible:` 的条目：`文件#所在构造的 id 实参原文` → 理由。
 /// 只减不增；条目对应的代码改掉以后这里要同步删（下面的测试会报「登记已经不需要」）。
 ///
-/// 待拍板的那几条：互联总开关关着时旧的 serverEnabled 照样在启动时拉起主机服务，主机上配了
-/// 对端地址时照样跑 client 轮次——这些行的显隐与生效要等「互联角色」收成一个判据后一起改。
+/// 互联角色那几条（云通道自动 / 立即同步，互联页共享 / 上传 / 使用主机的能力 / 远程调试）
+/// 已收进 `interconnect_role.dart` 的判据（拍板台 review-interconnect-role-single-source），
+/// 登记清零。
 const Map<String, String> _reviewedDeviceFactVisible = <String, String>{
   // 设置页与悬浮球宿主问的是同一个 FloatingBallGlobalAction.availableIn。
   r"lib/src/settings/settings_schema_floating_ball.dart#'floating_ball.${scope.storageValue}.$id'":
       '与运行时同一判据 availableIn',
-  "lib/src/sync/sync_settings_schema.dart#'sync.auto_sync'": _kRolePending,
-  "lib/src/sync/sync_settings_schema.dart#'sync.sync_now'": _kRolePending,
-  "lib/src/sync/sync_settings_schema.dart#'interconnect.share.section'":
-      _kRolePending,
-  "lib/src/sync/sync_settings_schema.dart#'interconnect.upload.section'":
-      _kRolePending,
-  "lib/src/sync/sync_settings_schema.dart#'interconnect.delegate.section'":
-      _kRolePending,
-  "lib/src/sync/sync_settings_schema.dart#'interconnect.remote_debug.section'":
-      _kRolePending,
 };
 
 /// [e] 引用的名字（`x` / `prefix.x` / `a.b.x` 取最后一段）；不是名字引用返回 null。

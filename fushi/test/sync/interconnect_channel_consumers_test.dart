@@ -43,6 +43,7 @@ void main() {
     test('云备份=Google Drive + 互联启用 → 枚举出两条通道（云在前、互联在后）', () async {
       await repo.setBackendType(SyncBackendType.googleDrive);
       await repo.setInterconnectEnabled(true);
+      await _pairHost(repo);
 
       final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
 
@@ -134,3 +135,8 @@ String _readSource(String relativePath) {
   expect(file.existsSync(), isTrue, reason: '源文件不存在：$relativePath');
   return file.readAsStringSync().replaceAll('\r\n', '\n');
 }
+
+/// 配一台 host：互联开着时本机才是互联 client，互联通道才会列出（互联角色判据）。
+Future<void> _pairHost(SyncRepository repo) => repo.setFushiClientUrls(
+  <FushiClientUrl>[FushiClientUrl(url: 'https://192.168.1.7:8443')],
+);

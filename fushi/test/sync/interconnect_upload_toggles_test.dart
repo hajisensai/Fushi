@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/kinds/sync_plan.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import 'interconnect_role_fixture.dart';
 
 /// BUG-988：互联解耦(PR#223)后，互联通道复用云备份的共享 sync_*_enabled 开关——用户
 /// 一开「启用互联」连接，内容就跟着自动上传给对端，失去「只对互联单独控制上不上传」的
@@ -27,6 +28,7 @@ void main() {
     Directory(dbDir).createSync(recursive: true);
     db = FushiDatabase(dbDir);
     repo = SyncRepository(db);
+    await becomeInterconnectClient(repo);
   });
 
   tearDown(() async {

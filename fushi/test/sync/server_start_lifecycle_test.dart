@@ -65,6 +65,7 @@ void main() {
   test('startIfEnabled 同样不把前半段异常抛出来', () async {
     final FushiDatabase db = _memDb();
     addTearDown(db.close);
+    await SyncRepository(db).setInterconnectEnabled(true);
     await SyncRepository(db).setServerEnabled(true);
     final FushiSyncServerController controller = _controller(db);
     addTearDown(controller.dispose);

@@ -13,6 +13,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show LocalAudioPackageContents;
+import 'interconnect_role_fixture.dart';
 
 /// BUG-5368（反馈 AND29vti1l）守卫：互联对端离线是预期状态，自动同步路径不得把它
 /// 记成失败；任务表里的失败文案必须是本地化的友好句子，不是原始异常。
@@ -68,6 +69,7 @@ void main() {
     db = _memDb();
     work = await Directory.systemTemp.createTemp('bug5368_');
     await SyncRepository(db).setAutoSyncEnabled(true);
+    await becomeInterconnectClient(SyncRepository(db));
   });
 
   tearDown(() async {
