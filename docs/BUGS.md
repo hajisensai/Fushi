@@ -44,10 +44,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5314 条。点号进各自文件。
+> 共 5319 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6048](bugs/BUG-6048-music-continue-hero-pinned.md) | ✅ | ✅ | 音乐曲库各分区的「继续收听」钉在列表上方，不随内容滚动 |
+| [BUG-6047](bugs/BUG-6047-music-mv-backdrop-pauses-on-focus-loss.md) | ✅ | ✅ | 音乐歌词页的 MV 视频背景只在窗口有焦点时显示，切到别的窗口就消失 |
+| [BUG-6046](bugs/BUG-6046-dict-empty-records.md) | ✅ | ✅ | 同一 headword 下无可见内容的 MDX 记录（只有 script/link 的占位）在查词卡片里画成空的「1.」 |
+| [BUG-6045](bugs/BUG-6045-dict-sandbox-vertical-strip.md) | ✅ | ✅ | 竖排 MDX 释义在查词卡片里挤成一条横向滚动带（沙箱 frame 按内容高度自锁） |
+| [BUG-6044](bugs/BUG-6044-mdx-duplicate-key-records.md) | ✅ | ✅ | MDX 同名多条记录：@@@LINK 只取目标首条、样式表只扫前 50 条，物書堂转换版查词出空壳且全书无样式 |
 | [BUG-6040](bugs/BUG-6040-legacy-download-backend-unconfigured-white-screen.md) | ✅ | ✅ | legacy-download-backend-unconfigured-white-screen |
 | [BUG-6039](bugs/BUG-6039-feedback-pending-attachments-never-auto-retried.md) | ✅ | ✅ | feedback-pending-attachments-never-auto-retried |
 | [BUG-6038](bugs/BUG-6038-widget-profile-stat-window.md) | ✅ | ✅ | 钉在非激活配置上的桌面小组件按激活配置的周起始日 / 统计日界算 |
