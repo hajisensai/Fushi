@@ -208,11 +208,12 @@ Future<bool> defaultInterconnectAddressProbe(
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
     return false;
   }
-  final FushiPingOutcome outcome = await probeFushiPing(
-    candidate.url,
-    pinnedFingerprint: candidate.fingerprintSha256,
+  final InterconnectIdentityPing ping = await pingInterconnectAddressIdentity(
+    candidate,
+    expectedHostId,
     timeout: const Duration(seconds: 2),
   );
+  final FushiPingOutcome outcome = ping.outcome;
   final FushiPingResult? result = outcome.result;
   if (result == null) {
     // 签名只取分型（+ 状态码），不取异常原文：原文里可能带每次都不同的本地端口，
@@ -225,7 +226,7 @@ Future<bool> defaultInterconnectAddressProbe(
     );
     return false;
   }
-  if (expectedHostId != null && result.hostId != expectedHostId) {
+  if (ping.hostIdMismatch) {
     noteInterconnectAddressProbe(
       candidate.url,
       'hostIdMismatch',
@@ -235,6 +236,42 @@ Future<bool> defaultInterconnectAddressProbe(
   }
   noteInterconnectAddressProbe(candidate.url, null);
   return true;
+}
+
+/// 一次带身份核对的地址 ping：[outcome] 是传输层结局；[hostIdMismatch] 为 true 表示
+/// ping 通了、但回报的 hostId 与期望的不同（换了网络后同一地址上是别人的 Fushi）。
+@immutable
+final class InterconnectIdentityPing {
+  const InterconnectIdentityPing(this.outcome, {required this.hostIdMismatch});
+
+  final FushiPingOutcome outcome;
+  final bool hostIdMismatch;
+
+  /// 通了且是期望的那台。
+  bool get verified => outcome.isOk && !hostIdMismatch;
+}
+
+/// 选路探测与网络检测共用的「ping + 身份核对」（唯一判据）：无鉴权 `/api/ping`
+/// （https 带 [candidate] 的钉扎指纹），[expectedHostId] 非空时 ping 回报的 hostId
+/// 必须与它相同。
+Future<InterconnectIdentityPing> pingInterconnectAddressIdentity(
+  FushiClientUrl candidate,
+  String? expectedHostId, {
+  required Duration timeout,
+}) async {
+  final FushiPingOutcome outcome = await probeFushiPing(
+    candidate.url,
+    pinnedFingerprint: candidate.fingerprintSha256,
+    timeout: timeout,
+  );
+  final FushiPingResult? result = outcome.result;
+  return InterconnectIdentityPing(
+    outcome,
+    hostIdMismatch:
+        result != null &&
+        expectedHostId != null &&
+        result.hostId != expectedHostId,
+  );
 }
 
 /// 每条候选地址最近一次探测的失败签名（null = 上次探通）。没有条目 = 还没探过。
@@ -837,6 +874,12 @@ Future<FushiClientUrl?> _resolveTransport(FushiClientUrl candidate) async {
   if (resolver == null) return null;
   return resolver(candidate);
 }
+
+/// [_resolveTransport] 的公开口：网络检测逐条测地址时，`p2p://` 也要经同一个隧道
+/// 解析器换成本地转发口再 ping（语义与选路完全一致，不另起一套）。
+Future<FushiClientUrl?> resolveInterconnectTransport(
+  FushiClientUrl candidate,
+) => _resolveTransport(candidate);
 
 Future<FushiClientUrl?> Function(FushiClientUrl candidate)? _p2pResolver;
 

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show showInterconnectUnreachableNotice;
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -11,6 +13,7 @@ import 'package:fushi/src/models/app_model.dart'
     show
         appUpdatesProvider,
         dictionaryLookupProvider,
+        interconnectNetworkCheckServicesProvider,
         localAudioProvider,
         syncHostProvider;
 import 'package:material_ui/material_ui.dart';
@@ -3115,6 +3118,15 @@ class _HomePageState extends BasePageState<HomePage>
     if (!context.mounted) return;
     switch (execution) {
       case final DownloadExecutionUnreachable unreachable:
+        if (unreachable.failure == InterconnectHostFailure.unreachable) {
+          showInterconnectUnreachableNotice(
+            context,
+            downloadExecutionUnreachableMessage(unreachable),
+            services: ref.read(interconnectNetworkCheckServicesProvider),
+            hostUrl: unreachable.url,
+          );
+          return;
+        }
         _showVideoDiscoveryMessage(
           context,
           downloadExecutionUnreachableMessage(unreachable),
@@ -3210,18 +3222,29 @@ class _HomePageState extends BasePageState<HomePage>
         :final InterconnectHostFailure failure,
         :final String label,
         :final int? statusCode,
+        :final InterconnectHostRef host,
       ):
         client.dispose();
+        if (failure == InterconnectHostFailure.unreachable) {
+          // 连不上：带「检测网络」直达检测页并定位到这台设备。
+          if (context.mounted) {
+            showInterconnectUnreachableNotice(
+              context,
+              t.download_execution_host_unreachable,
+              services: ref.read(interconnectNetworkCheckServicesProvider),
+              hostUrl: host.anchorUrl,
+            );
+          }
+          return;
+        }
         // 凭据 / 证书 / 配对 / 版本这类用户能动手解决的，说出具体原因。
         _showVideoDiscoveryMessage(
           context,
-          failure == InterconnectHostFailure.unreachable
-              ? t.download_execution_host_unreachable
-              : interconnectHostFailureLine(
-                  failure,
-                  device: label,
-                  statusCode: statusCode,
-                ),
+          interconnectHostFailureLine(
+            failure,
+            device: label,
+            statusCode: statusCode,
+          ),
         );
     }
   }

@@ -15,6 +15,8 @@ import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/migration_page.dart';
 import 'package:fushi/src/pages/implementations/game_stream_join_page.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_page.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show openInterconnectNetworkCheckPage;
 import 'package:fushi/src/pages/implementations/migration_import_page.dart';
 import 'package:fushi/src/pages/implementations/external_reader_import_page.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
@@ -789,6 +791,22 @@ SettingsDestination buildInterconnectDestination() {
             },
             icon: FushiIcons.server,
             child: _buildInterconnectHostPage,
+          ),
+          // 网络检测：哪条地址通、IPv6 / 公网 IPv4 / P2P、在外面能不能连回家，
+          // 以及手输地址失效时的「换成新地址」与固定 IP / 开 IPv6 的指南。
+          SettingsActionItem(
+            id: 'interconnect.network_check',
+            title: t.interconnect_netcheck_title,
+            subtitle: t.interconnect_netcheck_settings_hint,
+            icon: FushiIcons.lan,
+            cli: const SettingsCliAction.unsupported(
+              '网络检测是交互页面：实时探测已配对设备与本机网络，并在页面里给出换地址确认与'
+              '处理指南',
+            ),
+            onTap: (SettingsContext ctx) => openInterconnectNetworkCheckPage(
+              ctx.context,
+              services: ctx.ref.read(interconnectNetworkCheckServicesProvider),
+            ),
           ),
         ],
       ),

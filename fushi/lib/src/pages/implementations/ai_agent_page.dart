@@ -11,6 +11,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/models/app_model.dart'
+    show interconnectNetworkCheckServicesProvider;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -68,6 +71,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show showInterconnectUnreachableNotice;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -428,17 +433,30 @@ Future<RemoteAiAgentSession?> _openFreshRemoteAiAgent(
     case InterconnectCapabilityUnavailable<HostAssistantTarget>(
       :final InterconnectHostFailure failure,
       :final int? statusCode,
+      :final InterconnectHostRef host,
     ):
       client.dispose();
+      if (failure == InterconnectHostFailure.unreachable) {
+        // 连不上：带「检测网络」直达检测页并定位到这台设备（手输地址失效时顺带
+        // 提示换成局域网里找到的新地址）。
+        showInterconnectUnreachableNotice(
+          context,
+          t.ai_agent_remote_unreachable(device: deviceLabel),
+          services: ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(interconnectNetworkCheckServicesProvider),
+          hostUrl: host.anchorUrl,
+        );
+        return null;
+      }
       _showAiAgentMessage(
         context,
-        failure == InterconnectHostFailure.unreachable
-            ? t.ai_agent_remote_unreachable(device: deviceLabel)
-            : interconnectHostFailureLine(
-                failure,
-                device: deviceLabel,
-                statusCode: statusCode,
-              ),
+        interconnectHostFailureLine(
+          failure,
+          device: deviceLabel,
+          statusCode: statusCode,
+        ),
       );
       return null;
   }

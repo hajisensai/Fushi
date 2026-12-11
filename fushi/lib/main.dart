@@ -76,7 +76,10 @@ import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
 import 'package:fushi/src/stats/wrapped/year_wrapped_handoff.dart';
 import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart'
-    show InterconnectLanRelocator, installInterconnectLanRelocation;
+    show
+        InterconnectLanRelocator,
+        appInterconnectLanRelocator,
+        installInterconnectLanRelocation;
 import 'package:fushi/src/sync/interconnect_p2p_app.dart'
     show installInterconnectP2pClient;
 import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
@@ -1043,16 +1046,15 @@ void main([List<String> args = const <String>[]]) {
         // BUG-5068：已配对 host 换了网段（电脑改连手机热点）、存量直连地址全不通时，
         // 选路先在局域网上按 hostId 做一次限时 mDNS 浏览找它的新地址，再建隧道。
         final SyncRepository relocationRepo = SyncRepository(appModel.database);
-        installInterconnectLanRelocation(
-          relocationRepo,
-          InterconnectLanRelocator(
-            ownDeviceId: relocationRepo.getOrCreateDeviceId,
-            onBrowseStart:
-                appModel.syncHost.syncServerController.registerDiscovery,
-            onBrowseEnd:
-                appModel.syncHost.syncServerController.unregisterDiscovery,
-          ).urlsFor,
+        final InterconnectLanRelocator relocator = InterconnectLanRelocator(
+          ownDeviceId: relocationRepo.getOrCreateDeviceId,
+          onBrowseStart:
+              appModel.syncHost.syncServerController.registerDiscovery,
+          onBrowseEnd:
+              appModel.syncHost.syncServerController.unregisterDiscovery,
         );
+        appInterconnectLanRelocator = relocator;
+        installInterconnectLanRelocation(relocationRepo, relocator.urlsFor);
         // BUG-4242：上一个进程上传途中被杀（iOS 挂起 / 内存压力）时，混淆临时目录
         // （与原文件同尺寸，有声书数百 MB）不会经 finally 删掉。启动时认领本进程的
         // 临时槽位，顺带删掉已死进程的槽位（活进程的锁拿不到、不删），并清旧版本留在
