@@ -4859,22 +4859,12 @@ class AppModel
     // [ensureDownloadCenterRunning]，模块门也只在那里判一次——以前只有
     // 这里起服务，会话中途打开「浏览」不补跑，内置引擎就一直被判成未就绪。
     unawaited(downloadCenter.ensureDownloadCenterRunning());
-    // 推荐包（9.5 GB zip）的包目录进场收尾：删掉「已导入」的残包、搬改名前的旧
-    // 半截文件，再把下载阶段对齐磁盘。
+    // 推荐包（已下线）遗留包目录的启动收尾：删掉旧版「已导入」打标的残包，再把
+    // 阶段对齐磁盘，首页迷你条据此显隐。
     //
-    // BUG-2109：收尾必须挂在**启动必经路径**上，不能挂新手引导页 ——
-    // 推荐包本身是一份含 settings 类目的备份，导入时 `preferences` 表被整层
-    // 替换，`onboarding_completed` 随之变成 true，导入后的那次重启根本不会再
-    // 打开引导页，9.5 GB 就永久留在盘上。
-    //
-    // BUG-2109：但它**不能**挂进 `_guardInitIo` 那批启动关键 IO：那层是 12s
-    // 硬超时，同批其它任务全是毫秒级 mkdir，而删 9.5 GB（外置卡 / FAT32 /
-    // 网络盘）超 12s 完全可能 —— 清个残包把启动干成错误屏。它不是启动关键
-    // IO，放到这里 fire-and-forget。
-    //
-    // BUG-2109：同时这也是 `stage` 在新进程里唯一的对盘点。不跑它，stage 永远
-    // 停在 idle，设置 → 系统里那行（判据是 `isActive`）就不渲染：下完没导入就
-    // 关 app 的用户，重开后磁盘上躺着的 9.5 GB 既看不见也导不了。
+    // BUG-2109：它**不能**挂进 `_guardInitIo` 那批启动关键 IO：那层是 12s
+    // 硬超时，而删 9.5 GB（外置卡 / FAT32 / 网络盘）超 12s 完全可能 —— 清个残包把
+    // 启动干成错误屏。它不是启动关键 IO，放到这里 fire-and-forget。
     unawaited(
       recommendedPackDownloadController.prepareDiskState().catchError((
         Object e,
