@@ -4,13 +4,17 @@
 //
 // 1. 对齐：lib 里每个 [SettingApplicability] 都是具名顶层声明，并且同时接到了 schema 的
 //    `applicability:`（显隐）与运行时的 `.effective(`（生效值）——只接一边就是两套判据。
-// 2. 棘轮（盘点清单）：schema 里直接按设备角色 / 模块可见性写的 `visible:` 闭包，显隐与生效
-//    还是两套判据、待逐条核对。按文件的上限只减不增：核过一条（改成 `applicability:` +
-//    运行时 `.effective`，或确认运行时同样受这条件约束）就把上限调低；新写的这类显隐一律走
-//    `applicability:`。
+// 2. 设备事实不进 `visible:`：按模块开关 / 互联角色决定显隐的条件，一律写成
+//    `requiresModules:`（模块归属，运行时由模块自己的总闸兜住）或 `applicability:`（运行时
+//    经 `.effective` 读），不在 `visible:` 闭包里手拼（同文件里的 helper 函数也会被追进去）。
+//    设置分类本身的模块门由它的 id 派生（`SettingsDestination.isVisible`），不再手写。
+//    例外只有两类：① 纯展示的行 / 分组（导航、状态、动作行、搜索条目，以及只装这些行的
+//    分组）——它们不存值，藏起来也没有「还在生效」可言；② [_reviewedDeviceFactVisible] 里
+//    逐条登记、写明理由的条目（与运行时共用同一个判据函数的，或已上拍板台待定的），只减不增。
 //
 // 全部按语法树判（共享语料 `source_corpus.dart` + `source_corpus_ast.dart`）：注释、字符串里的
 // 同名文本不算，不拿正则从源码原文里抠名字（regex_declaration_body_guard_test）。
+import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,36 +30,40 @@ const String _kApplicabilityType = 'SettingApplicability';
 const String _kApplicabilityLibrary =
     'lib/src/settings/setting_applicability.dart';
 
-/// 读这些名字的 `visible:` 闭包是在按设备事实（互联角色、模块开关）决定显隐。
+/// 读这些名字的 `visible:` 闭包是在按设备事实（模块开关、互联角色）决定显隐。
 const Set<String> _deviceFactNames = <String>{
   'interconnectActive',
-  '_isHostingInterconnect',
   'interconnectEnabled',
   'serverEnabled',
+  'hasClientConnection',
+  'interconnectRolesOf',
+  'syncRoleFactsOf',
   'isSettingsDestinationVisible',
   'moduleVisibility',
+  'isAiModuleEnabled',
+  'isHomeTabVisible',
+  'isMediaTrackingEnabled',
+  'srsModuleEnabledProvider',
 };
 
-/// 待核对的存量（2026-12-10 盘点）：文件 → 直接按设备事实写的 `visible:` 实参数。只减不增。
-const Map<String, int> _deviceFactVisibleCeiling = <String, int>{
-  'lib/src/ops/ctl_settings_body_music_effects.dart': 1,
-  'lib/src/ops/ctl_settings_body_video_providers.dart': 1,
-  'lib/src/settings/settings_schema_ai.dart': 4,
-  'lib/src/settings/settings_schema_appearance.dart': 1,
-  'lib/src/settings/settings_schema_card_creation.dart': 2,
-  'lib/src/settings/settings_schema_downloads.dart': 1,
-  'lib/src/settings/settings_schema_game.dart': 1,
-  'lib/src/settings/settings_schema_listening.dart': 1,
-  'lib/src/settings/settings_schema_local_services.dart': 1,
-  'lib/src/settings/settings_schema_lookup.dart': 3,
-  'lib/src/settings/settings_schema_manga.dart': 1,
-  'lib/src/settings/settings_schema_music.dart': 3,
-  'lib/src/settings/settings_schema_page_backdrop.dart': 1,
-  'lib/src/settings/settings_schema_services.dart': 3,
-  'lib/src/settings/settings_schema_system.dart': 1,
-  'lib/src/settings/settings_schema_tracking.dart': 1,
-  'lib/src/settings/settings_schema_video.dart': 1,
-  'lib/src/sync/sync_settings_schema.dart': 10,
+/// 纯展示的设置行类型：不存值（导航 / 状态 / 动作 / 搜索条目）。
+const Set<String> _presentationTypes = <String>{
+  'SettingsNavigationItem',
+  'SettingsStatusItem',
+  'SettingsActionItem',
+  'SettingsBodySearchEntry',
+};
+
+/// 逐条核过、暂时仍按设备事实写 `visible:` 的条目：`文件#所在构造的 id 实参原文` → 理由。
+/// 只减不增；条目对应的代码改掉以后这里要同步删（下面的测试会报「登记已经不需要」）。
+///
+/// 互联角色那几条（云通道自动 / 立即同步，互联页共享 / 上传 / 使用主机的能力 / 远程调试）
+/// 已收进 `interconnect_role.dart` 的判据（拍板台 review-interconnect-role-single-source），
+/// 登记清零。
+const Map<String, String> _reviewedDeviceFactVisible = <String, String>{
+  // 设置页与悬浮球宿主问的是同一个 FloatingBallGlobalAction.availableIn。
+  r"lib/src/settings/settings_schema_floating_ball.dart#'floating_ball.${scope.storageValue}.$id'":
+      '与运行时同一判据 availableIn',
 };
 
 /// [e] 引用的名字（`x` / `prefix.x` / `a.b.x` 取最后一段）；不是名字引用返回 null。
@@ -77,8 +85,106 @@ bool _constructsApplicability(Expression e) => switch (e) {
   _ => false,
 };
 
+/// 构造调用的类型名（`const X(...)` / `X(...)`）；不是构造返回 null。
+String? _constructedType(AstNode? node) => switch (node) {
+  InstanceCreationExpression(:final ConstructorName constructorName) =>
+    constructorName.type.name.lexeme,
+  final MethodInvocation call when isBareCall(call) => call.methodName.name,
+  _ => null,
+};
+
+/// 构造调用 [owner] 的具名实参 [label]；没有返回 null。
+Expression? _namedArg(AstNode? owner, String label) {
+  final ArgumentList? args = switch (owner) {
+    InstanceCreationExpression(:final ArgumentList argumentList) =>
+      argumentList,
+    MethodInvocation(:final ArgumentList argumentList) => argumentList,
+    _ => null,
+  };
+  if (args == null) return null;
+  for (final AstNode e in args.arguments) {
+    if (e is NamedArgument && e.name.lexeme == label) {
+      return e.argumentExpression;
+    }
+  }
+  return null;
+}
+
+/// [arg] 所在的构造调用（实参表的父节点）。
+AstNode? _ownerOf(NamedArgument arg) => arg.parent?.parent;
+
+/// 集合元素是不是纯展示行（`for` / `if` 展开到里面看；`...` 展开与 helper 调用不算）。
+bool _isPresentationElement(CollectionElement e) => switch (e) {
+  ForElement(:final CollectionElement body) => _isPresentationElement(body),
+  IfElement(
+    :final CollectionElement thenElement,
+    :final CollectionElement? elseElement,
+  ) =>
+    _isPresentationElement(thenElement) &&
+        (elseElement == null || _isPresentationElement(elseElement)),
+  Expression() => _presentationTypes.contains(_constructedType(e)),
+  _ => false,
+};
+
+/// `visible:` 挂在纯展示的行上，或挂在只装纯展示行的分组上。
+bool _isPresentationOwner(NamedArgument arg) {
+  final AstNode? owner = _ownerOf(arg);
+  final String? type = _constructedType(owner);
+  if (_presentationTypes.contains(type)) return true;
+  if (type != 'SettingsSection') return false;
+  final Expression? items = _namedArg(owner, 'items');
+  return items is ListLiteral &&
+      items.elements.isNotEmpty &&
+      items.elements.every(_isPresentationElement);
+}
+
+/// 登记表用的锚点：所在构造的 `id:` 实参原文（没有就用 `visible:` 实参原文）。
+String _anchorOf(NamedArgument arg) =>
+    (_namedArg(_ownerOf(arg), 'id') ?? arg.argumentExpression).toSource();
+
+/// [node] 的子树里有没有引用 [names] 里的标识符（字符串、注释不算）。
+bool _readsAny(AstNode node, Set<String> names) {
+  final _IdentifierFinder finder = _IdentifierFinder(names);
+  node.accept(finder);
+  return finder.found;
+}
+
+/// [unit] 里读设备事实的名字：[_deviceFactNames] 加上读它们的函数（顶层与局部），迭代到
+/// 不动点——`bool f(c) => g(c)`、`g` 读 `moduleVisibility`，`f` 也算。
+Set<String> _factNamesIn(CompilationUnit unit) {
+  final _FunctionBodies bodies = _FunctionBodies();
+  unit.accept(bodies);
+  final Set<String> names = <String>{..._deviceFactNames};
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    bodies.bodies.forEach((String name, FunctionBody body) {
+      if (!names.contains(name) && _readsAny(body, names)) {
+        names.add(name);
+        changed = true;
+      }
+    });
+  }
+  return names;
+}
+
+final class _FunctionBodies extends RecursiveAstVisitor<void> {
+  final Map<String, FunctionBody> bodies = <String, FunctionBody>{};
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    bodies[node.name.lexeme] = node.functionExpression.body;
+    super.visitFunctionDeclaration(node);
+  }
+}
+
 /// 一个文件里与判据相关的语法节点。
 final class _ApplicabilityScan extends RecursiveAstVisitor<void> {
+  _ApplicabilityScan(this.factNames);
+
+  /// 本文件里算「读设备事实」的名字（[_factNamesIn]）。
+  final Set<String> factNames;
+
   /// 全部 `SettingApplicability(...)` 构造点。
   final List<Expression> constructions = <Expression>[];
 
@@ -91,8 +197,8 @@ final class _ApplicabilityScan extends RecursiveAstVisitor<void> {
   /// `<名字>.effective(...)` 的接收者名字。
   final Set<String> effective = <String>{};
 
-  /// 直接按设备事实写的 `visible:` 实参数。
-  int deviceFactVisible = 0;
+  /// 按设备事实写、又不是纯展示的 `visible:`：所在构造的锚点（[_anchorOf]）。
+  final List<String> deviceFactVisible = <String>[];
 
   @override
   void visitTopLevelVariableDeclaration(TopLevelVariableDeclaration node) {
@@ -129,8 +235,9 @@ final class _ApplicabilityScan extends RecursiveAstVisitor<void> {
       final String? name = _referencedName(node.argumentExpression);
       if (name != null) shown.add(name);
     } else if (label == 'visible' &&
-        _readsDeviceFact(node.argumentExpression)) {
-      deviceFactVisible++;
+        _readsAny(node.argumentExpression, factNames) &&
+        !_isPresentationOwner(node)) {
+      deviceFactVisible.add(_anchorOf(node));
     }
     super.visitNamedArgument(node);
   }
@@ -138,16 +245,9 @@ final class _ApplicabilityScan extends RecursiveAstVisitor<void> {
 
 /// 扫一个文件的语法树。
 _ApplicabilityScan _scan(CompilationUnit unit) {
-  final _ApplicabilityScan scan = _ApplicabilityScan();
+  final _ApplicabilityScan scan = _ApplicabilityScan(_factNamesIn(unit));
   unit.accept(scan);
   return scan;
-}
-
-/// [e] 的子树里有没有引用 [_deviceFactNames] 里的标识符（字符串、注释不算）。
-bool _readsDeviceFact(Expression e) {
-  final _IdentifierFinder finder = _IdentifierFinder(_deviceFactNames);
-  e.accept(finder);
-  return finder.found;
 }
 
 final class _IdentifierFinder extends RecursiveAstVisitor<void> {
@@ -215,34 +315,60 @@ void main() {
     expect(problems, isEmpty, reason: problems.join('\n'));
   });
 
-  test('按设备事实直接写 visible: 的存量只减不增（新写的走 applicability:）', () {
-    final Map<String, int> counts = <String, int>{
-      for (final MapEntry<String, _ApplicabilityScan> e in scans.entries)
-        if (e.value.deviceFactVisible > 0) e.key: e.value.deviceFactVisible,
-    };
-    expect(counts, isNotEmpty, reason: '一条都扫不到说明扫描器坏了');
-    final List<String> over = <String>[];
-    final List<String> lower = <String>[];
-    counts.forEach((String path, int n) {
-      final int ceiling = _deviceFactVisibleCeiling[path] ?? 0;
-      if (n > ceiling) over.add('  $path：$n > $ceiling');
-      if (n < ceiling) lower.add('  $path：$ceiling → $n');
+  test('设备事实不进 visible:（走 requiresModules: / applicability:）', () {
+    final Set<String> found = <String>{};
+    final List<String> violations = <String>[];
+    scans.forEach((String path, _ApplicabilityScan s) {
+      for (final String anchor in s.deviceFactVisible) {
+        final String key = '$path#$anchor';
+        found.add(key);
+        if (!_reviewedDeviceFactVisible.containsKey(key)) {
+          violations.add('  $key');
+        }
+      }
     });
-    _deviceFactVisibleCeiling.forEach((String path, int ceiling) {
-      if (!counts.containsKey(path)) lower.add('  $path：$ceiling → 0');
-    });
+    expect(found, isNotEmpty, reason: '一条登记都扫不到说明扫描器坏了（登记表里至少有已知存量）');
     expect(
-      over,
+      violations,
       isEmpty,
       reason:
-          '新的设置显隐按设备事实（互联角色 / 模块可见性）直接写在 visible: 里，运行时却读存着的'
-          '原值——藏起来还在生效。把条件写成 SettingApplicability，行上 applicability: 声明、'
-          '运行时经 .effective 读：\n${over.join('\n')}',
+          '设置的显隐按设备事实（模块开关 / 互联角色）直接写在 visible: 里，运行时却可能读'
+          '存着的原值——藏起来还在生效。模块归属写 requiresModules:；别的设备事实写成 '
+          'SettingApplicability（行上 applicability:、运行时经 .effective 读）：\n'
+          '${violations.join('\n')}',
     );
+    final List<String> stale = <String>[
+      for (final String key in _reviewedDeviceFactVisible.keys)
+        if (!found.contains(key)) '  $key',
+    ];
     expect(
-      lower,
+      stale,
       isEmpty,
-      reason: '核掉了存量，把 _deviceFactVisibleCeiling 同步调低：\n${lower.join('\n')}',
+      reason:
+          '这些登记已经不需要了，从 _reviewedDeviceFactVisible 删掉：\n'
+          '${stale.join('\n')}',
     );
+  });
+
+  test('判纯展示的扫描器认得出存值的行', () {
+    // 反向自检：存值的行（开关）挂设备事实必须被扫出来，否则例外规则把所有行都放过了。
+    final _ApplicabilityScan probe = _scan(
+      parseString(
+        content: '''
+void f() {
+  SettingsSwitchItem(id: 'a', visible: (c) => c.appModel.moduleVisibility.isEnabled(x));
+  SettingsNavigationItem(id: 'b', visible: (c) => c.appModel.moduleVisibility.isEnabled(x));
+  SettingsSection(id: 's', visible: (c) => g(c), items: <SettingsItem>[
+    SettingsNavigationItem(id: 'n'),
+    SettingsSwitchItem(id: 'w'),
+  ]);
+}
+bool g(Object c) => h(c);
+bool h(Object c) => c.interconnectEnabled;
+''',
+        throwIfDiagnostics: false,
+      ).unit,
+    );
+    expect(probe.deviceFactVisible, <String>["'a'", "'s'"]);
   });
 }

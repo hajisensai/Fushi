@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "ペアリングしたデバイスのダウンロードを一時停止・再開・キャンセル",
   "interconnect_download_tasks_title": "相互接続のダウンロード",
   "interconnect_enable": "インターコネクトを有効にする",
-  "interconnect_enable_footer": "使い方：ライブラリを持つデバイスで下の同期サーバースイッチをオンにし、もう一方のデバイスでそのサーバーのアドレスを追加してペアリングします。各デバイスはサーバーまたはクライアントのいずれか一方の役割のみ担えます。",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "LAN 経由で他のデバイスに接続します。クラウドバックアップバックエンドと併用可能で、競合しません。",
   "interconnect_host_failure_auth_rejected": "ホストがこのデバイスのペアリングを拒否しました。もう一度ペアリングしてください",
   "interconnect_host_failure_certificate_mismatch": "ホストの証明書がペアリング時に記録したものと一致しません",

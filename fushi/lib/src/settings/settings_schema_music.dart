@@ -1,12 +1,12 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart';
 import 'package:fushi/src/media/music/music_crossfade.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart'
@@ -45,10 +45,6 @@ SettingsDestination buildMusicDestination() {
     summary: t.music_settings_summary,
     // 图标与底栏 / 侧栏同一真值。
     icon: homeNavItemFor(HomeTab.music).icon,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.music,
-      c.appModel.moduleVisibility,
-    ),
     sections: <SettingsSection>[
       SettingsSection(
         title: t.music_playback_section,
@@ -369,10 +365,7 @@ SettingsDestination buildMusicDestination() {
 SettingsItem buildMusicListeningCountsAsStudyItem() {
   return SettingsSwitchItem(
     id: 'music.listening_counts_as_study',
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.music,
-      c.appModel.moduleVisibility,
-    ),
+    requiresModules: const <ModuleId>[ModuleId.music],
     title: t.music_listening_study_title,
     subtitle: t.music_listening_study_hint,
     icon: FushiIcons.timer,

@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "페어링된 기기에서 받는 다운로드를 일시정지, 재개 또는 취소합니다",
   "interconnect_download_tasks_title": "연동 다운로드",
   "interconnect_enable": "인터커넥트 활성화",
-  "interconnect_enable_footer": "사용 방법: 라이브러리가 있는 기기에서 아래 동기화 서버 스위치를 켜세요. 다른 기기에서 해당 서버 주소를 추가하여 페어링하세요. 기기는 한 번에 하나의 역할만 할 수 있습니다 - 서버 또는 클라이언트.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "LAN을 통해 다른 기기에 연결합니다. 클라우드 백업 백엔드와 함께 사용 가능하며, 서로 충돌하지 않습니다.",
   "interconnect_host_failure_auth_rejected": "호스트가 이 기기의 페어링을 거부했습니다. 다시 페어링하세요",
   "interconnect_host_failure_certificate_mismatch": "호스트의 인증서가 페어링 시 기록된 인증서와 일치하지 않습니다",

@@ -665,11 +665,11 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
   CtlRoute.post('/api/admin/peers/host/start', (CtlCall call) async {
     final AppModel appModel = context.appModel;
     final SyncRepository repo = SyncRepository(appModel.database);
-    // 角色锁（设置页 `lockedByClient`）：本机已作为 client 连着别的 host 时不能
-    // 同时当 host。
-    if (!await repo.isServerEnabled() &&
-        (await repo.getFushiClientUrls()).isNotEmpty) {
-      throw const CtlFailure.rejected('本机已作为客户端连接了 host，不能同时当 host');
+    // 两种角色可以并存（拍板台 review-interconnect-role-single-source 选 B）：本机连着别的
+    // host 时照样能当 host，不再拒绝。互联总开关关着时主机服务不跑（与设置页「主机服务」
+    // 入口随总开关藏起来、启动时不拉起同一个判据），先开总开关。
+    if (!await repo.isInterconnectEnabled()) {
+      throw const CtlFailure.rejected('互联没有开启：先开互联总开关再启动主机服务');
     }
     await repo.applyFirstHostingTlsDefault();
     final FushiServerStartOutcome outcome = await appModel

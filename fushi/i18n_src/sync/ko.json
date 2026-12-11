@@ -278,8 +278,6 @@
   "sync_progress_settings": "설정 동기화 중",
   "sync_progress_statistics": "통계 및 즐겨찾기 동기화 중",
   "sync_progress_videos": "동영상 동기화 중",
-  "sync_role_locked_by_client": "이미 다른 기기에 연결되어 있습니다. 서버로 호스팅하려면 먼저 연결을 해제하세요.",
-  "sync_role_locked_by_server": "이 기기는 서버로 호스팅 중입니다. 다른 기기에 연결하려면 먼저 서버를 끄세요.",
   "sync_section_actions": "동기화 작업",
   "sync_section_assets": "사전 및 로컬 오디오 전송",
   "sync_section_backup": "로컬 백업",

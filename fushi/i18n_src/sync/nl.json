@@ -278,8 +278,6 @@
   "sync_progress_settings": "Instellingen synchroniseren",
   "sync_progress_statistics": "Statistieken en favorieten synchroniseren",
   "sync_progress_videos": "Video's synchroniseren",
-  "sync_role_locked_by_client": "Al verbonden met een ander apparaat. Verwijder de verbinding voordat je als server fungeert.",
-  "sync_role_locked_by_server": "Dit apparaat fungeert als server. Schakel de server uit voordat je verbinding maakt met andere apparaten.",
   "sync_section_actions": "Synchronisatieacties",
   "sync_section_assets": "Overdracht van woordenboeken en lokale audio",
   "sync_section_backup": "Lokale back-up",

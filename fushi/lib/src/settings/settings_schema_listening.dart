@@ -24,7 +24,6 @@ import 'package:fushi/src/media/listening_reminder_app.dart'
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/overlay_color_setting_item.dart';
@@ -49,22 +48,16 @@ import 'package:fushi/src/reader/reader_view_mode.dart';
 /// 保持独立 library 而不是并进 settings_schema_reading.dart：领域文件边界不变，
 /// settings_redesign_static_test 的「一域一文件」契约照旧成立。
 SettingsDestination buildListeningDestination() {
-  bool listeningModuleOn(SettingsContext c) =>
-      c.appModel.moduleVisibility.isEnabledOrUngated(ModuleId.listening);
   return SettingsDestination(
     id: SettingsDestinationId.listening,
     title: t.settings_destination_listening,
     summary: t.settings_listening_summary,
     icon: FushiIcons.audiobook,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.listening,
-      c.appModel.moduleVisibility,
-    ),
     sections: <SettingsSection>[
       // 播放：退出后的行为、通知、音量键与跳转，以及底栏按钮方向。
       SettingsSection(
         // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        visible: listeningModuleOn,
+        requiresModules: const <ModuleId>[ModuleId.listening],
         id: 'listening.section.playback',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.settings_listening_section_playback,
@@ -219,7 +212,7 @@ SettingsDestination buildListeningDestination() {
       // 朗读声音：没有录音有声书的书也能由阅读器朗读并逐句高亮，入口单独成组。
       SettingsSection(
         // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        visible: listeningModuleOn,
+        requiresModules: const <ModuleId>[ModuleId.listening],
         id: 'listening.section.tts',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.audiobook_tts_voice_settings,
@@ -246,7 +239,7 @@ SettingsDestination buildListeningDestination() {
       // 素材与转录：下载后配对字幕 / 正文的素材目录，以及没有字幕时的自动转录。
       SettingsSection(
         // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        visible: listeningModuleOn,
+        requiresModules: const <ModuleId>[ModuleId.listening],
         id: 'listening.section.materials',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.settings_listening_section_materials,
@@ -359,7 +352,7 @@ SettingsDestination buildListeningDestination() {
       // （与 galgame 台词浮窗「窗口与可读性」同构——两者是同一个原生窗类）。
       SettingsSection(
         // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        visible: listeningModuleOn,
+        requiresModules: const <ModuleId>[ModuleId.listening],
         id: 'listening.section.floating_lyric',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.section_floating_lyric,
@@ -463,7 +456,7 @@ SettingsDestination buildListeningDestination() {
       // 分区整个被过滤掉。
       SettingsSection(
         // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        visible: listeningModuleOn,
+        requiresModules: const <ModuleId>[ModuleId.listening],
         id: 'listening.section.floating_lyric_appearance',
         presentation: SettingsSectionPresentation.collapsed,
         title: t.floating_lyric_appearance_section,

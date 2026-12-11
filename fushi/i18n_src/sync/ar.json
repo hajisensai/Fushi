@@ -278,8 +278,6 @@
   "sync_progress_settings": "جارٍ مزامنة الإعدادات",
   "sync_progress_statistics": "جارٍ مزامنة الإحصاءات والمفضلة",
   "sync_progress_videos": "جارٍ مزامنة الفيديوهات",
-  "sync_role_locked_by_client": "متصل بالفعل بجهاز آخر. أزل الاتصال قبل التشغيل كخادم مضيف.",
-  "sync_role_locked_by_server": "هذا الجهاز يعمل كخادم مضيف. أوقف الخادم قبل الاتصال بأجهزة أخرى.",
   "sync_section_actions": "إجراءات المزامنة",
   "sync_section_assets": "نقل القواميس والصوت المحلي",
   "sync_section_backup": "نسخة احتياطية محلية",

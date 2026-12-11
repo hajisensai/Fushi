@@ -4622,10 +4622,13 @@ class AppModel
     final ModuleVisibility modules = moduleVisibility;
     // 同步层的模块门以此为初值（门在 AppModel 装配前默认开，见 [syncModuleGate]）。
     syncModuleGate.setOpen(modules.isEnabled(ModuleId.sync));
-    // Start the LAN sync server now if hosting is enabled, so it runs app-wide
-    // for the whole session instead of only while the sync settings page is on
-    // screen (BUG-085). Fire-and-forget: a bind failure self-disables + is
-    // logged and must never break app init.
+    // Start the LAN sync server now if this device holds the hosting role
+    // (interconnect on AND host switch on — `interconnect_role.dart`; a stale
+    // host flag under a switched-off interconnect no longer brings it up), so it
+    // runs app-wide for the whole session instead of only while the sync
+    // settings page is on screen (BUG-085). From here on the controller also
+    // follows the interconnect master switch. Fire-and-forget: a bind failure
+    // is logged and must never break app init.
     // 模块门（sync）：这两条都是「同步与备份 + 互联」专属后台——服务器要绑端口
     // 起发现广播，监听器要挂 DB 订阅并按写入推同步。关掉 sync 模块后不再自启，
     // 代价是本机不再作为互联 host 被别的设备发现/连接，合集增删也不再自动推送。

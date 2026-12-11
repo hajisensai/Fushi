@@ -35,6 +35,16 @@ import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';
+import 'package:fushi/src/settings/setting_applicability.dart'
+    show SettingApplicabilityInputs;
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show
+        SyncRoleFacts,
+        kCloudAutoSyncApplicability,
+        kInterconnectClientApplicability,
+        kManualSyncApplicability,
+        loadSyncApplicabilityInputs,
+        syncRoleFactsOf;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
@@ -238,12 +248,29 @@ Future<bool> _autoSyncGateOpen(FushiDatabase db, SyncActivityKind kind) async {
 /// [SyncRepository.isAutoSyncEnabled]（默认关）。按通道**身份**分（与
 /// [resolveChannelSyncFlags] 同一判据）：备份后端被选成互联时那一格跑的就是互联
 /// 链路，读互联开关。
+///
+/// 两个开关都经设置页显隐用的同一个判据读生效值（互联的在「与已配对设备共享」区，随
+/// [kInterconnectClientApplicability]；云的随 [kCloudAutoSyncApplicability]）：藏起来的开关
+/// 不起作用。
 Future<bool> isChannelAutoSyncEnabled(
   SyncRepository repo,
   SyncChannel channel,
-) => channel.isInterconnect
-    ? repo.isInterconnectAutoSyncEnabled()
-    : repo.isAutoSyncEnabled();
+) async {
+  final SettingApplicabilityInputs inputs = await loadSyncApplicabilityInputs(
+    repo,
+  );
+  return channel.isInterconnect
+      ? kInterconnectClientApplicability.effective<bool>(
+          inputs,
+          stored: await repo.isInterconnectAutoSyncEnabled(),
+          inert: false,
+        )
+      : kCloudAutoSyncApplicability.effective<bool>(
+          inputs,
+          stored: await repo.isAutoSyncEnabled(),
+          inert: false,
+        );
+}
 
 /// 自动同步路径（开机 / 定时 / 切后台 sweep、合集轻量、退出书单本）这一轮要跑的
 /// 通道：[enabledSyncChannelBackends] 里自动同步开关开着的那些。手动「立即同步」
@@ -376,8 +403,9 @@ void logSyncReportErrors(SyncRunReport report) {
 
 /// option B 双通道：把每轮完整同步要跑的通道后端列出来。两条通道各有一个总开关：
 /// 云备份通道（用户选定的 [SyncRepository.getBackendType]）仅当 [SyncRepository
-/// .isCloudSyncEnabled]（默认开）时列出，互联通道仅当 [SyncRepository
-/// .isInterconnectEnabled] 时追加——互联与云备份不再互斥（backendType 曾把互联
+/// .isCloudSyncEnabled]（默认开）时列出（选成互联时还要本机是互联 client），互联通道仅当
+/// 本机是互联 client（互联总开关开着、有已配对的 host，`interconnect_role.dart`）时追加——
+/// 互联与云备份不再互斥（backendType 曾把互联
 /// 当成互斥单选项，现已解耦成两个对称的独立开关）。两条通道各用自己的后端实例、各自认证成功
 /// 才真正跑（未配置的通道在 [_runSyncChannel] 里 no-op）。
 ///
@@ -453,17 +481,24 @@ Future<List<SyncChannel>> enabledSyncChannelBackends(
       debugSyncChannelsOverride;
   if (override != null) return override(repo);
   final List<SyncChannel> channels = <SyncChannel>[];
+  // 两格都由互联角色的单一判据（`interconnect_role.dart`）决定，与设置页显隐读同几把键：
+  // 互联总开关关着时一条互联链路都不跑（含备份后端选成互联的那一格）；本机当主机不影响
+  // 它连别的 host（角色可并存，拍板台 review-interconnect-role-single-source）。
+  final SettingApplicabilityInputs inputs = await loadSyncApplicabilityInputs(
+    repo,
+  );
+  final SyncRoleFacts facts = syncRoleFactsOf(inputs.prefs);
   // 云备份那一格受自己的总开关管（[SyncRepository.isCloudSyncEnabled]，与互联总开关
   // 对称）。关掉只是不列出，后端选择与凭据都不动，重新打开即接着用。
-  if (await repo.isCloudSyncEnabled()) {
-    final SyncBackendType cloudType = await repo.getBackendType();
+  if (facts.cloudChannelRuns) {
+    final SyncBackendType cloudType = facts.backendType;
     final SyncRemote cloud = resolveSyncBackend(cloudType);
     // 备份后端被选成互联时只剩这一条通道，[SyncChannel.isInterconnect] 随 type 为真：
     // 分资产开关跟着读互联专属的上传开关——否则用户在互联页看到的四个上传开关会被静默
     // 忽略、改由云备份开关决定。
     channels.add(SyncChannel(cloud, type: cloudType));
   }
-  if (await repo.isInterconnectEnabled()) {
+  if (kInterconnectClientApplicability.applies(inputs)) {
     final SyncRemote interconnect = resolveSyncBackend(
       SyncBackendType.fushiServer,
     );
@@ -542,35 +577,54 @@ class ChannelSyncFlags {
 ///
 /// 本地音频源数据库与词典**都已不在这里**：它们没有任何自动同步开关了，只由设置页
 /// 的显式上传 / 下载动作驱动（[SyncOrchestrator.runAssetTransferOnly]）。
+///
+/// 互联专属的那几把（「与已配对设备共享」「上传到互联对端」两区）经设置页显隐用的同一个
+/// 判据 [kInterconnectClientApplicability] 读生效值：本机不是互联 client 时它们一律不起作用。
 Future<ChannelSyncFlags> resolveChannelSyncFlags(
   SyncRepository repo, {
   required bool isInterconnect,
 }) async {
+  if (!isInterconnect) {
+    return ChannelSyncFlags(
+      syncStats: await repo.isSyncStatsEnabled(),
+      syncFavorites: await repo.isSyncStatsEnabled(),
+      syncWebHistory: await repo.isWebHistorySyncEnabled(),
+      syncSettings: await repo.isSettingsSyncEnabled(),
+      syncAudioBookPosition: await repo.isSyncAudioBookEnabled(),
+      syncContent: await repo.isSyncContentEnabled(),
+      syncMangaContent: await repo.isSyncMangaContentEnabled(),
+      syncAudioBookFiles: await repo.isSyncAudioBookFilesEnabled(),
+      syncVideoFiles: await repo.isSyncVideoFilesEnabled(),
+    );
+  }
+  final SettingApplicabilityInputs inputs = await loadSyncApplicabilityInputs(
+    repo,
+  );
+  Future<bool> clientFlag(Future<bool> stored) async =>
+      kInterconnectClientApplicability.effective<bool>(
+        inputs,
+        stored: await stored,
+        inert: false,
+      );
   return ChannelSyncFlags(
     // 统计与收藏在互联通道上各有自己的开关（缺行时继承旧的 sync_stats_enabled，
     // 所以关过旧开关的存量用户仍是关的）；云通道仍由 sync_stats_enabled 一把管两族，
     // 逐字节不变。
-    syncStats: isInterconnect
-        ? await repo.isInterconnectSyncStatsEnabled()
-        : await repo.isSyncStatsEnabled(),
-    syncFavorites: isInterconnect
-        ? await repo.isInterconnectSyncFavoritesEnabled()
-        : await repo.isSyncStatsEnabled(),
+    syncStats: await clientFlag(repo.isInterconnectSyncStatsEnabled()),
+    syncFavorites: await clientFlag(repo.isInterconnectSyncFavoritesEnabled()),
     syncWebHistory: await repo.isWebHistorySyncEnabled(),
     syncSettings: await repo.isSettingsSyncEnabled(),
     syncAudioBookPosition: await repo.isSyncAudioBookEnabled(),
-    syncContent: isInterconnect
-        ? await repo.isInterconnectSyncContentEnabled()
-        : await repo.isSyncContentEnabled(),
-    syncMangaContent: isInterconnect
-        ? await repo.isInterconnectSyncMangaContentEnabled()
-        : await repo.isSyncMangaContentEnabled(),
-    syncAudioBookFiles: isInterconnect
-        ? await repo.isInterconnectSyncAudioBookFilesEnabled()
-        : await repo.isSyncAudioBookFilesEnabled(),
-    syncVideoFiles: isInterconnect
-        ? await repo.isInterconnectSyncVideoFilesEnabled()
-        : await repo.isSyncVideoFilesEnabled(),
+    syncContent: await clientFlag(repo.isInterconnectSyncContentEnabled()),
+    syncMangaContent: await clientFlag(
+      repo.isInterconnectSyncMangaContentEnabled(),
+    ),
+    syncAudioBookFiles: await clientFlag(
+      repo.isInterconnectSyncAudioBookFilesEnabled(),
+    ),
+    syncVideoFiles: await clientFlag(
+      repo.isInterconnectSyncVideoFilesEnabled(),
+    ),
   );
 }
 
@@ -1035,6 +1089,11 @@ enum ManualSyncOutcome {
   /// 模块在本轮途中被关掉，同步在安全检查点中止（已跑完的通道结果仍在报告里，
   /// 但不再呈现冲突——用户已经把同步关了）。
   cancelled,
+
+  /// 同步方式选的是互联、本机只当主机（不是别的 host 的 client）：由连进来的 client 发起
+  /// 同步，本机没有出站同步可做（BUG-084；判据 [kManualSyncApplicability]，设置页据它藏
+  /// 「立即同步」并换成一行说明）。
+  hostServesOnly,
 }
 
 /// 单条同步通道（云备份 or 互联）的报告 + 它自己的后端实例。手动同步冲突对话框按
@@ -1091,6 +1150,15 @@ Future<ManualSyncResult> runManualFullSync({
   if (!syncModuleGate.isOpen) {
     return const ManualSyncResult(ManualSyncOutcome.moduleDisabled);
   }
+  // 与设置页「立即同步」显隐同一个判据：只当主机、同步方式又选的是互联时，答「由 client
+  // 发起」，不跑一轮空的再报「没配置」。
+  final ManualSyncOutcome? refused = kManualSyncApplicability
+      .effective<ManualSyncOutcome?>(
+        await loadSyncApplicabilityInputs(SyncRepository(db)),
+        stored: null,
+        inert: ManualSyncOutcome.hostServesOnly,
+      );
+  if (refused != null) return ManualSyncResult(refused);
   if (!_syncingIds.add('__all__')) {
     return const ManualSyncResult(ManualSyncOutcome.busy);
   }

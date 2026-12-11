@@ -43,7 +43,13 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
     // apikey 同步设定重设计：service-config（host 的外部服务 API key）此前是
     // 无 UI 无开关的隐形通道。开关默认 true（行为不变）；关掉 = 本设备不再向
     // host 请求 service-config（连请求都不发，不是拉回来再丢弃）。
-    if (!await SyncRepository(_db).isInterconnectServiceConfigSyncEnabled()) {
+    // 开关在互联页「使用主机的能力」区，随本机是不是互联 client 显隐，这里读同一个判据。
+    final SyncRepository repo = SyncRepository(_db);
+    if (!kInterconnectClientApplicability.effective<bool>(
+      await loadSyncApplicabilityInputs(repo),
+      stored: await repo.isInterconnectServiceConfigSyncEnabled(),
+      inert: false,
+    )) {
       return;
     }
     switch (await backend.getRemoteServiceConfig()) {

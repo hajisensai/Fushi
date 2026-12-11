@@ -54,7 +54,6 @@ import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
@@ -67,10 +66,6 @@ import 'package:fushi_engine/mining/mining_destination.dart';
 SettingsDestination buildCardCreationDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.cardCreation,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.cardCreation,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_card_creation,
     summary: t.settings_card_creation_summary,
     icon: FushiIcons.ankiCard,

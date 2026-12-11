@@ -572,13 +572,14 @@ void main() {
         contains('boolget_canAiAcquire=>$gates;'),
       );
 
-      // 设置分类：section 级 visible，正文 / 主从详情 / 搜索索引三条路径共用。
+      // 设置分类：section 级 visible（合规两道门）+ 浏览模块归属，正文 / 主从详情 / 搜索
+      // 索引三条路径共用。
       expect(
         compactCode(read('lib/src/settings/settings_schema_ai.dart')),
         contains(
           "id:'ai.video_download',title:t.ai_video_download_section,"
-          'visible:(SettingsContextc)=>$gates&&'
-          'c.appModel.moduleVisibility.isEnabled(ModuleId.browse),',
+          'requiresModules:const<ModuleId>[ModuleId.browse],'
+          'visible:(SettingsContextc)=>$gates,',
         ),
       );
 

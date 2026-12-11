@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "暂停、继续或取消从配对设备下载到本机的任务",
   "interconnect_download_tasks_title": "互联下载",
   "interconnect_enable": "启用互联",
-  "interconnect_enable_footer": "用法：在存放内容的那台设备上开启下方的同步服务器开关；在另一台设备上添加该服务器的地址完成配对。同一台设备同一时间只能担任服务器或客户端其中一种角色。",
+  "interconnect_enable_footer_roles": "用法：在存放内容的那台设备上开启下方的同步服务器开关；在另一台设备上添加该服务器的地址完成配对。同一台设备可以同时作为服务器、又连接其他服务器。",
   "interconnect_enable_hint": "通过局域网连接你的其他设备。与云备份后端并存，互不冲突。",
   "interconnect_host_failure_auth_rejected": "主机拒绝了本机的配对凭据，请重新配对",
   "interconnect_host_failure_certificate_mismatch": "主机证书与配对时记下的不一致",

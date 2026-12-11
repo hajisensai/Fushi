@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show loadInterconnectRoles;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -165,8 +167,7 @@ class _PendingMineLandingSwitchRowState
     try {
       final SyncRepository repo = _repo;
       final bool enabled = await repo.getPendingMineLandingClaimedAt() > 0;
-      final bool hosting =
-          await repo.isServerEnabled() && await repo.isInterconnectEnabled();
+      final bool hosting = (await loadInterconnectRoles(repo)).hosting;
       if (mounted) {
         setState(() {
           _enabled = enabled;

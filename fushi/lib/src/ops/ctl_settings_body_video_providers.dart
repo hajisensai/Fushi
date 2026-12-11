@@ -1,5 +1,5 @@
 import 'package:flutter/widgets.dart';
-import 'package:fushi/src/models/module_registry.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/bt_site_settings_section.dart'
     show btSiteProbeErrorMessage;
@@ -8,7 +8,6 @@ import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
@@ -43,14 +42,8 @@ List<CtlBodyPage> buildCtlVideoProvidersBodyPages() => <CtlBodyPage>[
 AppVideoExternalSettingsStore _store(SettingsContext c) =>
     AppVideoExternalSettingsStore(c.appModel);
 
-bool _servicesVisible(SettingsContext c) => isSettingsDestinationVisible(
-  SettingsDestinationId.services,
-  c.appModel.moduleVisibility,
-);
-
 /// 资源索引器两页在 iOS 上整节不渲染（App Store 合规，与 schema 同一判据）。
-bool _resourcesVisible(SettingsContext c) =>
-    _servicesVisible(c) &&
+bool _resourcesAvailable(SettingsContext c) =>
     StoreRestrictedCapability.externalDiscovery.isAvailable;
 
 String _servicesCrumb(String leaf) =>
@@ -60,7 +53,7 @@ String _servicesCrumb(String leaf) =>
 
 CtlBodyPage _jimakuPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb('Jimaku'),
-  visible: _servicesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
   items: <SettingsItem>[
     SettingsSwitchItem(
       id: 'services.jimaku.cli.enabled',
@@ -83,7 +76,7 @@ CtlBodyPage _jimakuPage() => CtlBodyPage(
 
 CtlBodyPage _subdlPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb('SubDL'),
-  visible: _servicesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
   items: <SettingsItem>[
     SettingsSwitchItem(
       id: 'services.subdl.cli.enabled',
@@ -159,7 +152,7 @@ Future<void> _writeOpenSubtitles(
 
 CtlBodyPage _openSubtitlesPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.video_opensubtitles_settings_title),
-  visible: _servicesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'services.opensubtitles.cli.enabled',
@@ -429,7 +422,8 @@ const List<SettingsCliParam> _btSiteFields = <SettingsCliParam>[
 
 CtlBodyPage _btSitesPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.bt_site_section_title),
-  visible: _resourcesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
+  visible: _resourcesAvailable,
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'services.bt_sites.cli.sites',
@@ -640,7 +634,8 @@ const List<SettingsCliParam> _torznabFields = <SettingsCliParam>[
 
 CtlBodyPage _torznabPage() => CtlBodyPage(
   breadcrumb: _servicesCrumb(t.video_torznab_settings_title),
-  visible: _resourcesVisible,
+  requiresModules: const <ModuleId>[ModuleId.services],
+  visible: _resourcesAvailable,
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'services.torznab.cli.indexers',
@@ -811,10 +806,7 @@ Future<Object?> _targetSourceCandidates(
 
 CtlBodyPage _downloadRoutingPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.settings_downloads_routing_title}',
-  visible: (SettingsContext c) => isSettingsDestinationVisible(
-    SettingsDestinationId.downloads,
-    c.appModel.moduleVisibility,
-  ),
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     SettingsCustomItem(
       id: 'downloads.routing.cli.path_mappings',

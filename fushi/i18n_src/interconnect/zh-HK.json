@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "暫停、繼續或取消從配對裝置下載到本機的任務",
   "interconnect_download_tasks_title": "互聯下載",
   "interconnect_enable": "啟用互聯",
-  "interconnect_enable_footer": "用法：在存放內容的那台設備上開啟下方的同步伺服器開關；在另一台設備上添加該伺服器的地址完成配對。同一台設備同一時間只能擔任伺服器或客戶端其中一種角色。",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "通過局域網連接你的其他設備。與雲備份後端並存，互不沖突。",
   "interconnect_host_failure_auth_rejected": "主機拒絕了本機的配對憑證，請重新配對",
   "interconnect_host_failure_certificate_mismatch": "主機證書與配對時記下的不一致",

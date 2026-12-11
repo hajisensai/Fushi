@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "إيقاف التنزيلات من الأجهزة المقترنة مؤقتًا أو استئنافها أو إلغاؤها",
   "interconnect_download_tasks_title": "تنزيلات الربط",
   "interconnect_enable": "تفعيل الترابط",
-  "interconnect_enable_footer": "طريقة الاستخدام: على الجهاز الذي يحتوي مكتبتك، فعّل مفتاح خادم المزامنة أدناه؛ على جهازك الآخر، أضف عنوان ذلك الخادم للاقتران به. يمكن للجهاز أن يعمل بدور واحد فقط في كل مرة — خادم أو عميل.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "الاتصال بأجهزتك الأخرى عبر الشبكة المحلية. يعمل جنبًا إلى جنب مع واجهة النسخ الاحتياطي السحابي — لا يتعارضان.",
   "interconnect_host_failure_auth_rejected": "رفض المضيف اقتران هذا الجهاز. أعد الاقتران",
   "interconnect_host_failure_certificate_mismatch": "شهادة المضيف لا تطابق الشهادة المسجلة عند الاقتران",

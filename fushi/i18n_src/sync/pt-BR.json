@@ -278,8 +278,6 @@
   "sync_progress_settings": "Sincronizando configurações",
   "sync_progress_statistics": "Sincronizando estatísticas e favoritos",
   "sync_progress_videos": "Sincronizando vídeos",
-  "sync_role_locked_by_client": "Já conectado a outro dispositivo. Remova a conexão antes de atuar como servidor.",
-  "sync_role_locked_by_server": "Este dispositivo está atuando como servidor. Desative o servidor antes de conectar a outros dispositivos.",
   "sync_section_actions": "Ações de sincronização",
   "sync_section_assets": "Transferência de dicionários e áudio local",
   "sync_section_backup": "Backup local",

@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Pausar, retomar ou cancelar downloads de dispositivos pareados",
   "interconnect_download_tasks_title": "Downloads da interconexão",
   "interconnect_enable": "Ativar interconexão",
-  "interconnect_enable_footer": "Como usar: no dispositivo que contém sua biblioteca, ative o switch do servidor de sincronização abaixo; no outro dispositivo, adicione o endereço desse servidor para parear. Um dispositivo só pode atuar em um papel por vez — servidor ou cliente.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Conecte aos seus outros dispositivos pela LAN. Funciona junto com o backend de backup na nuvem — não há conflito.",
   "interconnect_host_failure_auth_rejected": "O host rejeitou o pareamento deste dispositivo. Pareie novamente",
   "interconnect_host_failure_certificate_mismatch": "O certificado do host não corresponde ao registrado no pareamento",

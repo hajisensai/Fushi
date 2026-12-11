@@ -278,8 +278,6 @@
   "sync_progress_settings": "同步設定",
   "sync_progress_statistics": "同步統計與收藏",
   "sync_progress_videos": "同步影片",
-  "sync_role_locked_by_client": "已連接其他裝置。作為伺服器前請先移除連線。",
-  "sync_role_locked_by_server": "本機正以伺服器身分執行。連接其他裝置前請先關閉伺服器。",
   "sync_section_actions": "同步操作",
   "sync_section_assets": "詞典與本地音頻傳輸",
   "sync_section_backup": "本機備份",

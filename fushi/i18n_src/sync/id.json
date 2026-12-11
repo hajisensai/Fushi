@@ -278,8 +278,6 @@
   "sync_progress_settings": "Menyinkronkan pengaturan",
   "sync_progress_statistics": "Menyinkronkan statistik dan favorit",
   "sync_progress_videos": "Menyinkronkan video",
-  "sync_role_locked_by_client": "Sudah terhubung ke perangkat lain. Hapus koneksi sebelum menjadi host sebagai server.",
-  "sync_role_locked_by_server": "Perangkat ini menjadi host sebagai server. Matikan server sebelum terhubung ke perangkat lain.",
   "sync_section_actions": "Aksi sinkronisasi",
   "sync_section_assets": "Transfer kamus & audio lokal",
   "sync_section_backup": "Cadangan lokal",

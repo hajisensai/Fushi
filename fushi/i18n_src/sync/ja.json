@@ -278,8 +278,6 @@
   "sync_progress_settings": "設定を同期中",
   "sync_progress_statistics": "統計とお気に入りを同期中",
   "sync_progress_videos": "動画を同期中",
-  "sync_role_locked_by_client": "既に別のデバイスに接続しています。サーバーとして動作する前に接続を解除してください。",
-  "sync_role_locked_by_server": "このデバイスはサーバーとして動作中です。他のデバイスに接続する前にサーバーをオフにしてください。",
   "sync_section_actions": "同期操作",
   "sync_section_assets": "辞書とローカル音声の転送",
   "sync_section_backup": "ローカルバックアップ",

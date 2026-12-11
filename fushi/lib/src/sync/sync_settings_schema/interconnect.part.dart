@@ -937,12 +937,8 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
     final ThemeData theme = Theme.of(context);
-    // Mutual exclusion: while this device serves peers, it can't also connect
-    // out as a client. Block adding/editing connections; deleting stays allowed
-    // so the user can clear them and switch roles.
-    final bool lockedByServer = _syncSettings(
-      widget.settingsContext,
-    ).serverEnabled;
+    // 两种角色可以并存（拍板台 review-interconnect-role-single-source 选 B）：本机当主机时
+    // 照样能配对、编辑、连出到别的 host，不再上锁。
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
@@ -1012,7 +1008,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                     icon: FushiIcons.sync,
                     size: 18,
                     tooltip: t.sync_pair_repair,
-                    enabled: !lockedByServer && !_pairingManual,
+                    enabled: !_pairingManual,
                     onTap: () => _attemptManualPair(u.url),
                   ),
                   FushiIconButton(
@@ -1084,9 +1080,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                                   ],
                                 )
                               : status,
-                          onTap: lockedByServer
-                              ? null
-                              : () => _addOrEditUrl(index: index),
+                          onTap: () => _addOrEditUrl(index: index),
                           trailing: compact
                               ? toggle
                               : Row(
@@ -1103,11 +1097,6 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                   ),
                 );
               },
-            ),
-          if (lockedByServer)
-            _InterconnectInlineNotice(
-              icon: FushiIcons.lock,
-              message: t.sync_role_locked_by_server,
             ),
           // 设计稿 3：每台已配对 host 的「用这台服务器查词典」+ 可用词典 / 刷新。
           if (_urls.isNotEmpty) ...<Widget>[
@@ -1137,9 +1126,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
             runSpacing: 4,
             children: <Widget>[
               FushiTextButton.icon(
-                onPressed: (lockedByServer || _pairingManual)
-                    ? null
-                    : () => _addOrEditUrl(),
+                onPressed: _pairingManual ? null : () => _addOrEditUrl(),
                 icon: _pairingManual
                     ? SizedBox(
                         width: 18,
@@ -1158,14 +1145,14 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
               // 不必手输（docs/specs/2026-09-28-interconnect-remote-reach.md §4）。
               if (interconnectPairQrScanSupported)
                 FushiTextButton.icon(
-                  onPressed: (lockedByServer || _pairingManual)
+                  onPressed: _pairingManual
                       ? null
                       : () => _pairFromLink(scan: true),
                   icon: const FushiIcon(FushiIcons.imageSearch, size: 18),
                   label: Text(t.sync_pair_scan),
                 ),
               FushiTextButton.icon(
-                onPressed: (lockedByServer || _pairingManual)
+                onPressed: _pairingManual
                     ? null
                     : () => _pairFromLink(scan: false),
                 icon: const FushiIcon(FushiIcons.link, size: 18),
@@ -1221,11 +1208,9 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
               ),
             ],
           ),
-          // 「测试连接」只在本机作为客户端（连出到其它 host）时有意义：它探测配置的
-          // 出站地址是否可达。本机作为服务端（serverEnabled → lockedByServer）时是一台
-          // 被动数据源，没有出站连接可测，此时显示测试连接按钮既无意义又误导用户（与
-          // BUG-084「服务端隐藏 sync now / compare」同一设计）。故服务端模式下隐藏。
-          if (!lockedByServer) ...<Widget>[
+          // 「测试连接」探测配置的出站地址是否可达。两种角色可以并存：本机同时当主机也照样
+          // 连出到这些 host，所以恒显示（以前按「本机是服务端」藏起来，是角色互斥时代的门）。
+          ...<Widget>[
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
@@ -1913,11 +1898,8 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
     final bool running = _serverController.isRunning;
-    // Mutual exclusion: block turning the server ON while this device is a
-    // client of a peer. Turning OFF an already-running server stays allowed so
-    // the user can always escape (and legacy both-on data can't deadlock).
-    final bool lockedByClient =
-        _syncSettings(widget.settingsContext).hasClientConnection && !_enabled;
+    // 两种角色可以并存（拍板台 review-interconnect-role-single-source 选 B）：本机连着别的
+    // host 时照样能当主机，开关不上锁。
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
@@ -1925,37 +1907,31 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
         children: <Widget>[
           AdaptiveSettingsSwitchRow(
             title: t.sync_server_enable,
-            subtitle: lockedByClient
-                ? t.sync_role_locked_by_client
-                : (running ? t.sync_server_running : t.sync_server_stopped),
+            subtitle: running ? t.sync_server_running : t.sync_server_stopped,
             value: _enabled,
-            onChanged: lockedByClient
-                ? null
-                : (bool v) async {
-                    if (v) {
-                      // TODO-961 B 段：全新设备首次启用 hosting 默认勾上 TLS（仅当
-                      // TLS 与 serverEnabled 两个偏好 key 都从未写入过；存量用户
-                      // 保持现状不动，见 applyFirstHostingTlsDefault 文档）。
-                      final bool tlsDefaulted = await SyncRepository(
-                        widget.settingsContext.appModel.database,
-                      ).applyFirstHostingTlsDefault();
-                      if (!mounted) return;
-                      if (tlsDefaulted) setState(() => _tlsEnabled = true);
-                      // Reflect the toggle while starting; the controller
-                      // persists enabled on success and resets it on failure
-                      // (HBK-AUDIT-167).
-                      setState(() => _enabled = true);
-                      // BUG-1563：四个启动路径（开关 / 换 token / 开 TLS / 开页
-                      // 兜底）共用同一个 outcome 消费点，不再各写各的 switch。
-                      _applyStartOutcome(await _serverController.start());
-                    } else {
-                      setState(() => _enabled = false);
-                      _syncSettings(
-                        widget.settingsContext,
-                      ).setServerEnabled(false);
-                      await _serverController.stop(persistDisabled: true);
-                    }
-                  },
+            onChanged: (bool v) async {
+              if (v) {
+                // TODO-961 B 段：全新设备首次启用 hosting 默认勾上 TLS（仅当
+                // TLS 与 serverEnabled 两个偏好 key 都从未写入过；存量用户
+                // 保持现状不动，见 applyFirstHostingTlsDefault 文档）。
+                final bool tlsDefaulted = await SyncRepository(
+                  widget.settingsContext.appModel.database,
+                ).applyFirstHostingTlsDefault();
+                if (!mounted) return;
+                if (tlsDefaulted) setState(() => _tlsEnabled = true);
+                // Reflect the toggle while starting; the controller
+                // persists enabled on success and resets it on failure
+                // (HBK-AUDIT-167).
+                setState(() => _enabled = true);
+                // BUG-1563：四个启动路径（开关 / 换 token / 开 TLS / 开页
+                // 兜底）共用同一个 outcome 消费点，不再各写各的 switch。
+                _applyStartOutcome(await _serverController.start());
+              } else {
+                setState(() => _enabled = false);
+                _syncSettings(widget.settingsContext).setServerEnabled(false);
+                await _serverController.stop(persistDisabled: true);
+              }
+            },
           ),
           if (_enabled) ...<Widget>[
             const SizedBox(height: 8),
@@ -2485,11 +2461,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
 
   @override
   Widget build(BuildContext context) {
-    // Mutual exclusion: while this device serves peers, it can't connect out as
-    // a client, so device taps are inert and a note explains why.
-    final bool lockedByServer = _syncSettings(
-      widget.settingsContext,
-    ).serverEnabled;
+    // 两种角色可以并存：本机当主机时照样能连发现到的设备，不上锁。
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
@@ -2511,11 +2483,6 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             ],
           ),
           const SizedBox(height: 8),
-          if (lockedByServer)
-            _InterconnectInlineNotice(
-              icon: FushiIcons.lock,
-              message: t.sync_role_locked_by_server,
-            ),
           if (_scanFailed)
             _InterconnectInlineNotice(
               icon: FushiIcons.error,
@@ -2532,7 +2499,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             FushiGroupedList(
               children: <Widget>[
                 for (int i = 0; i < _devices.length; i++)
-                  _lanDeviceRow(context, i, _devices[i], lockedByServer),
+                  _lanDeviceRow(context, i, _devices[i]),
               ],
             ),
         ],
@@ -2540,12 +2507,7 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
     );
   }
 
-  Widget _lanDeviceRow(
-    BuildContext context,
-    int index,
-    FushiDevice device,
-    bool lockedByServer,
-  ) {
+  Widget _lanDeviceRow(BuildContext context, int index, FushiDevice device) {
     return FushiStaggeredEntrance(
       key: ValueKey<String>(device.webDavUrl),
       index: index,
@@ -2569,10 +2531,8 @@ class _LanDiscoveryWidgetState extends State<_LanDiscoveryWidget>
             : null,
         minHeight: 52,
         padding: const EdgeInsets.symmetric(horizontal: 12),
-        // Disable taps while serving peers, or while a pairing is running.
-        onTap: (lockedByServer || _pairingUrl != null)
-            ? null
-            : () => _connectToDevice(device),
+        // Disable taps while a pairing is running.
+        onTap: _pairingUrl != null ? null : () => _connectToDevice(device),
       ),
     );
   }

@@ -278,8 +278,6 @@
   "sync_progress_settings": "Syncing settings",
   "sync_progress_statistics": "Syncing statistics and favorites",
   "sync_progress_videos": "Syncing videos",
-  "sync_role_locked_by_client": "Already connected to another device. Remove the connection before hosting as a server.",
-  "sync_role_locked_by_server": "This device is hosting as a server. Turn off the server before connecting to other devices.",
   "sync_section_actions": "Sync actions",
   "sync_section_assets": "Dictionaries, audio & fonts transfer",
   "sync_section_backup": "Local backup",

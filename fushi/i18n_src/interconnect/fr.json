@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Mettre en pause, reprendre ou annuler les téléchargements depuis les appareils appariés",
   "interconnect_download_tasks_title": "Téléchargements d'interconnexion",
   "interconnect_enable": "Activer l'interconnexion",
-  "interconnect_enable_footer": "Comment l'utiliser : sur l'appareil qui contient votre bibliothèque, activez le serveur de synchronisation ci-dessous ; sur votre autre appareil, ajoutez l'adresse de ce serveur pour vous y connecter. Un appareil ne peut jouer qu'un seul rôle à la fois — serveur ou client.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Se connecter à vos autres appareils via le réseau local. Fonctionne en parallèle d'un support de sauvegarde cloud — ils ne sont pas en conflit.",
   "interconnect_host_failure_auth_rejected": "L'hôte a refusé l'appariement de cet appareil. Appariez-le à nouveau",
   "interconnect_host_failure_certificate_mismatch": "Le certificat de l'hôte ne correspond pas à celui enregistré lors de l'appariement",

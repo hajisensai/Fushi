@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
+import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'sync_orchestrator_source_corpus.dart';
@@ -34,6 +35,7 @@ void main() {
         ),
       );
 
+      addTearDown(controller.dispose);
       expect(controller.isRunning, isFalse);
       expect(controller.boundPort, isNull);
 
@@ -45,6 +47,39 @@ void main() {
         isFalse,
         reason: 'disabled hosting must never bind a socket',
       );
+    });
+  });
+
+  group('hosting follows the derived interconnect role '
+      '(review-interconnect-role-single-source)', () {
+    test('a stale host flag under a switched-off interconnect never binds; '
+        'switching interconnect on brings the host up', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      // 互联总开关关着，旧的主机开关还开着（现场）。
+      await repo.setServerEnabled(true);
+      int builds = 0;
+      final FushiSyncServerController controller = FushiSyncServerController(
+        navigatorKey: GlobalKey<NavigatorState>(),
+        database: () => db,
+        syncDataDir: () => Directory.systemTemp.path,
+        services: partialAppHostServices(
+          remoteLookupServiceFactory: () {
+            builds++;
+            throw StateError('start attempted');
+          },
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      expect(await controller.startIfEnabled(), isA<FushiServerStarted>());
+      expect(builds, 0, reason: '互联关着：主机服务一步都不该起');
+
+      // 打开互联总开关：控制器跟着角色走，去起主机服务（这里的工厂会抛，证明它试了）。
+      await repo.setInterconnectEnabled(true);
+      await pumpEventQueue(times: 200);
+      expect(builds, greaterThan(0), reason: '互联打开后，主机角色成立就该起服务');
     });
   });
 

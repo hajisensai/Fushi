@@ -278,8 +278,6 @@
   "sync_progress_settings": "Synchronisation des réglages",
   "sync_progress_statistics": "Synchronisation des statistiques et des favoris",
   "sync_progress_videos": "Synchronisation des vidéos",
-  "sync_role_locked_by_client": "Déjà connecté à un autre appareil. Supprimez la connexion avant d'héberger un serveur.",
-  "sync_role_locked_by_server": "Cet appareil héberge un serveur. Désactivez le serveur avant de vous connecter à d'autres appareils.",
   "sync_section_actions": "Actions de sync",
   "sync_section_assets": "Transfert des dictionnaires et de l'audio local",
   "sync_section_backup": "Sauvegarde locale",

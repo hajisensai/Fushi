@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Downloads von gekoppelten Geräten pausieren, fortsetzen oder abbrechen",
   "interconnect_download_tasks_title": "Interconnect-Downloads",
   "interconnect_enable": "Interconnect aktivieren",
-  "interconnect_enable_footer": "So funktioniert es: Aktivieren Sie auf dem Gerät, das Ihre Bibliothek enthält, den Sync-Server-Schalter unten; fügen Sie auf Ihrem anderen Gerät die Adresse dieses Servers hinzu, um sich zu koppeln. Ein Gerät kann jeweils nur eine Rolle haben – Server oder Client.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Verbinden Sie sich über das LAN mit Ihren anderen Geräten. Funktioniert neben einem Cloud-Sicherungs-Backend — es gibt keine Konflikte.",
   "interconnect_host_failure_auth_rejected": "Der Host hat die Kopplung dieses Geräts abgelehnt. Bitte erneut koppeln",
   "interconnect_host_failure_certificate_mismatch": "Das Zertifikat des Hosts stimmt nicht mit dem bei der Kopplung gespeicherten überein",

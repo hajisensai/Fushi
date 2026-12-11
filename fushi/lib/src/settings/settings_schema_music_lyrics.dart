@@ -20,7 +20,7 @@ import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/app_model.dart'
     show musicHostProvider, preferencesRepositoryProvider;
 import 'package:fushi/src/models/music_host.dart';
@@ -413,8 +413,8 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           subtitle: t.music_visualizer_ai_theme_auto_hint,
           icon: FushiIcons.aiAssistant,
           defaultValue: false,
-          visible: (SettingsContext c) =>
-              isAiModuleEnabled(c.appModel.moduleVisibility),
+          // 运行时同一判据：AI 模块关着时 AiFeature 指派投影成空，不发 AI 请求。
+          requiresModules: const <ModuleId>[ModuleId.ai],
           value: (SettingsContext c) => _prefs(c).musicVisualizerAiThemeAuto,
           onChanged: (SettingsContext c, bool value) =>
               _prefs(c).setMusicVisualizerAiThemeAuto(value),
