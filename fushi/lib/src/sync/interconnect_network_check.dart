@@ -14,6 +14,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart';
 import 'package:fushi/src/sync/interconnect_network_probe.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
@@ -202,14 +203,14 @@ Future<InterconnectAddressCheck> pingInterconnectAddress(
     dial = resolved;
   }
   final Stopwatch watch = Stopwatch()..start();
-  final FushiPingOutcome outcome = await probeFushiPing(
-    dial.url,
-    pinnedFingerprint: dial.fingerprintSha256,
+  final InterconnectIdentityPing ping = await pingInterconnectAddressIdentity(
+    dial,
+    hostId,
     timeout: tunnel ? const Duration(seconds: 6) : const Duration(seconds: 2),
   );
   watch.stop();
-  final FushiPingResult? result = outcome.result;
-  if (result == null) {
+  final FushiPingOutcome outcome = ping.outcome;
+  if (!outcome.isOk) {
     return InterconnectAddressCheck(
       row: row,
       reachable: false,
@@ -221,7 +222,7 @@ Future<InterconnectAddressCheck> pingInterconnectAddress(
       },
     );
   }
-  if (hostId != null && result.hostId != hostId) {
+  if (ping.hostIdMismatch) {
     return InterconnectAddressCheck(
       row: row,
       reachable: false,
@@ -290,11 +291,9 @@ Future<InterconnectRelocationSuggestion?> findInterconnectRelocation({
       port: d.port,
     ).toString();
     if (url == dead.url) continue;
-    // 这条 URL 已归别的 host（地址归属闸）：不建议。
-    if (all.any(
-      (FushiClientUrl u) =>
-          u.url == url && u.hostId != null && u.hostId != hostId,
-    )) {
+    // 这条 URL 已归别的 host（地址归属闸，与配对写入同一判据）：不建议。
+    if (interconnectAddressOwnerConflict(all, url, incomingHostId: hostId) !=
+        null) {
       continue;
     }
     if (d.tlsEnabled && pin == null) continue;
@@ -340,11 +339,14 @@ List<FushiClientUrl> replaceInterconnectManualAddress(
   if (at < 0) return list;
   final FushiClientUrl dead = list[at];
   if (dead.learned) return list;
-  final String? hostId = verified.hostId;
-  for (final FushiClientUrl u in list) {
-    if (u.url == verified.url && u.hostId != null && u.hostId != hostId) {
-      return list;
-    }
+  final String? hostId = HostIdentity.ownHostIdOf(verified);
+  if (interconnectAddressOwnerConflict(
+        list,
+        verified.url,
+        incomingHostId: hostId,
+      ) !=
+      null) {
+    return list;
   }
   final FushiClientUrl replaced = FushiClientUrl(
     url: verified.url,
@@ -352,7 +354,7 @@ List<FushiClientUrl> replaceInterconnectManualAddress(
     fingerprintSha256: verified.fingerprintSha256 ?? dead.fingerprintSha256,
     deviceName: dead.deviceName,
     token: dead.token ?? verified.token,
-    hostId: dead.hostId ?? hostId,
+    hostId: HostIdentity.ownHostIdOf(dead) ?? hostId,
     lookupEnabled: dead.lookupEnabled,
   );
   return <FushiClientUrl>[
@@ -386,6 +388,33 @@ Future<bool> applyInterconnectRelocation(
     await writeExecutionHostUrl(suggestion.newUrl);
   }
   return changed;
+}
+
+/// 网络检测用到的域服务（配对列表仓库 + 偏好仓库）。app 里由 `app_model.dart` 的
+/// `interconnectNetworkCheckServicesProvider` 按本代库会话装配，打开检测页 / 弹「连不上」
+/// 提示的调用方读它注入——检测页不 import `AppModel`（否则它会被拖进大 import 环）。
+@immutable
+final class InterconnectNetworkCheckServices {
+  const InterconnectNetworkCheckServices({
+    required this.repo,
+    required this.prefs,
+  });
+
+  final SyncRepository repo;
+  final PreferencesRepository prefs;
+
+  /// 检测的真实依赖。
+  InterconnectNetworkCheckDeps get deps =>
+      InterconnectNetworkCheckDeps.of(repo);
+
+  /// 落库「换成新地址」：改配对列表，并把按 URL 存的「下载执行设备」偏好跟着改。
+  Future<bool> applyRelocation(InterconnectRelocationSuggestion suggestion) =>
+      applyInterconnectRelocation(
+        repo,
+        suggestion,
+        readExecutionHostUrl: () => prefs.downloadExecutionHostUrl,
+        writeExecutionHostUrl: prefs.setDownloadExecutionHostUrl,
+      );
 }
 
 // ───────────────────────────── P2P ─────────────────────────────
