@@ -131,7 +131,7 @@
   "interconnect_netcheck_p2p_title": "P2P tunnel",
   "interconnect_netcheck_p2p_unavailable": "Unavailable right now (not connected to a relay)",
   "interconnect_netcheck_peers_empty": "No paired devices yet",
-  "interconnect_netcheck_privacy_note": "Checking your exit IP contacts Fushi’s own server (rank.fushi.moe), which only echoes your IP back and keeps no record.",
+  "interconnect_netcheck_privacy_note": "檢測出口 IP 會存取 Fushi 自己的伺服器（rank.fushi.moe）。Fushi 不會儲存你的 IP，但託管平台的請求日誌會像記錄其他請求一樣記錄呼叫方 IP。",
   "interconnect_netcheck_probe_reason": "Reason: ${reason}",
   "interconnect_netcheck_relocate_apply": "Use new address",
   "interconnect_netcheck_relocate_confirm_body": "Replace the address you typed for “${device}”, ${from}, with ${to}. The new address was found on your LAN by device ID and verified to be the same device.",

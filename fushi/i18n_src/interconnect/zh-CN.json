@@ -131,7 +131,7 @@
   "interconnect_netcheck_p2p_title": "P2P 隧道",
   "interconnect_netcheck_p2p_unavailable": "暂时不可用（没连上中继）",
   "interconnect_netcheck_peers_empty": "还没有配对的设备",
-  "interconnect_netcheck_privacy_note": "检测出口 IP 会访问 Fushi 自己的服务器（rank.fushi.moe），只回显你的 IP，不记录。",
+  "interconnect_netcheck_privacy_note": "检测出口 IP 会访问 Fushi 自己的服务器（rank.fushi.moe）。Fushi 不会存储你的 IP，但托管平台的请求日志会像记录其他请求一样记录调用方 IP。",
   "interconnect_netcheck_probe_reason": "原因：${reason}",
   "interconnect_netcheck_relocate_apply": "换成新地址",
   "interconnect_netcheck_relocate_confirm_body": "把「${device}」的手输地址 ${from} 换成 ${to}。新地址是在局域网里按设备 ID 找到的，已连通核对过是同一台设备。",

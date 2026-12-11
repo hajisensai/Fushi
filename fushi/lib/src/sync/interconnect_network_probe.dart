@@ -5,7 +5,7 @@
 ///   （host 公布地址集用的同一套判据），这里只在它之上补「链路本地 IPv6」「蜂窝网卡上
 ///   的运营商大内网地址」两类它刻意不公布的地址。
 /// - 公网出口回显访问 Fushi 自己的服务（[kInterconnectIpEchoBaseUrl] 的 `/v1/ip`，只回显
-///   来源 IP、不落库不记日志）；分别「只解析 A」「只解析 AAAA」后直连同一主机名
+///   来源 IP；服务自身不落库、不写日志，但托管平台的请求日志会记调用方 IP）；分别「只解析 A」「只解析 AAAA」后直连同一主机名
 ///   （TLS SNI 与证书校验仍按主机名），所以 IPv4 / IPv6 各测一次不需要额外的主机名。
 ///   只在用户打开检测页 / 点重测时调用。
 /// - MAC 只有桌面读得到（Windows `getmac`、macOS `ifconfig`、Linux sysfs）；Android 10+
@@ -196,9 +196,8 @@ String? normalizeMacAddress(String raw) {
   if (!RegExp(r'^[0-9A-Fa-f]{12}$').hasMatch(hex)) return null;
   final String upper = hex.toUpperCase();
   if (upper == '000000000000') return null;
-  return <String>[
-    for (int i = 0; i < 12; i += 2) upper.substring(i, i + 2),
-  ].join(':');
+  return <String>[for (int i = 0; i < 12; i += 2) upper.substring(i, i + 2)]
+      .join(':');
 }
 
 /// MAC 首字节的本地管理位（IEEE 802 U/L 位）是否置位。格式不对 → false。
