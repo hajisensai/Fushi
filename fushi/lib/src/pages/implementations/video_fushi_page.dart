@@ -443,7 +443,7 @@ import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/media/video/video_screenshot_filename.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
-import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi/src/platform/desktop/window_fullscreen_lease.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/panel_focus_scope.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
@@ -3298,9 +3298,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「先呼出控制栏」那一步。页面随即 pop，不需要复位。
   bool _discSessionExitRequested = false;
 
-  /// macOS 原盘会话正处于应用自有的无边框全屏（[WindowCaptionChannel.setBorderlessFullscreen]），
-  /// 退全屏时要走同一条通道还原，而不是 AppKit 的原生全屏退出。
-  bool _macBorderlessFullscreen = false;
   List<SubtitleTrack>? _discLastSubtitleTracks;
   int _discSubtitleTracksRevision = 0;
   String get _activeBookUid =>

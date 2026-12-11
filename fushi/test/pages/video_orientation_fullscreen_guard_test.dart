@@ -144,11 +144,13 @@ void main() {
         src,
         'Future<void> _exitVideoNativeFullscreen() async {',
       );
+      // BUG-6025：桌面原生全屏的进出收归 WindowFullscreenLease（它按平台转调 runner /
+      // media_kit 默认回调，并只还原自己切进去的全屏），页面不再直调默认回调。
       expect(
         enterBody.contains('!isMobilePlatform') &&
-            enterBody.contains('defaultEnterNativeFullscreen()'),
+            enterBody.contains('WindowFullscreenLease.enter('),
         isTrue,
-        reason: '进全屏桌面分支必须转调 defaultEnterNativeFullscreen (保留桌面真全屏)',
+        reason: '进全屏桌面分支必须经 WindowFullscreenLease.enter (保留桌面真全屏)',
       );
       expect(
         enterBody.contains('FushiDesktopTitleBar.setContentFullscreen') &&
@@ -157,17 +159,15 @@ void main() {
         isTrue,
         reason: 'Windows 进全屏前必须认领应用顶栏隐藏状态',
       );
-      // BUG-973: 桌面退全屏分支在 `defaultExitNativeFullscreen()` 之后追加
+      // BUG-973: 桌面退全屏分支在租约退出之后追加
       // `FushiDesktopTitleBar.reassertMacTrafficLights()`（AppKit 退全屏重建标题栏会
       // 复位交通灯 isHidden，按顶栏真值重申；钉序见
-      // test/video/macos_video_trafficlight_hide_guard_test.dart）。分支不再是单行 return，但仍须在 !isMobilePlatform 下先转调
-      // 默认退出回调（对称还原 OS 窗口），故守卫改为要求「桌面分支存在且调
-      // defaultExitNativeFullscreen()」，而非钉死单行写法。
+      // test/video/macos_video_trafficlight_hide_guard_test.dart）。
       expect(
         exitBody.contains('!isMobilePlatform') &&
-            exitBody.contains('defaultExitNativeFullscreen()'),
+            exitBody.contains('WindowFullscreenLease.exit()'),
         isTrue,
-        reason: '退全屏桌面分支必须转调 defaultExitNativeFullscreen (对称还原OS窗口)',
+        reason: '退全屏桌面分支必须经 WindowFullscreenLease.exit (对称还原OS窗口)',
       );
       expect(
         exitBody.contains('FushiDesktopTitleBar.reassertMacTrafficLights()'),
