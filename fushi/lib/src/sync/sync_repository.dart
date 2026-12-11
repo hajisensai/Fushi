@@ -15,6 +15,8 @@ import 'package:fushi/src/models/preference_keys.dart'
         kWhatsNewSeenVersionPrefKey,
         kWorkProfileSessionPrefKey;
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_pref_keys.dart'
+    show kAutoBackupPrefKeys;
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellLayoutInstallDefault;
@@ -405,10 +407,15 @@ class SyncRepository implements InterconnectPairingSource {
   static const _keyDeletionTombstonesPushBaselineMs =
       'sync_deletion_tombstones_push_baseline_ms';
   static const _keyDesktopCredentials = 'sync_desktop_credentials';
-  static const _keyBackendType = 'sync_backend_type';
+
+  /// 云备份后端选择的偏好键。读值走 [getBackendType]；互联角色判据（`interconnect_role.dart`）
+  /// 经偏好缓存按这个名字同步读，两边都用 [backendTypeOfStored] 解码。
+  static const backendTypePrefKey = 'sync_backend_type';
+  static const _keyBackendType = backendTypePrefKey;
   // 云备份通道总开关（默认开），与互联总开关 [interconnectEnabledPrefKey] 对称；见
   // [isCloudSyncEnabled]。设备本地（[deviceLocalPrefKeys]），理由见清单处注释。
-  static const _keyCloudSyncEnabled = 'sync_cloud_enabled';
+  static const cloudSyncEnabledPrefKey = 'sync_cloud_enabled';
+  static const _keyCloudSyncEnabled = cloudSyncEnabledPrefKey;
   // 「与 Hoshi/ッツ 共享」开关：开启后 Google Drive 后端改用可见 My Drive /
   // ttu-reader-data + 完整 drive scope（[GoogleDriveSyncSpace]）。属设备本地（改的是
   // 本机 Drive 存储空间/scope），不随备份导入覆盖。
@@ -827,14 +834,46 @@ class SyncRepository implements InterconnectPairingSource {
 
   // ── Backend type ───────────────────────────────────────────────────
 
-  Future<SyncBackendType> getBackendType() async {
-    final raw = await _db.getPref(_keyBackendType);
+  Future<SyncBackendType> getBackendType() async =>
+      backendTypeOfStored(await _db.getPref(_keyBackendType));
+
+  /// [backendTypePrefKey] 存着的原值解码成后端类型（没存 / 认不出 = Google Drive）。异步读
+  /// [getBackendType] 与偏好缓存的同步读共用这一份解码。
+  static SyncBackendType backendTypeOfStored(String? raw) {
     if (raw == null) return SyncBackendType.googleDrive;
-    for (final type in SyncBackendType.values) {
+    for (final SyncBackendType type in SyncBackendType.values) {
       if (type.name == raw) return type;
     }
     return SyncBackendType.googleDrive;
   }
+
+  /// 互联角色判据（`interconnect_role.dart`）读的偏好键：设置页从偏好缓存读、同步层经
+  /// [interconnectRolePrefRows] 从库读的都是这几把。
+  static const List<String> interconnectRolePrefKeys = <String>[
+    interconnectEnabledPrefKey,
+    serverEnabledPrefKey,
+    fushiClientUrlsPrefKey,
+    cloudSyncEnabledPrefKey,
+    backendTypePrefKey,
+  ];
+
+  /// [interconnectRolePrefKeys] 在库里的原值（没存的键不在结果里）。同步层手里只有库、
+  /// 没有已装载的偏好缓存，互联角色判据经它拼出与设置页同形的输入。
+  Future<Map<String, String>> interconnectRolePrefRows() async =>
+      <String, String>{
+        // 键逐个写明（不遍历 [interconnectRolePrefKeys]）：读的键要在调用点静态可解，
+        // 偏好键登记守卫才查得到；与清单的一致由 `interconnect_role_test.dart` 对账。
+        if (await _db.getPref(interconnectEnabledPrefKey) case final String raw)
+          interconnectEnabledPrefKey: raw,
+        if (await _db.getPref(serverEnabledPrefKey) case final String raw)
+          serverEnabledPrefKey: raw,
+        if (await _db.getPref(fushiClientUrlsPrefKey) case final String raw)
+          fushiClientUrlsPrefKey: raw,
+        if (await _db.getPref(cloudSyncEnabledPrefKey) case final String raw)
+          cloudSyncEnabledPrefKey: raw,
+        if (await _db.getPref(backendTypePrefKey) case final String raw)
+          backendTypePrefKey: raw,
+      };
 
   Future<void> setBackendType(SyncBackendType type) =>
       _setString(_keyBackendType, type.name);
@@ -890,13 +929,16 @@ class SyncRepository implements InterconnectPairingSource {
       case SyncBackendType.oneDrive:
         return present(await getOneDriveToken());
       case SyncBackendType.fushiServer:
-        // 互联双向：本机连别人（已填对端地址）或别人连本机（开着服务且有已配对
-        // 对端——对端会经 `/api/tombstones` 读走本机墓碑）都算通道存在。
-        if ((await getFushiClientUrls()).isNotEmpty) return true;
-        return await isServerEnabled() &&
-            (await _db.getPairedPeers()).isNotEmpty;
+        // 互联通道（本机作为 client 连别人）：已填对端地址。别人连本机那一向（本机当主机、
+        // 对端经 `/api/tombstones` 读走墓碑）不是这条通道的配置，由
+        // `hasDeletionPropagationChannel` 按主机角色另算（[hasPairedClientDevices]）。
+        return (await getFushiClientUrls()).isNotEmpty;
     }
   }
+
+  /// 有没有已配对到本机主机的设备（它们会来读本机的墓碑等）。零网络，库表读。
+  Future<bool> hasPairedClientDevices() async =>
+      (await _db.getPairedPeers()).isNotEmpty;
 
   /// 一次性迁移：把已废弃的 "SMB"(实为 WebDAV 网关) 配置并入 WebDAV，并删除全部
   /// `sync_smb_*` 死键。仅当对应 WebDAV 字段为空时才搬运，绝不覆盖用户已有的
@@ -1751,7 +1793,10 @@ class SyncRepository implements InterconnectPairingSource {
 
   // ── Fushi Client (connect to another Fushi instance) ───────────
 
-  static const _keyFushiClientUrls = 'sync_hibiki_client_urls';
+  /// 配对地址列表（本机作为 client 记住的 host）的偏好键。冻结存量名。读值走
+  /// [getFushiClientUrls]；「有没有已配对的 host」经 [hasPairedHostRows] 判。
+  static const fushiClientUrlsPrefKey = 'sync_hibiki_client_urls';
+  static const _keyFushiClientUrls = fushiClientUrlsPrefKey;
   // v185 退役的旧单地址键与全局回落凭据键：v185 已把它们实体化进地址列表后删除，运行期
   // 不再读写。只留偏好键登记（[_prefKeyDefs]）：旧版本导出的备份里仍可能带着它们，导入
   // 时须按设备本地剔除，不能当普通设置写进本机。
@@ -1768,8 +1813,15 @@ class SyncRepository implements InterconnectPairingSource {
 
   /// 有序候选地址列表（下标即优先级）。旧单地址键已由 v185 实体化成列表的一行，
   /// 这里不再拿它当种子。
-  Future<List<FushiClientUrl>> getFushiClientUrls() async {
-    final raw = await _db.getPref(_keyFushiClientUrls);
+  Future<List<FushiClientUrl>> getFushiClientUrls() async =>
+      _fushiClientUrlsOf(await _db.getPref(_keyFushiClientUrls));
+
+  /// [fushiClientUrlsPrefKey] 存着的原值里有没有至少一台已配对的 host（互联 client 角色的
+  /// 判据输入，见 `interconnect_role.dart`）。与 [getFushiClientUrls] 同一份解码。
+  static bool hasPairedHostRows(String? raw) =>
+      _fushiClientUrlsOf(raw).isNotEmpty;
+
+  static List<FushiClientUrl> _fushiClientUrlsOf(String? raw) {
     if (raw == null) return const <FushiClientUrl>[];
     return parseUntrusted(
       'fushi client urls',
@@ -2180,6 +2232,9 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.credentialOnly,
       kind: PrefKind.setting,
     ),
+    // 自动备份的节奏、内容与落点（定时还原点，docs/specs/2026-11-25-auto-backup-restore-points.md
+    // 第二层）：描述这台设备（自定义文件夹是本机路径）；恢复备份不该替这台设备改掉它的备份设置。
+    ...kAutoBackupPrefKeys,
     // 楽天ブックス书籍检索凭据：用户自己注册的应用凭据，只留在这台设备。
     // 楽天ブックス书籍检索凭据：键名没有 api_key / token 形状，必须点名。也在
     // deviceLocalPrefKeys 中。

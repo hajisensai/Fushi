@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
@@ -163,9 +165,9 @@ Future<RemoteCardSourceLookup> resolveRemoteCardSourceVideo(
     hostUnreadable: false,
   );
   final SyncRepository syncRepo = SyncRepository(app.database);
-  if (!await syncRepo.isInterconnectEnabled()) return unavailable;
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-  if (!await backend.restoreAuth(syncRepo)) return unavailable;
+  final InterconnectSyncBackend? backend =
+      await authenticatedInterconnectClient(syncRepo);
+  if (backend == null) return unavailable;
   try {
     final RemoteLibraryCache cache = ref.read(remoteLibraryCacheProvider);
     final String sourceId = backend.remoteLibrarySourceId;

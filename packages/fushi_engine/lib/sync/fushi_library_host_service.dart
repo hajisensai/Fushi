@@ -2380,7 +2380,8 @@ abstract interface class LivePositionWriteHost {
 /// 报告里提示升级对端。
 const String kLiveLibraryProgressOnlyCapability = 'progressOnly';
 
-/// 一台 host 最多存多少条 progress-only 记录（三种合计，约 2 MB）。到了上限，新建请求回
+/// 一台 host 最多存多少条 progress-only 记录（书 / 有声书 / 视频各一条、在线漫画一部作品一条，
+/// 合计；章行不单独计数）。到了上限，新建请求回
 /// missing + [kLiveProgressOnlyLimitReachedKey]；已有记录照常更新。
 const int kProgressOnlyRecordLimit = 20000;
 
@@ -2400,17 +2401,21 @@ const String kProgressOnlyPositionsKey = 'positions';
 enum ProgressOnlyRecordKind {
   book('book'),
   audiobook('audiobook'),
-  video('video');
+  video('video'),
+
+  /// 在线源章节式漫画的每章状态（一部作品一条，删除连同全部章）。
+  mangaChapters('manga_chapters');
 
   const ProgressOnlyRecordKind(this.wireValue);
 
   final String wireValue;
 
-  /// 播放位置表里对应的种类；书 → null（书记录在自己的表里）。
+  /// 播放位置表里对应的种类；书 / 在线漫画 → null（它们的记录在各自的表里）。
   ProgressOnlyPositionKind? get positionKind => switch (this) {
     ProgressOnlyRecordKind.book => null,
     ProgressOnlyRecordKind.audiobook => ProgressOnlyPositionKind.audiobook,
     ProgressOnlyRecordKind.video => ProgressOnlyPositionKind.video,
+    ProgressOnlyRecordKind.mangaChapters => null,
   };
 
   /// [wireValue] 的逆；不认识的值返回 null。
@@ -2423,7 +2428,8 @@ enum ProgressOnlyRecordKind {
 }
 
 /// 管理页的一行：一条 progress-only 记录。书记录带 [sectionIndex] / [normCharOffset]，
-/// 有声书 / 视频记录带 [positionMs]。
+/// 有声书 / 视频记录带 [positionMs]，在线漫画记录带 [title] / [chapterCount] /
+/// [readChapterCount]。
 class ProgressOnlyRecordInfo {
   const ProgressOnlyRecordInfo({
     required this.kind,
@@ -2433,17 +2439,27 @@ class ProgressOnlyRecordInfo {
     this.sectionIndex,
     this.normCharOffset,
     this.positionMs,
+    this.title,
+    this.chapterCount,
+    this.readChapterCount,
   });
 
   final ProgressOnlyRecordKind kind;
 
-  /// wire 身份（书键 / 有声书 bookKey / 视频 bookUid）。
+  /// wire 身份（书键 / 有声书 bookKey / 视频 bookUid / 在线漫画书架键）。
   final String key;
   final int updatedAtMs;
   final int createdAtMs;
   final int? sectionIndex;
   final int? normCharOffset;
   final int? positionMs;
+
+  /// 在线漫画：client 上报的作品名（可能为空串：client 没给）。
+  final String? title;
+
+  /// 在线漫画：记着状态的章数 / 其中读完的章数。
+  final int? chapterCount;
+  final int? readChapterCount;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'kind': kind.wireValue,
@@ -2453,6 +2469,9 @@ class ProgressOnlyRecordInfo {
     if (sectionIndex != null) 'sectionIndex': sectionIndex,
     if (normCharOffset != null) 'normCharOffset': normCharOffset,
     if (positionMs != null) 'positionMs': positionMs,
+    if (title != null) 'title': title,
+    if (chapterCount != null) 'chapterCount': chapterCount,
+    if (readChapterCount != null) 'readChapterCount': readChapterCount,
   };
 }
 

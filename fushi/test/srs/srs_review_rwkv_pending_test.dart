@@ -37,6 +37,7 @@ import 'package:material_ui/material_ui.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 /// 可控的 RWKV 服务替身：阶段由测试拨，事件**同步**发出（复现「事件在排队途中到达」的时序）。
 class _FakeRwkvService extends SrsRwkvService {
@@ -494,17 +495,21 @@ void main() {
       final SrsDeckSummary after = (await tester.runAsync<SrsDeckSummary>(
         () async {
           // RWKV 就绪不是 store 的写入（不推进修订号）：列表要自己等它、重读成 RWKV 的计数。
-          for (int i = 0; i < 200; i++) {
-            final SrsDeckListData d = (await container.read(
-              srsDeckListProvider.future,
-            ))!;
-            final SrsDeckSummary root = d.decks.singleWhere(
-              (SrsDeckSummary x) => x.deck.id == store.defaultDeckId,
-            );
-            if (!root.rwkvPending) return root;
-            await Future<void>.delayed(const Duration(milliseconds: 10));
-          }
-          fail('RWKV 挂上并就绪后列表仍停在「准备中」');
+          late SrsDeckSummary root;
+          await untilRealAsync(
+            () async {
+              final SrsDeckListData d = (await container.read(
+                srsDeckListProvider.future,
+              ))!;
+              root = d.decks.singleWhere(
+                (SrsDeckSummary x) => x.deck.id == store.defaultDeckId,
+              );
+              return !root.rwkvPending;
+            },
+            what: 'RWKV 挂上并就绪后列表离开「准备中」',
+            interval: const Duration(milliseconds: 10),
+          );
+          return root;
         },
       ))!;
       expect(after.reviewCount, 2);

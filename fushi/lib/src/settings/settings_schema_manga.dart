@@ -12,7 +12,6 @@ import 'package:fushi/src/media/manga/reader/manga_control_layout.dart';
 import 'package:fushi/src/media/manga/reader/manga_control_layout_editor.dart';
 import 'package:fushi/src/controls/control_layout_editor.dart'
     show controlLayoutEditorHintStyle;
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -43,12 +42,6 @@ import 'package:fushi/src/platform/host_platform.dart';
 SettingsDestination buildMangaDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.manga,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.manga,
-      c.appModel.moduleVisibility,
-    ),
     title: t.manga_library,
     summary: t.settings_destination_manga_summary,
     // 图标与底栏 / 侧栏同一真值（homeNavItemFor），不在设置里另写一份。

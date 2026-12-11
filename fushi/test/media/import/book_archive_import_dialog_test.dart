@@ -18,6 +18,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/book_archive/book_archive_import.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/pump_real_until.dart';
 
 List<int> _epubBytes(String title) {
   final Archive archive = Archive();
@@ -57,17 +58,13 @@ Future<void> _pumpUntil(
   WidgetTester tester, {
   required Future<bool> Function() condition,
 }) async {
-  for (int attempt = 0; attempt < 400; attempt += 1) {
-    final bool done =
-        await tester.runAsync<bool>(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          return condition();
-        }) ??
-        false;
-    await tester.pump();
-    if (done) return;
-  }
-  fail('Timed out');
+  await pumpRealUntilAsync(
+    tester,
+    () async => await tester.runAsync<bool>(() async => condition()) ?? false,
+    what: '导入对话框条件',
+    realStep: const Duration(milliseconds: 10),
+  );
+  await tester.pump();
 }
 
 void main() {

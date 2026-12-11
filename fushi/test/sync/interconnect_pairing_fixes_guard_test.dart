@@ -33,7 +33,8 @@ void main() {
     );
   });
 
-  test('BUG-725：服务端模式隐藏「测试连接」按钮（lockedByServer 门控）', () {
+  test('BUG-725 改判：两种角色可并存，「测试连接」不再按服务端身份藏'
+      '（拍板台 review-interconnect-role-single-source 选 B）', () {
     final String source = readSyncSettingsSchemaSource();
     // 「测试连接」按钮多个后端都有（WebDav/FTP/SFTP/互联客户端），只切互联客户端
     // 配置 widget 的类区块来断言，避免误伤其它后端的同名按钮。
@@ -47,20 +48,15 @@ void main() {
     expect(end, greaterThan(start));
     final String widgetSrc = source.substring(start, end);
 
-    final int buttonIdx = widgetSrc.indexOf('t.sync_test_connection');
-    expect(buttonIdx, greaterThanOrEqualTo(0), reason: '互联客户端配置区应有「测试连接」按钮');
-    final int guardIdx = widgetSrc.indexOf('if (!lockedByServer) ...<Widget>[');
     expect(
-      guardIdx,
-      greaterThanOrEqualTo(0),
-      reason: '缺 if (!lockedByServer) 门控——服务端模式会重现测试连接按钮（BUG-725）。',
+      widgetSrc.contains('t.sync_test_connection'),
+      isTrue,
+      reason: '互联客户端配置区应有「测试连接」按钮',
     );
     expect(
-      guardIdx < buttonIdx,
-      isTrue,
-      reason:
-          '「测试连接」按钮未被 !lockedByServer 门控——本机作为服务端时不应显示出站测试'
-          '按钮（BUG-725，与 BUG-084 隐藏 sync now/compare 同一设计）。',
+      widgetSrc.contains('lockedByServer'),
+      isFalse,
+      reason: '本机当主机时照样连出到已配对的 host，配对 / 编辑 / 测试连接都不能再按服务端身份上锁',
     );
   });
 

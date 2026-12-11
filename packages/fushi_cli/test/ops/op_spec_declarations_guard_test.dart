@@ -56,6 +56,12 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectHostJobOps.delete': InterconnectHostJobOps.delete,
   'LeaderboardOps.status': LeaderboardOps.status,
   'LeaderboardOps.recoveryImport': LeaderboardOps.recoveryImport,
+  'ProfileComboOps.show': ProfileComboOps.show,
+  'ProfileComboOps.split': ProfileComboOps.split,
+  'ProfileComboOps.restore': ProfileComboOps.restore,
+  'ProfileComboOps.workShow': ProfileComboOps.workShow,
+  'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
+  'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
   'InterconnectRemoteDebugOps.status': InterconnectRemoteDebugOps.status,
   'InterconnectRemoteDebugOps.logs': InterconnectRemoteDebugOps.logs,
   'InterconnectRemoteDebugOps.inbox': InterconnectRemoteDebugOps.inbox,
@@ -107,6 +113,10 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'VideoDiscoveryOps.acquire': VideoDiscoveryOps.acquire,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
+  'RestorePointOps.list': RestorePointOps.list,
+  'RestorePointOps.autoStatus': RestorePointOps.autoStatus,
+  'RestorePointOps.autoRun': RestorePointOps.autoRun,
+  'RestorePointOps.restore': RestorePointOps.restore,
 };
 
 final RegExp _classDecl = RegExp(

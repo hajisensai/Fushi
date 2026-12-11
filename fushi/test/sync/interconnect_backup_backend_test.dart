@@ -67,6 +67,8 @@ void main() {
       final SyncRepository repo = SyncRepository(db);
 
       await repo.setInterconnectEnabled(true);
+
+      await _pairHost(repo);
       await repo.setBackendType(SyncBackendType.fushiServer);
 
       final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
@@ -84,6 +86,8 @@ void main() {
       final SyncRepository repo = SyncRepository(db);
 
       await repo.setInterconnectEnabled(true);
+
+      await _pairHost(repo);
       await repo.setBackendType(SyncBackendType.googleDrive);
 
       final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
@@ -132,3 +136,8 @@ void main() {
     });
   });
 }
+
+/// 配一台 host：互联开着时本机才是互联 client，互联通道才会列出（互联角色判据）。
+Future<void> _pairHost(SyncRepository repo) => repo.setFushiClientUrls(
+  <FushiClientUrl>[FushiClientUrl(url: 'https://192.168.1.7:8443')],
+);

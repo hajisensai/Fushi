@@ -14,6 +14,7 @@ import 'package:fushi_compute/fushi_compute.dart'
         FfiStatus,
         NativeCallException;
 import 'package:path/path.dart' as p;
+import '../../../helpers/real_until.dart';
 
 /// Rust 写出的夹具（见 music_audio_analysis_test.dart），flags = 拍点模型 | 鼓轨模型。
 Uint8List _golden() =>
@@ -123,11 +124,9 @@ Future<MusicAudioAnalysisSnapshot> _until(
   ValueListenable<MusicAudioAnalysisSnapshot> l,
   bool Function(MusicAudioAnalysisSnapshot s) test,
 ) async {
-  for (int i = 0; i < 200; i++) {
-    if (test(l.value)) return l.value;
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('timed out; last ${l.value}');
+  // 判据常读引擎假体的状态（`engine.submits`），不只读快照，所以不能只等快照的通知。
+  await untilReal(() => test(l.value), what: '音乐分析快照条件');
+  return l.value;
 }
 
 void main() {
@@ -199,6 +198,7 @@ void main() {
     // 新服务实例（如重启后）：缓存命中，不再解码。
     final MusicAudioAnalysisService again = service();
     final ValueListenable<MusicAudioAnalysisSnapshot> l2 = again.analyze(t);
+    // 屏障：新实例的快照就绪之前，是否解码已经决定。
     await _until(l2, (v) => v.phase == MusicAudioAnalysisPhase.ready);
     expect(decoder.inputs, hasLength(1));
     await s.dispose();

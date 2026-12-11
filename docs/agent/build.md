@@ -685,6 +685,7 @@ Linux 静态 torrent bridge。规则：
 - 选测与本地预检 `fushi/tool/pre_push_check.dart` 是同一份实现：从选测里删一条规则，等于从 PR 门里删。CI 上放开了 hub 上限（本地默认跳过「被 40 个以上测试 import 的库」）。
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 是 R8 门的超集、合并后的全量兜底还在）。
+- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-4`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`unit-plan` job 把耗时表钉成 `unit-tests/table`（本机门先钉了就沿用最早那份），各片按它分区；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时只读的 `units-green` job（进 `ci-required`）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 

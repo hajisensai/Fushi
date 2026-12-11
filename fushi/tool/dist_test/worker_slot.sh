@@ -401,13 +401,15 @@ end_tree() {
   fi
   # shellcheck disable=SC2086 # one pid per word
   kill -TERM $victims 2>/dev/null
-  while [ "$n" -lt 2 ]; do
+  # Looked at every tenth of a second (builtins only), up to 2 s: one that
+  # goes on TERM does in milliseconds.
+  while [ "$n" -lt 20 ]; do
     alive=
     for v in $victims; do
       kill -0 "$v" 2>/dev/null && alive=1
     done
     [ -n "$alive" ] || return 0
-    sleep 1
+    sleep 0.1
     n=$((n + 1))
   done
   # shellcheck disable=SC2086

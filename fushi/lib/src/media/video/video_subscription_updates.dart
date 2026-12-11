@@ -27,7 +27,7 @@ import 'package:fushi/src/media/video/video_home_layout.dart';
 /// * 订阅条目 → 任务 → `VideoDownloadJobs.collectionId`（pipeline 入库后回写，是
 ///   新链路的主路径）；
 /// * 订阅的元数据身份 `(metadataProvider, externalId)` → 同身份的任务 → 合集
-///   （与订阅服务 `_managedEpisodeKeys` 同口径：条目 `jobId` 因任务删除被
+///   （与订阅服务 `_libraryPresence` 同口径：条目 `jobId` 因任务删除被
 ///   setNull 后仍能靠身份找回）；
 /// * 订阅的元数据身份 → 刮削作品 → 合集（[collectionIdByProviderIdentity] 由
 ///   调用方按订阅逐条查好，键 `'$provider|$externalId'`）；

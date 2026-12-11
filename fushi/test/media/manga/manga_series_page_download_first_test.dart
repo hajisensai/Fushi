@@ -26,6 +26,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/real_until.dart';
 
 /// 作品页点章（设计稿 2026-09-12 §5 + 2026-09-26 补记：撤回「先下载再读」）：
 /// 点未下载的章 → 直接开读（阅读器在线直读）、不入队；点已下载的章 → 开读、不入队；
@@ -207,13 +208,15 @@ Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
     await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
 void main() {
   late Directory root;

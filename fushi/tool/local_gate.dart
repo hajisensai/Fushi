@@ -72,12 +72,37 @@
 //   format             bash tool/dart_format.sh check (dart-format.yml)
 //   browser-extension  mirror check + node:test suites (main.yml browser-extension)
 //   analyze            full `flutter analyze` of fushi/ (dist_test --analyze)
-//   tests              the fast gate's test selection (pre_push_check --list
+//   tests              when the hosted run of the commit is a full run (the
+//                      same rule as main.yml plan, [hostedFullReason]): the
+//                      full suite's work units, shared with the hosted
+//                      shards (see "Units" below). Otherwise the fast gate's
+//                      test selection (pre_push_check --list
 //                      --app-tests-only, the same as main.yml affected-tests)
 //                      plus the directory-enumerating guards
 //                      (tests_for_changes --scope-guards), on dist_test
 //   packages           dist_test --package= for each changed workspace package
 //                      that has tests (packages/fushi_server: server-gate.yml)
+//
+// Units (2026-12-09; test_flow/unit_status.dart has the design): a full run
+// splits fushi/test into the n file shards of main.yml's unit-tests matrix,
+// partitioned by one pinned timing table. Shard i is the unit
+// `unit-tests/<i>-of-<n>`, done when that status is success for the
+// partition's digest. The hosted shard skips a done unit and posts its own
+// green; this tool takes the units from the highest index down (the hosted
+// shards that are already running last), re-reads the statuses before each,
+// runs the unit's file list on dist_test with gate priority -- judged as the
+// fast selection is, against the merge base -- and posts success only when
+// every suite of the unit ran here and passed -- never failure: a red unit
+// stays with whoever ran it, and a unit with pre-existing reds or suites left
+// to CI passes this gate without being posted (the hosted shard still runs
+// it). The tests item is green when every unit is success for one digest, or
+// is success or ran here without a new red.
+// Why "when the hosted run is full" and not "always for integ PRs": `gate`
+// must mean the same whichever side sets it. The hosted side sets it after
+// the fast gate when plan says fast, after every unit when plan says full; a
+// local gate that asked for less on a full commit would let it merge on the
+// weaker check, one that always ran units would make integ PRs whose hosted
+// run is fast wait on 160 suite-minutes nobody else needs.
 //
 // A verdict is the exit code AND the number that actually ran: a test item in
 // which nothing ran is a failure, never a pass, and a red run is compared with
@@ -109,8 +134,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'sched/sched_model.dart' show kSchedPriorityEnv;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/git_bash.dart';
+import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/local_gate_baseline.dart';
 import 'test_flow/local_gate_lock.dart';
@@ -673,6 +700,97 @@ List<String> changedPackages(
   return out.toList()..sort();
 }
 
+// ---- units of the full suite ----------------------------------------------
+
+/// How many units the local gate runs at once: the next unit starts while the
+/// previous one's last suites finish on one node, instead of the other nodes
+/// idling through that tail.
+const int kLocalGateUnitConcurrency = 2;
+
+/// The regular expression main.yml's plan matches changed files against to
+/// decide a full run (`pattern='^(...)'` of its "Decide fast gate vs full
+/// suite" step), or null when the step or the line is missing. Read from the
+/// gated commit's own main.yml: that is the file its hosted run uses.
+RegExp? parseFullSuitePattern(String mainWorkflow) {
+  final int step = mainWorkflow.indexOf(
+    '- name: Decide fast gate vs full suite',
+  );
+  if (step < 0) return null;
+  final RegExpMatch? m = RegExp(
+    r"^\s*pattern='([^']+)'\s*$",
+    multiLine: true,
+  ).firstMatch(mainWorkflow.substring(step));
+  if (m == null) return null;
+  try {
+    return RegExp(m.group(1)!);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Why main.yml's plan runs the full suite on this commit, or null when it
+/// runs the fast gate. The same rule, in the same order, as plan's "Decide
+/// fast gate vs full suite" step: not a pull request (`--ref`: the hosted
+/// equivalent is a workflow_dispatch), a base other than develop, a fork PR,
+/// the `full-ci` label, an empty or possibly truncated change list, or a
+/// changed file matching [pattern] (null: the pattern could not be read --
+/// fail safe, full).
+String? hostedFullReason({
+  required bool pullRequest,
+  required String? baseRef,
+  required bool fork,
+  required List<String> labels,
+  required List<String> changed,
+  required RegExp? pattern,
+}) {
+  if (!pullRequest) return 'not a pull request (the hosted run is a dispatch)';
+  if (baseRef != 'develop') return 'base branch is $baseRef';
+  if (fork) return 'fork PR';
+  if (labels.contains('full-ci')) return 'full-ci label';
+  if (changed.isEmpty) return 'empty changed-file list';
+  if (changed.length >= 3000) return 'changed-file list may be truncated';
+  if (pattern == null) return "main.yml plan's full-suite pattern not found";
+  for (final String path in changed) {
+    if (pattern.hasMatch(path)) return 'changed $path';
+  }
+  return null;
+}
+
+/// The units of `0..total-1` the hosted run is running right now: its
+/// `unit-tests (<i>/<total>)` check runs that are in progress. [checkRuns]
+/// are `{name, status}` objects of the commit's check runs.
+Set<int> hostedRunningUnits(List<Map<String, dynamic>> checkRuns, int total) {
+  final RegExp name = RegExp(r'^unit-tests \((\d+)/(\d+)\)$');
+  return <int>{
+    for (final Map<String, dynamic> r in checkRuns)
+      if (r['status'] == 'in_progress')
+        if (name.firstMatch('${r['name']}') case final RegExpMatch m)
+          if (int.parse(m.group(2)!) == total && int.parse(m.group(1)!) < total)
+            int.parse(m.group(1)!),
+  };
+}
+
+/// The order the local gate takes units in: from the highest index down --
+/// when the hosted matrix is short of runners its shards start from index 0
+/// up, so the two sides work from opposite ends -- and the units a hosted
+/// shard is running right now last: they are probably done by the time the
+/// rest is, and the statuses are re-read before each unit.
+List<int> unitClaimOrder(int total, Set<int> hostedRunning) => <int>[
+  for (int i = total - 1; i >= 0; i--)
+    if (!hostedRunning.contains(i)) i,
+  for (int i = total - 1; i >= 0; i--)
+    if (hostedRunning.contains(i)) i,
+];
+
+/// Whether a unit's run ([v], what `runSuites` judged over its [files]) is
+/// whole and green -- the only kind of unit written as a green status: every
+/// suite of it ran here and passed. A suite left to CI (no node here can run
+/// it) or red, pre-existing or not, leaves the unit for the hosted shard.
+bool unitWhollyGreen(GateVerdict v, List<String> files) =>
+    v.ok &&
+    v.reds.isEmpty &&
+    files.every((String f) => v.suites[f] == kSuitePass);
+
 // ---- running --------------------------------------------------------------
 
 class _Ran {
@@ -680,6 +798,28 @@ class _Ran {
   final int exitCode;
   final String output;
 }
+
+/// Runs `dart tool/dist_test.dart [args]` in [cwd] (a checkout's `fushi/`)
+/// at the merge gate's priority -- every dist_test run of the gate goes
+/// through here (test/tools/sched_priority_test.dart).
+///
+/// The priority goes in [kSchedPriorityEnv], not as `--priority=gate`: the
+/// merge base's runs use the base's own dist_test.dart, which may not know
+/// a flag the head added and would refuse the run (exit 64), leaving the
+/// head's reds without a baseline (2026-12-09). A variable it does not know
+/// it ignores.
+Future<_Ran> _runDistTest(
+  String dart,
+  List<String> args, {
+  required String cwd,
+  required File log,
+}) => _run(
+  dart,
+  <String>['tool/dist_test.dart', ...args],
+  cwd: cwd,
+  log: log,
+  environment: const <String, String>{kSchedPriorityEnv: 'gate'},
+);
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
@@ -952,6 +1092,10 @@ Future<int> _gate(LocalGateOptions o) async {
   String sha;
   String base;
   String? branch;
+  // What main.yml's plan decides from (hostedFullReason).
+  String? prBase;
+  bool fork = false;
+  List<String> labels = <String>[];
   if (o.pr != null) {
     final ProcessResult view = runGhSync(<String>[
       'pr',
@@ -960,7 +1104,7 @@ Future<int> _gate(LocalGateOptions o) async {
       '--repo',
       o.repo,
       '--json',
-      'headRefOid,baseRefName,headRefName,state,author,labels',
+      'headRefOid,baseRefName,headRefName,state,author,labels,isCrossRepository',
     ]);
     if (view.exitCode != 0) {
       stderr.writeln('local_gate: gh pr view ${o.pr}: ${view.stderr}');
@@ -970,6 +1114,12 @@ Future<int> _gate(LocalGateOptions o) async {
         jsonDecode('${view.stdout}') as Map<String, dynamic>;
     sha = pr['headRefOid'] as String;
     branch = pr['headRefName'] as String?;
+    prBase = pr['baseRefName'] as String?;
+    fork = pr['isCrossRepository'] == true;
+    labels = <String>[
+      for (final Object? l in (pr['labels'] as List<dynamic>? ?? <dynamic>[]))
+        if (l is Map<String, dynamic>) '${l['name']}',
+    ];
     base = o.base ?? 'origin/${pr['baseRefName']}';
     _git(root, <String>[
       'fetch',
@@ -996,10 +1146,7 @@ Future<int> _gate(LocalGateOptions o) async {
     final String? denied = mergeNotPermittedReason(
       author:
           ((pr['author'] as Map<String, dynamic>?)?['login'] as String?) ?? '',
-      labels: <String>[
-        for (final Object? l in (pr['labels'] as List<dynamic>? ?? <dynamic>[]))
-          if (l is Map<String, dynamic>) '${l['name']}',
-      ],
+      labels: labels,
       allowlist: listed.exitCode == 0
           ? parseMergeAllowlist('${listed.stdout}')
           : null,
@@ -1057,10 +1204,52 @@ Future<int> _gate(LocalGateOptions o) async {
   final String mainCheckout = Directory(commonDir).parent.path;
   final String wtParent = '${Directory(mainCheckout).parent.path}/fushi-wt';
 
+  // Full suite as shared units, or the fast selection: the decision of the
+  // commit's hosted run (see "Units" in the file header).
+  final ProcessResult workflowAtSha = Process.runSync('git', <String>[
+    'show',
+    '$sha:.github/workflows/main.yml',
+  ], workingDirectory: root);
+  final String mainWorkflow = workflowAtSha.exitCode == 0
+      ? '${workflowAtSha.stdout}'
+      : '';
+  String? fullReason = hostedFullReason(
+    pullRequest: o.pr != null,
+    baseRef: prBase,
+    fork: fork,
+    labels: labels,
+    changed: changed,
+    pattern: parseFullSuitePattern(mainWorkflow),
+  );
+  final int? unitTotal = parseUnitShardCount(mainWorkflow);
+  final bool unitsSupported =
+      unitTotal != null &&
+      Process.runSync('git', <String>[
+            'cat-file',
+            '-e',
+            '$sha:fushi/tool/unit_status_ci.dart',
+          ], workingDirectory: root).exitCode ==
+          0;
+  if (fullReason == null && unitsSupported) {
+    // The hosted plan pins the table only on a full run (main.yml unit-plan).
+    final List<CommitStatus>? statuses = _readStatuses(o.repo, sha);
+    if (statuses != null && pinnedTable(statuses) != null) {
+      fullReason = 'the hosted run pinned $kUnitTableContext (a full run)';
+    }
+  }
+  final int? units = fullReason != null && unitsSupported ? unitTotal : null;
+
   stdout.writeln(
     'local_gate: ${o.pr != null ? 'PR #${o.pr} ' : '${o.ref} '}$sha '
     'vs $base (merge base ${mergeBase.substring(0, 12)}), '
     '${changed.length} changed file(s); items: ${o.items.join(', ')}',
+  );
+  stdout.writeln(
+    units != null
+        ? '  tests: the full suite as $units units shared with the hosted shards ($fullReason)'
+        : fullReason != null
+        ? '  tests: the fast selection; the hosted run is full ($fullReason) but this commit predates units'
+        : '  tests: the fast selection (the hosted run is the fast gate)',
   );
 
   // ---- what earlier runs answer ------------------------------------------
@@ -1338,6 +1527,7 @@ Future<int> _gate(LocalGateOptions o) async {
           required GateDistRun head,
           required String? package,
           required File log,
+          String? tag,
         }) async {
           final String dir = package ?? 'fushi';
           final List<GateSuiteRun> red = head.red;
@@ -1354,20 +1544,19 @@ Future<int> _gate(LocalGateOptions o) async {
           final Map<String, GateDistRun?> baseRuns = <String, GateDistRun?>{};
           final String? bw = byNode.isEmpty ? null : await baseTree();
           if (bw != null) {
-            final String tag = package == null
-                ? 'tests'
-                : package.replaceAll('/', '-');
+            final String runTag =
+                tag ??
+                (package == null ? 'tests' : package.replaceAll('/', '-'));
             await Future.wait(<Future<void>>[
               for (final MapEntry<String, List<String>> e in byNode.entries)
                 () async {
-                  final String out = '${logs.path}/base-$tag-${e.key}';
+                  final String out = '${logs.path}/base-$runTag-${e.key}';
                   _fresh(out);
                   final File list = File('$out.txt')
                     ..writeAsStringSync('${e.value.join('\n')}\n');
-                  await _run(
+                  await _runDistTest(
                     dart,
                     <String>[
-                      'tool/dist_test.dart',
                       if (package != null) '--package=$package',
                       '--files-from=${list.path}',
                       '--workers=${e.key}',
@@ -1407,23 +1596,24 @@ Future<int> _gate(LocalGateOptions o) async {
           required List<GateRed> reusedReds,
           required String reusedNote,
           required File log,
+          String? tag,
         }) async {
-          final String tag = package == null
-              ? 'tests'
-              : package.replaceAll('/', '-');
-          final String out = '${logs.path}/dist-$tag';
+          // [tag] names the run's list and output directory; the units of a
+          // full run each pass their own, so that they can run side by side.
+          final String runTag =
+              tag ?? (package == null ? 'tests' : package.replaceAll('/', '-'));
+          final String out = '${logs.path}/dist-$runTag';
           final List<String> args = <String>[
-            'tool/dist_test.dart',
             if (package != null) '--package=$package',
-            '--files-from=${logs.path}/$tag.txt',
+            '--files-from=${logs.path}/$runTag.txt',
             '--output-dir=$out',
             if (package == null) ...<String>['--exclude-tags', 'golden'],
           ];
           File(
-            '${logs.path}/$tag.txt',
+            '${logs.path}/$runTag.txt',
           ).writeAsStringSync('${files.join('\n')}\n');
           _fresh(out);
-          final _Ran r = await _run(dart, args, cwd: app, log: log);
+          final _Ran r = await _runDistTest(dart, args, cwd: app, log: log);
           final GateDistRun head = readGateDistRun(
             Directory(out),
             filtered: package == null,
@@ -1462,6 +1652,7 @@ Future<int> _gate(LocalGateOptions o) async {
             head: head,
             package: package,
             log: log,
+            tag: tag,
           );
           // A red suite is pre-existing only when every failing test of it is.
           for (final GateSuiteRun s in head.red) {
@@ -1585,10 +1776,9 @@ Future<int> _gate(LocalGateOptions o) async {
         await Future.wait(<Future<void>>[
           item('analyze', (File log) async {
             _fresh('${logs.path}/dist-analyze');
-            final _Ran r = await _run(
+            final _Ran r = await _runDistTest(
               dart,
               <String>[
-                'tool/dist_test.dart',
                 '--analyze',
                 // The run's logs outlive the throwaway worktree.
                 '--output-dir=${logs.path}/dist-analyze',
@@ -1614,10 +1804,9 @@ Future<int> _gate(LocalGateOptions o) async {
             final String? bw = await baseTree();
             if (bw != null) {
               _fresh('${logs.path}/base-analyze');
-              final _Ran b = await _run(
+              final _Ran b = await _runDistTest(
                 dart,
                 <String>[
-                  'tool/dist_test.dart',
                   '--analyze',
                   '--workers=$node',
                   '--output-dir=${logs.path}/base-analyze',
@@ -1645,6 +1834,28 @@ Future<int> _gate(LocalGateOptions o) async {
             );
           }),
           item('tests', (File log) async {
+            if (units != null) {
+              return _runUnits(
+                o: o,
+                sha: sha,
+                total: units,
+                app: app,
+                dart: dart,
+                logs: logs,
+                log: log,
+                runUnit: (String unit, List<String> files, File unitLog) =>
+                    runSuites(
+                      item: 'tests',
+                      package: null,
+                      files: files,
+                      reused: const <String, String>{},
+                      reusedReds: const <GateRed>[],
+                      reusedNote: '',
+                      log: unitLog,
+                      tag: unit,
+                    ),
+              );
+            }
             final _Ran selected = await _run(
               dart,
               <String>[
@@ -1942,4 +2153,279 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     lock.release();
   }
+}
+
+/// Every status of [sha], or null when gh cannot list them (the caller must
+/// then treat no unit as green and pin nothing).
+List<CommitStatus>? _readStatuses(String repo, String sha) {
+  final ProcessResult r = runGhSync(statusListCommand(repo: repo, sha: sha));
+  if (r.exitCode != 0) {
+    stderr.writeln('  [units] could not list the statuses: ${r.stderr}');
+    return null;
+  }
+  try {
+    return parseStatusLines('${r.stdout}');
+  } on FormatException catch (e) {
+    stderr.writeln('  [units] unreadable statuses: ${e.message}');
+    return null;
+  }
+}
+
+/// The tests item on a full run: the units of the full suite, shared with the
+/// hosted shards (see "Units" in the file header).
+///
+/// [runUnit] runs one unit's suites here and judges them as the fast
+/// selection is judged (against the merge base: `gate` means "no new red").
+/// A unit's status is written only when it ran fully green -- the hosted
+/// shard skips on it, and the hosted gate asks for every unit green -- so a
+/// unit red here with pre-existing reds only counts for this gate's verdict.
+Future<GateVerdict> _runUnits({
+  required LocalGateOptions o,
+  required String sha,
+  required int total,
+  required String app,
+  required String dart,
+  required Directory logs,
+  required File log,
+  required Future<GateVerdict> Function(
+    String tag,
+    List<String> files,
+    File log,
+  )
+  runUnit,
+}) async {
+  Future<String?> gh(List<String> args) async {
+    final ProcessResult r = await runGh(args);
+    log.writeAsStringSync(
+      '\$ gh ${args.join(' ')}\n${r.stdout}${r.stderr}-> exit ${r.exitCode}\n',
+      mode: FileMode.append,
+    );
+    return r.exitCode == 0 ? '${r.stdout}' : null;
+  }
+
+  // ---- the timing table: the pinned one, else pin the newest pick ---------
+  final List<CommitStatus>? first = _readStatuses(o.repo, sha);
+  if (first == null) {
+    return const GateVerdict.fail('could not read the commit statuses');
+  }
+  final String table;
+  final String? pinned = pinnedTable(first);
+  if (pinned != null) {
+    table = pinned;
+  } else {
+    final File out = File('${logs.path}/pick.out');
+    if (out.existsSync()) out.deleteSync();
+    final _Ran pick = await _run(
+      resolveBash(),
+      <String>['tool/test_flow/suite_timings_ci.sh', 'pick'],
+      cwd: app,
+      log: log,
+      environment: <String, String>{
+        'GITHUB_OUTPUT': out.path.replaceAll(r'\', '/'),
+        'GITHUB_REPOSITORY': o.repo,
+      },
+    );
+    final RegExpMatch? picked = out.existsSync()
+        ? RegExp(
+            r'^artifact=(\d*)\s*$',
+            multiLine: true,
+          ).firstMatch(out.readAsStringSync())
+        : null;
+    if (pick.exitCode != 0 || picked == null) {
+      return GateVerdict.fail('suite_timings_ci.sh pick exit ${pick.exitCode}');
+    }
+    final String pickedLabel = tableLabel(picked.group(1));
+    List<CommitStatus> after = first;
+    if (o.postStatus) {
+      await gh(
+        tablePinCommand(
+          repo: o.repo,
+          sha: sha,
+          table: pickedLabel,
+          by: 'local',
+        ),
+      );
+      // Re-read: a hosted plan that pinned first wins (pinnedTable: oldest).
+      after = _readStatuses(o.repo, sha) ?? first;
+    }
+    table = pinnedTable(after) ?? pickedLabel;
+  }
+  String? tablePath;
+  final String artifact = tableArtifactId(table)!;
+  if (artifact.isNotEmpty) {
+    final String? runId = (await gh(<String>[
+      'api',
+      'repos/${o.repo}/actions/artifacts/$artifact',
+      '--jq',
+      '.workflow_run.id',
+    ]))?.trim();
+    final Directory dir = Directory('${logs.path}/suite-timings');
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    if (runId == null ||
+        runId.isEmpty ||
+        await gh(<String>[
+              'run',
+              'download',
+              runId,
+              '--repo',
+              o.repo,
+              '--name',
+              'suite-timings',
+              '--dir',
+              dir.path,
+            ]) ==
+            null ||
+        !File('${dir.path}/suite_timings.json').existsSync()) {
+      return GateVerdict.fail('could not download the pinned table $table');
+    }
+    tablePath = '${dir.path}/suite_timings.json';
+  }
+
+  // ---- the partition, by the commit's own code (as its hosted shards) ----
+  final _Ran part = await _run(
+    dart,
+    <String>[
+      'tool/unit_status_ci.dart',
+      'partition',
+      '--total=$total',
+      if (tablePath != null) '--suite-timings=$tablePath',
+    ],
+    cwd: app,
+    log: File('${logs.path}/units-partition.log'),
+  );
+  final String json = const LineSplitter()
+      .convert(part.output)
+      .lastWhere((String l) => l.startsWith('{'), orElse: () => '');
+  if (part.exitCode != 0 || json.isEmpty) {
+    return GateVerdict.fail('unit_status_ci partition exit ${part.exitCode}');
+  }
+  final Map<String, dynamic> parsed = jsonDecode(json) as Map<String, dynamic>;
+  final String digest = parsed['digest'] as String;
+  final List<List<String>> shards = <List<String>>[
+    for (final Object? s in parsed['shards'] as List<dynamic>)
+      (s as List<dynamic>).cast<String>(),
+  ];
+  if (shards.length != total) {
+    return GateVerdict.fail(
+      'partition has ${shards.length} shards, not $total',
+    );
+  }
+  stdout.writeln('  [units] $total units, table $table, digest $digest');
+
+  // ---- claim, run, post ---------------------------------------------------
+  final String? checkRuns = await gh(<String>[
+    'api',
+    '--paginate',
+    'repos/${o.repo}/commits/$sha/check-runs?per_page=100',
+    '--jq',
+    '.check_runs[] | {name, status} | @json',
+  ]);
+  final Set<int> hostedRunning = checkRuns == null
+      ? <int>{}
+      : hostedRunningUnits(<Map<String, dynamic>>[
+          for (final String l in const LineSplitter().convert(checkRuns))
+            if (l.trim().isNotEmpty) jsonDecode(l) as Map<String, dynamic>,
+        ], total);
+  final List<int> queue = unitClaimOrder(total, hostedRunning);
+  final List<int> ranHere = <int>[];
+  final List<int> greenElsewhere = <int>[];
+  final Map<int, String> red = <int, String>{};
+  // Units that ran here without a new red but not wholly green (pre-existing
+  // reds, suites left to CI): they pass this gate, never written as green.
+  final Map<int, GateVerdict> notWhole = <int, GateVerdict>{};
+
+  Future<void> worker() async {
+    while (queue.isNotEmpty) {
+      final int i = queue.removeAt(0);
+      final List<CommitStatus>? now = _readStatuses(o.repo, sha);
+      if (now != null &&
+          unitGreen(now, index: i, total: total, digest: digest)) {
+        greenElsewhere.add(i);
+        stdout.writeln('  [units] ${unitContext(i, total)} already green');
+        continue;
+      }
+      stdout.writeln(
+        '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
+        '${hostedRunning.contains(i) ? ' (the hosted shard is running it too)' : ''}',
+      );
+      final GateVerdict v = await runUnit(
+        'unit-$i-of-$total',
+        shards[i],
+        File('${logs.path}/unit-$i-of-$total.log'),
+      );
+      stdout.writeln('  [units] ${unitContext(i, total)}: $v');
+      if (!v.ok) {
+        // Never written to the unit's status: the hosted shard may green it.
+        red[i] = v.summary;
+        continue;
+      }
+      if (!unitWhollyGreen(v, shards[i])) {
+        notWhole[i] = v;
+        continue;
+      }
+      ranHere.add(i);
+      if (o.postStatus) {
+        await gh(
+          unitStatusCommand(
+            repo: o.repo,
+            sha: sha,
+            index: i,
+            total: total,
+            description: unitDescription(
+              digest: digest,
+              table: table,
+              by: 'local',
+              detail: v.summary,
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  await Future.wait(<Future<void>>[
+    for (int w = 0; w < kLocalGateUnitConcurrency; w++) worker(),
+  ]);
+
+  // ---- the verdict: every unit success for one digest --------------------
+  final List<CommitStatus> last =
+      _readStatuses(o.repo, sha) ?? <CommitStatus>[];
+  final String? covering = fullyGreenDigest(last, total: total, prefer: digest);
+  // With statuses posted, only what GitHub shows counts (a post that failed
+  // is not a green unit); with --no-status, the units run green here count.
+  final bool countLocal = !o.postStatus;
+  final List<int> missing = <int>[
+    for (int i = 0; i < total; i++)
+      if (!(countLocal && ranHere.contains(i)) &&
+          !notWhole.containsKey(i) &&
+          !unitGreen(last, index: i, total: total, digest: digest))
+        i,
+  ];
+  final List<GateRed> preexisting = <GateRed>[
+    for (final GateVerdict v in notWhole.values) ...v.reds,
+  ];
+  ranHere.sort();
+  greenElsewhere.sort();
+  final String who =
+      'ran here: ${ranHere.isEmpty ? '-' : ranHere.join(',')}; '
+      'green elsewhere: ${greenElsewhere.isEmpty ? '-' : greenElsewhere.join(',')}';
+  if (covering != null) {
+    return GateVerdict.pass(
+      '$total/$total units green (digest $covering; $who)',
+    );
+  }
+  if (missing.isEmpty) {
+    final List<int> pre = notWhole.keys.toList()..sort();
+    return GateVerdict(
+      true,
+      '${total - pre.length}/$total units green, '
+      '${pre.isEmpty ? '' : 'unit(s) ${pre.join(',')} without a new red but not wholly green '}'
+      '(digest $digest; $who)',
+      reds: preexisting,
+    );
+  }
+  return GateVerdict.fail(
+    '${total - missing.length}/$total units green (digest $digest; $who); '
+    'not green: ${missing.map((int i) => '$i${red[i] == null ? '' : ' (${red[i]})'}').join(', ')}',
+  );
 }

@@ -5,7 +5,8 @@ import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart';
 import 'sched/sched_entry.dart';
 import 'sched/sched_local_task.dart';
-import 'sched/sched_model.dart' show SchedJobKind, kSchedLocalNode;
+import 'sched/sched_model.dart'
+    show SchedJobKind, SchedPriority, kSchedLocalNode, kSchedPriorityEnv;
 import 'sched/sched_work.dart';
 import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
@@ -67,6 +68,11 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 ///   --max-minutes=N  stop after N minutes (124); --concurrency=N  at most N
 ///   test processes per batch; --output-dir=DIR  run.log / batches.jsonl
 ///   (default .codex-test/dist/<runId>/)
+///   --priority=gate  the merge gate's class (sched_model.dart
+///   SchedPriority): placed before every ordinary job; without the flag
+///   the FUSHI_SCHED_PRIORITY variable (kSchedPriorityEnv), else normal.
+///   Only tool/local_gate.dart asks, through the variable
+///   (test/tools/sched_priority_test.dart).
 ///
 /// The other options are the test options every batch passes on to
 /// `flutter test` / `dart test` (name / tag / timeout filters such as
@@ -86,7 +92,11 @@ import 'test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 Future<void> main(List<String> args) async {
   final DistTestOptions o;
   try {
-    o = DistTestOptions.parse(args, dartTests: _dartTestsOf);
+    o = DistTestOptions.parse(
+      args,
+      dartTests: _dartTestsOf,
+      environment: Platform.environment,
+    );
   } on FormatException catch (e) {
     stderr.writeln('dist_test: ${e.message}');
     exit(kSchedUsageExit);
@@ -157,6 +167,7 @@ Future<void> main(List<String> args) async {
           label: 'dist_test ${o.itest ? 'itest' : o.package}',
           maxRun: maxRun,
           outputDir: o.outputDir,
+          priority: o.priority,
         );
   if (o.dryRun) exit(_dryRun(o, test));
 
@@ -234,6 +245,7 @@ Future<void> main(List<String> args) async {
           nodes: nodes,
           maxRun: maxRun,
           outputDir: o.outputDir,
+          priority: o.priority,
         ),
         runHere: (SchedRunLocal grant, SchedLocalTask task) =>
             inStepProcesses((StepProcesses steps) async {
@@ -414,6 +426,7 @@ class DistTestOptions {
     required this.maxMinutes,
     required this.concurrency,
     this.analyzeJob,
+    this.priority = SchedPriority.normal,
   });
 
   final List<String> paths;
@@ -451,17 +464,23 @@ class DistTestOptions {
   /// `--concurrency=N`: at most N test processes per batch on any node.
   final int? concurrency;
 
+  /// `--priority=normal|gate` (else [kSchedPriorityEnv] in [environment]):
+  /// the job's class in the scheduler.
+  final SchedPriority priority;
+
   /// [dartTests]: whether a package's tests run under `dart test` (its
   /// options are judged by that runner's list).
   /// [analyzePathExists]: whether a path (relative to the package
   /// directory) exists in this checkout; the default looks.
   /// [readPathList]: the paths of a `--files-from=` value (a file, `-` for
   /// stdin); the default reads them (path_list_file.dart).
+  /// [environment]: the client's environment ([kSchedPriorityEnv]).
   static DistTestOptions parse(
     List<String> args, {
     required bool Function(String package) dartTests,
     bool Function(String package, String path)? analyzePathExists,
     List<String> Function(String value)? readPathList,
+    Map<String, String> environment = const <String, String>{},
   }) {
     final List<String> paths = <String>[];
     final List<String> rest = <String>[];
@@ -480,6 +499,10 @@ class DistTestOptions {
     List<String>? buildCommand;
     int maxMinutes = 0;
     int? concurrency;
+    SchedPriority priority = _priorityOf(
+      environment[kSchedPriorityEnv] ?? SchedPriority.normal.name,
+      kSchedPriorityEnv,
+    );
     String analyzer = 'flutter';
     DistAnalyze? analyzeJob;
     final List<String> listed = <String>[];
@@ -516,6 +539,11 @@ class DistTestOptions {
       } else if (arg.startsWith('--concurrency=')) {
         final int? n = int.tryParse(arg.substring('--concurrency='.length));
         concurrency = n != null && n >= 1 ? n : null;
+      } else if (arg.startsWith('--priority=')) {
+        priority = _priorityOf(
+          arg.substring('--priority='.length),
+          '--priority',
+        );
       } else if (arg.startsWith('--workers=')) {
         workers = arg.substring('--workers='.length).split(',').toSet();
       } else if (arg.startsWith(kFilesFromOption)) {
@@ -599,6 +627,7 @@ class DistTestOptions {
       maxMinutes: maxMinutes,
       concurrency: concurrency,
       analyzeJob: analyzeJob,
+      priority: priority,
     );
   }
 }
@@ -610,3 +639,11 @@ bool _analyzePathExists(String package, String path) {
       FileSystemEntity.typeSync('$root/$package/$path') !=
           FileSystemEntityType.notFound;
 }
+
+/// [text] as a [SchedPriority]; [source] (the flag or variable it came
+/// from) names it when it is none.
+SchedPriority _priorityOf(String text, String source) =>
+    SchedPriority.parse(text) ??
+    (throw FormatException(
+      '$source takes ${SchedPriority.values.map((SchedPriority p) => p.name).join(' or ')}, not $text',
+    ));

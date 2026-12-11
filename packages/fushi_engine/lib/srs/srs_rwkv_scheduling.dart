@@ -49,6 +49,15 @@ abstract interface class SrsRwkvScheduling {
     required int nowMs,
   });
 
+  /// [cards] 在 [atMs] 各个时刻的回忆率（同 [currentRetrievability]：直接查询、不经排队的常驻分数表），外层与 [atMs]
+  /// 同序、内层与 [cards] 同序。几个时刻是**一次**查询（只对齐一次日志、一次内核往返）：统计页的各个视野、浏览检查器
+  /// 的保持率曲线（一张卡几十个取样点）都走这里，不按时刻逐个调 [currentRetrievability]（BUG-5999）。
+  /// 其余契约（NaN、null、不以错误结束）同 [currentRetrievability]。
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
+  });
+
   /// 本机评分已落库（[log] 是这张卡新的最后一条有效日志）。
   Future<void> onAnswered(String cardId, SrsReviewLog log);
 

@@ -37,7 +37,21 @@ import '../../../tool/bug.dart' as bug;
 
 /// 在 [dir] 里跑 git，失败直接 fail（fixture 出问题要立刻炸，不要静默）。
 void git(Directory dir, List<String> args) {
-  final r = Process.runSync('git', args, workingDirectory: dir.path);
+  // 提交身份、关签名（本机全局 commit.gpgsign=true 会让提交失败）、关自动维护
+  // （每次 commit / merge 后 git 都另起一个 `git maintenance run --auto` 进程，
+  // 整套要多起一百多个进程）随每条命令以 `-c` 给出，fixture 不用逐个仓库
+  // `git config` 三次。被测的 bug.dart 自己不提交，不需要仓库里的身份配置。
+  final r = Process.runSync('git', <String>[
+    '-c',
+    'user.email=fixture@example.com',
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'commit.gpgsign=false',
+    '-c',
+    'maintenance.auto=false',
+    ...args,
+  ], workingDirectory: dir.path);
   if (r.exitCode != 0) {
     fail('git ${args.join(' ')} 在 ${dir.path} 失败：${r.stdout}${r.stderr}');
   }
@@ -150,10 +164,6 @@ void main() {
       "void main() {\n  test('BUG-005 回归守卫', () {});\n}\n",
     );
     git(root, <String>['init', '-q', '.']);
-    git(root, <String>['config', 'user.email', 'fixture@example.com']);
-    git(root, <String>['config', 'user.name', 'fixture']);
-    // 本机全局 commit.gpgsign=true 会让 fixture 提交失败，显式关掉。
-    git(root, <String>['config', 'commit.gpgsign', 'false']);
     // develop 形态：索引 marker 之间有生成内容（含 BUG-005 / BUG-006 的行）。
     // 派生索引不在分支上写，改号后这些行必须原样留着、且不被当成残留。
     bug.bugRepoRoot = root.path;
@@ -433,10 +443,6 @@ void main() {
 
     final seed = Directory('${base.path}/seed')..createSync();
     git(seed, <String>['clone', '-q', origin.path, '.']);
-    git(seed, <String>['config', 'user.email', 'fixture@example.com']);
-    git(seed, <String>['config', 'user.name', 'fixture']);
-    // 本机全局 commit.gpgsign=true 会让 fixture 提交失败，显式关掉。
-    git(seed, <String>['config', 'commit.gpgsign', 'false']);
     writeFile(seed, 'docs/BUGS.md', indexShell);
     writeFile(seed, 'docs/bugs/BUG-003-base.md', bugDoc(3, '基线'));
     git(seed, <String>['add', '-A']);
@@ -454,10 +460,6 @@ void main() {
     if (pushPeerBeforeClone) pushPeer();
     final worker = Directory('${base.path}/worker')..createSync();
     git(worker, <String>['clone', '-q', '-b', 'main', origin.path, '.']);
-    git(worker, <String>['config', 'user.email', 'fixture@example.com']);
-    git(worker, <String>['config', 'user.name', 'fixture']);
-    // 本机全局 commit.gpgsign=true 会让 fixture 提交失败，显式关掉。
-    git(worker, <String>['config', 'commit.gpgsign', 'false']);
     if (!pushPeerBeforeClone) pushPeer();
     return worker;
   }
@@ -516,9 +518,6 @@ void main() {
       final outer = Directory.systemTemp.createTempSync('bug_outer_repo_');
       temps.add(outer);
       git(outer, <String>['init', '-q', '-b', 'main']);
-      git(outer, <String>['config', 'user.email', 'fixture@example.com']);
-      git(outer, <String>['config', 'user.name', 'fixture']);
-      git(outer, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(outer, 'docs/bugs/BUG-090-outer.md', bugDoc(90, '外层仓库的号'));
       git(outer, <String>['add', '-A']);
       git(outer, <String>['commit', '-qm', 'outer']);
@@ -837,10 +836,6 @@ void main() {
       // 只把 lib/ 入库；bug 文件与测试文件保持 untracked（刚 `new` 出来还没 commit 的真实状态）。
       writeFile(root, 'lib/foo.dart', '// 见 BUG-005。\nvoid main() {}\n');
       git(root, <String>['init', '-q', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      // 本机全局 commit.gpgsign=true 会让 fixture 提交失败，显式关掉。
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       git(root, <String>['add', 'lib/foo.dart', 'docs/BUGS.md']);
       git(root, <String>['commit', '-qm', 'partial']);
       writeFile(root, 'docs/bugs/BUG-005-foo.md', bugDoc(5, '刚建还没提交'));
@@ -929,7 +924,26 @@ void main() {
     repoTest('并行抢号：同时起 8 个 bug.dart new 进程，取到的号互不相同', () async {
       final worker = makeRemoteFixture(pushPeerBeforeClone: true);
       bug.bugRepoRoot = worker.path;
-      final String script = File('../tool/bug.dart').absolute.path;
+      final String source = File('../tool/bug.dart').absolute.path;
+      // 先编一次 kernel，8 个进程都跑它：直接 `dart bug.dart` 是 8 个进程各自从源码
+      // 编一遍（同时抢满 CPU，几秒），抢号这段反而被编译时间错开。
+      final Directory kernelDir = Directory.systemTemp.createTempSync(
+        'bug_kernel_',
+      );
+      temps.add(kernelDir);
+      final String script = '${kernelDir.path}/bug.dill';
+      final ProcessResult compiled = await Process.run('dart', <String>[
+        'compile',
+        'kernel',
+        source,
+        '-o',
+        script,
+      ], runInShell: true);
+      expect(
+        compiled.exitCode,
+        0,
+        reason: 'dart compile kernel: ${compiled.stdout}${compiled.stderr}',
+      );
 
       final List<ProcessResult> results = await Future.wait(
         <Future<ProcessResult>>[
@@ -974,10 +988,6 @@ void main() {
       git(root, <String>['init', '-q', '-b', 'main', '.']);
       // 本机全局 core.autocrlf 会在切分支时把 fixture 文件转成 CRLF，索引逐字节比较就失真。
       git(root, <String>['config', 'core.autocrlf', 'false']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      // 本机全局 commit.gpgsign=true 会让 fixture 提交失败，显式关掉。
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       bug.bugRepoRoot = root.path;
       bug.cmdReindex();
       git(root, <String>['add', '-A']);
@@ -1280,9 +1290,6 @@ void main() {
       writeFile(root, 'docs/bugs/BUG-100-seed.md', bugDoc(100, '种子'));
       git(root, <String>['init', '-q', '-b', 'main', '.']);
       git(root, <String>['config', 'core.autocrlf', 'false']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       bug.bugRepoRoot = root.path;
       bug.cmdReindex();
       git(root, <String>['add', '-A']);

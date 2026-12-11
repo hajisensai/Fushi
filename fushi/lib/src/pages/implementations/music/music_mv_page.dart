@@ -557,21 +557,8 @@ class MusicKaraokeStageLyrics extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final bool blurInactive = ref.watch(
-      appProvider.select((AppModel m) => m.prefsRepo.musicLyricsBlurInactive),
-    );
-    final bool showTranslation = ref.watch(
-      appProvider.select(
-        (AppModel m) => m.prefsRepo.musicLyricsShowTranslation,
-      ),
-    );
-    final bool showRomanization = ref.watch(
-      appProvider.select(
-        (AppModel m) => m.prefsRepo.musicLyricsShowRomanization,
-      ),
-    );
-    final bool showRuby = ref.watch(
-      appProvider.select((AppModel m) => m.prefsRepo.musicLyricsShowRuby),
+    final KaraokeLyricsDisplay display = ref.watch(
+      appProvider.select((AppModel m) => m.prefsRepo.musicLyricsDisplay),
     );
     return KaraokeLyricsView(
       timeline: timeline,
@@ -579,12 +566,7 @@ class MusicKaraokeStageLyrics extends ConsumerWidget {
       playing: playing,
       offsetMs: offsetMs,
       onSeek: onSeek,
-      appearance: KaraokeLyricsAppearance(
-        blurInactive: blurInactive,
-        showTranslation: showTranslation,
-        showRomanization: showRomanization,
-        showRuby: showRuby,
-      ),
+      appearance: const KaraokeLyricsAppearance().withDisplay(display),
     );
   }
 }

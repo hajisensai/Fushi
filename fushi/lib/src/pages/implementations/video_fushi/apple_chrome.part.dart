@@ -195,6 +195,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
               child: const SizedBox.shrink(),
             ),
           if (jumpMenu != null) jumpMenu,
+          ?_videoWorkComboMenuEntry(),
         ];
         if (entries.isEmpty) return const SizedBox.shrink();
         return VideoGlassSurface(

@@ -17751,6 +17751,151 @@
     },
     {
       "id": 147,
+      "references": [],
+      "type": "table",
+      "data": {
+        "name": "progress_only_manga_series",
+        "was_declared_in_moor": false,
+        "columns": [
+          {
+            "name": "book_key",
+            "getter_name": "bookKey",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "title",
+            "getter_name": "title",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('\\'\\'')",
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "created_at",
+            "getter_name": "createdAt",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          }
+        ],
+        "is_virtual": false,
+        "without_rowid": false,
+        "constraints": [],
+        "explicit_pk": [
+          "book_key"
+        ]
+      }
+    },
+    {
+      "id": 148,
+      "references": [],
+      "type": "table",
+      "data": {
+        "name": "progress_only_manga_chapters",
+        "was_declared_in_moor": false,
+        "columns": [
+          {
+            "name": "book_key",
+            "getter_name": "bookKey",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "chapter_key",
+            "getter_name": "chapterKey",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "last_page",
+            "getter_name": "lastPage",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('0')",
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "last_fraction",
+            "getter_name": "lastFraction",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('-1')",
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "page_count",
+            "getter_name": "pageCount",
+            "moor_type": "int",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "read_at",
+            "getter_name": "readAt",
+            "moor_type": "int",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "updated_at",
+            "getter_name": "updatedAt",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "viewed_at",
+            "getter_name": "viewedAt",
+            "moor_type": "int",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          }
+        ],
+        "is_virtual": false,
+        "without_rowid": false,
+        "constraints": [],
+        "explicit_pk": [
+          "book_key",
+          "chapter_key"
+        ]
+      }
+    },
+    {
+      "id": 149,
       "references": [
         33
       ],
@@ -17769,7 +17914,7 @@
       }
     },
     {
-      "id": 148,
+      "id": 150,
       "references": [
         34
       ],
@@ -17783,7 +17928,7 @@
       }
     },
     {
-      "id": 149,
+      "id": 151,
       "references": [
         34
       ],
@@ -17802,7 +17947,7 @@
       }
     },
     {
-      "id": 150,
+      "id": 152,
       "references": [
         35
       ],
@@ -17829,7 +17974,7 @@
       }
     },
     {
-      "id": 151,
+      "id": 153,
       "references": [
         35
       ],
@@ -17848,7 +17993,7 @@
       }
     },
     {
-      "id": 152,
+      "id": 154,
       "references": [
         36
       ],
@@ -17867,7 +18012,7 @@
       }
     },
     {
-      "id": 153,
+      "id": 155,
       "references": [
         36
       ],
@@ -17886,7 +18031,7 @@
       }
     },
     {
-      "id": 154,
+      "id": 156,
       "references": [
         38
       ],
@@ -17900,7 +18045,7 @@
       }
     },
     {
-      "id": 155,
+      "id": 157,
       "references": [
         54
       ],
@@ -17919,7 +18064,7 @@
       }
     },
     {
-      "id": 156,
+      "id": 158,
       "references": [
         75
       ],
@@ -17933,7 +18078,7 @@
       }
     },
     {
-      "id": 157,
+      "id": 159,
       "references": [
         45
       ],
@@ -17952,7 +18097,7 @@
       }
     },
     {
-      "id": 158,
+      "id": 160,
       "references": [
         45
       ],
@@ -17966,7 +18111,7 @@
       }
     },
     {
-      "id": 159,
+      "id": 161,
       "references": [
         47
       ],
@@ -17985,7 +18130,7 @@
       }
     },
     {
-      "id": 160,
+      "id": 162,
       "references": [
         48
       ],
@@ -17999,7 +18144,7 @@
       }
     },
     {
-      "id": 161,
+      "id": 163,
       "references": [
         49
       ],
@@ -18018,7 +18163,7 @@
       }
     },
     {
-      "id": 162,
+      "id": 164,
       "references": [
         50
       ],
@@ -18037,7 +18182,7 @@
       }
     },
     {
-      "id": 163,
+      "id": 165,
       "references": [
         51
       ],
@@ -18056,7 +18201,7 @@
       }
     },
     {
-      "id": 164,
+      "id": 166,
       "references": [
         52
       ],
@@ -18075,7 +18220,7 @@
       }
     },
     {
-      "id": 165,
+      "id": 167,
       "references": [
         1
       ],
@@ -18094,7 +18239,7 @@
       }
     },
     {
-      "id": 166,
+      "id": 168,
       "references": [
         56
       ],
@@ -18113,7 +18258,7 @@
       }
     },
     {
-      "id": 167,
+      "id": 169,
       "references": [
         68
       ],
@@ -18136,7 +18281,7 @@
       }
     },
     {
-      "id": 168,
+      "id": 170,
       "references": [
         99
       ],
@@ -18155,7 +18300,7 @@
       }
     },
     {
-      "id": 169,
+      "id": 171,
       "references": [
         102
       ],
@@ -18178,7 +18323,7 @@
       }
     },
     {
-      "id": 170,
+      "id": 172,
       "references": [
         110
       ],
@@ -18192,7 +18337,7 @@
       }
     },
     {
-      "id": 171,
+      "id": 173,
       "references": [
         111
       ],
@@ -18215,7 +18360,7 @@
       }
     },
     {
-      "id": 172,
+      "id": 174,
       "references": [
         112
       ],
@@ -18238,7 +18383,7 @@
       }
     },
     {
-      "id": 173,
+      "id": 175,
       "references": [
         112
       ],
@@ -18252,7 +18397,7 @@
       }
     },
     {
-      "id": 174,
+      "id": 176,
       "references": [
         112
       ],
@@ -18266,7 +18411,7 @@
       }
     },
     {
-      "id": 175,
+      "id": 177,
       "references": [
         112
       ],
@@ -18280,7 +18425,7 @@
       }
     },
     {
-      "id": 176,
+      "id": 178,
       "references": [
         112
       ],
@@ -18294,7 +18439,7 @@
       }
     },
     {
-      "id": 177,
+      "id": 179,
       "references": [
         112
       ],
@@ -18313,7 +18458,7 @@
       }
     },
     {
-      "id": 178,
+      "id": 180,
       "references": [
         112
       ],
@@ -18327,7 +18472,7 @@
       }
     },
     {
-      "id": 179,
+      "id": 181,
       "references": [
         113
       ],
@@ -18350,7 +18495,7 @@
       }
     },
     {
-      "id": 180,
+      "id": 182,
       "references": [
         114
       ],
@@ -18373,7 +18518,7 @@
       }
     },
     {
-      "id": 181,
+      "id": 183,
       "references": [
         115
       ],
@@ -18400,7 +18545,7 @@
       }
     },
     {
-      "id": 182,
+      "id": 184,
       "references": [
         116
       ],
@@ -18419,7 +18564,7 @@
       }
     },
     {
-      "id": 183,
+      "id": 185,
       "references": [
         116
       ],
@@ -18450,7 +18595,7 @@
       }
     },
     {
-      "id": 184,
+      "id": 186,
       "references": [
         87
       ],
@@ -18473,7 +18618,7 @@
       }
     },
     {
-      "id": 185,
+      "id": 187,
       "references": [
         119
       ],
@@ -18496,7 +18641,7 @@
       }
     },
     {
-      "id": 186,
+      "id": 188,
       "references": [
         119
       ],
@@ -18510,7 +18655,7 @@
       }
     },
     {
-      "id": 187,
+      "id": 189,
       "references": [
         119
       ],
@@ -18541,7 +18686,7 @@
       }
     },
     {
-      "id": 188,
+      "id": 190,
       "references": [
         122
       ],
@@ -18564,7 +18709,7 @@
       }
     },
     {
-      "id": 189,
+      "id": 191,
       "references": [
         122
       ],
@@ -18583,7 +18728,7 @@
       }
     },
     {
-      "id": 190,
+      "id": 192,
       "references": [
         123
       ],
@@ -18610,7 +18755,7 @@
       }
     },
     {
-      "id": 191,
+      "id": 193,
       "references": [
         123
       ],
@@ -18633,7 +18778,7 @@
       }
     },
     {
-      "id": 192,
+      "id": 194,
       "references": [
         124
       ],
@@ -18652,7 +18797,7 @@
       }
     },
     {
-      "id": 193,
+      "id": 195,
       "references": [
         124
       ],
@@ -18675,7 +18820,7 @@
       }
     },
     {
-      "id": 194,
+      "id": 196,
       "references": [
         142
       ],
@@ -18698,7 +18843,7 @@
       }
     },
     {
-      "id": 195,
+      "id": 197,
       "references": [
         142
       ],
@@ -18721,7 +18866,7 @@
       }
     },
     {
-      "id": 196,
+      "id": 198,
       "references": [
         142
       ],
@@ -18740,7 +18885,7 @@
       }
     },
     {
-      "id": 197,
+      "id": 199,
       "references": [
         143
       ],
@@ -18759,7 +18904,7 @@
       }
     },
     {
-      "id": 198,
+      "id": 200,
       "references": [
         143
       ],
@@ -18782,7 +18927,7 @@
       }
     },
     {
-      "id": 199,
+      "id": 201,
       "references": [],
       "type": "table",
       "data": {
@@ -19171,7 +19316,7 @@
       }
     },
     {
-      "id": 200,
+      "id": 202,
       "references": [],
       "type": "table",
       "data": {
@@ -19218,7 +19363,7 @@
       }
     },
     {
-      "id": 201,
+      "id": 203,
       "references": [],
       "type": "table",
       "data": {
@@ -19379,7 +19524,7 @@
       }
     },
     {
-      "id": 202,
+      "id": 204,
       "references": [],
       "type": "table",
       "data": {
@@ -19456,7 +19601,7 @@
       }
     },
     {
-      "id": 203,
+      "id": 205,
       "references": [],
       "type": "table",
       "data": {
@@ -19525,7 +19670,7 @@
       }
     },
     {
-      "id": 204,
+      "id": 206,
       "references": [],
       "type": "table",
       "data": {
@@ -19647,7 +19792,7 @@
       }
     },
     {
-      "id": 205,
+      "id": 207,
       "references": [],
       "type": "table",
       "data": {
@@ -19758,7 +19903,7 @@
       }
     },
     {
-      "id": 206,
+      "id": 208,
       "references": [],
       "type": "table",
       "data": {
@@ -19853,7 +19998,7 @@
       }
     },
     {
-      "id": 207,
+      "id": 209,
       "references": [],
       "type": "table",
       "data": {
@@ -19930,9 +20075,9 @@
       }
     },
     {
-      "id": 208,
+      "id": 210,
       "references": [
-        207
+        209
       ],
       "type": "table",
       "data": {
@@ -20018,7 +20163,7 @@
       }
     },
     {
-      "id": 209,
+      "id": 211,
       "references": [],
       "type": "table",
       "data": {
@@ -20098,7 +20243,7 @@
       }
     },
     {
-      "id": 210,
+      "id": 212,
       "references": [],
       "type": "table",
       "data": {
@@ -20265,7 +20410,7 @@
       }
     },
     {
-      "id": 211,
+      "id": 213,
       "references": [],
       "type": "table",
       "data": {
@@ -20380,7 +20525,7 @@
       }
     },
     {
-      "id": 212,
+      "id": 214,
       "references": [],
       "type": "table",
       "data": {
@@ -20511,7 +20656,7 @@
       }
     },
     {
-      "id": 213,
+      "id": 215,
       "references": [],
       "type": "table",
       "data": {
@@ -20632,7 +20777,7 @@
       }
     },
     {
-      "id": 214,
+      "id": 216,
       "references": [],
       "type": "table",
       "data": {
@@ -20848,7 +20993,7 @@
       }
     },
     {
-      "id": 215,
+      "id": 217,
       "references": [],
       "type": "table",
       "data": {
@@ -20905,7 +21050,7 @@
       }
     },
     {
-      "id": 216,
+      "id": 218,
       "references": [],
       "type": "table",
       "data": {
@@ -21027,7 +21172,7 @@
       }
     },
     {
-      "id": 217,
+      "id": 219,
       "references": [],
       "type": "table",
       "data": {
@@ -21094,7 +21239,7 @@
       }
     },
     {
-      "id": 218,
+      "id": 220,
       "references": [],
       "type": "table",
       "data": {
@@ -21165,7 +21310,7 @@
       }
     },
     {
-      "id": 219,
+      "id": 221,
       "references": [],
       "type": "table",
       "data": {
@@ -21237,7 +21382,7 @@
       }
     },
     {
-      "id": 220,
+      "id": 222,
       "references": [],
       "type": "table",
       "data": {
@@ -21375,7 +21520,7 @@
       }
     },
     {
-      "id": 221,
+      "id": 223,
       "references": [],
       "type": "table",
       "data": {
@@ -21706,7 +21851,7 @@
       }
     },
     {
-      "id": 222,
+      "id": 224,
       "references": [],
       "type": "table",
       "data": {
@@ -21793,7 +21938,7 @@
       }
     },
     {
-      "id": 223,
+      "id": 225,
       "references": [],
       "type": "table",
       "data": {
@@ -21852,7 +21997,7 @@
       }
     },
     {
-      "id": 224,
+      "id": 226,
       "references": [],
       "type": "table",
       "data": {
@@ -21909,7 +22054,7 @@
       }
     },
     {
-      "id": 225,
+      "id": 227,
       "references": [],
       "type": "table",
       "data": {
@@ -21978,7 +22123,7 @@
       }
     },
     {
-      "id": 226,
+      "id": 228,
       "references": [],
       "type": "table",
       "data": {
@@ -22082,13 +22227,13 @@
       }
     },
     {
-      "id": 227,
+      "id": 229,
       "references": [
-        199
+        201
       ],
       "type": "index",
       "data": {
-        "on": 199,
+        "on": 201,
         "name": "idx_music_tracks_album",
         "sql": null,
         "unique": false,
@@ -22109,13 +22254,13 @@
       }
     },
     {
-      "id": 228,
+      "id": 230,
       "references": [
-        199
+        201
       ],
       "type": "index",
       "data": {
-        "on": 199,
+        "on": 201,
         "name": "idx_music_tracks_path",
         "sql": null,
         "unique": false,
@@ -22128,13 +22273,13 @@
       }
     },
     {
-      "id": 229,
+      "id": 231,
       "references": [
-        199
+        201
       ],
       "type": "index",
       "data": {
-        "on": 199,
+        "on": 201,
         "name": "idx_music_tracks_path_key",
         "sql": null,
         "unique": false,
@@ -22147,13 +22292,13 @@
       }
     },
     {
-      "id": 230,
+      "id": 232,
       "references": [
-        199
+        201
       ],
       "type": "index",
       "data": {
-        "on": 199,
+        "on": 201,
         "name": "idx_music_tracks_source",
         "sql": null,
         "unique": false,
@@ -22166,13 +22311,13 @@
       }
     },
     {
-      "id": 231,
+      "id": 233,
       "references": [
-        203
+        205
       ],
       "type": "index",
       "data": {
-        "on": 203,
+        "on": 205,
         "name": "idx_music_track_credits_artist",
         "sql": null,
         "unique": false,
@@ -22189,13 +22334,13 @@
       }
     },
     {
-      "id": 232,
+      "id": 234,
       "references": [
-        208
+        210
       ],
       "type": "index",
       "data": {
-        "on": 208,
+        "on": 210,
         "name": "idx_music_playlist_entries_playlist",
         "sql": null,
         "unique": false,
@@ -22212,13 +22357,13 @@
       }
     },
     {
-      "id": 233,
+      "id": 235,
       "references": [
-        214
+        216
       ],
       "type": "index",
       "data": {
-        "on": 214,
+        "on": 216,
         "name": "idx_music_play_events_started",
         "sql": null,
         "unique": false,
@@ -22231,13 +22376,13 @@
       }
     },
     {
-      "id": 234,
+      "id": 236,
       "references": [
-        214
+        216
       ],
       "type": "index",
       "data": {
-        "on": 214,
+        "on": 216,
         "name": "idx_music_play_events_track",
         "sql": null,
         "unique": false,
@@ -23575,6 +23720,24 @@
         {
           "dialect": "sqlite",
           "sql": "CREATE TABLE IF NOT EXISTS \"progress_only_positions\" (\"kind\" TEXT NOT NULL, \"item_key\" TEXT NOT NULL, \"position_ms\" INTEGER NOT NULL, \"updated_at\" INTEGER NOT NULL, \"created_at\" INTEGER NOT NULL, PRIMARY KEY (\"kind\", \"item_key\"));"
+        }
+      ]
+    },
+    {
+      "name": "progress_only_manga_series",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE TABLE IF NOT EXISTS \"progress_only_manga_series\" (\"book_key\" TEXT NOT NULL, \"title\" TEXT NOT NULL DEFAULT '', \"created_at\" INTEGER NOT NULL, PRIMARY KEY (\"book_key\"));"
+        }
+      ]
+    },
+    {
+      "name": "progress_only_manga_chapters",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE TABLE IF NOT EXISTS \"progress_only_manga_chapters\" (\"book_key\" TEXT NOT NULL, \"chapter_key\" TEXT NOT NULL, \"last_page\" INTEGER NOT NULL DEFAULT 0, \"last_fraction\" INTEGER NOT NULL DEFAULT -1, \"page_count\" INTEGER NULL, \"read_at\" INTEGER NULL, \"updated_at\" INTEGER NOT NULL, \"viewed_at\" INTEGER NULL, PRIMARY KEY (\"book_key\", \"chapter_key\"));"
         }
       ]
     },

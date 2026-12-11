@@ -165,8 +165,8 @@ void main() {
   test('互联上传区页脚文案与真实门控一致（不再自称与「启用互联」互不影响）', () {
     final Map<String, dynamic> en = appI18nTable('en');
     final String footer = en['interconnect_upload_section_footer'] as String;
-    // 该 section 的 visible 谓词是 interconnectActive(ctx) && !_isHostingInterconnect(ctx)，
-    // 通道枚举（enabledSyncChannelBackends）也只在互联启用时才追加互联通道——
+    // 该 section 的显隐判据是互联 client 角色（kInterconnectClientApplicability：互联开着
+    // 且有已配对的 host），通道枚举（enabledSyncChannelBackends）读同一个判据——
     // 「与启用互联互不影响」在两处都不成立。
     expect(
       RegExp('[Ii]ndependent from[^.]*Enable interconnect').hasMatch(footer),

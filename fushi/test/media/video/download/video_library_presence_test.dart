@@ -494,4 +494,216 @@ void main() {
     }, reason: '任务扫描与作品身份查询都用归一后的 provider / externalId');
     expect(presence.inLibrary, isTrue);
   });
+
+  test(
+    '0-based files bound to canonical episodes 1..12 report S01E01..S01E12',
+    () async {
+      final FushiDatabase database = await _openDatabase();
+      final List<String> files = <String>[
+        for (int i = 0; i < 12; i++)
+          '[VCB-Studio] kiss×sis OAD [${i.toString().padLeft(2, '0')}].mkv',
+      ];
+      final ({int workId, int collectionId}) ids = await _insertLibraryWork(
+        database,
+        videoFileNames: files,
+      );
+      await database.replaceVideoMetadataSeasons(
+        ids.workId,
+        <VideoMetadataSeasonsCompanion>[
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 1,
+            title: const Value<String?>('Season 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      final int seasonId = (await database.getVideoMetadataSeasons(
+        ids.workId,
+      )).single.id;
+      await database.replaceVideoMetadataEpisodes(
+        seasonId,
+        <VideoMetadataEpisodesCompanion>[
+          for (int i = 0; i < 12; i++)
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: seasonId,
+              bookUid: Value<String?>('video/${files[i].toLowerCase()}'),
+              episodeNumber: i + 1,
+              title: Value<String?>('第$i話'),
+              updatedAt: _nowAt,
+            ),
+        ],
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{
+        for (int i = 1; i <= 12; i++) 'S01E${i.toString().padLeft(2, '0')}',
+      });
+      expect(presence.highestEpisode, 12);
+      expect(presence.highestEpisodeOf(1), 12);
+      // 发布编号经同一份绑定换算：[00] → E01、[11] → E11 之后的 E12 由最近锚点延伸。
+      expect(presence.episodeNumbering.canonicalOf(1, 0), (1, 1));
+      expect(presence.episodeNumbering.canonicalOf(1, 11), (1, 12));
+    },
+  );
+
+  test(
+    'release-numbered job files of a 0-based work map to canonical keys',
+    () async {
+      final FushiDatabase database = await _openDatabase();
+      final List<String> files = <String>[
+        for (int i = 0; i <= 10; i++)
+          '[Group] Example Show - ${i.toString().padLeft(2, '0')}.mkv',
+      ];
+      final ({int workId, int collectionId}) ids = await _insertLibraryWork(
+        database,
+        videoFileNames: files,
+      );
+      await database.replaceVideoMetadataSeasons(
+        ids.workId,
+        <VideoMetadataSeasonsCompanion>[
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 1,
+            title: const Value<String?>('Season 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      final int seasonId = (await database.getVideoMetadataSeasons(
+        ids.workId,
+      )).single.id;
+      await database.replaceVideoMetadataEpisodes(
+        seasonId,
+        <VideoMetadataEpisodesCompanion>[
+          for (int i = 0; i <= 10; i++)
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: seasonId,
+              bookUid: Value<String?>('video/${files[i].toLowerCase()}'),
+              episodeNumber: i + 1,
+              updatedAt: _nowAt,
+            ),
+        ],
+      );
+      // 发布组的 [11] 正在下：任务文件按发布编号记 (1, 11)。
+      await _insertJob(
+        database,
+        jobId: 'downloading-11',
+        lifecycle: VideoDownloadJobLifecycle.active,
+      );
+      await _insertJobFile(
+        database,
+        jobId: 'downloading-11',
+        season: 1,
+        episode: 11,
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{
+        for (int i = 1; i <= 12; i++) 'S01E${i.toString().padLeft(2, '0')}',
+      });
+    },
+  );
+
+  group('VideoEpisodeNumbering', () {
+    test('no anchors keeps release numbering', () {
+      expect(VideoEpisodeNumbering.identity.canonicalOf(2, 7), (2, 7));
+      expect(VideoEpisodeNumbering.identity.canonicalKeyOf(1, 0), isNull);
+    });
+
+    test('extends the nearest anchor offset within the release season', () {
+      final VideoEpisodeNumbering numbering = VideoEpisodeNumbering.fromAnchors(
+        <({(int, int) release, (int, int) canonical})>[
+          // 绝对集号：发布 13..14 是第 2 季 1..2。
+          for (int e = 1; e <= 12; e++) (release: (1, e), canonical: (1, e)),
+          (release: (1, 13), canonical: (2, 1)),
+          (release: (1, 14), canonical: (2, 2)),
+        ],
+      );
+      expect(numbering.canonicalOf(1, 5), (1, 5));
+      expect(numbering.canonicalOf(1, 14), (2, 2));
+      expect(numbering.canonicalOf(1, 15), (2, 3));
+      expect(numbering.canonicalKeyOf(1, 15), 'S02E03');
+      // 没有锚点的季原样返回。
+      expect(numbering.canonicalOf(3, 4), (3, 4));
+    });
+
+    test('falls back to the nearest anchor above when none is below', () {
+      final VideoEpisodeNumbering numbering = VideoEpisodeNumbering.fromAnchors(
+        <({(int, int) release, (int, int) canonical})>[
+          (release: (1, 3), canonical: (1, 4)),
+          (release: (1, 4), canonical: (1, 5)),
+        ],
+      );
+      expect(numbering.canonicalOf(1, 0), (1, 1));
+      expect(numbering.canonicalOf(1, 2), (1, 3));
+    });
+  });
+
+  test(
+    'files bound only to Season 0 specials do not fall back to filenames',
+    () async {
+      final FushiDatabase database = await _openDatabase();
+      final ({int workId, int collectionId}) ids = await _insertLibraryWork(
+        database,
+        videoFileNames: <String>['Example [01].mkv', 'Special [09].mkv'],
+      );
+      await database.replaceVideoMetadataSeasons(
+        ids.workId,
+        <VideoMetadataSeasonsCompanion>[
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 0,
+            title: const Value<String?>('Specials'),
+            updatedAt: _nowAt,
+          ),
+          VideoMetadataSeasonsCompanion.insert(
+            workId: ids.workId,
+            seasonNumber: 1,
+            title: const Value<String?>('Season 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      final List<VideoMetadataSeasonRow> seasons = await database
+          .getVideoMetadataSeasons(ids.workId);
+      final int season0Id = seasons
+          .firstWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 0)
+          .id;
+      final int season1Id = seasons
+          .firstWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 1)
+          .id;
+      await database.replaceVideoMetadataEpisodes(
+        season0Id,
+        <VideoMetadataEpisodesCompanion>[
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: season0Id,
+            bookUid: const Value<String?>('video/special [09].mkv'),
+            episodeNumber: 1,
+            title: const Value<String?>('OVA 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+      await database.replaceVideoMetadataEpisodes(
+        season1Id,
+        <VideoMetadataEpisodesCompanion>[
+          VideoMetadataEpisodesCompanion.insert(
+            seasonId: season1Id,
+            bookUid: const Value<String?>('video/example [01].mkv'),
+            episodeNumber: 1,
+            title: const Value<String?>('Episode 1'),
+            updatedAt: _nowAt,
+          ),
+        ],
+      );
+
+      final VideoLibraryPresence presence = await _resolve(database);
+
+      expect(presence.managedEpisodeKeys, <String>{'S01E01'});
+      expect(presence.highestEpisode, 1);
+    },
+  );
 }

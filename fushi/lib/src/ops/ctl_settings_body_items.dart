@@ -1,3 +1,4 @@
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/ops/ctl_settings_body_anki.dart';
 import 'package:fushi/src/ops/ctl_settings_body_anki_sync.dart';
 import 'package:fushi/src/ops/ctl_settings_body_downloads.dart';
@@ -22,6 +23,7 @@ class CtlBodyPage {
     required this.breadcrumb,
     required this.items,
     this.visible,
+    this.requiresModules = const <ModuleId>[],
   });
 
   /// 索引里的分区路径（`config ls` 的 section 列），如「制卡 › Anki」。
@@ -30,6 +32,15 @@ class CtlBodyPage {
 
   /// 整页在当前平台 / 模块下是否可用；null = 恒可用。
   final bool Function(SettingsContext context)? visible;
+
+  /// 整页属于哪些模块的功能（全开着才可用），与 schema 行的
+  /// [SettingsItem.requiresModules] 同一判据（[settingModulesEnabled]）。
+  final List<ModuleId> requiresModules;
+
+  /// 整页此刻是否可用：模块归属 + 纯展示的 [visible]。
+  bool isVisible(SettingsContext context) =>
+      settingModulesEnabled(requiresModules, context) &&
+      (visible?.call(context) ?? true);
 }
 
 /// 全部逃生口页面的控制通道条目。每个页面一个 `ctl_settings_body_<页>.dart`，

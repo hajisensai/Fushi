@@ -41,48 +41,61 @@ const List<String> kSectionKeys = <String>[
   'srs-stats-sources',
 ];
 
-/// 一个带 45 天复习历史的库：30 张卡，按天轮流复习，评分轮换；一张暂停。
-Future<SrsDbStore> _seededStore(WidgetTester tester, SrsTestClock clock) async {
+/// 种子库的时钟起点：所有用例同一个「今天」。
+final int _kSeedNowMs = DateTime.utc(2026, 7, 1, 1).millisecondsSinceEpoch;
+
+/// 往 [store] 里种 45 天复习历史：30 张卡，按天轮流复习，评分轮换；一张暂停。
+///
+/// 约 300 条内核写命令，每条都是一次 worker isolate 往返：真实 async 里跑（setUpAll 或 runAsync 内）。
+Future<void> _seed(SrsDbStore store, SrsTestClock clock) async {
+  final List<String> cards = <String>[];
+  for (int i = 0; i < 30; i++) {
+    final String note = await store.createNote(
+      noteTypeId: store.lapisNoteTypeId,
+      fieldsById: <String, String>{
+        srsLapisFieldId(kSrsTestProfile, 'Expression'): '単語$i',
+      },
+      source: i.isEven
+          ? SrsSourceRef.book(
+              bookKey: 'bk',
+              sectionIndex: 0,
+              charStart: i,
+              title: '無職転生',
+            )
+          : null,
+    );
+    cards.add((await store.cardsOfNote(note)).single.id);
+  }
+  const List<int> ratings = <int>[3, 3, 4, 1, 3, 2];
+  for (int d = 0; d < 45; d++) {
+    for (int i = 0; i < 24; i++) {
+      if ((i + d) % 4 != 0) continue;
+      await store.answer(
+        cards[i],
+        ratings[(i * 7 + d) % ratings.length],
+        durationMs: 4000 + i * 300,
+      );
+      clock.advance(const Duration(minutes: 3));
+    }
+    clock.advance(const Duration(hours: 23));
+  }
+  await store.setSuspended(cards[29], true);
+}
+
+/// 本用例独占的一份种子库：用例要改库时用（只读的用例用 [_sharedSeededStore]）。
+Future<SrsDbStore> _seededStore(WidgetTester tester) async {
+  final SrsTestClock clock = SrsTestClock(_kSeedNowMs);
   final (FushiDatabase db, SrsDbStore store) = (await tester.runAsync(
     () => openSrsTestStore(clock: clock),
   ))!;
   addTearDown(() => tester.runAsync(db.close));
-  await tester.runAsync(() async {
-    final List<String> cards = <String>[];
-    for (int i = 0; i < 30; i++) {
-      final String note = await store.createNote(
-        noteTypeId: store.lapisNoteTypeId,
-        fieldsById: <String, String>{
-          srsLapisFieldId(kSrsTestProfile, 'Expression'): '単語$i',
-        },
-        source: i.isEven
-            ? SrsSourceRef.book(
-                bookKey: 'bk',
-                sectionIndex: 0,
-                charStart: i,
-                title: '無職転生',
-              )
-            : null,
-      );
-      cards.add((await store.cardsOfNote(note)).single.id);
-    }
-    const List<int> ratings = <int>[3, 3, 4, 1, 3, 2];
-    for (int d = 0; d < 45; d++) {
-      for (int i = 0; i < 24; i++) {
-        if ((i + d) % 4 != 0) continue;
-        await store.answer(
-          cards[i],
-          ratings[(i * 7 + d) % ratings.length],
-          durationMs: 4000 + i * 300,
-        );
-        clock.advance(const Duration(minutes: 3));
-      }
-      clock.advance(const Duration(hours: 23));
-    }
-    await store.setSuspended(cards[29], true);
-  });
+  await tester.runAsync(() => _seed(store, clock));
   return store;
 }
+
+/// 只读用例共用的一份种子库（[main] 的 setUpAll 建一次）：统计页只读库，种库的几百次内核往返
+/// 不必每条用例重做一遍。
+late SrsDbStore _sharedSeededStore;
 
 Future<void> _settle(WidgetTester tester, {int rounds = 16}) async {
   await srsSettle(tester, minRounds: rounds);
@@ -148,6 +161,16 @@ void main() {
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
+  setUpAll(() async {
+    final SrsTestClock clock = SrsTestClock(_kSeedNowMs);
+    final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore(
+      clock: clock,
+    );
+    addTearDown(db.close);
+    await _seed(store, clock);
+    _sharedSeededStore = store;
+  });
+
   test('复习模块关着时统计中心没有「复习」tab', () {
     expect(
       statsCenterVisibleTabs(srsEnabled: false),
@@ -178,10 +201,7 @@ void main() {
     ('桌面 1366×900', const Size(1366, 900), 3),
   ]) {
     testWidgets('$name：全部区块在、列数按宽度、不溢出', (WidgetTester tester) async {
-      final SrsTestClock clock = SrsTestClock(
-        DateTime.utc(2026, 7, 1, 1).millisecondsSinceEpoch,
-      );
-      final SrsDbStore store = await _seededStore(tester, clock);
+      final SrsDbStore store = _sharedSeededStore;
       await _pump(tester, store: store, size: size);
       expect(tester.takeException(), isNull);
       for (final String key in kSectionKeys) {
@@ -226,10 +246,7 @@ void main() {
   }
 
   testWidgets('深色主题 + 宽屏：配色跟随主题，不抛', (WidgetTester tester) async {
-    final SrsTestClock clock = SrsTestClock(
-      DateTime.utc(2026, 7, 1, 1).millisecondsSinceEpoch,
-    );
-    final SrsDbStore store = await _seededStore(tester, clock);
+    final SrsDbStore store = _sharedSeededStore;
     await _pump(
       tester,
       store: store,
@@ -242,10 +259,7 @@ void main() {
   });
 
   testWidgets('点按柱子出数值气泡、点环形图图例选中一段', (WidgetTester tester) async {
-    final SrsTestClock clock = SrsTestClock(
-      DateTime.utc(2026, 7, 1, 1).millisecondsSinceEpoch,
-    );
-    final SrsDbStore store = await _seededStore(tester, clock);
+    final SrsDbStore store = _sharedSeededStore;
     await _pump(tester, store: store, size: const Size(1366, 900));
     final Finder reviews = find.byKey(
       const ValueKey<String>('srs-stats-reviews'),
@@ -275,10 +289,8 @@ void main() {
   testWidgets('模型校准：换牌组按新牌组重出报告，不把上一牌组的图标成「复习记录有变化」', (
     WidgetTester tester,
   ) async {
-    final SrsTestClock clock = SrsTestClock(
-      DateTime.utc(2026, 7, 1, 1).millisecondsSinceEpoch,
-    );
-    final SrsDbStore store = await _seededStore(tester, clock);
+    // 这条要往库里加牌组、挪卡：用独占的种子库，不动共用那份。
+    final SrsDbStore store = await _seededStore(tester);
     await tester.runAsync(() async {
       final SrsDeckTree tree = await store.deckTree();
       final List<String> cards = await store.cardIdsInDecks(<String>{

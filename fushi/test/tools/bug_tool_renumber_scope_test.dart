@@ -33,7 +33,21 @@ import 'package:test/test.dart';
 import '../../../tool/bug.dart' as bug;
 
 void git(Directory dir, List<String> args) {
-  final r = Process.runSync('git', args, workingDirectory: dir.path);
+  // 提交身份、关签名（本机全局 commit.gpgsign=true 会让提交失败）、关自动维护
+  // （每次 commit / merge 后 git 都另起一个 `git maintenance run --auto` 进程，
+  // 整套要多起一百多个进程）随每条命令以 `-c` 给出，fixture 不用逐个仓库
+  // `git config` 三次。被测的 bug.dart 自己不提交，不需要仓库里的身份配置。
+  final r = Process.runSync('git', <String>[
+    '-c',
+    'user.email=fixture@example.com',
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'commit.gpgsign=false',
+    '-c',
+    'maintenance.auto=false',
+    ...args,
+  ], workingDirectory: dir.path);
   if (r.exitCode != 0) {
     fail('git ${args.join(' ')} 在 ${dir.path} 失败：${r.stdout}${r.stderr}');
   }
@@ -127,9 +141,6 @@ Directory makeCollisionFixture(
   final root = Directory.systemTemp.createTempSync('bug_collide_');
   temps.add(root);
   git(root, <String>['init', '-q', '-b', baseBranch, '.']);
-  git(root, <String>['config', 'user.email', 'fixture@example.com']);
-  git(root, <String>['config', 'user.name', 'fixture']);
-  git(root, <String>['config', 'commit.gpgsign', 'false']);
 
   writeFile(root, 'docs/BUGS.md', indexShell);
   baseSideFiles.forEach(
@@ -497,9 +508,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_empty_scope_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(root, 'docs/BUGS.md', indexShell);
       writeFile(root, 'docs/bugs/BUG-9246-helper-version-drift.md', baseBugDoc);
       writeFile(root, 'docs/bugs/BUG-9246-reader-restore.md', prBugDoc);
@@ -737,9 +745,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_full_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(root, 'docs/BUGS.md', indexShell);
       writeFile(root, 'docs/bugs/BUG-9246-reader-restore.md', prBugDoc);
       writeFile(root, 'docs/notes.bin', '漏网的引用 BUG-9246。\n');
@@ -771,9 +776,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_indep_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(root, 'docs/notes.bin', '引用 BUG-9246 在这里。\n');
       writeFile(root, 'UPSTREAM', '引用 BUG-9246 也在这里。\n');
       git(root, <String>['add', '-A']);
@@ -799,9 +801,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_bin_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       // 头部就有 NUL：即使字节里出现 `BUG-9246`，也不是引用载体。
       writeBytes(root, 'assets/blob', <int>[
         0x89,
@@ -822,9 +821,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_gbk_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       // GBK 的「中文」+ ASCII 引用；readAsStringSync 会抛 FormatException，
       // 旧实现在那里直接 continue，等于对这类文件也瞎。
       writeBytes(root, 'legacy.txt', <int>[

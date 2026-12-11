@@ -190,8 +190,7 @@ SettingsDestination buildLocalServicesDestination() {
           // 复习里加卡。谁能连、要不要密钥与上面同一套（见「当前谁能连接」）。
           SettingsStatusItem(
             id: 'local_services.srs_ankiconnect',
-            visible: (SettingsContext c) =>
-                c.appModel.moduleVisibility.isEnabled(ModuleId.srs),
+            requiresModules: const <ModuleId>[ModuleId.srs],
             title: t.srs_ankiconnect_title,
             icon: FushiIcons.hub,
             subtitleBuilder: (SettingsContext c) =>

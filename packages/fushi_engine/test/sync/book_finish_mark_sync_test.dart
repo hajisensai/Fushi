@@ -18,6 +18,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:test/test.dart';
 
 import '../support/host_test_assembly.dart';
+import '../support/poll_until.dart';
 
 EpubBooksCompanion _book(String key) => EpubBooksCompanion.insert(
   bookKey: key,
@@ -389,9 +390,7 @@ void main() {
         ),
       );
       // 等到请求真的走到锁口。
-      for (int i = 0; i < 200 && lockEntries == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await pollUntil(() => lockEntries > 0, reason: '请求走到锁口');
       expect(lockEntries, 1);
       expect(await hostDb.getCompletedEpubBookKeys(), isEmpty);
       lockHeld!.complete();

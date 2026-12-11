@@ -2234,6 +2234,33 @@ jobs:
         upload-artifact: host-test-libs-linux-x64
         rust-cache: 'true'
 
+  # 单测分片的耗时表（fushi/tool/test_flow/suite_timings.dart）：每轮只选一次最新的 develop
+  # suite-timings 产物 id，tests 的每个分片按 id 下载同一份 → 同一分区；没有就全体用入库表。
+  # 与 main.yml plan 的「Pick the suite timing table」同一脚本。
+  suite-timings-pick:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # 按名字查本仓 develop run 的 suite-timings 产物。
+      actions: read
+    outputs:
+      artifact: ${{ steps.pick.outputs.artifact }}
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        sparse-checkout: fushi/tool/test_flow/suite_timings_ci.sh
+        sparse-checkout-cone-mode: false
+        persist-credentials: false
+    - name: Pick the suite timing table of the shards
+      if: ${{ success() }}
+      id: pick
+      working-directory: fushi
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: bash tool/test_flow/suite_timings_ci.sh pick
+
   # TODO-fast-release: the analyze/unit/package suites that used to run as
   # sequential steps at the top of the `build` job (gating `flutter build apk`)
   # now live here as an INDEPENDENT job. It shares the same trigger as `build`
@@ -2268,15 +2295,15 @@ jobs:
     # 2026-09-30：已按文件分片（--file-shard，原理见 main.yml 的 unit-tests 注释）。
     # 矩阵 5 份：4 片主应用单测 + checks（analyze + 包测试），各自独立 runner 并行；
     # 分片数改 matrix 和 --file-shard 分母两处。
-    # 2026-10-21：--experimental-faster-testing 试过又撤回（随机 SIGSEGV，见 main.yml 的
-    # unit-tests 注释）；分片仍按实测 suite 耗时均衡，Rust 测试库由 host-test-libs 只编一次。
+    # 分片按实测 suite 耗时均衡（表由 suite-timings-pick 选定、各片同一份），Rust 测试库由
+    # host-test-libs 只编一次；faster-testing 的参数见 main.yml 的 unit-tests 步骤注释。
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         part: ['0', '1', '2', '3', checks]
     name: tests (${{ matrix.part }})
-    needs: [host-test-libs]
+    needs: [host-test-libs, suite-timings-pick]
     # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
     # （actions/runner src/Runner.Worker/JobExtension.cs「Skip output since it's empty」），
     # 不会盖掉 checks 分片的值。publish-settings-catalog 只认它（点名上传步骤）。
@@ -2295,6 +2322,16 @@ jobs:
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
+    # suite-timings-pick 选定的那一份耗时表（没有就是入库表）；下载失败就红，不各自兜底。
+    - name: Fetch the suite timing table
+      if: ${{ success() && matrix.part != 'checks' }}
+      id: timings
+      working-directory: fushi
+      env:
+        FUSHI_CI_EFFECT: none
+        GH_TOKEN: ${{ github.token }}
+        SUITE_TIMINGS: ${{ needs.suite-timings-pick.outputs.artifact }}
+      run: bash tool/test_flow/suite_timings_ci.sh fetch "$SUITE_TIMINGS" "$RUNNER_TEMP/suite-timings/suite_timings.json"
 
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
       id: flutter
@@ -2415,14 +2452,14 @@ jobs:
       # 经失败过滤包装器跑（零执行不算绿）；单独的输出目录，不与分片的事件日志混。
       run: dart run tool/flutter_test_failures.dart --output-dir=../.codex-test/settings-catalog test/settings/settings_catalog_export_test.dart
     - name: Run unit tests (main app, file shard ${{ matrix.part }}/4)
-      if: ${{ !cancelled() && matrix.part != 'checks' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.part != 'checks' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       working-directory: fushi
-      # faster-testing 的三个参数与原因见 main.yml 同名步骤。
-      run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/4 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400
+      # faster-testing 的参数与原因见 main.yml 同名步骤。
+      run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/4 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
 
-    # 逐 suite 耗时（tool/update_suite_timings.dart 的输入），见 main.yml 同名步骤。
+    # 逐 suite 耗时：下面的 suite-timings job 把它们并进耗时表（tool/update_suite_timings.dart）。
     - name: Upload test event log
       if: always() && matrix.part != 'checks'
       env:
@@ -2498,6 +2535,60 @@ jobs:
         path: ${{ runner.temp }}/settings-catalog/settings-catalog.*
         if-no-files-found: error
         retention-days: 7
+
+  # 耗时表续命（fushi/tool/test_flow/suite_timings.dart）：develop 每次 push 的全量把「本轮分片用的表
+  # + 本轮 unit-test-events-*」合成新表，传成 suite-timings 产物，下一轮 main.yml plan / 本 workflow 的
+  # suite-timings-pick 取最新那份均衡分片。develop 只收 PR、没有机器人提交，所以表不回写仓库；入库表
+  # 只是兜底。!cancelled()：单测红了耗时照样是实测（没跑完的 suite 保留旧值）。产物只影响分片
+  # 均衡、任何一张表都给出覆盖全部 suite 的分区，所以它不拦任何东西、不是发布物（FUSHI_CI_EFFECT none）。
+  suite-timings:
+    needs: [suite-timings-pick, tests]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # 按 id 下载 suite-timings-pick 选定的上一份表。
+      actions: read
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        sparse-checkout: |
+          fushi/test
+          fushi/tool
+        persist-credentials: false
+    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
+      with:
+        flutter-version: '3.50.0'
+        cache: true
+    - name: Fetch the suite timing table this run was sharded by
+      if: ${{ success() }}
+      working-directory: fushi
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SUITE_TIMINGS: ${{ needs.suite-timings-pick.outputs.artifact }}
+      run: bash tool/test_flow/suite_timings_ci.sh fetch "$SUITE_TIMINGS" "$RUNNER_TEMP/suite-timings/previous.json"
+    - name: Fetch the unit-test event logs
+      if: ${{ success() }}
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        pattern: unit-test-events-*
+        path: ${{ runner.temp }}/unit-test-events
+    - name: Merge the event logs into the timing table
+      if: ${{ success() }}
+      working-directory: fushi
+      run: dart tool/update_suite_timings.dart --table="$RUNNER_TEMP/suite-timings/previous.json" --out="$RUNNER_TEMP/suite-timings/out/suite_timings.json" "$RUNNER_TEMP/unit-test-events"
+    - name: Upload the merged timing table
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: suite-timings
+        path: ${{ runner.temp }}/suite-timings/out/suite_timings.json
+        if-no-files-found: error
+        retention-days: 90
 
   # 设置项目录推到 update-manifest 分支（官网 fushi.moe/settings.md、/settings.json 按通道代理）。
   # 不用独立的 workflow_run workflow：放在本 workflow 里，develop push 当轮就发，链路最短。

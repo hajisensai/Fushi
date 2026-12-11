@@ -40,6 +40,9 @@ void main() {
       // %TEMP%/fushi-local-gate/<sha>/<item>.log: deleted when the run
       // starts that item (setup.log when the run starts), one run's output.
       'tool/local_gate.dart',
+      // GitHub Actions' $GITHUB_OUTPUT (a few key=value lines per step),
+      // owned and discarded by the runner per step.
+      'tool/unit_status_ci.dart',
     };
     final List<String> offenders = <String>[];
     int seen = 0;

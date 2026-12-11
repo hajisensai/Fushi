@@ -1,4 +1,5 @@
 import 'package:fushi_cli/src/commands/book_metadata_commands.dart';
+import 'package:fushi_cli/src/commands/combo_commands.dart';
 import 'package:fushi_cli/src/commands/data_commands.dart';
 import 'package:fushi_cli/src/commands/disc_commands.dart';
 import 'package:fushi_cli/src/commands/feedback_commands.dart';
@@ -26,6 +27,7 @@ const List<CtlCommandGroup> kCtlCommandGroups = <CtlCommandGroup>[
   ...libraryCommandGroups,
   ...dictionaryCommandGroups,
   ...settingsCommandGroups,
+  ...comboCommandGroups,
   ...dataCommandGroups,
   ...onlineCommandGroups,
   ...videoCommandGroups,

@@ -24,6 +24,7 @@ import 'dart:async';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:meta/meta.dart';
 
 /// 一份资产此刻在盘上的状态（[ModelAsset.readiness] 的结果）。
@@ -361,11 +362,12 @@ class ModelAssetManager extends EngineChangeNotifier {
     _flights.remove(flight.asset.id);
     final Object? error = flight.error;
     if (error != null && error is! ModelAssetCancelled) {
-      _lastErrors[flight.asset.id] = '$error';
+      _lastErrors[flight.asset.id] = describeDownloadFailure(error);
       // 失败只弹一次性提示的话，事后「下到一半停了」日志里什么都没有。
       engineLog.log(
         'ModelAssetManager[${flight.asset.id}]',
-        error,
+        // BUG-5995：日志也带失败的主机 / 文件。
+        describeDownloadFailure(error),
         flight._stack,
       );
     }

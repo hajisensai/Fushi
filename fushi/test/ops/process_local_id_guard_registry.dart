@@ -648,6 +648,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'download source name holding the keep-alive',
   'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport._pending':
       'download id is dict-<microseconds>-<seq>: time-based',
+  'lib/src/profile/work_profile_scope.dart#WorkProfileScope._contexts':
+      'owner object (in-process identity)',
   'lib/src/profile/work_profile_scope.dart#WorkProfileScope._endWatchers':
       'owner object (in-process identity)',
   'lib/src/reader/reader_audiobook_panel.dart#_ReaderAudiobookPanelState._entryCueMemo':
@@ -815,6 +817,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'session id + JSON-RPC request id chosen by the client',
   '../packages/fushi_cli/lib/src/ops/op_catalog.dart#OpCatalog._ops':
       'static op ids from the catalog',
+  // 换库租约表：键是规范化的库目录路径，值是本 isolate 持着的租约，不出进程。
+  '../packages/fushi_core/lib/src/database/database_swap.dart#_heldLeases':
+      'canonicalized database directory path',
+  // 视频集号映射：键是季号（元数据里的季），值是该季的映射锚点，不是发出去的 id。
+  '../packages/fushi_engine/lib/media/video/download/video_library_presence.dart#VideoEpisodeNumbering._anchorsBySeason':
+      'season number of the numbering anchors',
   '../packages/fushi_core/lib/src/prefs/pref_key.dart#PrefKeyRegistry._keys':
       'preference key names',
   // 偏好缓存：在途的乐观写、已解码值、按键监听，键都是偏好键名。
@@ -1145,6 +1153,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
 /// 它数的是什么、为什么不是进程内对象的对外 id。规则写在键里：只为某种用法登记过的
 /// 计数器，同一个声明里新冒出另一种用法（例：防过期回调的代次被拿去拼 id）是新的一处。
 const Map<String, String> processLocalIdGuardCounters = <String, String>{
+  // 浏览内核回忆率表的缓存钥匙：RWKV 服务换过几次，只用来判缓存失效，不是身份。
+  '../packages/fushi_engine/lib/srs/srs_db_store.dart#SrsDbStore._browseRecallKey:_rwkvAttached(interpolated)':
+      'cache-invalidation key part (RWKV attach count), never leaves the process',
   // 搜索代次：只在进程内比较「这次回调是不是过期的」，不进任何回包。
   'lib/src/ops/ctl_ai_download_session.dart#CtlMediaAcquisitionSession._cancel:_generation(counter)':
       'stale-callback guard, never leaves the process',

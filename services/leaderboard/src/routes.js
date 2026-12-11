@@ -38,6 +38,7 @@ import { DETAIL_LIMITS, recordUsageDetail } from './ai_usage_detail.js';
 import { NOTICE_LIMITS, handleNotices } from './notices.js';
 import { SRS_DONATION_ROUTES } from './srs_donations.js';
 import { checkRouteCredentials, requireEnvToken } from './credentials.js';
+import { echoClientIp } from './ip_echo.js';
 
 const JSON_BODY_MAX = 16 * 1024;
 /** 心跳体很小（installId + 版本 + 平台 + 通道）。 */
@@ -75,6 +76,11 @@ const HEAD_ROUTES = [
   {
     method: 'GET', path: '/v1/health', limiter: 'none', cache: 'none', auth: 'none', doc: '存活探测',
     handler: () => json({ ok: true }),
+  },
+  {
+    method: 'GET', path: '/v1/ip', limiter: 'read', cache: 'none', auth: 'none',
+    doc: '回显来源 IP（App 互联网络检测；不落库、不记日志、不缓存）',
+    handler: (c) => echoClientIp(c.request),
   },
   {
     method: ANY, path: { prefix: '/admin/api/' }, limiter: 'none', cache: 'none', auth: 'basicAdmin',

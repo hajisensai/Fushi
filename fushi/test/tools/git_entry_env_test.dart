@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:test/test.dart';
 
 /// 本仓交给 git 去跑的脚本（post-checkout / post-merge 钩子、合并驱动）
@@ -76,103 +77,14 @@ void main() {
   String read(String rel) =>
       File('${repoRoot.path}/$rel').readAsStringSync().replaceAll('\r\n', '\n');
 
-  /// 扫全部受跟踪文件：git 会执行的写入 → 命令，外加认不出来 / 不许的写法。
-  GitConfigVerdict registeredGitCommands() {
-    final GitConfigVerdict all = GitConfigVerdict();
-    final Map<String, String> texts = <String, String>{};
-    for (final String rel in _scanSurface(repoRoot.path)) {
-      final String? text = _readText(File('${repoRoot.path}/$rel'));
-      if (text != null) texts[rel] = text;
-    }
-    // 转发包装跨文件：一个文件里推出来的公共包装（名字不带 `_` 前缀），在 import
-    // 了那个文件的地方（[_importKeys]）调用点同样要按转发位置读（只按名字，多读
-    // 只会多红）；包装又会在别处推出新的包装。先各自扫一遍，再只重扫 import 了
-    // 「包装有变化的文件」的文件，推到不再变为止。整条 git 命令行只许交给本文件
-    // 登记过的包装（[_gitCommandLineWrappers]），import 进来的不算。
-    final Map<String, Set<String>> importsOf = <String, Set<String>>{
-      for (final MapEntry<String, String> e in texts.entries)
-        e.key: _importKeys(e.value, e.key),
-    };
-    final Map<String, GitConfigScan> scans = <String, GitConfigScan>{
-      for (final MapEntry<String, String> e in texts.entries)
-        e.key: scanGitConfigRegistrations(
-          e.value,
-          path: e.key,
-          registered: _registeredIn(e.key),
-        ),
-    };
-    GitWrappers publicOf(String rel) => <String, Set<GitForward>>{
-      for (final MapEntry<String, Set<GitForward>> w
-          in scans[rel]!.wrappers.entries)
-        if (!w.key.startsWith('_')) w.key: <GitForward>{...w.value},
-    };
-    String signature(GitWrappers w) => (<String>[
-      for (final MapEntry<String, Set<GitForward>> e in w.entries)
-        for (final GitForward f in e.value) '${e.key}:$f',
-    ]..sort()).join(' ');
-    final Map<String, GitWrappers> shared = <String, GitWrappers>{
-      for (final String rel in texts.keys) rel: publicOf(rel),
-    }..removeWhere((String _, GitWrappers w) => w.isEmpty);
-    Set<String> changed = <String>{...shared.keys};
-    while (changed.isNotEmpty) {
-      final Set<String> keys = changed.map(_fileKey).toSet();
-      final Set<String> next = <String>{};
-      for (final MapEntry<String, String> e in texts.entries) {
-        if (!importsOf[e.key]!.any(keys.contains)) continue;
-        final GitWrappers imported = <String, Set<GitForward>>{};
-        shared.forEach((String from, GitWrappers ws) {
-          if (from == e.key || !importsOf[e.key]!.contains(_fileKey(from))) {
-            return;
-          }
-          ws.forEach(
-            (String name, Set<GitForward> f) =>
-                imported.putIfAbsent(name, () => <GitForward>{}).addAll(f),
-          );
-        });
-        scans[e.key] = scanGitConfigRegistrations(
-          e.value,
-          imported: imported,
-          path: e.key,
-          registered: _registeredIn(e.key),
-        );
-        final GitWrappers now = publicOf(e.key);
-        if (signature(now) !=
-            signature(shared[e.key] ?? const <String, Set<GitForward>>{})) {
-          shared[e.key] = now;
-          next.add(e.key);
-        }
-      }
-      changed = next;
-    }
-    for (final MapEntry<String, String> e in texts.entries) {
-      final String rel = e.key;
-      final String text = e.value;
-      all.scannedFiles.add(rel);
-      final GitConfigVerdict one = judgeGitConfigWrites(
-        scans[rel]!,
-        reviewed: _reviewedNonCommandWrites[rel] ?? const <String, RegExp>{},
-      );
-      one.commands.forEach((String key, String value) {
-        all.commands.putIfAbsent(key, () => value);
-        all.sources.putIfAbsent(key, () => rel);
-      });
-      all.problems.addAll(one.problems.map((String p) => '$rel: $p'));
-      if (rel != 'tool/git_hooks/install.sh') {
-        final Map<String, String> ok =
-            _reviewedGitDirLines[rel] ?? const <String, String>{};
-        all.problems.addAll(
-          findGitDirWrites(text)
-              .where((String l) => !ok.containsKey(l))
-              .map(
-                (String l) =>
-                    '$rel: 直接碰了 git 钩子目录 / 配置文件（钩子只许 tool/git_hooks/install.sh 装，'
-                    '配置只许经 git config 写）：$l',
-              ),
-        );
-      }
-    }
-    return all;
-  }
+  /// [scanRegisteredGitCommands] 的结果。整仓扫描是十几秒的同步计算，结果只随
+  /// 受跟踪文件变：本文件的几个测试共用同一份，不各扫一遍；在后台 isolate 里算
+  /// （[_RegistrationScan]）——faster-testing 把一个分片的 suite 跑在同一进程、
+  /// 共用一条 UI 线程，在测试 isolate 上同步扫这十几秒，同批的别的 suite 全都
+  /// 停着等。
+  Future<GitConfigVerdict>? scanned;
+  Future<GitConfigVerdict> registeredGitCommands() =>
+      scanned ??= runIsolateWithRoots(_RegistrationScan(repoRoot.path).call);
 
   /// install.sh 写进钩子块、由钩子调用的脚本。install.sh 是唯一装钩子的地方：
   /// [findGitDirWrites] 按机制（取 git 目录 + 出现 `hooks` 路径段 / 把 git 目录
@@ -2235,407 +2147,531 @@ void main() {
     });
   });
 
-  test('登记面：git 能跑的入口都在 tool/git_hooks/ 下，且都在实跑场景里', () {
-    final GitConfigVerdict scan = registeredGitCommands();
-    expect(
-      scan.scannedFiles,
-      containsAll(<String>[
-        'tool/setup_worktree.ps1',
-        'tool/bootstrap.sh',
-        'tool/git_hooks/install.sh',
-        '.github/workflows/release-desktop.yml',
-      ]),
-      reason: '扫描面（git ls-files 派生）没覆盖到已知的 git 配置写入源',
-    );
-    expect(
-      scan.problems,
-      isEmpty,
-      reason:
-          '受跟踪文件里有认不出来或不许的 git 配置写法：键名与值都要写成字面量；'
-          '真的不会让 git 执行任何东西的键加进 _inertKey，单个文件里的特例加进 '
-          '_reviewedNonCommandWrites 并写明理由：\n${scan.problems.join('\n')}',
-    );
-    final Map<String, String> registered = scan.commands;
-    for (final String key in <String>['merge.fushi-bugs-index.driver']) {
+  test(
+    '登记面：git 能跑的入口都在 tool/git_hooks/ 下，且都在实跑场景里',
+    () async {
+      final GitConfigVerdict scan = await registeredGitCommands();
       expect(
-        scan.sources[key],
-        'tool/git_hooks/install.sh',
-        reason: '解析器没认出 install.sh 注册的合并驱动 $key，登记面扫描失效',
+        scan.scannedFiles,
+        containsAll(<String>[
+          'tool/setup_worktree.ps1',
+          'tool/bootstrap.sh',
+          'tool/git_hooks/install.sh',
+          '.github/workflows/release-desktop.yml',
+        ]),
+        reason: '扫描面（git ls-files 派生）没覆盖到已知的 git 配置写入源',
       );
-    }
-    final Set<String> entries = <String>{...hookScripts()};
-    for (final MapEntry<String, String> e in registered.entries) {
-      final RegExpMatch? m = _entryCommand.firstMatch(e.value);
       expect(
-        m,
-        isNotNull,
+        scan.problems,
+        isEmpty,
         reason:
-            '${scan.sources[e.key]}：${e.key} 写成「${e.value}」。不在无害白名单里的键都当作 '
-            'git 会执行的命令，必须整串就是 `sh tool/git_hooks/<入口>.sh [%O %A %B …]`'
-            '（不许再用 ; && | 链别的命令），入口先 '
-            'fushi_drop_git_env 再起 Dart（直接 dart / flutter 会把共用 SDK 的版本缓存写坏）；'
-            '确实不执行任何东西的键加进 _inertKey',
+            '受跟踪文件里有认不出来或不许的 git 配置写法：键名与值都要写成字面量；'
+            '真的不会让 git 执行任何东西的键加进 _inertKey，单个文件里的特例加进 '
+            '_reviewedNonCommandWrites 并写明理由：\n${scan.problems.join('\n')}',
       );
-      entries.add(m!.group(1)!);
-    }
-    expect(entries, contains('gen_i18n.sh'), reason: '钩子块调用的脚本没认出来');
-    expect(
-      entries,
-      covered,
-      reason: 'git 入口与实跑场景不一致：新入口要在本文件加实跑场景，删掉的入口从 covered 里去掉',
-    );
-    final Set<String> onDisk = Directory('${repoRoot.path}/tool/git_hooks')
-        .listSync()
-        .whereType<File>()
-        .map((File f) => f.uri.pathSegments.last)
-        .where((String n) => n.endsWith('.sh'))
-        .toSet();
-    expect(
-      onDisk.difference(helpers),
-      covered,
-      reason: 'tool/git_hooks/ 下的脚本除 helpers 外都是 git 入口，都要有实跑场景',
-    );
-  });
+      final Map<String, String> registered = scan.commands;
+      for (final String key in <String>['merge.fushi-bugs-index.driver']) {
+        expect(
+          scan.sources[key],
+          'tool/git_hooks/install.sh',
+          reason: '解析器没认出 install.sh 注册的合并驱动 $key，登记面扫描失效',
+        );
+      }
+      final Set<String> entries = <String>{...hookScripts()};
+      for (final MapEntry<String, String> e in registered.entries) {
+        final RegExpMatch? m = _entryCommand.firstMatch(e.value);
+        expect(
+          m,
+          isNotNull,
+          reason:
+              '${scan.sources[e.key]}：${e.key} 写成「${e.value}」。不在无害白名单里的键都当作 '
+              'git 会执行的命令，必须整串就是 `sh tool/git_hooks/<入口>.sh [%O %A %B …]`'
+              '（不许再用 ; && | 链别的命令），入口先 '
+              'fushi_drop_git_env 再起 Dart（直接 dart / flutter 会把共用 SDK 的版本缓存写坏）；'
+              '确实不执行任何东西的键加进 _inertKey',
+        );
+        entries.add(m!.group(1)!);
+      }
+      expect(entries, contains('gen_i18n.sh'), reason: '钩子块调用的脚本没认出来');
+      expect(
+        entries,
+        covered,
+        reason: 'git 入口与实跑场景不一致：新入口要在本文件加实跑场景，删掉的入口从 covered 里去掉',
+      );
+      final Set<String> onDisk = Directory('${repoRoot.path}/tool/git_hooks')
+          .listSync()
+          .whereType<File>()
+          .map((File f) => f.uri.pathSegments.last)
+          .where((String n) => n.endsWith('.sh'))
+          .toSet();
+      expect(
+        onDisk.difference(helpers),
+        covered,
+        reason: 'tool/git_hooks/ 下的脚本除 helpers 外都是 git 入口，都要有实跑场景',
+      );
+    },
+    // 本测试先触发整仓登记面扫描（[registeredGitCommands]，空闲机十几秒的计算），
+    // 默认 30 s 的预算按的是普通单测；分片满载的机器上它会超。按工作量给预算，
+    // 与下面同样要读这份扫描的实跑测试一致。
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
 
-  test('实跑：linked worktree 里 checkout / merge / 合并驱动起的 Dart 都看不到 GIT_DIR', () {
-    final Directory tmp = Directory.systemTemp.createTempSync('git_entry_env_');
-    addTearDown(() => tmp.deleteSync(recursive: true));
-    final String root = tmp.path.replaceAll('\\', '/');
-    final String log = '$root/probe.log';
+  test(
+    '实跑：linked worktree 里 checkout / merge / 合并驱动起的 Dart 都看不到 GIT_DIR',
+    () async {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'git_entry_env_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final String root = tmp.path.replaceAll('\\', '/');
+      final String log = '$root/probe.log';
 
-    // 假 SDK：启动脚本与自带 dart 都是探针，记下 `<身份> <参数1> <GIT_DIR>`；
-    // 被当合并驱动的 dart 调用时把 theirs 写进 %A。身份逐个写死（不从 $0 推，
-    // `bin/dart` 与 `dart-sdk/bin/dart` 的末两段一样，推不出是谁）。
-    final String sdk = '$root/sdk';
-    const String bundledDart = 'sdk-dart';
-    final Map<String, String> probes = <String, String>{
-      'bin/dart': 'launcher-dart',
-      'bin/flutter': 'launcher-flutter',
-      'bin/cache/dart-sdk/bin/dart': bundledDart,
-    };
-    for (final MapEntry<String, String> p in probes.entries) {
-      final String path = '$sdk/${p.key}';
-      File(path)
-        ..createSync(recursive: true)
-        ..writeAsStringSync('''#!/bin/sh
+      // 假 SDK：启动脚本与自带 dart 都是探针，记下 `<身份> <参数1> <GIT_DIR>`；
+      // 被当合并驱动的 dart 调用时把 theirs 写进 %A。身份逐个写死（不从 $0 推，
+      // `bin/dart` 与 `dart-sdk/bin/dart` 的末两段一样，推不出是谁）。
+      final String sdk = '$root/sdk';
+      const String bundledDart = 'sdk-dart';
+      final Map<String, String> probes = <String, String>{
+        'bin/dart': 'launcher-dart',
+        'bin/flutter': 'launcher-flutter',
+        'bin/cache/dart-sdk/bin/dart': bundledDart,
+      };
+      for (final MapEntry<String, String> p in probes.entries) {
+        final String path = '$sdk/${p.key}';
+        File(path)
+          ..createSync(recursive: true)
+          ..writeAsStringSync('''#!/bin/sh
 printf '%s %s %s\\n' ${p.value} "\$(basename "\${1:-none}")" "\${GIT_DIR-<unset>}" >> "\$PROBE_LOG"
 case "\${1:-}" in
   *bug.dart) cp "\$5" "\$4" ;;
 esac
 exit 0
 ''');
-    }
-    // 入口脚本与对照组都直接执行探针（和真 SDK 的二进制一样），POSIX 上要
-    // 可执行位（写出来是 0644，直接执行报 126）。经本测试本来就依赖的 sh 去
-    // chmod：各平台同一条路径（Windows 的 MSYS sh 凭 shebang 认可执行，chmod
-    // 无害），也不用写平台判断——dist 调度按源码里的平台判断把整个文件钉到那个
-    // 平台，POSIX 节点就再也跑不到它。
-    final ProcessResult chmod = Process.runSync('sh', <String>[
-      '-c',
-      r'chmod +x "$@"',
-      'sh',
-      for (final String rel in probes.keys) '$sdk/$rel',
-    ]);
-    expect(chmod.exitCode, 0, reason: 'chmod +x 探针: ${chmod.stderr}');
-
-    final Map<String, String> env = <String, String>{
-      'PROBE_LOG': log,
-      'FLUTTER_ROOT': sdk,
-    };
-    ProcessResult git(String cwd, List<String> args) => Process.runSync(
-      'git',
-      <String>[
-        '-c',
-        'user.name=t',
-        '-c',
-        'user.email=t@t',
-        '-c',
-        'commit.gpgsign=false',
-        ...args,
-      ],
-      workingDirectory: cwd,
-      environment: env,
-    );
-    void ok(String cwd, List<String> args) {
-      final ProcessResult r = git(cwd, args);
-      expect(
-        r.exitCode,
-        0,
-        reason: 'git ${args.join(' ')}: ${r.stdout}${r.stderr}',
-      );
-    }
-
-    // 仓库布局的最小复制：真 tool/git_hooks/ 下的全部文件（入口 .sh 与它们调的
-    // secret_guard.py 等），Dart 工具只占位（探针替它们跑）。
-    final String main = '$root/main';
-    for (final FileSystemEntity f in Directory(
-      '${repoRoot.path}/tool/git_hooks',
-    ).listSync()) {
-      if (f is File) {
-        File('$main/tool/git_hooks/${f.uri.pathSegments.last}')
-          ..createSync(recursive: true)
-          ..writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
       }
-    }
-    for (final String rel in <String>[
-      'fushi/tool/gen_i18n.dart',
-      'fushi/tool/patched_pub.dart',
-      'tool/bug.dart',
-    ]) {
-      File('$main/$rel')
-        ..createSync(recursive: true)
-        ..writeAsStringSync('void main() {}\n');
-    }
-    File(
-      '$main/.gitattributes',
-    ).writeAsStringSync('*.bugs merge=fushi-bugs-index\n');
-    File('$main/b.bugs').writeAsStringSync('base\n');
+      // 入口脚本与对照组都直接执行探针（和真 SDK 的二进制一样），POSIX 上要
+      // 可执行位（写出来是 0644，直接执行报 126）。经本测试本来就依赖的 sh 去
+      // chmod：各平台同一条路径（Windows 的 MSYS sh 凭 shebang 认可执行，chmod
+      // 无害），也不用写平台判断——dist 调度按源码里的平台判断把整个文件钉到那个
+      // 平台，POSIX 节点就再也跑不到它。
+      final ProcessResult chmod = Process.runSync('sh', <String>[
+        '-c',
+        r'chmod +x "$@"',
+        'sh',
+        for (final String rel in probes.keys) '$sdk/$rel',
+      ]);
+      expect(chmod.exitCode, 0, reason: 'chmod +x 探针: ${chmod.stderr}');
 
-    ok(main, <String>['init', '-q', '-b', 'main']);
-    ok(main, <String>['config', 'core.autocrlf', 'false']);
+      final Map<String, String> env = <String, String>{
+        'PROBE_LOG': log,
+        'FLUTTER_ROOT': sdk,
+      };
+      ProcessResult git(String cwd, List<String> args) => Process.runSync(
+        'git',
+        <String>[
+          '-c',
+          'user.name=t',
+          '-c',
+          'user.email=t@t',
+          '-c',
+          'commit.gpgsign=false',
+          ...args,
+        ],
+        workingDirectory: cwd,
+        environment: env,
+      );
+      void ok(String cwd, List<String> args) {
+        final ProcessResult r = git(cwd, args);
+        expect(
+          r.exitCode,
+          0,
+          reason: 'git ${args.join(' ')}: ${r.stdout}${r.stderr}',
+        );
+      }
 
-    // 钩子目录（主 checkout 与所有 worktree 共用）预先放着上一版 install.sh 写的块
-    // ——它不清变量、直接调「刚 checkout 出来那棵树」里的 gen_i18n.sh——和用户自己
-    // 的一行（对照组：直接起「SDK 的 dart」，留在块后照常跑，必须看得到 GIT_DIR）。
-    // 重跑 install.sh（setup_worktree.ps1 / bootstrap.sh 每次都跑）必须把旧块原地
-    // 换成新块，且幂等。
-    final String installer = read('tool/git_hooks/install.sh');
-    String marker(String name) => RegExp(
-      "^$name='([^']+)'\$",
-      multiLine: true,
-    ).firstMatch(installer)!.group(1)!;
-    final String begin = marker('begin');
-    final String end = marker('end');
-    final ProcessResult hooksDir = git(main, <String>[
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-path',
-      'hooks',
-    ]);
-    final String hooks = (hooksDir.stdout as String).trim();
-    const String controlLine =
-        '"\$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" control';
-    String legacyCall(String hook) => '  sh "\$_fushi_gen_i18n" $hook "\$@"\n';
-    const List<String> hookNames = <String>['post-checkout', 'post-merge'];
-    for (final String hook in hookNames) {
-      File('$hooks/$hook')
+      // 仓库布局的最小复制：真 tool/git_hooks/ 下的全部文件（入口 .sh 与它们调的
+      // secret_guard.py 等），Dart 工具只占位（探针替它们跑）。
+      final String main = '$root/main';
+      for (final FileSystemEntity f in Directory(
+        '${repoRoot.path}/tool/git_hooks',
+      ).listSync()) {
+        if (f is File) {
+          File('$main/tool/git_hooks/${f.uri.pathSegments.last}')
+            ..createSync(recursive: true)
+            ..writeAsStringSync(f.readAsStringSync().replaceAll('\r\n', '\n'));
+        }
+      }
+      for (final String rel in <String>[
+        'fushi/tool/gen_i18n.dart',
+        'fushi/tool/patched_pub.dart',
+        'tool/bug.dart',
+      ]) {
+        File('$main/$rel')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('void main() {}\n');
+      }
+      File(
+        '$main/.gitattributes',
+      ).writeAsStringSync('*.bugs merge=fushi-bugs-index\n');
+      File('$main/b.bugs').writeAsStringSync('base\n');
+
+      ok(main, <String>['init', '-q', '-b', 'main']);
+      ok(main, <String>['config', 'core.autocrlf', 'false']);
+
+      // 钩子目录（主 checkout 与所有 worktree 共用）预先放着上一版 install.sh 写的块
+      // ——它不清变量、直接调「刚 checkout 出来那棵树」里的 gen_i18n.sh——和用户自己
+      // 的一行（对照组：直接起「SDK 的 dart」，留在块后照常跑，必须看得到 GIT_DIR）。
+      // 重跑 install.sh（setup_worktree.ps1 / bootstrap.sh 每次都跑）必须把旧块原地
+      // 换成新块，且幂等。
+      final String installer = read('tool/git_hooks/install.sh');
+      String marker(String name) => RegExp(
+        "^$name='([^']+)'\$",
+        multiLine: true,
+      ).firstMatch(installer)!.group(1)!;
+      final String begin = marker('begin');
+      final String end = marker('end');
+      final ProcessResult hooksDir = git(main, <String>[
+        'rev-parse',
+        '--path-format=absolute',
+        '--git-path',
+        'hooks',
+      ]);
+      final String hooks = (hooksDir.stdout as String).trim();
+      const String controlLine =
+          '"\$FLUTTER_ROOT/bin/cache/dart-sdk/bin/dart" control';
+      String legacyCall(String hook) =>
+          '  sh "\$_fushi_gen_i18n" $hook "\$@"\n';
+      const List<String> hookNames = <String>['post-checkout', 'post-merge'];
+      for (final String hook in hookNames) {
+        File('$hooks/$hook')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(
+            '#!/bin/sh\n$begin\n'
+            '_fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)'
+            '/tool/git_hooks/gen_i18n.sh"\n'
+            'if [ -f "\$_fushi_gen_i18n" ]; then\n${legacyCall(hook)}fi\n'
+            '$end\n$controlLine\n',
+          );
+      }
+      Map<String, String> installHooks() {
+        final ProcessResult r = Process.runSync('sh', <String>[
+          'tool/git_hooks/install.sh',
+        ], workingDirectory: main);
+        expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
+        return <String, String>{
+          for (final String hook in hookNames)
+            hook: File('$hooks/$hook').readAsStringSync(),
+        };
+      }
+
+      final Map<String, String> installed = installHooks();
+      for (final String hook in hookNames) {
+        final String text = installed[hook]!;
+        expect(
+          begin.allMatches(text).length,
+          1,
+          reason: '$hook：fushi 块必须原地替换、只留一份：\n$text',
+        );
+        expect(
+          text,
+          isNot(contains(legacyCall(hook))),
+          reason: '$hook：旧版钩子块（不清变量直接调脚本）没被换掉：\n$text',
+        );
+        expect(
+          text.trimRight(),
+          endsWith(controlLine),
+          reason: '$hook：块外用户自己的行必须原样保留：\n$text',
+        );
+      }
+      expect(installHooks(), installed, reason: '重跑 install.sh 必须幂等');
+
+      // 合并驱动：install.sh 在临时仓库里写的 git config，必须就是登记面从本仓源码里
+      // 读出的注册命令（整串是 tool/git_hooks/ 的入口）。命令若不经入口（例如直接
+      // `dart …`），下面的合并会带着 GIT_DIR 起本机真 SDK 的启动脚本、把它写坏——
+      // 先拦下，不跑。
+      final Map<String, String> registered =
+          (await registeredGitCommands()).commands;
+      for (final String key in <String>['merge.fushi-bugs-index.driver']) {
+        final String driver = registered[key]!;
+        expect(
+          _entryCommand.hasMatch(driver),
+          isTrue,
+          reason: '合并驱动注册命令必须整串是 tool/git_hooks/ 入口脚本：$key = $driver',
+        );
+        final ProcessResult got = git(main, <String>['config', '--get', key]);
+        expect(
+          (got.stdout as String).trim(),
+          driver,
+          reason: '$key：install.sh 没按登记写',
+        );
+      }
+
+      ok(main, <String>['add', '-A']);
+      ok(main, <String>['commit', '-q', '-m', 'base']);
+      ok(main, <String>['branch', 'side']);
+      ok(main, <String>['branch', 'theirs']);
+      // 上一版的 gen_i18n.sh（BUG-5749 修复前 71d205e412 起的提交）：不清变量，经
+      // SDK 启动脚本起 Dart。审查旧 PR 分支时 checkout 到这样的提交是常事。
+      ok(main, <String>['checkout', '-q', '-b', 'legacy']);
+      File(
+        '$main/tool/git_hooks/gen_i18n.sh',
+      ).writeAsStringSync('#!/bin/sh\n"\$FLUTTER_ROOT/bin/dart" legacy-gen\n');
+      ok(main, <String>['commit', '-q', '-am', 'legacy gen_i18n.sh']);
+      ok(main, <String>['checkout', '-q', 'theirs']);
+      File('$main/b.bugs').writeAsStringSync('theirs\n');
+      ok(main, <String>['commit', '-q', '-am', 'theirs']);
+      ok(main, <String>['checkout', '-q', 'main']);
+
+      final String wt = '$root/wt';
+      ok(main, <String>['worktree', 'add', '-q', '-b', 'work', wt]);
+
+      List<List<String>> run(String what, void Function() action) {
+        final File record = File(log);
+        if (record.existsSync()) record.deleteSync();
+        action();
+        expect(record.existsSync(), isTrue, reason: '$what：没有任何探针被调用');
+        return record
+            .readAsLinesSync()
+            .where((String l) => l.trim().isNotEmpty)
+            .map((String l) => l.split(' '))
+            .toList();
+      }
+
+      void expectControl(String what, List<List<String>> rows) {
+        final List<List<String>> control = rows
+            .where((List<String> r) => r[1] == 'control')
+            .toList();
+        expect(control, isNotEmpty, reason: '$what：对照组没跑，测不到东西：$rows');
+        for (final List<String> r in control) {
+          expect(r[0], bundledDart, reason: '$what：对照组该起假 SDK 自带的 dart：$rows');
+          expect(
+            r.sublist(2).join(' '),
+            isNot('<unset>'),
+            reason: '$what：对照组必须看得到 git 导出的 GIT_DIR，否则场景没带变量：$rows',
+          );
+        }
+      }
+
+      void expectClean(String what, List<List<String>> rows, Set<String> want) {
+        expectControl(what, rows);
+        final List<List<String>> entry = rows
+            .where((List<String> r) => r[1] != 'control')
+            .toList();
+        expect(
+          entry.map((List<String> r) => r[1]).toSet(),
+          containsAll(want),
+          reason: '$what：入口脚本该起的 Dart 没起：$rows',
+        );
+        for (final List<String> r in entry) {
+          expect(
+            r[0],
+            bundledDart,
+            reason:
+                '$what：${r[1]} 经 ${r[0]} 起了——入口只许起 SDK 自带的 dart 二进制'
+                '（bin/cache/dart-sdk/bin/dart），不起会碰 SDK git 状态的启动脚本：$rows',
+          );
+          expect(
+            r.sublist(2).join(' '),
+            '<unset>',
+            reason:
+                '$what：${r[0]} ${r[1]} 带着 git 的 GIT_DIR 起了——Flutter 启动脚本会把本仓 '
+                'HEAD 当成 SDK 版本、写坏共用 SDK 的 flutter.version.json（BUG-5749）：$rows',
+          );
+        }
+      }
+
+      // ① 没 pub get 过的新 worktree 里切提交：钩子只建补丁包链接。
+      expectClean(
+        'checkout（未解析的 worktree）',
+        run('checkout', () => ok(wt, <String>['checkout', '-q', 'side'])),
+        <String>{'patched_pub.dart'},
+      );
+
+      // ② pub get 过（package_config 记着 flutterRoot）：建链接 + 生成。
+      File('$wt/.dart_tool/package_config.json')
         ..createSync(recursive: true)
         ..writeAsStringSync(
-          '#!/bin/sh\n$begin\n'
-          '_fushi_gen_i18n="\$(git rev-parse --show-toplevel 2>/dev/null)'
-          '/tool/git_hooks/gen_i18n.sh"\n'
-          'if [ -f "\$_fushi_gen_i18n" ]; then\n${legacyCall(hook)}fi\n'
-          '$end\n$controlLine\n',
+          '{\n  "configVersion": 2,\n  "packages": [],\n'
+          '  "flutterRoot": "${Uri.file(sdk)}"\n}\n',
         );
-    }
-    Map<String, String> installHooks() {
-      final ProcessResult r = Process.runSync('sh', <String>[
-        'tool/git_hooks/install.sh',
-      ], workingDirectory: main);
-      expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
-      return <String, String>{
-        for (final String hook in hookNames)
-          hook: File('$hooks/$hook').readAsStringSync(),
-      };
-    }
+      expectClean(
+        'checkout（已解析的 worktree）',
+        run('checkout', () => ok(wt, <String>['checkout', '-q', 'work'])),
+        <String>{'patched_pub.dart', 'gen_i18n.dart'},
+      );
 
-    final Map<String, String> installed = installHooks();
-    for (final String hook in hookNames) {
-      final String text = installed[hook]!;
-      expect(
-        begin.allMatches(text).length,
-        1,
-        reason: '$hook：fushi 块必须原地替换、只留一份：\n$text',
+      // ③ 合并：两边改同一行 b.bugs，按行必冲突——合并驱动走；合并完 post-merge。
+      File('$wt/b.bugs').writeAsStringSync('ours\n');
+      ok(wt, <String>['commit', '-q', '-am', 'ours']);
+      expectClean(
+        'merge（合并驱动 + post-merge）',
+        run(
+          'merge',
+          () => ok(wt, <String>['merge', '--no-ff', '--no-edit', 'theirs']),
+        ),
+        <String>{'bug.dart', 'patched_pub.dart', 'gen_i18n.dart'},
       );
       expect(
-        text,
-        isNot(contains(legacyCall(hook))),
-        reason: '$hook：旧版钩子块（不清变量直接调脚本）没被换掉：\n$text',
+        File('$wt/b.bugs').readAsStringSync(),
+        'theirs\n',
+        reason: 'BUGS.md 合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
       );
-      expect(
-        text.trimRight(),
-        endsWith(controlLine),
-        reason: '$hook：块外用户自己的行必须原样保留：\n$text',
+
+      // ④ checkout 到 gen_i18n.sh 还是旧版（不清变量、经启动脚本起 Dart）的提交：
+      // 钩子块调的是那棵树里的旧脚本，变量只能由所有 worktree 共用的钩子块自己清。
+      final List<List<String>> legacyRows = run(
+        'checkout（旧版 gen_i18n.sh）',
+        () => ok(wt, <String>['checkout', '-q', 'legacy']),
       );
-    }
-    expect(installHooks(), installed, reason: '重跑 install.sh 必须幂等');
-
-    // 合并驱动：install.sh 在临时仓库里写的 git config，必须就是登记面从本仓源码里
-    // 读出的注册命令（整串是 tool/git_hooks/ 的入口）。命令若不经入口（例如直接
-    // `dart …`），下面的合并会带着 GIT_DIR 起本机真 SDK 的启动脚本、把它写坏——
-    // 先拦下，不跑。
-    final Map<String, String> registered = registeredGitCommands().commands;
-    for (final String key in <String>['merge.fushi-bugs-index.driver']) {
-      final String driver = registered[key]!;
-      expect(
-        _entryCommand.hasMatch(driver),
-        isTrue,
-        reason: '合并驱动注册命令必须整串是 tool/git_hooks/ 入口脚本：$key = $driver',
-      );
-      final ProcessResult got = git(main, <String>['config', '--get', key]);
-      expect(
-        (got.stdout as String).trim(),
-        driver,
-        reason: '$key：install.sh 没按登记写',
-      );
-    }
-
-    ok(main, <String>['add', '-A']);
-    ok(main, <String>['commit', '-q', '-m', 'base']);
-    ok(main, <String>['branch', 'side']);
-    ok(main, <String>['branch', 'theirs']);
-    // 上一版的 gen_i18n.sh（BUG-5749 修复前 71d205e412 起的提交）：不清变量，经
-    // SDK 启动脚本起 Dart。审查旧 PR 分支时 checkout 到这样的提交是常事。
-    ok(main, <String>['checkout', '-q', '-b', 'legacy']);
-    File(
-      '$main/tool/git_hooks/gen_i18n.sh',
-    ).writeAsStringSync('#!/bin/sh\n"\$FLUTTER_ROOT/bin/dart" legacy-gen\n');
-    ok(main, <String>['commit', '-q', '-am', 'legacy gen_i18n.sh']);
-    ok(main, <String>['checkout', '-q', 'theirs']);
-    File('$main/b.bugs').writeAsStringSync('theirs\n');
-    ok(main, <String>['commit', '-q', '-am', 'theirs']);
-    ok(main, <String>['checkout', '-q', 'main']);
-
-    final String wt = '$root/wt';
-    ok(main, <String>['worktree', 'add', '-q', '-b', 'work', wt]);
-
-    List<List<String>> run(String what, void Function() action) {
-      final File record = File(log);
-      if (record.existsSync()) record.deleteSync();
-      action();
-      expect(record.existsSync(), isTrue, reason: '$what：没有任何探针被调用');
-      return record
-          .readAsLinesSync()
-          .where((String l) => l.trim().isNotEmpty)
-          .map((String l) => l.split(' '))
+      expectControl('checkout（旧版 gen_i18n.sh）', legacyRows);
+      final List<List<String>> legacy = legacyRows
+          .where((List<String> r) => r[1] == 'legacy-gen')
           .toList();
-    }
-
-    void expectControl(String what, List<List<String>> rows) {
-      final List<List<String>> control = rows
-          .where((List<String> r) => r[1] == 'control')
-          .toList();
-      expect(control, isNotEmpty, reason: '$what：对照组没跑，测不到东西：$rows');
-      for (final List<String> r in control) {
-        expect(r[0], bundledDart, reason: '$what：对照组该起假 SDK 自带的 dart：$rows');
-        expect(
-          r.sublist(2).join(' '),
-          isNot('<unset>'),
-          reason: '$what：对照组必须看得到 git 导出的 GIT_DIR，否则场景没带变量：$rows',
-        );
-      }
-    }
-
-    void expectClean(String what, List<List<String>> rows, Set<String> want) {
-      expectControl(what, rows);
-      final List<List<String>> entry = rows
-          .where((List<String> r) => r[1] != 'control')
-          .toList();
-      expect(
-        entry.map((List<String> r) => r[1]).toSet(),
-        containsAll(want),
-        reason: '$what：入口脚本该起的 Dart 没起：$rows',
-      );
-      for (final List<String> r in entry) {
-        expect(
-          r[0],
-          bundledDart,
-          reason:
-              '$what：${r[1]} 经 ${r[0]} 起了——入口只许起 SDK 自带的 dart 二进制'
-              '（bin/cache/dart-sdk/bin/dart），不起会碰 SDK git 状态的启动脚本：$rows',
-        );
+      expect(legacy, isNotEmpty, reason: '钩子块没调到旧版 gen_i18n.sh：$legacyRows');
+      for (final List<String> r in legacy) {
         expect(
           r.sublist(2).join(' '),
           '<unset>',
           reason:
-              '$what：${r[0]} ${r[1]} 带着 git 的 GIT_DIR 起了——Flutter 启动脚本会把本仓 '
-              'HEAD 当成 SDK 版本、写坏共用 SDK 的 flutter.version.json（BUG-5749）：$rows',
+              '钩子块调旧版 gen_i18n.sh 前没清 git 的仓库局部变量：旧脚本经 SDK 启动脚本'
+              '起 Dart，会把共用 SDK 的 flutter.version.json 写坏（BUG-5749）：$legacyRows',
         );
       }
-    }
 
-    // ① 没 pub get 过的新 worktree 里切提交：钩子只建补丁包链接。
-    expectClean(
-      'checkout（未解析的 worktree）',
-      run('checkout', () => ok(wt, <String>['checkout', '-q', 'side'])),
-      <String>{'patched_pub.dart'},
-    );
-
-    // ② pub get 过（package_config 记着 flutterRoot）：建链接 + 生成。
-    File('$wt/.dart_tool/package_config.json')
-      ..createSync(recursive: true)
-      ..writeAsStringSync(
-        '{\n  "configVersion": 2,\n  "packages": [],\n'
-        '  "flutterRoot": "${Uri.file(sdk)}"\n}\n',
-      );
-    expectClean(
-      'checkout（已解析的 worktree）',
-      run('checkout', () => ok(wt, <String>['checkout', '-q', 'work'])),
-      <String>{'patched_pub.dart', 'gen_i18n.dart'},
-    );
-
-    // ③ 合并：两边改同一行 b.bugs，按行必冲突——合并驱动走；合并完 post-merge。
-    File('$wt/b.bugs').writeAsStringSync('ours\n');
-    ok(wt, <String>['commit', '-q', '-am', 'ours']);
-    expectClean(
-      'merge（合并驱动 + post-merge）',
-      run(
-        'merge',
-        () => ok(wt, <String>['merge', '--no-ff', '--no-edit', 'theirs']),
-      ),
-      <String>{'bug.dart', 'patched_pub.dart', 'gen_i18n.dart'},
-    );
-    expect(
-      File('$wt/b.bugs').readAsStringSync(),
-      'theirs\n',
-      reason: 'BUGS.md 合并驱动（探针）的结果没落到工作区，驱动没按注册命令跑通',
-    );
-
-    // ④ checkout 到 gen_i18n.sh 还是旧版（不清变量、经启动脚本起 Dart）的提交：
-    // 钩子块调的是那棵树里的旧脚本，变量只能由所有 worktree 共用的钩子块自己清。
-    final List<List<String>> legacyRows = run(
-      'checkout（旧版 gen_i18n.sh）',
-      () => ok(wt, <String>['checkout', '-q', 'legacy']),
-    );
-    expectControl('checkout（旧版 gen_i18n.sh）', legacyRows);
-    final List<List<String>> legacy = legacyRows
-        .where((List<String> r) => r[1] == 'legacy-gen')
-        .toList();
-    expect(legacy, isNotEmpty, reason: '钩子块没调到旧版 gen_i18n.sh：$legacyRows');
-    for (final List<String> r in legacy) {
+      // ⑤ linked worktree 里提交：pre-commit 的密钥守卫（secret_guard.sh → Python）
+      // 确实跑了，且没起任何 Dart / Flutter（探针一条都没记）。
+      ok(wt, <String>['checkout', '-q', 'work']);
+      File('$wt/c.txt').writeAsStringSync('c\n');
+      ok(wt, <String>['add', 'c.txt']);
+      final File record = File(log);
+      if (record.existsSync()) record.deleteSync();
+      final ProcessResult commit = git(wt, <String>['commit', '-q', '-m', 'c']);
       expect(
-        r.sublist(2).join(' '),
-        '<unset>',
-        reason:
-            '钩子块调旧版 gen_i18n.sh 前没清 git 的仓库局部变量：旧脚本经 SDK 启动脚本'
-            '起 Dart，会把共用 SDK 的 flutter.version.json 写坏（BUG-5749）：$legacyRows',
+        commit.exitCode,
+        0,
+        reason: 'git commit: ${commit.stdout}${commit.stderr}',
+      );
+      expect(
+        '${commit.stdout}${commit.stderr}',
+        contains('secret guard (staged)'),
+        reason: 'pre-commit 的密钥守卫没跑，场景测不到它',
+      );
+      expect(
+        record.existsSync() ? record.readAsStringSync().trim() : '',
+        isEmpty,
+        reason: 'pre-commit 的密钥守卫起了 Dart / Flutter（会带着 GIT_DIR 碰共用 SDK）',
+      );
+    },
+    timeout: const Timeout(Duration(minutes: 3)),
+  );
+}
+
+/// 扫全部受跟踪文件：git 会执行的写入 → 命令，外加认不出来 / 不许的写法。
+/// 只经 [_RegistrationScan] 在后台 isolate 里调（见 main 里的 `registeredGitCommands`）。
+GitConfigVerdict scanRegisteredGitCommands(String repoRoot) {
+  final GitConfigVerdict all = GitConfigVerdict();
+  final Map<String, String> texts = <String, String>{};
+  for (final String rel in _scanSurface(repoRoot)) {
+    final String? text = _readText(File('$repoRoot/$rel'));
+    if (text != null) texts[rel] = text;
+  }
+  // 转发包装跨文件：一个文件里推出来的公共包装（名字不带 `_` 前缀），在 import
+  // 了那个文件的地方（[_importKeys]）调用点同样要按转发位置读（只按名字，多读
+  // 只会多红）；包装又会在别处推出新的包装。先各自扫一遍，再只重扫 import 了
+  // 「包装有变化的文件」的文件，推到不再变为止。整条 git 命令行只许交给本文件
+  // 登记过的包装（[_gitCommandLineWrappers]），import 进来的不算。
+  final Map<String, Set<String>> importsOf = <String, Set<String>>{
+    for (final MapEntry<String, String> e in texts.entries)
+      e.key: _importKeys(e.value, e.key),
+  };
+  final Map<String, GitConfigScan> scans = <String, GitConfigScan>{
+    for (final MapEntry<String, String> e in texts.entries)
+      e.key: scanGitConfigRegistrations(
+        e.value,
+        path: e.key,
+        registered: _registeredIn(e.key),
+      ),
+  };
+  GitWrappers publicOf(String rel) => <String, Set<GitForward>>{
+    for (final MapEntry<String, Set<GitForward>> w
+        in scans[rel]!.wrappers.entries)
+      if (!w.key.startsWith('_')) w.key: <GitForward>{...w.value},
+  };
+  String signature(GitWrappers w) => (<String>[
+    for (final MapEntry<String, Set<GitForward>> e in w.entries)
+      for (final GitForward f in e.value) '${e.key}:$f',
+  ]..sort()).join(' ');
+  final Map<String, GitWrappers> shared = <String, GitWrappers>{
+    for (final String rel in texts.keys) rel: publicOf(rel),
+  }..removeWhere((String _, GitWrappers w) => w.isEmpty);
+  Set<String> changed = <String>{...shared.keys};
+  while (changed.isNotEmpty) {
+    final Set<String> keys = changed.map(_fileKey).toSet();
+    final Set<String> next = <String>{};
+    for (final MapEntry<String, String> e in texts.entries) {
+      if (!importsOf[e.key]!.any(keys.contains)) continue;
+      final GitWrappers imported = <String, Set<GitForward>>{};
+      shared.forEach((String from, GitWrappers ws) {
+        if (from == e.key || !importsOf[e.key]!.contains(_fileKey(from))) {
+          return;
+        }
+        ws.forEach(
+          (String name, Set<GitForward> f) =>
+              imported.putIfAbsent(name, () => <GitForward>{}).addAll(f),
+        );
+      });
+      scans[e.key] = scanGitConfigRegistrations(
+        e.value,
+        imported: imported,
+        path: e.key,
+        registered: _registeredIn(e.key),
+      );
+      final GitWrappers now = publicOf(e.key);
+      if (signature(now) !=
+          signature(shared[e.key] ?? const <String, Set<GitForward>>{})) {
+        shared[e.key] = now;
+        next.add(e.key);
+      }
+    }
+    changed = next;
+  }
+  for (final MapEntry<String, String> e in texts.entries) {
+    final String rel = e.key;
+    final String text = e.value;
+    all.scannedFiles.add(rel);
+    final GitConfigVerdict one = judgeGitConfigWrites(
+      scans[rel]!,
+      reviewed: _reviewedNonCommandWrites[rel] ?? const <String, RegExp>{},
+    );
+    one.commands.forEach((String key, String value) {
+      all.commands.putIfAbsent(key, () => value);
+      all.sources.putIfAbsent(key, () => rel);
+    });
+    all.problems.addAll(one.problems.map((String p) => '$rel: $p'));
+    if (rel != 'tool/git_hooks/install.sh') {
+      final Map<String, String> ok =
+          _reviewedGitDirLines[rel] ?? const <String, String>{};
+      all.problems.addAll(
+        findGitDirWrites(text)
+            .where((String l) => !ok.containsKey(l))
+            .map(
+              (String l) =>
+                  '$rel: 直接碰了 git 钩子目录 / 配置文件（钩子只许 tool/git_hooks/install.sh 装，'
+                  '配置只许经 git config 写）：$l',
+            ),
       );
     }
+  }
+  return all;
+}
 
-    // ⑤ linked worktree 里提交：pre-commit 的密钥守卫（secret_guard.sh → Python）
-    // 确实跑了，且没起任何 Dart / Flutter（探针一条都没记）。
-    ok(wt, <String>['checkout', '-q', 'work']);
-    File('$wt/c.txt').writeAsStringSync('c\n');
-    ok(wt, <String>['add', 'c.txt']);
-    final File record = File(log);
-    if (record.existsSync()) record.deleteSync();
-    final ProcessResult commit = git(wt, <String>['commit', '-q', '-m', 'c']);
-    expect(
-      commit.exitCode,
-      0,
-      reason: 'git commit: ${commit.stdout}${commit.stderr}',
-    );
-    expect(
-      '${commit.stdout}${commit.stderr}',
-      contains('secret guard (staged)'),
-      reason: 'pre-commit 的密钥守卫没跑，场景测不到它',
-    );
-    expect(
-      record.existsSync() ? record.readAsStringSync().trim() : '',
-      isEmpty,
-      reason: 'pre-commit 的密钥守卫起了 Dart / Flutter（会带着 GIT_DIR 碰共用 SDK）',
-    );
-  }, timeout: const Timeout(Duration(minutes: 3)));
+/// 在后台 isolate 里跑 [scanRegisteredGitCommands]：只带仓库根一个字符串过去
+/// （绑定方法的接收者），不带 main 的闭包上下文。
+final class _RegistrationScan {
+  const _RegistrationScan(this.repoRoot);
+
+  final String repoRoot;
+
+  GitConfigVerdict call() => scanRegisteredGitCommands(repoRoot);
 }
 
 /// 白名单外键（git 会执行的命令）唯一允许的值：整串就是 `sh tool/git_hooks/<入口>.sh`，
@@ -2667,14 +2703,15 @@ List<String> _scanSurface(String repoRoot) {
     workingDirectory: repoRoot,
     stdoutEncoding: utf8,
   );
-  expect(r.exitCode, 0, reason: 'git ls-files 失败：${r.stderr}');
+  // 在后台 isolate 里跑（[_RegistrationScan]），那里没有测试上下文，不能 expect。
+  if (r.exitCode != 0) throw StateError('git ls-files 失败：${r.stderr}');
   final List<String> files = (r.stdout as String)
       .split('\u0000')
       .where((String p) => p.isNotEmpty)
       .where((String p) => !p.startsWith('docs/') && _scriptFile.hasMatch(p))
       .where((String p) => p != 'fushi/test/tools/git_entry_env_test.dart')
       .toList();
-  expect(files, isNotEmpty, reason: 'git ls-files 没列出任何文件，扫描面为空');
+  if (files.isEmpty) throw StateError('git ls-files 没列出任何文件，扫描面为空');
   return files;
 }
 
@@ -4656,10 +4693,13 @@ final RegExp _inertKey = RegExp(
 ///  - `protocol.allow` 是没单独设开关的传输的默认策略，`always` 会连 `ext`（执行
 ///    命令的传输）一起打开；`protocol.ext.allow` 同理。只认 `never`。
 ///  - `credential.helper` 的值是要执行的助手；空值清空助手列表，什么也不执行。
+///  - `maintenance.auto`：关掉提交 / 合并后自动起的 `git maintenance run --auto`
+///    （测试 fixture 用来少起进程）；关掉只会少执行东西，只认 `false`。
 final Map<String, RegExp> _inertOnlyAs = <String, RegExp>{
   'protocol.allow': RegExp(r'^never$'),
   'protocol.ext.allow': RegExp(r'^never$'),
   'credential.helper': RegExp(r'^$'),
+  'maintenance.auto': RegExp(r'^false$'),
 };
 
 /// 引入别的配置文件的键：被引入的文件里能定义驱动 / 别名，扫描看不到。
@@ -5700,15 +5740,19 @@ bool _isGitList(String src, int open) {
   return _gitLaunchCall(src, paren, paren)?.process ?? false;
 }
 
+/// 序列字面量开括号之后的表头是 git 程序字面量（[_gitHeaded]），组 1 是字面量。
+final RegExp _gitHeadLead = RegExp('\\s*($_gitProgram)\\s*(?=[,\\])])');
+
+/// 不分大小写的 `git`：[_scanOpaqueArgSources] 按它先筛括号。
+final RegExp _anyGit = RegExp('git', caseSensitive: false);
+
 /// [open] 处的序列字面量以 git 程序字面量打头（`['git', …]`、`("git", …)`、
 /// `arrayOf("git", …)`）：这张表就是一整条 git 命令行。表是起进程调用的直接
 /// 实参（[_directCallArg]，程序位置）时表头带不带目录都算；交给别的消费者时
 /// 按 [_gitHeadCounts] 判（裸的 `'git'` 一律算，带目录的要紧跟 git 参数）。git 程序字面量
 /// 直接写在名字带 git 的调用的实参里（不论第几个）由 [_scanGitProgramArgs] 认。
 bool _gitHeaded(String src, int open) {
-  final Match? head = RegExp(
-    '\\s*($_gitProgram)\\s*(?=[,\\])])',
-  ).matchAsPrefix(src, open + 1);
+  final Match? head = _gitHeadLead.matchAsPrefix(src, open + 1);
   if (head == null) return false;
   return _gitHeadCounts(src, head.group(1)!, head.end) ||
       (_directCallArg(src, _codeMask(src), open)?.process ?? false);
@@ -6134,9 +6178,34 @@ void _scanOpaqueArgSources(String src, GitConfigScan scan) {
   // 字符串字面量。
   // 开括号集合与 [_sequenceParen] 同一份：`[`、PowerShell `@(`、元组 / record /
   // 序列构造调用的 `(`。
+  //
+  // 判「这张表交给 git」的每条正则都要在开括号前 200 来个字符里（[_isGitList] /
+  // [_psGitBeforeArray] 的窗口）或紧跟开括号的表头（[_gitHeadLead]）见到 git
+  // 程序名 / 名字带 git 的调用：两处都没有 `git`（不分大小写）的括号先筛掉，
+  // 判据不变。不筛的话每个括号都要跑 [_sequenceParen] 的顶层逗号扫描与窗口正则，
+  // 全仓要好几秒。
+  final List<int> gitAt = <int>[
+    for (final Match g in _anyGit.allMatches(src)) g.start,
+  ];
+  bool gitNear(int open) {
+    int lo = 0;
+    int hi = gitAt.length;
+    final int from = open - 201;
+    while (lo < hi) {
+      final int mid = (lo + hi) >> 1;
+      if (gitAt[mid] < from) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo < gitAt.length && gitAt[lo] < open) ||
+        _gitHeadLead.matchAsPrefix(src, open + 1) != null;
+  }
+
   for (final RegExpMatch m in RegExp(r'[\[(]').allMatches(src)) {
     final int open = m.start;
-    if (nonCode[open]) continue;
+    if (nonCode[open] || !gitNear(open)) continue;
     final bool ps = _isPsArray(src, open);
     if (ps
         ? !_psGitBeforeArray.hasMatch(
@@ -6994,15 +7063,26 @@ const Map<String, Map<String, String>> _reviewedGitDirLines =
 ///    （[_hooksSegment]）——取目录再拼钩子路径，不管中间经过几个变量；
 ///  - 一行里把 git 目录与 `hooks` / `config` 拼成路径（[_gitDirFileLine]）。
 /// 注释行不算。返回命中的行（去掉首尾空白）。
+///
+/// 三条正则的每个分支都含字面量 `hooks` / `config`（[_hooksSegment] 只有
+/// `hooks`），[_gitDirAccess] 的每个分支都含 `git`：先按这些字面量筛文件和行，
+/// 只对筛剩的跑正则。判据不变——筛掉的行不可能被任何一条命中；而
+/// [_gitDirFileLine] 开头的 `[\w$]*` / `\w*` 在每个位置都要试，全仓逐行直接跑要
+/// 几十秒。
 List<String> findGitDirWrites(String source) {
   final List<String> hits = <String>[];
+  if (!source.contains('hooks') && !source.contains('config')) return hits;
   final List<String> code = _logicalLines(source)
       .map((String l) => l.trim())
       .where((String l) => l.isNotEmpty && !l.startsWith('#'))
       .toList();
-  final bool takesGitDir = code.any(_gitDirAccess.hasMatch);
+  final bool takesGitDir =
+      source.contains('git') &&
+      code.any((String l) => l.contains('git') && _gitDirAccess.hasMatch(l));
   for (final String line in code) {
-    if ((takesGitDir && _hooksSegment.hasMatch(line)) ||
+    final bool hooks = line.contains('hooks');
+    if (!hooks && !line.contains('config')) continue;
+    if ((takesGitDir && hooks && _hooksSegment.hasMatch(line)) ||
         _gitDirFileLine.hasMatch(line)) {
       hits.add(line);
     }

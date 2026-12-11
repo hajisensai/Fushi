@@ -3,7 +3,19 @@
 library;
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
+import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
+    show
+        FushiComboNode,
+        fushiSettingsTree,
+        kComboSrsLibraryKey,
+        kComboSrsLibraryOwn;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/profile/combo/combo_resolver.dart'
+    show ComboDocument;
+import 'package:fushi_engine/profile/combo/combo_rows.dart'
+    show ComboRole, encodeComboRows, kComboRoleKey;
+import 'package:fushi_engine/profile/combo/settings_tree.dart'
+    show SettingKey, kComboSyntheticCategory;
 import 'package:fushi_engine/srs/srs_backup_merge.dart'
     show
         SrsBackupLandUnit,
@@ -56,5 +68,33 @@ Future<int> insertSrsRestoredProfile(
       (await db.customSelect('SELECT last_insert_rowid() AS id').getSingle())
           .read<int>('id');
   await db.adoptProfileUid(id, uid);
+  // 组合格式的库：这份配置只为承载备份里的那份复习数据而建——设置全部继承默认组合，复习库
+  // 拆成独立库（集合 uid = 它自己的 uid，就是落进来的那份）。不写的话它是一份没有任何行的
+  // 「存量快照」，归一时会被当成「所有设置都未设置」整个拆开，复习数据也落在共享库之外看不见。
+  final bool comboWorld = (await db.profileSettingValuesOf(
+    kComboSyntheticCategory,
+    kComboRoleKey,
+  )).containsValue(ComboRole.defaults.wire);
+  if (comboWorld) {
+    final Map<SettingKey, String> rows = encodeComboRows(
+      fushiSettingsTree,
+      ComboDocument(<String, Map<SettingKey, String>>{
+        FushiComboNode.srsLibrary: <SettingKey, String>{
+          const SettingKey(kComboSyntheticCategory, kComboSrsLibraryKey):
+              kComboSrsLibraryOwn,
+        },
+      }),
+      role: ComboRole.named,
+    );
+    await db.replaceProfileSettings(id, <ProfileSettingsCompanion>[
+      for (final MapEntry<SettingKey, String> e in rows.entries)
+        ProfileSettingsCompanion.insert(
+          profileId: id,
+          category: e.key.category,
+          key: e.key.key,
+          value: e.value,
+        ),
+    ]);
+  }
   return id;
 }

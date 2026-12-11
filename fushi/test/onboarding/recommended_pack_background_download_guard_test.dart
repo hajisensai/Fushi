@@ -5,48 +5,24 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
-/// BUG-2097 回归守卫：推荐包下载**不得**再由新手引导页持有。
+/// 遗留推荐包迷你条的挂载守卫（源自 BUG-2097 / BUG-2165）。
 ///
-/// 根因形态是结构性的，不是某一行文案：下载器、进度 notifier 和 `CancelToken`
-/// 曾是 `_OnboardingWizardPageState` 的字段，而它的 `dispose()` 里有一句
-/// `_packCancelToken?.cancel()`。于是「点下载 → 走下一步 → 走完向导」这条最普通
-/// 的路径上，向导一 pop 就把 9.5 GB 的下载静默掐断，用户既没被告知、也没有任何
-/// 地方还能看到它。所以这里守三件事：
-/// 1. 向导页自己不持有取消令牌/下载器（否则「后台下载」随时可能被 dispose 掐断）；
-/// 2. 任务的所有权在 `AppModel` 上的 controller 里；
-/// 3. 存在一个**不依赖向导**的可见入口（首页迷你条），否则「在后台跑」等于没跑。
-///
-/// 2026-12-10 用户拍板：推荐包走整份备份导入、不安全，新手引导里的推荐包步骤、
-/// 设置 › 通用里的下载行、CLI / 控制通道的 dict pack-* 全部下线（代码留着以备加回）；
-/// 向导页从此不再碰推荐包下载，第 1 条照样守着，防止将来加回时重走 BUG-2097 的形状。
+/// 推荐包已下线（拍板 pr5087-minibar-import）：不再下载、续传、导入，剩下的是老用户
+/// 盘上遗留文件的删除入口。守三件事：
+/// 1. controller 由 `AppModel` 持有并在 dispose 里收口（生命周期与 app 一致，不与
+///    某个页面同生共死）；
+/// 2. 首页迷你条挂在三套布局共用的 `_bodyWithMiniBar` 里（新用户 / 老用户不用去找）；
+/// 3. 状态机认得「盘上有半截」这一态，否则几 GB 半截既看不见也删不掉。
 void main() {
   String read(String relativePath) =>
       maskCommentsAndStrings(File(relativePath).readAsStringSync());
 
-  const String wizardPath =
-      'lib/src/pages/implementations/onboarding_wizard_page.dart';
   const String appModelPath = 'lib/src/models/app_model.dart';
   const String homePagePath = 'lib/src/pages/implementations/home_page.dart';
   const String controllerPath =
       'lib/src/onboarding/recommended_pack_download_controller.dart';
 
-  test('新手引导页不再持有推荐包下载的取消令牌与下载器', () {
-    final String code = read(wizardPath);
-    expect(
-      code.contains('CancelToken'),
-      isFalse,
-      reason:
-          '向导页一旦自己拿着取消令牌，它的 dispose 就能把后台下载掐断'
-          '——BUG-2097 的根因就是这个形状',
-    );
-    expect(
-      code.contains('RecommendedPackDownloader('),
-      isFalse,
-      reason: '下载器实例必须由 app 级 controller 持有，页面只是视图',
-    );
-  });
-
-  test('推荐包下载任务的所有权挂在 AppModel 上', () {
+  test('遗留推荐包 controller 的所有权挂在 AppModel 上', () {
     final String code = read(appModelPath);
     expect(
       code.contains('RecommendedPackDownloadController('),
@@ -67,7 +43,7 @@ void main() {
   // 可见入口埋在「设置 tab → 系统分类 → 通用第 5 项」，而新用户走完引导落在首页，
   // 屏幕上一个像素都不说明它还在下。
 
-  test('存在跨全部 home tab 的常驻进度入口', () {
+  test('存在跨全部 home tab 的常驻迷你条入口', () {
     final String home = read(homePagePath);
     expect(
       home.contains('RecommendedPackDownloadMiniBar('),
@@ -119,22 +95,19 @@ void main() {
     }
   });
 
-  test('状态机认得「盘上有半截但没在下」这一态', () {
+  test('状态机认得「盘上有半截」这一态', () {
     final String controller = read(controllerPath);
     expect(
       controller.contains('paused'),
       isTrue,
       reason:
-          '磁盘有四种状态。把 paused 折回 idle，'
-          '「躺着 3 GB 半截」就与「什么都没有」不可区分：'
-          '判据是 isActive 的可见入口全部不渲染，那 3 GB 既看不见也续不上',
+          '把 paused 折回 idle，「躺着 3 GB 半截」就与「什么都没有」不可区分：'
+          '判据是 isActive 的迷你条不渲染，那 3 GB 既看不见也删不掉',
     );
     expect(
       controller.contains('partialBytesIn('),
       isTrue,
-      reason:
-          '半截也是进度：不读它，暂停态报不出「已下 3.2 GB」，'
-          '续传还会从 0 起跳',
+      reason: '半截的字节数要读出来，迷你条才报得出「占用 3.2 GB」',
     );
   });
 }

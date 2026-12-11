@@ -186,13 +186,19 @@ RegExp _engineChannelCall(Set<String> buffers) => RegExp(
 /// 做法同 [_ScanContext.cppMembers]：先收名字，再按名字认接收者。
 Set<String> _channelBuffersNames(Iterable<String> dartSources) => <String>{
   for (final String src in dartSources) ...<String>[
-    for (final RegExpMatch m in RegExp(
-      r'(?<![\w.])(?:ui\.)?ChannelBuffers\??\s+(\w+)\s*[=;,)]',
-    ).allMatches(src))
+    for (final RegExpMatch m
+        in (mentionsAny(src, const <String>['ChannelBuffers'])
+            ? RegExp(
+                r'(?<![\w.])(?:ui\.)?ChannelBuffers\??\s+(\w+)\s*[=;,)]',
+              ).allMatches(src)
+            : const <RegExpMatch>[]))
       m[1]!,
-    for (final RegExpMatch m in RegExp(
-      r'(\w+)\s*=\s*[\w.!?()]*\bchannelBuffers\s*[;,)]',
-    ).allMatches(src))
+    for (final RegExpMatch m
+        in (mentionsAny(src, const <String>['channelBuffers'])
+            ? RegExp(
+                r'(\w+)\s*=\s*[\w.!?()]*\bchannelBuffers\s*[;,)]',
+              ).allMatches(src)
+            : const <RegExpMatch>[]))
       m[1]!,
   ],
 }..remove('channelBuffers');
@@ -547,7 +553,10 @@ String? _forwardedParam(String params, String superArgs) {
 List<(int, String)> _dartChannelOpenings(String src, _DartChannelTypes types) {
   final List<(int, String)> out = <(int, String)>[];
   final Set<int> declParens = <int>{};
-  for (final RegExpMatch m in _dartClassDecl.allMatches(src)) {
+  for (final RegExpMatch m
+      in (mentionsAny(src, const <String>['class'])
+          ? _dartClassDecl.allMatches(src)
+          : const <RegExpMatch>[])) {
     final String cls = m[1]!;
     if (!types.forwards.containsKey(cls)) continue;
     for (final _DartCtorDecl d in _dartCtorDecls(
@@ -566,10 +575,14 @@ List<(int, String)> _dartChannelOpenings(String src, _DartChannelTypes types) {
     ...types.forwards.keys.map(RegExp.escape),
     _channelTypeName,
   ].join('|');
-  for (final RegExpMatch m in RegExp(
-    '(?<![\\w\$])($names)'
-    r'(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?(?:\.(\w+))?\s*\(',
-  ).allMatches(src)) {
+  // 每个匹配都是 [_channelTypeName]（以 `Channel` 结尾）或某个通道子类名。
+  for (final RegExpMatch m
+      in (mentionsAny(src, <String>['Channel', ...types.forwards.keys])
+          ? RegExp(
+              '(?<![\\w\$])($names)'
+              r'(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?(?:\.(\w+))?\s*\(',
+            ).allMatches(src)
+          : const <RegExpMatch>[])) {
     final int paren = m.end - 1;
     if (declParens.contains(paren)) continue;
     // `Type.x(`：只有 x 是该类声明的命名构造才是开通道，否则是静态方法调用
@@ -609,7 +622,11 @@ final class _ScanContext {
       <String>{
         for (final MapEntry<String, String> e in sources.entries)
           if (isCpp(e.key))
-            for (final RegExpMatch m in member.allMatches(e.value)) m[1]!,
+            for (final RegExpMatch m
+                in (mentionsAny(e.value, <String>['Channel', ...aliases])
+                    ? member.allMatches(e.value)
+                    : const <RegExpMatch>[]))
+              m[1]!,
       },
       _channelBuffersNames(<String>[
         for (final MapEntry<String, String> e in sources.entries)
@@ -670,43 +687,73 @@ List<(int, String)> _channelNameArgs(
   }
 
   if (!dart) {
-    for (final RegExpMatch m in _channelCtor.allMatches(src)) {
+    for (final RegExpMatch m
+        in (mentionsAny(src, const <String>['Channel', 'fl_'])
+            ? _channelCtor.allMatches(src)
+            : const <RegExpMatch>[])) {
       // 花括号初始化只有 C++ 有（Swift 的 `extension FlutterMethodChannel {` 不是开通道）。
       if (m[1] == '{' && !cpp) continue;
       add(m.start, m.end - 1);
     }
     if (ctx.aliases.isNotEmpty) {
-      for (final RegExpMatch m in _aliasChannelCtor(
-        ctx.aliases,
-      ).allMatches(src)) {
+      for (final RegExpMatch m
+          in (mentionsAny(src, ctx.aliases)
+              ? _aliasChannelCtor(ctx.aliases).allMatches(src)
+              : const <RegExpMatch>[])) {
         if (m[1] == '{' && !cpp) continue;
         add(m.start, m.end - 1);
       }
     }
   }
   if (cpp) {
-    for (final RegExpMatch m in _cppChannelDecl(ctx.aliases).allMatches(src)) {
+    for (final RegExpMatch m
+        in (mentionsAny(src, <String>['Channel', ...ctx.aliases])
+            ? _cppChannelDecl(ctx.aliases).allMatches(src)
+            : const <RegExpMatch>[])) {
       // 空实参是返回通道的函数声明，不是直接初始化。
       if (_callArgs(src, m.end - 1).trim().isEmpty) continue;
       add(m.start, m.end - 1);
     }
     if (cppMembers.isNotEmpty) {
-      for (final RegExpMatch m in RegExp(
-        '[:,]\\s*(?:${cppMembers.map(RegExp.escape).join('|')})\\s*([({])',
-      ).allMatches(src)) {
+      for (final RegExpMatch m
+          in (mentionsAny(src, cppMembers)
+              ? RegExp(
+                  '[:,]\\s*(?:${cppMembers.map(RegExp.escape).join('|')})\\s*([({])',
+                ).allMatches(src)
+              : const <RegExpMatch>[])) {
         if (_callArgs(src, m.end - 1).trim().isEmpty) continue;
         add(m.start, m.end - 1);
       }
     }
   }
+  // 各条正则先过字面量闸门（[mentionsAny]）：字面量取自各 pattern 每条分支都必含的那段。
   final List<RegExpMatch> rawCalls = <RegExpMatch>[
-    if (swift) ..._swiftRawMessengerCall.allMatches(src),
-    if (!swift) ..._rawMessengerSend.allMatches(src),
+    if (swift)
+      ...(mentionsAny(src, const <String>['setMessageHandlerOnChannel', 'send'])
+          ? _swiftRawMessengerCall.allMatches(src)
+          : const <RegExpMatch>[]),
     if (!swift)
-      for (final RegExpMatch m in _rawMessengerHandlerCall.allMatches(src))
+      ...(mentionsAny(src, const <String>['essenger', 'artExecutor'])
+          ? _rawMessengerSend.allMatches(src)
+          : const <RegExpMatch>[]),
+    if (!swift)
+      for (final RegExpMatch m
+          in (mentionsAny(src, const <String>[
+                'essageHandler',
+                'handlePlatformMessage',
+              ])
+              ? _rawMessengerHandlerCall.allMatches(src)
+              : const <RegExpMatch>[]))
         // 通道对象上的 `setMessageHandler(handler)` 只有一个实参：不是按名字收发。
         if (_effectiveArgCount(path, src, m.end - 1) > 1) m,
-    if (dart) ..._engineChannelCall(ctx.channelBuffers).allMatches(src),
+    if (dart)
+      ...(mentionsAny(src, <String>[
+            'PlatformMessage',
+            'channelBuffers',
+            ...ctx.channelBuffers,
+          ])
+          ? _engineChannelCall(ctx.channelBuffers).allMatches(src)
+          : const <RegExpMatch>[]),
   ];
   for (final RegExpMatch m in rawCalls) {
     final String? arg = _nameArgument(
@@ -724,7 +771,10 @@ List<(int, String)> _channelNameArgs(
       ),
     ));
   }
-  for (final RegExpMatch m in _objcChannelCtor.allMatches(src)) {
+  for (final RegExpMatch m
+      in (mentionsAny(src, const <String>['WithName', 'OnChannel'])
+          ? _objcChannelCtor.allMatches(src)
+          : const <RegExpMatch>[])) {
     out.add((m.start, m[1]!));
   }
   return out;

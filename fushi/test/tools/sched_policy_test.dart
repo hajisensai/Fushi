@@ -116,6 +116,7 @@ SchedJob _job(
   Map<String, String> memShortWhy = const <String, String>{},
   Map<String, int> memShortUnits = const <String, int>{},
   Set<String> memShortCongested = const <String>{},
+  SchedPriority priority = SchedPriority.normal,
 }) => SchedJob(
   id: id,
   session: 's-$id',
@@ -143,6 +144,7 @@ SchedJob _job(
   memShortWhy: memShortWhy,
   memShortUnits: memShortUnits,
   memShortCongested: memShortCongested,
+  priority: priority,
 );
 
 SchedRunning _run(
@@ -1185,6 +1187,174 @@ void main() {
       expect(ps[0].job, 'small', reason: 'less pending weight');
       expect(ps[1].job, 'big');
       expect(ps.where((SchedPlacement p) => p.job == 'small').length, 2);
+    });
+  });
+
+  group('priority: the merge gate before everyone (SchedPriority)', () {
+    const SchedPriority gate = SchedPriority.gate;
+
+    test('a gate job takes a freed slot before an ordinary one, though it '
+        'has more running and came later', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 3)],
+          <SchedJob>[
+            _job('N', pending: _units(5, 10000)),
+            _job(
+              'G',
+              submittedUs: 100,
+              pending: _units(50, 10000, from: 100),
+              running: 2,
+              priority: gate,
+            ),
+          ],
+          running: <SchedRunning>[
+            _run('g0', 'G', kSchedLocalNode, 0, estMs: 60000),
+            _run('g1', 'G', kSchedLocalNode, 1, estMs: 60000),
+          ],
+        ),
+      );
+      expect(ps.single.job, 'G');
+    });
+
+    test('every free slot goes to the gate while it has work; ordinary '
+        'jobs get what it cannot use', () {
+      // Builds: one unit per batch, so the two gate units take two slots.
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 3)],
+          <SchedJob>[
+            _job('N', kind: SchedJobKind.build, pending: _units(5, 10000)),
+            _job(
+              'G',
+              kind: SchedJobKind.build,
+              submittedUs: 100,
+              pending: _units(2, 10000, from: 100),
+              priority: gate,
+            ),
+          ],
+        ),
+      );
+      expect(
+        <String>[for (final SchedPlacement p in ps) p.job],
+        <String>['G', 'G', 'N'],
+      );
+    });
+
+    test('gate against gate: fairness within the class, nobody starves', () {
+      final List<SchedPlacement> ps = schedPlace(
+        _world(
+          <SchedNode>[_local(slots: 4)],
+          <SchedJob>[
+            _job('G1', pending: _units(100, 10000), priority: gate),
+            _job(
+              'G2',
+              submittedUs: 100,
+              pending: _units(100, 10000, from: 500),
+              priority: gate,
+            ),
+            _job('N', submittedUs: 1, pending: _units(1, 10000, from: 900)),
+          ],
+        ),
+      );
+      expect(ps.where((SchedPlacement p) => p.job == 'G1').length, 2);
+      expect(ps.where((SchedPlacement p) => p.job == 'G2').length, 2);
+    });
+
+    List<SchedPlacement> memory(SchedPriority priority) => schedPlace(
+      _world(
+        <SchedNode>[_local(memBudgetMb: 10000)],
+        <SchedJob>[
+          _job(
+            'R',
+            pending: _units(10, 10000),
+            memMb: 6000,
+            priority: priority,
+          ),
+          _job(
+            'S',
+            submittedUs: 10,
+            pending: <SchedUnit>[_u(1, 1000)],
+            memMb: 3000,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run('x', 'X', kSchedLocalNode, 0, memMb: 6000, estMs: 600000),
+        ],
+      ),
+    );
+
+    test('a gate job blocked by this machine\'s memory reserves at once, '
+        'without the kSchedReserveAfter clock', () {
+      expect(memory(SchedPriority.normal).single.job, 'S');
+      expect(memory(gate), isEmpty);
+    });
+
+    test('an ordinary job\'s reservation never holds memory against the '
+        'gate', () {
+      final SchedWorld world = _world(
+        <SchedNode>[_local(memBudgetMb: 10000)],
+        <SchedJob>[
+          _job(
+            'R',
+            pending: _units(10, 10000),
+            memMb: 8000,
+            blockedSinceUs: _now - 10 * 60 * _sec,
+          ),
+          _job(
+            'G',
+            submittedUs: 10,
+            pending: <SchedUnit>[_u(1, 1000)],
+            memMb: 4000,
+            priority: gate,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run('x', 'X', kSchedLocalNode, 0, memMb: 3000, estMs: 600000),
+        ],
+      );
+      expect(schedPlace(world).single.job, 'G');
+    });
+
+    test('gate against gate: the earlier gate\'s reservation holds against '
+        'a later one', () {
+      final SchedWorld world = _world(
+        <SchedNode>[_local(memBudgetMb: 10000)],
+        <SchedJob>[
+          _job('G1', pending: _units(10, 10000), memMb: 6000, priority: gate),
+          _job(
+            'G2',
+            submittedUs: 10,
+            pending: <SchedUnit>[_u(100, 1000)],
+            memMb: 3000,
+            priority: gate,
+          ),
+        ],
+        running: <SchedRunning>[
+          _run('x', 'X', kSchedLocalNode, 0, memMb: 6000, estMs: 600000),
+        ],
+      );
+      expect(schedPlace(world), isEmpty);
+      final SchedNodeWait w = schedWaits(world, 'G2').single;
+      expect(w.kind, SchedWaitKind.memory);
+      expect(w.why, contains('6000 MB held for a job ahead of it'));
+    });
+
+    test('schedEta counts the gate ahead of an ordinary job', () {
+      final SchedWorld world = _world(
+        <SchedNode>[_local(slots: 1)],
+        <SchedJob>[
+          _job('N', pending: <SchedUnit>[_u(1, 60000)]),
+          _job(
+            'G',
+            submittedUs: 100,
+            pending: <SchedUnit>[_u(2, 60000)],
+            priority: gate,
+          ),
+        ],
+      );
+      expect(schedEta(world, 'G'), isNull, reason: 'starts now');
+      expect(schedEta(world, 'N'), const Duration(seconds: 60));
     });
   });
 

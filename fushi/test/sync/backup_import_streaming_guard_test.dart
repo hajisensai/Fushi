@@ -10,6 +10,7 @@
 // 态画红色错误图标。本文件用源码扫描锁住这些接线。
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../helpers/dart_decl_ast.dart';
@@ -125,23 +126,24 @@ void main() {
         schema.bodyCode('_import', owner: '_BackupImportWidgetState'),
         contains('runBackupImportFlowForFile('),
       );
-      final String importBody = schema.declarationCode(
-        'runBackupImportFlowForFile',
-      );
-      final int catchIdx = importBody.indexOf('} catch (e) {');
-      expect(catchIdx, greaterThan(0));
-      // catch 分支（失败）必须切失败态。
+      // runBackupImportFlowForFile 只占恢复流程再委托，整段编排在 _runBackupImportFlow。
+      final FunctionBody flow = schema.body('_runBackupImportFlow');
+      // catch 分支（失败）必须切失败态（validate 阶段的 catch 不重启、不算，要求至少一个
+      // catch 里调 failBackupImport）。
       expect(
-        importBody.substring(catchIdx).contains('appModel.failBackupImport('),
+        nodesOf<CatchClause>(flow).any(
+          (CatchClause c) => callsNamed(c.body, 'failBackupImport').isNotEmpty,
+        ),
         isTrue,
         reason: '导入失败必须切 failed 态，根治「失败却显绿✓成功」',
       );
-      // 成功路径仍显成功文案。G11-4 起与「有复习数据没并入」的文案三元二选一，正则里的词边界让带后缀的
+      // 成功路径仍显成功文案。G11-4 起与「有复习数据没并入」的文案三元二选一，词边界让带后缀的
       // 那条不算数。
       expect(
-        RegExp(
-          r'completeBackupImport\(\s*[^;]*\bt\.backup_import_success\b[^;]*\);',
-        ).hasMatch(importBody),
+        callsNamed(flow, 'completeBackupImport').any(
+          (Expression c) =>
+              RegExp(r'\bt\.backup_import_success\b').hasMatch(c.toSource()),
+        ),
         isTrue,
       );
     });

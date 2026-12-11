@@ -9,6 +9,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
+import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
@@ -164,7 +165,12 @@ import 'package:fushi_engine/media/kavita/kavita_models.dart'
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebViewState, MinePopupResult;
 import 'package:fushi/src/profile/profile_view_model.dart';
+import 'package:fushi/src/profile/book_profile_context.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/profile/combo/work_combo_panel.dart'
+    show showWorkComboDialog, workComboToolbarItem;
+import 'package:fushi/src/pages/implementations/profile_management_page.dart'
+    show askWorkComboSaveAsName;
 import 'package:fushi/src/reader/audio_highlight_style.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
 import 'package:fushi/src/reader/font_vertical_baseline_flag.dart';
@@ -940,6 +946,7 @@ ${webViewEventBridgeScript(envelope: (doc: documentId, gen: navigationGeneration
   //
   // BUG-1745：改动前这里是手抄的第二份实现（旧的「轴」判据、只传 2 个参数），
   // 于是触摸板聚合闸门只修好了正文侧，双页模式上下滑一次照样翻 3 页。
+$kFushiTouchTrackerJs
 ${ReaderEngineAssets.file('wheel_paged')}
   document.addEventListener('wheel', function(e){
     window.__fushiPagedWheel.handleTick(e);
@@ -949,18 +956,28 @@ ${ReaderEngineAssets.file('wheel_paged')}
   // invertSwipeDirection 把 left/right 折成 forward/backward）。
   var _swipeStartX = 0, _swipeStartY = 0, _swipeStartAt = 0, _swipeTracking = false;
   var _swipeDoneAt = 0;
+  // 单指按 identifier 认，不看 touches.length（墨水屏滞留幽灵触点，反馈 EETUnwU_ga）。
+  var _swipeTid = null;
   document.addEventListener('touchstart', function(e){
-    if (!e.touches || e.touches.length !== 1) { _swipeTracking = false; return; }
-    _swipeStartX = e.touches[0].clientX;
-    _swipeStartY = e.touches[0].clientY;
+    var st = window.__fushiTouch.begin(e);
+    if (!st) return;
+    if (window.__fushiTouch.multi(e, st.identifier)) { _swipeTracking = false; return; }
+    _swipeTid = st.identifier;
+    _swipeStartX = st.clientX;
+    _swipeStartY = st.clientY;
     _swipeStartAt = Date.now();
     _swipeTracking = true;
   }, {passive: true});
+  document.addEventListener('touchmove', function(e){
+    window.__fushiTouch.track(e);
+    if (_swipeTracking && window.__fushiTouch.multi(e, _swipeTid)) _swipeTracking = false;
+  }, {passive: true});
   document.addEventListener('touchend', function(e){
-    if (!_swipeTracking) return;
+    var t = window.__fushiTouch.find(e.changedTouches, _swipeTid);
+    window.__fushiTouch.end(e);
+    if (!_swipeTracking || !t) return;
     _swipeTracking = false;
-    var t = e.changedTouches && e.changedTouches[0];
-    if (!t) return;
+    if (window.__fushiTouch.multi(e, _swipeTid)) return;
     var dx = t.clientX - _swipeStartX;
     var dy = t.clientY - _swipeStartY;
     var absDx = Math.abs(dx), absDy = Math.abs(dy);

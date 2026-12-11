@@ -5,6 +5,10 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
+
+export 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
+
 class KaraokeLyricsAppearance {
   const KaraokeLyricsAppearance({
     this.fontSize = 30,
@@ -15,7 +19,9 @@ class KaraokeLyricsAppearance {
     this.showTranslation = true,
     this.showRomanization = true,
     this.showRuby = true,
-    this.blurInactive = true,
+    this.inactiveLines = KaraokeInactiveLines.blur,
+    this.align = KaraokeLyricsAlign.start,
+    this.syllableHighlight = true,
     this.lineLevelSweep = true,
     this.glow = true,
     this.anchor = 0.38,
@@ -41,8 +47,17 @@ class KaraokeLyricsAppearance {
   final bool showRomanization;
   final bool showRuby;
 
-  /// 非当前行轻模糊。低端机由调用方关；高对比度 / 减弱动态效果 / 墨水屏自动关。
-  final bool blurInactive;
+  /// 非当前行清晰 / 模糊 / 隐藏。模糊在高对比度 / 减弱动态效果 / 墨水屏下自动变清晰。
+  final KaraokeInactiveLines inactiveLines;
+
+  /// 非当前行是否模糊（[inactiveLines] 的一个读法）。
+  bool get blurInactive => inactiveLines == KaraokeInactiveLines.blur;
+
+  /// 对齐：[KaraokeLyricsAlign.start] 跟随对唱分边（左 / 中 / 右），center 一律居中。
+  final KaraokeLyricsAlign align;
+
+  /// 逐字时间轴是否按字擦色；false = 当前行到点整行亮（只对逐字歌词生效）。
+  final bool syllableHighlight;
 
   /// 行级歌词（只有行时间）整行线性擦色估计；false = 到点整行高亮。
   final bool lineLevelSweep;
@@ -61,6 +76,30 @@ class KaraokeLyricsAppearance {
   /// 当前音节上浮像素。
   final double liftPx;
 
+  /// 叠上用户的歌词显示偏好：字号按倍数缩放本外观的基准字号（各布局的基准不同），
+  /// 其余各项直接取偏好。颜色 / 锚点 / 行距这些布局自己的取值原样保留。
+  KaraokeLyricsAppearance withDisplay(KaraokeLyricsDisplay display) =>
+      KaraokeLyricsAppearance(
+        fontSize: fontSize * normalizeMusicLyricsFontScale(display.fontScale),
+        fontWeight: fontWeight,
+        activeColor: activeColor,
+        inactiveColor: inactiveColor,
+        secondaryColor: secondaryColor,
+        showTranslation: display.showTranslation,
+        showRomanization: display.showRomanization,
+        showRuby: display.showRuby,
+        inactiveLines: display.inactiveLines,
+        align: display.align,
+        syllableHighlight: display.syllableHighlight,
+        lineLevelSweep: lineLevelSweep,
+        glow: glow,
+        anchor: anchor,
+        rowSpacing: rowSpacing,
+        horizontalPadding: horizontalPadding,
+        inactiveOpacity: inactiveOpacity,
+        liftPx: liftPx,
+      );
+
   @override
   bool operator ==(Object other) =>
       other is KaraokeLyricsAppearance &&
@@ -72,7 +111,9 @@ class KaraokeLyricsAppearance {
       other.showTranslation == showTranslation &&
       other.showRomanization == showRomanization &&
       other.showRuby == showRuby &&
-      other.blurInactive == blurInactive &&
+      other.inactiveLines == inactiveLines &&
+      other.align == align &&
+      other.syllableHighlight == syllableHighlight &&
       other.lineLevelSweep == lineLevelSweep &&
       other.glow == glow &&
       other.anchor == anchor &&
@@ -91,7 +132,9 @@ class KaraokeLyricsAppearance {
     showTranslation,
     showRomanization,
     showRuby,
-    blurInactive,
+    inactiveLines,
+    align,
+    syllableHighlight,
     lineLevelSweep,
     glow,
     anchor,

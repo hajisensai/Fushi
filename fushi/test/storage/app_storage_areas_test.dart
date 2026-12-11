@@ -7,6 +7,7 @@ import 'package:fushi_core/fushi_core.dart'
         ManagedArea,
         ManagedAreaTable,
         fushiDatabaseFileName,
+        kDatabaseOpenLockFileName,
         kRestorePointsDirName,
         managedLedgerAreaIds;
 import 'package:fushi/src/storage/export_directory.dart'
@@ -411,6 +412,7 @@ void main() {
         'fushi.db.merge-preview-src',
         'fushi.db.restore-src',
         'fushi.db.restore-local',
+        'fushi.db.restore-point-src',
         'fushi.db.restore-probe',
         'fushi.db.merge-src.probe',
         'srs.db.restore-new',
@@ -472,6 +474,11 @@ void main() {
       'srs4.db': (StorageCategoryId.database, StorageEntryDeletability.no),
       'srs.db': (StorageCategoryId.database, StorageEntryDeletability.no),
       'local_audio_migration.lock': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      // 开库 / 换库锁（fushi_core `database_swap.dart`）。
+      kDatabaseOpenLockFileName: (
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),

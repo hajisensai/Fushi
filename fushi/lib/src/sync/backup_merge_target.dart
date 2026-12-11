@@ -136,7 +136,15 @@ enum BackupMergeScratchTable implements BackupMergeWriteTarget {
   gameAmbiguous('merge_game_ambiguous', 'src_id TEXT PRIMARY KEY'),
 
   /// 这次要整份换成员的歌单 uid。
-  musicPlaylists('merge_music_pl', 'uid TEXT PRIMARY KEY');
+  musicPlaylists('merge_music_pl', 'uid TEXT PRIMARY KEY'),
+
+  /// src `profiles.id` → 本机对应的 Profile id；`is_new` = 这份是合并时新建的（本机原先
+  /// 没有对应的）。
+  profileMap(
+    'merge_profile_map',
+    'src_id INTEGER PRIMARY KEY, dst_id INTEGER NOT NULL, '
+        'is_new INTEGER NOT NULL',
+  );
 
   const BackupMergeScratchTable(this.name, this.columns);
 

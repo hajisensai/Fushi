@@ -11,6 +11,7 @@ import 'package:fushi/src/diagnostics/jank_black_box.dart'
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi/src/platform/desktop/window_fullscreen_lease.dart';
 
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/focus_navigation_shortcuts.dart';
@@ -858,6 +859,9 @@ Future<bool?> _resolveWindowsFullscreen(bool fullscreen) async {
 /// Sets the desktop window fullscreen state through the platform's single
 /// native-window owner and returns the resulting state. Mobile returns null.
 Future<bool?> setDesktopWindowFullscreen(bool fullscreen) async {
+  // BUG-6025：租约之外改了窗口全屏，视频页的全屏租约就此放手——此后视频页退全屏不再
+  // 把窗口切回去（窗口态归这次写入方，见 [WindowFullscreenLease]）。
+  WindowFullscreenLease.supersede();
   try {
     if (Platform.isMacOS) {
       final bool current = await WindowManipulator.isWindowFullscreened();

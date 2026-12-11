@@ -474,13 +474,20 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     }
   }
 
-  /// 章节式互联漫画的每章阅读进度 live sweep（拍板 design-ic-manga-chapter-progress，反馈
-  /// 2bNEiehLgw）：书进度阶段把这类书排除在外（书级位置不带章身份，BUG-5352），它们的进度在
-  /// `manga_chapter_states`，这里逐本按章 LWW（[InterconnectMangaChapterSync.syncOne]）。
+  /// 章节式漫画的每章阅读进度 live sweep（拍板 design-ic-manga-chapter-progress，反馈 2bNEiehLgw）：
+  /// 书进度阶段不带章身份（BUG-5352），这类书的进度在 `manga_chapter_states`，这里逐本按章 LWW。两类书：
+  /// - 章节式互联漫画（[InterconnectMangaChapterSync.syncOne]）：host 本来就有这本书；
+  /// - 在线源章节式漫画（[progressOnlyEligibleMangaChapters]，Mihon / 网页，
+  ///   [InterconnectMangaChapterSync.syncProgressOnly]）：host 书库有同键作品就对它，没有就对 host 替
+  ///   配对设备记着的 progress-only 章记录（拍板台 pr4665-chain，设计稿 2026-11-28 §7）。
   ///
-  /// 本机没有章节式互联漫画时不发任何请求。有的话先看本轮 host 的能力表（整轮至多一次请求，与其它
-  /// 维度共用）：老 host 不报 [kMangaChapterProgressCapability] → 静默跳过（拍板：老 host 不提示）；
-  /// 不逐本打一串 404。能力表读不到（网络 / 鉴权）记一条错误、本阶段结束。
+  /// 两类都没有时不发任何请求。有的话先看本轮 host 的能力表（整轮至多一次请求，与其它维度共用）：
+  /// - 老 host 不报 [kMangaChapterProgressCapability] → 互联漫画静默跳过（拍板：老 host 不提示）；
+  /// - 不报 [HostCapability.progressOnlyMangaChapters] → 在线源漫画不发请求（老 host 可能把 PUT 当
+  ///   WebDAV 写文件）；本机这类书确有章进度时记一条「对端缺能力」（一轮一条，与书 / 有声书 / 视频的
+  ///   progress-only 同一口径）。
+  /// 不逐本打一串 404。能力表读不到（网络 / 鉴权）照抛给阶段执行器。host 记录已满的拒建记进
+  /// [SyncRunReport.noteProgressOnlyLimitReached]。
   ///
   /// 每本在自己的书锁里做，与退出书的单本同步互斥；逐本错误进 [report.errors] 不中断整体，会话中途
   /// 换了 host 本阶段就此结束。
@@ -488,14 +495,43 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
+    final List<EpubBookRow> interconnect = <EpubBookRow>[];
+    final List<EpubBookRow> online = <EpubBookRow>[];
+    for (final EpubBookRow book in await _db.getAllEpubBooks()) {
+      if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
+        interconnect.add(book);
+      } else if (progressOnlyEligibleMangaChapters(book)) {
+        online.add(book);
+      }
+    }
+    if (interconnect.isEmpty && online.isEmpty) return;
+    final HostCapabilities capabilities = await _roundHostCapabilities(
+      report,
+      backend,
+    );
+    final bool hostHasChapterRoute = capabilities.declaresModule(
+      kMangaChapterProgressCapability,
+    );
+    final HostCapabilityState recordsState = capabilities.stateOf(
+      HostCapability.progressOnlyMangaChapters,
+    );
+    final bool hostKeepsRecords =
+        hostHasChapterRoute && recordsState == HostCapabilityState.supported;
+    if (online.isNotEmpty && !hostKeepsRecords) {
+      final Set<String> withStates = await _db.getMangaChapterStateBookUids();
+      if (online.any((EpubBookRow b) => withStates.contains(b.uid))) {
+        _notePeerGapFromState(
+          report,
+          SyncPeerGapDimension.progressOnlyMangaChapters,
+          recordsState,
+        );
+      }
+    }
     final List<EpubBookRow> books = <EpubBookRow>[
-      for (final EpubBookRow book in await _db.getAllEpubBooks())
-        if (InterconnectMangaChapterSync.syncsChapterProgress(book)) book,
+      if (hostHasChapterRoute) ...interconnect,
+      if (hostKeepsRecords) ...online,
     ];
     if (books.isEmpty) return;
-    final HostCapabilities capabilities;
-    capabilities = await _roundHostCapabilities(report, backend);
-    if (!capabilities.declaresModule(kMangaChapterProgressCapability)) return;
     final InterconnectMangaChapterSync sync = InterconnectMangaChapterSync(
       db: _db,
       backend: backend,
@@ -514,7 +550,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         await syncResourceLocks.withResources(
           <String>{syncBookResource(book.bookKey)},
           () async {
-            final MangaChapterSyncStep step = await sync.syncOne(book);
+            final MangaChapterSyncStep step =
+                InterconnectMangaChapterSync.syncsChapterProgress(book)
+                ? await sync.syncOne(book)
+                : await sync.syncProgressOnly(
+                    book,
+                    hostKeepsRecords: () async => true,
+                  );
+            if (step.limitReached) report.noteProgressOnlyLimitReached();
             if (step.pulled > 0) {
               // 书架的在线漫画进度按章 `readAt` 算，落了章就要刷新。
               report.localBookProgressPulled++;

@@ -245,7 +245,8 @@ class SrsBrowseRow {
 
   /// 主卡此刻的可提取度（0..1）：FSRS 遗忘曲线（卡所在牌组排程配置的记忆算法与参数）× 距上次复习的天数。
   /// 新卡、没有稳定度或没有上次复习时刻 null。按 RWKV 回忆率排队的复习卡（[due] 是 [SrsBrowseDueByRecall]）给 RWKV
-  /// 此刻的回忆率（[SrsCollection.instantRecallNow]，与统计页同一来源；决定它出不出的是这个数），RWKV 打不了分时 null。
+  /// 此刻的回忆率（浏览内核按需向库要，按 RWKV 日志版本 + 1 分钟时间桶缓存，见 `SrsDbStore.browseCommand`；与统计页
+  /// 同一来源，决定它出不出的是这个数），RWKV 打不了分时 null。
   final double? retention;
 
   /// 笔记添加时刻（毫秒）。
@@ -467,7 +468,8 @@ class SrsBrowseResultGone implements Exception {
 
 /// 浏览会话查询的上下文：笔记类型（字段、别名、模板）、牌组有效全名与是否按 RWKV 回忆率排队、此刻与日界、
 /// RWKV 此刻会出的卡（[rwkvInstant] 为假时不带：`is:due` 照存下的到期日，AnkiConnect 的口径）。只与笔记类型 /
-/// 牌组数有关（RWKV 那份与它的到期卡数有关）。影响原生语料结构的部分（笔记类型、牌组名与排队方式）两种口径
+/// 牌组数有关（RWKV 那份与它的到期卡数有关）。**不带** RWKV 此刻的回忆率：那份由浏览内核在真用到保持率时按需向库
+/// 要（[SrsCollection.browseCommand]，BUG-5999），取上下文不打分。影响原生语料结构的部分（笔记类型、牌组名与排队方式）两种口径
 /// 相同，浏览页与 AnkiConnect 交替查询不会让语料重建。
 Future<Map<String, Object?>> srsBrowseContext(
   SrsCollection store, {
@@ -484,12 +486,6 @@ Future<Map<String, Object?>> srsBrowseContext(
       (!rwkvInstant || instant != null) && store.instantActiveFor(tree, deckId);
   // 牌组已不存在的卡归默认牌组（与排程配置同一判据）：显示为默认牌组、`deck:Default` 能筛到（BUG-3617）。
   const String missing = '\u0000';
-  // 按回忆率排队的复习卡的保持率用 RWKV 此刻的回忆率（与统计页同一来源）；只有确有这种牌组时才打分。
-  final Map<String, double>? recallNow =
-      instant != null &&
-          (tree.decks.any((SrsDeckView d) => recall(d.id)) || recall(missing))
-      ? await store.instantRecallNow()
-      : null;
   return <String, Object?>{
     'now': nowMs,
     'utcOff': day.utcOffsetMin,
@@ -531,11 +527,6 @@ Future<Map<String, Object?>> srsBrowseContext(
     ],
     ...srsBrowseModels(tree, store.defaultDeckId),
     if (instant != null) 'instant': instant.toList(),
-    if (recallNow != null)
-      'recall': <String, Object?>{
-        'ids': recallNow.keys.toList(),
-        'r': recallNow.values.toList(),
-      },
   };
 }
 

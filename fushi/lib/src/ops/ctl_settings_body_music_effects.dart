@@ -1,12 +1,11 @@
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_audio_effects.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
 
 /// 音效页（「音乐 › 音效」，正文是自绘的曲线 / 竖推子，走 body 逃生口）在控制通道上的
 /// 条目。读写与页面同一处：`MusicHost.musicAudioEffects` / `MusicHost.setMusicAudioEffects`
@@ -21,10 +20,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 List<CtlBodyPage> buildCtlMusicEffectsBodyPages() => <CtlBodyPage>[
   CtlBodyPage(
     breadcrumb: '${t.nav_music} › ${t.music_effects_title}',
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.music,
-      c.appModel.moduleVisibility,
-    ),
+    requiresModules: const <ModuleId>[ModuleId.music],
     items: <SettingsItem>[
       SettingsSwitchItem(
         id: 'music.effects.enabled',

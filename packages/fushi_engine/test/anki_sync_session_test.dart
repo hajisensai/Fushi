@@ -6,6 +6,7 @@ import 'package:fushi_engine/anki_sync/anki_sync_session.dart';
 import 'package:fushi_engine/anki_sync/fushi_anki_sync_client.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/poll_until.dart';
 
 /// 服务器上的库：note id → 首字段。
 class _Server {
@@ -276,12 +277,8 @@ void main() {
     });
 
     /// 等后台自动同步（Timer + 文件 IO）跑到 [done] 成立。
-    Future<void> until(bool Function() done) async {
-      for (int i = 0; i < 500 && !done(); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      expect(done(), isTrue);
-    }
+    Future<void> until(bool Function() done) =>
+        pollUntil(done, reason: '后台自动同步到位');
 
     int syncCalls() =>
         helper.calls.where((String c) => c.startsWith('sync')).length;

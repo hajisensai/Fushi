@@ -1806,6 +1806,49 @@ extension _ReaderChrome on _ReaderFushiPageState {
     _ => 1,
   };
 
+  /// 顶栏「⋯」里恒在的「本作品配置：…」（拍板台 design-avatar-combo-placement ④）：这本书此刻按
+  /// 哪几层绑定的哪份组合解析，点开是这部作品的最终生效值表（[showWorkComboDialog]）。解析入参取
+  /// 本页进作品会话时登记的那份（[WorkProfileScope.contextOf]），不在这里另判媒体类型 / 语言。
+  FushiToolbarItem? _workComboMenuItem() {
+    final WorkProfileScope scope = WorkProfileScope.instance;
+    final WorkComboContext? work = scope.contextOf(this);
+    final ProfileUiState profiles = ref.read(profileViewModelProvider);
+    return workComboToolbarItem(
+      work: work,
+      layers: scope.sessionOf(this)?.layers ?? const {},
+      listedNames: <int, String>{
+        for (final ProfileRow p in profiles.profiles) p.id: p.name,
+      },
+      defaultName: profiles.activeProfile?.name ?? '',
+      onOpen: () {
+        if (work == null) return;
+        unawaited(
+          showWorkComboDialog(
+            context,
+            editing: ref.read(profileViewModelProvider.notifier),
+            work: work,
+            title: _session.book?.title ?? '',
+            askName: askWorkComboSaveAsName,
+          ),
+        );
+      },
+    );
+  }
+
+  /// 桌面顶栏的 ⋮：布局「更多」槽（[_overflowControlActions]）之后跟恒在的「本作品配置」
+  /// （[_workComboMenuItem]）。悬浮顶栏把后者放进 `menu:` 固定区，两处取的是同一个来源。
+  List<ReaderHeaderAction> _desktopHeaderOverflowActions() =>
+      <ReaderHeaderAction>[
+        ..._overflowControlActions(),
+        if (_workComboMenuItem() case final FushiToolbarItem combo)
+          ReaderHeaderAction(
+            key: combo.key,
+            icon: combo.icon,
+            label: combo.label,
+            onPressed: combo.onPressed,
+          ),
+      ];
+
   FushiToolbarItem _toolbarItem(ReaderHeaderAction a) => FushiToolbarItem(
     icon: a.icon,
     label: a.label,
@@ -3334,7 +3377,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
           ],
           // 布局的「更多」槽（2026-10 精简：中频按钮）恒在 ⋮ 菜单；「跳转记录」是
           // 布局里的一颗按钮（[ReaderControlItem.jumpHistory]），不再另外追加。
-          overflowActions: _overflowControlActions(),
+          overflowActions: _desktopHeaderOverflowActions(),
         ),
       ),
     );
@@ -3397,6 +3440,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
               for (final ReaderHeaderAction a in _overflowControlActions())
                 _toolbarItem(a),
             ],
+            menu: <FushiToolbarItem>[?_workComboMenuItem()],
             colors: _floatingToolbarColors(),
           ),
         ),

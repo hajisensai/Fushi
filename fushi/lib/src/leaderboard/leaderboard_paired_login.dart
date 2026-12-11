@@ -22,6 +22,8 @@ import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/interconnect_host_fanout.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -119,7 +121,15 @@ class LeaderboardPairedLogin {
       final int now = _clockMs();
       final int? next = _nextAttemptAt;
       if (next != null && now < next) return null;
-      if (!await _repo.isLeaderboardFollowPairedLoginEnabled()) return null;
+      // 开关在互联页「使用主机的能力」区，随本机是不是互联 client 显隐；运行时读同一个判据
+      // （[kInterconnectClientApplicability]）：互联关着 / 没有已配对的 host 时存着的开关不起作用。
+      if (!kInterconnectClientApplicability.effective<bool>(
+        await loadSyncApplicabilityInputs(_repo),
+        stored: await _repo.isLeaderboardFollowPairedLoginEnabled(),
+        inert: false,
+      )) {
+        return null;
+      }
       if (!await _service.canFollowPairedLogin()) return null;
       // 没有已启用的配对对端：不算失败，也不退避（只读了本地配置）。
       if (!(await _repo.getFushiClientUrls()).any(

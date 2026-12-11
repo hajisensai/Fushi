@@ -17,6 +17,8 @@ import 'package:fushi/src/models/preference_keys.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
+import 'package:fushi/src/profile/combo/combo_editing.dart'
+    show WorkComboContext;
 import 'package:fushi/src/profile/combo/combo_repository.dart'
     show ComboScope, SettingKey;
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
@@ -28,6 +30,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 export 'package:fushi/src/models/preference_keys.dart'
     show kWorkProfileSessionPrefKey;
+export 'package:fushi/src/profile/combo/combo_editing.dart'
+    show WorkComboContext;
 
 /// 把一条作品级配置设置写回它所属配置（Profile）的持久层；[raw] 为 null = 删除。
 typedef WorkProfilePrefWriter =
@@ -213,6 +217,11 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   /// 已发起进入、视图尚未解析完的持有者：解析期间持有者就离开了，迟到的视图不得再装上。
   final Set<Object> _pending = Set<Object>.identity();
 
+  /// 持有者 → 它进入作品会话时的解析入参（[enterCombos] 给了才有）。会话为 null（作品没有不同于
+  /// 激活配置的绑定）时也留着：「本作品配置」此时显示跟随默认，生效值表照样按它打开。
+  final Map<Object, WorkComboContext> _contexts =
+      Map<Object, WorkComboContext>.identity();
+
   /// [leaveWhen] 挂的结束监听（持有者 → 撤监听）。
   final Map<Object, VoidCallback> _endWatchers =
       Map<Object, VoidCallback>.identity();
@@ -300,6 +309,17 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
 
   /// 当前生效的会话；null = 没有打开的作品带着作品级配置。
   WorkProfileSession? get active => _sessions.isEmpty ? null : _sessions.last;
+
+  /// [owner] 进入作品会话时登记的解析入参；没进过 / 已离开时 null。
+  WorkComboContext? contextOf(Object owner) => _contexts[owner];
+
+  /// [owner] 的会话（不一定是最近进入、此刻生效的那层）；作品跟随默认时 null。
+  WorkProfileSession? sessionOf(Object owner) {
+    for (final WorkProfileSession s in _sessions) {
+      if (identical(s.owner, owner)) return s;
+    }
+    return null;
+  }
 
   /// 本机查词应按哪份配置的视图过滤词典；null = App 当前生效的词典设置。
   ProfileSettingsView? get lookupView => active?.view;
@@ -434,8 +454,10 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     required Object owner,
     required ProfileRepository repository,
     required Future<Map<ComboScope, int>> Function() resolveLayers,
+    WorkComboContext? context,
   }) async {
     begin(owner);
+    if (context != null) _contexts[owner] = context;
     WorkProfileSession? session;
     try {
       final WorkComboView? combo = await repository.loadWorkComboView(
@@ -515,6 +537,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   /// [owner] 离开作品：撤掉它的会话（不在栈顶也照撤）。
   void leave(Object owner) {
     _pending.remove(owner);
+    _contexts.remove(owner);
     final VoidCallback? unwatch = _endWatchers.remove(owner);
     unwatch?.call();
     final WorkProfileSession? before = active;
@@ -543,6 +566,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     }
     _endWatchers.clear();
     _pending.clear();
+    _contexts.clear();
     final bool hadSession = _sessions.isNotEmpty;
     _sessions.clear();
     writeRevision.value = 0;

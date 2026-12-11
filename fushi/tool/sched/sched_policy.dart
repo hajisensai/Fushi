@@ -33,6 +33,10 @@
 //    (worker_proc.sh wp_mem_admit); worktreeExclusive local tasks of the
 //    same worktree never overlap. [schedWaits] says which of these keeps a
 //    job off each node, for its queued line.
+//  - Priority: jobs of a higher class (SchedJob.priority, SchedPriority:
+//    the merge gate's `gate` above everyone's `normal`) are served before
+//    any job of a lower class -- every slot that frees goes to them first;
+//    nothing running is preempted. Fairness applies within a class.
 //  - Fairness: repeatedly pick the job with the fewest running
 //    (non-speculative) batches, then the least pending weight, then the
 //    earliest submission, and give it its best feasible slot. A job no node
@@ -58,9 +62,13 @@
 //    its unhealthyWhy), so it takes no batch at all.
 //  - Memory reservation: a job whose next unit was first blocked by this
 //    machine's memory longer than [kSchedReserveAfter] ago
-//    ([schedBlockedSince])
+//    ([schedBlockedSince]), and a gate job the moment this machine's
+//    memory is what keeps it off here ([_Round.memoryBlockedHere]),
 //    reserves its memMb: other jobs may then take local capacity only
-//    within budget - reserved.
+//    within budget - reserved. Reservations hold against the jobs behind
+//    the reserving one ([_Round.holdsAgainst]): a lower class always, the
+//    same class when it does not reserve or reserved later; a lower class's
+//    reservation never holds against a higher one.
 //  - Speculation: when a job has nothing pending and a task of it is
 //    expected ([schedExpectedEndUs]: a straggler far past its estimate
 //    needs as long again) to need more than [kSchedSpeculateMinMs] more, and a feasible
@@ -716,7 +724,7 @@ typedef _Slot = ({int slot, bool light});
       kind: SchedWaitKind.memory,
       why:
           '$taken/$budget MB booked, needs $need MB'
-          '${reservedMb > 0 ? ' ($reservedMb MB held for a job waiting longer)' : ''}',
+          '${reservedMb > 0 ? ' ($reservedMb MB held for a job ahead of it)' : ''}',
     );
   }
   return null;
@@ -942,10 +950,29 @@ class _Round {
     }
     final int after = kSchedReserveAfter.inMicroseconds;
     for (final _JobState s in states) {
+      if (s.pending.isEmpty) continue;
       final int? since = s.job.blockedSinceUs;
-      s.reserving =
-          since != null && s.pending.isNotEmpty && world.nowUs - since > after;
+      s.reserving = switch (s.job.priority) {
+        SchedPriority.gate => memoryBlockedHere(s),
+        SchedPriority.normal => since != null && world.nowUs - since > after,
+      };
     }
+  }
+
+  /// Whether this machine's memory, and nothing else, keeps [s] off it now:
+  /// it may run here, a unit of it is eligible, a slot is free, and what
+  /// is booked leaves no room for one batch of it (no reservation counted:
+  /// what really runs). A gate job reserves on that alone; a normal one
+  /// only once the daemon's clock ([schedBlockedSince]) has run past
+  /// [kSchedReserveAfter].
+  bool memoryBlockedHere(_JobState s) {
+    for (final SchedNode n in world.nodes) {
+      if (!n.local) continue;
+      if (_nodeBar(s.job, n, now: true) != null) return false;
+      if (eligibleOn(s, n).isEmpty) return false;
+      return _slotBar(s.job, n, runs, 0)?.kind == SchedWaitKind.memory;
+    }
+    return false;
   }
 
   final SchedWorld world;
@@ -953,23 +980,37 @@ class _Round {
   final List<_Run> runs;
   final List<_JobState> states;
 
-  /// Memory [s] must leave free on this machine ([local]): what reserving
-  /// jobs hold, minus its own and those blocked after it (the earliest
-  /// blocked goes first). A job past this machine's limit holds nothing: it
-  /// can never run here.
+  /// Memory [s] must leave free on this machine ([local]): what the
+  /// reserving jobs that hold against it ([holdsAgainst]) hold. A job past
+  /// this machine's limit holds nothing: it can never run here.
   int reservedFor(_JobState s, SchedNode local) {
     int sum = 0;
     for (final _JobState r in states) {
       if (!r.reserving || identical(r, s)) continue;
       if (_memoryLimitBar(r.job, local) != null) continue;
-      if (s.reserving && !_blockedBefore(r.job, s.job)) continue;
+      if (!holdsAgainst(r, s)) continue;
       sum += r.job.bookMbOn(local);
     }
     return sum;
   }
 
-  static bool _blockedBefore(SchedJob a, SchedJob b) {
-    final int c = a.blockedSinceUs!.compareTo(b.blockedSinceUs!);
+  /// Whether reserving [r]'s memory is kept free from [s]: [r] is of a
+  /// higher class; or of the same one and [s] does not reserve, or reserved
+  /// after it (gate: submitted later -- gates go in their order of arrival;
+  /// normal: blocked later, [SchedJob.blockedSinceUs]). Never from a job of
+  /// a higher class: the gate is not held off by an ordinary job's claim.
+  static bool holdsAgainst(_JobState r, _JobState s) {
+    final int byClass = r.job.priority.index.compareTo(s.job.priority.index);
+    if (byClass != 0) return byClass > 0;
+    if (!s.reserving) return true;
+    return _reservedBefore(r.job, s.job);
+  }
+
+  static bool _reservedBefore(SchedJob a, SchedJob b) {
+    final int c = switch (a.priority) {
+      SchedPriority.gate => a.submittedUs.compareTo(b.submittedUs),
+      SchedPriority.normal => a.blockedSinceUs!.compareTo(b.blockedSinceUs!),
+    };
     return c != 0 ? c < 0 : a.id.compareTo(b.id) < 0;
   }
 
@@ -1079,8 +1120,11 @@ class _Round {
     }
   }
 
+  /// Class first ([SchedPriority], higher first), then fairness within it.
   static int _fairOrder(_JobState a, _JobState b) {
-    int c = a.batches.compareTo(b.batches);
+    int c = b.job.priority.index.compareTo(a.job.priority.index);
+    if (c != 0) return c;
+    c = a.batches.compareTo(b.batches);
     if (c != 0) return c;
     c = a.pendingMs.compareTo(b.pendingMs);
     if (c != 0) return c;
@@ -1230,6 +1274,10 @@ SchedJob _jobWith(
   prepareKey: j.prepareKey,
   blockedSinceUs: j.blockedSinceUs,
   runningUnits: runningUnits,
+  memShortWhy: j.memShortWhy,
+  memShortUnits: j.memShortUnits,
+  memShortCongested: j.memShortCongested,
+  priority: j.priority,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

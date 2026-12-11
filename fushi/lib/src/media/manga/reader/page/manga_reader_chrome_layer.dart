@@ -127,6 +127,10 @@ abstract interface class MangaReaderChromeHost {
   /// 跳转记录：顶栏图标、「⋯」入口、滑块刻度。
   List<FushiToolbarItem> chromeHostJumpToolbarItems();
   MangaChromeAction? chromeHostJumpHistoryMenuAction();
+
+  /// 「⋯」里恒在的「本作品配置：…」（拍板台 design-avatar-combo-placement ④）；没进作品会话或
+  /// 只有一份配置且没有绑定时 null。
+  MangaChromeAction? chromeHostWorkComboMenuAction();
   ({List<double> back, List<double> forward})? chromeHostJumpMarks();
 
   /// 第 [pageIndex] 页的本地缩略图（拖动气泡）。
@@ -389,6 +393,8 @@ class MangaReaderChromeLayer extends StatelessWidget {
             case final MangaChromeAction a)
           a,
         ...plan.overflow,
+        if (host.chromeHostWorkComboMenuAction() case final MangaChromeAction a)
+          a,
       ],
       jumpItems: host.chromeHostJumpToolbarItems(),
     );

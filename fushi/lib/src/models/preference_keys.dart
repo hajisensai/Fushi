@@ -118,6 +118,22 @@ const String kAiAgentWebSearchPref = 'ai_agent_web_search';
 const String kAiAgentWebSearchAllow = 'allow';
 const String kAiAgentWebSearchOff = 'off';
 
+/// String：自动备份间隔（`off` / `daily` / `every3Days` / `weekly`，缺省 `daily`，D1）。
+const String kAutoBackupIntervalPrefKey = 'auto_backup_interval';
+
+/// int：自动备份的偏好时刻（当天第几分钟，0..1439）；缺键 / -1 = 不指定，按间隔从上次算。
+const String kAutoBackupTimePrefKey = 'auto_backup_time';
+
+/// String（JSON 字符串数组，`BackupCategory.name`）：自动备份带哪些**文件树**（只认
+/// `kBackupFileCategories`；老版本存下的数据类别读时丢掉，数据恒在整库里）；缺键 = 默认（字体）。
+const String kAutoBackupCategoriesPrefKey = 'auto_backup_categories';
+
+/// bool（缺省 false，D2）：自动备份带不带复习媒体（卡片图片 / 音频）。
+const String kAutoBackupSrsMediaPrefKey = 'auto_backup_srs_media';
+
+/// String（缺省空 = 默认还原点目录）：桌面端自定义的自动备份文件夹（绝对路径）。
+const String kAutoBackupFolderPrefKey = 'auto_backup_folder';
+
 /// 只登记了名字的存量静态键（默认策略，只减不增；见文件头）。按字母序。
 const Set<String> kKnownPreferenceKeys = <String>{
   // int（ms，默认 250）：高级制卡句子音频起止微调步长（反馈 3_VB7kAeHj），
@@ -583,8 +599,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String（默认 'pixi'，只在手选时落库；无行 = 跟出厂默认）：歌词页流体背景算法
   // pixi / mesh / classic（MusicLyricsBackdropStyle.prefValue）。
   'music_lyrics_backdrop_style',
-  // bool（默认 true）：歌词页 / MV 结构化歌词里非当前行轻模糊；关掉后上下句保持清晰
-  // （学习时要看前后句，GitHub #3354）。设备本地观感偏好（KaraokeLyricsAppearance.blurInactive）。
+  // bool（默认 true）：旧版「模糊非当前行」开关（GitHub #3354）。已由三态键
+  // `music_lyrics_inactive_lines`（app_pref_keys.dart）取代，只在新键没有行时兼容读取
+  // （true = 模糊，false = 清晰），不再写入。
   'music_lyrics_blur_inactive',
   // String（默认 'split'）：歌词页布局 split（左封面右歌词）/ stage（歌词居中 +
   // 底部停靠条）/ disc（唱片 + 一行歌词）。设备本地观感偏好。

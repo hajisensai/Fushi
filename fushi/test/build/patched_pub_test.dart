@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:test/test.dart';
 
 import '../../tool/patched_pub.dart';
+import '../../tool/test_flow/sha256_hex.dart';
 import '../helpers/real_until.dart';
 import '../helpers/redirection_guard.dart';
 

@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi/src/sync/interconnect_network_check.dart'
+    show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
 
 import 'package:fushi_engine/updates/release_model.dart';
@@ -68,7 +70,8 @@ import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
+import 'package:fushi_srs/fushi_srs.dart'
+    show SrsDayContext, SrsGen4Migration, SrsGenState;
 import 'package:path/path.dart' as path;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:http/http.dart' as http;
@@ -280,6 +283,12 @@ import 'package:fushi_engine/media/discovery/import/discovery_engine_importers.d
 import 'package:fushi/src/ai/agent/ai_agent_assistant_host.dart'
     show AppAssistantHostContext;
 import 'package:fushi/src/sync/backup_service.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart';
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
+import 'package:fushi/src/sync/auto_backup/backup_activity_gate.dart';
+import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart'
+    show RestorePointActionsHost;
 import 'package:fushi_engine/sync/host_jobs/file_content_hash_cache.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/host_identity.dart'
@@ -468,6 +477,21 @@ final Provider<PreferencesRepository> preferencesRepositoryProvider =
         ref,
         ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
       ),
+    );
+
+/// 本代的互联网络检测服务（配对列表仓库 + 偏好仓库，随库会话换代）。打开检测页、弹
+/// 「连不上主机 · 检测网络」提示的调用方读它注入：检测页本身不 import `AppModel`（否则会
+/// 被设置 / 主页 / 助手页拖进大 import 环）。
+final Provider<InterconnectNetworkCheckServices>
+interconnectNetworkCheckServicesProvider =
+    Provider<InterconnectNetworkCheckServices>(
+      (Ref<InterconnectNetworkCheckServices> ref) =>
+          InterconnectNetworkCheckServices(
+            repo: SyncRepository(
+              ref.watch(appProvider.select((AppModel m) => m.database)),
+            ),
+            prefs: ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
+          ),
     );
 
 /// 本代的主题（配色、界面缩放、自定义主题、纸张）。
@@ -828,7 +852,8 @@ class AppModel
         AppAssistantHostContext,
         AppHostSelfUpdaterContext,
         LookupAudioHost,
-        SyncHostContext {
+        SyncHostContext,
+        RestorePointActionsHost {
   /// Platform-specific service implementations, injected at construction.
   @override
   final PlatformServices platformServices;
@@ -1035,7 +1060,12 @@ class AppModel
   /// 直接读 [prefsRepo]（换库窗口里是上一代已装载的值）。
   @override
   @loadState
-  bool get isDatabaseReady => _session?.isOpen ?? false;
+  bool get isDatabaseReady => _databaseSessionOpen;
+
+  /// 这一代库会话还开着：[isDatabaseReady]（装载状态，lint 账本里逐处写理由）与
+  /// [autoBackupDatabaseAvailable] 共用的那一个判据。后者读它而不读 [isDatabaseReady]，不占
+  /// 偏好账本的 ready-check 额度（放行面只减不增）。
+  bool get _databaseSessionOpen => _session?.isOpen ?? false;
 
   /// 打开新的一代：旧的一代必须已经关完（每条换库路径都先 [_closeDatabaseSession]）。
   /// 只在这里登记「每一代都有」的资源；其余绑库资源在各自创建处登记。
@@ -2356,23 +2386,106 @@ class AppModel
   RestorePoint? companionSrsRestorePoint(RestorePoint point) =>
       RestorePointStore(_databaseDirectory.path).companionSrsPoint(point);
 
-  /// 把主库（与同一次更新的复习库）换回 [point]。只在开库被拒 / 失败的专屏上调用：
-  /// 先关掉这一代主库连接（连同登记在它上面的复习库存储；降级时 drift 的后台连接已经
-  /// 开着），再离线换文件；当前的库另存为回滚前还原点。之后由调用方重启 app。换不了时
-  /// 抛出、文件不动（或由下次启动补完）。
+  /// 把 [point] 里的库换回来：主库副本在就换主库（更新前还原点再带上同一次更新的复习库），
+  /// 复习库副本在（操作前还原点）就换复习库。开库被拒 / 失败的专屏与还原点页「替换」都走这里：
+  /// 先关复习库与主库连接（降级时 drift 的后台连接已经开着），再离线换文件；当前的库
+  /// 另存为回滚前还原点。之后由调用方重启 app。换不了时抛出、文件不动（或由下次启动补完）。
+  @override
   Future<void> rollbackToRestorePoint(RestorePoint point) async {
     final RestorePointStore store = RestorePointStore(_databaseDirectory.path);
-    final RestorePoint? srs = store.companionSrsPoint(point);
-    try {
-      await _closeDatabaseSession();
-    } catch (e, stack) {
-      // 关不干净时文件仍被占着：rollback 写日志前的可改名探测会报错、什么都不动。
-      ErrorLogService.instance.log('AppModel.rollback.close', e, stack);
+    final bool hasMain =
+        point.rawDatabasePath(RestorePointDatabase.fushi) != null;
+    final bool hasSrs = point.rawDatabasePath(RestorePointDatabase.srs) != null;
+    final RestorePoint? companion = hasMain && !hasSrs
+        ? store.companionSrsPoint(point)
+        : null;
+    final List<RestorePointRollbackPlan> plans = <RestorePointRollbackPlan>[
+      if (hasMain)
+        RestorePointRollbackPlan(
+          target: point,
+          database: RestorePointDatabase.fushi,
+        ),
+      if (hasSrs)
+        RestorePointRollbackPlan(
+          target: point,
+          database: RestorePointDatabase.srs,
+        )
+      else if (companion != null)
+        RestorePointRollbackPlan(target: companion),
+    ];
+    if (plans.isEmpty) {
+      throw StateError('restore point ${point.id} holds no database copy');
     }
-    await store.rollback(<RestorePointRollbackPlan>[
-      RestorePointRollbackPlan(target: point),
-      if (srs != null) RestorePointRollbackPlan(target: srs),
-    ]);
+    await swapDatabaseFiles<void>((DatabaseSwapLease _) async {
+      await store.rollback(plans);
+    });
+  }
+
+  /// 换掉 / 挪走库文件的流程（降级屏回滚、备份覆盖 / 合并导入、覆盖前快照合并、数据目录
+  /// 迁移）在 app 层的**唯一**入口：关掉本进程这一代库（[closeDatabase]），再经 fushi_core 的
+  /// [runDatabaseSwap] 持换库排他锁跑 [body]——别的进程（Android `:popup` /
+  /// `:second_screen`）还开着库就先结束它们（[registerDatabaseHolderEviction]，主进程初始化时
+  /// 登记），仍有连接开着时抛 [DatabaseSwapBusyException]，[body] 不跑、文件不动。之后由调用方
+  /// 重启 app（本进程的库已关）。守卫 `test/build/database_swap_single_entry_guard_test.dart`。
+  ///
+  /// 关库失败（或超过 [closeTimeout]）只记日志、照常往下走：没关掉的连接本身占着开库共享锁，
+  /// 换库会被拒（[DatabaseSwapBusyException]），文件不动——不会卡死，也不会在开着的库上换。
+  @override
+  Future<T> swapDatabaseFiles<T>(
+    Future<T> Function(DatabaseSwapLease lease) body, {
+    Duration? closeTimeout,
+  }) async {
+    try {
+      final Future<void> closing = _closeDatabaseSession();
+      await (closeTimeout == null ? closing : closing.timeout(closeTimeout));
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'AppModel.swapDatabaseFiles.close',
+        e,
+        stack,
+      );
+    }
+    return runDatabaseSwap<T>(_databaseDirectory.path, body);
+  }
+
+  /// 设置页导出、控制通道导出、自动备份共用的备份服务构造：按树打包的内容由
+  /// [BackupArchiveTree] 从存储区域登记表派生，复习库经 [srsStorageForBackup]。
+  BackupService createBackupService() => BackupService(
+    db: database,
+    dbDirectory: databaseDirectory.path,
+    appVersion: packageInfo.version,
+    srsStorage: srsStorageForBackup,
+  );
+
+  /// 自动备份（定时还原点 + 操作前还原点）：进程级常驻，登记在 [_processLifetime] 上，随
+  /// [dispose] 收尾；首页就绪后 [startAutoBackup] 起调度。
+  late final OwnedSlot<AutoBackupController> _autoBackupSlot =
+      OwnedSlot<AutoBackupController>('autoBackup', (
+        AutoBackupController controller,
+      ) {
+        unregisterAutoBackupController(controller);
+        controller.dispose();
+      });
+
+  @override
+  AutoBackupController get autoBackup => _autoBackupSlot.obtain(
+    _processLifetime,
+    () => AutoBackupController(host: _AppAutoBackupHost(this)),
+  );
+
+  /// 首页就绪后调用（与更新检查同一时机）：起自动备份调度，并让不持有 AppModel 的流程
+  /// （同步对比「用远端」、复习迁移任务）能拍操作前还原点。幂等。
+  void startAutoBackup() {
+    final AutoBackupController controller = autoBackup;
+    controller.start();
+    registerAutoBackupController(controller);
+  }
+
+  /// 写自动备份设置；改了之后立刻按新设置查一次到期（例如从「关」改成「每日」）。
+  Future<void> setAutoBackupSettings(AutoBackupSettings settings) async {
+    await writeAutoBackupSettings(prefsRepo.setPrefs, settings);
+    notifyListeners();
+    unawaited(autoBackup.checkNow());
   }
 
   /// Clears the error state and re-runs [initialise].
@@ -2589,8 +2702,12 @@ class AppModel
   /// `if (!mounted) return` 就把已经打完的 zip 连同分享/另存/成功提示一起丢掉，用户
   /// 看到的是「点一下折叠箭头，备份被取消了」。所有权挪到这里之后，折叠只是不再显示
   /// 进度，任务本身与 UI 生命周期无关。
-  bool _backupExportActive = false;
-  bool get backupExportActive => _backupExportActive;
+  ///
+  /// 锁按持有者凭据记（[BackupActivityGate]）：[beginBackupExport] 返回凭据，[endBackupExport]
+  /// 只放自己的那把。
+  final BackupActivityGate _backupActivity = BackupActivityGate();
+  @override
+  bool get backupExportActive => _backupActivity.exportActive;
 
   /// 打包阶段的确定进度（0..1）；null = 尚未进入打包。准备阶段（VACUUM INTO、按
   /// 分类裁剪行、枚举待打包文件）没有可分的量，UI 此时走不确定动画。与导入侧同理用
@@ -2599,11 +2716,13 @@ class AppModel
     null,
   );
 
-  void beginBackupExport() {
-    if (_backupExportActive) return;
-    _backupExportActive = true;
+  /// 拿导出锁：成功返回这次持有的凭据，已被别人持有返回 null（调用方按「已有备份在跑」处理）。
+  Object? beginBackupExport() {
+    final Object? token = _backupActivity.tryBeginExport();
+    if (token == null) return null;
     backupExportProgress.value = null;
     notifyListeners();
+    return token;
   }
 
   /// 由 [BackupService.createBackup] 的 onProgress 回调驱动（本 isolate 上被打包
@@ -2612,12 +2731,26 @@ class AppModel
     backupExportProgress.value = fraction.clamp(0.0, 1.0);
   }
 
-  void endBackupExport() {
-    if (!_backupExportActive) return;
-    _backupExportActive = false;
+  /// 放导出锁：只有 [token] 是当前持有者才放。
+  void endBackupExport(Object token) {
+    if (!_backupActivity.endExport(token)) return;
     backupExportProgress.value = null;
     notifyListeners();
   }
+
+  /// 开始一个会关库 / 换库的流程（备份导入、还原点替换 / 补回）；返回的回调结束它。持有期间
+  /// 自动备份不开跑（[autoBackupDatabaseAvailable]）。调用方必须先在同一段同步代码里查过
+  /// [backupExportActive]。
+  @override
+  void Function() beginRestoreFlow() => _backupActivity.beginRestoreFlow();
+
+  /// 主库现在能不能拿来做定时备份：已初始化、没有导入 / 替换 / 补回 / 数据目录迁移在进行
+  /// （遮罩没上、库没关）。
+  bool get autoBackupDatabaseAvailable =>
+      _databaseSessionOpen &&
+      _backupImportPhase == null &&
+      !_backupActivity.restoreFlowActive &&
+      !_dataRootMigrationActive;
 
   /// TODO-1151：备份「读取/校验」阶段的作废 token。选完文件后 validate + previewMerge
   /// 会跑数十秒（后台 isolate，UI 不冻结但只有 24px 小圈）。进入 [beginBackupValidating]
@@ -2660,6 +2793,7 @@ class AppModel
 
   /// 进入导入态：先于 [closeDatabase] 调用，确保「遮罩已上屏 → 关库 → 解压落盘」的
   /// 顺序，根 widget 在关库引发的 rebuild 里看到的是导入遮罩而非裸 loading。
+  @override
   void beginBackupImport() {
     _backupImportPhase = BackupImportPhase.running;
     _backupImportMessage = null;
@@ -2669,6 +2803,7 @@ class AppModel
 
   /// 导入**成功**结束：切到确认视图（导入完成 → 立即重启），展示成功 [message]。
   /// DB 已关闭，必须重启才能重载数据。
+  @override
   void completeBackupImport(String message) {
     _backupImportPhase = BackupImportPhase.done;
     _backupImportMessage = message;
@@ -2679,6 +2814,7 @@ class AppModel
   /// 导入**失败**结束（如 OOM/损坏/异常）：切到确认视图并置 [BackupImportPhase.failed]，
   /// 让遮罩画红色错误图标 + 失败原因 [message]（根治「失败却显绿✓」，TODO-1183）。DB 已
   /// 关闭，仍必须重启回到可用状态，故失败也走同一「立即重启」出口。
+  @override
   void failBackupImport(String message) {
     _backupImportPhase = BackupImportPhase.failed;
     _backupImportMessage = message;
@@ -3902,6 +4038,11 @@ class AppModel
     ErrorLogService.instance.markInitStep('open-database（Drift 打开 fushi.db）');
     // 更新前还原点的元数据记下写它的 app 版本（fushi_core 自己不知道版本号）。
     RestorePointStore.appVersion = runningVersion;
+    // 换库前让别的进程交出库（拍板 design-db-swap-handover）：只有主进程登记——Android
+    // 结束开着同一个库的 `:popup` / `:second_screen`；桌面 / iOS 没有别的进程，平台实现为空。
+    registerDatabaseHolderEviction(
+      platformServices.lifecycle.stopDatabaseHolderProcesses,
+    );
     // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的库旁旧快照：在主库与复习库的任何
     // 连接之前（持升级锁）补完、收编。
     await RestorePointStore(_databaseDirectory.path).settleBeforeOpen();
@@ -4605,10 +4746,13 @@ class AppModel
     final ModuleVisibility modules = moduleVisibility;
     // 同步层的模块门以此为初值（门在 AppModel 装配前默认开，见 [syncModuleGate]）。
     syncModuleGate.setOpen(modules.isEnabled(ModuleId.sync));
-    // Start the LAN sync server now if hosting is enabled, so it runs app-wide
-    // for the whole session instead of only while the sync settings page is on
-    // screen (BUG-085). Fire-and-forget: a bind failure self-disables + is
-    // logged and must never break app init.
+    // Start the LAN sync server now if this device holds the hosting role
+    // (interconnect on AND host switch on — `interconnect_role.dart`; a stale
+    // host flag under a switched-off interconnect no longer brings it up), so it
+    // runs app-wide for the whole session instead of only while the sync
+    // settings page is on screen (BUG-085). From here on the controller also
+    // follows the interconnect master switch. Fire-and-forget: a bind failure
+    // is logged and must never break app init.
     // 模块门（sync）：这两条都是「同步与备份 + 互联」专属后台——服务器要绑端口
     // 起发现广播，监听器要挂 DB 订阅并按写入推同步。关掉 sync 模块后不再自启，
     // 代价是本机不再作为互联 host 被别的设备发现/连接，合集增删也不再自动推送。
@@ -4711,22 +4855,12 @@ class AppModel
     // [ensureDownloadCenterRunning]，模块门也只在那里判一次——以前只有
     // 这里起服务，会话中途打开「浏览」不补跑，内置引擎就一直被判成未就绪。
     unawaited(downloadCenter.ensureDownloadCenterRunning());
-    // 推荐包（9.5 GB zip）的包目录进场收尾：删掉「已导入」的残包、搬改名前的旧
-    // 半截文件，再把下载阶段对齐磁盘。
+    // 推荐包（已下线）遗留包目录的启动收尾：删掉旧版「已导入」打标的残包，再把
+    // 阶段对齐磁盘，首页迷你条据此显隐。
     //
-    // BUG-2109：收尾必须挂在**启动必经路径**上，不能挂新手引导页 ——
-    // 推荐包本身是一份含 settings 类目的备份，导入时 `preferences` 表被整层
-    // 替换，`onboarding_completed` 随之变成 true，导入后的那次重启根本不会再
-    // 打开引导页，9.5 GB 就永久留在盘上。
-    //
-    // BUG-2109：但它**不能**挂进 `_guardInitIo` 那批启动关键 IO：那层是 12s
-    // 硬超时，同批其它任务全是毫秒级 mkdir，而删 9.5 GB（外置卡 / FAT32 /
-    // 网络盘）超 12s 完全可能 —— 清个残包把启动干成错误屏。它不是启动关键
-    // IO，放到这里 fire-and-forget。
-    //
-    // BUG-2109：同时这也是 `stage` 在新进程里唯一的对盘点。不跑它，stage 永远
-    // 停在 idle，设置 → 系统里那行（判据是 `isActive`）就不渲染：下完没导入就
-    // 关 app 的用户，重开后磁盘上躺着的 9.5 GB 既看不见也导不了。
+    // BUG-2109：它**不能**挂进 `_guardInitIo` 那批启动关键 IO：那层是 12s
+    // 硬超时，而删 9.5 GB（外置卡 / FAT32 / 网络盘）超 12s 完全可能 —— 清个残包把
+    // 启动干成错误屏。它不是启动关键 IO，放到这里 fire-and-forget。
     unawaited(
       recommendedPackDownloadController.prepareDiskState().catchError((
         Object e,
@@ -7355,4 +7489,86 @@ class AppModel
       'warm-slot=$slots parked-realms=$slots',
     );
   }
+}
+
+/// [AppModel] 给自动备份的宿主实现（备份服务、导出锁、复习库快照、失败提示）。
+class _AppAutoBackupHost implements AutoBackupHost {
+  _AppAutoBackupHost(this._app);
+
+  final AppModel _app;
+
+  @override
+  String get databaseDirectory => _app.databaseDirectory.path;
+
+  @override
+  AutoBackupSettings readSettings() =>
+      readAutoBackupSettings(_app.prefsRepo.get);
+
+  @override
+  bool get supportsCustomFolder => autoBackupSupportsCustomFolder;
+
+  @override
+  BackupService createBackupService() => _app.createBackupService();
+
+  /// 各文件类别的树根：与打包同一张表（[BackupArchiveTree] × [backupTreeRoots]），不另拼路径。
+  @override
+  Map<BackupCategory, String> get contentTreeRoots {
+    final StorageRootTable roots = backupTreeRoots(databaseDirectory);
+    return <BackupCategory, String>{
+      for (final BackupArchiveTree tree in BackupArchiveTree.values)
+        if (tree != BackupArchiveTree.srsMedia)
+          if (tree.directoryIn(roots) case final String dir) tree.category: dir,
+    };
+  }
+
+  @override
+  String get srsMediaRoot =>
+      BackupArchiveTree.srsMedia.directoryIn(
+        backupTreeRoots(databaseDirectory),
+      ) ??
+      '';
+
+  @override
+  bool get databaseAvailable => _app.autoBackupDatabaseAvailable;
+
+  @override
+  bool get backupExportActive => _app.backupExportActive;
+
+  @override
+  Object? beginBackupExport() => _app.beginBackupExport();
+
+  @override
+  void endBackupExport(Object token) => _app.endBackupExport(token);
+
+  @override
+  void reportBackupExportProgress(double fraction) =>
+      _app.reportBackupExportProgress(fraction);
+
+  @override
+  String? srsUnavailableReason() {
+    final SrsGenState state = SrsGen4Migration.status(databaseDirectory).state;
+    return state == SrsGenState.ready ? null : state.wire;
+  }
+
+  @override
+  Future<Future<void> Function(String destPath)?> srsSnapshotWriter() async {
+    // 复习库还在等升级等：开库会抛，旧代数据在它自己的文件里原样不动，操作前还原点只带主库。
+    if (srsUnavailableReason() != null) return null;
+    final SrsStorage? storage = await _app.srsStorageForBackup();
+    if (storage == null) return null;
+    return (String destPath) async =>
+        storage.core.snapshotInto(destPath, stripDeviceLocal: false);
+  }
+
+  @override
+  void notifyFailure(String reason) => FushiToast.show(
+    msg: t.auto_backup_failed_notice(reason: autoBackupErrorText(reason)),
+    severity: ToastSeverity.error,
+  );
+
+  @override
+  void notifyPreOperationFailure(String reason) => FushiToast.show(
+    msg: t.restore_points_pre_operation_failed(reason: reason),
+    severity: ToastSeverity.warning,
+  );
 }

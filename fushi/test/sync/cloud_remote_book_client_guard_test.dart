@@ -67,8 +67,13 @@ void main() {
         // 非 fushiServer 分支经 resolveSyncBackend 并返回 CloudRemoteBookClient。
         expect(code.contains('resolveSyncBackend('), isTrue);
         expect(code.contains('CloudRemoteBookClient('), isTrue);
-        // fushiServer 分支仍返回裸 InterconnectSyncBackend（保留 live 库 API）。
-        expect(code.contains('InterconnectSyncBackend.instance'), isTrue);
+        // 互联分支仍返回裸 InterconnectSyncBackend（保留 live 库 API）：互联角色单一判据
+        // 之后，经 authenticatedInterconnectClient 取（它返回 InterconnectSyncBackend.instance）。
+        expect(code.contains('authenticatedInterconnectClient('), isTrue);
+        final String role = File(
+          'lib/src/sync/interconnect_role.dart',
+        ).readAsStringSync();
+        expect(role.contains('InterconnectSyncBackend.instance'), isTrue);
       },
     );
   });

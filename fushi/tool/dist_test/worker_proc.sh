@@ -526,8 +526,11 @@ wp_kill() {
   # --coverage it merges the VM's report in one synchronous loop that runs for
   # minutes at 100% CPU, so the handler only gets its turn after that. Seen
   # 2026-10-30: a timed-out batch's flutter tool outlived the kill by 30 min.
+  # Looked at every tenth of a second (builtins only): a group that goes on
+  # TERM is gone in milliseconds, and a whole second per look made every
+  # kill cost one.
   waited=0
-  while [ "$waited" -lt "${WP_KILL_GRACE:-10}" ]; do
+  while [ "$waited" -lt $(( ${WP_KILL_GRACE:-10} * 10 )) ]; do
     alive=
     for v in $victims; do
       kill -0 "$v" 2>/dev/null && alive=1
@@ -536,7 +539,7 @@ wp_kill() {
       wp_group_alive "$p" && alive=1
     done
     [ -n "$alive" ] || return 0
-    sleep 1
+    sleep 0.1
     waited=$((waited + 1))
   done
   # shellcheck disable=SC2086

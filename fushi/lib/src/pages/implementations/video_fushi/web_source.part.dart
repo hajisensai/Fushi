@@ -2460,14 +2460,16 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     scheduler.start();
   }
 
-  /// dispose：退窗口全屏（runner 拥有的全屏态不随路由消失）、拆会话、归还底层合成。
+  /// dispose：归还窗口全屏租约（全屏态不随路由消失）、拆会话、归还底层合成。
   @override
   void dispose() {
     _webMineIdle?.dispose();
     _webMineIdle = null;
-    if (_webWindowFullscreen && Platform.isWindows) {
+    if (_webWindowFullscreen) {
       _webWindowFullscreen = false;
-      unawaited(WindowCaptionChannel.setFullscreen(false));
+      // 窗口全屏态不随路由消失：本页切进去的要还回去，借用来的（用户自己开的）原样留着
+      // （BUG-6025，[WindowFullscreenLease]）。
+      unawaited(WindowFullscreenLease.exit());
     }
     final WebVideoSession? session = _session;
     if (session != null && !session.underlay) {
