@@ -393,6 +393,45 @@ void main() {
         record('prev', <String, Object?>{'from': second, 'to': currentKey()});
         await shot('b4-04-prev');
 
+        // ── 3b. 有正文的记录真能在阅读区显示（きく / き・く 在大辞林里只有占位记录）：
+        //     依次点检索结果，直到某条渲染出可见正文 ─────────────────────────────
+        final Finder rows = find.byWidgetPredicate(
+          (Widget w) =>
+              w.key is ValueKey<String> &&
+              (w.key! as ValueKey<String>).value.startsWith('dict_browse_row:'),
+        );
+        final List<Map<String, Object?>> tried = <Map<String, Object?>>[];
+        Map<String, Object?>? bodyProbe;
+        for (int i = 0; i < 12 && bodyProbe == null; i++) {
+          if (rows.evaluate().length <= i) break;
+          final Finder row = rows.at(i);
+          await tester.ensureVisible(row);
+          await settle(5);
+          await tester.tap(row);
+          await settle(10);
+          final Map<String, Object?> p = await waitReadable();
+          tried.add(<String, Object?>{
+            'key': currentKey(),
+            'notice': p['notice'],
+            'records': p['records'],
+            'emptyRecords': p['emptyRecords'],
+            'shownFrames': p['shownFrames'],
+          });
+          if (p['notice'] == null && ((p['shownFrames'] as int?) ?? 0) > 0) {
+            bodyProbe = p;
+          }
+        }
+        record('body', <String, Object?>{
+          'tried': tried,
+          'frameInfo': bodyProbe?['frameInfo'],
+        });
+        expect(
+          bodyProbe,
+          isNotNull,
+          reason: 'no result row rendered a body: $tried',
+        );
+        await shot('b4-05-body');
+
         // ── 4. 正文 entry:// 跳转（链接在沙箱 iframe 里，宿主读不到其 DOM：从 srcdoc 取一条
         //     指向别的键的链接，经与沙箱点链接同一条桥 onEntryLink 交给 Dart 路由）────────
         final Map<String, Object?> probe = await articleProbe();
