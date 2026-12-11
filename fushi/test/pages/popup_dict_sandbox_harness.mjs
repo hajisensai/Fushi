@@ -752,6 +752,41 @@ try {
     })()`);
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
+    // 收起后的两处竞态（BUG-6049）：
+    //  a) 收起后 frame 不渲染，innerText 退化为 textContent 把 <script> 源码算成文字——占位记录
+    //     不能在「收起 / 显示」之间来回翻转：一旦收起，之后 1.5 s 内一直收着；
+    //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。
+    const flip = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const items = ['<div data-stub="1"><script>0;</script></div>',
+        '<div id="later"></div><script>setTimeout(function(){document.getElementById("later").textContent="later text";},1500);</script>',
+        '<p>real text</p>'];
+      const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      const lis = () => [...document.querySelectorAll('ol > li')];
+      const hidden = (i) => lis()[i].style.display === 'none';
+      const t0 = Date.now();
+      for (const deadline = t0 + 8000; Date.now() < deadline && !(hidden(0) && hidden(1));) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const laterHiddenAt = hidden(1) ? Date.now() - t0 : -1;
+      let reshown = 0;
+      for (const until = Date.now() + 1500; Date.now() < until;) {
+        if (!hidden(0)) reshown++;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      for (const deadline = Date.now() + 6000; Date.now() < deadline && hidden(1);) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { stubHidden: hidden(0), reshown, laterHiddenAt, laterShown: !hidden(1) };
+    })()`);
+    assert.ok(flip.laterHiddenAt >= 0 && flip.laterHiddenAt < 1500,
+      `precondition: the late record collapses before its script fills it (${JSON.stringify(flip)})`);
+    assert.equal(flip.reshown, 0,
+      `a collapsed placeholder record stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
+    assert.ok(flip.stubHidden, `placeholder record ends collapsed (${JSON.stringify(flip)})`);
+    assert.ok(flip.laterShown,
+      `content filled in after the record collapsed brings it back (${JSON.stringify(flip)})`);
     passed++;
   }
 
