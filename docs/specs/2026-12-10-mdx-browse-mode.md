@@ -385,15 +385,15 @@ class DictBrowseHistory extends Table {
 
 > **第 4 批实现偏差**
 >
-> - **D12（每本词典「竖排」存哪）——默认实现，待用户确认**：没有加 `DictionaryMetadata` 列，存成偏好名单 `dict_browse_vertical_dictionaries`（真名的 JSON 数组，随 Profile）。理由：本批不动 schema，书签 / 历史那次 schema 升级（第 5 批）若定为新列，届时从这份名单迁过去。草案担心的「删词典残留」已处理：删除词典（单本 `deleteDictionary` / 全部 `deleteDictionaries`）时 `PreferencesRepository.forgetDictBrowseDictionaries` 一并清掉该词典的竖排名单项、隐藏前缀与「默认词典」。
+> - **D12（每本词典「竖排」存哪）——已定（2026-12-11 用户确认）**：没有加 `DictionaryMetadata` 列，存成偏好名单 `dict_browse_vertical_dictionaries`（真名的 JSON 数组，随 Profile）。理由：本批不动 schema，书签 / 历史那次 schema 升级（第 5 批）若定为新列，届时从这份名单迁过去。草案担心的「删词典残留」已处理：删除词典（单本 `deleteDictionary` / 全部 `deleteDictionaries`）时 `PreferencesRepository.forgetDictBrowseDictionaries` 一并清掉该词典的竖排名单项、隐藏前缀与「默认词典」。
 > - **匹配方式只做两档**：检索栏只有「前方一致 / 完全一致」；后方 / 部分一致属第 3 批（引擎尚未提供），界面不放占位。偏好 `dict_browse_match_mode` 只认 `prefix` / `exact`。
 > - **书签 / 历史未做**：侧栏不画入口（不放假的「即将推出」），`DictBrowseSidebar.extraEntries` 留位，属第 5 批。
 > - **「翻到这条」**做成查词弹窗卡头的「在 X 中翻阅 ↗」（与查词结果区同一个桥），不另加按钮。
-> - **窄屏左右滑**：WebView 在 Flutter 手势竞技场里声明了水平拖（TODO-896，框选要用），外层手势检测器拿不到。改为页面里认（popup.js `__fushiArticleSwipeDir`：单指、700 ms 内、水平位移 ≥ 64 px 且 ≥ 竖直位移两倍、无选区、起点不在可横向滚动的元素里；沙箱 frame 里同判据经 `swipe` 消息上报），经 `onArticleSwipe` 回到阅读区。竖排时不翻条。沙箱 frame 上报的 `swipe` 不查用户激活：Chromium 不给成了滑动的触摸授予激活（Android 平板 Chromium 实测，查激活时沙箱里的左右滑全被丢掉），改为 400 ms 节流。Android 实测在浏览器 Chromium 页里跑真 popup.js（宿主文档与沙箱 frame 内左右滑各报 ±1，短滑不报），未在 App 内的 Android System WebView 上测。
+> - **窄屏左右滑**：WebView 在 Flutter 手势竞技场里声明了水平拖（TODO-896，框选要用），外层手势检测器拿不到。改为页面里认（popup.js `__fushiArticleSwipeDir`：单指、700 ms 内、水平位移 ≥ 64 px 且 ≥ 竖直位移两倍、无选区、起点不在可横向滚动的元素里；沙箱 frame 里同判据经 `swipe` 消息上报），经 `onArticleSwipe` 回到阅读区。竖排时不翻条。沙箱 frame 上报的 `swipe` 不查用户激活（已定，2026-12-11 用户确认）：Chromium 不给成了滑动的触摸授予激活（Android 平板 Chromium 实测，查激活时沙箱里的左右滑全被丢掉），改为 400 ms 节流。Android 实测在浏览器 Chromium 页里跑真 popup.js（宿主文档与沙箱 frame 内左右滑各报 ±1，短滑不报），未在 App 内的 Android System WebView 上测。
 > - **页内监听按需挂载**：整条阅读的 wheel / keydown / touch 监听只在 `__fushiSetArticle` 进入时挂、退出时摘（BUG-1078 约定；扩展 content script 共用同一份 popup.js）。
 > - **词典组（D2）**：只收 MDX 词典；组按查词语言分，页脚「日语 · N 本 ▾」在已装可见词典的语言之间切换（含「全部」）。
 
-**第 5 批：书签 / 历史（需先拍板 D12 / D14）**
+**第 5 批：书签 / 历史（D12 已定；需先拍板 D14）**
 - schema v188 两张表（+ 可选列）、迁移测试、仓库层、侧栏「书签 / 历史」。
 - 验收：Drift 迁移测试（v187 → v188，存量数据不变）；仓库单测；itest 加一段书签 → 重启 → 打开。
 
@@ -405,7 +405,7 @@ class DictBrowseHistory extends Table {
 - **R1 移动端内存**：导入 / 补建时的排序峰值约 150 MB（大辞林），iOS jetsam 风险。第 1 批用内存上限测试钉住，超了改分段排序 + 归并。
 - **R2 32 位 Android**：`blobs.bin` 已是窗口映射（BUG-4013），`headwords.index` 30 MB 级整份映射在 32 位进程上可能失败；读取要走同一套窗口映射或分块读（待确认）。
 - **R3 资源内部键污染**：如大辞林里 81 万条 `MONOKAKIDO:80:*`，按硬约束不特例，会出现在 A–Z 分段和部分一致结果里。通用缓解只有用户侧手段（待决 D17）。
-- **R4 占位壳记录**：同一键下的占位记录（如 `data-mk-search-query` 壳）会作为空白块与正文一起显示。按「全部记录都展示」的惯例不隐藏；若要隐藏「渲染后无可见文本的记录」，属于通用规则但会改变展示，见待决 D18。
+- **R4 占位壳记录**：同一键下的占位记录（如 `data-mk-search-query` 壳）渲染后无可见内容。已按 D18 处理：查词弹窗与整条阅读共用 BUG-6036（#5103）的判空规则收起；一个键下全部记录都为空时，阅读区显示一行「本条无可显示的内容」，上一条 / 下一条照常可用。
 - **R5 WebKit 竖排滚动口径**：见 §6.3，必须 Mac 真机验证。
 - **R6 键量级**：部分一致的线性扫描在低端机上可能到数百毫秒，第 3 批实测后决定是否加索引。
 - **R7 fold 与查词口径不一致**：翻阅的「完全一致」按 fold 相等，会比查词的精确键匹配更宽（`ラーメン` 与 `らあめん` 视为完全一致）。在 UI 文案上把「完全一致」定义清楚，不改查词口径。
@@ -426,10 +426,10 @@ class DictBrowseHistory extends Table {
 | D9 | 英文代码名 | `dictBrowse`（与「浏览」模块靠前缀区分）/ 另选 `peruse` 等不撞词的词 | `dictBrowse` + naming.md 登记 |
 | D10 | 全文检索方案 | A 扫描作业 / B 倒排索引 / C Xapian（§4.8） | 先 A |
 | D11 | 瘦客户端 / 互联对端的翻阅 | 只本机 / 加对端路由让手机翻电脑上的词典 | 先只本机 |
-| D12 | 每本词典「竖排」设置存哪 | `DictionaryMetadata` 新列（随 v188 一起，重导继承）/ 动态偏好键族（无 schema 变更，删词典残留） | 新列，与书签 / 历史同一次 schema 升级 |
+| D12 | 每本词典「竖排」设置存哪 | `DictionaryMetadata` 新列（随 v188 一起，重导继承）/ 动态偏好键族（无 schema 变更，删词典残留） | 新列，与书签 / 历史同一次 schema 升级。**已定（2026-12-11 用户确认）：存偏好 `dict_browse_vertical_dictionaries`，不加数据库列**（见第 4 批实现偏差） |
 | D13 | 「本词典还有」是否按读音扩充 | MDX 无通用读音字段；按键首个假名段截取属于排版约定（【】），不是规范 | 只按命中键前缀；读音扩充不做 |
 | D14 | 书签 / 历史是否跨设备同步 | 同步：方便，但词典名跨设备未必对应；不同步：只进备份 | 进备份、不同步 |
 | D15 | 宽屏是否记住上次模式 | 记住：回来即是上次模式；不记：恒从查词开始 | 记住（会话内即可，不落偏好）— 需确认 |
 | D16 | 是否提供 `dictionary.browse.open` 这类 UI 控制操作及其风险档位 | 有：AI / CLI 可「在词典中打开某词条」；UI 控制操作的 OpSpec 先例还没有 | 第 2 批只做两个只读操作，打开操作待定 |
 | D17 | 资源内部键（R3）是否提供用户侧「隐藏以某前缀开头的键」 | 通用、按词典配置；但多一项设置 | **已定（2026-12-10）**：做，按词典配置、默认空，原始键字节前缀、区分大小写；引擎 / 门面 / 偏好键在第 2 批，设置界面在第 4 批（见第 2 批实现偏差） |
-| D18 | 是否隐藏渲染后无可见文本的记录（R4） | 隐藏：占位壳不再显示空白块；但改变「全部记录都展示」的惯例，判据要在 JS 渲染后做 | 先不隐藏 |
+| D18 | 是否隐藏渲染后无可见文本的记录（R4） | 隐藏：占位壳不再显示空白块；但改变「全部记录都展示」的惯例，判据要在 JS 渲染后做 | **已定：隐藏**（BUG-6036 / #5103 判空规则，翻阅阅读区同一规则；全空时显示「本条无可显示的内容」） |
