@@ -44,15 +44,22 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5319 条。点号进各自文件。
+> 共 5326 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6054](bugs/BUG-6054-dist-node-overload-heavy-suite-timeouts.md) | 🚧 | 🚧 | dist-node-overload-heavy-suite-timeouts |
+| [BUG-6052](bugs/BUG-6052-fushi-rwkv-test-models-missing-on-linux-worker.md) | 🚧 | 🚧 | fushi-rwkv-test-models-missing-on-linux-worker |
+| [BUG-6050](bugs/BUG-6050-test-wallclock-poll-budget.md) | ✅ | ✅ | 测试里「轮数 / 墙钟预算封顶」的等待在慢节点伪红（packages/*/test 未受守卫）；IrodoriBatchWorker dispose 后仍发布状态 |
+| [BUG-6049](bugs/BUG-6049-local-gate-reuses-never-ran-suites-as-pass.md) | 🚧 | 🚧 | local-gate-reuses-never-ran-suites-as-pass |
 | [BUG-6048](bugs/BUG-6048-music-continue-hero-pinned.md) | ✅ | ✅ | 音乐曲库各分区的「继续收听」钉在列表上方，不随内容滚动 |
 | [BUG-6047](bugs/BUG-6047-music-mv-backdrop-pauses-on-focus-loss.md) | ✅ | ✅ | 音乐歌词页的 MV 视频背景只在窗口有焦点时显示，切到别的窗口就消失 |
 | [BUG-6046](bugs/BUG-6046-dict-empty-records.md) | ✅ | ✅ | 同一 headword 下无可见内容的 MDX 记录（只有 script/link 的占位）在查词卡片里画成空的「1.」 |
 | [BUG-6045](bugs/BUG-6045-dict-sandbox-vertical-strip.md) | ✅ | ✅ | 竖排 MDX 释义在查词卡片里挤成一条横向滚动带（沙箱 frame 按内容高度自锁） |
 | [BUG-6044](bugs/BUG-6044-mdx-duplicate-key-records.md) | ✅ | ✅ | MDX 同名多条记录：@@@LINK 只取目标首条、样式表只扫前 50 条，物書堂转换版查词出空壳且全书无样式 |
+| [BUG-6043](bugs/BUG-6043-ai-agent-opens-at-first-message.md) | ✅ | ✅ | ai-agent-opens-at-first-message |
+| [BUG-6042](bugs/BUG-6042-boox-ghost-touch-single-finger-gate.md) | ✅ | ✅ | boox-ghost-touch-single-finger-gate |
+| [BUG-6041](bugs/BUG-6041-video-load-failed-text-under-floating-ball.md) | ✅ | ✅ | video-load-failed-text-under-floating-ball |
 | [BUG-6040](bugs/BUG-6040-legacy-download-backend-unconfigured-white-screen.md) | ✅ | ✅ | legacy-download-backend-unconfigured-white-screen |
 | [BUG-6039](bugs/BUG-6039-feedback-pending-attachments-never-auto-retried.md) | ✅ | ✅ | feedback-pending-attachments-never-auto-retried |
 | [BUG-6038](bugs/BUG-6038-widget-profile-stat-window.md) | ✅ | ✅ | 钉在非激活配置上的桌面小组件按激活配置的周起始日 / 统计日界算 |
@@ -68,7 +75,7 @@
 | [BUG-6028](bugs/BUG-6028-ci-secret-guard-times-out-on-large-range.md) | 🚧 | 🚧 | History guard 的 no-tracked-secrets 在大范围（集成分支）上撞 10 分钟上限 |
 | [BUG-6027](bugs/BUG-6027-windows-ci-appsmoke-exit-255.md) | 🚧 | 🚧 | Windows CI appSmoke 恒以 255 退出（develop 既有） |
 | [BUG-6026](bugs/BUG-6026-screen-ocr-frame-recycle-race.md) | — | — | 截屏识字定格帧跨线程回收，选取层 onDraw 画到已回收位图 SIGABRT |
-| [BUG-6025](bugs/BUG-6025-desktop-fullscreen-exit-not-owned.md) | 🚧 | 🚧 | 视频页退出时把用户自己开的窗口全屏也退掉（Windows / Linux / 网页视频同类） |
+| [BUG-6025](bugs/BUG-6025-desktop-fullscreen-exit-not-owned.md) | ✅ | ✅ | 视频页退出时把用户自己开的窗口全屏也退掉（Windows / Linux / 网页视频同类） |
 | [BUG-6024](bugs/BUG-6024-android-mihon-injekt-protobuf.md) | ✅ | ✅ | android-mihon-injekt-protobuf |
 | [BUG-6023](bugs/BUG-6023-dict-css-color-scheme-follows-system.md) | 🚧 | 🚧 | dict-css-color-scheme-follows-system |
 | [BUG-6022](bugs/BUG-6022-device-role-prefs-synced.md) | ✅ | ✅ | device-role-prefs-synced |
@@ -83,8 +90,8 @@
 | [BUG-6013](bugs/BUG-6013-srs-bulk-note-materialization.md) | ✅ | ✅ | 浏览器全选一万多条笔记删除 / 改标签 / 批量改字段（及导出、导入、AnkiConnect 批量动作）整批物化笔记，内存涨到几 GB |
 | [BUG-6012](bugs/BUG-6012-book-banner-two-stores.md) | ✅ | ✅ | 获取的 MangaBaka 横幅只在合集页显示，书详情页与首页卡片看不到 |
 | [BUG-6011](bugs/BUG-6011-windows-separator-video-cover-tests-red.md) | ✅ | ✅ | Windows 本机跑：视频本地文件 / 合集封面卡 / 合集 hero 三个测试按分隔符断言恒红（develop 既有） |
-| [BUG-6010](bugs/BUG-6010-context-menu-guard-reach-holes.md) | 🚧 | 🚧 | 右键菜单统一守卫的两处漏报口 + 一处同类锚点仍在调用点换算 |
-| [BUG-6009](bugs/BUG-6009-align-audio-ignores-external-track.md) | 🚧 | 🚧 | 在线源自动对轴与波形截音频不认外挂音轨 |
+| [BUG-6010](bugs/BUG-6010-context-menu-guard-reach-holes.md) | ✅ | ✅ | 右键菜单统一守卫的两处漏报口 + 一处同类锚点仍在调用点换算 |
+| [BUG-6009](bugs/BUG-6009-align-audio-ignores-external-track.md) | ✅ | ✅ | 在线源自动对轴与波形截音频不认外挂音轨 |
 | [BUG-6008](bugs/BUG-6008-mining-external-audio-relay.md) | ✅ | ✅ | 在线源外挂音轨制卡不经中继导致 required audio missing |
 | [BUG-6007](bugs/BUG-6007-windows-locked-dir-sharing-violation.md) | ✅ | ✅ | Windows 上锁住的进程会话目录让拷入/改名报 errno 32（互联主机读 v4/meta.json 失败） |
 | [BUG-6006](bugs/BUG-6006-audiobook-work-profile-device-local-prefs.md) | ✅ | ✅ | audiobook-work-profile-device-local-prefs |
@@ -94,11 +101,11 @@
 | [BUG-6002](bugs/BUG-6002-floating-ball-sentence-edit-audio-exclusive.md) | 🚧 | 🚧 | 应用外查词「改句子」与「改句子音频」互斥；PC 改句子弹出后台 Fushi 窗口 |
 | [BUG-6001](bugs/BUG-6001-floating-ball-clipboard-lookup-first-word-only.md) | ✅ | ✅ | 悬浮球剪贴板查词只查到首词（整段文字走了下标 0 的分词路径） |
 | [BUG-6000](bugs/BUG-6000-stacked-pr-no-ci-shutter.md) | 🚧 | 🚧 | 叠在别的 PR 分支上的 PR 不跑 CI 快门，schema 快照这类守卫漏到合并时才红 |
-| [BUG-5999](bugs/BUG-5999-srs-browse-rwkv-recall-per-query.md) | 🚧 | 🚧 | srs-browse-rwkv-recall-per-query |
-| [BUG-5998](bugs/BUG-5998-context-menu-cross-file-callback-audit.md) | 🚧 | 🚧 | 右键回调跨文件传入的条目菜单仍可能弹居中面板 |
+| [BUG-5999](bugs/BUG-5999-srs-browse-rwkv-recall-per-query.md) | ✅ | ✅ | srs-browse-rwkv-recall-per-query |
+| [BUG-5998](bugs/BUG-5998-context-menu-cross-file-callback-audit.md) | ✅ | ✅ | 右键回调跨文件传入的条目菜单仍可能弹居中面板 |
 | [BUG-5997](bugs/BUG-5997-fushicard-apple-tone-tint-dropped.md) | ✅ | ✅ | Apple 设计下 FushiCard 的配色变体（tone）不画淡染底，所有带色调的卡都是灰底 |
 | [BUG-5996](bugs/BUG-5996-dist-worker-watch-red-on-wight-win.md) | 🚧 | 🚧 | dist_worker_watch_test 只在 wight-win 上红 5 条（Killed 作业通知写进 stderr、HUP 后 141、孤儿判不出） |
-| [BUG-5995](bugs/BUG-5995-download-error-missing-host.md) | 🚧 | 🚧 | 模型 / 引擎下载失败的提示与日志不写失败的地址 |
+| [BUG-5995](bugs/BUG-5995-download-error-missing-host.md) | ✅ | ✅ | 模型 / 引擎下载失败的提示与日志不写失败的地址 |
 | [BUG-5994](bugs/BUG-5994-windows-tls-missing-local-roots.md) | ✅ | ✅ | Windows 缺本机根证书时 app 内下载握手失败（浏览器正常） |
 | [BUG-5993](bugs/BUG-5993-dist-mem-watch-kill-read-as-test-red.md) | ✅ | ✅ | dist 内存看门狗杀掉的 flutter test 以 0 退出、超限报告丢失，被当成测试红 |
 | [BUG-5992](bugs/BUG-5992-engine-interconnect-surface-stdout-pipe-closed.md) | 🚧 | 🚧 | fushi_engine interconnect_host_surface_test 在 Windows 本机偶发红：shelf 往已关闭的 stdout 管道写错误日志 |
