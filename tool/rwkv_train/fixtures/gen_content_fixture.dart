@@ -43,9 +43,10 @@ Future<void> main(List<String> args) async {
     localOffsetMin: () => 540,
   );
   String lapis(String k) => srsLapisFieldId(kProfile, k);
-  Future<String> note(Map<String, String> fields) async {
+  Future<String> note(Map<String, String> fields, {String? deckId}) async {
     final String n = await s.createNote(
       noteTypeId: s.lapisNoteTypeId,
+      deckId: deckId,
       fieldsById: fields,
     );
     return (await s.cardsOfNote(n)).single.id;
@@ -58,7 +59,12 @@ Future<void> main(List<String> args) async {
   final String mail = await note(<String, String>{
     lapis('Expression'): 'me@example.com',
   });
-  for (final String c in <String>[eat, mail]) {
+  final String secretDeck = await s.createDeck('Secret');
+  final String secret = await note(<String, String>{
+    lapis('Expression'): '秘密',
+    lapis('ExpressionReading'): 'ひみつ',
+  }, deckId: secretDeck);
+  for (final String c in <String>[eat, mail, secret]) {
     t += 60000;
     await s.answer(c, 3);
   }
@@ -98,12 +104,14 @@ Future<void> main(List<String> args) async {
     dwell: 700,
   );
   await lookup(base + 4000, 'me@example.com', '', SrsLookupSource.reader);
+  // same word key as the card in the excluded deck -> exported as an `excluded` row
+  await lookup(base + 5000, '秘密', 'ひみつ', SrsLookupSource.galgame, dwell: 900);
 
   final SrsRevlogDatasetExport export = await buildSrsRevlogDataset(s);
   final Uint8List plain = await buildSrsDonationContent(
     store: s,
     export: export,
-    excludedDeckIds: const <String>[],
+    excludedDeckIds: <String>[secretDeck],
     appVersion: '0.0.0+fixture',
     exportedAtMs: 0,
   );

@@ -132,6 +132,14 @@ class LeakageTest(unittest.TestCase):
         self.assertEqual(ft.lookup.shape[1], LOOKUP_DIM)
 
 
+    def test_excluded_counts_only_for_user_activity(self) -> None:
+        ex = {"t_ms": T0 + 4 * DAY, "kind": "excluded", "headword": None, "reading": None, "keySrc": "jmdict",
+              "source": "reader", "dwellMs": 1}
+        f = self.feats([ex])
+        self.assertTrue(np.all(f[:, :7] == 0))  # no card feature
+        self.assertAlmostEqual(float(f[2, 7 + N_SOURCES]), np.log1p(1))  # user activity does count it
+        self.assertEqual(float(f[2, LOOKUP_DIM - 1]), 0.0)  # no word-key prior
+
     def test_reading_normalization_matches(self) -> None:
         def lookups(rd: str | None) -> list[dict]:
             return [{"t_ms": T0 + 4 * DAY, "kind": "word", "headword": "食べる", "reading": rd, "keySrc": "jmdict",
@@ -261,6 +269,27 @@ class HostileContentTest(unittest.TestCase):
         for raw in bad:
             with self.assertRaises(ContentFormatError):
                 parse_content(raw)
+
+    def test_excluded_lookups(self) -> None:
+        raw = encode_content(
+            next_day_at=NDA, cards=[{"id": 7, "kind": "word", "headword": "猫", "reading": "ねこ"}],
+            lookups=[{"t_ms": T0, "kind": "excluded", "headword": "猫", "reading": "ねこ", "keySrc": "jmdict",
+                      "source": "reader", "dwellMs": 5, "cardId": 7},
+                     {"t_ms": T0 + 1, "kind": "word", "headword": "猫", "reading": "ねこ", "keySrc": "jmdict",
+                      "source": "reader", "dwellMs": 5}])
+        _, _, lk = parse_content(raw)
+        self.assertEqual(lk.headword, [None, "猫"])
+        self.assertEqual(lk.card.tolist(), [-1, -1])
+        # even if a hostile file puts words on an excluded row, they are dropped
+        d = json.loads(gzip.decompress(raw))
+        d["lookups"]["headword"][0] = "猫"
+        d["lookups"]["cardId"][0] = 7
+        d["lookups"]["keySrc"][0] = None
+        _, _, lk = parse_content(gzip.compress(json.dumps(d).encode()))
+        self.assertEqual((lk.headword[0], int(lk.card[0])), (None, -1))
+        d["lookups"]["keySrc"][1] = None  # a word row without keySrc is malformed
+        with self.assertRaises(ContentFormatError):
+            parse_content(gzip.compress(json.dumps(d).encode()))
 
     def test_gzip_bomb_is_capped(self) -> None:
         from fushi_rwkv_train import content

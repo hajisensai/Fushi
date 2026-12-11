@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from .history import KEY_SRC_NAMES, KIND_NAMES, KIND_PRIVATE, KIND_WORD, SOURCE_NAMES, CardContent, Lookups
+from .history import KEY_SRC_NAMES, KIND_EXCLUDED, KIND_NAMES, KIND_PRIVATE, KIND_NONE, KIND_WORD, SOURCE_NAMES, CardContent, Lookups
 
 FORMAT = "fushi-srs-donation-content"
 VERSION = 1
@@ -135,18 +135,31 @@ def _parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
     if np.any(t_ms[1:] < t_ms[:-1]):
         raise ContentFormatError("lookups are not in chronological order")
     lkind = _take(kind_map, _ints(_col(lk, "kind", m)), "lookups.kind")
-    if np.any((lkind != KIND_WORD) & (lkind != KIND_PRIVATE)):
-        raise ContentFormatError("lookup kind must be word or private")
+    if np.any(lkind == KIND_NONE):
+        raise ContentFormatError("lookup kind must be word, private or excluded")
+    excluded = lkind == KIND_EXCLUDED
+    # `excluded` rows carry only time / source / dwell: every word field must be null (a word that was
+    # supposed to stay on the device is never trusted into the features, whatever the file says).
+    hw = _strs(_col(lk, "headword", m))
+    rd = _strs(_col(lk, "reading", m))
+    key_raw = _ints(_col(lk, "keySrc", m))
+    card_raw = _ints(_col(lk, "cardId", m))
+    for i in np.nonzero(excluded)[0].tolist():
+        hw[i] = rd[i] = None
+    card_raw[excluded] = -1
+    if np.any((key_raw < 0) & ~excluded):
+        raise ContentFormatError("keySrc missing on a non-excluded lookup")
+    key_raw[excluded] = 0
     _col(lk, "candidates", m)  # present per contract; not a model input yet
     lookups = Lookups(
         t_ms=t_ms,
         kind=lkind.astype(np.int8),
-        headword=_strs(_col(lk, "headword", m)),
-        reading=_strs(_col(lk, "reading", m)),
+        headword=hw,
+        reading=rd,
         source=_take(src_map, _ints(_col(lk, "source", m)), "lookups.source").astype(np.int8),
-        key_src=_take(keysrc_map, _ints(_col(lk, "keySrc", m)), "lookups.keySrc").astype(np.int8),
+        key_src=_take(keysrc_map, key_raw, "lookups.keySrc").astype(np.int8),
         dwell_ms=_ints(_col(lk, "dwellMs", m), null=0),
-        card=_ints(_col(lk, "cardId", m)),
+        card=card_raw,
     )
     return next_day_at, cards, lookups
 
@@ -222,20 +235,21 @@ def encode_content(
     for r in sorted(lookups, key=lambda r: r["t_ms"]):
         rel = r["t_ms"] - next_day_at * 1000
         day, ms = divmod(rel, DAY_MS)
-        ch, sc = attrs(r["headword"])
+        ch, sc = (None, None) if r["kind"] == "excluded" else attrs(r["headword"])
         private = r["kind"] == "private"
+        excl = r["kind"] == "excluded"
         lcols["day"].append(day)
         lcols["msInDay"].append(ms)
         lcols["kind"].append(KIND_NAMES.index(r["kind"]))
-        lcols["headword"].append(None if private else r["headword"])
-        lcols["reading"].append(None if private else r.get("reading"))
+        lcols["headword"].append(None if private or excl else r["headword"])
+        lcols["reading"].append(None if private or excl else r.get("reading"))
         lcols["chars"].append(ch)
         lcols["scripts"].append(sc)
-        lcols["keySrc"].append(KEY_SRC_NAMES.index(r["keySrc"]))
+        lcols["keySrc"].append(None if excl else KEY_SRC_NAMES.index(r["keySrc"]))
         lcols["source"].append(SOURCE_NAMES.index(r["source"]))
         lcols["dwellMs"].append(r["dwellMs"])
-        lcols["cardId"].append(r.get("cardId"))
-        lcols["candidates"].append(r.get("candidates"))
+        lcols["cardId"].append(None if excl else r.get("cardId"))
+        lcols["candidates"].append(None if excl else r.get("candidates"))
     doc = {
         "format": FORMAT,
         "version": VERSION,
