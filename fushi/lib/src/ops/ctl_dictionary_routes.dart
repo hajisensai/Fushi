@@ -25,6 +25,8 @@ import 'package:fushi_engine/mining/mining_destination.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/dictionary_download_controller.dart';
+import 'package:fushi/src/models/dictionary_repository.dart'
+    show DictionaryRepository;
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -1080,18 +1082,25 @@ String? _ctlLookupLanguage(CtlCall call) =>
 /// （[PreferencesRepository.dictBrowseHiddenKeyPrefixes]）过滤，取词条按键精确定位、不受
 /// 隐藏影响（与 `entry://` 一致）。
 List<FushiOp> buildDictionaryBrowseOps(OpContext context) {
-  AppModel app() => context.appModel;
+  DictionaryRepository dicts() =>
+      context.ref.read(dictionaryRepositoryProvider);
+  PreferencesRepository prefs() =>
+      context.ref.read(preferencesRepositoryProvider);
   return <FushiOp>[
     DictionaryOps.headwordsSearch.bind(
-      handler: (OpArgs args) => _headwordsSearch(app(), args),
+      handler: (OpArgs args) => _headwordsSearch(dicts(), prefs(), args),
     ),
     DictionaryOps.articleGet.bind(
-      handler: (OpArgs args) => _articleGet(app(), args),
+      handler: (OpArgs args) => _articleGet(dicts(), args),
     ),
   ];
 }
 
-Future<Object?> _headwordsSearch(AppModel model, OpArgs args) async {
+Future<Object?> _headwordsSearch(
+  DictionaryRepository dicts,
+  PreferencesRepository prefs,
+  OpArgs args,
+) async {
   final String query = args.requiredText(DictionaryOps.searchQuery);
   final HeadwordMatch match = HeadwordMatch.values.byName(
     args.text(DictionaryOps.searchMatch) ?? HeadwordMatch.prefix.name,
@@ -1100,7 +1109,7 @@ Future<Object?> _headwordsSearch(AppModel model, OpArgs args) async {
     args.integer(DictionaryOps.searchLimit) ?? DictionaryOps.defaultLimit,
     DictionaryOps.maxLimit,
   );
-  final List<Dictionary> all = model.dictRepo.dictionaries;
+  final List<Dictionary> all = dicts.dictionaries;
   final List<String> asked = <String>[
     for (final String item in args.strings(DictionaryOps.searchDictionaries))
       for (final String name in item.split(DictionaryOps.dictionariesSeparator))
@@ -1130,7 +1139,7 @@ Future<Object?> _headwordsSearch(AppModel model, OpArgs args) async {
           dictionaries: <String>[for (final Dictionary d in ready) d.name],
           match: match,
           rowsPerDictionary: limit,
-          hiddenKeyPrefixes: model.prefsRepo.dictBrowseHiddenKeyPrefixes,
+          hiddenKeyPrefixes: prefs.dictBrowseHiddenKeyPrefixes,
         );
   final Map<String, Dictionary> byName = <String, Dictionary>{
     for (final Dictionary d in ready) d.name: d,
@@ -1165,9 +1174,9 @@ Future<Object?> _headwordsSearch(AppModel model, OpArgs args) async {
   };
 }
 
-Future<Object?> _articleGet(AppModel model, OpArgs args) async {
+Future<Object?> _articleGet(DictionaryRepository dicts, OpArgs args) async {
   final Dictionary dictionary = resolveCtlDictionary(
-    model.dictRepo.dictionaries,
+    dicts.dictionaries,
     args.requiredText(DictionaryOps.articleDictionary),
   );
   final String headword = args.requiredText(DictionaryOps.articleHeadword);

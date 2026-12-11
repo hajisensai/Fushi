@@ -6,12 +6,9 @@ part of 'fushidicts.dart';
 // 已装引擎的那个；结果整批转成 headword_models.dart 的纯数据再发回宿主。原生面见
 // native/fushidicts/fushidicts_include/fushidicts/headword_browser.hpp。
 
-/// 本 isolate 解析过的翻阅绑定（按需解析，随包库缺导出时以
+/// 本 isolate 解析过的翻阅绑定（按需解析；缺导出时 [lookupHeadwordBindings] 抛
 /// [NativeLibraryUnavailableError] 结束这条命令，不连累查词）。
-FushidictsHeadwordBindings? _headwordBindingsCache;
-
-FushidictsHeadwordBindings _headwordBindings() => _headwordBindingsCache ??=
-    _required(lookupHeadwordBindings(), 'fushidicts_headword_*');
+final FushidictsHeadwordBindings _headwordBindings = lookupHeadwordBindings();
 
 /// 原生 `kNoRank`：非别名行的 canonical_rank。
 const int _kHeadwordNoRank = 0xFFFFFFFF;
@@ -49,7 +46,7 @@ List<HeadwordRow> _headwordRowsOf(Pointer<FfiHeadwordRow> rows, int count) =>
 
 extension _HeadwordEngine on FushiDictsEngine {
   HeadwordSearchResult headwordSearch(_CmdHeadwordSearch c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       // 隐藏前缀按词典摊平：hiddenCounts[i] 是第 i 本的前缀数。
       final List<String> flat = <String>[
@@ -96,7 +93,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   List<HeadwordRow> headwordWindow(_CmdHeadwordWindow c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       final FfiHeadwordRows r = b.window(
         _handle!,
@@ -117,7 +114,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   int? headwordLocate(_CmdHeadwordLocate c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       final int rank = b.locate(
         _handle!,
@@ -131,7 +128,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   List<HeadwordSection> headwordSections(_CmdHeadwordSections c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       final FfiHeadwordSections r = b.sections(
         _handle!,
@@ -158,7 +155,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   List<SpecialKeyGroup> headwordSpecialKeys(_CmdHeadwordSpecialKeys c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       final FfiSpecialKeyGroups r = b.specialKeys(
         _handle!,
@@ -193,7 +190,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   List<String> headwordRecords(_CmdHeadwordRecords c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       final FfiHeadwordRecords r = b.records(
         _handle!,
@@ -214,7 +211,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   String? headwordDescription(_CmdHeadwordDescription c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       final Pointer<Utf8> text = b.description(
         _handle!,
@@ -230,7 +227,7 @@ extension _HeadwordEngine on FushiDictsEngine {
   }
 
   Map<String, HeadwordIndexState> headwordStates(_CmdHeadwordStates c) {
-    final FushidictsHeadwordBindings b = _headwordBindings();
+    final FushidictsHeadwordBindings b = _headwordBindings;
     return using((Arena arena) {
       return <String, HeadwordIndexState>{
         for (final String dict in c.dictionaries)

@@ -1023,12 +1023,18 @@ const List<String> _kHeadwordSymbols = <String>[
   'fushidicts_headword_description',
 ];
 
-/// 翻阅读内容的绑定，**用到时才解析**（理由同 [lookupCorpusTerms]：翻阅是独立功能，随包
-/// 旧库缺这些导出时只让翻阅报不可用，不连累查词绑定在构造时抛）。缺任一导出返回 null。
-FushidictsHeadwordBindings? lookupHeadwordBindings() {
+/// 翻阅读内容的绑定，**用到时才解析**（翻阅是独立功能，不在查词绑定构造时一起解析）。
+/// 原生库是硬依赖、随包发布，不存在「库比绑定旧」的降级态：缺任一导出直接抛
+/// [NativeLibraryUnavailableError]（点名缺的符号），句柄类型不可空。
+FushidictsHeadwordBindings lookupHeadwordBindings() {
   final DynamicLibrary lib = _openNativeLib();
   for (final String symbol in _kHeadwordSymbols) {
-    if (!lib.providesSymbol(symbol)) return null;
+    if (!lib.providesSymbol(symbol)) {
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        '$symbol is not available in this build',
+      );
+    }
   }
   return FushidictsHeadwordBindings._(lib);
 }
