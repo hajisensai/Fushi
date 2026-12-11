@@ -378,16 +378,18 @@ void main() {
       expect(col('day'), <int>[-40, -40, -1, 0]);
       expect(col('msInDay'), <int>[3600000, 3612000, 86399999, 5]);
 
+      // 食べる关联到被排除牌组里的卡：词不出设备，只留时刻 / 来源 / 停留。
       expect(col('kind'), <int>[
-        SrsDonationContentKind.word.index,
+        SrsDonationContentKind.excluded.index,
         SrsDonationContentKind.private.index,
         SrsDonationContentKind.word.index,
         SrsDonationContentKind.word.index,
       ]);
-      expect(col('headword'), <String?>['食べる', null, '見る', '鯨']);
-      expect(col('reading'), <String?>['たべる', null, 'みる', 'くじら']);
-      expect(col('chars'), <int>[3, 13, 2, 1]);
-      expect(col('keySrc'), <int>[0, 0, 1, 0]);
+      expect(col('headword'), <String?>[null, null, '見る', '鯨']);
+      expect(col('reading'), <String?>[null, null, 'みる', 'くじら']);
+      expect(col('chars'), <int?>[null, 13, 2, 1]);
+      expect(col('scripts')[0], isNull);
+      expect(col('keySrc'), <int?>[null, 0, 1, 0]);
       expect(col('source'), <int>[0, 2, 4, 1]);
       // 停留原值不截断。
       expect(col('dwellMs'), <int>[5200, 0, 999999, 0]);
@@ -411,6 +413,83 @@ void main() {
       final String text = jsonEncode(j);
       expect(text, isNot(contains(_uuid(1))), reason: '不含事件 ID');
       expect(text, isNot(contains('evil')));
+      expect(text, isNot(contains('食べる')), reason: '排除牌组的词不出设备');
+    });
+
+    test('查词：词键等于被排除的词（片假名 / 读音未知也算，含没复习过的卡）一律藏起来，候选里也丢掉', () async {
+      // 被排除牌组里一张从没复习过的卡：不在 .revlog 里，它的词照样不出设备。
+      final String hiddenNew = await note(s.lapisNoteTypeId, <String, String>{
+        lapisField('Expression'): '内緒',
+        lapisField('ExpressionReading'): 'ないしょ',
+      }, deckId: privateDeck);
+      final int base =
+          (await buildSrsRevlogDataset(s)).dataset.nextDayAt * 1000;
+      // 0：没关联卡，词头同、读音片假名 → 命中（平片假名不计）。
+      await lookup(1, base - 100, '食べる', 'タベル', dwellMs: 11);
+      // 1：读音未知 → 同词头即命中。
+      await lookup(2, base - 90, '食べる', '', source: SrsLookupSource.video);
+      // 2：没复习过的被排除卡的词（没关联卡）。
+      await lookup(3, base - 80, '内緒', 'ないしょ');
+      // 3：关联到没复习过的被排除卡。
+      await lookup(4, base - 70, '秘話', 'ひわ', cardId: hiddenNew);
+      // 4：同词头不同读音是另一个词：照常。
+      await lookup(5, base - 60, '食べる', 'くべる');
+      // 5：普通查词，候选里等于被排除的词的丢掉（全角 / 大小写不计）。
+      await lookup(
+        6,
+        base - 50,
+        '見る',
+        'みる',
+        cardId: seeCard,
+        candidates: const <SrsLookupKey>[
+          (headword: '食べる', reading: 'たべる'),
+          (headword: '観る', reading: 'みる'),
+          (headword: '内緒', reading: ''),
+        ],
+      );
+      final Map<String, Object?> j = _gunzipJson(
+        await buildSrsDonationContent(
+          store: s,
+          export: await buildSrsRevlogDataset(s),
+          excludedDeckIds: <String>[privateDeck],
+          appVersion: '1',
+          exportedAtMs: 0,
+        ),
+      );
+      final Map<String, Object?> l = j['lookups']! as Map<String, Object?>;
+      List<Object?> col(String name) => l[name]! as List<Object?>;
+      final int ex = SrsDonationContentKind.excluded.index;
+      final int word = SrsDonationContentKind.word.index;
+      expect(col('kind'), <int>[ex, ex, ex, ex, word, word]);
+      expect(col('headword'), <String?>[null, null, null, null, '食べる', '見る']);
+      expect(col('reading'), <String?>[null, null, null, null, 'くべる', 'みる']);
+      for (final String c in <String>['chars', 'scripts', 'keySrc', 'cardId']) {
+        expect(col(c).take(4), everyElement(isNull), reason: c);
+      }
+      // 只留时刻、来源、停留。
+      expect(col('day').take(4), everyElement(-1));
+      expect(col('source').take(2), <int>[0, 1]);
+      expect(col('dwellMs').first, 11);
+      expect(col('cardId')[5], SrsIds.ankiNumericId(seeCard));
+      expect(col('candidates'), <Object?>[
+        null,
+        null,
+        null,
+        null,
+        null,
+        <Object?>[
+          <Object?>['観る', 'みる'],
+        ],
+      ]);
+      final String text = jsonEncode(j);
+      expect(text, isNot(contains('内緒')));
+      expect(text, isNot(contains('秘話')));
+      expect(text, isNot(contains('タベル')));
+    });
+
+    test('词键折叠：全角转半角、小写、片假名转平假名、去空白', () {
+      expect(srsDonationWordKeyFold('ＡＢｃ　タベル '), 'abcたべる');
+      expect(srsDonationWordKeyFold(''), '');
     });
 
     test('导出只落 age 密文；没有内容请求时不写内容文件；收件人非法不留文件', () async {

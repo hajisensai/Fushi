@@ -8,7 +8,9 @@
 /// - 卡：`.revlog` 的 `cards` 每张一行，id 是同一套映射（[SrsRevlogDatasetExport.cardSources]，不另算）。词取笔记缓存的
 ///   `term_key` / `reading_key`——内核按笔记类型的单词字段算好的那一份（去 HTML / 注音括号 / 空白、全角 ASCII 转半角、
 ///   小写；查词弹窗的复习标记、制卡查重用的也是它），Dart 不另写一份「哪个字段是词」的判据。卡片其它字段一律不碰。
-/// - 黑名单：① 用户在捐赠页排除的牌组（含子牌组）里的卡只留 id（`excluded`）；② 格式确定的私密信息
+/// - 黑名单：① 用户在捐赠页排除的牌组（含子牌组）里的卡只留 id（`excluded`），这些卡上的词也不从查词里出去：
+///   关联到被排除的卡、或词键（[srsDonationWordKeyFold] 折叠后的词头 + 读音）与任一被排除的卡相同的查词同样标
+///   `excluded`，只留相对时刻 / 来源 / 停留；其余查词的候选里等于被排除词的丢掉。② 格式确定的私密信息
 ///   （[srsDonationTextIsPrivate]：邮箱、URL、带分隔符的电话号码）只传属性（`private`）。不做「像随机串」之类的启发式。
 /// - 查词：全部事件，按内核的 (时刻, 事件 ID) 顺序原样写出，时间换成相对复习日 + 当日毫秒；卡 ID 换成同一套数字 id，
 ///   卡被排除或不在 `.revlog` 里时为 null。不含事件 ID。
@@ -18,6 +20,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth, katakanaToHiragana;
 import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart'
@@ -46,7 +50,8 @@ enum SrsDonationContentKind {
   /// 取不到词（句子卡等）。
   none,
 
-  /// 黑名单①：用户在捐赠页排除的牌组里的卡，除 id 外全为 null。
+  /// 黑名单①：用户在捐赠页排除的牌组里的卡，除 id 外全为 null；查词关联到这样的卡、或词键与它相同时，
+  /// 只留 `day` / `msInDay` / `source` / `dwellMs`，其余为 null。
   excluded,
 }
 
@@ -170,14 +175,48 @@ bool srsDonationTextIsPrivate(String text) {
 /// 一张卡上的词（笔记缓存的 `term_key` / `reading_key`；读音空串 = 不知道）。
 typedef SrsDonationCardWord = ({String headword, String reading});
 
+/// 比较「是不是同一个词」用的折叠：全角 ASCII 转半角、小写、片假名转平假名、去空白。卡的词是内核的
+/// `term_key` / `reading_key`（已去 HTML / 注音、全角转半角、小写），查词的词头 / 读音是 JMdict 或本机词典的原样，
+/// 两边都过这一道才可比。
+String srsDonationWordKeyFold(String text) {
+  final StringBuffer sb = StringBuffer();
+  for (final int c in text.runes) {
+    if (c <= 0x20 || c == 0x3000) continue;
+    sb.writeCharCode(katakanaToHiragana(fullwidthAsciiToHalfwidth(c)));
+  }
+  return sb.toString().toLowerCase();
+}
+
+/// 被排除的卡上的词：折叠后的词头 → 折叠后的读音集合（含空串 = 这张卡不知道读音，同词头的查词一律算命中）。
+final class _ExcludedWords {
+  final Map<String, Set<String>> _readingsOf = <String, Set<String>>{};
+
+  void add(String headword, String reading) {
+    final String h = srsDonationWordKeyFold(headword);
+    if (h.isEmpty) return;
+    (_readingsOf[h] ??= <String>{}).add(srsDonationWordKeyFold(reading));
+  }
+
+  /// 词头相同，且读音相同或任一边读音未知（宁可多藏：排除牌组的词不出设备是对用户的承诺）。
+  bool contains(String headword, String reading) {
+    final Set<String>? readings = _readingsOf[srsDonationWordKeyFold(headword)];
+    if (readings == null) return false;
+    final String r = srsDonationWordKeyFold(reading);
+    return r.isEmpty || readings.contains('') || readings.contains(r);
+  }
+}
+
 /// 列存编码器：卡一次给齐（构造时），查词按内核顺序逐条 [addLookup]（全库查词可能是复习的数倍，边读边写列，
 /// 不先攒一份事件对象列表）。[finish] 出 gzip 字节。
 final class SrsDonationContentEncoder {
-  /// [wordOfNote]：笔记 ID → 词（没有词的笔记不必出现）；[excludedDecks]：已展开到子牌组的排除牌组集合。
+  /// [wordOfNote]：笔记 ID → 词（没有词的笔记不必出现；[excludedCardNotes] 里的笔记也要给，查词按它们的词藏起来）；
+  /// [excludedDecks]：已展开到子牌组的排除牌组集合；[excludedCardNotes]：这些牌组里的**全部**卡（含没复习过、
+  /// 不在 `.revlog` 里的）→ 笔记 ID。
   SrsDonationContentEncoder({
     required SrsRevlogDatasetExport export,
     required Map<String, SrsDonationCardWord> wordOfNote,
     required Set<String> excludedDecks,
+    required Map<String, String> excludedCardNotes,
     required String appVersion,
     required int exportedAtMs,
   }) : _nextDayAtMs = export.dataset.nextDayAt * 1000,
@@ -193,10 +232,18 @@ final class SrsDonationContentEncoder {
          'keySrcNames': srsDonationContentKeySrcNames,
          'sourceNames': srsDonationContentSourceNames,
        } {
+    void exclude(String cardId, String noteId) {
+      if (!_excludedCards.add(cardId)) return;
+      final SrsDonationCardWord? w = wordOfNote[noteId];
+      if (w != null) _excludedWords.add(w.headword, w.reading);
+    }
+
+    excludedCardNotes.forEach(exclude);
     for (final SrsRevlogCardSource c in export.cardSources) {
       _cId.add(c.id);
       if (excludedDecks.contains(c.deckId)) {
         _addCard(SrsDonationContentKind.excluded, null, null, null, null);
+        exclude(c.cardId, c.noteId);
         continue;
       }
       _idOfCard[c.cardId] = c.id;
@@ -228,6 +275,10 @@ final class SrsDonationContentEncoder {
   /// 未排除的卡：Fushi 卡 ID → 数字 id（查词的 `cardId` 只换这些）。
   final Map<String, int> _idOfCard = <String, int>{};
 
+  /// 被排除的卡（Fushi 卡 ID，含不在 `.revlog` 里的）与它们上面的词：关联到它们或词键相同的查词标 `excluded`。
+  final Set<String> _excludedCards = <String>{};
+  final _ExcludedWords _excludedWords = _ExcludedWords();
+
   final List<int> _cId = <int>[];
   final List<int> _cKind = <int>[];
   final List<String?> _cHead = <String?>[];
@@ -240,9 +291,9 @@ final class SrsDonationContentEncoder {
   final List<int> _lKind = <int>[];
   final List<String?> _lHead = <String?>[];
   final List<String?> _lRead = <String?>[];
-  final List<int> _lChars = <int>[];
-  final List<int> _lScripts = <int>[];
-  final List<int> _lKeySrc = <int>[];
+  final List<int?> _lChars = <int?>[];
+  final List<int?> _lScripts = <int?>[];
+  final List<int?> _lKeySrc = <int?>[];
   final List<int> _lSource = <int>[];
   final List<int> _lDwell = <int>[];
   final List<int?> _lCard = <int?>[];
@@ -271,6 +322,22 @@ final class SrsDonationContentEncoder {
     final int msInDay = rel % _dayMs; // Dart 的 % 对正除数恒非负：向下取整的余数。
     _lDay.add((rel - msInDay) ~/ _dayMs);
     _lMs.add(msInDay);
+    _lSource.add(_indexOf(srsDonationContentSourceNames, e.source.wire));
+    _lDwell.add(e.dwellMs);
+    final String? card = e.cardId;
+    if ((card != null && _excludedCards.contains(card)) ||
+        _excludedWords.contains(e.headword, e.reading)) {
+      // 黑名单①：被排除的词不出设备——只留时刻、来源、停留（误点过滤与「查词量」还用得上）。
+      _lKind.add(SrsDonationContentKind.excluded.index);
+      _lHead.add(null);
+      _lRead.add(null);
+      _lChars.add(null);
+      _lScripts.add(null);
+      _lKeySrc.add(null);
+      _lCard.add(null);
+      _lCands.add(null);
+      return;
+    }
     final bool private =
         srsDonationTextIsPrivate(e.headword) ||
         srsDonationTextIsPrivate(e.reading);
@@ -283,16 +350,14 @@ final class SrsDonationContentEncoder {
     _lChars.add(e.headword.runes.length);
     _lScripts.add(srsDonationScriptsOf(e.headword));
     _lKeySrc.add(_indexOf(srsDonationContentKeySrcNames, e.keySource.wire));
-    _lSource.add(_indexOf(srsDonationContentSourceNames, e.source.wire));
-    _lDwell.add(e.dwellMs);
-    final String? card = e.cardId;
     _lCard.add(card == null ? null : _idOfCard[card]);
     final List<List<String?>> cands = private
         ? const <List<String?>>[]
         : <List<String?>>[
             for (final SrsLookupKey k in e.candidates)
               if (!srsDonationTextIsPrivate(k.headword) &&
-                  !srsDonationTextIsPrivate(k.reading))
+                  !srsDonationTextIsPrivate(k.reading) &&
+                  !_excludedWords.contains(k.headword, k.reading))
                 <String?>[k.headword, k.reading.isEmpty ? null : k.reading],
           ];
     _lCands.add(cands.isEmpty ? null : cands);
@@ -340,7 +405,8 @@ final class SrsDonationContentEncoder {
 }
 
 /// 读库建内容明文：[export] 是同一次导出的研究数据集（id 映射与卡范围以它为准），[excludedDeckIds] 是捐赠页排除的
-/// 牌组（含子牌组；已删的牌组忽略）。整库读（全部查词事件）：在后台 isolate 里调（`exportSrsDonationFile`）。
+/// 牌组（含子牌组；已删的牌组忽略）。被排除牌组里全部卡（含没复习过的）的词也要读：只在内存里用来藏查词，不写出。
+/// 整库读（全部查词事件）：在后台 isolate 里调（`exportSrsDonationFile`）。
 Future<Uint8List> buildSrsDonationContent({
   required SrsDbStore store,
   required SrsRevlogDatasetExport export,
@@ -353,9 +419,21 @@ Future<Uint8List> buildSrsDonationContent({
     for (final String d in excludedDeckIds)
       if (tree[d] != null) ...tree.subtree(d),
   };
+  final Map<String, String> excludedCardNotes = <String, String>{};
+  if (excluded.isNotEmpty) {
+    final SrsColumns c = await store.cardColumnsWhere(
+      const <String>['id', 'note_id'],
+      <String, Object?>{'decks': excluded.toList()},
+    );
+    final SrsStringColumn id = c.strings('id');
+    final SrsStringColumn note = c.strings('note_id');
+    for (int r = 0; r < c.rows; r++) {
+      excludedCardNotes[id[r]] = note[r];
+    }
+  }
   final List<String> notes = <String>{
-    for (final SrsRevlogCardSource c in export.cardSources)
-      if (!excluded.contains(c.deckId)) c.noteId,
+    for (final SrsRevlogCardSource c in export.cardSources) c.noteId,
+    ...excludedCardNotes.values,
   }.toList();
   final Map<String, SrsDonationCardWord> words =
       <String, SrsDonationCardWord>{};
@@ -378,6 +456,7 @@ Future<Uint8List> buildSrsDonationContent({
     export: export,
     wordOfNote: words,
     excludedDecks: excluded,
+    excludedCardNotes: excludedCardNotes,
     appVersion: appVersion,
     exportedAtMs: exportedAtMs,
   );
