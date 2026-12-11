@@ -302,9 +302,13 @@ $script:accountGrant = "*$accountSid"
 $script:operatorGrant = "*$operatorSid"
 Deploy-Code
 Install-AgeTool
-# secrets\: only fushitrain (+ SYSTEM). Enforced on every run, directory level only: its files inherit from
-# it, and administrators lose access (takeown still lets an admin re-take the directory to fix it).
-Set-TreeAcl $paths.secrets @("*${accountSid}:(OI)(CI)M") -TopOnly
+# secrets\: only fushitrain (+ SYSTEM), set once when the directory is created. Never re-ACL'd afterwards: its
+# files are owned by fushitrain and Administrators have no access to them, so an elevated change of the
+# directory's DACL cannot propagate to them and once left the identity blob unreadable even for fushitrain.
+# fushitrain re-applies inheritance to its own files before reading (identity.reset_owned_acl).
+if (-not (Test-Path -LiteralPath $paths.secrets)) {
+    Set-TreeAcl $paths.secrets @("*${accountSid}:(OI)(CI)M") -TopOnly
+}
 Set-TreeAcl $paths.public @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "*${accountSid}:(OI)(CI)M", "*${operatorSid}:(OI)(CI)RX")
 Set-TreeAcl $paths.data @("${admins}:(OI)(CI)F", "${system}:(OI)(CI)F", "*${operatorSid}:(OI)(CI)M", "*${accountSid}:(OI)(CI)RX")
 foreach ($d in $paths.donations, $paths.tables) { New-Item -ItemType Directory -Force -Path $d | Out-Null }

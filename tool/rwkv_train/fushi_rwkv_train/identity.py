@@ -13,6 +13,8 @@ identity can never be overwritten by anything in this package.
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -88,8 +90,31 @@ def store_identity(tool: AgeTool, secrets_dir: Path, public_dir: Path, secret: s
     return recipient
 
 
+def reset_owned_acl(path: Path) -> None:
+    """Make ``path`` (a file this account created under ``secrets\\``) inherit its directory's DACL again.
+
+    ``secrets\\`` grants fushitrain + SYSTEM; its files are created and owned by fushitrain, so only fushitrain
+    can repair their DACL (an owner always has WRITE_DAC; Administrators have no access to them). An elevated
+    re-ACL of the directory cannot reach these children and once left the blob readable by nobody
+    (2026-12-11, PermissionError in keygen / retire_identity), so the owner restores the invariant itself
+    before every read. Idempotent; a no-op off Windows (tests on other platforms).
+    """
+    if sys.platform != "win32":
+        return
+    icacls = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "icacls.exe"
+    subprocess.run(
+        [str(icacls), str(path), "/reset", "/Q"],
+        check=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def load_identity(tool: AgeTool, path: Path, entropy: bytes = dpapi.ENTROPY) -> AgeIdentity:
     """DPAPI-unprotect an identity in memory. Raises ``OSError`` when run as any other account."""
+    if path.exists():
+        reset_owned_acl(path)
     secret = dpapi.unprotect(path.read_bytes(), entropy).decode("ascii")
     return AgeIdentity(check_secret(secret), tool)
 
