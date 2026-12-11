@@ -302,7 +302,7 @@ class _UnitScan extends RecursiveAstVisitor<void> {
     if (parent is Label) return;
     // 接收者位置（`a.b` 的 `a`、`a.b()` 的 `a`）不是被引用的函数。
     if (parent is PrefixedIdentifier && parent.prefix == node) return;
-    if (parent is PropertyAccess && parent.target == node) return;
+    if (parent is PropertyAccess && receiverOf(parent) == node) return;
     if (parent is MethodInvocation && receiverOf(parent) == node) return;
     refs.add(node);
   }

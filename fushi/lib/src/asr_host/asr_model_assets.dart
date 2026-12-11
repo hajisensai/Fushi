@@ -11,6 +11,8 @@
 ///   （BUG-5292：不能按歌曲档此刻的推荐变体重下整套识别权重）。
 library;
 
+import 'dart:async';
+
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/utils/net/download_failure.dart';
@@ -141,24 +143,43 @@ class AsrPackAsset extends ModelAsset {
 
   @override
   @visibleForOverriding
-  Stream<ModelAssetItemProgress> install() async* {
+  Stream<ModelAssetItemProgress> install() {
     // 上游下载器对每个文件（含已在盘的）完成时报一次满额事件，所以「第一个还没报
     // 过满额的文件」就是失败时正在取的那个。
+    //
+    // 不能写成 async* + await for：async* 的取消只在下一个 yield 处生效，上游卡在
+    // 连接 / 握手里不出事件时，取消订阅会一直挂住（下载取消必须立刻生效）。这里手接
+    // 控制器，取消直接转给上游订阅。
     final Set<String> completed = <String>{};
-    try {
-      await for (final ModelDownloadEvent e in _download()) {
-        if (e.done) continue;
-        if (e.totalBytes > 0 && e.receivedBytes >= e.totalBytes) {
-          completed.add(e.fileName);
-        }
-        yield _item(e);
-      }
-    } on Object catch (error) {
-      // BUG-5995：握手 / 连接异常的文本不含地址；一个包的文件来自不同主机
-      // （huggingface.co / github.com / 镜像），要在这里写明是哪个文件、试过哪些源。
-      await _tagFailingFile(error, completed);
-      rethrow;
-    }
+    late final StreamSubscription<ModelDownloadEvent> sub;
+    final StreamController<ModelAssetItemProgress> out =
+        StreamController<ModelAssetItemProgress>(
+          onPause: () => sub.pause(),
+          onResume: () => sub.resume(),
+          onCancel: () => sub.cancel(),
+        );
+    out.onListen = () {
+      sub = _download().listen(
+        (ModelDownloadEvent e) {
+          if (e.done) return;
+          if (e.totalBytes > 0 && e.receivedBytes >= e.totalBytes) {
+            completed.add(e.fileName);
+          }
+          out.add(_item(e));
+        },
+        onError: (Object error, StackTrace stackTrace) async {
+          // BUG-5995：握手 / 连接异常的文本不含地址；一个包的文件来自不同主机
+          // （huggingface.co / github.com / 镜像），要在这里写明是哪个文件、试过哪些源。
+          // 标注是异步的：先挂起上游，错误带着标注发完再放行结束事件。
+          sub.pause();
+          await _tagFailingFile(error, completed);
+          if (!out.isClosed) out.addError(error, stackTrace);
+          sub.resume();
+        },
+        onDone: () => out.close(),
+      );
+    };
+    return out.stream;
   }
 
   Future<void> _tagFailingFile(Object error, Set<String> completed) async {

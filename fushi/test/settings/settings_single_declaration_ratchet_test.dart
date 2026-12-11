@@ -346,7 +346,32 @@ class Other {
             containsIdentifierCall(f.masked, 'AdaptiveSettingsSection'))
           f.path.replaceFirst('lib/src/', ''),
     };
-    expect(actual, _handBuiltSettingsSections, reason: _shrinkHint);
+    expect(
+      actual.difference(_schemaDerivedSettingsViews),
+      _handBuiltSettingsSections,
+      reason: _shrinkHint,
+    );
+  });
+
+  test('按 schema 树派生的设置视图：行只从 fushiSettingsTree 的节点生成', () {
+    // 组合编辑页 / 作品生效值表不声明设置项：逐个叶子取 schema 树（`fushiSettingsTree`）
+    // 的节点画值，分组用 AdaptiveSettingsSection 只是外观。它们不是逃生口，所以不进
+    // [_handBuiltSettingsSections]；这里核对它们确实按树派生，不再派生就该回到上面的清单。
+    for (final String path in _schemaDerivedSettingsViews) {
+      final SourceFile f = dartSourcesUnder(
+        'lib/src',
+      ).firstWhere((SourceFile s) => s.path == 'lib/src/$path');
+      expect(
+        containsIdentifierCall(f.masked, 'AdaptiveSettingsSection'),
+        isTrue,
+        reason: '$path 不再手搭分组：从 _schemaDerivedSettingsViews 删掉',
+      );
+      expect(
+        f.maskedCode.contains('fushiSettingsTree'),
+        isTrue,
+        reason: '$path 的行要从 fushiSettingsTree 派生',
+      );
+    }
   });
 }
 
@@ -571,6 +596,12 @@ const Map<String, int> _destinationBodySearchArgs = <String, int>{
   'settings/settings_schema_services.dart': 2,
   'settings/settings_schema_storage.dart': 1,
   'settings/settings_schema_tracking.dart': 1,
+};
+
+/// 按 schema 树派生行的设置视图（不声明设置项，见上面的测试）。
+const Set<String> _schemaDerivedSettingsViews = <String>{
+  'pages/implementations/combo_editor_page.dart',
+  'profile/combo/work_combo_panel.dart',
 };
 
 const Set<String> _handBuiltSettingsSections = <String>{

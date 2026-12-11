@@ -897,6 +897,12 @@ class AnotherPopupPart {
           kLyricVisualizerSceneContent,
       'lib/src/pages/implementations/music/music_lyric_visualizer_view.dart':
           kLyricVisualizerSceneContent,
+      'lib/src/pages/implementations/music/music_lyrics_appearance.dart':
+          'Apple lyrics-area baseline appearance (leaf split out of the lyrics '
+          'page part file): the 34pt bold size is the lyric text the user '
+          'reads, scaled by the user lyric-size preference (withDisplay) — '
+          'lyric content typography, same class as the lyric visualizer scene '
+          'content, not page chrome.',
       'lib/src/models/theme_notifier.dart':
           'Color-scheme source: buildFushiColorScheme / the surface ladders '
           'generate the ColorScheme surface roles themselves (and the theme '
@@ -2032,6 +2038,8 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/pages/shared/library_section_tabs.dart': <String>{'fontSize:'},
+      'lib/src/pages/implementations/music/music_lyrics_appearance.dart':
+          <String>{'fontSize:'},
     };
 
     expect(

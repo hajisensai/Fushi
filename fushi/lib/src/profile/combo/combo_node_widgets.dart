@@ -68,9 +68,9 @@ class ComboStateChip extends StatelessWidget {
     return AnimatedContainer(
       duration: fushiMotionDuration(context, FushiMotion.short),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: fg.withValues(alpha: split ? 0.14 : 0.08),
-        borderRadius: BorderRadius.circular(999),
+        shape: const StadiumBorder(),
       ),
       child: Text(
         split ? t.profile_combo_state_split : t.profile_combo_state_inherited,

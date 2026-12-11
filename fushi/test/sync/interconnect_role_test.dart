@@ -227,5 +227,22 @@ void main() {
         isFalse,
       );
     });
+
+    test(
+      'interconnectRolePrefRows covers exactly interconnectRolePrefKeys',
+      () async {
+        await sync.setInterconnectEnabled(true);
+        await sync.setServerEnabled(true);
+        await sync.setFushiClientUrls(<FushiClientUrl>[
+          FushiClientUrl(url: 'https://192.168.1.7:8443'),
+        ]);
+        await sync.setCloudSyncEnabled(false);
+        await sync.setBackendType(SyncBackendType.fushiServer);
+        expect(
+          (await sync.interconnectRolePrefRows()).keys.toSet(),
+          SyncRepository.interconnectRolePrefKeys.toSet(),
+        );
+      },
+    );
   });
 }

@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 // BUG-5995 守卫：下载失败的展示点必须走 `describeDownloadFailure`，不手写 `'$error'`。
 //
 // 握手 / 连接 / 超时异常的文本不含请求地址；下载器层把来源挂在异常上，只有
@@ -6,6 +9,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 带异常文本的下载失败提示键（i18n 参数名 error / reason / message）。
 final RegExp _rawErrorIntoDownloadMessage = RegExp(
@@ -16,15 +21,10 @@ final RegExp _rawErrorIntoDownloadMessage = RegExp(
 void main() {
   test('下载失败提示不直接拼原始异常文本', () {
     final List<String> offenders = <String>[];
-    for (final Directory root in <Directory>[
-      Directory('lib'),
-      Directory('../packages/fushi_engine/lib'),
-    ]) {
-      for (final FileSystemEntity e in root.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        if (e.path.endsWith('strings.g.dart')) continue;
-        if (_rawErrorIntoDownloadMessage.hasMatch(e.readAsStringSync())) {
-          offenders.add(e.path);
+    for (final String root in <String>['lib', '../packages/fushi_engine/lib']) {
+      for (final SourceFile f in dartSourcesUnder(root)) {
+        if (_rawErrorIntoDownloadMessage.hasMatch(f.text)) {
+          offenders.add(f.path);
         }
       }
     }

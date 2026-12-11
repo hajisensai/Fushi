@@ -217,7 +217,7 @@ class _InterconnectNetworkCheckPageState
           FushiFocusScroll.ensureVisible(
             target,
             alignment: 0.2,
-            duration: FushiMotion.medium,
+            duration: fushiMotionDuration(target, FushiMotion.medium),
           ),
         );
       });

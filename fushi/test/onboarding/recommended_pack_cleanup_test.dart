@@ -93,7 +93,8 @@ void main() {
     ).readAsStringSync();
     final String body = methodBody(
       source,
-      'Future<void> runBackupImportFlowForFile(',
+      // runBackupImportFlowForFile 只占恢复流程再委托，整段编排在 _runBackupImportFlow。
+      'Future<void> _runBackupImportFlow(',
     );
     final int callback = body.indexOf('await onImportSucceeded?.call()');
     expect(

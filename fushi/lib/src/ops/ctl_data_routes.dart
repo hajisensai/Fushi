@@ -151,7 +151,7 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
     RestorePointOps.autoStatus.bind(
       handler: (OpArgs args) async {
         final AppModel appModel = context.appModel;
-        final AutoBackupSettings settings = appModel.autoBackupSettings;
+        final AutoBackupSettings settings = appModel.autoBackup.settings;
         final AutoBackupStatus status = appModel.autoBackup.status.value;
         final List<RestorePoint> kept = appModel.autoBackup.scheduledPoints(
           settings,
@@ -330,7 +330,7 @@ Map<String, Object?> _restorePointEntryToWire(RestorePointEntry e) =>
 
 /// 当前的全部还原点（含自定义文件夹里的定时还原点与存量整库副本）。
 List<RestorePointEntry> _restorePointEntries(AppModel appModel) {
-  final String? folder = appModel.autoBackupSettings.effectiveFolder(
+  final String? folder = appModel.autoBackup.settings.effectiveFolder(
     supportsCustomFolder: autoBackupSupportsCustomFolder,
   );
   return listRestorePointEntries(

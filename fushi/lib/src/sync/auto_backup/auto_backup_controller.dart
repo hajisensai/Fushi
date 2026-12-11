@@ -190,6 +190,10 @@ class AutoBackupController {
   RestorePointStore get defaultStore =>
       RestorePointStore(host.databaseDirectory);
 
+  /// 当前自动备份设置（设备本地偏好）。设置页、控制通道、还原点列表都读这里，
+  /// AppModel 上不另开转发入口。
+  AutoBackupSettings get settings => host.readSettings();
+
   /// 定时还原点所在的存储：设了自定义文件夹（且平台支持）就是那个文件夹。
   RestorePointStore scheduledStore([AutoBackupSettings? settings]) {
     final String? folder = (settings ?? host.readSettings()).effectiveFolder(

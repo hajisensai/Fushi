@@ -126,6 +126,7 @@ final class SettingsDestination {
     required this.sections,
     this.summary,
     this.visible,
+    this.followsModuleOwnership = true,
     this.body,
     this.bodyBeforeSections = false,
     this.bodySearchEntries = const <SettingsBodySearchEntry>[],
@@ -139,6 +140,14 @@ final class SettingsDestination {
   final IconData icon;
   final String? summary;
   final SettingsVisibility? visible;
+
+  /// 整页的模块门是否由 [id] 的归属派生（`moduleOfSettingsDestination`）。默认 true。
+  ///
+  /// 只有「借用父分类 id 的独立子页」才置 false：它的 id 沿用父分类（子页与父分类同 id，
+  /// 见 `SettingsDetailPage.subPage`），但入口在模块之外也要进得去（媒体服务器管理页，
+  /// BUG-5445：「在线服务」模块关着时，书 / 漫画 / 视频里的「去设置添加服务器」仍要能到）。
+  /// 分类里其余条目照旧随模块门控；此页的行自己要跟模块走就用 `requiresModules:`。
+  final bool followsModuleOwnership;
   final List<SettingsSection> sections;
 
   /// 可选的「整页正文」逃生口：非空时，渲染器在渲染完 [sections] 后把
@@ -186,6 +195,7 @@ final class SettingsDestination {
     icon: icon,
     summary: summary,
     visible: visible,
+    followsModuleOwnership: followsModuleOwnership,
     sections: <SettingsSection>[
       for (final SettingsSection section in sections)
         if (section.tab == tabId) section,
@@ -216,7 +226,7 @@ final class SettingsDestination {
   /// 再叠纯展示的 [visible]。模块门由 [id] 派生，不在各分类里另写一份。
   bool isVisible(SettingsContext context) =>
       settingModulesEnabled(<ModuleId>[
-        ?moduleOfSettingsDestination(id),
+        if (followsModuleOwnership) ?moduleOfSettingsDestination(id),
       ], context) &&
       (visible?.call(context) ?? true);
 
@@ -236,6 +246,7 @@ final class SettingsDestination {
       sections: sections,
       summary: summary,
       visible: visible,
+      followsModuleOwnership: followsModuleOwnership,
       body: body,
       bodyBeforeSections: bodyBeforeSections,
       bodySearchEntries: bodySearchEntries,

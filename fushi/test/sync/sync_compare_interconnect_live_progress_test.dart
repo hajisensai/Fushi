@@ -12,6 +12,7 @@ import 'package:fushi/src/sync/playback_position_conflict_dialog.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_peer_gap_ui.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'interconnect_role_fixture.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
@@ -419,6 +420,7 @@ void main() {
     addTearDown(db.close);
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
+    await becomeInterconnectClient(SyncRepository(db));
     await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
     await db.seedAudiobookPosition('BookA', 4000);
     await db.seedAudiobookPositionStamp('BookA', 2000);
@@ -477,6 +479,7 @@ void main() {
     addTearDown(db.close);
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
+    await becomeInterconnectClient(SyncRepository(db));
     await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
     await db.setMiningCount(
       sourceType: 'book',

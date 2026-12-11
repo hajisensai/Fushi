@@ -1056,5 +1056,6 @@ SettingsDestination buildMediaServersDestination() => SettingsDestination(
   id: SettingsDestinationId.services,
   title: t.video_library_media_servers,
   icon: FushiIcons.server,
+  followsModuleOwnership: false,
   sections: <SettingsSection>[buildMediaServersSection()],
 );

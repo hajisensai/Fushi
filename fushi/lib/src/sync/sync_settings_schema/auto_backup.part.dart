@@ -2,18 +2,18 @@ part of '../sync_settings_schema.dart';
 
 // 「自动备份」分组（docs/specs/2026-11-25-auto-backup-restore-points.md 第二层，D1 / D2 / D7）：
 // 间隔、偏好时间、内容、落点、状态 + 立即备份、还原点入口。设置读写只经
-// AppModel.autoBackupSettings / setAutoBackupSettings（设备本地偏好）。
+// AppModel.autoBackup.settings / setAutoBackupSettings（设备本地偏好）。
 
 /// 第二期只有桌面端能选自定义文件夹（与 AppModel 的自动备份宿主同一判据）。
 bool _autoBackupOn(SettingsContext ctx) =>
-    ctx.appModel.autoBackupSettings.enabled;
+    ctx.appModel.autoBackup.settings.enabled;
 
 Future<void> _updateAutoBackupSettings(
   SettingsContext ctx,
   AutoBackupSettings Function(AutoBackupSettings current) update,
 ) async {
   final AppModel app = ctx.appModel;
-  await app.setAutoBackupSettings(update(app.autoBackupSettings));
+  await app.setAutoBackupSettings(update(app.autoBackup.settings));
   ctx.refresh();
 }
 
@@ -61,7 +61,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
           ),
       ],
       selected: (SettingsContext ctx) =>
-          ctx.appModel.autoBackupSettings.interval,
+          ctx.appModel.autoBackup.settings.interval,
       onChanged: (SettingsContext ctx, AutoBackupInterval value) =>
           _updateAutoBackupSettings(
             ctx,
@@ -92,7 +92,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
       // 复习笔记与记录恒在整库里；媒体（卡片图片 / 音频）是文件，单独一个开关（D2）。
       visible: _autoBackupOn,
       value: (SettingsContext ctx) =>
-          ctx.appModel.autoBackupSettings.includeSrsMedia,
+          ctx.appModel.autoBackup.settings.includeSrsMedia,
       onChanged: (SettingsContext ctx, bool value) => _updateAutoBackupSettings(
         ctx,
         (AutoBackupSettings s) => s.copyWith(includeSrsMedia: value),
@@ -130,7 +130,7 @@ SettingsSection _autoBackupSection() => SettingsSection(
 /// 内容：每个定时还原点都是整库（一行说明），勾选只挑大块文件树（[kBackupFileCategories]，与手动
 /// 导出同一套标签 / 说明 / 图标，不带计数）。一个都不勾也行——数据照样每次都在。
 List<Widget> _autoBackupContentRows(SettingsContext ctx) {
-  final AutoBackupSettings settings = ctx.appModel.autoBackupSettings;
+  final AutoBackupSettings settings = ctx.appModel.autoBackup.settings;
   return <Widget>[
     AdaptiveSettingsRow(
       key: const ValueKey<String>('auto-backup-contents-caption'),
@@ -188,7 +188,7 @@ class _AutoBackupTimeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final int? minute =
-        settingsContext.appModel.autoBackupSettings.preferredMinuteOfDay;
+        settingsContext.appModel.autoBackup.settings.preferredMinuteOfDay;
     final String? time = minute == null
         ? null
         : MaterialLocalizations.of(context).formatTimeOfDay(
@@ -259,7 +259,7 @@ class _AutoBackupFolderRow extends StatelessWidget {
     final bool supportsCustom = autoBackupSupportsCustomFolder;
     // 第三期接口位：Android SAF 树 / iOS「文件」里可见的文件夹在这里接（spec Phase 3）。
     // 第二期移动端只有默认目录，不出选择按钮。
-    final String? folder = app.autoBackupSettings.effectiveFolder(
+    final String? folder = app.autoBackup.settings.effectiveFolder(
       supportsCustomFolder: supportsCustom,
     );
     final String defaultRoot = app.autoBackup.defaultStore.root;
@@ -356,7 +356,7 @@ class _AutoBackupStatusRow extends StatelessWidget {
       animation: Listenable.merge(<Listenable>[app, app.autoBackup.status]),
       builder: (BuildContext context, Widget? _) {
         final AutoBackupStatus status = app.autoBackup.status.value;
-        final AutoBackupSettings settings = app.autoBackupSettings;
+        final AutoBackupSettings settings = app.autoBackup.settings;
         final bool busy = app.backupExportActive;
         final DateTime now = DateTime.now();
         final bool failed = status.lastRunFailed;

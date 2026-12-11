@@ -28,12 +28,11 @@
 /// 唯一例外是数据目录迁移把库搬走之后 [DatabaseSwapLease.vacate]：旧目录从此不再是库的位置。
 library;
 
-import 'dart:ffi';
 import 'dart:io';
 
-import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
+import '../utils/process_directory_lock.dart' show advisoryFileLocks;
 import '../utils/process_start_stamp.dart' show processStartStamp;
 import 'database.dart' show fushiDatabaseFileName;
 import 'migrations/v183/segment.dart' show V183UpgradeBusyException;
@@ -109,11 +108,11 @@ final class DatabaseOpenLock {
       return DatabaseOpenLock._(null);
     }
     final String lockPath = databaseOpenLockPath(dbDirectory);
-    final int handle = _lockFiles.open(lockPath);
-    if (_lockFiles.tryLock(handle, exclusive: false)) {
+    final int handle = advisoryFileLocks.open(lockPath);
+    if (advisoryFileLocks.tryLock(handle, exclusive: false)) {
       return DatabaseOpenLock._(handle);
     }
-    _lockFiles.close(handle);
+    advisoryFileLocks.close(handle);
     if (_heldByThisProcess(lockPath)) return DatabaseOpenLock._(null);
     throw const V183UpgradeBusyException(kDatabaseSwapStepId);
   }
@@ -122,7 +121,7 @@ final class DatabaseOpenLock {
   void release() {
     final int? handle = _handle;
     _handle = null;
-    if (handle != null) _lockFiles.unlockAndClose(handle);
+    if (handle != null) advisoryFileLocks.unlockAndClose(handle);
   }
 }
 
@@ -158,7 +157,7 @@ final class DatabaseSwapLease {
     } on FileSystemException {
       // 目录已被搬走 / 删掉：锁文件随之不在，没有可清的名字。
     } finally {
-      _lockFiles.unlockAndClose(handle);
+      advisoryFileLocks.unlockAndClose(handle);
     }
   }
 }
@@ -204,259 +203,16 @@ Future<T> runDatabaseSwap<T>(
 
 /// 非阻塞拿排他锁；拿到后把本进程的名字写进锁文件。
 int? _tryExclusive(String lockPath) {
-  final int handle = _lockFiles.open(lockPath);
-  if (!_lockFiles.tryLock(handle, exclusive: true)) {
-    _lockFiles.close(handle);
+  final int handle = advisoryFileLocks.open(lockPath);
+  if (!advisoryFileLocks.tryLock(handle, exclusive: true)) {
+    advisoryFileLocks.close(handle);
     return null;
   }
   try {
     File(lockPath).writeAsStringSync(_processToken(), flush: true);
   } on Object {
-    _lockFiles.unlockAndClose(handle);
+    advisoryFileLocks.unlockAndClose(handle);
     rethrow;
   }
   return handle;
-}
-
-// ── 系统调用 ─────────────────────────────────────────────────────────────────
-
-abstract interface class _LockFiles {
-  /// 打开（没有就建）锁文件，返回原生句柄；打不开抛 [FileSystemException]。
-  int open(String path);
-
-  /// 非阻塞加锁；别人持着冲突的锁时返回 false。
-  bool tryLock(int handle, {required bool exclusive});
-
-  /// 放锁并关句柄。
-  void unlockAndClose(int handle);
-
-  /// 只关句柄（没加上锁时）。
-  void close(int handle);
-}
-
-final _LockFiles _lockFiles = Platform.isWindows
-    ? _WindowsLockFiles()
-    : _PosixLockFiles();
-
-// POSIX：open(O_RDWR | O_CREAT | O_CLOEXEC, 0644) + flock(LOCK_SH / LOCK_EX | LOCK_NB)。
-// flock 的锁跟着打开的文件对象走（不是按进程），同进程另一个 fd 也会撞上。
-
-typedef _OpenNative = Int32 Function(Pointer<Utf8>, Int32, VarArgs<(Int32,)>);
-typedef _Open = int Function(Pointer<Utf8>, int, int);
-typedef _FlockNative = Int32 Function(Int32, Int32);
-typedef _Flock = int Function(int, int);
-typedef _CloseNative = Int32 Function(Int32);
-typedef _Close = int Function(int);
-
-final class _PosixLockFiles implements _LockFiles {
-  _PosixLockFiles() {
-    final DynamicLibrary libc = Platform.isAndroid
-        ? DynamicLibrary.open('libc.so')
-        : DynamicLibrary.process();
-    _open = libc.lookupFunction<_OpenNative, _Open>('open');
-    _flock = libc.lookupFunction<_FlockNative, _Flock>('flock');
-    _close = libc.lookupFunction<_CloseNative, _Close>('close');
-  }
-
-  late final _Open _open;
-  late final _Flock _flock;
-  late final _Close _close;
-
-  static const int _oRdwr = 2;
-  static const int _lockSh = 1;
-  static const int _lockEx = 2;
-  static const int _lockNb = 4;
-  static const int _lockUn = 8;
-  static const int _mode0644 = 420;
-
-  static bool get _darwin => Platform.isMacOS || Platform.isIOS;
-
-  /// `O_CREAT` / `O_CLOEXEC` 的取值按平台不同（Darwin 与 Linux 的头文件；Linux 各架构相同）。
-  static int get _oCreat => _darwin ? 0x200 : 0x40;
-  static int get _oCloexec => _darwin ? 0x1000000 : 0x80000;
-
-  @override
-  int open(String path) {
-    final Pointer<Utf8> native = path.toNativeUtf8();
-    final int fd;
-    try {
-      fd = _open(native, _oRdwr | _oCreat | _oCloexec, _mode0644);
-    } finally {
-      malloc.free(native);
-    }
-    if (fd < 0) throw FileSystemException('cannot open database lock', path);
-    return fd;
-  }
-
-  @override
-  bool tryLock(int handle, {required bool exclusive}) =>
-      _flock(handle, (exclusive ? _lockEx : _lockSh) | _lockNb) == 0;
-
-  @override
-  void unlockAndClose(int handle) {
-    _flock(handle, _lockUn);
-    _close(handle);
-  }
-
-  @override
-  void close(int handle) => _close(handle);
-}
-
-// Windows：CreateFileW（读写、共享读写删、不可继承）+ LockFileEx。锁的是文件末尾远处的
-// 一个字节（偏移 2^62），文件正文（持锁者的名字）照常能读写。
-
-typedef _CreateFileNative =
-    IntPtr Function(
-      Pointer<Utf16> name,
-      Uint32 access,
-      Uint32 share,
-      Pointer<Void> security,
-      Uint32 disposition,
-      Uint32 flags,
-      IntPtr template,
-    );
-typedef _CreateFile =
-    int Function(
-      Pointer<Utf16> name,
-      int access,
-      int share,
-      Pointer<Void> security,
-      int disposition,
-      int flags,
-      int template,
-    );
-typedef _LockFileExNative =
-    Int32 Function(
-      IntPtr file,
-      Uint32 flags,
-      Uint32 reserved,
-      Uint32 lengthLow,
-      Uint32 lengthHigh,
-      Pointer<Uint8> overlapped,
-    );
-typedef _LockFileEx =
-    int Function(
-      int file,
-      int flags,
-      int reserved,
-      int lengthLow,
-      int lengthHigh,
-      Pointer<Uint8> overlapped,
-    );
-typedef _UnlockFileExNative =
-    Int32 Function(
-      IntPtr file,
-      Uint32 reserved,
-      Uint32 lengthLow,
-      Uint32 lengthHigh,
-      Pointer<Uint8> overlapped,
-    );
-typedef _UnlockFileEx =
-    int Function(
-      int file,
-      int reserved,
-      int lengthLow,
-      int lengthHigh,
-      Pointer<Uint8> overlapped,
-    );
-typedef _CloseHandleNative = Int32 Function(IntPtr);
-typedef _CloseHandle = int Function(int);
-
-final class _WindowsLockFiles implements _LockFiles {
-  _WindowsLockFiles() {
-    final DynamicLibrary kernel32 = DynamicLibrary.open('kernel32.dll');
-    _createFile = kernel32.lookupFunction<_CreateFileNative, _CreateFile>(
-      'CreateFileW',
-    );
-    _lockFileEx = kernel32.lookupFunction<_LockFileExNative, _LockFileEx>(
-      'LockFileEx',
-    );
-    _unlockFileEx = kernel32.lookupFunction<_UnlockFileExNative, _UnlockFileEx>(
-      'UnlockFileEx',
-    );
-    _closeHandle = kernel32.lookupFunction<_CloseHandleNative, _CloseHandle>(
-      'CloseHandle',
-    );
-  }
-
-  late final _CreateFile _createFile;
-  late final _LockFileEx _lockFileEx;
-  late final _UnlockFileEx _unlockFileEx;
-  late final _CloseHandle _closeHandle;
-
-  static const int _genericReadWrite = 0x80000000 | 0x40000000;
-  static const int _shareAll = 0x1 | 0x2 | 0x4;
-  static const int _openAlways = 4;
-  static const int _attributeNormal = 0x80;
-  static const int _invalidHandle = -1;
-  static const int _lockExclusive = 0x2;
-  static const int _failImmediately = 0x1;
-
-  /// 锁区间起点的高 32 位：偏移 2^62。
-  static const int _rangeOffsetHigh = 0x40000000;
-
-  /// `OVERLAPPED { ULONG_PTR Internal; ULONG_PTR InternalHigh; DWORD Offset;
-  /// DWORD OffsetHigh; HANDLE hEvent; }`，按区间起点填好。
-  Pointer<Uint8> _overlapped() {
-    final int ptr = sizeOf<IntPtr>();
-    final Pointer<Uint8> o = calloc<Uint8>(3 * ptr + 8);
-    (o + 2 * ptr + 4).cast<Uint32>().value = _rangeOffsetHigh;
-    return o;
-  }
-
-  @override
-  int open(String path) {
-    final Pointer<Utf16> native = path.toNativeUtf16();
-    final int handle;
-    try {
-      // lpSecurityAttributes 传空：句柄不可继承。
-      handle = _createFile(
-        native,
-        _genericReadWrite,
-        _shareAll,
-        nullptr,
-        _openAlways,
-        _attributeNormal,
-        0,
-      );
-    } finally {
-      malloc.free(native);
-    }
-    if (handle == _invalidHandle || handle == 0) {
-      throw FileSystemException('cannot open database lock', path);
-    }
-    return handle;
-  }
-
-  @override
-  bool tryLock(int handle, {required bool exclusive}) {
-    final Pointer<Uint8> o = _overlapped();
-    try {
-      return _lockFileEx(
-            handle,
-            (exclusive ? _lockExclusive : 0) | _failImmediately,
-            0,
-            1,
-            0,
-            o,
-          ) !=
-          0;
-    } finally {
-      calloc.free(o);
-    }
-  }
-
-  @override
-  void unlockAndClose(int handle) {
-    final Pointer<Uint8> o = _overlapped();
-    try {
-      _unlockFileEx(handle, 0, 1, 0, o);
-    } finally {
-      calloc.free(o);
-      _closeHandle(handle);
-    }
-  }
-
-  @override
-  void close(int handle) => _closeHandle(handle);
 }

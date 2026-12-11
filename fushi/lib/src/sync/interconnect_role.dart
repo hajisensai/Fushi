@@ -111,7 +111,9 @@ InterconnectRoles interconnectRolesOf(PrefStore prefs) =>
         false,
       ),
       hasPairedHost: SyncRepository.hasPairedHostRows(
-        _storedString(prefs, SyncRepository.fushiClientUrlsPrefKey),
+        _nonEmptyStored(
+          prefs.prefOf<String>(SyncRepository.fushiClientUrlsPrefKey, ''),
+        ),
       ),
     );
 
@@ -123,16 +125,16 @@ SyncRoleFacts syncRoleFactsOf(PrefStore prefs) => SyncRoleFacts(
     true,
   ),
   backendType: SyncRepository.backendTypeOfStored(
-    _storedString(prefs, SyncRepository.backendTypePrefKey),
+    _nonEmptyStored(
+      prefs.prefOf<String>(SyncRepository.backendTypePrefKey, ''),
+    ),
   ),
 );
 
 /// 无标签存的字符串行（配对列表 JSON、后端名）：没存 = null。
-@rawPrefAccess
-String? _storedString(PrefStore prefs, String key) {
-  final String raw = prefs.prefOf<String>(key, '');
-  return raw.isEmpty ? null : raw;
-}
+///
+/// 调用点各自带着静态的键读值再交给它：键不经形参转手，偏好键登记守卫查得到。
+String? _nonEmptyStored(String raw) => raw.isEmpty ? null : raw;
 
 bool _interconnectPageVisible(SettingApplicabilityInputs inputs) =>
     isSettingsDestinationVisible(

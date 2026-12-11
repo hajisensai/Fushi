@@ -861,8 +861,18 @@ class SyncRepository implements InterconnectPairingSource {
   /// 没有已装载的偏好缓存，互联角色判据经它拼出与设置页同形的输入。
   Future<Map<String, String>> interconnectRolePrefRows() async =>
       <String, String>{
-        for (final String key in interconnectRolePrefKeys)
-          if (await _db.getPref(key) case final String raw) key: raw,
+        // 键逐个写明（不遍历 [interconnectRolePrefKeys]）：读的键要在调用点静态可解，
+        // 偏好键登记守卫才查得到；与清单的一致由 `interconnect_role_test.dart` 对账。
+        if (await _db.getPref(interconnectEnabledPrefKey) case final String raw)
+          interconnectEnabledPrefKey: raw,
+        if (await _db.getPref(serverEnabledPrefKey) case final String raw)
+          serverEnabledPrefKey: raw,
+        if (await _db.getPref(fushiClientUrlsPrefKey) case final String raw)
+          fushiClientUrlsPrefKey: raw,
+        if (await _db.getPref(cloudSyncEnabledPrefKey) case final String raw)
+          cloudSyncEnabledPrefKey: raw,
+        if (await _db.getPref(backendTypePrefKey) case final String raw)
+          backendTypePrefKey: raw,
       };
 
   Future<void> setBackendType(SyncBackendType type) =>

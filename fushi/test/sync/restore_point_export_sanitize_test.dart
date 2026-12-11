@@ -6,7 +6,7 @@ import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 还原点页「导出」：原始库副本（升级前 / 覆盖前 / 检查前）导出前必须剥掉凭据与设备本地数据，
 /// 与备份导出同一套规则（[BackupService.writeSanitizedDatabaseCopy]）；原文件不动。
@@ -88,16 +88,9 @@ void main() {
   });
 
   test('page export goes through prepareRestorePointExport only', () {
-    final String src = maskCommentsAndStrings(
-      File(
-        'lib/src/pages/implementations/library_recovery_page.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n'),
-    );
-    final int at = src.indexOf(
-      'Future<bool> export(RestorePointEntry entry) async',
-    );
-    expect(at, greaterThanOrEqualTo(0));
-    final String body = src.substring(at, src.indexOf('orphanRecovery', at));
+    final String body = DartSource.library(
+      'lib/src/pages/implementations/library_recovery_page.dart',
+    ).bodyCode('export', owner: 'AppRestorePointsHost');
     expect(body.contains('prepareRestorePointExport('), isTrue);
     expect(body.contains('restorePointExportSource'), isFalse);
     expect(body.contains('File(source)'), isFalse);

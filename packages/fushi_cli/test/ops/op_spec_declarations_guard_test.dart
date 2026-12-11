@@ -113,6 +113,10 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'VideoDiscoveryOps.acquire': VideoDiscoveryOps.acquire,
   'WebSearchOps.search': WebSearchOps.search,
   'WebSearchOps.read': WebSearchOps.read,
+  'RestorePointOps.list': RestorePointOps.list,
+  'RestorePointOps.autoStatus': RestorePointOps.autoStatus,
+  'RestorePointOps.autoRun': RestorePointOps.autoRun,
+  'RestorePointOps.restore': RestorePointOps.restore,
 };
 
 final RegExp _classDecl = RegExp(

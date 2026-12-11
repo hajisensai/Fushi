@@ -2481,10 +2481,6 @@ class AppModel
     registerAutoBackupController(controller);
   }
 
-  /// 当前自动备份设置（设备本地偏好）。
-  AutoBackupSettings get autoBackupSettings =>
-      readAutoBackupSettings(prefsRepo.get);
-
   /// 写自动备份设置；改了之后立刻按新设置查一次到期（例如从「关」改成「每日」）。
   Future<void> setAutoBackupSettings(AutoBackupSettings settings) async {
     await writeAutoBackupSettings(prefsRepo.setPrefs, settings);
@@ -7505,7 +7501,8 @@ class _AppAutoBackupHost implements AutoBackupHost {
   String get databaseDirectory => _app.databaseDirectory.path;
 
   @override
-  AutoBackupSettings readSettings() => _app.autoBackupSettings;
+  AutoBackupSettings readSettings() =>
+      readAutoBackupSettings(_app.prefsRepo.get);
 
   @override
   bool get supportsCustomFolder => autoBackupSupportsCustomFolder;

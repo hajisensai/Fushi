@@ -1,9 +1,12 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/platform/desktop/window_fullscreen_lease.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-6025：视频类页面退全屏只还原「自己切进去的」窗口全屏。
@@ -139,13 +142,10 @@ void main() {
 
     test('lib/ 里只有租约与 setDesktopWindowFullscreen 写窗口全屏', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String path = entity.path;
         if (path == lease || path == nav) continue;
-        final String source = maskComments(entity.readAsStringSync());
+        final String source = entity.masked;
         for (final String writer in writers) {
           if (source.contains(writer)) offenders.add('$path: $writer');
         }

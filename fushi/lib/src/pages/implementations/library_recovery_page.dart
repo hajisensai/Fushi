@@ -119,7 +119,7 @@ class AppRestorePointsHost implements RestorePointsHost {
 
   @override
   List<RestorePointEntry> listEntries() {
-    final String? folder = app.autoBackupSettings.effectiveFolder(
+    final String? folder = app.autoBackup.settings.effectiveFolder(
       supportsCustomFolder: autoBackupSupportsCustomFolder,
     );
     return listRestorePointEntries(

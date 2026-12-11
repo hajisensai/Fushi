@@ -722,29 +722,32 @@ class FushiSyncServerController extends ChangeNotifier {
 
   void _onInterconnectSwitchChanged() {
     if (_disposed) return;
-    unawaited(
-      _reconcileHostingRole().then(
-        (FushiServerStartOutcome outcome) {
-          final String? failure = switch (outcome) {
-            FushiServerStarted() => null,
-            FushiServerPortInUse(:final int port) => 'port $port in use',
-            FushiServerStartError(:final String message) => message,
-          };
-          if (failure != null) {
-            ErrorLogService.instance.log(
-              'FushiSyncServerController.followHostingRole',
-              failure,
-              StackTrace.current,
-            );
-          }
-        },
-        onError: (Object e, StackTrace s) => ErrorLogService.instance.log(
+    unawaited(_reconcileAfterSwitchChange());
+  }
+
+  /// 只兜业务异常（`on Exception`）：原生库加载失败是 `Error`，不在这里吞掉。
+  Future<void> _reconcileAfterSwitchChange() async {
+    try {
+      final FushiServerStartOutcome outcome = await _reconcileHostingRole();
+      final String? failure = switch (outcome) {
+        FushiServerStarted() => null,
+        FushiServerPortInUse(:final int port) => 'port $port in use',
+        FushiServerStartError(:final String message) => message,
+      };
+      if (failure != null) {
+        ErrorLogService.instance.log(
           'FushiSyncServerController.followHostingRole',
-          e,
-          s,
-        ),
-      ),
-    );
+          failure,
+          StackTrace.current,
+        );
+      }
+    } on Exception catch (e, s) {
+      ErrorLogService.instance.log(
+        'FushiSyncServerController.followHostingRole',
+        e,
+        s,
+      );
+    }
   }
 
   /// 让主机服务的运行状态跟上互联角色：不当主机就停（不改存着的主机开关），当主机就起。
