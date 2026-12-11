@@ -1,0 +1,116 @@
+"""Load Fushi donations into memory: ``.revlog`` + ``.extras.json.gz`` (plain, already shared with anki-rwkv)
+and ``.content.age`` (age ciphertext, decrypted **in memory only**).
+
+Rules this module keeps:
+* the plaintext content payload exists only as ``bytes`` in this process and is turned into arrays right away;
+* nothing derived from content is written to disk here, and errors carry no payload values;
+* only counts are reported, through :func:`secure_log.metric`.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import numpy as np
+import pyrage
+
+from . import secure_log
+from .content import ContentFormatError, parse_content
+from .extras import ExtrasFormatError, parse_extras
+from .history import CardContent, UserHistory
+from .revlog import RevlogData, to_reviews
+
+DONOR_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+AGE_MAGIC = b"age-encryption.org/v1\n"
+MAX_CONTENT_BYTES = 64 * 1024 * 1024
+
+
+def donor_ids(data_dir: Path) -> list[str]:
+    ids = []
+    for p in data_dir.glob("*.revlog"):
+        stem = p.name[: -len(".revlog")]
+        if DONOR_ID_RE.match(stem):
+            ids.append(stem)
+    return sorted(ids)
+
+
+def decrypt_content(path: Path, identity: pyrage.x25519.Identity) -> bytes:
+    """age-decrypt a ``.content.age`` file into memory."""
+    ct = path.read_bytes()
+    if len(ct) > MAX_CONTENT_BYTES or not ct.startswith(AGE_MAGIC):
+        raise ContentFormatError("not an age v1 file or too large")
+    return pyrage.decrypt(ct, [identity])
+
+
+def _restrict_cards(content: CardContent, card_ids: np.ndarray) -> CardContent:
+    keep = np.isin(content.card, card_ids)
+    idx = np.nonzero(keep)[0]
+    return CardContent(
+        card=content.card[idx],
+        kind=content.kind[idx],
+        headword=[content.headword[i] for i in idx],
+        reading=[content.reading[i] for i in idx],
+        chars=content.chars[idx],
+        scripts=content.scripts[idx],
+    )
+
+
+def load_donor(
+    data_dir: Path, donor_id: str, identity: pyrage.x25519.Identity | None
+) -> UserHistory | None:
+    """One donor's history; ``None`` if the ``.revlog`` is unusable. Content only when ``identity`` is given."""
+    if not DONOR_ID_RE.match(donor_id):
+        raise ValueError("invalid donor id")
+    try:
+        data = RevlogData((data_dir / f"{donor_id}.revlog").read_bytes())
+    except Exception as exc:  # protobuf DecodeError etc.; message may quote bytes, so only the type
+        secure_log.metric("load.revlog_rejected", exc_type=type(exc).__name__[:64])
+        return None
+    reviews = to_reviews(data)
+
+    extras_path = data_dir / f"{donor_id}.extras.json.gz"
+    if extras_path.exists():
+        try:
+            extras = parse_extras(extras_path.read_bytes())
+            if extras.next_day_at != data.next_day_at or not np.array_equal(extras.revlog_id, data.id):
+                secure_log.metric("load.extras_mismatch")
+        except (ExtrasFormatError, KeyError, ValueError):
+            secure_log.metric("load.extras_rejected")
+
+    content = lookups = None
+    content_path = data_dir / f"{donor_id}.content.age"
+    if identity is not None and content_path.exists():
+        try:
+            next_day_at, cards, lk = parse_content(decrypt_content(content_path, identity))
+        except (ContentFormatError, KeyError, ValueError, TypeError, pyrage.DecryptError) as exc:
+            secure_log.metric("load.content_rejected", exc_type=type(exc).__name__[:64])
+        else:
+            if next_day_at != data.next_day_at:
+                # Content of an older/newer .revlog upload: ids/time anchors would not line up.
+                secure_log.metric("load.content_stale")
+            else:
+                content = _restrict_cards(cards, data.card_ids)
+                lookups = lk
+    return UserHistory(
+        user=f"fushi:{donor_id}",
+        reviews=reviews,
+        card_note=data.card_note,
+        card_deck=data.card_deck,
+        content=content,
+        lookups=lookups,
+    )
+
+
+def load_donations(data_dir: Path, identity: pyrage.x25519.Identity | None) -> Iterator[UserHistory]:
+    ids = donor_ids(data_dir)
+    loaded = with_content = 0
+    for donor_id in ids:
+        user = load_donor(data_dir, donor_id, identity)
+        if user is None:
+            continue
+        loaded += 1
+        with_content += int(user.content is not None)
+        yield user
+    secure_log.metric("load.donations", donors=len(ids), loaded=loaded, with_content=with_content)

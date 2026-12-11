@@ -1,0 +1,201 @@
+"""Plaintext content payload (age-decrypted) reader/writer.
+
+Format: gzip-compressed UTF-8 JSON, ``fushi-srs-donation-content`` version 1, column-wise. The normative
+definition is docs/specs/2026-12-11-srs-rwkv-content-lookup.md section C "明文格式"; keep both in sync.
+The input here is always ``bytes`` already in memory (decrypted by :mod:`secure_loader`); this module has
+no file I/O on purpose.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+from typing import Any
+
+import numpy as np
+
+from .history import KEY_SRC_NAMES, KIND_NAMES, KIND_PRIVATE, KIND_WORD, SOURCE_NAMES, CardContent, Lookups
+
+FORMAT = "fushi-srs-donation-content"
+VERSION = 1
+DAY_MS = 86_400_000
+
+# `scripts` bitmask
+SCRIPT_HIRAGANA, SCRIPT_KATAKANA, SCRIPT_KANJI, SCRIPT_LATIN, SCRIPT_DIGIT, SCRIPT_OTHER = 1, 2, 4, 8, 16, 32
+SCRIPT_BITS = 6
+
+
+class ContentFormatError(ValueError):
+    """Raised on malformed payloads. Messages never include payload values."""
+
+
+def _remap(names: list[str], known: tuple[str, ...], what: str) -> np.ndarray:
+    try:
+        return np.array([known.index(n) for n in names], dtype=np.int64)
+    except ValueError:
+        raise ContentFormatError(f"unknown name in {what}") from None
+
+
+def _col(cols: dict[str, Any], key: str, n: int | None) -> list[Any]:
+    if key not in cols or not isinstance(cols[key], list):
+        raise ContentFormatError(f"missing column {key}")
+    v = cols[key]
+    if n is not None and len(v) != n:
+        raise ContentFormatError(f"column {key} has the wrong length")
+    return v
+
+
+def _ints(values: list[Any], null: int = -1) -> np.ndarray:
+    return np.array([null if v is None else int(v) for v in values], dtype=np.int64)
+
+
+def _strs(values: list[Any]) -> list[str | None]:
+    out: list[str | None] = []
+    for v in values:
+        if v is not None and not isinstance(v, str):
+            raise ContentFormatError("non-string word")
+        out.append(v)
+    return out
+
+
+def parse_content(raw_gz: bytes) -> tuple[int, CardContent, Lookups]:
+    """Return ``(next_day_at_s, cards, lookups)`` with lookup times converted to absolute ms."""
+    doc = json.loads(gzip.decompress(raw_gz).decode("utf-8"))
+    if not isinstance(doc, dict) or doc.get("format") != FORMAT:
+        raise ContentFormatError("not a fushi content payload")
+    if doc.get("version") != VERSION:
+        raise ContentFormatError("unsupported content version")
+    next_day_at = int(doc["nextDayAt"])
+    kind_map = _remap(doc["kindNames"], KIND_NAMES, "kindNames")
+    src_map = _remap(doc["sourceNames"], SOURCE_NAMES, "sourceNames")
+    keysrc_map = _remap(doc["keySrcNames"], KEY_SRC_NAMES, "keySrcNames")
+
+    c = doc["cards"]
+    ids = _ints(_col(c, "id", None))
+    n = ids.shape[0]
+    order = np.argsort(ids, kind="stable")
+    hw = _strs(_col(c, "headword", n))
+    rd = _strs(_col(c, "reading", n))
+    cards = CardContent(
+        card=ids[order],
+        kind=kind_map[_ints(_col(c, "kind", n))][order].astype(np.int8),
+        headword=[hw[i] for i in order],
+        reading=[rd[i] for i in order],
+        chars=_ints(_col(c, "chars", n))[order].astype(np.int32),
+        scripts=_ints(_col(c, "scripts", n))[order].astype(np.int32),
+    )
+    if np.any(cards.card[1:] == cards.card[:-1]):
+        raise ContentFormatError("duplicate card id")
+
+    lk = doc["lookups"]
+    day = _ints(_col(lk, "day", None))
+    m = day.shape[0]
+    ms_in_day = _ints(_col(lk, "msInDay", m))
+    if np.any((ms_in_day < 0) | (ms_in_day >= DAY_MS)):
+        raise ContentFormatError("msInDay out of range")
+    t_ms = next_day_at * 1000 + day * DAY_MS + ms_in_day
+    if np.any(t_ms[1:] < t_ms[:-1]):
+        raise ContentFormatError("lookups are not in chronological order")
+    lkind = kind_map[_ints(_col(lk, "kind", m))]
+    if np.any((lkind != KIND_WORD) & (lkind != KIND_PRIVATE)):
+        raise ContentFormatError("lookup kind must be word or private")
+    _col(lk, "candidates", m)  # present per contract; not a model input yet
+    lookups = Lookups(
+        t_ms=t_ms,
+        kind=lkind.astype(np.int8),
+        headword=_strs(_col(lk, "headword", m)),
+        reading=_strs(_col(lk, "reading", m)),
+        source=src_map[_ints(_col(lk, "source", m))].astype(np.int8),
+        key_src=keysrc_map[_ints(_col(lk, "keySrc", m))].astype(np.int8),
+        dwell_ms=_ints(_col(lk, "dwellMs", m), null=0),
+        card=_ints(_col(lk, "cardId", m)),
+    )
+    return next_day_at, cards, lookups
+
+
+def scripts_of(text: str) -> int:
+    """`scripts` bitmask of a string (the exporter's rule; used by synthetic data and attribute features)."""
+    mask = 0
+    for ch in text:
+        o = ord(ch)
+        if 0x3041 <= o <= 0x309F:
+            mask |= SCRIPT_HIRAGANA
+        elif 0x30A0 <= o <= 0x30FF or 0x31F0 <= o <= 0x31FF or 0xFF66 <= o <= 0xFF9F:
+            mask |= SCRIPT_KATAKANA
+        elif 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or 0x20000 <= o <= 0x2FA1F or ch in "々〆ヶ":
+            mask |= SCRIPT_KANJI
+        elif ch.isascii() and ch.isalpha() or 0xFF21 <= o <= 0xFF5A:
+            mask |= SCRIPT_LATIN
+        elif ch.isdigit():
+            mask |= SCRIPT_DIGIT
+        else:
+            mask |= SCRIPT_OTHER
+    return mask
+
+
+def encode_content(
+    *,
+    next_day_at: int,
+    cards: list[dict[str, Any]],
+    lookups: list[dict[str, Any]],
+    app_version: str = "0.0.0+0",
+    exported_at: int = 0,
+    utc_offset_min: int = 0,
+    rollover_hour: int = 4,
+) -> bytes:
+    """Build a v1 payload (gzip JSON). Used by the smoke test; mirrors the Rust exporter's output.
+
+    ``cards`` rows: ``{id, kind, headword?, reading?}``; ``lookups`` rows: ``{t_ms, kind, headword, reading,
+    keySrc, source, dwellMs, cardId?, candidates?}`` with names (not indices) for kind/keySrc/source.
+    """
+
+    def attrs(hw: str | None) -> tuple[int | None, int | None]:
+        return (None, None) if hw is None else (len(hw), scripts_of(hw))
+
+    cards = sorted(cards, key=lambda r: r["id"])
+    ccols: dict[str, list[Any]] = {k: [] for k in ("id", "kind", "headword", "reading", "chars", "scripts")}
+    for r in cards:
+        kind = r["kind"]
+        hw = r.get("headword") if kind in ("word", "private") else None
+        ch, sc = attrs(hw)
+        ccols["id"].append(r["id"])
+        ccols["kind"].append(KIND_NAMES.index(kind))
+        ccols["headword"].append(hw if kind == "word" else None)
+        ccols["reading"].append(r.get("reading") if kind == "word" else None)
+        ccols["chars"].append(None if kind == "excluded" else ch)
+        ccols["scripts"].append(None if kind == "excluded" else sc)
+    lcols: dict[str, list[Any]] = {
+        k: [] for k in ("day", "msInDay", "kind", "headword", "reading", "chars", "scripts", "keySrc", "source", "dwellMs", "cardId", "candidates")
+    }
+    for r in sorted(lookups, key=lambda r: r["t_ms"]):
+        rel = r["t_ms"] - next_day_at * 1000
+        day, ms = divmod(rel, DAY_MS)
+        ch, sc = attrs(r["headword"])
+        private = r["kind"] == "private"
+        lcols["day"].append(day)
+        lcols["msInDay"].append(ms)
+        lcols["kind"].append(KIND_NAMES.index(r["kind"]))
+        lcols["headword"].append(None if private else r["headword"])
+        lcols["reading"].append(None if private else r.get("reading"))
+        lcols["chars"].append(ch)
+        lcols["scripts"].append(sc)
+        lcols["keySrc"].append(KEY_SRC_NAMES.index(r["keySrc"]))
+        lcols["source"].append(SOURCE_NAMES.index(r["source"]))
+        lcols["dwellMs"].append(r["dwellMs"])
+        lcols["cardId"].append(r.get("cardId"))
+        lcols["candidates"].append(r.get("candidates"))
+    doc = {
+        "format": FORMAT,
+        "version": VERSION,
+        "appVersion": app_version,
+        "exportedAt": exported_at,
+        "nextDayAt": next_day_at,
+        "utcOffsetMin": utc_offset_min,
+        "rolloverHour": rollover_hour,
+        "kindNames": list(KIND_NAMES),
+        "keySrcNames": list(KEY_SRC_NAMES),
+        "sourceNames": list(SOURCE_NAMES),
+        "cards": ccols,
+        "lookups": lcols,
+    }
+    return gzip.compress(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), mtime=0)
