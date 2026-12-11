@@ -28,18 +28,18 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - 被 harness 隔离在某个 worktree 时，命令里只要出现 `git`，就写成一条朴素命令（不接 `;` / `&&` / `|` / `$?` / `cd` / heredoc / `python -c`），否则整条被判「too complex」拒跑、白耗一轮；多步就分几次调用。要改的文件必须在你自己的 worktree 或仓库目录之外：主 checkout（含它下面的 `.worktrees/`）里的路径一律被拒写。
 - worktree 会话里路径一律写字面量绝对路径，不用变量拼路径、不写 `cd X && <复杂命令>`（不然静态检查判不了、整条拒跑）；默认用 Bash，PowerShell 只做 Windows 专属操作（PS 5.1 里 `-ErrorAction SilentlyContinue` 或原生命令写 stderr 时退出码是 1，要用 `try { ... -ErrorAction Stop } catch {}` 包住）。
 - 输出太长被落盘（结果里给出 `tool-results/…` 路径）时，用 `grep -n` / `sed -n` 只取需要的部分，不整份 Read 回来。
-- 审查不重跑测试：委托方或实现代理已贴出绿结果（命令 + 退出码 + 实际执行数）的，直接采信。只有能指出具体怀疑（哪个用例、哪条路径没覆盖或断言写错）时才跑，且只跑那几个文件；`heavy.dart` 回 `CACHED PASS` 就是绿，不加 `--no-cache` 重跑（2026-11-22 统计：审查代理 536 次测试是在重跑别人已跑过的文件）。
+- 审查不重跑测试：委托方或实现代理已贴出绿结果（命令 + 退出码 + 实际执行数）的，直接采信。只有能指出具体怀疑（哪个用例、哪条路径没覆盖或断言写错）时才跑，且只跑那几个文件；`heavy.dart` 回 `CACHED PASS` 就是绿，不加 `--no-cache` 重跑。
 - 重活一条命令跑完并取摘要。每次运行先起一个唯一 `<标签>`：`<任务键或 worktree 目录名>-<步骤>-<HHMMSS>`（如 `wf_d14df54e-ef6-15-test-142530`），后面的命令里都写成字面量（不用变量拼路径）：`<命令> > <scratchpad>/<标签>.log 2>&1; echo "<标签> exit=$?" >> <scratchpad>/<标签>.log; tail -n 40 <scratchpad>/<标签>.log`。同一会话的 workflow 子代理共用一个 scratchpad，`test.log` 这类固定名会被别的代理同时截断 / 覆盖，等待时还会读到别人的 `exit=` 行（BUG-5086），所以日志名和 exit 行都带 `<标签>`，重跑也换新 `<标签>`。`timeout` 给 270000（子代理的缓存只保 5 分钟，前台一等超过 5 分钟，下一轮就要把整段上下文重写一遍；到点命令不会被杀，会自动转后台接着跑）；`flutter test` / `analyze` / `build` 照 CLAUDE.md 包 `dart tool/heavy.dart --`。不拆成「起跑 / 轮询 / 看日志」三轮，要跑的测试攒齐一次跑。
 - 转了后台就先做别的；确实无事可做时一片一片地等，每片不超过 4 分钟：`timeout 240 bash -c "until grep -q '^<标签> exit=' <scratchpad>/<标签>.log; do sleep 20; done"; tail -n 40 <scratchpad>/<标签>.log`，没等到就原样再发一片，不短间隔反复看。
-- 累计等了约 15 分钟还没完就不再等（25 万上下文的代理每 4 分钟一片、每片按缓存价重读一遍，等 15 分钟的花费已接近新开一个代理；2026-11-22 从 30 分钟下调）：回报 `部分完成`，写明还在跑的命令、日志路径、`<标签>` 和判绿办法（等到 `<标签> exit=` 行再看退出码），由委托方接手。除此之外不带着还在跑的后台任务结束——委托方会为它被白白唤醒一次。
-- 排队一眼就等不完的不等：子代理里的 `heavy.dart` 由 hook 自动带 `--wait-max-min=10`，调度器的 ETA（当前占用 + 历史运行时长）预测 10 分钟内轮不到时立刻退出 75、末行 `gives up now: predicted to wait about N more min`。见到它不重试、不改成前台硬等，回报 `未跑（排队预计 N 分钟）` 并原样给出命令，由委托方攒进汇总批次跑（2026-11-22 用户拍板「已经可以预测等不完，那不弄更好」）。
+- 累计等了约 15 分钟还没完就不再等（25 万上下文的代理每 4 分钟一片、每片按缓存价重读一遍，等 15 分钟的花费已接近新开一个代理）：回报 `部分完成`，写明还在跑的命令、日志路径、`<标签>` 和判绿办法（等到 `<标签> exit=` 行再看退出码），由委托方接手。除此之外不带着还在跑的后台任务结束——委托方会为它被白白唤醒一次。
+- 排队一眼就等不完的不等：子代理里的 `heavy.dart` 由 hook 自动带 `--wait-max-min=10`，调度器的 ETA（当前占用 + 历史运行时长）预测 10 分钟内轮不到时立刻退出 75、末行 `gives up now: predicted to wait about N more min`。见到它不重试、不改成前台硬等，回报 `未跑（排队预计 N 分钟）` 并原样给出命令，由委托方攒进汇总批次跑。
 
 回报（委托方只看得到这一段）：
 - 第一行写状态：`完成` / `部分完成` / `受阻` / `需改派`。
 - 之后只写结论与证据、改动（文件；有提交则带哈希）、验证（命令 + 退出码 + 实际执行数）和未确认的点，不复述过程。
 
 <!-- BEGIN 仓库根 CLAUDE.md：由 tool/claude_hooks/sync_agent_claude_md.mjs 生成，勿手改；改 CLAUDE.md 后重跑该脚本 -->
-以下是仓库根 CLAUDE.md 的原文（本定义设了 `omitClaudeMd: true`，CLAUDE.md 不会再单独加载，这里就是你要遵守的那份）。文中链接相对仓库根。进到带自己 CLAUDE.md / AGENTS.md 的子目录时 Read 那一份；本机私有说明（如 Flutter SDK 路径）在仓库根 `CLAUDE.local.md`（不入库，可能不存在），需要时再 Read。
+以下是仓库根 CLAUDE.md 的原文（本定义设了 `omitClaudeMd: true`，CLAUDE.md 不会再单独加载，这里就是你要遵守的那份）。文中链接相对仓库根。进到带自己 CLAUDE.md / AGENTS.md 的子目录时 Read 那一份。
 
 # Fushi Agent Rules
 
@@ -52,7 +52,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - 多 agent 并发：在 `.worktrees/coordination/claims/`（worktree 里用 `../coordination/claims/`）按 `_template.json` 登记 claim（任务、分支、base SHA、预计 / 高冲突文件），只编辑自己的 claim；普通 agent 不主动 rebase/merge `develop`，由 integration owner 统一合并与 broad verification。**长期集成分支也不追 `develop`**：只在对 `develop` 开整批 PR 前合一次（与最后一批合流并成一次验证），中途不合、不量、不汇报「落后多少提交」。（[细则](docs/agent/rules-detail.md#集成分支不追-develop)）
 - **跨目录找 Dart / Rust 符号的定义或引用，先用 `python tool/symindex/sym.py def|refs|find <名字>`**（语义索引，0.5 秒；改动文件自动退回实时 grep，标 `[live]`），没有结果或要搜非符号文本时再 `grep`。（[README](tool/symindex/README.md)）
 - 子代理：≥2 个可独立推进的子任务才并行派发，后台派、不空等、不重复派；几次工具调用能做完的不派（首轮固定开销约 8 万 token）。分工与伪红判别见 [fast-workflow.md](docs/agent/fast-workflow.md)。类型定义在 `.claude/agents/`（只带实际用到的工具；正文内嵌本文件并设 `omitClaudeMd: true`，改完本文件跑 `node tool/claude_hooks/sync_agent_claude_md.mjs`，CI 守卫会查）。
-- **模型调度：默认 Sonnet，Opus 要按任务内容挣来**（2026-12-05 用户拍板：大部分活的难度是被高估的，此前 99% 子代理开销落在 Opus）。模型由 `tool/claude_hooks/subagent_model_router.mjs` 按类型钉死，调用里传 `model` 不起作用，所以「选类型」就是「选模型」，派之前自己判断难度：
+- **模型调度：默认 Sonnet，Opus 要按任务内容挣来**（大部分活的难度是被高估的，此前 99% 子代理开销落在 Opus）。模型由 `tool/claude_hooks/subagent_model_router.mjs` 按类型钉死，调用里传 `model` 不起作用，所以「选类型」就是「选模型」，派之前自己判断难度：
   - Sonnet（默认）：`general`（调研、根因已明的修复、不带状态 / 时序的单模块功能、照现有模式扩展、写测试、文档、反馈分诊；`general-purpose` / 省略类型 / workflow 里没写 `agentType` 的 `agent()` 都落到它）、`worker`（方案和文件清单已定的机械改动、跑测试报绿红）、`scout`（只读定位、列清单）。
   - Opus 只有两种：`reviewer`（审查、根因未明的定位、测试红了分真红 / 伪红、对 Sonnet 产出做反驳式复核）；`architect`（改 DB schema / 持久化格式 / 公共契约，同步、生命周期、并发、平台或 native / FFI 边界，任何跨模块（≥2 个）或带状态 / 时序的功能与修复，重构与新子系统设计）。
   - 判断只看任务内容，不看语气（「很简单」「很急」「很重要」都不改类型）；拿不准就先 Sonnet。升级的触发是证据：Sonnet 回报 `受阻` / `需改派`，或主会话核出它的结论或改动有错（单次测试红不算，先分型），这时把同一任务连同它的回报改派 `architect` / `reviewer`，不从零重派。主会话照旧核 Sonnet 回报的关键证据（`git diff --stat`、测试末行）。
@@ -67,7 +67,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 
 - **新模块 / 重设计页面必须带动效**，MD3 与 Apple 两套都接：列表错峰 `FushiEntranceScope` + `fushiStaggeredItemBuilder` / `FushiStaggeredEntrance`，按压 / 悬停 `FushiPressScale` / `FushiHoverLift`，时长只取 `fushiMotionDuration` / `FushiMotion`，不另立常量。
 - 工具栏 / 顶栏动作默认平铺，放不下才用 `FushiFloatingTopBar` 的 `adaptiveOverflow` 收进「⋯」；底部浮动工具栏 / 主导航底栏纯图标（文字只进 tooltip 与 Semantics，命中区 ≥48dp）；主导航选中高亮用 `navShapeOf` 的 M3E 多边形，不画药丸。（[细则](docs/agent/rules-detail.md#工具栏默认展开)）
-- **公共组件必须分两套设计系统**（用户 2026-11-24）：`utils/components/**`、`utils/adaptive/**` 里会渲染系统控件外观的组件，M3E 分支与 Cupertino 分支都要有；Cupertino 以 `liquid_glass_widgets`（iOS 27 / macOS 27 风格）为准、其次 `cupertino_ui`，跟随「玻璃画质」档位（唯一判据 `glassMaterialOf`）。纯布局 / 动效 / 内容层可不分，但要在类注释里写明与设计系统无关。页面代码不直接用裸 Material 控件（`IconButton` / `AlertDialog` / `ListTile` / `PopupMenuButton` 等），走公共组件。
+- **公共组件必须分两套设计系统**：`utils/components/**`、`utils/adaptive/**` 里会渲染系统控件外观的组件，M3E 分支与 Cupertino 分支都要有；Cupertino 以 `liquid_glass_widgets`（iOS 27 / macOS 27 风格）为准、其次 `cupertino_ui`，跟随「玻璃画质」档位（唯一判据 `glassMaterialOf`）。纯布局 / 动效 / 内容层可不分，但要在类注释里写明与设计系统无关。页面代码不直接用裸 Material 控件（`IconButton` / `AlertDialog` / `ListTile` / `PopupMenuButton` 等），走公共组件。
 - 分段选择禁止裸 `SegmentedButton`：单选 `adaptiveSegmentedButton(...)` / `AdaptiveSettingsSegmentedRow`，多选 / 竖排 / 允许空选 `FushiSegmentedButton`。（[细则](docs/agent/rules-detail.md#分段选择用设计系统组件)）
 - 一律 `import 'package:material_ui/material_ui.dart'` / `'package:cupertino_ui/cupertino_ui.dart'`，**禁止新写 `package:flutter/material.dart` / `cupertino.dart`**。升级这两个包前必读 [material-ui-upgrade.md](docs/agent/material-ui-upgrade.md)，M3E 规范特性一个不许丢。（[细则](docs/agent/rules-detail.md#material_ui-迁移)）
 - 渲染五端全线 Impeller，禁止新增关 Impeller 的开关 / manifest / plist 键 / 启动参数，渲染问题在 Impeller 上按根因修。（[细则](docs/agent/rules-detail.md#impeller)）
@@ -102,11 +102,11 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 
 - 文档改动：`git diff --cached --check` 即可。
 - **本机重活一律经 heavy.dart**：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`），由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
-- **开 PR 不跑全量，合并时跑一次**（2026-11-24 用户拍板）：开发分支 push / 开 PR 前本机**不跑**全量 `flutter analyze`，`dart format` + 定向测试做完就推（要早看静态错用 `dart tool/heavy.dart -- dart analyze <改动文件>`），PR 上的 analyze 由 CI 快门跑。全量 analyze 只由**合并任务**的本机门 `local_gate.dart` 在集成 PR 头提交上跑一次（批量合并只在集成结果上跑一次）。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
-- **等待不烧缓存**（2026-11-20，实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由**合并任务**在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
+- **开 PR 不跑全量，合并时跑一次**：开发分支 push / 开 PR 前本机**不跑**全量 `flutter analyze`，`dart format` + 定向测试做完就推（要早看静态错用 `dart tool/heavy.dart -- dart analyze <改动文件>`），PR 上的 analyze 由 CI 快门跑。全量 analyze 只由**合并任务**的本机门 `local_gate.dart` 在集成 PR 头提交上跑一次（批量合并只在集成结果上跑一次）。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
+- **等待不烧缓存**（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由**合并任务**在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
 - **PR CI 默认只跑快门**（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。**不为全量空等**：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[build.md](docs/agent/build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
 - Dart 改动：`dart format` 改动文件；测试只定向跑新增 / 改动的文件并合成一次 `flutter test a_test.dart b_test.dart --no-pub`，本地不跑全量（全量走 `dart tool/dist_test.dart`，节点取 `FUSHI_DIST_CONFIG`）。**判绿只认退出码 + 实际执行数**，零执行的红不算红，也不许拿伪红跳过真红。（[细则](docs/agent/rules-detail.md#dartflutter-改动的测试纪律)）
-- **绿结果不重跑**（2026-11-22）：`heavy.dart` 把 test / analyze 的绿结果按「工作树内容 + 命令」记住，任何 worktree 同内容同命令再跑直接回 `CACHED PASS`、不排队，那就是绿，不加 `--no-cache`。审查代理不重跑实现方已贴出绿结果的测试；全量 / 成片目录不在子代理里等，交委托方汇总一次跑。（[heavy-lease.md](docs/agent/heavy-lease.md#绿结果缓存)）
+- **绿结果不重跑**：`heavy.dart` 把 test / analyze 的绿结果按「工作树内容 + 命令」记住，任何 worktree 同内容同命令再跑直接回 `CACHED PASS`、不排队，那就是绿，不加 `--no-cache`。审查代理不重跑实现方已贴出绿结果的测试；全量 / 成片目录不在子代理里等，交委托方汇总一次跑。（[heavy-lease.md](docs/agent/heavy-lease.md#绿结果缓存)）
 - Rust 改动（`native/fushi_*`）：「编译—测试」循环用 `cargo test --profile quick --lib <过滤>`（不做 fat LTO、增量编译，fushi_fsrs 改一行重编约 8 秒；`--release` 是 7～15 分钟），一大批测试用 `bash tool/rust_test.sh <crate> [过滤]`（分进程跑，全量快一倍多），**不拿 `cargo test --release` 当循环**，`id_audit` 与默认构建本地只跑一种。`--release` 只用于出产物（`build_*` / `tool/native_libs.ps1`）和量性能，全量 release 测试交给 PR CI 的 `native-*-gate`。一个 worktree 一个 target 目录，不另设共用的 `CARGO_TARGET_DIR`。（[build.md](docs/agent/build.md#rust-本地开发循环quick-profile)）
 - PR 合入 `develop` 后加跑目录枚举型守卫整批（清单在 [fast-workflow.md](docs/agent/fast-workflow.md)「合并后必跑」）。
 - Android 资源 / manifest / Gradle / 权限 / 前台服务 / 打包改动：加 `gradlew :app:assembleRelease`（`fushi/android/` 下 `dart ../tool/heavy.dart --check-only -- .\gradlew.bat :app:assembleRelease`）。
@@ -119,12 +119,12 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - 提交前 `git status --short`，**只 stage 本轮相关文件（禁止 `git add -A`）**，再 `git diff --cached --check`；提交信息简洁写真实改动；提交后回复里给出哈希和仍存在的无关未提交改动。
 - 改完（`dart format` + 定向测试）就直接 push + 开 PR，**不问**；只有方案取舍、范围扩大、风险判断才问。
 - 合并 PR 看作者：只有 `hajisensai` 与 `W1ght` 的 PR 可审查后直接合，其他人一律先问用户（许可形态是 `merge-approved` 标签）。合并任务合并前对每条 PR 读一次 CI 的现成结论（`gh pr checks <N>`，不 `--watch`）：红了就在合并任务里按根因修，还没跑完的不等；批量合并不逐条等 PR CI，等的是集成 PR 的必过检查，合完看 `develop` 尖端整体 CI，红了按根因修，不回滚、不跳过。（[细则](docs/agent/rules-detail.md#合并-pr-看作者)）
-- **合并任务先把 PR 合进去，不顺手修流程**（用户 2026-12-08）：合并 / 集成任务的第一目标是把手上的 PR 合进 `develop`。途中发现的门、调度器、节点、守卫写法、CI 基础设施等流程 / 工具问题，**只有直接挡住手上 PR 合并的才当场修**；不挡的只登记（BUG 文件或拍板台）并在汇报里列出，等手上的 PR 合完再开单，不另起新的修复单、不让 PR 排在流程改进后面等。
-- **`gate` 一个改动只跑一次，不重复跑**（用户 2026-12-08）：`develop` 只要求一个 `gate`，本机 `local_gate` 与托管 CI 任选其一写上即可。① 同仓库 PR 推送后托管 CI 本来就在跑，本机空闲才跑 `local_gate` 抢先，本机调度器已有排队作业时不再起，交给托管 CI；只改文档 / 规则文件的 PR 一律交托管 CI。② 叠在一起的 PR 串（B 基于 A）不逐个跑：把最上层的 base 改回 `develop`，只在它的 head 上跑一次，合它就把整串带进去，其余关掉并注明。③ 批量 / 多组集成合成一个集成 PR 跑一次，不按组各跑一轮。④ 同一时刻本机最多跑一两轮 `local_gate`，其余排后；起之前先 `dart tool/heavy.dart --status` 看队列。
-- **推送后不硬等 CI，待办的 CI 结果丢进反馈**（用户 2026-12-09）：开发和合并任务都一样，推送后不挂监视脚本、不为等结果停在会话里。还要后续动作的 CI 结果（待补 `gate`、待合并、红了待修、合并后的收尾链）在主 checkout 的 `services/leaderboard` 下用 `node scripts/feedback.mjs new --as wBtFO05mSuEKt1Iq --category bug --title <标题> --file <正文>` 建一条反馈，写清 PR、头 SHA、run id、下一步要做什么（要跑的脚本全文贴进正文，不引用会话临时目录），由反馈处理接手，然后本会话结束。
+- **合并任务先把 PR 合进去，不顺手修流程**：合并 / 集成任务的第一目标是把手上的 PR 合进 `develop`。途中发现的门、调度器、节点、守卫写法、CI 基础设施等流程 / 工具问题，**只有直接挡住手上 PR 合并的才当场修**；不挡的只登记（BUG 文件或拍板台）并在汇报里列出，等手上的 PR 合完再开单，不另起新的修复单、不让 PR 排在流程改进后面等。
+- **`gate` 一个改动只跑一次，不重复跑**：`develop` 只要求一个 `gate`，本机 `local_gate` 与托管 CI 任选其一写上即可。① 同仓库 PR 推送后托管 CI 本来就在跑，本机空闲才跑 `local_gate` 抢先，本机调度器已有排队作业时不再起，交给托管 CI；只改文档 / 规则文件的 PR 一律交托管 CI。② 叠在一起的 PR 串（B 基于 A）不逐个跑：把最上层的 base 改回 `develop`，只在它的 head 上跑一次，合它就把整串带进去，其余关掉并注明。③ 批量 / 多组集成合成一个集成 PR 跑一次，不按组各跑一轮。④ 同一时刻本机最多跑一两轮 `local_gate`，其余排后；起之前先 `dart tool/heavy.dart --status` 看队列。
+- **推送后不硬等 CI，待办的 CI 结果丢进反馈**：开发和合并任务都一样，推送后不挂监视脚本、不为等结果停在会话里。还要后续动作的 CI 结果（待补 `gate`、待合并、红了待修、合并后的收尾链）在主 checkout 的 `services/leaderboard` 下用 `node scripts/feedback.mjs new --as wBtFO05mSuEKt1Iq --category bug --title <标题> --file <正文>` 建一条反馈，写清 PR、头 SHA、run id、下一步要做什么（要跑的脚本全文贴进正文，不引用会话临时目录），由反馈处理接手，然后本会话结束。
 - **`develop` 只收 PR，CI 红就不能合**（2026-12-07 起 ruleset，拍板 infra-develop-required-checks）：直推 / 强推 `develop` 一律被拒（`GH013: Repository rule violations`），人和 agent 都没有绕过权。必过检查只有 commit status `gate`，含义是「这次改动不带进新红」，托管快门（main.yml `gate-status`，要全绿）与本机门（`fushi/tool/local_gate.dart`，红的只在 merge-base 上同节点复跑，两边都红的既有红不挡、但必须有开着的 BUG 文件点名，否则照样红；结果按输入内容复用，只改文档不重跑整门）谁先绿算谁：合并任务推 `integ/<名字>` 分支 → `gh pr create --base develop` → `fushi/` 下 `dart tool/local_gate.dart --pr=<N>` → `gate` 绿了 `gh pr merge <N> --merge`（不 squash / rebase，被集成的 PR 才会自动标 MERGED）。被拒了改走这条路，不找绕过。（[细则](docs/agent/rules-detail.md#合并走集成-prdevelop-有必过检查)）
 - 版本号、发布通道（push 只进 debug / prerelease，正式版只能手动触发）、跨 workflow release 序列：见 [build.md](docs/agent/build.md)。
-- **TestFlight 不用人管**：`develop` 每次 push 的 `release-desktop.yml` 都自动传 debug 包（用户 2026-11-02 拍板），合并后不查序列、不补发；`main` 的 push 不传。（[细则](docs/agent/rules-detail.md#testflight-每次-push-自动传)）
+- **TestFlight 不用人管**：`develop` 每次 push 的 `release-desktop.yml` 都自动传 debug 包，合并后不查序列、不补发；`main` 的 push 不传。（[细则](docs/agent/rules-detail.md#testflight-每次-push-自动传)）
 
 ## docs/agent 索引
 
