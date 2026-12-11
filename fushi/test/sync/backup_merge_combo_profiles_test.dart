@@ -169,4 +169,85 @@ void main() {
         .get();
     expect(defaults, hasLength(1), reason: '合并后仍只有一份默认组合');
   });
+
+  test('对端作品上的匿名组合：作品在本机已挂别的组合时不留无绑定的孤儿，作品没绑定时照常并入', () async {
+    Map<SettingKey, String> workLocal(String value) => encodeComboRows(
+      fushiSettingsTree,
+      ComboDocument(<String, Map<SettingKey, String>>{
+        FushiComboNode.appearanceTheme: <SettingKey, String>{theme: value},
+      }),
+      role: ComboRole.workLocal,
+    );
+    const String bookA = 'book-a';
+    const String bookB = 'book-b';
+
+    final Directory curDir = await Directory.systemTemp.createTemp('cmb_cur_');
+    addTearDown(() => cleanupTempDir(curDir));
+    final FushiDatabase cur = FushiDatabase(curDir.path);
+    final int curDefault = await profile(cur, 'Default');
+    await putRows(cur, curDefault, <SettingKey, String>{
+      theme: 's:material',
+      role: ComboRole.defaults.wire,
+      sharedUid: await cur.profileUidOf(curDefault),
+    });
+    final int curA = await profile(cur, 'A (this device)');
+    await putRows(cur, curA, workLocal('s:glass'));
+    await cur.setBookProfile(bookA, curA);
+    await cur.close();
+
+    final Directory srcDir = await Directory.systemTemp.createTemp('cmb_src_');
+    addTearDown(() => cleanupTempDir(srcDir));
+    final FushiDatabase src = FushiDatabase(srcDir.path);
+    final int srcDefault = await profile(src, 'Default');
+    await putRows(src, srcDefault, <SettingKey, String>{
+      theme: 's:material',
+      role: ComboRole.defaults.wire,
+      sharedUid: await src.profileUidOf(srcDefault),
+    });
+    final int srcA = await profile(src, 'A (peer)');
+    await putRows(src, srcA, workLocal('s:dark'));
+    await src.setBookProfile(bookA, srcA);
+    final int srcB = await profile(src, 'B (peer)');
+    await putRows(src, srcB, workLocal('s:dark'));
+    await src.setBookProfile(bookB, srcB);
+    final Directory zipDir = await Directory.systemTemp.createTemp('cmb_zip_');
+    addTearDown(() => cleanupTempDir(zipDir));
+    final String zip = p.join(zipDir.path, 'b.zip');
+    await BackupService(
+      db: src,
+      dbDirectory: srcDir.path,
+      appVersion: '2.0.0',
+    ).createBackup(zip);
+    await src.close();
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir.path,
+      zipPath: zip,
+    );
+
+    final FushiDatabase after = FushiDatabase(curDir.path);
+    addTearDown(after.close);
+    final Map<String, int> idByName = <String, int>{
+      for (final ProfileRow r in await after.getAllProfiles()) r.name: r.id,
+    };
+    expect(
+      idByName.keys,
+      isNot(contains('A (peer)')),
+      reason: '作品 A 在本机挂着自己的匿名组合，对端那份没有作品可挂，不能留成看不见、删不掉的孤儿',
+    );
+    expect((await after.getBookProfile(bookA))?.profileId, curA);
+    expect(idByName, contains('B (peer)'));
+    expect(
+      (await after.getBookProfile(bookB))?.profileId,
+      idByName['B (peer)'],
+    );
+    expect((await decodedByName(after, 'B (peer)')).role, ComboRole.workLocal);
+    final Set<int> bound = <int>{
+      for (final BookProfileRow r in await after.getAllBookProfiles())
+        r.profileId,
+    };
+    for (final int id in await workLocalComboIds(after)) {
+      expect(bound, contains(id), reason: '每份作品上的匿名组合都挂在作品上');
+    }
+  });
 }

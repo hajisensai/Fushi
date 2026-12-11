@@ -2267,6 +2267,48 @@ class BackupMergeEngine extends BackupMergePreviewer {
       'WHERE NOT EXISTS (SELECT 1 FROM language_profiles AS m '
       'WHERE m.language_tag = slp.language_tag)',
     );
+    await _dropUnboundWorkLocalCombos();
+  }
+
+  /// 作品上直接拆出的匿名组合（`role = work_local`）只靠绑定存在：它不进配置列表
+  /// （引擎 `listedComboProfiles`），没有绑定就看不见也删不掉。三张绑定表都按「本机已有的路由键为准」
+  /// 合并，对端那份所挂的作品在本机已挂别的组合时它就落空——绑定合完后，没有任何绑定行引用的
+  /// 匿名组合一并删掉（与 `ProfileRepository` 撤绑时删孤儿同一判据；在合并事务里，排在按
+  /// Profile 名落统计之前）。
+  Future<void> _dropUnboundWorkLocalCombos() async {
+    final List<int> orphans = <int>[
+      for (final QueryRow r
+          in await _target
+              .select(
+                'SELECT ps.profile_id FROM profile_settings AS ps '
+                'WHERE ps.category = ? AND ps."key" = ? AND ps."value" = ? '
+                'AND NOT EXISTS (SELECT 1 FROM book_profiles AS b '
+                'WHERE b.profile_id = ps.profile_id) '
+                'AND NOT EXISTS (SELECT 1 FROM media_type_profiles AS m '
+                'WHERE m.profile_id = ps.profile_id) '
+                'AND NOT EXISTS (SELECT 1 FROM language_profiles AS l '
+                'WHERE l.profile_id = ps.profile_id)',
+                variables: <Variable<Object>>[
+                  Variable<String>(kComboSyntheticCategory),
+                  Variable<String>(kComboRoleKey),
+                  Variable<String>(ComboRole.workLocal.wire),
+                ],
+              )
+              .get())
+        r.read<int>('profile_id'),
+    ];
+    for (final int id in orphans) {
+      await _target.write(
+        BackupMergeTable.profileSettings,
+        'DELETE FROM profile_settings WHERE profile_id = ?',
+        args: <Object?>[id],
+      );
+      await _target.write(
+        BackupMergeTable.profiles,
+        'DELETE FROM profiles WHERE id = ?',
+        args: <Object?>[id],
+      );
+    }
   }
 
   /// Bookmarks dedupe-union by {book_uid, section_index, norm_char_offset,
