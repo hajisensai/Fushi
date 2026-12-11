@@ -196,8 +196,9 @@ String? normalizeMacAddress(String raw) {
   if (!RegExp(r'^[0-9A-Fa-f]{12}$').hasMatch(hex)) return null;
   final String upper = hex.toUpperCase();
   if (upper == '000000000000') return null;
-  return <String>[for (int i = 0; i < 12; i += 2) upper.substring(i, i + 2)]
-      .join(':');
+  return <String>[
+    for (int i = 0; i < 12; i += 2) upper.substring(i, i + 2),
+  ].join(':');
 }
 
 /// MAC 首字节的本地管理位（IEEE 802 U/L 位）是否置位。格式不对 → false。
