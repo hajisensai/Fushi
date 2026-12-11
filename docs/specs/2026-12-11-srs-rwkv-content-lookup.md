@@ -91,10 +91,61 @@
 - 上传 `PUT /v1/srs-donations/:donorId/content`（Bearer donorKey，body = age 密文，≤ 64 MiB，魔数 `age-encryption.org/v1`，头 `x-donation-revlog-updated-at` 对齐），
   存 R2 `srs-donations/<donorId>.content.age`，占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。
 - 自用拉取：`GET /v1/admin/srs-donations/content`（Basic，清单）+ 逐个下载密文，脚本 `services/leaderboard/scripts/srs_content_pull.mjs` 落到本机数据目录（只有密文）。
+- **明文格式**（age 解密后的字节；训练端 `tool/rwkv_train/fushi_rwkv_train/content.py` 按此读，改格式就升 `version` 并两边同改）：
+  gzip 压缩的 UTF-8 JSON，与附加文件（`docs/srs-donation-data-format.md` §5）同风格**按列存**：
+
+  ```json
+  {
+    "format": "fushi-srs-donation-content", "version": 1,
+    "appVersion": "3.4.0+3400", "exportedAt": 1765432100000,
+    "nextDayAt": 1765479600, "utcOffsetMin": 540, "rolloverHour": 4,
+    "kindNames": ["word", "private", "none", "excluded"],
+    "keySrcNames": ["jmdict", "local"],
+    "sourceNames": ["reader", "video", "galgame", "global", "srs_review", "other"],
+    "cards": {
+      "id":       [1234567890123, 1234567890124],
+      "kind":     [0, 1],
+      "headword": ["食べる", null],
+      "reading":  ["たべる", null],
+      "chars":    [3, 17],
+      "scripts":  [5, 8]
+    },
+    "lookups": {
+      "day":        [-30, -30],
+      "msInDay":    [3600000, 3612000],
+      "kind":       [0, 0],
+      "headword":   ["食べる", "飲む"],
+      "reading":    ["たべる", "のむ"],
+      "chars":      [3, 2],
+      "scripts":    [5, 5],
+      "keySrc":     [0, 1],
+      "source":     [0, 0],
+      "dwellMs":    [5200, 800],
+      "cardId":     [1234567890123, null],
+      "candidates": [null, [["呑む", "のむ"]]]
+    }
+  }
+  ```
+
+  - `nextDayAt` 与同一份 `.revlog` 的 `next_day_at` 相同（秒）。相对时间：`day` = 以 `nextDayAt` 为「明天」起点的复习日序号
+    （−1 = 导出当天，与数据格式文档 §4.1 同一套），`msInDay` = 该复习日起点之后的毫秒（0 ≤ msInDay < 86 400 000）；
+    绝对时刻 = `nextDayAt*1000 + day*86400000 + msInDay`，所以能与 revlog id 精确比先后（泄漏规则要「严格晚于作答」）。
+  - `cards`：`.revlog` 的 `cards` 里每张卡一行，`id` 与 `.revlog` 同一套 53 位映射，按 `id` 升序。`kind`（查 `kindNames`）：
+    `word` = 有词，`headword` / `reading` 是原文（`reading` 可为 null）；`private` = 黑名单②命中（邮箱 / URL / 带分隔符电话），
+    只传属性、`headword` / `reading` 为 null；`none` = 取不到词（句子卡等），都为 null（`chars` / `scripts` 可有可无）；
+    `excluded` = 用户在捐赠页排除的牌组 / 卡片，除 `id` 外全为 null。
+  - `chars` = 词头的 Unicode 码位数；`scripts` = 位掩码：1 平假名、2 片假名、4 汉字、8 拉丁字母、16 数字、32 其它。无词时为 null。
+  - `lookups`：全部查词事件，按绝对时刻升序（同刻按事件 id），不打乱。`kind` 只取 `word` / `private`（同一黑名单②作用于查词词头）。
+    `keySrc` / `source` 是名表下标；`dwellMs` 原值不截断；`cardId` 是这次弹窗里制的卡（同一套 id 映射；卡被排除或不在 `.revlog` 里时为 null）；
+    `candidates` 是其余候选词键 `[headword, reading|null]` 的列表或 null。不含事件 id、书名 / 视频名 / 游戏名。
+  - 名表照上面完整写出；读者一律按名表查下标含义，遇到不认识的名字 / `version` 拒读。
 - 捐赠页：词与查词数据一项，默认开、可关；同意文案写明只 Fushi 自用、不给 anki-rwkv、撤回删不掉已训练进权重的部分；已捐赠者升级后提示一次，确认前不传。
 
 ### D. 本机训练环境（RTX 5090）
 - 独立 Windows 账户 `fushitrain`（一次性提权脚本创建）；age 私钥在该账户下生成、DPAPI 保护，只导出公钥。
 - 训练经以该账户运行的计划任务执行：内存中解密 → 张量，不落明文；日志只有指标。数据目录只放密文。
 - Python venv + 支持 Blackwell 的 PyTorch CUDA；端到端冒烟：合成数据 → 加密 → 解密进内存 → 训练几步。
+- 目录：`D:\fushi-train\{venv,secrets,public,data,runs}`。`data\donations\` 放 `<donorId>.content.age`（`srs_content_pull.mjs` 默认落点）以及同名的
+  `.revlog` / `.extras.json.gz`（anki-rwkv feed 里本来就公开给第三方的复习记录，不算词与查词数据）；`secrets\` 只给 `fushitrain` 读写；
+  `public\recipient.txt` 是 age 公钥（`age1…`），即 C 里 app 内常量的来源。
 - 代码在仓库 `tool/rwkv_train/`。边界说明：保护目标是代理按常规读文件 / grep 只见密文；能改训练代码的代理理论上仍可让任务泄漏，靠代码审查。
