@@ -118,7 +118,9 @@ void main() {
             showOutcome: (String _, ToastSeverity __) {},
           );
       addTearDown(controller.dispose);
-      await controller.prepareDiskState();
+      // prepareDiskState 走真实异步文件 IO；testWidgets 的 FakeAsync 区里它永不
+      // 完成（挂死），必须放进 runAsync 用真时钟跑。
+      await tester.runAsync(controller.prepareDiskState);
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(

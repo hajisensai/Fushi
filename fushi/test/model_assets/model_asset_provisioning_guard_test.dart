@@ -81,7 +81,7 @@ final RegExp _writesFile = RegExp(
 const ({int wrapped, int pending, int nonModel}) _registryCounts = (
   wrapped: 4,
   pending: 8,
-  nonModel: 53,
+  nonModel: 51,
 );
 
 /// 只定义下载流、由 provider 包成 `ModelAsset` 的文件 → (包它的 provider 文件,
