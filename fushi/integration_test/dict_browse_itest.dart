@@ -301,7 +301,7 @@ void main() {
             'scrollWidth: (document.getElementById("entries-container")||{}).scrollWidth || 0, '
             'clientWidth: (document.getElementById("entries-container")||{}).clientWidth || 0, '
             'frameInfo: Array.prototype.slice.call(document.querySelectorAll("iframe")).map(function(fr){'
-            'var r=fr.getBoundingClientRect();return {w:Math.round(r.width),h:Math.round(r.height),top:Math.round(r.top),'
+            'var r=fr.getBoundingClientRect();return {w:Math.round(r.width),h:Math.round(r.height),top:Math.round(r.top),v:fr.hasAttribute("data-vertical"),'
             'css:fr.style.cssText.slice(0,200),srcdoc:(fr.getAttribute("srcdoc")||"").length,'
             'parentText:((fr.parentElement||{}).textContent||"").trim().length,'
             'parentKids:(fr.parentElement||{children:[]}).children.length};}), '
