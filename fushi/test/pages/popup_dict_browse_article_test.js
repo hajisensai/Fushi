@@ -30,6 +30,14 @@ function harness(extraWindow) {
       addEventListener(type, fn, opts) {
         (winListeners[type] = winListeners[type] || []).push({ fn, opts });
       },
+      removeEventListener(type, fn, opts) {
+        const capture = opts === true || !!(opts && opts.capture);
+        winListeners[type] = (winListeners[type] || []).filter((l) => {
+          const lc = l.opts === true || !!(l.opts && l.opts.capture);
+          return !(l.fn === fn && lc === capture);
+        });
+      },
+      getSelection() { return { isCollapsed: true, toString() { return ''; } }; },
       innerHeight: 800,
     }, extraWindow || {}),
     globals: {
@@ -42,6 +50,7 @@ function harness(extraWindow) {
       sandboxMessage: __dictSandboxHandleMessage,
       helperJs: DICT_SANDBOX_HELPER_JS,
       articleState: __fushiArticleState,
+      swipeDir: __fushiArticleSwipeDir,
     `,
   });
   const container = makeElement('div');
@@ -216,15 +225,21 @@ function frameIn(container, dict) {
 
     // 宿主文档的滚轮：竖排时 capture 监听器吃掉并横向滚。
     const wheel = (winListeners.wheel || []).find((l) => l.opts && l.opts.capture);
-    assert.ok(wheel, 'capture wheel listener registered');
+    assert.ok(wheel, 'vertical article: capture wheel listener attached');
     const ev = { deltaX: 0, deltaY: 3, deltaMode: 1, ctrlKey: false, prevented: false,
       preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} };
     wheel.fn(ev);
     assert.ok(ev.prevented, 'vertical wheel prevented');
     assert.deepEqual(scrolls.pop(), { left: -48, behavior: 'auto' }, 'line-mode wheel scaled');
 
-    // 横排：frame 宽度消息不改宽，滚轮不拦。
+    // 竖排页内跳转（沙箱回报 frame 内 x / width）：横向把目标列滚到右沿，不纵向滚。
+    w.__test.sandboxMessage(frame, { type: 'scroll', y: 4000, x: 100, width: 20 });
+    // frame.left(-1200) + 100 + 20 = -1080 → 相对右沿 500：-1580。
+    assert.deepEqual(scrolls.pop(), { left: -1580, behavior: 'auto' }, 'vertical in-frame jump is horizontal');
+
+    // 横排：frame 宽度消息不改宽，滚轮不拦（监听已摘）。
     w.__fushiSetArticle({ dictionary: '大辞林', vertical: false });
+    assert.strictEqual((winListeners.wheel || []).length, 0, 'horizontal: wheel listener detached');
     frame.style.width = '';
     w.__test.sandboxMessage(frame, { type: 'width', value: 900 });
     assert.strictEqual(frame.style.width, '', 'horizontal: width message ignored');
@@ -236,6 +251,95 @@ function frameIn(container, dict) {
     w.__fushiSetArticle(null);
     w.__test.sandboxMessage(frame, { type: 'wheel', dx: 0, dy: 100, mode: 0 });
     assert.strictEqual(scrolls.length, 0, 'no article: wheel message ignored');
+  }
+
+  // ── H1（BUG-1078）：非 article 时宿主 window 上没有任何常驻 wheel / keydown / touch 监听 ──
+  {
+    const { sb, winListeners } = harness();
+    const w = sb.window;
+    const count = (type) => (winListeners[type] || []).length;
+    for (const type of ['wheel', 'keydown', 'touchstart', 'touchend']) {
+      assert.strictEqual(count(type), 0, `no resident ${type} listener outside article`);
+    }
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: false });
+    assert.strictEqual(count('wheel'), 0, 'horizontal article: no wheel listener');
+    assert.strictEqual(count('keydown'), 1, 'article: keydown attached');
+    assert.strictEqual(count('touchstart'), 1, 'article: touchstart attached');
+    assert.ok(winListeners.touchstart[0].opts && winListeners.touchstart[0].opts.passive,
+      'touch listeners are passive');
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: true });
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: true, scale: 1.5 });
+    assert.strictEqual(count('wheel'), 1, 'vertical: exactly one wheel listener');
+    assert.strictEqual(count('keydown'), 1, 'keydown not duplicated');
+    w.__fushiSetArticle(null);
+    for (const type of ['wheel', 'keydown', 'touchstart', 'touchend']) {
+      assert.strictEqual(count(type), 0, `${type} detached when article ends`);
+    }
+  }
+
+  // ── M4：竖排时宿主文档里的页内 #id 横向定位 ───────────────────────────
+  {
+    const { sb, container, calls } = harness();
+    const w = sb.window;
+    const scrolls = scrollRecorder(container);
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, right: 500, bottom: 800, width: 500, height: 800 });
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: true });
+    const target = makeElement('span');
+    target.id = 'sec9';
+    target.setAttribute('id', 'sec9');
+    target.getBoundingClientRect = () => ({ left: -340, top: 0, right: -300, bottom: 400, width: 40, height: 400 });
+    const a = anchorIn(container, '#sec9', '九');
+    a.parentElement.appendChild(target);
+    w.__test.handleGlossaryAnchorClick(clickEvent(), a);
+    assert.deepEqual(scrolls.pop(), { left: -800, behavior: 'auto' }, 'vertical #id: column moved to right edge');
+    assert.ok(!calls.some((c) => c.name === 'onEntryLink'), 'in-page #id stays local');
+    // __fushiArticleScrollTo 在宿主文档里找到目标时同样横向定位。
+    assert.strictEqual(w.__fushiArticleScrollTo('sec9'), true, 'local anchor found');
+    assert.deepEqual(scrolls.pop(), { left: -800, behavior: 'auto' }, 'scrollTo local anchor horizontal');
+  }
+
+  // ── M3：横排整条阅读的左右滑 → onArticleSwipe（竖排 / 非 article 不发）─────────
+  {
+    const { sb, calls, container, winListeners } = harness();
+    const w = sb.window;
+    const dir = w.__test.swipeDir;
+    const t0 = { x: 300, y: 300, at: 1000 };
+    assert.strictEqual(dir(t0, 200, 310, 1200), 1, 'swipe left = forward');
+    assert.strictEqual(dir(t0, 400, 290, 1200), -1, 'swipe right = back');
+    assert.strictEqual(dir(t0, 260, 300, 1200), 0, 'too short');
+    assert.strictEqual(dir(t0, 200, 380, 1200), 0, 'too diagonal');
+    assert.strictEqual(dir(t0, 200, 300, 1800), 0, 'too slow');
+
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: false });
+    const start = winListeners.touchstart[0].fn;
+    const end = winListeners.touchend[0].fn;
+    start({ touches: [{ clientX: 300, clientY: 300 }], target: container });
+    end({ changedTouches: [{ clientX: 180, clientY: 310 }] });
+    const swipe = calls.find((c) => c.name === 'onArticleSwipe');
+    assert.ok(swipe, 'host-doc swipe reported');
+    assert.strictEqual(swipe.args[0], 1, 'left swipe = next');
+
+    // 沙箱 frame 的 swipe 消息同样上报。
+    calls.length = 0;
+    const frame = frameIn(container);
+    w.__test.sandboxMessage(frame, { type: 'swipe', dir: -1 });
+    assert.deepEqual(calls.filter((c) => c.name === 'onArticleSwipe').map((c) => c.args[0]), [-1],
+      'sandbox swipe reported');
+    // 沙箱来的滑动不看用户激活（滑动手势在 Chromium 不授予激活），但节流：紧跟着的一条丢掉。
+    w.__test.sandboxMessage(frame, { type: 'swipe', dir: 1 });
+    assert.strictEqual(calls.filter((c) => c.name === 'onArticleSwipe').length, 1,
+      'frame swipes throttled');
+
+    // 竖排：左右滑只滚动，不翻条。
+    calls.length = 0;
+    w.__fushiSetArticle({ dictionary: '大辞林', vertical: true });
+    w.__test.sandboxMessage(frame, { type: 'swipe', dir: 1 });
+    assert.ok(!calls.some((c) => c.name === 'onArticleSwipe'), 'vertical: no swipe navigation');
+    // 非 article：沙箱 swipe 消息无效。
+    w.__fushiSetArticle(null);
+    w.__test.sandboxMessage(frame, { type: 'swipe', dir: 1 });
+    assert.ok(!calls.some((c) => c.name === 'onArticleSwipe'), 'no article: swipe ignored');
+    assert.ok(w.__test.helperJs.includes("type: 'swipe'"), 'helper posts swipe messages');
   }
 
   // ── ③ 沙箱文档 ───────────────────────────────────────────────────────
