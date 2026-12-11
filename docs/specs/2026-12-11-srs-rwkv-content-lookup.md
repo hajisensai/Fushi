@@ -69,3 +69,32 @@
 - 基线是「同一份 Fushi 数据微调、内容与查词通道全填 0」的模型，不是现在下发的权重（否则把适应 Fushi 分布的收益算到新信号头上）；
   在它之上分别去掉内容、分桶嵌入、查词做消融。srs-benchmark 测试集不得变差。
 - 新权重带版本号下发，旧权重保留作回退。
+
+## 实现契约（2026-12-11 开工）
+
+各块并行实现，接口以此为准；实现中发现必须改的，改这里并在回报里写明。
+
+### A. 查词事件存储（Rust `native/fushi_fsrs`）
+- sync2 新操作体 `Lookup`（只增不改、带 HLC；旧读者按现有未知体规则跳过，`min_reader` 按需抬），投影表 `srs_lookup_events`（按 profile），一次查词 = 弹窗关闭时写一条。
+- 字段：`id`（事件 UUID）、`at_ms`（弹窗打开时刻）、`headword`、`reading`、`key_src`（`jmdict` / `local`）、`candidates`（其余候选词键，可空）、
+  `source`（`reader` / `video` / `galgame` / `global` / `srs_review` / `other`）、`dwell_ms`、`card_id`（这次弹窗里制卡的卡，可空）。
+- 内核命令：记一条；按时间窗 / 按词键读；为捐赠导出按 profile 全量流式读。随同步收发、彻底清除 / 删 profile 时一并清。
+- Dart 绑定在 `packages/fushi_engine/lib/srs/`（`SrsDbStore` 上的方法 + 远程 `SrsCollection` 不需要）。
+
+### B. 查词入口接线（`fushi/lib`）
+- 单一入口 `LookupEventRecorder`（打开 → 关闭 / 制卡 → 写一条）；所有弹窗查词点（阅读器、视频、galgame、全局 / 词典页、复习页、互联 host 代查）都经它，
+  守卫测试钉住「新的查词点没接 recorder 就红」。词键按 JMdict 规范化（有 JMdict 用它，否则本机词典结果，`key_src=local`）。
+
+### C. 捐赠内容上传
+- 导出（与 `.revlog` 同一套 id 映射）：卡片的词（全部原文，黑名单见上）+ 全部查词事件（相对天 + 当日毫秒）。
+- 加密：age 格式（`age-encryption.org/v1`，X25519 收件人），在 Rust 内核里加密；公钥是 app 内常量（训练账户生成，见 D）。
+- 上传 `PUT /v1/srs-donations/:donorId/content`（Bearer donorKey，body = age 密文，≤ 64 MiB，魔数 `age-encryption.org/v1`，头 `x-donation-revlog-updated-at` 对齐），
+  存 R2 `srs-donations/<donorId>.content.age`，占捐赠配额池；不进 anki-rwkv feed；`DELETE` 撤回一并删。
+- 自用拉取：`GET /v1/admin/srs-donations/content`（Basic，清单）+ 逐个下载密文，脚本 `services/leaderboard/scripts/srs_content_pull.mjs` 落到本机数据目录（只有密文）。
+- 捐赠页：词与查词数据一项，默认开、可关；同意文案写明只 Fushi 自用、不给 anki-rwkv、撤回删不掉已训练进权重的部分；已捐赠者升级后提示一次，确认前不传。
+
+### D. 本机训练环境（RTX 5090）
+- 独立 Windows 账户 `fushitrain`（一次性提权脚本创建）；age 私钥在该账户下生成、DPAPI 保护，只导出公钥。
+- 训练经以该账户运行的计划任务执行：内存中解密 → 张量，不落明文；日志只有指标。数据目录只放密文。
+- Python venv + 支持 Blackwell 的 PyTorch CUDA；端到端冒烟：合成数据 → 加密 → 解密进内存 → 训练几步。
+- 代码在仓库 `tool/rwkv_train/`。边界说明：保护目标是代理按常规读文件 / grep 只见密文；能改训练代码的代理理论上仍可让任务泄漏，靠代码审查。
