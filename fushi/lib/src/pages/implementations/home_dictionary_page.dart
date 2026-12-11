@@ -2868,7 +2868,11 @@ class _LookupIdleState extends StatelessWidget {
     ];
     return FushiEntranceScope(
       child: Center(
+        // 只是窗口矮时的溢出兜底，不是页面主体：不认 tab 的全平台
+        // PrimaryScrollController。宽屏下左栏空态也挂着它，两边都认就是一个
+        // controller 挂两个 position，桌面常驻 Scrollbar 每帧报错（BUG-6051）。
         child: SingleChildScrollView(
+          primary: false,
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
