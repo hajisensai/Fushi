@@ -5,6 +5,11 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 StatFact _game(String id, String dateKey, int seconds, {int chars = 0}) =>
     StatFact(
       mediaKind: kActivityMediaGame,
@@ -22,7 +27,7 @@ StatFact _game(String id, String dateKey, int seconds, {int chars = 0}) =>
 void main() {
   group('galgameRecentDaySeconds（BUG-5699）', () {
     final DateTime now = DateTime(2026, 12, 1, 15);
-    final List<String> keys = StatWindow(now).lastDayKeys(7);
+    final List<String> keys = StatWindow(now, _kCal).lastDayKeys(7);
     final String today = keys.last;
     final String sixDaysAgo = keys.first;
     final String eightDaysAgo = FushiDatabase.statDateKeyPlusDays(today, -8);
@@ -36,7 +41,7 @@ void main() {
           _game('removed', sixDaysAgo, 700),
         ],
         visibleIds: <String>{'visible'},
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(days, hasLength(7));
       expect(days.last, 100, reason: '今日只含可见游戏');
@@ -64,7 +69,7 @@ void main() {
           ),
         ],
         visibleIds: <String>{'g'},
-        now: now,
+        window: StatWindow(now, _kCal),
       );
       expect(days, <int>[0, 0, 0, 0, 0, 0, 50]);
     });
@@ -73,13 +78,20 @@ void main() {
     // 统计日。会话日键由 DB 按统计日派生，指标窗口也按统计日切——两头同一语义，
     // 凌晨玩的这一局算进「今日」（此前写入按日历日，今日 / 本周都漏掉它）。
     test('重置整点 > 0：凌晨结束的会话经事实面计入今日', () async {
-      final int savedResetHour = FushiDatabase.statDayResetHour;
-      FushiDatabase.statDayResetHour = 4;
-      addTearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+      final int savedResetHour = _kCal.dayResetHour;
+      _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
+      addTearDown(
+        () => _kCal = StatCalendar(
+          dayResetHour: savedResetHour,
+          weekStartDay: _kCal.weekStartDay,
+        ),
+      );
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
       addTearDown(db.close);
+      // 游玩会话行的日键由 DB 按激活配置的偏好派生。
+      await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(4));
       await db.upsertGalgame(
         GalgamesCompanion.insert(
           id: 'g',
@@ -100,7 +112,7 @@ void main() {
       final List<int> days = galgameRecentDaySeconds(
         facts.dailyGames,
         visibleIds: <String>{'g'},
-        now: DateTime(2026, 9, 15, 3),
+        window: StatWindow(DateTime(2026, 9, 15, 3), _kCal),
       );
       expect(days.last, 600, reason: '03:00 仍是 9/14 这个统计日，02:30 那局算今日');
       expect(days.fold<int>(0, (int a, int b) => a + b), 600);

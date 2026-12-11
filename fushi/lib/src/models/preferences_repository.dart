@@ -14,6 +14,7 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
+        kAudiobookImagePauseSecPref,
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
         kFloatingBallSizePref,
@@ -94,6 +95,7 @@ import 'package:fushi/src/media/video/download/video_download_target_source.dart
     show kVideoDownloadTargetSourceIdPrefKey;
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
 import 'package:fushi/src/media/listening_reminder.dart'
     show kListeningReminderMinutesDefault, normalizeListeningReminderMinutes;
@@ -453,18 +455,6 @@ class PreferencesRepository extends ChangeNotifier
       if (!registered.contains(mirror.name)) _core.registerMirror(mirror);
     }
 
-    // 统计日界与周起始日：dateKey 派生 / 「本周」窗口的唯一输入（BUG-5073）。
-    ensure(
-      PrefMirror(
-        name: 'stats.dayBoundary',
-        keys: const <String>{kStatDayResetHourPrefKey, 'stats_week_start'},
-        causes: PrefsSnapshotCause.all,
-        apply: (_) {
-          FushiDatabase.statDayResetHour = statDayResetHour;
-          StatWindow.weekStartDay = statWeekStart;
-        },
-      ),
-    );
     // 句子音频选了 MP3（拍板 KVaud-OVEf）：在偏好变得可读 / 被改 / 被别的进程改过的那一刻
     // 就探本进程 ffmpeg 有没有 LAME，制卡时 [miningAudioFormat] 同步读到的就是探明的结果。
     // `:popup` 等副进程靠这条快照替换重放拿到主进程刚做的选择，不必等到制卡才探。
@@ -810,6 +800,32 @@ class PreferencesRepository extends ChangeNotifier
       normalizeAudiobookJumpThresholdSec(value),
     );
     notifyListeners();
+  }
+
+  /// 有声书「图片暂停」：播放时遇到插图自动暂停的秒数（0 = 关）。全局设置，所有书共用
+  /// （拍板台 SKqOPc00k6 选 a，不再有逐书覆盖）；读出时规整进 0–60 秒。
+  int get audiobookImagePauseSec =>
+      normalizeAudiobookImagePauseSec(get(kAudiobookImagePauseSecPref));
+
+  Future<void> setAudiobookImagePauseSec(int sec) =>
+      set(kAudiobookImagePauseSecPref, normalizeAudiobookImagePauseSec(sec));
+
+  /// 启动时（`AppModel.initialise()`）接续逐书时代的「图片暂停」：全局键还没写过时，取
+  /// 冻结列 `audiobook_playback_settings.image_pause_sec` 里最近改过设置的那本书的值
+  /// （[AudiobookStateStore.legacyImagePauseSec]）写成全局值；没有任何书设过就不写，按
+  /// 出厂默认（关）读。
+  ///
+  /// 以「全局键在不在」为已跑判据，不另立标记：恢复改版前的老备份 / 切到没有这个键的
+  /// Profile 时，全局键随之缺失、逐书列随备份回到当时的值，重跑接续的正是那份设置里用户
+  /// 最近一次的选择。改版后逐书列不再有写入方，重跑只会得到同一个值。
+  Future<void> settleAudiobookImagePauseGlobal(
+    AudiobookStateStore store,
+  ) async {
+    _ensureWritable('settleAudiobookImagePauseGlobal');
+    if (_core.containsKey(kAudiobookImagePauseSecPref.name)) return;
+    final int? legacy = await store.legacyImagePauseSec();
+    if (legacy == null) return;
+    await setAudiobookImagePauseSec(legacy);
   }
 
   /// 有声书 / 书籍导入对话框「引用原文件（不复制）」开关的上次选择（仅桌面有这个
@@ -7693,8 +7709,9 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 0 自动；桌面可手动选择跨书 OCR 任务数。存储只按硬顶截断，本机实际上限
-  /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收——偏好会随
-  /// 备份 / 同步到核数更少的机器上，不能在这里按本机核数截掉。
+  /// （按核数推导）由 `resolveMangaOcrJobConcurrency` 在排队时再收。偏好已是设备本地
+  /// （`device_capability_pref_keys.dart`），但旧版本的备份 / Profile 快照里可能还带着
+  /// 别的机器的值，所以照旧不在这里按本机核数截掉。
   int get mangaOcrParallelTasks => (prefOf<int>(
     'manga_ocr_parallel_tasks',
     0,
@@ -8717,17 +8734,21 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
-  /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。全局唯一入口是
-  /// [FushiDatabase.statDayResetHour]，它是这个键的登记镜像（[_ensureProcessMirrors]）；
-  /// 历史段不重分桶（用户改设置只影响之后写入）。
-  static const int statDayResetHourMin = 0;
-  static const int statDayResetHourMax = 23;
+  /// 本配置的统计历法（「今日」从几点开始 + 一周从星期几开始）。统计代码按值带着它走
+  /// （[StatWindow] / 目标周窗口 / 热力图 / 跨日重算），没有进程级静态镜像：非激活配置的
+  /// 设置视图上读出的就是那份配置自己的历法（拍板 design-widget-profile-stat-window）。
+  StatCalendar get statCalendar =>
+      StatCalendar(dayResetHour: statDayResetHour, weekStartDay: statWeekStart);
 
-  int get statDayResetHour => (prefOf<int>(
-    kStatDayResetHourPrefKey,
-    0,
-  )).clamp(statDayResetHourMin, statDayResetHourMax);
+  /// 统计「今日」重置时刻（整点 0..23，默认 0 = 本地午夜）：写入时把 dateKey 前移
+  /// 该小时数（凌晨 2 点读的书在重置 = 4 时记到「昨日」）。历史段不重分桶（用户改设置
+  /// 只影响之后写入）。统计代码经 [statCalendar] 取，不单读这一项。
+  static const int statDayResetHourMin = StatCalendar.dayResetHourMin;
+  static const int statDayResetHourMax = StatCalendar.dayResetHourMax;
+
+  int get statDayResetHour => StatCalendar.normalizeDayResetHour(
+    prefOf<int>(kStatDayResetHourPrefKey, 0),
+  );
 
   Future<void> setStatDayResetHour(int value) async {
     await setPref(
@@ -8738,19 +8759,15 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 一周从星期几开始（[DateTime.weekday]，1 = 周一 … 7 = 周日；缺省周一）。
-  /// `StatWindow.weekStartDay` 是它的登记镜像（与日界同一条），窗口谓词不各自读偏好。
-  int get statWeekStart {
-    final Object? raw = getPref('stats_week_start', defaultValue: 1);
-    final int day = raw is int ? raw : DateTime.monday;
-    return day >= DateTime.monday && day <= DateTime.sunday
-        ? day
-        : DateTime.monday;
-  }
+  /// 统计代码经 [statCalendar] 取，不单读这一项。
+  int get statWeekStart => StatCalendar.normalizeWeekStartDay(
+    getPref(kStatWeekStartPrefKey, defaultValue: DateTime.monday),
+  );
 
   Future<void> setStatWeekStart(int day) async {
     await setPref(
-      'stats_week_start',
-      day >= DateTime.monday && day <= DateTime.sunday ? day : DateTime.monday,
+      kStatWeekStartPrefKey,
+      StatCalendar.normalizeWeekStartDay(day),
     );
     notifyListeners();
   }

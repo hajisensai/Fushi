@@ -1058,9 +1058,10 @@ class DownloadCenterHost extends ChangeNotifier {
         // 外接后端的身份不含安装 id。
         embeddedInstallationId: '',
       );
-    } on ArgumentError {
-      // 没配可用的外接后端（地址空 / 没选下载设备）：旧计划与订阅照样导入，标
-      // needsAttention，等用户配好后端后在面板里处理。
+    } on VideoDownloadBackendUnavailable {
+      // 没配可用的外接后端（qB 地址空 / 没选下载设备；iOS 没有内置引擎，默认就落在这里）：
+      // 旧计划与订阅照样导入，标 needsAttention，等用户配好后端后在面板里处理。这一步是
+      // abortStartup 步骤，漏接就整个启动失败（BUG-6040）。
       return const LegacyUnavailableDownloadBackend();
     }
     // 外接后端按配置精确取（[TorrentBackendFactory.exact]，与身份同一台），不走落点规则。

@@ -6,6 +6,11 @@ import 'package:fushi/src/stats/study_cover_tracker.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// G6：从阅读器 State 拆出的阅读计时 controller 的行为测试（判据本身见
 /// `reader_study_clock_policy_test.dart`，页面接线见
 /// `reader_study_clock_gate_guard_static_test.dart`）。这里钉的是 controller 把三枚
@@ -48,6 +53,7 @@ void main() {
         // 冻结的时钟：本组只验运行态，零时长 = 停表不落库（不与 tearDown 的
         // db.close 赛跑）。
         now: () => DateTime(2026, 12, 4, 9),
+        calendar: () => _kCal,
       ),
       startMode: mode,
       idleTimeout: () => const Duration(minutes: 7),

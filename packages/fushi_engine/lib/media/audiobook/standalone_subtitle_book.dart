@@ -19,6 +19,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart'
     show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
+import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
 import 'package:path/path.dart' as p;
 
 /// 导入进行到哪一步（调用方翻译成文案）。
@@ -374,8 +375,13 @@ Future<EpubBookRow?> generatedSubtitleBodyRow(
 /// 但书仍可读，比让整次导入失败好）。
 ///
 /// [audioPaths] 同 [importGeneratedSubtitleBody]：首次导入与重建走同一个
-/// [writeGeneratedSubtitleBodyEpub]，同样的 cue + 音频得到同样的章节。重建会换掉
-/// 章节划分，按章号记的阅读位置 / 书签（`sectionIndex`）随之指向新章。
+/// [writeGeneratedSubtitleBodyEpub]，同样的 cue + 音频得到同样的章节。
+///
+/// 重建会换掉章节划分（换字幕、分章规则变化），按「章 + 章内偏移」记的书内锚点（阅读位置、
+/// 书签、收藏句 / 高亮、收藏词原句、制卡历史）在这里按句子身份迁到新正文
+/// （[remapSubtitleBodyAnchors]，拍板台 design-srtbook-body-rebuild-anchor-remap）：本机换
+/// 字幕、重新下载、互联收包重建都经本函数，迁移只有这一个入口。迁移失败只记日志，正文
+/// 照常算重建成功（锚点留在旧坐标，与没有迁移时一样）。
 Future<bool> rebuildGeneratedSubtitleBody({
   required FushiDatabase db,
   required EpubBookRow row,
@@ -389,6 +395,9 @@ Future<bool> rebuildGeneratedSubtitleBody({
   try {
     final Directory tmp = scratchSessionDirectory();
     epub = File(p.join(tmp.path, 'cues_to_epub_${uid}_rebuild.epub'));
+    final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
+    // 旧正文要在原子替换之前读：替换之后磁盘上只剩新正文。
+    final GeneratedBodyLayout? before = await _readBodyLayout(extractDir);
     await writeGeneratedSubtitleBodyEpub(
       title: title,
       author: author,
@@ -398,7 +407,7 @@ Future<bool> rebuildGeneratedSubtitleBody({
     );
     final RebuiltEpubTree parsed = await EpubImporter.rebuildExtractedInPlace(
       epubFilePath: epub.path,
-      extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
+      extractDir: extractDir,
     );
     // 目录随正文一起重新生成：换了树不写目录，目录 href 就指着旧章节文件。
     await db.updateEpubBookChapters(
@@ -411,6 +420,22 @@ Future<bool> rebuildGeneratedSubtitleBody({
       '[fushi-import] subtitle book body rebuilt key=${row.bookKey} '
       'chapters=${parsed.chapterCount} cues=${cues.length}',
     );
+    if (before != null && before.hasCues) {
+      final GeneratedBodyLayout? after = await _readBodyLayout(extractDir);
+      if (after != null) {
+        final SubtitleBodyAnchorRemapReport report =
+            await remapSubtitleBodyAnchors(
+              db: db,
+              bookUid: row.uid,
+              bookKey: row.bookKey,
+              remapper: SubtitleBodyAnchorRemapper(before, after),
+            );
+        fushiDebugPrint(
+          '[fushi-import] subtitle book anchors remapped key=${row.bookKey} '
+          '$report',
+        );
+      }
+    }
     return true;
   } on Exception catch (e, stack) {
     engineLog.log('rebuildGeneratedSubtitleBody', e, stack);
@@ -422,6 +447,17 @@ Future<bool> rebuildGeneratedSubtitleBody({
     } on FileSystemException catch (e, stack) {
       engineLog.log('rebuildGeneratedSubtitleBody.cleanup', e, stack);
     }
+  }
+}
+
+/// 正文布局（[readGeneratedBodyLayout]）；读不了只记日志返回 null（不挡重建）。
+Future<GeneratedBodyLayout?> _readBodyLayout(String extractDir) async {
+  if (extractDir.isEmpty) return null;
+  try {
+    return await readGeneratedBodyLayout(extractDir);
+  } on Exception catch (e, stack) {
+    engineLog.log('rebuildGeneratedSubtitleBody.layout', e, stack);
+    return null;
   }
 }
 

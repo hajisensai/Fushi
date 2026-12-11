@@ -1861,7 +1861,7 @@ class _SrsForecastChart extends StatelessWidget {
 }
 
 /// 复习热力图卡：「连续 N 天 · 最长 M 天」+ 统计页同款日历热力图。
-class _SrsHeatmapCard extends StatelessWidget {
+class _SrsHeatmapCard extends ConsumerWidget {
   const _SrsHeatmapCard({super.key, required this.stats, this.totals = false});
 
   final SrsHomeStats stats;
@@ -1871,11 +1871,12 @@ class _SrsHeatmapCard extends StatelessWidget {
   final bool totals;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget heatmap = SrsCalendarHeatmap(
       countsByDay: stats.countsByDay,
       today: stats.today,
+      calendar: ref.watch(activeStatCalendarProvider),
       dayLabel: (int day) => _srsHomeDate(day, DateFormat.yMd),
       monthLabel: (int day) => _srsHomeDate(day, DateFormat.MMM),
     );

@@ -252,7 +252,7 @@ lib/src/pages/implementations/srs/srs_review_gestures_page.dart	2
 lib/src/pages/implementations/srs/srs_sync_settings.dart	3
 lib/src/pages/implementations/srs/srs_template_editor_page.dart	1
 lib/src/pages/implementations/stat_day_reset_hour_dialog.dart	2
-lib/src/pages/implementations/study_goal_edit_sheet.dart	8
+lib/src/pages/implementations/study_goal_edit_sheet.dart	7
 lib/src/pages/implementations/study_goal_visuals.dart	3
 lib/src/pages/implementations/subtitle_workbench_page.dart	6
 lib/src/pages/implementations/texthooker_page.dart	9
@@ -282,7 +282,7 @@ lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	33
 lib/src/platform/home_widgets/home_widget_live_activities.dart	3
-lib/src/platform/widget_snapshot_source.dart	29
+lib/src/platform/widget_snapshot_source.dart	28
 lib/src/prefs/pref_providers.dart	1
 lib/src/second_screen/companion/companion_library_app_data.dart	5
 lib/src/second_screen/companion/companion_main_services.dart	9
@@ -307,7 +307,7 @@ lib/src/settings/settings_schema_music.dart	40
 lib/src/settings/settings_schema_page_backdrop.dart	3
 lib/src/settings/settings_schema_reading.dart	16
 lib/src/settings/settings_schema_services.dart	34
-lib/src/settings/settings_schema_study_goals.dart	23
+lib/src/settings/settings_schema_study_goals.dart	22
 lib/src/settings/settings_schema_system.dart	43
 lib/src/settings/settings_schema_video.dart	90
 lib/src/settings/settings_schema_web_browser.dart	21

@@ -1,11 +1,17 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
 import 'package:fushi/src/pages/implementations/stat_range_bar.dart';
 import 'package:fushi/src/stats/stat_range.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 // 统计中心的范围（对齐 Niratan 年 / 月 / 周 / 日 + 全部）：此前每个统计 tab 的
 // 图表都写死 `lastDayKeys(30)`，数据其实是全量历史、只是展示层截成近 30 天。
@@ -19,6 +25,7 @@ StatRange _resolve(
 }) => StatRange.resolve(
   StatRangeSelection(mode: mode, anchorKey: anchor),
   todayKey: today,
+  calendar: _kCal,
   earliestKey: earliest,
 );
 
@@ -84,6 +91,7 @@ void main() {
       final StatRange dec = StatRange.resolve(
         jan.shifted(-1),
         todayKey: '2026-09-28',
+        calendar: _kCal,
         earliestKey: '2025-03-10',
       );
       expect(dec.fromKey, '2025-12-01');
@@ -116,6 +124,7 @@ void main() {
       final StatRange prev = StatRange.resolve(
         w.shifted(-1),
         todayKey: '2026-09-28',
+        calendar: _kCal,
         earliestKey: '2025-03-10',
       );
       expect(prev.fromKey, '2026-09-14');
@@ -197,6 +206,7 @@ void main() {
                     range: StatRange.resolve(
                       selection,
                       todayKey: '2026-09-28',
+                      calendar: _kCal,
                       earliestKey: '2025-03-10',
                     ),
                     onChanged: (StatRangeSelection s) =>
@@ -237,6 +247,7 @@ void main() {
     StatRange r(StatRangeMode mode, [String? anchor]) => StatRange.resolve(
       StatRangeSelection(mode: mode, anchorKey: anchor),
       todayKey: '2026-09-28',
+      calendar: _kCal,
       earliestKey: '2025-03-10',
     );
     expect(statRangeCurrentLabel(r(StatRangeMode.day)), isNull);
@@ -278,6 +289,7 @@ void main() {
                     range: StatRange.resolve(
                       selection,
                       todayKey: '2026-09-28',
+                      calendar: _kCal,
                       earliestKey: '2025-03-10',
                     ),
                     onChanged: (StatRangeSelection s) =>
@@ -328,12 +340,14 @@ void main() {
     StatRange week(String anchor) => StatRange.resolve(
       StatRangeSelection(mode: StatRangeMode.week, anchorKey: anchor),
       todayKey: '2026-12-31',
+      calendar: _kCal,
       earliestKey: '2020-01-01',
     );
 
     StatRange resolveSel(StatRangeSelection sel) => StatRange.resolve(
       sel,
       todayKey: '2026-12-31',
+      calendar: _kCal,
       earliestKey: '2020-01-01',
     );
 

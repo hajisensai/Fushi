@@ -7,8 +7,11 @@
 // （启动 / 回前台 / 桌面定时 / 移动端系统后台任务，都要有未结案反馈且 15 分钟节流）见
 // feedback_reply_notifier.dart 与 feedback_reply_background.dart。
 //
-// 附件没传上去（网络中断等）时字节落盘到 FeedbackPendingStore，详情页可「重试上传」；
-// 服务端 24 小时内允许补传空闲槽位（与 PR #2090 的待传重试是同一机制）。视频（槽位 v0，
+// 附件没传上去（网络中断等）时字节落盘到 FeedbackPendingStore：每次成功刷新进度（启动 /
+// 回前台 / 桌面定时 / 打开反馈中心）后自动补传，详情页也可手动「重试上传」；服务端在提交后
+// [FeedbackLimits.attachWindow] 内允许补传空闲槽位（与 PR #2090 的待传重试是同一机制）。
+// 只靠手动重试时，用户不进详情页，待传附件就一直躺到补传窗口关上、随 403 丢弃（#9XCCWWj6qw）。
+// 视频（槽位 v0，
 // ≤ 100 MB）默认原件上传，超限 / 格式不收或用户选了 720p / 1080p 档时在本机转码成 H.264
 // （feedback_video.dart），从待传区的文件流式上传。样本文件（槽位 f0..f2，字幕 / 书 / 音视频
 // 原件 / 词典 / md，见 feedback_files.dart）原样复制进待传区，同样流式上传、失败可重试。
@@ -428,13 +431,42 @@ class FeedbackService extends ChangeNotifier {
     final Future<void>? running = _refreshInFlight;
     if (running != null) return running;
     // _fetchProgress 是 async：同步调用不会立刻跑完，whenComplete 一定晚于下面的赋值。
-    final Future<void> run = _fetchProgress().whenComplete(() {
-      _refreshInFlight = null;
-      notifyListeners();
-    });
+    // 进度查成功 = 刚刚连得上服务端：顺手把待传附件补传掉（不等它们传完，见
+    // [_resumePendingUploads]）。
+    final Future<void> run = _fetchProgress()
+        .then<void>((_) => _resumePendingUploads())
+        .whenComplete(() {
+          _refreshInFlight = null;
+          notifyListeners();
+        });
     _refreshInFlight = run;
     notifyListeners();
     return run;
+  }
+
+  /// 自动补传：本机回执里还有待传附件、且没有附件操作在跑的，各排一次 [retryPending]。
+  ///
+  /// 提交时传失败的截图 / 日志 / 视频此前只有详情页的手动「重试上传」，用户不点就一直留在
+  /// 本机，等补传窗口关上再点只剩 403 丢弃（#9XCCWWj6qw）。窗口内外都交服务端判：窗口已过
+  /// 的回 403、按 [isPermanentAttachmentRejection] 丢掉本机字节，不留一辈子传不上去的待传区。
+  /// 大附件撞了每日额度（[uploadQuotaResetAt] 未过）的这一轮不排，等额度重置。
+  ///
+  /// 不 await：视频可能要传几分钟，刷新（反馈中心的转圈、提醒检查）不该陪着等；每条反馈
+  /// 的补传与手动重试 / 追加截图走同一条 [_serialAttach] 链，界面照常显示「正在上传」。
+  void _resumePendingUploads() {
+    for (final String id in _pending.keys.toList()) {
+      if (attachInFlight(id) || uploadQuotaResetAt(id) != null) continue;
+      final FeedbackTicket? t = byId(id);
+      if (t == null || t.viaAccount) continue;
+      unawaited(
+        retryPending(id).then<void>(
+          (FeedbackRetryResult _) {},
+          onError: (Object e, StackTrace st) {
+            ErrorLogService.instance.log('feedback.auto_retry', e, st);
+          },
+        ),
+      );
+    }
   }
 
   /// 一次刷新的实际工作：批量查本机回执的进度，再拉账户列表。错误原样抛。

@@ -182,7 +182,7 @@
   "feedback_new": "Nieuwe feedback",
   "feedback_new_reply": "Nieuw antwoord",
   "feedback_pending_attachments": "Nog niet geüploade bijlagen: ${n}",
-  "feedback_pending_dropped": "${n} bijlage(n) zijn geweigerd of verlopen (bijlagen kunnen alleen binnen 24 uur na indienen worden toegevoegd).",
+  "feedback_pending_dropped": "${n} bijlage(n) zijn geweigerd of verlopen (bijlagen kunnen alleen binnen ${days} dagen na indienen worden toegevoegd).",
   "feedback_pending_quota": "${n} bijlage(n) wachten: de uploadlimiet van vandaag is bereikt. Tik na ${time} op Upload opnieuw proberen.",
   "feedback_pending_retry": "Upload opnieuw proberen",
   "feedback_pending_retry_done": "${n} bijlage(n) geüpload.",

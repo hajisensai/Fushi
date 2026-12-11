@@ -153,7 +153,7 @@ void main() {
     final FushiShortcutRegistry live = FushiShortcutRegistry();
     live.loadFromJsonString(customJson, TargetPlatform.windows);
     expect(resolveG(live), ShortcutAction.videoTogglePlayPause);
-    await saveShortcutRegistry(live, source);
+    await saveShortcutRegistry(live, appPrefsCore(db));
 
     expect(
       await db.getPref(shortcutDbKey),

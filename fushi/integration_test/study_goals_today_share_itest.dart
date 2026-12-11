@@ -18,7 +18,6 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_study_goals.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -29,6 +28,11 @@ import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 const String _tag = '[goals-share]';
 
@@ -70,7 +74,7 @@ Future<void> _seedFacts(AppModel appModel) async {
         title: title,
         startAt: begin.millisecondsSinceEpoch,
         endAt: begin.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(begin),
+        dateKey: _kCal.dateKeyOf(begin),
         hour: begin.hour,
         durationMs: Value<int>(minutes * 60 * 1000),
         chars: Value<int>(chars),
@@ -259,7 +263,7 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
       final NavigatorState nav = appModel.navigatorKey.currentState!;
-      _log('week start: ${StatWindow.weekStartDay}, today: ${DateTime.now()}');
+      _log('week start: ${_kCal.weekStartDay}, today: ${DateTime.now()}');
 
       await _seedFacts(appModel);
       await appModel.prefsRepo.setStudyGoals(_goals());

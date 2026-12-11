@@ -26,6 +26,11 @@ import '../helpers/shell_layout.dart';
 
 import '../helpers/video_progress_seed.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 排序交互重设计层次 A（spec 2026-07-12）：视频库「排序方式」菜单端到端接线。
 ///
 /// 锁死三件事：①默认「最近观看」= watch-stats 最新者在前、无记录退导入时间
@@ -153,7 +158,7 @@ void main() {
         title: 'Beta',
         startAt: watchedAt.millisecondsSinceEpoch - 1000,
         endAt: watchedAt.millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(watchedAt),
+        dateKey: _kCal.dateKeyOf(watchedAt),
         hour: watchedAt.hour,
         durationMs: const Value(1000),
         chars: const Value(1),

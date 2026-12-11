@@ -15,8 +15,6 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart'
-    show statTodayKey;
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';
 
@@ -174,7 +172,9 @@ class HomeWidgetLiveActivities {
           createdAt: DateTime.now(),
           bookKey: book.bookKey,
           source: SentenceSourceKind.audiobook.dbValue,
-          dateKey: statTodayKey(),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
         ),
       );
       _currentFavorited = true;

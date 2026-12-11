@@ -23,6 +23,8 @@ import 'package:fushi_engine/updates/update_feed_kind.dart'
     show UpdateFeedKind, kUpdateSystemNotificationsPref;
 import 'package:fushi/src/dictionary/dict_style_rules.dart'
     show dictStyleRulesPrefKey;
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart'
+    show kAudiobookImagePauseSecDefault;
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
 import 'package:fushi/src/media/video/video_screenshot_destination.dart'
     show kVideoScreenshotDirectoryPref;
@@ -104,6 +106,19 @@ final PrefKey<String> kMiningUntimedAudioModePref = PrefKey<String>(
 const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
   'mining_untimed_audio_span_ms',
   defaultValue: kUntimedSentenceAudioWindowDefaultMs,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 有声书「图片暂停」：播放时遇到插图自动暂停的秒数（0 = 关，上限
+/// `kAudiobookImagePauseSecMax`）。全局设置，所有书共用（拍板台 SKqOPc00k6 选 a）；
+/// 此前按书存在 `audiobook_playback_settings.image_pause_sec`（冻结列，不再读写），
+/// 首次启动由 `PreferencesRepository.settleAudiobookImagePauseGlobal` 接续。键名不能以
+/// `audiobook_image_pause_` 开头：那是 v183 退役的逐书键族前缀，写它直接抛。随 Profile、
+/// 可同步（与「返回原位置」跳转距离等其余全局听书设置同一策略）。
+const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
+  'audiobook_pause_on_image_sec',
+  defaultValue: kAudiobookImagePauseSecDefault,
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
@@ -199,6 +214,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsAlignPref,
   kMusicLyricsInactiveLinesPref,
   kMusicLyricsSyllableHighlightPref,
+  kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」

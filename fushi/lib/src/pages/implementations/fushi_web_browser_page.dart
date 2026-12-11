@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarReader;
 import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
@@ -1070,6 +1072,9 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     _features = <WebBrowserFeature>[
       ...buildWebBrowserFeatures(
         ref,
+        statCalendar: activeStatCalendarReader(
+          ProviderScope.containerOf(context, listen: false),
+        ),
         lookup: _lookup,
         openExtensionSettings: _openExtensionSettings,
         closeTab: closeTab,

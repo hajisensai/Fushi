@@ -25,6 +25,11 @@ import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// 去碎片方案 A（spec 2026-07-12 分区拍板）+ 封面卡形态（用户拍板 2026-07-22）
 /// + TODO-2486 混排墙形态（用户拍板设计稿 2026-08-01）：
 /// 构造「最近」模式下散卡 A > 合集 > 散卡 B 的排序局面，锁死两条不变量：
@@ -121,7 +126,7 @@ void main() {
         title: 'Loose New',
         startAt: watchedAt.millisecondsSinceEpoch - 1000,
         endAt: watchedAt.millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(watchedAt),
+        dateKey: _kCal.dateKeyOf(watchedAt),
         hour: watchedAt.hour,
         durationMs: const Value(1000),
         chars: const Value(1),

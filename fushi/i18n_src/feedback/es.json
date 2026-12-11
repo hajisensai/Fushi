@@ -182,7 +182,7 @@
   "feedback_new": "Nuevo comentario",
   "feedback_new_reply": "Respuesta nueva",
   "feedback_pending_attachments": "Adjuntos aún sin subir: ${n}",
-  "feedback_pending_dropped": "${n} adjunto(s) se rechazaron o caducaron (solo se pueden añadir adjuntos en las 24 horas siguientes al envío).",
+  "feedback_pending_dropped": "${n} adjunto(s) se rechazaron o caducaron (solo se pueden añadir adjuntos en los ${days} días siguientes al envío).",
   "feedback_pending_quota": "${n} adjunto(s) en espera: se ha agotado el límite de subida de hoy. Toca Reintentar subida después de ${time}.",
   "feedback_pending_retry": "Reintentar subida",
   "feedback_pending_retry_done": "Se subieron ${n} adjunto(s).",

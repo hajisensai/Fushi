@@ -1,7 +1,7 @@
-/// 服务端进程的统计日界：[ServerPrefs.open] 在连接的 `PrefsCore` 上登记镜像
-/// `stats.dayBoundary`，装载后与写偏好时推到 [FushiDatabase.statDayResetHour]，所以
-/// 服务端任何进程写进的日键（导入的活动行等）与 `stats show` 切的统计日是同一个日界，
-/// 不靠各命令自己去镜像。
+/// 服务端进程的统计日界：没有进程级镜像（拍板 design-widget-profile-stat-window）。
+/// `stats show` 切窗口用 [ServerPrefs.statCalendar]（本连接偏好缓存现读），DB 层写入
+/// 派生日键用 `resolveActiveStatCalendar`（现读偏好表）——两边读的是同一份设置，
+/// 不靠 open 时推一次静态量。
 library;
 
 import 'package:drift/native.dart';
@@ -17,15 +17,13 @@ void main() {
   });
 
   tearDown(() async {
-    FushiDatabase.statDayResetHour = 0;
     await db.close();
   });
 
-  test('open 把偏好里的日界镜像过去，之后写的活动行按统计日落键', () async {
+  test('open 后的历法就是偏好里的日界，写的活动行按同一个统计日落键', () async {
     await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(16));
-    FushiDatabase.statDayResetHour = 0;
-    await ServerPrefs.open(db);
-    expect(FushiDatabase.statDayResetHour, 16);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
+    expect(prefs.statCalendar.dayResetHour, 16);
 
     // 日界 16 点：10-04 09:00 仍属统计上的 10-03（导入写活动行走的就是这条派生）。
     await db.addActivityEvent(
@@ -38,17 +36,20 @@ void main() {
     expect(rows.single.dateKey, '2026-10-03');
   });
 
-  test('没设过日界：open 镜像成 0，不沿用进程里残留的旧值', () async {
-    FushiDatabase.statDayResetHour = 9;
-    await ServerPrefs.open(db);
-    expect(FushiDatabase.statDayResetHour, 0);
+  test('没设过日界：历法是午夜 / 周一', () async {
+    final ServerPrefs prefs = await ServerPrefs.open(db);
+    expect(
+      prefs.statCalendar,
+      const StatCalendar(dayResetHour: 0, weekStartDay: DateTime.monday),
+    );
   });
 
-  test('写日界偏好立即跟上；写别的键不动日界', () async {
+  test('写日界偏好立即跟上（读侧与写入侧）；写别的键不动日界', () async {
     final ServerPrefs prefs = await ServerPrefs.open(db);
     await prefs.setPref(kStatDayResetHourPrefKey, 5);
-    expect(FushiDatabase.statDayResetHour, 5);
+    expect(prefs.statCalendar.dayResetHour, 5);
+    expect((await db.resolveActiveStatCalendar()).dayResetHour, 5);
     await prefs.setPref('unrelated_key', 7);
-    expect(FushiDatabase.statDayResetHour, 5);
+    expect(prefs.statCalendar.dayResetHour, 5);
   });
 }

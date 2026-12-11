@@ -46,14 +46,21 @@ function installFushiSelection(sandbox) {
  * 匹配（含自身）。别的选择器语法直接抛错，免得 fake DOM 悄悄答错。
  */
 function closestByTagList(el, selector) {
-  const tags = selector.split(',').map((t) => t.trim().toUpperCase());
-  for (const t of tags) {
-    if (!/^[A-Z][A-Z0-9-]*$/.test(t)) {
-      throw new Error('fake closest only supports tag-name lists, got: ' + selector);
-    }
+  // 选择器项只支持标签名与 `[attr]`（isNonBodyText 的 chrome 判据）；fake 节点用
+  // hasAttribute 回答属性。
+  const items = selector.split(',').map((t) => t.trim());
+  const tags = [];
+  const attrs = [];
+  for (const it of items) {
+    const m = /^\[([\w-]+)\]$/.exec(it);
+    if (m) attrs.push(m[1]);
+    else if (/^[A-Za-z][A-Za-z0-9-]*$/.test(it)) tags.push(it.toUpperCase());
+    else throw new Error('fake closest only supports tag-name / [attr] lists, got: ' + selector);
   }
   for (let n = el; n; n = n.parentNode) {
-    if (n.nodeType === 1 && tags.includes(String(n.tagName).toUpperCase())) return n;
+    if (n.nodeType !== 1) continue;
+    if (tags.includes(String(n.tagName).toUpperCase())) return n;
+    if (attrs.some((a) => typeof n.hasAttribute === 'function' && n.hasAttribute(a))) return n;
   }
   return null;
 }

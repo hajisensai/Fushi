@@ -169,15 +169,15 @@ void main() {
   // 与学习段同一语义；此前调用方按日历日自算，重置整点不为 0 时凌晨的游玩落到
   // 日历「今天」，而同一次游玩的 hook 字数段在统计「昨天」。
   group('日键 = 时刻所属的统计日（BUG-5700）', () {
-    late int savedResetHour;
-    setUp(() {
-      savedResetHour = FushiDatabase.statDayResetHour;
-      FushiDatabase.statDayResetHour = 4;
-    });
-    tearDown(() => FushiDatabase.statDayResetHour = savedResetHour);
+    // 写入侧历法现读激活配置的偏好表（resolveActiveStatCalendar），不经进程级静态量。
+    Future<FushiDatabase> openDb4() async {
+      final FushiDatabase db = await openDb();
+      await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(4));
+      return db;
+    }
 
     test('insertGalgameSession：凌晨 02:30 结束的会话记到前一个统计日', () async {
-      final FushiDatabase db = await openDb();
+      final FushiDatabase db = await openDb4();
       await addGame(db, 'a');
       final int endMs = DateTime(2026, 9, 15, 2, 30).millisecondsSinceEpoch;
       await addSession(
@@ -194,7 +194,7 @@ void main() {
     });
 
     test('updateStudySession：改起止后骨架行日键按新结束时刻重派生', () async {
-      final FushiDatabase db = await openDb();
+      final FushiDatabase db = await openDb4();
       await addGame(db, 'a');
       final int endMs = DateTime(2026, 9, 15, 12).millisecondsSinceEpoch;
       await addSession(
@@ -217,7 +217,7 @@ void main() {
     });
 
     test('addActivityEvent：日键按 timestampMs 所属统计日派生', () async {
-      final FushiDatabase db = await openDb();
+      final FushiDatabase db = await openDb4();
       await db.addActivityEvent(
         eventType: kActivityAdded,
         mediaType: kActivityMediaBook,

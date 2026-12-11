@@ -188,10 +188,20 @@ void main() {
     });
 
     test('四个 tab 同形：顶部学习日历（含过去一周）+ 所选范围卡带计数行，无时段卡', () {
+      final String section = File(
+        'lib/src/pages/implementations/stat_range_bar.dart',
+      ).readAsStringSync();
+      expect(section, contains('weekKeys: weekKeys'), reason: '日历区块的过去一周行');
+      expect(
+        section,
+        contains('window.lastDayKeys(7)'),
+        reason: '过去一周 = 本 tab 窗口的近 7 个统计日',
+      );
       for (final String path in tabPages) {
         final String src = File(path).readAsStringSync();
         expect(src, contains('buildStatRangeCalendarSection('), reason: path);
-        expect(src, contains('weekKeys:'), reason: path);
+        // 「过去一周」由日历区块按本 tab 的窗口（含历法）自己派生，tab 只交窗口。
+        expect(src, contains('window: '), reason: path);
         expect(src, contains('buildStatRangeCounterLines('), reason: path);
         for (final String gone in <String>[
           '_buildSummaryCards',

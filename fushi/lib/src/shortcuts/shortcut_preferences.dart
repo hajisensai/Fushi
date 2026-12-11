@@ -5,7 +5,6 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
         dbSourcePrefKey,
         kReaderSourcePersistedKey,
         kShortcutBindingsPrefShortKey;
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 const String _prefKey = kShortcutBindingsPrefShortKey;
@@ -37,12 +36,12 @@ void loadShortcutRegistry(
   }
 }
 
+/// 把 [registry] 写回 [prefs]（与 [loadShortcutRegistry] 同一个 [PrefsCore]、同一个键）。
+///
+/// 只依赖偏好核心：本文件被 AppModel / 设置页 / 操作目录共同 import，不经
+/// `ReaderFushiSource` 写（那会把快捷键偏好这一底层件拖进 import 大环，
+/// `import_cycle_guard_test.dart`）。
 Future<void> saveShortcutRegistry(
   FushiShortcutRegistry registry,
-  ReaderFushiSource source,
-) async {
-  await source.setPreference<String>(
-    key: _prefKey,
-    value: registry.toJsonString(),
-  );
-}
+  PrefsCore prefs,
+) => prefs.setEncoded(kShortcutBindingsPrefKey, registry.toJsonString());

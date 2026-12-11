@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/widget_links.dart';
@@ -7,7 +8,6 @@ import 'package:fushi/src/platform/widget_progress.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
 import 'package:fushi/src/platform/widget_snapshot_labels.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goals.dart' show studyGoalCompactText;
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
     show TorrentPhase;
@@ -15,6 +15,17 @@ import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
+/// 周日起一周的历法（「周从哪天开始」= 周日的配置）。
+const StatCalendar _kSundayCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.sunday,
+);
 
 /// Android 桌面小组件快照：纯构建函数的 JSON 形状 / 夹取 / 模块门控 / 空态 / 目标 /
 /// provider 隔离 / 词汇，以及发布器的签名去重（与原生侧 `WidgetSnapshot.kt` 的解析
@@ -55,7 +66,7 @@ void main() {
     List<WidgetMediaInput> media = const <WidgetMediaInput>[],
     WidgetModulesInput modules = const WidgetModulesInput(),
     WidgetImmersionInput immersion = const WidgetImmersionInput(),
-    WidgetGoalsInput goals = const WidgetGoalsInput(),
+    WidgetGoalsInput goals = const WidgetGoalsInput(calendar: _kCal),
     WidgetSrsInput srs = const WidgetSrsInput(provider: WidgetSrsProvider.anki),
     List<WidgetVocabInput> vocab = const <WidgetVocabInput>[],
     WidgetNowPlayingInput? nowPlaying,
@@ -131,6 +142,7 @@ void main() {
         const <String, WidgetImmersionInput>{},
     Map<String, int> minedByDay = const <String, int>{},
     String Function(int words)? formatWords,
+    StatCalendar calendar = _kCal,
   }) => WidgetGoalsInput(
     goals: goals,
     languageImmersion: languageImmersion,
@@ -141,6 +153,7 @@ void main() {
         '${g.period == StudyGoalPeriod.daily ? '' : '_${g.period.wire}'}'
         '${g.language == null ? '' : '@${g.language}'}'
         '${restDay ? ' (rest)' : ''}',
+    calendar: calendar,
   );
 
   List<Map<String, Object?>> listOf(Object? v) =>
@@ -503,9 +516,8 @@ void main() {
     });
 
     test('month / heatmap carry the week start setting for native grids', () {
-      StatWindow.weekStartDay = DateTime.sunday;
-      addTearDown(() => StatWindow.weekStartDay = DateTime.monday);
       final Map<String, Object?> s = build(
+        goals: gi(const <StudyGoal>[], calendar: _kSundayCal),
         immersion: WidgetImmersionInput(
           msByDay: <String, Map<WidgetImmersionCategory, int>>{
             '2026-10-23': day(5),
@@ -766,6 +778,7 @@ void main() {
             unitChoice: StudyGoalUnitChoice.auto,
             languageTag: 'en',
           ),
+          calendar: _kCal,
         ),
       );
       final List<Map<String, Object?>> goals = listOf(s['goals']);
@@ -834,8 +847,6 @@ void main() {
 
     test('DST transition and month boundary: windows are calendar keys', () {
       // 2026-11-01（周日）美国夏令时结束；窗口只按统计日 key 算，与宿主时区无关。
-      StatWindow.weekStartDay = DateTime.sunday;
-      addTearDown(() => StatWindow.weekStartDay = DateTime.monday);
       const String monday = '2026-11-02';
       final Map<String, Object?> s = build(
         day: monday,
@@ -849,7 +860,7 @@ void main() {
         goals: gi(<StudyGoal>[
           sg(StudyGoalId.chars, 1000, id: 'w', period: StudyGoalPeriod.weekly),
           sg(StudyGoalId.chars, 1000, id: 'm', period: StudyGoalPeriod.monthly),
-        ]),
+        ], calendar: _kSundayCal),
       );
       final List<Map<String, Object?>> goals = listOf(s['goals']);
       expect(goals[0]['value'], '300 chars', reason: 'Sun 11-01 + Mon 11-02');
@@ -1498,12 +1509,16 @@ void main() {
           WidgetProfileInput(
             id: 2,
             name: 'Chinese',
+            day: today,
+            nextDayAt: nextDayAt,
             goals: gi(<StudyGoal>[sg(StudyGoalId.reading, 15)]),
             srs: ankiSrs,
           ),
           WidgetProfileInput(
             id: 3,
             name: 'No goals',
+            day: today,
+            nextDayAt: nextDayAt,
             goals: gi(const <StudyGoal>[]),
             srs: fushiSrs,
           ),
@@ -1576,6 +1591,8 @@ void main() {
             WidgetProfileInput(
               id: 2,
               name: 'Twin',
+              day: today,
+              nextDayAt: 5000,
               goals: gi(<StudyGoal>[sg(StudyGoalId.total, 120)]),
               srs: fushiSrs,
             ),
@@ -1589,6 +1606,57 @@ void main() {
         }
       });
 
+      // 拍板 design-widget-profile-stat-window：钉在非激活配置上的小组件按那份配置自己的
+      // 周起始日 / 日界算（此前周起始日读进程级镜像、今天与换日时刻借用激活配置的）。
+      test('another profile computes with its own calendar: week start, '
+          'today and rollover', () {
+        const StatCalendar nightOwl = StatCalendar(
+          dayResetHour: 4,
+          weekStartDay: DateTime.sunday,
+        );
+        // 激活配置的今天是 10-23；夜猫子配置日界 4 点，此刻（10-23 凌晨）它还在 10-22。
+        const String owlDay = '2026-10-22';
+        final Map<String, Object?> s = build(
+          immersion: immersion,
+          goals: gi(<StudyGoal>[
+            sg(StudyGoalId.total, 600, id: 'w', period: StudyGoalPeriod.weekly),
+          ]),
+          srs: fushiSrs,
+          multiProfile: true,
+          activeProfileId: 1,
+          nextDayAt: 5000,
+          otherProfiles: <WidgetProfileInput>[
+            WidgetProfileInput(
+              id: 2,
+              name: 'Night owl',
+              day: owlDay,
+              nextDayAt: 7000,
+              goals: gi(<StudyGoal>[
+                sg(
+                  StudyGoalId.total,
+                  600,
+                  id: 'w',
+                  period: StudyGoalPeriod.weekly,
+                ),
+              ], calendar: nightOwl),
+              srs: fushiSrs,
+            ),
+          ],
+        );
+        final Map<String, Object?> owl = mapOf(
+          listOf(s['profiles'])[1]['blocks'],
+        );
+        expect(mapOf(s['month'])['weekStart'], DateTime.monday);
+        expect(mapOf(s['heatmap'])['weekStart'], DateTime.monday);
+        expect(mapOf(owl['month'])['weekStart'], DateTime.sunday);
+        expect(mapOf(owl['heatmap'])['weekStart'], DateTime.sunday);
+        expect(mapOf(s['rollover'])['at'], 5000);
+        expect(mapOf(s['rollover'])['day'], '2026-10-24');
+        expect(mapOf(owl['rollover'])['at'], 7000);
+        expect(mapOf(owl['rollover'])['day'], '2026-10-23');
+        expect(owl['today'], isNot(equals(s['today'])));
+      });
+
       test('single profile: no profile list', () {
         expect(build(activeProfileId: 1)['profiles'], isEmpty);
         expect(
@@ -1598,6 +1666,7 @@ void main() {
               WidgetProfileInput(
                 id: 2,
                 name: 'x',
+                day: today,
                 goals: gi(const <StudyGoal>[]),
                 srs: ankiSrs,
               ),

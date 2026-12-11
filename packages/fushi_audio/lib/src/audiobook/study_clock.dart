@@ -48,7 +48,12 @@ bool isContinuousReadingGap(DateTime start, DateTime now) {
 ///
 /// 抽成纯函数便于单测。调用方须先用 [isContinuousReadingGap] 门控，保证输入
 /// ≤ [kMaxReadingGap]（单次至多跨一个边界，单边界拆桶假设成立）。
-List<(String, int, int)> splitReadingTime(DateTime start, DateTime now) {
+/// dateKey 按 [calendar]（写入那份配置的统计历法）派生。
+List<(String, int, int)> splitReadingTime(
+  DateTime start,
+  DateTime now,
+  StatCalendar calendar,
+) {
   final int elapsed = now.difference(start).inMilliseconds;
   if (elapsed <= 0) return const <(String, int, int)>[];
   if (start.hour != now.hour || start.day != now.day) {
@@ -56,14 +61,11 @@ List<(String, int, int)> splitReadingTime(DateTime start, DateTime now) {
     final int firstMs = boundary.difference(start).inMilliseconds;
     final int secondMs = now.difference(boundary).inMilliseconds;
     return <(String, int, int)>[
-      if (firstMs > 0)
-        (FushiDatabase.statDateKeyOf(start), start.hour, firstMs),
-      if (secondMs > 0) (FushiDatabase.statDateKeyOf(now), now.hour, secondMs),
+      if (firstMs > 0) (calendar.dateKeyOf(start), start.hour, firstMs),
+      if (secondMs > 0) (calendar.dateKeyOf(now), now.hour, secondMs),
     ];
   }
-  return <(String, int, int)>[
-    (FushiDatabase.statDateKeyOf(start), start.hour, elapsed),
-  ];
+  return <(String, int, int)>[(calendar.dateKeyOf(start), start.hour, elapsed)];
 }
 
 /// [t] 所在小时之后的第一个整点（本地时区）。段边界 / 拆桶共用。
@@ -235,6 +237,7 @@ class StudyClock {
     Duration tick = const Duration(seconds: 60),
     StudySegmentSink? sink,
     Future<String> Function()? deviceId,
+    required StatCalendar Function() calendar,
     DateTime Function()? now,
     String Function()? uidFactory,
   }) : assert(
@@ -250,6 +253,7 @@ class StudyClock {
        _sink = sink ?? database.upsertStudySegment,
        _deviceId = deviceId ?? database.getOrCreateStudyDeviceId,
        _now = now ?? DateTime.now,
+       _calendar = calendar,
        _uidFactory = uidFactory ?? FushiDatabase.newStudySegmentUid;
 
   final String _mediaKind;
@@ -260,6 +264,11 @@ class StudyClock {
   final StudySegmentSink _sink;
   final Future<String> Function() _deviceId;
   final DateTime Function() _now;
+
+  /// 段 dateKey 的统计历法：每次派生现取（用户中途改日界，下一段即按新的），由装配方
+  /// 接到激活配置的偏好（`PreferencesRepository.statCalendar`）——段盖的 `profile_id`
+  /// 也是激活配置。
+  final StatCalendar Function() _calendar;
   final String Function() _uidFactory;
 
   /// 时长来源（见 [StudyAccrual]）。
@@ -533,7 +542,7 @@ class StudyClock {
     if (_open == null &&
         sealed != null &&
         !_retiredStudySegmentUids.contains(sealed.uid) &&
-        sealed.dateKey == FushiDatabase.statDateKeyOf(now)) {
+        sealed.dateKey == _calendar().dateKeyOf(now)) {
       sealed.lookups += 1;
       sealed.dirty = true;
       if (_needsWrite(sealed)) _enqueueWrite(sealed);
@@ -705,6 +714,7 @@ class StudyClock {
     for (final (String dateKey, int hour, int ms) in splitReadingTime(
       start,
       end,
+      _calendar(),
     )) {
       _OpenSegment? seg = _open;
       if (seg == null || seg.dateKey != dateKey || seg.hour != hour) {
@@ -767,7 +777,7 @@ class StudyClock {
 
   /// 当前打开段；没有或已跨小时 / 跨天（段不跨小时边界）就封旧开新。
   _OpenSegment _ensureOpen(DateTime now) {
-    final String dateKey = FushiDatabase.statDateKeyOf(now);
+    final String dateKey = _calendar().dateKeyOf(now);
     final _OpenSegment? seg = _open;
     if (seg != null && seg.dateKey == dateKey && seg.hour == now.hour) {
       return seg;
