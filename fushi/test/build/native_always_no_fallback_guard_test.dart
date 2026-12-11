@@ -4213,6 +4213,19 @@ final class _Parsed {
   /// 静态 / 实例转发表用。按文件缓存——变异重扫复用没改的文件，不必每次重算。
   late final _Channels localChannels = _Channels.of(this);
 
+  /// 本文件按本地通道判定（[localChannels]）的静态转发函数：只看本文件，按文件缓存，变异重扫
+  /// 复用没改的文件（每次扫描都对全仓跑 [_staticChannelHint] 要一秒多）。
+  late final List<MapEntry<String, _Forwarder>> localStaticForwarders =
+      _staticChannelHint.hasMatch(code) && code.contains('static')
+      ? localChannels.staticForwarders(this).toList()
+      : const <MapEntry<String, _Forwarder>>[];
+
+  /// 同 [localStaticForwarders]，实例转发方法。
+  late final List<MapEntry<String, _Forwarder>> localInstanceForwarders =
+      _staticChannelHint.hasMatch(code)
+      ? localChannels.instanceForwarders(this).toList()
+      : const <MapEntry<String, _Forwarder>>[];
+
   /// 全部文件里公开类的静态转发函数（[_Scan.of] 每次扫描前挂上，见 [_Channels.qualified]）。
   Map<String, _Forwarder> qualified = const <String, _Forwarder>{};
 
@@ -4334,6 +4347,18 @@ final class _Parsed {
           d.parent?.parent is TopLevelVariableDeclaration)
         (d.name, d),
   ];
+
+  /// 源码里直接开库（[_dynamicLibrary]）。按文件缓存：每个库认绑定文件都要问一遍，变异重扫复用
+  /// 没改的文件。
+  late final bool opensLibrary = _dynamicLibrary.hasMatch(code);
+
+  /// 声明 [u] 范围里的全部标识符记号（[tokensIn]，含串插值里的名字）：[_Entries.mayRefUnit] 的
+  /// 粗筛。按声明缓存，各库的闭包与变异重扫共用。
+  Set<String> identifiersOf(_Unit u) => _unitIdentifiers[u] ??= <String>{
+    for (final Token t in tokensIn(u.start, u.end))
+      if (t.isKeywordOrIdentifier) t.lexeme,
+  };
+  final Map<_Unit, Set<String>> _unitIdentifiers = <_Unit, Set<String>>{};
 
   /// 出现过的全部标识符（粗筛用：没出现某个名字的文件不必拿它的正则去扫）。
   late final Set<String> identifiers = <String>{
@@ -5976,6 +6001,31 @@ final class _Entries {
       _importedMembers.keys.any(file.identifiers.contains) ||
       _importedPublics.any(file.identifiers.contains);
 
+  /// 声明 [u]（[file] 里的）有没有可能引用到本表的入口：[refsIn] 只在记号是某个表里的名字时才
+  /// 产出引用（`类.成员` 的类名、本库私有名、公开名、所在类的成员名），这里拿声明里出现过的标识符
+  /// 记号（[_Parsed.identifiersOf]）逐个查同一组表。是 [refs] 的必要条件，结论与逐记号走一样，
+  /// 只是把绝大多数碰不到入口的声明在走记号之前筛掉（闭包求不动点每轮都要把全库的声明问一遍）。
+  bool mayRefUnit(_Parsed file, _Unit u) {
+    final Set<String>? privates = _privates[_library(file.file)];
+    final Set<String>? own = u.container == null ? null : _members[u.container];
+    for (final String id in file.identifiersOf(u)) {
+      if (_members.containsKey(id) ||
+          _importedMembers.containsKey(id) ||
+          _publics.contains(id) ||
+          _importedPublics.contains(id) ||
+          (privates != null && privates.contains(id)) ||
+          (own != null && own.contains(id))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// [refs] 的声明版：[u] 整个范围里有没有引用任何入口（先过 [mayRefUnit] 粗筛）。
+  bool refsUnit(_Parsed file, _Unit u, {bool callsOnly = false}) =>
+      mayRefUnit(file, u) &&
+      refs(file, u.start, u.end, u.container, callsOnly: callsOnly);
+
   /// [file] 的 `[start, end)`（位于 [container] 里）有没有引用任何入口：`类.成员`、`类(`（默认
   /// 构造）、公开的顶层名、本库（含 part 文件）私有的顶层名、类内不带限定名的成员。后三种不能是
   /// 别人的成员（前面是 `.` / `?.` / `..`）；公开顶层名与类内成员后面不能跟 `:`（那是命名实参 /
@@ -6808,12 +6858,8 @@ final class _Scan {
         ..instanceMembers = const <String>{};
     }
     for (final _Parsed f in parsed.values) {
-      if (!_staticChannelHint.hasMatch(f.code)) continue;
-      final _Channels local = f.localChannels;
-      if (f.code.contains('static')) {
-        qualified.addEntries(local.staticForwarders(f));
-      }
-      instanceQualified.addEntries(local.instanceForwarders(f));
+      qualified.addEntries(f.localStaticForwarders);
+      instanceQualified.addEntries(f.localInstanceForwarders);
     }
     final Set<String> instanceMembers = <String>{
       for (final String key in instanceQualified.keys)
@@ -6858,7 +6904,7 @@ final class _Scan {
           file.startsWith('${crate.dartPackage}/lib/');
       final Set<String> files = <String>{
         for (final _Parsed f in parsed.values)
-          if (_dynamicLibrary.hasMatch(f.code) &&
+          if (f.opensLibrary &&
               (inPackage(f.file) ||
                   crate.artifacts.any(f.withStrings.contains)))
             f.file,
@@ -7004,7 +7050,7 @@ final class _Scan {
                 ? holderFiles.contains(u.file)
                 : holders.contains(u.container);
             if (!yields && !relays) continue;
-            if (!reach.refs(file, u.start, u.end, u.container)) continue;
+            if (!reach.refsUnit(file, u)) continue;
             if (reach.add(u)) grew = true;
             scan.reach.add(u);
             if (yields) {
@@ -7073,14 +7119,8 @@ final class _Scan {
         for (final _Parsed file in byLibrary[library]!) {
           for (final _Unit u in file.units) {
             if (own.contains(u)) continue;
-            if (!reachBy[c].refs(file, u.start, u.end, u.container) &&
-                !callers.refs(
-                  file,
-                  u.start,
-                  u.end,
-                  u.container,
-                  callsOnly: true,
-                )) {
+            if (!reachBy[c].refsUnit(file, u) &&
+                !callers.refsUnit(file, u, callsOnly: true)) {
               continue;
             }
             own.add(u);

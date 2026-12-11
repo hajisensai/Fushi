@@ -61,7 +61,8 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'patched_pub.dart' show deleteTree, sha256Hex;
+import 'patched_pub.dart' show deleteTree;
+import 'test_flow/sha256_hex.dart';
 
 /// Repo-relative file naming this checkout's entry (gitignored via .dart_tool/).
 const String kRecordFile = '.dart_tool/fushi_flutter_root';

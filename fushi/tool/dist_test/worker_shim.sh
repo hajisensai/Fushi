@@ -784,14 +784,19 @@ update_failed() {
 # everything it started (macOS has no `timeout`). Redirect the call; the
 # command inherits.
 limited() { # <seconds> <command...>
-  local max=$1 pid t=0 winpid
+  # Looked at every tenth of a second: a command that ends at once (a shim
+  # answering hello) is not held to a whole second. The deadline is on the
+  # clock ($SECONDS), not a count of looks, so what each look costs (a
+  # `sleep` process; tens of ms in Git Bash) does not stretch it; the +1
+  # makes it at least <seconds> whatever fraction of a second has passed.
+  local end=$((SECONDS + $1 + 1)) pid winpid
   shift
   set -m
   "$@" &
   pid=$!
   set +m
   while kill -0 "$pid" 2>/dev/null; do
-    if [ "$t" -ge "$max" ]; then
+    if [ "$SECONDS" -ge "$end" ]; then
       if [ "$(os_kind)" = windows ]; then
         winpid=$(cat "/proc/$pid/winpid" 2>/dev/null) &&
           taskkill.exe //F //T //PID "$winpid" > /dev/null 2>&1
@@ -801,8 +806,7 @@ limited() { # <seconds> <command...>
       wait "$pid" 2>/dev/null
       return 124
     fi
-    sleep 1
-    t=$((t + 1))
+    sleep 0.1
   done
   wait "$pid" 2>/dev/null
 }

@@ -78,6 +78,9 @@ final class SourceFile {
   /// [maskCommentsAndStrings] 后的文本：注释与字符串内容都换成等长空白。
   late final String maskedCode = maskCommentsAndStrings(text);
 
+  /// [maskCommentsAndScriptLines] 后的文本：注释与三引号脚本语料里的整行注释换成等长空白。
+  late final String maskedScriptLines = maskCommentsAndScriptLines(text);
+
   @override
   String toString() => path;
 }
@@ -128,3 +131,17 @@ List<SourceFile> dartSourcesUnder(
 /// 已经被某次 [dartSourcesUnder] 列进语料的 [path]（相对 `fushi/`）；没列过返回 null。
 /// 给按路径持有原文的旧 helper 复用语料里的掩码缓存，不触发列目录。
 SourceFile? listedSourceFile(String path) => _files[_slashes(path)];
+
+/// 字面量闸门：[source] 里含 [literals] 中至少一个。调用方写成
+/// `mentionsAny(src, L) ? pattern.allMatches(src) : const <RegExpMatch>[]`——正则调用留在调用点
+/// （正则捕获账本按调用点数），这里只给闸门判据。
+///
+/// 为什么值得单独一层：正则引擎在每个起点都要试一遍，整仓一亿多码元跑一条正则就是几秒到几十秒
+/// （带 `\w*` 前导、变长后顾的更慢），而 `contains` 是线性的逐码元比较，快一两个数量级；守卫要找
+/// 的东西绝大多数文件根本不含。闸门只省「必然为空」的那部分，匹配结果与直接跑正则逐个相同。
+///
+/// [literals] 由调用方按 pattern 写明——它必须是匹配的**必要条件**（每条分支都至少含其中一个，
+/// 大小写一致）；写成充分条件或漏掉某条分支的字面量，就会把真匹配挡在门外。写不出必要字面量的
+/// pattern 不要套这一层。
+bool mentionsAny(String source, Iterable<String> literals) =>
+    literals.any(source.contains);

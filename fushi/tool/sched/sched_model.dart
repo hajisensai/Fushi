@@ -43,6 +43,47 @@ extension type const SchedWorktree._(String key) {
 /// any eligible node; the others are a single unit.
 enum SchedJobKind { test, itest, analyze, build, other }
 
+/// A job's priority class. Placement orders jobs by class first (higher
+/// first) and only then by the fairness rules within a class, so a job of a
+/// higher class never waits behind one of a lower class for a slot that
+/// frees; a running batch is never preempted. A [gate] job also holds this
+/// machine's memory for itself the moment memory is what keeps it off here
+/// (sched_policy.dart, memory reservation), instead of after
+/// kSchedReserveAfter like a [normal] one, and a [normal] job's
+/// reservation never holds memory against it.
+///
+/// [gate] is the merge gate's (tool/local_gate.dart starts every
+/// dist_test.dart with [kSchedPriorityEnv]`=gate`; nothing else asks,
+/// which test/tools/sched_priority_test.dart keeps so): the check that decides
+/// whether develop may move, which every agent waits for. 2026-12-09: a
+/// gate run took 80 min of wall time of which its batches ran 33 min; the
+/// rest it queued behind ordinary dev-session test / analyze jobs ("7
+/// job(s) ahead, about 469 min"). Ordinary heavy.dart runs are [normal] and
+/// have no way to ask for more.
+enum SchedPriority {
+  normal,
+  gate;
+
+  /// The wire / command-line spelling ([name]); null for anything else.
+  static SchedPriority? parse(String text) {
+    for (final SchedPriority p in values) {
+      if (p.name == text) return p;
+    }
+    return null;
+  }
+}
+
+/// The environment variable a dist_test.dart client takes its
+/// [SchedPriority] from when no `--priority=` is given.
+///
+/// An environment variable and not only the flag because the merge gate
+/// runs the merge base's own dist_test.dart too, which may predate any
+/// option the head added: 2026-12-09 every base run of a gate exited 64 on
+/// `--priority=gate` (a base without the option), so no red had a baseline
+/// and 2300 old reds counted as new. A variable an older client does not
+/// know it ignores (its job queues as normal) instead of refusing the run.
+const String kSchedPriorityEnv = 'FUSHI_SCHED_PRIORITY';
+
 /// How a slot is named in every log line, note and status: the node and
 /// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
 /// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
@@ -548,6 +589,7 @@ class SchedJob {
     this.memShortWhy = const <String, String>{},
     this.memShortUnits = const <String, int>{},
     this.memShortCongested = const <String>{},
+    this.priority = SchedPriority.normal,
   });
 
   final String id;
@@ -682,6 +724,10 @@ class SchedJob {
   /// says the machine has no room for the batch even idle, and is not
   /// (SchedOutlet.congested).
   final Set<String> memShortCongested;
+
+  /// Its class (see [SchedPriority]): placement serves every job of a
+  /// higher class before any of a lower one.
+  final SchedPriority priority;
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
