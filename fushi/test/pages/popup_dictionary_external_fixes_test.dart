@@ -13,13 +13,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
-import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// TODO-951 — app 外查词弹窗（独立 PopupDictionaryPage 表面）四症状修复守卫。
 /// 症状 A（点父弹窗关一层）/ C（关后代 helper）的精确路由由 source guard

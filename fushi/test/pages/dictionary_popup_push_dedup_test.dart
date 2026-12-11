@@ -18,13 +18,13 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
-import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
 ///

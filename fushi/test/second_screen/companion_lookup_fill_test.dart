@@ -15,6 +15,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
@@ -22,7 +23,6 @@ import 'companion_panel_harness.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
-import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// An AppModel that answers lookups with nothing (no dictionaries / I/O).
 class _LookupAppModel extends AppModel {

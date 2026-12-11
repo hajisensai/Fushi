@@ -139,7 +139,6 @@ import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 评分按钮上的间隔文案：按界面语言给单位（文案照 Anki 答题按钮：英文 m / h / d /
 /// mo / y，中文 分钟 / 小时 / 天 / 个月 / 年），不再让「1m」与「11.1mo」混着读。

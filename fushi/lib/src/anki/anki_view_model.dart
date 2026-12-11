@@ -984,19 +984,16 @@ String repositionSnapshotFolderFor(BaseAnkiRepository repo) {
 
 /// 本进程查词事件的写入端（spec 2026-12-11「实现契约 B」，[LookupEventRecorder.attachSink]）：写进本机制卡要落的
 /// 那份复习库（[_readSrsMiner]，跟着作品会话走——事件里关联的卡就在那份库里），由本进程的写入执行方落库（主进程
-/// 本地写，只读打开复习库的辅助进程转交主进程，[AppModel.srsNoteWriter]）。复习不可用 / 库在换代途中时没有可写的
-/// 库，这次查词不记（换代完成前的查词不补记：那时连制卡都写不进去）。
+/// 本地写，只读打开复习库的辅助进程转交主进程，[AppModel.srsNoteWriter]）。复习不可用时没有可写的库，这次查词不记；
+/// 库在换代途中时换代异常原样抛给记录器，记进错误日志（丢了哪些查词有据可查，换代完成前连制卡都写不进去）。
 final Provider<LookupEventSink> lookupEventSinkProvider =
     Provider<LookupEventSink>((Ref ref) {
       final AppModel appModel = ref.read(appProvider);
       return (SrsLookupEvent event, {int? minedNoteHandle}) async {
-        final SrsMiner? miner;
-        try {
-          miner = await _readSrsMiner(ref, followWorkSession: true);
-        } on Object catch (e) {
-          if (isSrsGenerationBlocked(e)) return;
-          rethrow;
-        }
+        final SrsMiner? miner = await _readSrsMiner(
+          ref,
+          followWorkSession: true,
+        );
         if (miner == null) return;
         await appModel.srsNoteWriter.recordLookup(
           miner,

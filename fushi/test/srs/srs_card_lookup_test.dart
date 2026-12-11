@@ -33,6 +33,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fake_inappwebview_platform.dart';
@@ -40,7 +41,6 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
-import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（测试里偏好层没初始化）。
 class _LookupApp extends AppModel {
