@@ -33,8 +33,12 @@ const block = popupSrc.slice(start, end);
 
 const GLOSS = Array.from({ length: 200 }, (_, k) => `<span>釈義テキスト${k} </span>`).join('');
 const HEADER_COUNT = 30;
-const NARROW = 360;
-const WIDE = 700;
+// 挂 .meta-stacked 的条件是「词头 + 按钮组放得下、再加 14em 元数据列放不下」
+// （popup.js measureEntryHeaderMetaStacked）。词头宽随平台字体变：macOS 的日文字体下
+// 两位数序号的词头 + 四个 36px 按钮约 350px，360 刚好贴着边、30 个里只有 10 个挂类。
+// 窄宽取在 [词头行, 词头行 + 14em] 的中间，宽宽取远超词头行 + 14em。
+const NARROW = 460;
+const WIDE = 1000;
 
 function page() {
   const entries = [];
