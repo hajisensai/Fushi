@@ -2,8 +2,12 @@
 // (buildSrsDonationContent + FfiFsrsEngine.ageEncrypt) for a throwaway recipient. Run ONCE; the output is
 // committed and read by tests/test_content_interop.py. Reproduce from the repo root:
 //
+//   age-keygen | grep -v '^#' > tool/rwkv_train/fixtures/fixture_identity.txt   # age >= 1.4: post-quantum by default
 //   dart --packages=.dart_tool/package_config.json run tool/rwkv_train/fixtures/gen_content_fixture.dart \
-//     <recipient age1...> tool/rwkv_train/fixtures/content_fixture.age
+//     "$(age-keygen -y tool/rwkv_train/fixtures/fixture_identity.txt)" tool/rwkv_train/fixtures/content_fixture.age
+//
+// The recipient must be a post-quantum `age1pq1...` key (the kernel refuses X25519). Card ids come from the export's
+// random per-device mapping, so they change on every regeneration; update the constants in the interop test.
 //
 // (needs the native fushi_fsrs library; FUSHI_FSRS_LIB may point at it). Expected rows are hand-written constants
 // in tests/test_content_interop.py (derived from the input data below, not read back from the output).
