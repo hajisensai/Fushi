@@ -161,6 +161,13 @@ pub(super) enum Pick<'a> {
         pre: &'a dyn Fn(&str) -> bool,
         tracks: &'a dyn Fn(&str) -> bool,
     },
+    /// 只要 [pre]（原值键文本）与 [tracks]（规范键）都留下的寄存器，各自按类判定活着的全部写入（行同 [Pick::All]）。
+    /// 缓存层只重算笔记行里由类型派生的列时只读那几个字段（`cache.rs` [Index::refresh_note_keys]）。同一寄存器参与判定
+    /// 的行与 [Pick::All] 逐条相同，行的上下文只回答「见没见过别的要的行」，寄存器内核在同一个键里判出的值不变。
+    Keys {
+        pre: &'a dyn Fn(&str) -> bool,
+        tracks: &'a dyn Fn(&str) -> bool,
+    },
 }
 
 /// 一份闭包是哪一段：整份（`closure_ix` 里那台设备的旧闭包，按 `upto` 记）还是只并到某个 seq 的一部分（[Index] 的
@@ -804,13 +811,13 @@ impl<'t, 'c> Index<'t, 'c> {
             for (key, k, state) in self.member_registers(kind, m)? {
                 let text = read_edit_key(&mut Reader::new(&key))
                     .map_err(|e| format!("gen4 index: bad register key: {e}"))?;
-                if let Pick::Conflicts { pre, .. } = pick {
+                if let Pick::Conflicts { pre, .. } | Pick::Keys { pre, .. } = pick {
                     if !pre(&text) {
                         continue;
                     }
                 }
                 let ck = self.canonical_key(&text)?;
-                if let Pick::Conflicts { tracks, .. } = pick {
+                if let Pick::Conflicts { tracks, .. } | Pick::Keys { tracks, .. } = pick {
                     if !tracks(&ck) {
                         continue;
                     }

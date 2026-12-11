@@ -881,7 +881,8 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                         changed |= Index::new(t, col).recheck_deleted_pending()? > 0;
                     }
                     // 单词字段按字段名认、词条键先去样式块（BUG-5943）：只有笔记行的 term_key / reading_key 变了，逐条笔记
-                    // 只重算这两列（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
+                    // 只重算笔记行里由类型派生的列（与笔记类型只改了笔记部分签名同一条路径，`cache.rs` `refresh_note_keys`；
+                    // 笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
                     InPlaceStep::WordField => {
                         changed |= Index::new(t, col).refresh_term_keys()? > 0;
                     }

@@ -121,7 +121,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
-use super::class::builtin_template_members;
+use super::class::{Pick, builtin_template_members};
 use super::derive::{Index, R_LIVE, Ref, Reg, Settled, body_of};
 use super::schema::sql;
 use crate::anki_import_rules::derived_log_hlc;
@@ -132,7 +132,7 @@ use crate::gen4_ids::rules;
 use crate::history::{self, StoredLog};
 use crate::registers::{self, StoredEdit};
 use crate::store::caches::{
-    self, AnkiStatKey, CacheConfig, Material, NoteInfo, TypeInfo, add_descendants,
+    self, AnkiStatKey, CacheConfig, CacheSignature, Material, NoteInfo, TypeInfo, add_descendants,
     anki_duplicate_log_ids, card_row, note_row, sorted_ids, stat_groups,
 };
 use crate::store::projections::LogsByCard;
@@ -395,7 +395,8 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   查词弹窗的复习标记与制卡查重都查不到它们。同一版 `term_key` / `reading_key` 先去掉 `<style>` / `<script>` 块再归一
 ///   （card_cache.rs `note_term_key`）。只有这两列变了（就地升级见 [IN_PLACE_UPGRADES]）。
 /// - 10（BUG-6041）：每个笔记类型记下它的缓存签名（[TYPE_SIG_PREFIX]，`caches.rs` `TypeInfo::cache_signature`），改笔记
-///   类型时签名没变就不重算这一类的笔记。缓存行一行没变，按 9 物化的库只差这几条签名（就地升级见 [IN_PLACE_UPGRADES]）。
+///   类型时签名没变就不重算这一类的笔记，只有笔记部分变了只重算笔记行里由类型派生的列（[Index::refresh_note_keys]）。
+///   缓存行一行没变，按 9 物化的库只差这几条签名（就地升级见 [IN_PLACE_UPGRADES]）。
 pub const CACHE_RULES: i64 = 10;
 
 /// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
@@ -406,8 +407,9 @@ pub enum InPlaceStep {
     /// 只改了已删笔记的待裁决判据（BUG-5881）：重算标着待裁决的已删笔记（[Index::recheck_deleted_pending]）。新判据只会
     /// 把这类行从 1 变成 0，别的行逐行不变。
     DeletedPending,
-    /// 只改了笔记行的 `term_key` / `reading_key`（BUG-5943）：逐条笔记只重算这两列、只写变了的行
-    /// （[Index::refresh_term_keys]），不碰卡行、不重放（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
+    /// 只改了笔记行的 `term_key` / `reading_key`（BUG-5943）：有单词 / 读音字段的类型的笔记只重算笔记行里由类型派生
+    /// 的列、只写变了的行（[Index::refresh_term_keys] → [Index::refresh_note_keys]），不碰卡行、不重放（笔记整行刷新会
+    /// 连带重放它的卡，量大时与整层重建同价）。
     WordField,
     /// 只多了笔记类型的缓存签名（BUG-6041）：按此刻的笔记类型写下全部签名（[Index::write_type_signatures]），缓存行
     /// 不动。
@@ -447,11 +449,13 @@ pub fn in_place_path(from: i64) -> Option<Vec<InPlaceStep>> {
 /// 文本；空串 = 还没开始）；没有这一行 = 表是完整的。整份物化（[Index::materialize_caches]）填满了整张表，同时删掉它。
 pub const RWKV_FILL_KEY: &str = "rwkvLastFill";
 
-/// `derive_cfg` 里笔记类型缓存签名的键前缀（BUG-6041）：`typeSig/<规范笔记类型 ID>` → `<CACHE_RULES>:<签名>`
-/// （`caches.rs` `TypeInfo::cache_signature`；定义不在 / 不成形的类型不记）。
+/// `derive_cfg` 里笔记类型缓存签名的键前缀（BUG-6041）：`typeSig/<规范笔记类型 ID>` →
+/// `<CACHE_RULES>:{"note":<笔记部分>,"cards":<卡部分>}`（`caches.rs` `TypeInfo::cache_signature`，[stored_type_sig]；
+/// 定义不在 / 不成形的类型不记）。
 ///
-/// 不变式：记着签名的类型，这一类每条笔记的缓存行都是按与这个签名相同的 `TypeInfo` 算的。所以改了笔记类型之后签名
-/// 没变 = 这一类的笔记行与卡行一行都不会变，[Index::refresh_caches] 不把它们重算。维护它的只有三处：整份物化
+/// 不变式：记着签名的类型，这一类每条笔记的缓存行都是按与这个签名相同的 `TypeInfo` 算的。所以改了笔记类型之后两部分
+/// 都没变 = 这一类的笔记行与卡行一行都不会变，[Index::refresh_caches] 不把它们重算；只有笔记部分变了 = 只有笔记行里
+/// 由类型派生的几列会变，只重算这几列（[Index::refresh_note_keys]）；卡部分变了（或记着的值认不出）= 整类重算。维护它的只有三处：整份物化
 /// （[Index::materialize_caches]，先清空再全写）、增量收尾（[Index::refresh_caches]，重算了这一类就写新签名）、就地
 /// 升级（[InPlaceStep::TypeSignatures]，全写）。没有签名 = 不知道，照旧整类重算再写下。签名是这个集合自己的派生
 /// 状态：换绑空集合（`identity.rs` `rebind_empty`）不带过去。
@@ -460,6 +464,45 @@ pub const TYPE_SIG_PREFIX: &str = "typeSig/";
 /// 笔记类型 [t]（规范 ID）的签名在 `derive_cfg` 里的键。
 pub(crate) fn type_sig_key(t: &Ref) -> String {
     format!("{TYPE_SIG_PREFIX}{}", t.text())
+}
+
+/// 签名 [sig] 记进 `derive_cfg` 的值（[TYPE_SIG_PREFIX]）：带上 [CACHE_RULES]，升修订号让旧签名全部认不出。
+fn stored_type_sig(sig: &CacheSignature) -> String {
+    format!(
+        "{CACHE_RULES}:{}",
+        json!({"note": sig.note, "cards": sig.cards})
+    )
+}
+
+/// 记着的签名与此刻的比出来要重算多少（[Index::refresh_caches]）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SigChange {
+    /// 两部分都没变：一行都不变。
+    Same,
+    /// 只有笔记部分变了：只重算笔记行里由类型派生的列（[Index::refresh_note_keys]）。
+    NoteKeys,
+    /// 卡部分变了，或记着的值认不出（没有、别的修订号、格式不对）：整类重算。
+    Cards,
+}
+
+fn type_sig_change(stored: Option<&str>, sig: &CacheSignature) -> SigChange {
+    let prefix = format!("{CACHE_RULES}:");
+    let Some(old) = stored
+        .and_then(|v| v.strip_prefix(&prefix))
+        .and_then(|v| serde_json::from_str::<Value>(v).ok())
+    else {
+        return SigChange::Cards;
+    };
+    match (old.get("note"), old.get("cards")) {
+        (Some(note), Some(cards)) if *cards == sig.cards => {
+            if *note == sig.note {
+                SigChange::Same
+            } else {
+                SigChange::NoteKeys
+            }
+        }
+        _ => SigChange::Cards,
+    }
 }
 
 /// 清掉一个集合的全部笔记类型签名（[TYPE_SIG_PREFIX] 开头的键；按主键区间删，`'/'` 的下一个字符是 `'0'`）。
@@ -888,6 +931,8 @@ impl<'t, 'c> Index<'t, 'c> {
                 notes.insert(self.canon(&r.map_err(sql)?)?);
             }
         }
+        // 只有笔记部分签名变了的类型：只重算笔记行里由类型派生的列（[Index::refresh_note_keys]）。
+        let mut key_types: BTreeSet<Ref> = BTreeSet::new();
         for t in &types {
             let is_forced = forced.contains(t);
             let signed = !is_forced || forced_types.contains(t);
@@ -896,10 +941,23 @@ impl<'t, 'c> Index<'t, 'c> {
             } else {
                 None
             };
-            // 签名没变：这一类每条笔记的行都与现在的一样（[TYPE_SIG_PREFIX] 的不变式），不重算（BUG-6041）。
-            if !is_forced && sig.is_some() && self.t.derive_cfg(self.col, &type_sig_key(t))? == sig
-            {
-                continue;
+            // 按签名定这一类要重算多少（[TYPE_SIG_PREFIX] 的不变式，BUG-6041）：两部分都没变 = 不重算；只有笔记部分
+            // 变了 = 只重算笔记行里由类型派生的列，记下新签名。
+            if let (false, Some(sig)) = (is_forced, &sig) {
+                let stored = self.t.derive_cfg(self.col, &type_sig_key(t))?;
+                match type_sig_change(stored.as_deref(), sig) {
+                    SigChange::Same => continue,
+                    SigChange::NoteKeys => {
+                        self.t.set_derive_cfg(
+                            self.col,
+                            &type_sig_key(t),
+                            Some(&stored_type_sig(sig)),
+                        )?;
+                        key_types.insert(t.clone());
+                        continue;
+                    }
+                    SigChange::Cards => {}
+                }
             }
             {
                 let mut stmt = self
@@ -917,9 +975,16 @@ impl<'t, 'c> Index<'t, 'c> {
             // 这一类马上按现在的定义整类重算：记下现在的签名（定义不在 / 不成形的类型不记、旧的删掉）。身份记录进出的
             // 非笔记类型 ID 没有签名可记，也从来没记过。
             if signed {
-                self.t
-                    .set_derive_cfg(self.col, &type_sig_key(t), sig.as_deref())?;
+                self.t.set_derive_cfg(
+                    self.col,
+                    &type_sig_key(t),
+                    sig.as_ref().map(stored_type_sig).as_deref(),
+                )?;
             }
+        }
+        // 这一趟整条重算的笔记（[notes]）不在这里看：整条重算写的就是同一个值。
+        if !key_types.is_empty() {
+            self.refresh_note_keys(&cfg, &key_types, &notes, out)?;
         }
         // 只当笔记类型看的 ID：不是笔记就从笔记集合里拿掉（没有定义、也没有缓存行的会在笔记那一步自然跳过）。
         if !(notes.is_empty() && cards.is_empty()) {
@@ -1612,69 +1677,162 @@ impl<'t, 'c> Index<'t, 'c> {
 
     // ------------------------------------------------------------ 物化
 
-    /// 就地升级 [InPlaceStep::WordField]（`CACHE_RULES` 9，BUG-5943）：逐条笔记行按现在的口径重算 `term_key` / `reading_key`
-    /// （`caches::term_keys`，与整份物化同一个函数），只写变了的行，记进这一趟的变更记录。笔记类型既没有单词字段也没有
-    /// 读音字段的笔记两列恒空，跳过不读。不碰卡行、不重放。返回改了的行数；还没有缓存配置 = 0（随后的整份物化按新口径建）。
+    /// 就地升级 [InPlaceStep::WordField]（`CACHE_RULES` 9，BUG-5943）：有单词字段或读音字段的类型（别的类型两列恒空，
+    /// 跳过不读）的笔记按现在的口径只重算笔记行里由类型派生的列（[Index::refresh_note_keys]，与整份物化同一个函数），
+    /// 只写变了的行，记进这一趟的变更记录。不碰卡行、不重放。返回改了的行数；还没有缓存配置 = 0（随后的整份物化按新
+    /// 口径建）。
     pub(super) fn refresh_term_keys(&mut self) -> Result<usize, String> {
         self.writing()?;
         let Some(cfg) = self.cache_config()? else {
             return Ok(0);
         };
-        let rows: Vec<(Ref, Ref, String, String)> = {
+        let ids: Vec<Ref> = {
             let mut stmt = self
                 .t
                 .conn()
-                .prepare("SELECT id, note_type_id, term_key, reading_key FROM notes WHERE col = ?1")
+                .prepare("SELECT DISTINCT note_type_id FROM notes WHERE col = ?1")
                 .map_err(sql)?;
-            let rows = stmt
-                .query_map([self.col], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-                })
-                .map_err(sql)?;
+            let rows = stmt.query_map([self.col], |r| r.get(0)).map_err(sql)?;
             rows.collect::<Result<_, _>>().map_err(sql)?
         };
-        let mut types: HashMap<Ref, Option<TypeInfo>> = HashMap::new();
-        let mut changed = 0;
-        for (n, nt, old_term, old_reading) in rows {
-            if !types.contains_key(&nt) {
-                let ti = self.type_info(&nt, &cfg)?;
-                types.insert(nt.clone(), ti);
+        let mut types: BTreeSet<Ref> = BTreeSet::new();
+        for nt in ids {
+            if self
+                .type_info(&nt, &cfg)?
+                .is_some_and(|t| t.has_term_keys())
+            {
+                types.insert(nt);
             }
-            let Some(t) = types[&nt].as_ref().filter(|t| t.has_term_keys()) else {
-                continue;
-            };
-            let Some((_, _, info)) = self.note_info(&n)? else {
-                continue;
-            };
-            let (term, reading) = caches::term_keys(&info, Some(t));
-            if term == old_term && reading == old_reading {
-                continue;
-            }
-            self.t
-                .conn()
-                .prepare_cached(
-                    "UPDATE notes SET term_key = ?3, reading_key = ?4 WHERE col = ?1 AND id = ?2",
-                )
-                .map_err(sql)?
-                .execute(params![self.col, n, term, reading])
-                .map_err(sql)?;
-            self.cache_touched.insert(n);
-            changed += 1;
         }
+        let changed =
+            self.refresh_note_keys(&cfg, &types, &BTreeSet::new(), &mut Settled::default())?;
         if changed > 0 {
             self.cache_log_flush(false)?;
         }
         Ok(changed)
     }
 
-    /// 笔记类型 [id]（规范 ID）此刻的缓存签名（[TYPE_SIG_PREFIX] 的值）：定义不在、不是笔记类型、不成形 = None。
-    fn type_signature(&mut self, id: &Ref, cfg: &CacheConfig) -> Result<Option<String>, String> {
+    /// 只重算 [types]（笔记行里记的笔记类型 ID）这几类笔记的笔记行里由类型派生的列（`caches::NoteKeys`：`term_key` /
+    /// `reading_key` / `sort_field` / `dupe_norm`，与整份物化同一个函数 `caches::note_keys`），只写变了的行、只把它们
+    /// 记进这一趟的变更记录（[Index::cache_touched]，调用方 flush）；[skip] 里的笔记不看（这一趟整条重算）。不碰卡行、
+    /// 不重放、不重算统计，笔记行别的列（含 `updated_at`：只看笔记自己的操作与标签）不动。返回改了的行数，同时计进
+    /// [Settled::cache_notes]。
+    ///
+    /// 两处用：笔记类型只改了笔记部分签名（[Index::refresh_caches]，例如改排序字段、给按名字认出的单词字段改名、调序
+    /// 换了首字段：整类重算要逐条重放卡、重写统计，两万多条笔记要半分钟，BUG-6041）、就地升级
+    /// [InPlaceStep::WordField]。
+    pub(super) fn refresh_note_keys(
+        &mut self,
+        cfg: &CacheConfig,
+        types: &BTreeSet<Ref>,
+        skip: &BTreeSet<Ref>,
+        out: &mut Settled,
+    ) -> Result<usize, String> {
+        // 这一趟只写笔记行的这几列，别名表、写入者表、内置规则表都不变：同读命令的一趟按类读（[Index::in_read_pass]），
+        // 写入者表与规则表各读一次、别名表的查询记住——每条笔记几十个字段键都要归一，键里的字段 ID 在一个类型里就那几十个。
+        let changed = self.in_read_pass(|ix| ix.refresh_note_keys_with(cfg, types, skip))?;
+        out.cache_notes += changed as u64;
+        Ok(changed)
+    }
+
+    fn refresh_note_keys_with(
+        &mut self,
+        cfg: &CacheConfig,
+        types: &BTreeSet<Ref>,
+        skip: &BTreeSet<Ref>,
+    ) -> Result<usize, String> {
+        let mut changed = 0;
+        for nt in types {
+            let Some(ti) = self.type_info(nt, cfg)? else {
+                continue;
+            };
+            // 只读 [caches::note_keys] 要的那几个字段寄存器（`f/<字段 ID>`）：一个类型几十个字段时，按类拼全部字段的行、
+            // 物化整条笔记占了这条路径的大头。原值键只按「是字段键」粗筛：键里的字段 ID 归到哪个规范 ID 除了别名表还有
+            // 内置实体的规则（带盐的内置字段从不作为实体出现，`class.rs` `canonical_embedded`），按规范键定夺才对得上
+            // （字段 ID 已是规范 ID）。
+            let want: HashSet<String> = ti
+                .note_key_fields()
+                .into_iter()
+                .map(|f| format!("f/{f}"))
+                .collect();
+            let pre = |k: &str| k.starts_with("f/");
+            let tracks = |k: &str| want.contains(k);
+            let pick = Pick::Keys {
+                pre: &pre,
+                tracks: &tracks,
+            };
+            let rows: Vec<(Ref, caches::NoteKeys)> = {
+                let mut stmt = self
+                    .t
+                    .conn()
+                    .prepare_cached(
+                        "SELECT id, term_key, reading_key, sort_field, dupe_norm FROM notes \
+                         WHERE col = ?1 AND note_type_id = ?2",
+                    )
+                    .map_err(sql)?;
+                let rows = stmt
+                    .query_map(params![self.col, nt], |r| {
+                        Ok((
+                            r.get(0)?,
+                            caches::NoteKeys {
+                                term: r.get(1)?,
+                                reading: r.get(2)?,
+                                sort: r.get(3)?,
+                                dupe: r.get(4)?,
+                            },
+                        ))
+                    })
+                    .map_err(sql)?;
+                rows.collect::<Result<_, _>>().map_err(sql)?
+            };
+            for (n, old) in rows {
+                if skip.contains(&n) {
+                    continue;
+                }
+                // 身份记录没了 / 不成形的笔记上一次收尾已经删了它的行（这一批才变的在 [skip] 里），这里不读身份记录。
+                let (lines, _) = self.class_lines_by(EntKind::Note, &n, &pick, true, "")?;
+                let stored: Vec<StoredEdit<'_>> = lines
+                    .iter()
+                    .map(|(_, j, s)| (j.as_str(), *s, None))
+                    .collect();
+                let fields = registers::note_fields_of(&stored)?;
+                let keys = caches::note_keys(&fields, Some(&ti));
+                if keys == old {
+                    continue;
+                }
+                self.t
+                    .conn()
+                    .prepare_cached(
+                        "UPDATE notes SET term_key = ?3, reading_key = ?4, sort_field = ?5, dupe_norm = ?6 \
+                         WHERE col = ?1 AND id = ?2",
+                    )
+                    .map_err(sql)?
+                    .execute(params![
+                        self.col,
+                        n,
+                        keys.term,
+                        keys.reading,
+                        keys.sort,
+                        keys.dupe
+                    ])
+                    .map_err(sql)?;
+                self.cache_touched.insert(n);
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
+    /// 笔记类型 [id]（规范 ID）此刻的缓存签名（记进 [TYPE_SIG_PREFIX] 的是 [stored_type_sig]）：定义不在、不是笔记类型、不成形 = None。
+    fn type_signature(
+        &mut self,
+        id: &Ref,
+        cfg: &CacheConfig,
+    ) -> Result<Option<CacheSignature>, String> {
         if !matches!(self.definition(id)?, Some((kind, _, _)) if kind == EntKind::NoteType as i64) {
             return Ok(None);
         }
-        Ok(self
-            .type_info(id, cfg)?
-            .map(|ti| format!("{CACHE_RULES}:{}", ti.cache_signature())))
+        Ok(self.type_info(id, cfg)?.map(|ti| ti.cache_signature()))
     }
 
     /// 就地升级 [InPlaceStep::TypeSignatures]（BUG-6041）：按此刻的笔记类型写下全部签名。缓存行不动：开库时缓存行
@@ -1719,7 +1877,7 @@ impl<'t, 'c> Index<'t, 'c> {
         for t in &types {
             if let Some(sig) = self.type_signature(t, cfg)? {
                 self.t
-                    .set_derive_cfg(self.col, &type_sig_key(t), Some(&sig))?;
+                    .set_derive_cfg(self.col, &type_sig_key(t), Some(&stored_type_sig(&sig)))?;
                 n += 1;
             }
         }
@@ -2423,8 +2581,8 @@ mod tests {
     use super::CFG_KEY;
     use crate::gen4::op::tests::{id, native_edit};
     use crate::gen4::op::{Body4, Edit4, Log4};
-    use crate::store::gen4::derive::Index;
     use crate::store::gen4::derive::tests::{assert_rebuild_is_identity, native, note, op, with};
+    use crate::store::gen4::derive::{Index, Ref, Settled};
     use crate::store::gen4::parity::{cell, imported};
     use crate::store::gen4::truth::{TRUST_PENDING, Truth};
     use crate::store::sync2::config::default_deck_id;
@@ -2923,7 +3081,46 @@ mod tests {
                 strs(&[[r1.as_str(), c1.as_str()], [r3.as_str(), c1.as_str()]])
             );
             assert_rebuild_is_identity(t, col);
+            assert_note_keys_refresh_restores(t, col);
         });
+    }
+
+    /// 只重算笔记行里由类型派生的列（[super::Index::refresh_note_keys]：只按类读那几个字段寄存器）与整条物化同值：把这几列
+    /// 写坏，按全部笔记类型重算回来之后与整层重建逐行相同（BUG-6041）。并发写同一字段、字段 ID 带盐（键里的字段 ID 不是
+    /// 规范 ID）的场景各调一次。
+    fn assert_note_keys_refresh_restores(t: &Truth<'_>, col: i64) {
+        t.tx(|t| {
+            t.conn()
+                .execute(
+                    "UPDATE notes SET term_key = 'x', reading_key = 'x', sort_field = 'x', dupe_norm = 'x' \
+                     WHERE col = ?1",
+                    [col],
+                )
+                .unwrap();
+            let mut ix = Index::new(t, col);
+            let cfg = ix.cache_config()?.expect("cache config");
+            let types: std::collections::BTreeSet<Ref> = {
+                let mut stmt = t
+                    .conn()
+                    .prepare("SELECT DISTINCT note_type_id FROM notes WHERE col = ?1")
+                    .unwrap();
+                stmt.query_map([col], |r| r.get(0))
+                    .unwrap()
+                    .map(|r| r.unwrap())
+                    .collect()
+            };
+            let n = rows(t.conn(), "SELECT COUNT(*) FROM notes")[0][0].clone();
+            let changed = ix.refresh_note_keys(
+                &cfg,
+                &types,
+                &Default::default(),
+                &mut Settled::default(),
+            )?;
+            assert_eq!(changed.to_string(), n, "写坏的行都重算了");
+            Ok(())
+        })
+        .unwrap();
+        assert_rebuild_is_identity(t, col);
     }
 
     /// 不可信设备的删除不落、确认之后落（卡随笔记隐藏）；与删除并发的内容改动把它扣住；清除抹掉内容（笔记行留着、
@@ -3227,19 +3424,32 @@ mod tests {
 
     /// 改笔记类型的一步（设备 c3，seq 从 [seq] 起，每步 +1）：返回这次收尾重算了几条笔记。
     fn nt_step(t: &Truth<'_>, col: i64, seq: u64, key: &str, value: Value) -> u64 {
+        nt_batch(t, col, seq, &[], &[(key.to_owned(), value)]).cache_notes
+    }
+
+    /// 改笔记类型的一批（设备 c3，seq 从 [seq] 起、每条 +1，见过 [seen]，一次收尾）：返回这次收尾的 [Settled]。
+    fn nt_batch(
+        t: &Truth<'_>,
+        col: i64,
+        seq: u64,
+        seen: &[(u8, u64)],
+        edits: &[(String, Value)],
+    ) -> Settled {
         t.tx(|t| {
             let mut ix = Index::new(t, col);
-            let step: Step = (
-                seq,
-                900 + seq as i64,
-                vec![],
-                set(EntKind::NoteType, uuid(NT), key, value),
-            );
-            land(t, &mut ix, col, 0xc3, &step);
+            for (i, (key, value)) in edits.iter().enumerate() {
+                let seq = seq + i as u64;
+                let step: Step = (
+                    seq,
+                    900 + seq as i64,
+                    seen.to_vec(),
+                    set(EntKind::NoteType, uuid(NT), key, value.clone()),
+                );
+                land(t, &mut ix, col, 0xc3, &step);
+            }
             ix.settle()
         })
         .unwrap()
-        .cache_notes
     }
 
     /// BUG-6041：改笔记类型时签名（`caches.rs` `TypeInfo::cache_signature`）没变就不重算这一类的笔记——加字段、字段改名、
@@ -3330,18 +3540,20 @@ mod tests {
                     json!({"name": "Deck", "ord": 2}),
                     1,
                 ),
-                // 首字段（查重规范形）换成 Extra2。
+                // 首字段（查重规范形）与生效的排序字段换成 Extra2：只重算笔记行的这几列（见
+                // `note_type_edits_that_change_only_note_columns_skip_cards_replay_and_stats`）。
                 (
                     "first field changes",
                     def(FA),
                     json!({"name": "Zz", "ord": 5}),
                     1,
                 ),
+                // 首字段换成 `Deck`：笔记里两个字段都没有值，查重规范形与排序字段都还是空串，一行不改。
                 (
                     "delete first field",
                     def(FB),
                     json!({"name": "Extra2", "ord": 1, "deleted": true}),
-                    1,
+                    0,
                 ),
             ];
             for (i, (label, key, value, want)) in steps.into_iter().enumerate() {
@@ -3354,6 +3566,204 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// BUG-6041：只改了笔记部分签名的编辑（改排序字段、给按名字认出的单词字段改名、调序换了首字段）只重算笔记行里由
+    /// 类型派生的列（`term_key` / `reading_key` / `sort_field` / `dupe_norm`）：只写变了的行、只记这些笔记进变更记录，
+    /// 不写卡行、不重放、不重算统计，`updated_at` 不动。卡部分变了的（正面判空口径、词频序字段、删除类型，以及与笔记
+    /// 部分同一批变的）照样整类重算。每一步之后增量与整层重建逐行相同、签名相同。
+    #[test]
+    fn note_type_edits_that_change_only_note_columns_skip_cards_replay_and_stats() {
+        const FB: u8 = 0x42;
+        with(|t, col| {
+            put_cfg(t, col);
+            let (a, _) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let (fa, fb) = (id(FA).text(), id(FB).text());
+            let def = |b: u8| format!("fieldDef/{}", id(b).text());
+            let tmpl = |b: u8| format!("tmplDef/{}", id(b).text());
+            let note_cols = |t: &Truth<'_>| -> Vec<Vec<String>> {
+                rows(
+                    t.conn(),
+                    "SELECT term_key, reading_key, sort_field, dupe_norm, updated_at FROM notes",
+                )
+            };
+            // 最新一代变更记录里的笔记数（`cache_gen.gen` 那一代；只数笔记：键里嵌着新 ID 的写入会把那个 ID 也记进去）。
+            let logged = |t: &Truth<'_>| -> String {
+                rows(
+                    t.conn(),
+                    "SELECT COUNT(*) FROM cache_log l WHERE l.gen = (SELECT gen FROM cache_gen) \
+                     AND EXISTS (SELECT 1 FROM notes n WHERE n.id = l.note)",
+                )[0][0]
+                    .clone()
+            };
+            #[derive(Debug, PartialEq)]
+            enum Want {
+                /// 只重算笔记行的这几列：改了几行（卡行 / 统计行 0）。
+                Keys(u64),
+                /// 整类重算：笔记行、卡行、统计行都重写。
+                Full,
+            }
+            let s = |v: &str| v.to_owned();
+            let by_id = format!("{{{{fld:{fa}}}}}");
+            let steps: Vec<(&str, Vec<(String, Value)>, Want)> = vec![
+                // 正面按 ID 引用（编辑器存的样子）：之后给字段改名不改判空口径。
+                (
+                    "fronts by id",
+                    vec![
+                        (tmpl(T1), json!({"name": "A", "ord": 0, "front": by_id})),
+                        (tmpl(T2), json!({"name": "B", "ord": 1, "front": by_id})),
+                    ],
+                    Want::Keys(0),
+                ),
+                // 不改行的加字段（`Extra`，笔记里没有值）。
+                (
+                    "add field",
+                    vec![(def(FB), json!({"name": "Extra", "ord": 1}))],
+                    Want::Keys(0),
+                ),
+                (
+                    "sort field",
+                    vec![(s("sortField"), json!(fb))],
+                    Want::Keys(1),
+                ),
+                (
+                    "sort field back",
+                    vec![(s("sortField"), json!(fa))],
+                    Want::Keys(1),
+                ),
+                // 指向不存在的字段：生效值回落到首字段（还是 `E`），签名按生效值比，什么都不做。
+                (
+                    "sort field to a missing field",
+                    vec![(s("sortField"), json!(id(0x4f).text()))],
+                    Want::Keys(0),
+                ),
+                // 从 Anki 导入的类型没显式设单词字段：改名成 `Word` 按名字认出它，`term_key` 变了（BUG-5943）。
+                (
+                    "rename to a detected word field",
+                    vec![(def(FA), json!({"name": "Word", "ord": 0}))],
+                    Want::Keys(1),
+                ),
+                // `Extra` 调到前面：首字段（查重规范形）与生效的排序字段换了。
+                (
+                    "first field changes",
+                    vec![(def(FA), json!({"name": "Word", "ord": 2}))],
+                    Want::Keys(1),
+                ),
+                // 正面判空口径变了（`Extra` 空：T1 变空、隐藏）。
+                (
+                    "template front",
+                    vec![(
+                        tmpl(T1),
+                        json!({"name": "A", "ord": 0, "front": "{{#Extra}}{{Word}}{{/Extra}}"}),
+                    )],
+                    Want::Full,
+                ),
+                // 词频序字段进卡行的 `freq_rank`。
+                ("freq field", vec![(s("freqField"), json!(fa))], Want::Full),
+                // 同一批里笔记部分与卡部分都变：整类重算一次就都对了。
+                (
+                    "note and card parts in one batch",
+                    vec![
+                        (s("sortField"), json!(fa)),
+                        (
+                            tmpl(T1),
+                            json!({"name": "A", "ord": 0, "front": "{{Word}}"}),
+                        ),
+                    ],
+                    Want::Full,
+                ),
+                ("delete type", vec![(s("deleted"), json!(950))], Want::Full),
+            ];
+            let mut seq = 1;
+            for (label, edits, want) in steps {
+                let before = note_cols(t);
+                let gen_before = rows(t.conn(), "SELECT gen FROM cache_gen");
+                let n = edits.len() as u64;
+                // 见过 a1 的全部写入：删除不与它们并发、不被扣住。
+                let did = nt_batch(t, col, seq, &[(0xa1, 10)], &edits);
+                seq += n;
+                match want {
+                    Want::Keys(changed) => {
+                        assert_eq!(did.cache_notes, changed, "{label}: 改了的笔记行");
+                        assert_eq!(did.cache_cards, 0, "{label}: 不写卡行");
+                        assert_eq!(did.cache_stats, 0, "{label}: 不重算统计");
+                        let after = note_cols(t);
+                        assert_eq!(after[0][4], before[0][4], "{label}: updated_at 不动");
+                        if changed == 0 {
+                            assert_eq!(after, before, "{label}");
+                            if rows(t.conn(), "SELECT gen FROM cache_gen") != gen_before {
+                                assert_eq!(logged(t), "0", "{label}: 没改行就不记这条笔记");
+                            }
+                        } else {
+                            assert_ne!(after, before, "{label}");
+                            assert_eq!(logged(t), changed.to_string(), "{label}: 只记改了的笔记");
+                        }
+                    }
+                    Want::Full => {
+                        assert_eq!(did.cache_notes, 1, "{label}: 整类重算");
+                        assert!(did.cache_cards > 0, "{label}: 卡行重写 {did:?}");
+                        assert!(did.cache_stats > 0, "{label}: 统计行重算 {did:?}");
+                    }
+                }
+                assert_rebuild_is_identity_with_sigs(t, col);
+            }
+            assert_eq!(
+                rows(t.conn(), "SELECT COUNT(*) FROM cards WHERE hidden = 0")[0][0],
+                "0",
+                "删了类型：卡全部隐藏"
+            );
+            assert_note_keys_refresh_restores(t, col);
+        });
+    }
+
+    /// BUG-6041：记着的签名认不出时（别的修订号、旧格式、不成形）一律整类重算，不按笔记部分收窄。
+    #[test]
+    fn unreadable_type_signatures_take_the_full_pass() {
+        use super::{CACHE_RULES, SigChange, type_sig_change};
+        use crate::store::caches::CacheSignature;
+        let sig = CacheSignature {
+            note: json!({"sort": "a"}),
+            cards: json!({"cards": []}),
+        };
+        let stored = |note: Value, cards: Value| -> String {
+            format!("{CACHE_RULES}:{}", json!({"note": note, "cards": cards}))
+        };
+        assert_eq!(
+            type_sig_change(Some(&stored(sig.note.clone(), sig.cards.clone())), &sig),
+            SigChange::Same
+        );
+        assert_eq!(
+            type_sig_change(Some(&stored(json!({"sort": "b"}), sig.cards.clone())), &sig),
+            SigChange::NoteKeys
+        );
+        assert_eq!(
+            type_sig_change(Some(&stored(sig.note.clone(), json!({"cards": [1]}))), &sig),
+            SigChange::Cards
+        );
+        let same_body = json!({"note": sig.note, "cards": sig.cards}).to_string();
+        for bad in [
+            None,
+            Some(format!("{}:{same_body}", CACHE_RULES - 1)),
+            Some(format!("{CACHE_RULES}:{{\"cloze\":false,\"sort\":\"a\"}}")),
+            Some(format!("{CACHE_RULES}:{{\"note\":{{\"sort\":\"a\"}}}}")),
+            Some(format!("{CACHE_RULES}:not json")),
+            Some(same_body),
+        ] {
+            assert_eq!(
+                type_sig_change(bad.as_deref(), &sig),
+                SigChange::Cards,
+                "{bad:?}"
+            );
+        }
     }
 
     /// BUG-6041：签名缺了（升级前的库、或换绑丢了）= 不知道，照旧整类重算再记下；下一次同样不改行的编辑就不重算了。
@@ -3765,6 +4175,7 @@ mod tests {
                 strs(&[[rules::note(rules::CANONICAL, "g").text().as_str(), "猫"]])
             );
             assert_rebuild_is_identity(t, col);
+            assert_note_keys_refresh_restores(t, col);
         });
     }
 

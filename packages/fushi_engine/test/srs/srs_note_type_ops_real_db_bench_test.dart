@@ -1,5 +1,5 @@
-// 大库基准：笔记类型编辑器的各项写操作（加 / 改名 / 删字段、字段调序、改模板背面、浏览副字段、改名笔记类型）
-// 在笔记最多的那个类型上各要多久，以及做完之后笔记 / 卡片缓存表是否与做之前逐行相同（这些操作都不该改任何一行）。
+// 大库基准：笔记类型编辑器的各项写操作（加 / 改名 / 删字段、字段调序、改模板背面、浏览副字段、改名笔记类型、
+// 改排序字段）在笔记最多的那个类型上各要多久，以及做完（改了行的都改回）之后笔记 / 卡片缓存表是否与做之前逐行相同。
 //
 // 手动跑（库目录复制一份再开，原件不动）：
 //   FUSHI_SRS_NT_BENCH_DB=<新代库目录> FUSHI_SRS_NT_BENCH_TMP=<放副本的目录> FUSHI_SRS_NT_BENCH_PROFILE=<uid> \
@@ -89,14 +89,40 @@ void main() {
         () => store.renameField(typeId, added, 'BenchExtra2'),
       );
       await timed('deleteField(new)', () => store.deleteField(typeId, added));
-      // 首字段改名：这个牌组没显式设单词字段、按字段名认出 `Word`（BUG-5943），改名真改了每条笔记的 term_key，照样整类重算。
+      // 首字段改名：这个牌组没显式设单词字段、按字段名认出 `Word`（BUG-5943），改名真改了每条笔记的 term_key——只有笔记
+      // 部分签名变了，只重算笔记行里由类型派生的列，不写卡行、不重放、不重算统计。对照（清掉签名）= 整类重算。
+      forgetSignatures();
       await timed(
-        'renameField(first, name-detected word field)',
+        'baseline renameField(first, name-detected word field)',
         () => store.renameField(typeId, first.id, '${first.name}Bench'),
       );
       await timed(
         'renameField(first, back)',
         () => store.renameField(typeId, first.id, first.name),
+      );
+      await timed(
+        'renameField(first, name-detected word field)',
+        () => store.renameField(typeId, first.id, '${first.name}Bench'),
+      );
+      await timed(
+        'renameField(first, back again)',
+        () => store.renameField(typeId, first.id, first.name),
+      );
+      // 改排序字段：只改笔记行的 sort_field，同上只重算笔记行的这几列。
+      final String second = t0.fields[1].id;
+      forgetSignatures();
+      await timed(
+        'baseline setSortField',
+        () => store.setSortField(typeId, second),
+      );
+      await timed(
+        'setSortField(back)',
+        () => store.setSortField(typeId, t0.sortFieldId),
+      );
+      await timed('setSortField', () => store.setSortField(typeId, second));
+      await timed(
+        'setSortField(back again)',
+        () => store.setSortField(typeId, t0.sortFieldId),
       );
       // 正面按 ID 引用、又不是按名字认的角色字段：改名不改任何一行。
       final SrsFieldDef? plain = t0.fields
@@ -157,8 +183,8 @@ void main() {
       await timed('reload noteTypes (after write)', () => store.noteTypes());
       await timed('noteType (cached)', () => store.noteType(typeId));
 
-      // 这些操作都不改任何一条笔记 / 卡片缓存行（字段名 / 顺序 / 背面 / 副字段都不进行；调序只动了最后两个字段，
-      // 首字段与排序字段没变）。
+      // 做完（改了行的首字段改名、排序字段都已改回）之后笔记 / 卡片缓存行与做之前逐行相同（字段名 / 顺序 / 背面 / 副字段
+      // 都不进行；调序只动了最后两个字段，首字段与排序字段没变）。
       expect(derivedTableRows(srs.core, 'notes'), notesBefore);
       expect(derivedTableRows(srs.core, 'cards'), cardsBefore);
       expect((await type()).fields.length, t0.fields.length);

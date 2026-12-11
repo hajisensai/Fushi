@@ -328,28 +328,61 @@ pub(crate) struct TypeInfo {
     deleted: bool,
 }
 
+/// 一个笔记类型的缓存签名（[TypeInfo::cache_signature]）：按读它的缓存列分成两部分，各是一个 JSON 值。
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CacheSignature {
+    /// 只进笔记行、由类型派生的那几列（[NoteKeys]）读的。
+    pub(crate) note: Value,
+    /// 应有的卡、判空、卡行读的。
+    pub(crate) cards: Value,
+}
+
 impl TypeInfo {
-    /// 这个类型的笔记有没有词条键可算（单词字段或读音字段至少一个）：都没有时 [term_keys] 恒为两个空串。
+    /// [note_keys] 从笔记读的字段（单词 / 读音 / 排序字段、首字段），去重。只读这几个字段的值就算得出 [NoteKeys]。
+    pub(crate) fn note_key_fields(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        let first = self.fields.first().map(|f| f.0.as_str());
+        for f in [
+            self.term_field.as_deref(),
+            self.reading_field.as_deref(),
+            self.sort_field.as_deref(),
+            first,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    /// 这个类型的笔记有没有词条键可算（单词字段或读音字段至少一个）：都没有时 [note_keys] 的 `term` / `reading` 恒为空串。
     pub(crate) fn has_term_keys(&self) -> bool {
         self.term_field.is_some() || self.reading_field.is_some()
     }
 
-    /// 笔记行与它应有的卡（[note_row]）从这个类型读到的全部东西，归一成一个串：两个 [TypeInfo] 签名相同 ⇒ 这个类型
-    /// 的**每条**笔记算出来的笔记行与应有的卡（含判空）逐项相同。协议 4 的缓存层（`store/gen4/cache.rs`
-    /// `refresh_caches`）据此判断改了笔记类型之后要不要把这一类的笔记全部重算：加字段、给字段改名、改模板背面、改
-    /// 浏览副字段这类不改任何一行的编辑，签名不变，不重算（BUG-6041：两万多条笔记的类型每次要十几秒）。
+    /// 笔记行与它应有的卡（[note_row]）从这个类型读到的全部东西，按读它的列分成两部分归一（[CacheSignature]）：两个
+    /// [TypeInfo] 的某一部分相同 ⇒ 这个类型的**每条**笔记算出来的那部分列逐项相同。协议 4 的缓存层（`store/gen4/cache.rs`
+    /// `refresh_caches`）据此判断改了笔记类型之后这一类的笔记要重算多少：两部分都没变（加字段、给字段改名、改模板背面、
+    /// 改浏览副字段）= 不重算（BUG-6041：两万多条笔记的类型每次要十几秒）；只有笔记部分变了（改排序字段、给按名字认出
+    /// 的单词字段改名、调序换了首字段）= 只重算笔记行里由类型派生的几列（[NoteKeys]），不碰卡行、不重放、不重算统计；
+    /// 卡部分变了 = 整类重算。
     ///
-    /// 归一的口径（逐项对 [note_row] / [expected_cards] / [dupe_norm_of] / [term_keys] 的读法）：
-    /// - 字段 ID 直接读的（单词 / 读音 / 词频序 / 排序字段、首字段、删除标记、是不是 cloze）原样放。
-    /// - 正面判空按**名字**查字段表（[expected_cards] 的 `by_name`：同名后者覆盖），所以正面里的每个键换成它此刻的
-    ///   解析结果：有同名字段 = `F:<胜出的字段 ID>`，没有 = `S:<键>`（特殊字段或查不到，只取决于键本身与卡序号）。
-    ///   字段改名不改解析结果就不变；模板里按名字写着、还不存在的字段（`{{Extra}}`）在加了同名字段后解析结果变了，
-    ///   签名跟着变。卡序号进签名（特殊字段 `c<序号+1>`）。
-    /// - cloze 的应有卡取决于按名字表顺序拼起来的全部字段值：放胜出字段 ID 的序列。
+    /// 两部分各自归一的口径（逐项对 [note_row] / [expected_cards] / [note_keys] 的读法）：
+    /// - 笔记部分 = [note_keys] 读的：单词 / 读音 / 排序字段的 ID，首字段的 ID（`dupe_norm`）。只进笔记行，卡行不读
+    ///   （卡行从笔记行读的只有牌组与建立时刻，都是笔记自己的列）。
+    /// - 卡部分 = 应有的卡、判空、隐藏与卡行读的：是不是 cloze、删除标记（[NoteRow::gone] → 卡隐藏）、词频序字段 ID
+    ///   （卡行的 `freq_rank`）、模板。正面判空按**名字**查字段表（[expected_cards] 的 `by_name`：同名后者覆盖），所以
+    ///   正面里的每个键换成它此刻的解析结果：有同名字段 = `F:<胜出的字段 ID>`，没有 = `S:<键>`（特殊字段或查不到，只
+    ///   取决于键本身与卡序号）。字段改名不改解析结果就不变；模板里按名字写着、还不存在的字段（`{{Extra}}`）在加了同名
+    ///   字段后解析结果变了，签名跟着变。卡序号进签名（特殊字段 `c<序号+1>`）。cloze 的应有卡取决于按名字表顺序拼起来
+    ///   的全部字段值：放胜出字段 ID 的序列。
     ///
-    /// 下面的解构不带 `..`：给 [TypeInfo] 加字段而不在这里决定它进不进签名，编译不过。[note_row] 读这个类型的方式变了
+    /// 下面的解构不带 `..`：给 [TypeInfo] 加字段而不在这里决定它进哪一部分，编译不过。[note_row] 读这个类型的方式变了
     /// （例如开始读字段名），签名要一起改；协议 4 存签名时带上缓存修订号，升修订号会让旧签名全部失效。
-    pub(crate) fn cache_signature(&self) -> String {
+    pub(crate) fn cache_signature(&self) -> CacheSignature {
         let TypeInfo {
             cloze,
             fields,
@@ -374,7 +407,7 @@ impl TypeInfo {
                 None => format!("S:{key}"),
             }
         };
-        let cards = if *cloze {
+        let expected = if *cloze {
             serde_json::json!({
                 "template": templates.first().map(|t| &t.0),
                 "joined": by_name.iter().map(|(_, id)| *id).collect::<Vec<_>>(),
@@ -387,17 +420,20 @@ impl TypeInfo {
                     .collect(),
             )
         };
-        serde_json::json!({
-            "cloze": cloze,
-            "deleted": deleted,
-            "first": fields.first().map(|f| &f.0),
-            "term": term_field,
-            "reading": reading_field,
-            "freq": freq_field,
-            "sort": sort_field,
-            "cards": cards,
-        })
-        .to_string()
+        CacheSignature {
+            note: serde_json::json!({
+                "term": term_field,
+                "reading": reading_field,
+                "sort": sort_field,
+                "first": fields.first().map(|f| &f.0),
+            }),
+            cards: serde_json::json!({
+                "cloze": cloze,
+                "deleted": deleted,
+                "freq": freq_field,
+                "cards": expected,
+            }),
+        }
     }
 
     fn of(view: &Value, cfg: &CacheConfig) -> TypeInfo {
@@ -572,11 +608,7 @@ impl NoteInfo {
 
     /// Dart `SrsNoteView.field`：没有 = 空串。
     pub(crate) fn field(&self, id: &str) -> &str {
-        self.fields
-            .iter()
-            .rev()
-            .find(|(k, _)| k == id)
-            .map_or("", |(_, v)| v.as_str())
+        field_of(&self.fields, id)
     }
 }
 
@@ -765,12 +797,21 @@ pub(crate) fn note_type_view_texts(view: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// 字段表 [fields]（(字段 ID, 值)，[NoteInfo::fields] 的口径）里字段 [id] 的值：同一 ID 后者为准，没有 = 空串。
+fn field_of<'a>(fields: &'a [(String, String)], id: &str) -> &'a str {
+    fields
+        .iter()
+        .rev()
+        .find(|(k, _)| k == id)
+        .map_or("", |(_, v)| v.as_str())
+}
+
 /// 笔记缓存行的 `dupe_norm`（srs.db v15）：首字段（笔记类型字段顺序第一个）的 AnkiConnect 查重规范形
 /// （`search::dupe_norm`，与 canAddNotes 给候选首字段算的同一个函数）。笔记类型不在 / 没有字段 = 空串
-/// （查重只拿非空规范形去比，空串永远不命中）。
-fn dupe_norm_of(n: &NoteInfo, t: Option<&TypeInfo>) -> String {
+/// （查重只拿非空规范形去比，空串永远不命中）。[fields] 同 [field_of]。
+fn dupe_norm_of(fields: &[(String, String)], t: Option<&TypeInfo>) -> String {
     match t.and_then(|t| t.fields.first()) {
-        Some((f, _)) => crate::search::dupe_norm(n.field(f)),
+        Some((f, _)) => crate::search::dupe_norm(field_of(fields, f)),
         None => String::new(),
     }
 }
@@ -797,7 +838,7 @@ pub(crate) fn backfill_dupe_norms(
         load_types(c, cfg, views.iter().map(|v| &v.note_type), &mut types)?;
         let mut done: HashSet<&str> = HashSet::with_capacity(chunk.len());
         for n in &views {
-            let norm = dupe_norm_of(n, types.get(&n.note_type).and_then(Option::as_ref));
+            let norm = dupe_norm_of(&n.fields, types.get(&n.note_type).and_then(Option::as_ref));
             up.execute(rusqlite::params![norm, n.id]).map_err(sql)?;
             done.insert(n.id.as_str());
         }
@@ -888,23 +929,47 @@ pub(crate) struct NoteRow {
     pub(crate) gone: bool,
 }
 
-/// 笔记缓存行的 (`term_key`, `reading_key`)：生效的单词字段 / 读音字段的值按 [card_cache::note_term_key] 归一，没有
-/// 那个字段 = 空串。[note_row] 与 `CACHE_RULES` 8 的就地补做（store/gen4/cache.rs `refresh_term_keys`）共用。
-pub(crate) fn term_keys(n: &NoteInfo, t: Option<&TypeInfo>) -> (String, String) {
-    let key =
-        |f: Option<&str>| f.map_or_else(String::new, |f| card_cache::note_term_key(n.field(f)));
-    (
-        key(t.and_then(|t| t.term_field.as_deref())),
-        key(t.and_then(|t| t.reading_field.as_deref())),
-    )
+/// 笔记缓存行里由笔记类型派生的列（[note_keys]）：笔记类型只改了这几列读的东西（[CacheSignature::note]）时，协议 4
+/// 的缓存层只重算它们（`store/gen4/cache.rs` `refresh_note_keys`），不碰卡行。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NoteKeys {
+    /// `term_key` / `reading_key`：生效的单词字段 / 读音字段的值按 [card_cache::note_term_key] 归一，没有那个字段 =
+    /// 空串。
+    pub(crate) term: String,
+    pub(crate) reading: String,
+    /// `sort_field`：排序字段的值按 [card_cache::sort_field] 归一，没有 = 空串。
+    pub(crate) sort: String,
+    /// `dupe_norm`：[dupe_norm_of]。
+    pub(crate) dupe: String,
+}
+
+/// 字段表为 [fields]（[NoteInfo::fields] 的口径，可以只含 [TypeInfo::note_key_fields] 那几个字段）的笔记在类型 [t]
+/// 下的 [NoteKeys]。[note_row] 与协议 4 只重算这几列的路径（`store/gen4/cache.rs` `refresh_note_keys`：笔记类型只改了
+/// 笔记部分签名、`CACHE_RULES` 9 的就地升级）共用这一个函数。
+pub(crate) fn note_keys(fields: &[(String, String)], t: Option<&TypeInfo>) -> NoteKeys {
+    let key = |f: Option<&str>| {
+        f.map_or_else(String::new, |f| {
+            card_cache::note_term_key(field_of(fields, f))
+        })
+    };
+    NoteKeys {
+        term: key(t.and_then(|t| t.term_field.as_deref())),
+        reading: key(t.and_then(|t| t.reading_field.as_deref())),
+        sort: match t.and_then(|t| t.sort_field.as_deref()) {
+            Some(f) => card_cache::sort_field(field_of(fields, f)),
+            None => String::new(),
+        },
+        dupe: dupe_norm_of(fields, t),
+    }
 }
 
 pub(crate) fn note_row(n: &NoteInfo, t: Option<&TypeInfo>) -> Result<NoteRow, String> {
-    let (term, reading) = term_keys(n, t);
-    let sort = match t.and_then(|t| t.sort_field.as_deref()) {
-        Some(f) => card_cache::sort_field(n.field(f)),
-        None => String::new(),
-    };
+    let NoteKeys {
+        term,
+        reading,
+        sort,
+        dupe,
+    } = note_keys(&n.fields, t);
     let freq = t
         .and_then(|t| t.freq_field.as_deref())
         .and_then(|f| card_cache::freq_rank(n.field(f)));
@@ -918,7 +983,7 @@ pub(crate) fn note_row(n: &NoteInfo, t: Option<&TypeInfo>) -> Result<NoteRow, St
         sort,
         tags: serde_json::to_string(&n.tags).map_err(|e| e.to_string())?,
         media: card_cache::media_refs(n.fields.iter().map(|(_, v)| v.as_str())),
-        dupe: dupe_norm_of(n, t),
+        dupe,
         anki_id: crate::store::schema::anki_numeric_id(&n.id),
         freq,
         expected,
