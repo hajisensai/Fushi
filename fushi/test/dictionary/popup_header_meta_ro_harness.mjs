@@ -68,15 +68,19 @@ const expr = `(async () => {
   const headers = [...document.querySelectorAll('.entry-header')];
   const stacked = () => headers.filter((h) => h.classList.contains('meta-stacked')).length;
   const container = document.getElementById('entries-container');
+  // 等布局真的收敛到目标（observer 可能分几帧处理完 30 个词头），不按固定帧数读：
+  // 满载的机器上 8 帧内只处理了一部分。真不收敛由文件尾的看门狗判红。
+  const until = async (want) => {
+    while (stacked() !== want) await frames(1);
+    await frames(2); // 收敛后再过两帧，让收敛过程里抛的 ResizeObserver 错误落进 __roErrors
+    return stacked();
+  };
   headers.forEach(observeEntryHeaderMetaLayout);
-  await frames(8);
-  const narrow = stacked();
+  const narrow = await until(${HEADER_COUNT});
   container.style.width = '${WIDE}px';
-  await frames(8);
-  const wide = stacked();
+  const wide = await until(0);
   container.style.width = '${NARROW}px';
-  await frames(8);
-  const back = stacked();
+  const back = await until(${HEADER_COUNT});
   return { headers: headers.length, narrow, wide, back, errors: window.__roErrors };
 })()`;
 
