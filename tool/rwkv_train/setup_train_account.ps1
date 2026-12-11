@@ -105,15 +105,19 @@ function Invoke-Icacls([string[]]$arguments) {
 # - Children are reset to inherit only (no explicit ACEs left by whoever created them).
 function Set-TreeAcl([string]$path, [string[]]$grants, [switch]$TopOnly) {
     if (-not (Test-Path -LiteralPath $path)) { New-Item -ItemType Directory -Path $path | Out-Null }
-    $takeown = @('/F', $path, '/A')
-    if (-not $TopOnly) { $takeown += '/R' }
-    $null | & takeown.exe @takeown | Out-Null
+    # The directory itself first (non-recursive): once its DACL carries the grants, Administrators can list
+    # every inheriting child, so the recursive takeown below never stops at a "no list permission" prompt
+    # (a fresh directory under $Root inherits SYSTEM only; prompting with no console fails with
+    # "管道已结束" / "The pipe has been ended"). Not answered with /D: its Y/N is localized.
+    $null | & takeown.exe /F $path /A | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "takeown $path failed ($LASTEXITCODE)" }
     $acl = Get-Acl -LiteralPath $path
     $acl.SetSecurityDescriptorSddlForm('O:BAD:P(A;OICI;FA;;;SY)')
     Set-Acl -LiteralPath $path -AclObject $acl
     Invoke-Icacls (@($path, '/grant:r') + $grants)
     if (-not $TopOnly -and (Get-ChildItem -LiteralPath $path -Force | Select-Object -First 1)) {
+        $null | & takeown.exe /F $path /A /R | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "takeown /R $path failed ($LASTEXITCODE)" }
         Invoke-Icacls @((Join-Path $path '*'), '/reset', '/T', '/C', '/Q')
     }
     $owner = (Get-Acl -LiteralPath $path).Owner
