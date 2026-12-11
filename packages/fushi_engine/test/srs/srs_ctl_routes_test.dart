@@ -602,7 +602,10 @@ void main() {
     test('点名的 profile 里没有这些笔记（id 是另一份的）：当不存在，两份都没被写错', () async {
       final String ja = await _addNote(env.ja, '魚', sentence: 'old');
       final String dupA = await _addNote(env.ja, '雪');
-      final String dupB = await _addNote(env.ja, '雪');
+      final String dupB = await srsOnPeerDevice(
+        env.ja,
+        (SrsDbStore peer) => _addNote(peer, '雪'),
+      );
       final String zh = await _addNote(env.zh, '鱼', sentence: 'old');
       await env.wrote(); // 上面铺数据的写入不算
       // 本机操作日志条数（内核 `status` 的 `ops`）：一条都不该多。
@@ -854,7 +857,10 @@ void main() {
     test('合并 / 不是重复：撤销拆回原样；之后又被改过的字段保留现值、报 partial', () async {
       final OpInvoker invoker = OpInvoker(catalogOf(env.host));
       final String keep = await _addNote(env.zh, '雪');
-      final String other = await _addNote(env.zh, '雪', sentence: '下雪了');
+      final String other = await srsOnPeerDevice(
+        env.zh,
+        (SrsDbStore peer) => _addNote(peer, '雪', sentence: '下雪了'),
+      );
 
       final OpInvocation merged = await invoker.invoke(
         'server.srs.duplicates.merge',

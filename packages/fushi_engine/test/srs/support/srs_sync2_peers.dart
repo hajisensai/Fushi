@@ -36,7 +36,7 @@ Future<SrsSync2Report> srsSyncOnce(SrsDbStore s, SrsLocationStore location) =>
     );
 
 /// 在 [store] 的集合里加一台「另一台设备」：[build] 在这台新设备上离线建东西（建之前它没见过 [store] 的任何
-/// 内容），然后两边同步，[build] 建的笔记就作为与 [store] 上已有笔记**并发创建**的笔记出现在 [store] 上。返回
+/// 内容），然后两边同步并互相确认信任，[build] 建的笔记就作为与 [store] 上已有笔记**并发创建**的笔记出现在 [store] 上。返回
 /// [build] 的结果。
 ///
 /// 重复笔记的合并建议（`duplicateNoteGroups`）只认并发创建的同键笔记（BUG-6051）：同一台设备上先后建的两条
@@ -53,6 +53,11 @@ Future<T> srsOnPeerDevice<T>(
     engine: FfiFsrsEngine.create(),
   );
   final T out = await build(peer);
-  await srsSyncPeers(<SrsDbStore>[store, peer], SrsMemoryLocationStore());
+  final SrsLocationStore location = SrsMemoryLocationStore();
+  await srsSyncPeers(<SrsDbStore>[store, peer], location);
+  // 两边互相确认（真实场景里用户自己的两台设备早已互信）：不留「待确认的设备」这类与重复无关的冲突项。
+  await store.sync2Trust(peer.sync2Device!, trust: true);
+  await peer.sync2Trust(store.sync2Device!, trust: true);
+  await srsSyncPeers(<SrsDbStore>[store, peer], location);
   return out;
 }

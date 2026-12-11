@@ -127,11 +127,16 @@ void main() {
 
   test('找重复组只读「不是重复」记录，不把组里笔记的字段正文读回来（BUG-4187）', () async {
     final SrsDbStore a = await device('A');
-    // 几组重复笔记，每条都带字段修改记录；只有一组标了「不是重复」。
-    for (final String w in <String>['雪', '雨', '風', '空', '海']) {
-      await addNote(a, w, 'よみ$w');
+    // 几组重复笔记（两台设备各制一条），每条都带字段修改记录；只有一组标了「不是重复」。
+    const List<String> words = <String>['雪', '雨', '風', '空', '海'];
+    for (final String w in words) {
       await addNote(a, w, 'よみ$w');
     }
+    await srsOnPeerDevice(a, (SrsDbStore b) async {
+      for (final String w in words) {
+        await addNote(b, w, 'よみ$w');
+      }
+    });
     final List<SrsDuplicateGroup> before = await a.duplicateNoteGroups();
     expect(before, hasLength(5));
     // 没有任何「不是重复」记录时一行都不该读。
