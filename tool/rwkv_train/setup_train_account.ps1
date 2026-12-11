@@ -30,8 +30,8 @@ param(
     [string]$Root = 'D:\fushi-train',
     [string]$Account = 'fushitrain',
     [string]$Operator = $env:USERNAME,
-    [string]$BasePython = (Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312'),
-    [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path,
+    [string]$BasePython = '',
+    [string]$RepoRoot = '',
     [string]$TaskName = 'FushiRwkvTrain',
     [switch]$DeployOnly,
     [switch]$AllowDirty
@@ -39,6 +39,21 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+# Defaults are resolved here, not in param(): Windows PowerShell 5.1 leaves $PSScriptRoot empty while
+# param() defaults are evaluated, and an elevated session may belong to a different admin account,
+# so the operator's own profile (not $env:LOCALAPPDATA) locates the base Python.
+$scriptPath = $MyInvocation.MyCommand.Path
+if (-not $RepoRoot) {
+    $RepoRoot = (Resolve-Path (Join-Path (Split-Path -Parent $scriptPath) '..\..')).Path
+}
+if (-not $BasePython) {
+    $operatorProfile = (Get-CimInstance Win32_UserProfile |
+        Where-Object { $_.LocalPath -and (Split-Path -Leaf $_.LocalPath) -eq $Operator } |
+        Select-Object -First 1).LocalPath
+    if (-not $operatorProfile) { throw "Cannot find the profile of operator '$Operator'; pass -BasePython." }
+    $BasePython = Join-Path $operatorProfile 'AppData\Local\Programs\Python\Python312'
+}
 
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
