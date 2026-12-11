@@ -277,8 +277,6 @@
   "sync_progress_settings": "Sincronizzazione delle impostazioni",
   "sync_progress_statistics": "Sincronizzazione di statistiche e preferiti",
   "sync_progress_videos": "Sincronizzazione video",
-  "sync_role_locked_by_client": "Già connesso a un altro dispositivo. Rimuovi la connessione prima di avviare come server.",
-  "sync_role_locked_by_server": "Questo dispositivo è in funzione come server. Disattiva il server prima di connetterti ad altri dispositivi.",
   "sync_section_actions": "Azioni di sincronizzazione",
   "sync_section_assets": "Trasferimento di dizionari e audio locali",
   "sync_section_backup": "Backup locale",

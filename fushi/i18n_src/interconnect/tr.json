@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Eşleştirilmiş cihazlardaki indirmeleri duraklat, sürdür veya iptal et",
   "interconnect_download_tasks_title": "Interconnect indirmeleri",
   "interconnect_enable": "Bağlantıyı etkinleştir",
-  "interconnect_enable_footer": "Nasıl kullanılır: kütüphanenizin bulunduğu cihazda aşağıdaki senkronizasyon sunucusu anahtarını açın; diğer cihazınızda eşleştirmek için o sunucunun adresini ekleyin. Bir cihaz aynı anda yalnızca bir rol üstlenebilir — sunucu veya istemci.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "LAN üzerinden diğer cihazlarınıza bağlanın. Bulut yedekleme arka ucu ile birlikte çalışır — çakışmazlar.",
   "interconnect_host_failure_auth_rejected": "Ana makine bu cihazın eşleştirmesini reddetti. Yeniden eşleştirin",
   "interconnect_host_failure_certificate_mismatch": "Ana makinenin sertifikası eşleştirme sırasında kaydedilenle uyuşmuyor",

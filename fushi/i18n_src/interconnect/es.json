@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Pausar, reanudar o cancelar descargas desde dispositivos emparejados",
   "interconnect_download_tasks_title": "Descargas de interconexión",
   "interconnect_enable": "Activar Interconnect",
-  "interconnect_enable_footer": "Cómo usar: en el dispositivo que tiene su biblioteca, active el interruptor del servidor de sincronización abajo; en su otro dispositivo, agregue la dirección de ese servidor para emparejarse. Un dispositivo solo puede actuar como un rol a la vez — servidor o cliente.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Conéctese a sus otros dispositivos por LAN. Funciona junto con un backend de respaldo en la nube — no entran en conflicto.",
   "interconnect_host_failure_auth_rejected": "El anfitrión rechazó el emparejamiento de este dispositivo. Vuelva a emparejarlo",
   "interconnect_host_failure_certificate_mismatch": "El certificado del anfitrión no coincide con el registrado al emparejar",

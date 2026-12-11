@@ -277,8 +277,6 @@
   "sync_progress_settings": "Đang đồng bộ cài đặt",
   "sync_progress_statistics": "Đang đồng bộ thống kê và mục yêu thích",
   "sync_progress_videos": "Đang đồng bộ video",
-  "sync_role_locked_by_client": "Đã kết nối tới thiết bị khác. Gỡ kết nối trước khi chạy như máy chủ.",
-  "sync_role_locked_by_server": "Thiết bị này đang chạy như máy chủ. Tắt máy chủ trước khi kết nối tới thiết bị khác.",
   "sync_section_actions": "Tác vụ đồng bộ",
   "sync_section_assets": "Chuyển từ điển & âm thanh cục bộ",
   "sync_section_backup": "Sao lưu cục bộ",

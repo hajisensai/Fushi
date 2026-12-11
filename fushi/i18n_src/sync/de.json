@@ -277,8 +277,6 @@
   "sync_progress_settings": "Einstellungen werden synchronisiert",
   "sync_progress_statistics": "Statistiken und Favoriten werden synchronisiert",
   "sync_progress_videos": "Videos synchronisieren",
-  "sync_role_locked_by_client": "Bereits mit einem anderen Gerät verbunden. Entferne die Verbindung, bevor du als Server agierst.",
-  "sync_role_locked_by_server": "Dieses Gerät fungiert als Server. Schalte den Server aus, bevor du dich mit anderen Geräten verbindest.",
   "sync_section_actions": "Sync-Aktionen",
   "sync_section_assets": "Übertragung von Wörterbüchern & lokalem Audio",
   "sync_section_backup": "Lokales Backup",

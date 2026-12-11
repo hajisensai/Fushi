@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Tạm dừng, tiếp tục hoặc hủy các lượt tải từ thiết bị đã ghép nối",
   "interconnect_download_tasks_title": "Tải xuống qua interconnect",
   "interconnect_enable": "Bật kết nối liên thiết bị",
-  "interconnect_enable_footer": "Cách sử dụng: trên thiết bị chứa thư viện, bật công tắc máy chủ đồng bộ bên dưới; trên thiết bị khác, thêm địa chỉ máy chủ đó để ghép nối. Một thiết bị chỉ có thể là một vai trò tại một thời điểm — máy chủ hoặc máy khách.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Kết nối với các thiết bị khác qua mạng LAN. Hoạt động cùng backend sao lưu đám mây — không xung đột.",
   "interconnect_host_failure_auth_rejected": "Máy chủ đã từ chối ghép nối của thiết bị này. Hãy ghép nối lại",
   "interconnect_host_failure_certificate_mismatch": "Chứng chỉ của máy chủ không khớp với chứng chỉ đã ghi lại khi ghép nối",

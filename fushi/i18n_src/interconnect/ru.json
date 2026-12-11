@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Приостановка, возобновление и отмена загрузок с сопряжённых устройств",
   "interconnect_download_tasks_title": "Загрузки Interconnect",
   "interconnect_enable": "Включить взаимосвязь",
-  "interconnect_enable_footer": "Как использовать: на устройстве с библиотекой включите сервер синхронизации ниже; на другом устройстве добавьте адрес этого сервера для привязки. Устройство может работать только в одной роли — сервер или клиент.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Подключайтесь к другим устройствам по локальной сети. Работает параллельно с облачным бэкендом резервного копирования — они не конфликтуют.",
   "interconnect_host_failure_auth_rejected": "Хост отклонил сопряжение с этим устройством. Выполните сопряжение заново",
   "interconnect_host_failure_certificate_mismatch": "Сертификат хоста не совпадает с сохранённым при сопряжении",

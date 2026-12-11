@@ -20,7 +20,7 @@
   "interconnect_download_tasks_hint": "Pause, resume or cancel downloads from paired devices",
   "interconnect_download_tasks_title": "Interconnect downloads",
   "interconnect_enable": "Enable interconnect",
-  "interconnect_enable_footer": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. A device can act as only one role at a time — server or client.",
+  "interconnect_enable_footer_roles": "How to use: on the device that holds your library, turn on the sync server switch below; on your other device, add the address of that server to pair with it. One device can host as a server and connect to other servers at the same time.",
   "interconnect_enable_hint": "Connect to your other devices over the LAN. Works alongside a cloud backup backend — they don't conflict.",
   "interconnect_host_failure_auth_rejected": "The host rejected this device's pairing. Pair it again",
   "interconnect_host_failure_certificate_mismatch": "The host's certificate doesn't match the one recorded at pairing",
