@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-10T19:37:13Z",
+ "generatedAt": "2026-12-11T08:51:18Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
-  "seq": 36948
+  "sha": "cc06488eda87b682542f6bae92292c978f29a299",
+  "seq": 36988
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "67b88a8a206a8c9c533766a331e5fff857ec32fe",
    "unknown": false,
    "publishedAt": "2026-12-10T19:36:49Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 36942,
    "prs": [
     5089
@@ -27,7 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/48610230388"
     },
     "windows": {
@@ -1408,7 +1408,38 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "cc06488eda87b682542f6bae92292c978f29a299",
+  "headSeq": 36988,
+  "prs": [
+   5117
+  ],
+  "direct": [
+   {
+    "sha": "b9a13c6808df9cbcaad50adf0f16e292587e867b",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48747936052"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48747936255"
+   },
+   "macos": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48747936255"
+   },
+   "ios": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48747936255"
+   }
+  }
+ },
  "prs": {
   "4398": {
    "number": 4398,
@@ -2319,6 +2350,15 @@
    "mergedAt": "2026-12-10T17:18:44Z",
    "additions": 6722,
    "deletions": 1569,
+   "labels": []
+  },
+  "5117": {
+   "number": 5117,
+   "title": "integ: 2026-12-11 批量合并（#5084 #5085 #5086 #5087 #5108 #5109 #5103 #5107）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-11T08:46:51Z",
+   "additions": 12073,
+   "deletions": 4074,
    "labels": []
   }
  }
