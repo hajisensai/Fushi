@@ -218,6 +218,21 @@ Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
   interval: const Duration(milliseconds: 20),
 );
 
+/// 在 runAsync 里边 pump 边等 [done] 成立（点章之后开读 / 入队走真异步）。不按轮数或
+/// 墙钟预算等：满载的节点上 10×50 ms 内还没走完，被测行为并没错；时限只有测试超时。
+Future<void> _pumpUntilState(
+  WidgetTester tester,
+  Future<bool> Function() done, {
+  required String what,
+}) => untilRealAsync(
+  () async {
+    await tester.pump();
+    return done();
+  },
+  what: what,
+  interval: const Duration(milliseconds: 20),
+);
+
 void main() {
   late Directory root;
   late FushiDatabase db;
@@ -265,10 +280,11 @@ void main() {
       );
 
       await tester.tap(find.text('Chapter 1'));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await _pumpUntilState(
+        tester,
+        () async => appModel.opened.isNotEmpty,
+        what: '点章后开读',
+      );
     });
 
     expect(appModel.opened, hasLength(1), reason: '未下载也直接开读（在线直读）');
@@ -305,10 +321,17 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.text(t.manga_chapter_locked_download_anyway));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await _pumpUntilState(
+        tester,
+        () async =>
+            await db.findMangaDownloadJob(
+              kind: MangaDownloadJobKind.chapter,
+              bookKey: bookKey,
+              chapterKey: '/chapter/3',
+            ) !=
+            null,
+        what: '锁章选下载后入队',
+      );
     });
 
     final MangaDownloadJobRow? job = await db.findMangaDownloadJob(
@@ -346,10 +369,11 @@ void main() {
       );
 
       await tester.tap(find.text('Chapter 1'));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      await _pumpUntilState(
+        tester,
+        () async => appModel.opened.isNotEmpty,
+        what: '点章后开读',
+      );
     });
 
     expect(appModel.opened, hasLength(1), reason: '已下载 → 直接开读');
