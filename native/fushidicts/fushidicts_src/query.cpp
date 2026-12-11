@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "hash/dict_index.hpp"
+#include "hash/headword_index.hpp"
 #include "hash/hash.hpp"
 #include "hash/union_filter.hpp"
 #include "json/meta_record.hpp"
@@ -35,6 +36,8 @@
 #include "util/fs_utf8.hpp"
 #include "util/redirect_glossary.hpp"
 #include "util/term_rules_flag.hpp"
+#include "util/mdx_key_compare.hpp"
+#include "text_processor/text_processor.hpp"
 
 namespace {
 
@@ -308,6 +311,12 @@ struct DictionaryQuery::DictionaryData {
   // redirect_glossary.flag 确认本词典没有任何纯重定向 glossary（见
   // util/redirect_glossary.hpp）。false = 有，或未知（sidecar 缺失 / 失效）。
   bool redirect_free = false;
+  // MDX 头部的键比较规则（util/mdx_key_compare.hpp）。key_rules.strip_key 且 headwords
+  // 装载成功时，query_stripped 在本词典里按去标点空白的形式比较键。
+  fushi::mdx_key_compare::rules key_rules;
+  memory::shared_mapping headwords_mapping;
+  hash::headword_index headwords;
+  bool strip_key_ready() const { return key_rules.strip_key && headwords.loaded(); }
 
   ~DictionaryData() {
     ZSTD_freeDDict(zstd_dict);
@@ -492,6 +501,14 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
     // 整本扫描是百毫秒到秒级。缺 sidecar 就保持未知，查询期照旧逐条检测。
     const std::optional<bool> redirects_present = fushi::redirect_glossary::read_flag(path, blobs_size);
     dict.data->redirect_free = redirects_present.has_value() && !*redirects_present;
+
+    // MDX StripKey（util/mdx_key_compare.hpp）：导入时记下的 sidecar。比较要用有序词头表
+    // headwords.index（导入时写出；缺失时 ensure_headword_index 补建，下一次装载生效）。
+    // 没声明的词典两样都不碰，行为与此前逐字相同。
+    if (const auto rules = fushi::mdx_key_compare::read(path); rules && rules->strip_key) {
+      dict.data->key_rules = *rules;
+      hash::headword_index::open(path, dict.data->index, dict.data->headwords_mapping, dict.data->headwords);
+    }
   }
 
   {
@@ -522,6 +539,7 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
   switch (type) {
     case TERM:
       dict.language = fushi::primary_language_tag(language);
+      if (dict.data->strip_key_ready()) strip_key_dicts_++;
       term_dicts_.push_back(std::move(dict));
       break;
     case FREQ:
@@ -699,93 +717,139 @@ std::vector<TermResult> DictionaryQuery::query_frequencies(const std::string& ex
   return results;
 }
 
+namespace {
+
+using TermMap = std::map<std::pair<std::string_view, std::string_view>, TermResult>;
+
+// [dict] 里位置 [loc] 上、键（表记或读音）等于 [key] 的 term 记录并入 [term_map]
+// （同 (表记, 读音) 合并 rules / score / 释义）。query_raw 与 query_stripped 共用。
+// 模板参数是 DictionaryQuery::Dictionary（私有嵌套类型，自由函数里写不出它的名字）。
+template <typename Dict>
+void append_term_records(const Dict& dict, hash::location loc, std::string_view key,
+                         TermMap& term_map, std::vector<std::shared_ptr<const void>>& pins) {
+  const auto& [name, styles, language, data] = dict;
+  const memory::blob_file& blobs = data->index.blobs();
+  for_each_record_of_type(blobs, loc, 0, [&](BlobReader& blob, const memory::blob_span& rec) -> bool {
+    auto expr_len = blob.read<uint16_t>();
+    std::string_view expr = blob.read_str(expr_len);
+
+    auto reading_len = blob.read<uint16_t>();
+    std::string_view reading = blob.read_str(reading_len);
+
+    if (expr != key && reading != key) {
+      return true;
+    }
+
+    auto glossary_offset = blob.read<uint64_t>();
+    auto glossary_size = blob.read<uint32_t>();
+
+    auto def_tags_size = blob.read<uint8_t>();
+    std::string_view definition_tags = blob.read_str(def_tags_size);
+
+    auto rules_size = blob.read<uint8_t>();
+    std::string_view rules = blob.read_str(rules_size);
+    if (rules.empty() && data->rules_wildcard) {
+      // 整本词典没有词性：空 rules 不是「非变形词」，而是「转换器没写」。与
+      // write_simple_dict 的存储规则对齐成通配，filter_by_pos 不再丢它。
+      rules = "*";
+    }
+
+    auto term_tag_size = blob.read<uint8_t>();
+    std::string_view term_tags = blob.read_str(term_tag_size);
+
+    // v2 term 记录在 term_tags 之后追加 i32 score（上游 909c854）；v1 记录到
+    // term_tags 就结束，版本门控不读。
+    int score = 0;
+    if (data->version >= 2) {
+      score = static_cast<int>(blob.read<int32_t>());
+    }
+
+    GlossaryEntry entry;
+    entry.dict_name = name;
+    entry.definition_tags = definition_tags;
+    entry.term_tags = term_tags;
+    memory::blob_span glossary = blobs.view(glossary_offset, glossary_size);
+    entry.compressed_data = glossary.data;
+    entry.compressed_size = static_cast<uint32_t>(glossary.size);
+    entry.compressed_source = &blobs;
+    entry.compressed_offset = glossary_offset;
+    entry.compressed_owner = std::move(glossary.owner);
+    entry.zstd_dict = data->zstd_dict;
+    entry.dict_redirect_free = data->redirect_free;
+
+    if (rec.owner) {
+      pins.push_back(rec.owner);
+    }
+    auto [it, inserted] = term_map.try_emplace({expr, reading});
+    if (inserted) {
+      it->second = {.expression = std::string(expr),
+                    .reading = std::string(reading),
+                    .rules = std::string(rules),
+                    .score = score,
+                    .glossaries = {},
+                    .frequencies = {}};
+    } else {
+      if (!rules.empty()) {
+        if (!it->second.rules.empty()) {
+          it->second.rules += " ";
+        }
+        it->second.rules += rules;
+      }
+      // 多词典/多记录合并：score 取 max（上游 909c854）。
+      it->second.score = std::max(it->second.score, score);
+    }
+    it->second.glossaries.push_back(std::move(entry));
+    return true;
+  });
+}
+
+}  // namespace
+
 std::vector<TermResult> DictionaryQuery::query_raw(const std::string& expression, const QueryScope& scope) const {
   const ExcludedDictNames* excluded = scope.excluded;
   const KeyProbe key(expression, scope.filter);
-  std::map<std::pair<std::string_view, std::string_view>, TermResult> term_map;
+  TermMap term_map;
   // term_map 的键是指向记录的 string_view：窗口映射（32 位）下要撑住这些窗口到函数
   // 返回；64 位整份映射时 owner 恒空、不进这里。
   std::vector<std::shared_ptr<const void>> pins;
   for (const auto& [dict, loc] : locate_all(term_dicts_, key, excluded)) {
-    const auto& [name, styles, language, data] = *dict;
-    const memory::blob_file& blobs = data->index.blobs();
-    for_each_record_of_type(blobs, loc, 0, [&](BlobReader& blob, const memory::blob_span& rec) -> bool {
-      auto expr_len = blob.read<uint16_t>();
-      std::string_view expr = blob.read_str(expr_len);
-
-      auto reading_len = blob.read<uint16_t>();
-      std::string_view reading = blob.read_str(reading_len);
-
-      if (expr != expression && reading != expression) {
-        return true;
-      }
-
-      auto glossary_offset = blob.read<uint64_t>();
-      auto glossary_size = blob.read<uint32_t>();
-
-      auto def_tags_size = blob.read<uint8_t>();
-      std::string_view definition_tags = blob.read_str(def_tags_size);
-
-      auto rules_size = blob.read<uint8_t>();
-      std::string_view rules = blob.read_str(rules_size);
-      if (rules.empty() && data->rules_wildcard) {
-        // 整本词典没有词性：空 rules 不是「非变形词」，而是「转换器没写」。与
-        // write_simple_dict 的存储规则对齐成通配，filter_by_pos 不再丢它。
-        rules = "*";
-      }
-
-      auto term_tag_size = blob.read<uint8_t>();
-      std::string_view term_tags = blob.read_str(term_tag_size);
-
-      // v2 term 记录在 term_tags 之后追加 i32 score（上游 909c854）；v1 记录到
-      // term_tags 就结束，版本门控不读。
-      int score = 0;
-      if (data->version >= 2) {
-        score = static_cast<int>(blob.read<int32_t>());
-      }
-
-      GlossaryEntry entry;
-      entry.dict_name = name;
-      entry.definition_tags = definition_tags;
-      entry.term_tags = term_tags;
-      memory::blob_span glossary = blobs.view(glossary_offset, glossary_size);
-      entry.compressed_data = glossary.data;
-      entry.compressed_size = static_cast<uint32_t>(glossary.size);
-      entry.compressed_source = &blobs;
-      entry.compressed_offset = glossary_offset;
-      entry.compressed_owner = std::move(glossary.owner);
-      entry.zstd_dict = data->zstd_dict;
-      entry.dict_redirect_free = data->redirect_free;
-
-      if (rec.owner) {
-        pins.push_back(rec.owner);
-      }
-      auto [it, inserted] = term_map.try_emplace({expr, reading});
-      if (inserted) {
-        it->second = {.expression = std::string(expr),
-                      .reading = std::string(reading),
-                      .rules = std::string(rules),
-                      .score = score,
-                      .glossaries = {},
-                      .frequencies = {}};
-      } else {
-        if (!rules.empty()) {
-          if (!it->second.rules.empty()) {
-            it->second.rules += " ";
-          }
-          it->second.rules += rules;
-        }
-        // 多词典/多记录合并：score 取 max（上游 909c854）。
-        it->second.score = std::max(it->second.score, score);
-      }
-      it->second.glossaries.push_back(std::move(entry));
-      return true;
-    });
+    append_term_records(*dict, loc, expression, term_map, pins);
   }
 
   // BUG-1304: deliberately NOT enriched here. See the note on query_raw() in
   // query.hpp -- Lookup::lookup() calls this ~69 times per user lookup
   // (measured), and frequency/pitch enrichment belongs on the surviving set.
+  return term_map | std::views::values | std::views::as_rvalue | std::ranges::to<std::vector>();
+}
+
+std::vector<TermResult> DictionaryQuery::query_stripped(const std::string& text, const QueryScope& scope) const {
+  std::vector<TermResult> out;
+  if (strip_key_dicts_ == 0) return out;
+  const std::string fold = text_processor::headword_fold(text);
+  if (fold.empty()) return out;
+  TermMap term_map;
+  std::vector<std::shared_ptr<const void>> pins;
+  for (const Dictionary& dict : term_dicts_) {
+    const DictionaryData& data = *dict.data;
+    if (!data.strip_key_ready()) continue;
+    if (scope.excluded && scope.excluded->contains(dict.name)) continue;
+    const std::string stripped = text_processor::mdx_strip_key(text, data.key_rules.case_sensitive);
+    if (stripped.empty()) continue;
+    // 去标点空白后相等 ⇒ headword_fold 相等（text_processor.hpp mdx_strip_key），所以
+    // fold 相同的那一段行就是全部候选；再逐个按 MDict 的比较形核对。
+    hash::headword_index::cursor cursor = data.headwords.seek(data.headwords.lower_bound(fold));
+    hash::headword_index::row row;
+    while (cursor.next(row) && row.fold == fold) {
+      hash::term_head head;
+      if (!hash::read_term_head(data.index.blobs(), row.first_record, head)) continue;
+      if (head.key == text) continue;  // 原样相等的由 query_raw 给出
+      if (text_processor::mdx_strip_key(head.key, data.key_rules.case_sensitive) != stripped) continue;
+      const std::string key(head.key);
+      const std::optional<hash::location> loc = data.index.locate(XXH3_64bits(key.data(), key.size()), key);
+      if (!loc) continue;
+      append_term_records(dict, *loc, key, term_map, pins);
+    }
+  }
   return term_map | std::views::values | std::views::as_rvalue | std::ranges::to<std::vector>();
 }
 

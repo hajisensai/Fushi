@@ -7,6 +7,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <unordered_map>
 
 #include "scan/mixed_orthography.hpp"
@@ -277,6 +278,9 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
     return it->second;
   };
 
+  // 经 StripKey 比较命中的 (表记, 读音)：下面的同 blob 去重只对它们做。
+  std::set<std::pair<std::string, std::string>> stripped_keys;
+
   // 候选前缀由词边界感知的扫描器生成（对齐 Yomitan searchResolution）：
   // 空格分词语言不在单词中间切断，CJK 仍逐码点。详见 scan/word_scan.hpp。
   for (const std::string& search_str : scan_candidates(lookup_string, scan_length)) {
@@ -427,6 +431,15 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         }
       }
 
+      // MDX StripKey（util/mdx_key_compare.hpp）：声明了它的词典里，键与本变体去标点空白
+      // 后相等的词条（`Ph.D.` → 键 `PhD` / `, Ph.D.`）。MDict 不做变形还原，这里也只拿
+      // 预处理变体去比；trace 为空、deinflected 是查询形，排序上落在同长度的原样命中之后。
+      if (query_.has_strip_key_dicts()) {
+        auto terms = query_.query_stripped(variant.text, scope);
+        for (const TermResult& term : terms) stripped_keys.emplace(term.expression, term.reading);
+        merge_terms(terms, variant.text, {}, -1, /*follow=*/false);
+      }
+
       // 词典重定向的目标不经词性过滤（Yomitan 给它的 deinflection 不带条件），
       // 也不再跟随第二层。匹配长度仍是本轮 search_str。
       for (RedirectTarget& target : redirect_targets) {
@@ -475,6 +488,41 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
     }
   }
   std::erase_if(results, [](const LookupResult& r) { return r.term.glossaries.empty(); });
+
+  // StripKey 命中的去重：MDX 把同一词条挂在好几个只差标点的键上（G6.EJ 的 `PhD` 与
+  // `, Ph.D.` 共用一个 blob），查一次就会出好几份一模一样的释义。按「去掉的标点空白越少
+  // 越像原词」排先后：一个 blob 已经在原样命中或更靠前的 StripKey 命中里出现过，就从
+  // 后者里摘掉；摘空的结果丢弃。只碰 StripKey 命中，别的结果一个都不动。
+  if (!stripped_keys.empty()) {
+    auto is_stripped = [&](const LookupResult& r) {
+      return r.trace.empty() && r.term.expression != r.deinflected &&
+             stripped_keys.contains({r.term.expression, r.term.reading});
+    };
+    auto removed_chars = [](const LookupResult& r) {
+      // 只数删掉了多少字节，大小写不相干。
+      return r.term.expression.size() - text_processor::mdx_strip_key(r.term.expression, true).size();
+    };
+    std::vector<LookupResult*> order;
+    for (auto& r : results) {
+      if (is_stripped(r)) order.push_back(&r);
+    }
+    std::ranges::stable_sort(order, [&](const LookupResult* a, const LookupResult* b) {
+      return removed_chars(*a) < removed_chars(*b);
+    });
+    std::vector<const GlossaryEntry*> seen;
+    for (const auto& r : results) {
+      if (is_stripped(r)) continue;
+      for (const auto& g : r.term.glossaries) seen.push_back(&g);
+    }
+    for (LookupResult* r : order) {
+      r->key_punctuation = static_cast<int>(removed_chars(*r));
+      std::erase_if(r->term.glossaries, [&](const GlossaryEntry& g) {
+        return std::ranges::any_of(seen, [&](const GlossaryEntry* s) { return same_blob(g, *s); });
+      });
+      for (const auto& g : r->term.glossaries) seen.push_back(&g);
+    }
+    std::erase_if(results, [](const LookupResult& r) { return r.term.glossaries.empty(); });
+  }
 
   // BUG-1304: frequency enrichment happens ONCE here, on the deduplicated set,
   // instead of inside every query_raw() call above (which runs once per
@@ -565,6 +613,11 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         auto match_b = b.term.expression == b.deinflected;
         if (match_a != match_b) {
           return match_a > match_b;
+        }
+
+        // MDX StripKey 命中之间：键里标点空白少的（更像查询原词）排前。非 StripKey 命中恒 0。
+        if (a.key_punctuation != b.key_punctuation) {
+          return a.key_punctuation < b.key_punctuation;
         }
 
         for (const auto& dictionary_name : auto_frequency_dictionaries) {

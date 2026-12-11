@@ -27,11 +27,9 @@ final RegExp _trailingPunctuationRegex = RegExp(
   unicode: true,
 );
 
-/// 以「字母 . 字母…」收尾（`Ph.D` / `e.g` / `U.S` / `т.д`）：末一个词里已有夹在两个
-/// 字母之间的缩写点。字母只认拉丁 / 希腊 / 西里尔（用空格分词、写缩写点的文字）。
-final RegExp _dottedAbbreviationEndRegex = RegExp(
-  r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]\.'
-  r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]+$',
+/// 以拉丁 / 希腊 / 西里尔字母收尾（用空格分词、写缩写点的文字）。
+final RegExp _abbreviationLetterEndRegex = RegExp(
+  r'[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]$',
   unicode: true,
 );
 
@@ -52,12 +50,14 @@ int leadingPunctuationStripUnits(String raw, RegExp punctuationRegex) {
   return (m != null && m.start == 0) ? m.end : 0;
 }
 
-/// 首尾标点 / 符号剥离，但收尾的**点式缩写**（`Ph.D.` / `U.S.` / `e.g.` / `a.m.`，
-/// 末一个词里已有夹在字母之间的点）保留紧贴的那一个 `.`：词典把这类缩写连句点一起收成
-/// 词头，剥掉它引擎的候选前缀里就再也没有这个词头。只有一段的 `dog.` / `Mr.` / `etc.`
-/// 照旧剥——从文本上分不出缩写点与句号，剥掉才不让句末的词都带着点进查询串 / 历史。
-/// 句首分支与 [lookupEdgePunctuationRegex] 相同（[leadingPunctuationStripUnits] 的坐标
-/// 不变）。与取词脚本 selection.js 的 isAbbreviationPeriod 同一判据。
+/// 首尾标点 / 符号剥离，但紧贴在拉丁 / 希腊 / 西里尔字母后的那**一个**句尾 `.` 留给
+/// 引擎（同 Yomitan：不破坏原文，候选由长到短）：词典把缩写连句点一起收成词头
+/// （`Ph.D.` / `U.S.` / `Calif.` / `Ltd.`），剥掉它引擎的候选前缀里就再也没有这个词头；
+/// 普通句号 `dog.` 留着也无妨——引擎 scan_candidates 先试 `dog.`、再试 `dog`。从文本上
+/// 分不出缩写点与句号，所以交给词典来判。结果里的查询词显示 / 历史用
+/// [lookupDisplayTerm]（没被匹配用上的句点不出现在那里）。句首分支与
+/// [lookupEdgePunctuationRegex] 相同（[leadingPunctuationStripUnits] 的坐标不变）。与取词
+/// 脚本 selection.js 的 abbreviationPeriodAt 同一判据。
 String _stripEdgePunctuation(String s) {
   final Match? lead = lookupEdgePunctuationRegex.firstMatch(s);
   if (lead != null && lead.start == 0) s = s.substring(lead.end);
@@ -66,7 +66,7 @@ String _stripEdgePunctuation(String s) {
   final String body = s.substring(0, tail.start);
   final bool abbreviationPeriod =
       s.codeUnitAt(tail.start) == 0x2E /* . */ &&
-      _dottedAbbreviationEndRegex.hasMatch(body);
+      _abbreviationLetterEndRegex.hasMatch(body);
   return abbreviationPeriod ? '$body.' : body;
 }
 
@@ -87,6 +87,17 @@ String normalizeLookupTerm(String term) {
   s = _stripEdgePunctuation(s);
   s = s.replaceAll(_loneSurrogateRegex, ' ');
   return s;
+}
+
+/// 查词结果里给人看 / 记进历史的查询词：[normalizeLookupTerm] 留下的句尾缩写点（见
+/// [_stripEdgePunctuation]）只有被词头用上时才保留——[periodInHeadword] = 有结果整串
+/// 匹配到 [term]、且其词头本身以 `.` 收尾（`Calif.` / `Ph.D.`）。没用上（Yomitan 的
+/// `dog.` 落到 `dog`；MDX StripKey 下 `dog.` 比较时忽略句点命中 `dog`）就去掉，历史里
+/// 不出现 `dog.`。
+String lookupDisplayTerm(String term, {required bool periodInHeadword}) {
+  if (periodInHeadword || term.length < 2 || !term.endsWith('.')) return term;
+  final String body = term.substring(0, term.length - 1);
+  return _abbreviationLetterEndRegex.hasMatch(body) ? body : term;
 }
 
 /// 把取词方给的原文振假名区间（以清洗前的 [raw] 为坐标系）对齐到

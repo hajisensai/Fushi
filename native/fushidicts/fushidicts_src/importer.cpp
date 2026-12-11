@@ -35,6 +35,7 @@
 #include "json/meta_record.hpp"
 #include "json/yomitan_parser.hpp"
 #include "mdx/mdx_reader.hpp"
+#include "util/mdx_key_compare.hpp"
 #include "memory/memory.hpp"
 #include "stardict/stardict_reader.hpp"
 #include "hash/headword_index.hpp"
@@ -1706,6 +1707,13 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
           accumulator.emplace(sink->blobs);
           accumulator->reserve(meta.entry_count);
           write_description(sink->path, meta.description);
+          // 头部声明 StripKey 时记下键比较规则（查询端据此忽略标点空白比较键，见
+          // util/mdx_key_compare.hpp）。写失败只是这本按原键精确匹配，不让导入失败。
+          if (meta.strip_key &&
+              !fushi::mdx_key_compare::write(sink->path, {.strip_key = true,
+                                                          .case_sensitive = meta.key_case_sensitive})) {
+            FUSHI_LOGW("mdx_keys.flag: write failed, keys compare verbatim");
+          }
         });
 
     if (!accumulator) {

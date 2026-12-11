@@ -208,6 +208,12 @@ class DictionaryQuery {
   QueryScope make_scope(const ExcludedDictNames* excluded = nullptr) const;
 
   std::vector<TermResult> query_raw(const std::string& expression, const QueryScope& scope) const;
+  // MDX `StripKey="Yes"` 的键比较（util/mdx_key_compare.hpp）：只在声明了它的词典里，按
+  // 「忽略标点与空白（KeyCaseSensitive="No" 时再不分大小写）」找键与 [text] 相等、但
+  // 原样不等于 [text] 的词条（原样相等的由 query_raw 给出）。候选经 headwords.index
+  // 按 headword_fold 定位、再逐个用 mdx_strip_key 核对。没有这种词典时恒为空、不碰内存。
+  std::vector<TermResult> query_stripped(const std::string& text, const QueryScope& scope) const;
+  bool has_strip_key_dicts() const { return strip_key_dicts_ > 0; }
   void enrich_freq(TermResult& term, const QueryScope& scope) const;
   void enrich_pitch(TermResult& term, const QueryScope& scope) const;
   void materialize(TermResult& term) const;
@@ -244,6 +250,8 @@ class DictionaryQuery {
 
   static std::string decompress_glossary(const void* data, size_t size, const ZSTD_DDict_s* dict);
   std::vector<Dictionary> term_dicts_;
+  // term_dicts_ 里声明了 StripKey 且 headwords.index 可用的词典数。
+  size_t strip_key_dicts_ = 0;
   std::vector<Dictionary> freq_dicts_;
   std::vector<Dictionary> pitch_dicts_;
   std::vector<Dictionary> kanji_dicts_;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -8,8 +9,11 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
 /// 查「Ph.D.」整条查不到（ジーニアス英和 第6版 的 Yomitan 包里明明有词头 `Ph.D.`）：
 /// 查询串进引擎前 [normalizeLookupTerm] 把句尾的 `.` 当句号剥掉，引擎拿到的是
-/// `Ph.D`，候选前缀 Ph.D / Ph. / Ph 里没有 `Ph.D.`。U.S. / e.g. / a.m. 这类把句点收进
-/// 词头的点式缩写整类同病。
+/// `Ph.D`，候选前缀 Ph.D / Ph. / Ph 里没有 `Ph.D.`。U.S. / e.g. / a.m. 以及只有一段的
+/// Calif. / Col. 这类把句点收进词头的缩写整类同病。
+///
+/// 现在同 Yomitan：句尾那一个点留给引擎，候选由长到短，`Calif.` 命中词头 `Calif.`、
+/// `dog.` 落到 `dog`；结果里给人看 / 记历史的查询词只在点被匹配用上时才带点。
 ///
 /// 这里走真管线：[prepareLookupText]（app 与服务端共用的唯一入口）清洗后交给真原生
 /// 引擎。fushidicts_ffi 动态库是硬依赖（与其余 *_native_test 同一套加载规则），缺库
@@ -47,6 +51,7 @@ void main() {
         term('U.S.'),
         term('e.g.'),
         term('a.m.'),
+        term('Calif.'),
         term('dog'),
       ]),
     );
@@ -93,7 +98,31 @@ void main() {
     expect(lookup('“e.g.,”'), contains('e.g.'));
     // 取词串在缩写之后还带着后文：句中的点本来就不剥，照常命中。
     expect(lookup('Ph.D. in physics'), contains('Ph.D.'));
+    // 只有一段的缩写：词典只收带点写法。
+    expect(lookup('Calif.'), contains('Calif.'));
     // 普通句号收尾的词不受影响：dog. 仍命中 dog。
     expect(lookup('dog.'), contains('dog'));
+  });
+
+  test('abbreviation period: 结果的查询词只在句点被匹配用上时带点（历史 / 显示）', () async {
+    unawaited(
+      FushiDicts.schedule(EngineLoadSpec(termPaths: <String>[dictDir])),
+    );
+    await FushiDicts.loadPendingAsync();
+    Future<String?> searchTermOf(String raw) async {
+      final FushiLookupOutcome? outcome = await FushiDicts.lookup(
+        FushiLookupRequest(
+          text: prepareLookupText(raw).term,
+          maxResults: 16,
+          scanLength: 16,
+        ),
+      );
+      return outcome?.result?.searchTerm;
+    }
+
+    expect(await searchTermOf('dog.'), 'dog');
+    expect(await searchTermOf('Calif.'), 'Calif.');
+    expect(await searchTermOf('Ph.D.'), 'Ph.D.');
+    expect(await searchTermOf('dog'), 'dog');
   });
 }

@@ -1019,6 +1019,23 @@ void append_utf8(std::string& out, const std::u32string& text) {
 
 }  // namespace
 
+std::string mdx_strip_key(std::string_view key, bool case_sensitive) {
+  std::string valid;
+  if (!utf8::is_valid(key.begin(), key.end())) {
+    utf8::replace_invalid(key.begin(), key.end(), std::back_inserter(valid), 0xFFFD);
+    key = valid;
+  }
+  std::string out;
+  out.reserve(key.size());
+  for (auto it = key.begin(); it != key.end();) {
+    char32_t c = utf8::next(it, key.end());
+    if (is_fold_removed(c)) continue;
+    if (!case_sensitive) c = static_cast<char32_t>(utf8proc_tolower(static_cast<utf8proc_int32_t>(c)));
+    utf8::append(c, std::back_inserter(out));
+  }
+  return out;
+}
+
 std::string headword_fold(std::string_view key, bool* fell_back) {
   if (fell_back) *fell_back = false;
   // ASCII 快路：NFKC / 去变音 / 假名对 ASCII 都是恒等，只剩大小写与删 Z* / P*（类别
