@@ -4709,12 +4709,26 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var body = document.body;
     if (!body) return true;
     if (body.scrollHeight > 1) return false;
-    if (/\\S/.test(body.innerText || '')) return false;
+    // 这一条已被父页面收起时 frame 不渲染，innerText 退化成 textContent——会把 <script> 源码
+    // 当成文字，记录于是「不空」→ 重新显示 → 又量成空，来回翻转（BUG-6049）。不渲染时只数
+    // 脚本 / 样式之外的文字节点。
+    var rendered = document.documentElement.getClientRects().length > 0;
+    if (/\\S/.test(rendered ? (body.innerText || '') : renderableText(body))) return false;
     var media = body.querySelectorAll(MEDIA);
     for (var i = 0; i < media.length; i++) {
       if (media[i].getClientRects().length) return false;
     }
     return true;
+  }
+  function renderableText(root) {
+    var out = '';
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var parent = node.parentElement;
+      if (parent && parent.closest('script,style,template,noscript')) continue;
+      out += node.data;
+    }
+    return out;
   }
   var lastEmpty = null;
   // 按视口排版的内容（BUG-6052，物書堂转换版检索占位壳的结果面板：列表高度取
@@ -4770,6 +4784,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     reportHeight();
     try { new ResizeObserver(reportHeight).observe(document.documentElement); }
     catch (e) { setInterval(reportHeight, 500); }
+    // 已被收起的记录 frame 不渲染，ResizeObserver 不再触发；脚本晚填进内容时靠 DOM 变化重判，
+    // 记录才能重新显示出来（BUG-6049）。只在当前判为空时重判。
+    try {
+      new MutationObserver(function () { if (lastEmpty) reportHeight(); })
+        .observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
+    } catch (e) {}
   });
   window.addEventListener('load', reportHeight);
   window.addEventListener('error', function (event) {
