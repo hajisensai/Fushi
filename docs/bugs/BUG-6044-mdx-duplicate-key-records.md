@@ -1,4 +1,4 @@
-## BUG-6033 · MDX 同名多条记录：@@@LINK 只取目标首条、样式表只扫前 50 条，物書堂转换版查词出空壳且全书无样式
+## BUG-6044 · MDX 同名多条记录：@@@LINK 只取目标首条、样式表只扫前 50 条，物書堂转换版查词出空壳且全书无样式
 - **报告**：2026-12-10（用户：用 Fushi 验证 moopoint 物書堂 MDX 86 本的查询与渲染）
 - **真实性**：✅ 真 bug，两处都假定「同名只有一条 / 前几条有代表性」，与 MDict 允许同一 headword 多条记录、读者全部展示的行为不符：
   - `native/fushidicts/fushidicts_src/mdx/mdx_reader.cpp` `parse_streaming`：`target_index` 「Duplicate headwords keep the first」，`@@@LINK=` 只拿到目标 headword 的第一条记录。物書堂转换版同一 key 下先放 `<div data-mk-search-query><script src="monokakido-search.js">` 占位壳、再放正文，于是 `学习` → `学习 xuéxí` 只导入了占位壳（中日辞典三类查询全空）。

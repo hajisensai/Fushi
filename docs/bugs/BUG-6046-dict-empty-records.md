@@ -1,4 +1,4 @@
-## BUG-6036 · 同一 headword 下无可见内容的 MDX 记录（只有 script/link 的占位）在查词卡片里画成空的「1.」
+## BUG-6046 · 同一 headword 下无可见内容的 MDX 记录（只有 script/link 的占位）在查词卡片里画成空的「1.」
 - **报告**：2026-12-10（用户：物書堂转换版 MDX 每条前面多一个空的「1.」，要求隐藏无可见内容的记录）
 - **真实性**：✅ 真 bug，根因 `fushi/assets/popup/popup.js` 的 `createGlossarySection`：MDict 同一 headword 可以有多条记录，渲染时不论记录有没有可见内容一律占一个编号项。只含 `<script>` / `<link>` 的占位记录（脚本跑完也不产出内容）因此画成空的「1.」。
 - **[x] ① 已修复** — 渲染后判空，不认任何词典：

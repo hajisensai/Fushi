@@ -7,7 +7,7 @@
 
 - **黑名单**（`docs/agent/feature-blacklist.md`）：逐条核对，无冲突。本功能不做自动注音（竖排 / 横排只显示词典自带的 ruby）、不引入形态素分词器（翻阅的「前方一致」等是对键表做字符串匹配，查词模式的变形还原 + 最长匹配不动）、不接 AI。
 - **只按 MDict 通用规范 / 事实标准实现**：不为任何一家资源写特例（moopoint 物書堂转换版的 `data-mk-search-query` 占位壳、`monokakido-search/rows-*.js` 私有分类索引、`MONOKAKIDO:80:*` 内部键都不认）。通用 MDX 能稳定提供的分栏只有「词条」（键表）和「全文」（释义全文检索）；「惯用句 / 汉字 / 例句」分栏列为待决 D1。
-- **前置修复**：同一 headword 多条记录全部保留、`@@@LINK=` 解析到目标 headword 的全部记录。这一条在 `D:\fushi-wt\dict-render-survey` 分支上修（未提交改动：`native/fushidicts/fushidicts_src/mdx/mdx_reader.cpp` 的 `target_index` 改成一对多，配 `tests/mdx_duplicate_key_redirect_test.cpp`、`docs/bugs/BUG-6033-mdx-duplicate-key-records.md`）。本 spec 把它当前提，第 1 批开工前它应已合入 `develop`。
+- **前置修复**：同一 headword 多条记录全部保留、`@@@LINK=` 解析到目标 headword 的全部记录。这一条在 `D:\fushi-wt\dict-render-survey` 分支上修（未提交改动：`native/fushidicts/fushidicts_src/mdx/mdx_reader.cpp` 的 `target_index` 改成一对多，配 `tests/mdx_duplicate_key_redirect_test.cpp`、`docs/bugs/BUG-6044-mdx-duplicate-key-records.md`）。本 spec 把它当前提，第 1 批开工前它应已合入 `develop`。
 - **命名**：「浏览」模块（在线源）已占用 `browse`（`docs/agent/online-sources.md`）。为避免同词两义，本功能的代码名一律带词典前缀：Dart / i18n 用 `dictBrowse*` / `dict_browse_*`，原生用 `headwords_*`（按数据命名，不按功能命名）。合入时在 `docs/agent/naming.md` 加一行「词典翻阅 → `dictBrowse`（恒带 dict 前缀）」。英文词的最终选择见待决 D9。
 - **架构**：键表索引和 `key.index` 同属词典磁盘格式，放在已有 C++ 模块 `fushidicts` 里扩展（CLAUDE.md「已有 C++ 模块不改写」）；Dart 只发粗粒度命令、不持镜像状态。书签 / 历史是普通用户数据，走 Drift。
 
@@ -356,7 +356,7 @@ class DictBrowseHistory extends Table {
 
 每批独立可合、自带验证。原生批次的 ctest 用 `tests/CMakeLists.txt` 的 `add_fushi_test`；Dart 测试按 CLAUDE.md 定向跑（`dart tool/heavy.dart -- flutter test <文件> --no-pub`），判绿看退出码 + 实际执行数。
 
-**第 0 批（前提）**：BUG-6033（同名多记录 / `@@@LINK=` 一对多）合入 `develop`。
+**第 0 批（前提）**：BUG-6044（同名多记录 / `@@@LINK=` 一对多）合入 `develop`。
 
 **第 1 批：原生键表索引 + 前方 / 完全一致 + 相邻 + 分段 + 取记录**
 - `text_processor::headword_fold`、`hash/headword_index.{hpp,cpp}`（构建 / 读取）、导入时写出、`ensure_headword_index` 补建、`HeadwordBrowser` 的 Prefix / Exact / window / locate / sections / records、FFI + 守卫。

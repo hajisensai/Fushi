@@ -346,7 +346,7 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   assert.equal(frame.style.height, '200px');
   assert.equal(frame.hasAttribute('data-vertical'), false);
 
-  // 竖排释义（BUG-6034）：不跟内容高度，给固定阅读高度（视口六成、夹在 240–640）并打标记；
+  // 竖排释义（BUG-6045）：不跟内容高度，给固定阅读高度（视口六成、夹在 240–640）并打标记；
   // 转回横排撤标记、重新跟内容高度。
   const onMessage = vm.runInContext('__dictSandboxOnMessage', w.ctx);
   const send = (data) => onMessage({

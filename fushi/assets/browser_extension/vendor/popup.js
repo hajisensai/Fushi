@@ -4568,7 +4568,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     return false;
   }
   // 记录渲染完（含词典脚本的产出）仍没有可见文字、也没有图片 / 媒体 / 表单控件：父页面把
-  // 这一条连同它的序号收起（BUG-6036）。随内容变化重报，脚本稍后才填进内容也会再显示出来。
+  // 这一条连同它的序号收起（BUG-6046）。随内容变化重报，脚本稍后才填进内容也会再显示出来。
   var MEDIA = 'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe';
   // 没字、没媒体，且整体不占高度——只有背景色 / 边框的色块也是给人看的内容，不算空。
   function isEmpty() {
@@ -8284,7 +8284,7 @@ function __fushiRemoteDictGlyph() {
     return glyph;
 }
 
-// BUG-6036：MDict 一个 headword 下可以有多条记录，有的记录渲染出来什么都没有（只有
+// BUG-6046：MDict 一个 headword 下可以有多条记录，有的记录渲染出来什么都没有（只有
 // <script> / <link> 的占位记录）。照样画出来就是一个空的「1.」。这类记录连同序号收起；
 // 判据只看渲染结果有没有可见文字或媒体，不认任何词典。带脚本的记录先按静态副本判，
 // 沙箱跑完词典脚本后按它回报的 empty 更正（__dictSandboxHandleMessage）。
