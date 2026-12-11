@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-11T10:16:56Z",
+ "generatedAt": "2026-12-11T18:34:55Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0a998761aed8fa3ad4a9fa282db53c282b4d60ea",
-  "seq": 36989
+  "sha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
+  "seq": 37118
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "cc06488eda87b682542f6bae92292c978f29a299",
    "unknown": false,
    "publishedAt": "2026-12-11T10:16:34Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 36948,
    "prs": [
     5117
@@ -1414,10 +1414,16 @@
   }
  ],
  "pending": {
-  "headSha": "0a998761aed8fa3ad4a9fa282db53c282b4d60ea",
-  "headSeq": 36989,
-  "prs": [],
+  "headSha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
+  "headSeq": 37118,
+  "prs": [
+   5136
+  ],
   "direct": [
+   {
+    "sha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on deabdbf5b [skip ci]"
+   },
    {
     "sha": "0a998761aed8fa3ad4a9fa282db53c282b4d60ea",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on cc06488ed [skip ci]"
@@ -1426,16 +1432,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48848125856"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48848125929"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48848125929"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/48848125929"
    }
   }
  },
@@ -2358,6 +2368,15 @@
    "mergedAt": "2026-12-11T08:46:51Z",
    "additions": 12073,
    "deletions": 4074,
+   "labels": []
+  },
+  "5136": {
+   "number": 5136,
+   "title": "integ: 2026-12-11 批次 2（20 个 PR）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-11T18:30:52Z",
+   "additions": 49316,
+   "deletions": 11841,
    "labels": []
   }
  }
