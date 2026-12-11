@@ -155,16 +155,17 @@ pub(super) type ClassLine = (String, String, Option<i64>);
 pub(super) enum Pick<'a> {
     /// 全部寄存器活着的写入（缓存层、读命令的 `edits`）。
     All,
-    /// 只要 [pre]（原值键文本）与 [tracks]（规范键）都留下、且可能有值不同的并发写入的寄存器
-    /// （[Index::class_conflict_lines]）。
-    Conflicts {
+    /// 只要 [pre]（原值键文本）与 [tracks]（规范键）都留下的寄存器活着的写入（[Index::class_lines_picked]：读命令
+    /// `edits` 的 `key` / `prefix`、撤销校验、浏览只要几个键，缓存层只重算笔记行里由类型派生的列 `cache.rs`
+    /// [Index::refresh_note_keys]）：别的键不判、不读操作体、不拼行（字段正文几十 KB 的笔记只为一个键拼全部字段，删
+    /// 字段前数「有内容的笔记」一个 53 字段的类型 2.4 万条要十几秒）。
+    Keys {
         pre: &'a dyn Fn(&str) -> bool,
         tracks: &'a dyn Fn(&str) -> bool,
     },
-    /// 只要 [pre]（原值键文本）与 [tracks]（规范键）都留下的寄存器，各自按类判定活着的全部写入（行同 [Pick::All]）。
-    /// 缓存层只重算笔记行里由类型派生的列时只读那几个字段（`cache.rs` [Index::refresh_note_keys]）。同一寄存器参与判定
-    /// 的行与 [Pick::All] 逐条相同，行的上下文只回答「见没见过别的要的行」，寄存器内核在同一个键里判出的值不变。
-    Keys {
+    /// 只要 [pre]（原值键文本）与 [tracks]（规范键）都留下、且可能有值不同的并发写入的寄存器
+    /// （[Index::class_conflict_lines]）。
+    Conflicts {
         pre: &'a dyn Fn(&str) -> bool,
         tracks: &'a dyn Fn(&str) -> bool,
     },
@@ -735,6 +736,33 @@ impl<'t, 'c> Index<'t, 'c> {
         self.class_lines_by(kind, canon, &Pick::All, true, profile)
     }
 
+    /// [Index::class_lines_keyed]，只要规范键过 [keys] 的那些寄存器（[Pick::Keys]）。[pre] 先按原值键文本粗筛（归一前
+    /// 就能断定不要的键不去查别名表；必须对选中键的每种原值写法都放行——归一只换键里嵌的 ID，键的前缀不变，所以按前缀
+    /// 粗筛是安全的；拿不准就给 `|_| true`），[keys] 按规范键定夺。
+    ///
+    /// 与整类读的关系（调用方可依赖的契约，测试 `a_key_filtered_read_is_the_full_read_restricted_to_its_keys`）：出的行
+    /// 恰是整类读里键过 [keys] 的那些行，逐行相同，只有一处不同——不带旧戳的写入的上下文 `ctx.cloud` 只列**出的行**
+    /// 的 dot（[Index::edit_lines_as]：它回答「见没见过别的要的行」，要的行此时只是这几个键上的）。任意两条出的行之间
+    /// 「a 的上下文含不含 b 的 dot」与整类读逐对相同（这一问只看 a 的依赖 / 闭包与 b 的 dot，不看还要了哪些行），所以
+    /// 在出的行上算的一切——每个键的寄存器（支配、胜负、冲突只看同一个键上的行）、选中键之间的「与删除并发」——都与
+    /// 整类读再按键筛的结果相同；只有问「出的行见没见过没出的行」的调用方不能用它（目前没有：寄存器内核只在给它的行
+    /// 之间问）。
+    ///
+    /// 唯一可能不同的是坏数据：两个**不同**键上的写入归一后是同一个规范 dot（一次写入只写一个键，同一个 dot 的副本键
+    /// 必然相同）。整类读把它们并成一行（代表取操作号最小的，另一个键的写入不出），这里没选中代表那个键时照常出选中
+    /// 键上的那条。
+    pub(super) fn class_lines_picked(
+        &mut self,
+        kind: EntKind,
+        canon: &Ref,
+        pre: &dyn Fn(&str) -> bool,
+        keys: &dyn Fn(&str) -> bool,
+        profile: &str,
+    ) -> Result<(Vec<ClassLine>, i64), String> {
+        let pick = Pick::Keys { pre, tracks: keys };
+        self.class_lines_by(kind, canon, &pick, true, profile)
+    }
+
     /// 同步冲突（`cmd/reads.rs` 的 `conflict_edits`）要的：别名类 [canon] 里 [tracks] 圈定的规范键上**可能有值不同的
     /// 并发写入**的寄存器，各自按类判定活着的全部写入（行同 [Index::class_lines_keyed]）。只判这些键：别的键（笔记
     /// 字段正文等）不读操作体（BUG-3947 的教训，协议 3 在 SQL 里先按类别筛）。
@@ -836,7 +864,8 @@ impl<'t, 'c> Index<'t, 'c> {
             .collect();
         let renamed = Renamed::default();
         // 每个规范键各自判活着的，行最后一次拼：不带旧戳的写入的上下文回答的是「见没见过别的要的行」，要的行跨键算
-        // （笔记的「待裁决」看删除见没见过别的键上的内容修改，原值拼法也是整个实体一次拼）。
+        // （笔记的「待裁决」看删除见没见过别的键上的内容修改，原值拼法也是整个实体一次拼）。[Pick::Keys] 时要的行只是
+        // 选中键上的，上下文只列它们的 dot；出的行之间逐对的回答不变（[Index::class_lines_picked] 的契约）。
         let (mut ks, mut emit) = (Vec::new(), Vec::new());
         let mut keys: HashMap<i64, String> = HashMap::new();
         for (key, (mut rows, raw)) in groups {
@@ -3480,6 +3509,338 @@ mod tests {
                 // 实体口径（别名类成员）只来自表：表外的 ID 自成一类，`members` 不会给出不含它自己的类。
                 assert_eq!(ix.canonical(&r(s_f))?, r(s_f));
                 assert_eq!(ix.members(&r(s_f))?, vec![r(s_f)]);
+                Ok(())
+            })
+            .unwrap();
+        });
+    }
+
+    // ------------------------------------------------------------ 限键读（[Pick::Keys]）
+
+    /// 限键读的随机一步：(动作, 成员, 设备, 值, 依赖见过的 (设备, seq), 时刻)。动作 < [PICK_KEYS] 长度 = 写那个键
+    /// （偶数设备带旧戳：承袭日志，旧上下文见过依赖里的旧写入者），再往后两个是加 / 删标签。
+    type PickStep = (u8, u8, u8, u8, Vec<(u8, u8)>, u16);
+
+    /// 限键读的键池：同一个规范字段键的三种写法（两个带盐成员的字段 ID、规范字段 ID）、另一个字段、两个 `notDup/`、
+    /// 删除、所属牌组、旧式整列表 `tags` 寄存器。
+    fn pick_keys(w: &Twin) -> [String; 9] {
+        [
+            fkey(w.field[0]),
+            fkey(w.field[1]),
+            fkey(w.c_field),
+            fkey(id(0x77)),
+            "notDup/a".to_owned(),
+            "notDup/b".to_owned(),
+            KEY_DELETED.to_owned(),
+            "deck".to_owned(),
+            "tags".to_owned(),
+        ]
+    }
+
+    const KEY_DELETED: &str = "deleted";
+
+    fn arb_pick_steps() -> impl proptest::strategy::Strategy<Value = Vec<PickStep>> {
+        proptest::collection::vec(
+            (
+                0u8..11,
+                0u8..3,
+                0u8..3,
+                0u8..3,
+                proptest::collection::vec((0u8..3, 0u8..5), 0..4),
+                0u16..40,
+            ),
+            1..18,
+        )
+    }
+
+    /// 把 [steps] 落进一个带两份盐的库（[twin_ops]）：三个成员（两个带盐的笔记、规范笔记）同属一个别名类。
+    fn land_pick_steps(
+        t: &Truth<'_>,
+        ix: &mut Index<'_, '_>,
+        col: i64,
+        w: &Twin,
+        steps: &[PickStep],
+    ) {
+        let keys = pick_keys(w);
+        let members = [w.note[0], w.note[1], w.c_note];
+        feed(t, ix, col, 0xa1, &twin_ops(w));
+        let mut native_seq: BTreeMap<u8, u64> = BTreeMap::new();
+        let mut heritage_seq: BTreeMap<u8, u64> = BTreeMap::new();
+        let mut old_seq = [0i64; 3];
+        for (action, member, dev, v, deps, wall) in steps {
+            let member = members[*member as usize];
+            let action = *action as usize;
+            if action < keys.len() {
+                let key = &keys[action];
+                let value = match key.as_str() {
+                    KEY_DELETED if *v == 0 => Value::Null,
+                    KEY_DELETED => json!(900 + i64::from(*v)),
+                    "tags" => json!([format!("t{v}")]),
+                    _ => json!(format!("v{v}")),
+                };
+                if dev % 2 == 0 {
+                    // 带旧戳：旧写入者 w<dev>，旧上下文见过依赖里的旧写入者前几条。
+                    old_seq[*dev as usize] += 1;
+                    let vv: Map<String, Value> = deps
+                        .iter()
+                        .filter(|(_, s)| *s > 0)
+                        .map(|(d, s)| (format!("w{d}"), json!(s)))
+                        .collect();
+                    let st = stamp(
+                        &format!("w{dev}"),
+                        old_seq[*dev as usize],
+                        &json!({"vv": vv}).to_string(),
+                        i64::from(*wall),
+                    );
+                    let body = Body4::Edit(Edit4 {
+                        kind: EntKind::Note,
+                        entity: Key::Uuid(member),
+                        key: key.clone(),
+                        value: value.to_string(),
+                        stamp: Some(st),
+                        ..native_edit()
+                    });
+                    let d = 0xd0 + dev;
+                    let seq = heritage_seq.entry(d).or_default();
+                    *seq += 1;
+                    heritage(t, ix, col, op(d, *seq, 1, &[], &body));
+                    continue;
+                }
+                let body = edit(EntKind::Note, member, key, value);
+                native_step(t, ix, col, &mut native_seq, *dev, deps, *wall, &body);
+            } else {
+                let tag = format!("t{v}");
+                let body = if action == keys.len() {
+                    tag_add(member, &tag)
+                } else {
+                    tag_remove(member, &tag)
+                };
+                native_step(t, ix, col, &mut native_seq, *dev, deps, *wall, &body);
+            }
+        }
+    }
+
+    /// 原生设备 0xb<dev> 追加一条，依赖见过别的原生设备与承袭设备的前几条（可以超过对方现有的长度）。
+    #[allow(clippy::too_many_arguments)]
+    fn native_step(
+        t: &Truth<'_>,
+        ix: &mut Index<'_, '_>,
+        col: i64,
+        seqs: &mut BTreeMap<u8, u64>,
+        dev: u8,
+        deps: &[(u8, u8)],
+        wall: u16,
+        body: &Body4,
+    ) {
+        let d = 0xb0 + dev;
+        let mut seen: Vec<(u8, u64)> = Vec::new();
+        for &(o, s) in deps.iter().filter(|(_, s)| *s > 0) {
+            seen.push((0xd0 + o, u64::from(s)));
+            if o != dev {
+                seen.push((0xb0 + o, u64::from(s)));
+            }
+        }
+        let seq = seqs.entry(d).or_default();
+        *seq += 1;
+        native(t, ix, col, &op(d, *seq, 200 + i64::from(wall), &seen, body));
+    }
+
+    type Rows = Vec<(String, String, Option<i64>)>;
+
+    /// 一种限键读的筛法（规范键 → 要不要）。
+    type KeyFilter = Box<dyn Fn(&str) -> bool>;
+
+    /// 行的 (键, 行对象, 服务器时刻)；[restrict] = 不带旧戳的写入的 `ctx.cloud` 只留这些行自己的 dot（限键读的契约）。
+    fn pick_view(rows: &Rows, restrict: bool) -> Vec<(String, Value, Option<i64>)> {
+        let parsed: Vec<Value> = rows
+            .iter()
+            .map(|(_, j, _)| serde_json::from_str(j).unwrap())
+            .collect();
+        let dots: BTreeSet<(String, i64)> = parsed
+            .iter()
+            .map(|v| {
+                (
+                    v["w"].as_str().unwrap().to_owned(),
+                    v["s"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        rows.iter()
+            .zip(parsed)
+            .map(|((f, _, st), mut v)| {
+                if let Some(Value::Object(cloud)) = v.pointer_mut("/ctx/cloud").filter(|_| restrict)
+                {
+                    cloud.retain(|w, seqs| {
+                        let xs = seqs.as_array_mut().unwrap();
+                        xs.retain(|q| dots.contains(&(w.clone(), q.as_i64().unwrap())));
+                        !xs.is_empty()
+                    });
+                }
+                (f.clone(), v, *st)
+            })
+            .collect()
+    }
+
+    fn pick_stored(rows: &Rows) -> Vec<crate::registers::StoredEdit<'_>> {
+        rows.iter()
+            .map(|(_, j, st)| (j.as_str(), *st, None))
+            .collect()
+    }
+
+    /// 限键读（[Index::class_lines_picked]，读命令 `edits {key | prefix}` 走的 `cmd/mod.rs` `edit_rows_where`）= 整类读
+    /// 再按键筛：逐行相同，只差不带旧戳的写入的 `ctx.cloud` 只列出的行的 dot；在出的行上算的寄存器裁决（每个键的未被
+    /// 支配者、胜者、冲突、可见败者）与「与删除并发」逐项相同，每个选中键的生效值与整类读相同；合成 `tags` 行只在选中
+    /// `tags` 时出。随机写入跨三个别名成员、同一规范键的三种写法、带旧戳与不带旧戳、跨键的依赖、删除与并发修改、标签。
+    #[test]
+    fn a_key_filtered_read_is_the_full_read_restricted_to_its_keys() {
+        use crate::store::gen4::cmd::{edit_rows, edit_rows_where};
+        use proptest::test_runner::{Config, RngAlgorithm, TestCaseError, TestRng, TestRunner};
+        use std::cell::Cell;
+        let w = twin();
+        // 覆盖面：上下文真被收窄过的读、有「与删除并发」的读、有冲突的读（随机数固定，见下）。
+        let (narrowed, concurrent, conflicted) = (Cell::new(0), Cell::new(0), Cell::new(0));
+        let check = |steps: Vec<PickStep>| -> Result<(), TestCaseError> {
+            with(|t, col| {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    land_pick_steps(t, &mut ix, col, &w, &steps);
+                    ix.settle()?;
+                    let c_field = fkey(w.c_field);
+                    for id in [w.note[1], w.c_note] {
+                        let full = edit_rows(t, &mut ix, EntKind::Note, &r(id), "")?;
+                        let mut filters: Vec<(String, KeyFilter)> = Vec::new();
+                        let mut single: BTreeSet<String> =
+                            full.iter().map(|(f, _, _)| f.clone()).collect();
+                        single.extend(["tags", "nope", KEY_DELETED].map(str::to_owned));
+                        single.insert(c_field.clone());
+                        for k in single {
+                            let kk = k.clone();
+                            filters.push((format!("key {k}"), Box::new(move |f| f == kk)));
+                        }
+                        for p in ["notDup/", "f/"] {
+                            filters
+                                .push((format!("prefix {p}"), Box::new(move |f| f.starts_with(p))));
+                        }
+                        let (a, b) = (c_field.clone(), c_field.clone());
+                        filters.push((
+                            "deleted + field".to_owned(),
+                            Box::new(move |f| f == KEY_DELETED || f == a),
+                        ));
+                        filters.push((
+                            "deleted + tags + notDup/a + field".to_owned(),
+                            Box::new(move |f| {
+                                [KEY_DELETED, "tags", "notDup/a"].contains(&f) || f == b
+                            }),
+                        ));
+                        filters.push(("everything".to_owned(), Box::new(|_| true)));
+                        for (name, keep) in &filters {
+                            let got = edit_rows_where(
+                                t,
+                                &mut ix,
+                                EntKind::Note,
+                                &r(id),
+                                "",
+                                Some(keep.as_ref()),
+                            )?;
+                            let want: Rows =
+                                full.iter().filter(|(f, _, _)| keep(f)).cloned().collect();
+                            assert!(got.iter().all(|(f, _, _)| keep(f)), "{name}");
+                            assert_eq!(
+                                got.iter().any(|(f, _, _)| f == "tags"),
+                                keep("tags") && full.iter().any(|(f, _, _)| f == "tags"),
+                                "{name}: the synthetic tags row only when admitted"
+                            );
+                            assert_eq!(pick_view(&got, false), pick_view(&want, true), "{name}");
+                            if pick_view(&want, false) != pick_view(&want, true) {
+                                narrowed.set(narrowed.get() + 1);
+                            }
+                            let report = crate::registers::registers_report(&pick_stored(&got))?;
+                            if report["concurrentWithDelete"]
+                                .as_array()
+                                .is_some_and(|x| !x.is_empty())
+                            {
+                                concurrent.set(concurrent.get() + 1);
+                            }
+                            if report["regs"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|r| r[2] == json!(true))
+                            {
+                                conflicted.set(conflicted.get() + 1);
+                            }
+                            if name == "everything" {
+                                assert_eq!(got, full, "an admit-all filter is the full read");
+                            }
+                            assert_eq!(
+                                crate::registers::registers_report(&pick_stored(&got))?,
+                                crate::registers::registers_report(&pick_stored(&want))?,
+                                "{name}"
+                            );
+                            for (f, _, _) in &got {
+                                assert_eq!(
+                                    crate::registers::register_value(&pick_stored(&got), f)?,
+                                    crate::registers::register_value(&pick_stored(&full), f)?,
+                                    "{name}: value of {f}"
+                                );
+                            }
+                        }
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            });
+            Ok(())
+        };
+        // 固定随机数：覆盖面断言每次跑都成立（不随种子时有时无）。
+        let mut runner = TestRunner::new_with_rng(
+            Config::with_cases(160),
+            TestRng::deterministic_rng(RngAlgorithm::ChaCha),
+        );
+        runner.run(&arb_pick_steps(), check).unwrap();
+        let cover = (narrowed.get(), concurrent.get(), conflicted.get());
+        assert!(
+            cover.0 > 0 && cover.1 > 0 && cover.2 > 0,
+            "coverage {cover:?}"
+        );
+    }
+
+    /// 限键读只读选中键的值：一条笔记三个字段都有正文，只要一个键时只读一条写入的值（[cost::VALUE_READS]），不限键
+    /// 时三条都读；不选 `tags` 时不拼合成 `tags` 行。
+    #[test]
+    fn a_key_filtered_read_reads_only_the_picked_values() {
+        use crate::store::gen4::cmd::{edit_rows, edit_rows_where};
+        use crate::store::gen4::derive::cost;
+        let w = twin();
+        with(|t, col| {
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                feed(t, &mut ix, col, 0xa1, &twin_ops(&w));
+                let fields = [fkey(w.c_field), fkey(id(0x77)), fkey(id(0x78))];
+                let mut bodies: Vec<Body4> = fields
+                    .iter()
+                    .map(|f| edit(EntKind::Note, w.c_note, f, json!("正文")))
+                    .collect();
+                bodies.push(tag_add(w.c_note, "t"));
+                feed(t, &mut ix, col, 0xb1, &bodies);
+                ix.settle()?;
+                let n = r(w.c_note);
+                let before = cost::get(&cost::VALUE_READS);
+                let full = edit_rows(t, &mut ix, EntKind::Note, &n, "")?;
+                assert_eq!(cost::get(&cost::VALUE_READS) - before, 3);
+                assert_eq!(full.len(), 4, "three fields and the tags row");
+                let before = cost::get(&cost::VALUE_READS);
+                let one = edit_rows_where(
+                    t,
+                    &mut ix,
+                    EntKind::Note,
+                    &n,
+                    "",
+                    Some(&|f: &str| f == fields[1]),
+                )?;
+                assert_eq!(cost::get(&cost::VALUE_READS) - before, 1);
+                assert_eq!(one.len(), 1);
+                assert_eq!(one[0].0, fields[1]);
                 Ok(())
             })
             .unwrap();

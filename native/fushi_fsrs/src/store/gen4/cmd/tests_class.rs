@@ -1568,3 +1568,132 @@ fn real_db_conflict_edits_bench() {
         new_scoped.len()
     );
 }
+
+/// 真库基准（BUG-6042）：笔记最多的那个笔记类型上，只要一个字段键 / 一个前缀的 `read edits`（Dart 删字段前数「有内容的
+/// 笔记」`notesWithFieldContent`、查重 `notDup/`）与修前的口径（每条笔记按类拼全部键的行再按键筛）各要多久，并对拍
+/// 每条笔记每个选中键的生效值逐个相同。
+///
+/// ```text
+/// FUSHI_G4_BENCH_DB=<副本> cargo test --profile quick --lib real_db_key_filtered_edits_bench -- --ignored --nocapture
+/// ```
+#[test]
+#[ignore = "needs FUSHI_G4_BENCH_DB (a copy of a real gen4 library)"]
+fn real_db_key_filtered_edits_bench() {
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+
+    use crate::registers::register_value;
+    use crate::store::gen4::derive::Ref;
+    use crate::store::gen4::schema;
+
+    let path = std::env::var("FUSHI_G4_BENCH_DB").expect("FUSHI_G4_BENCH_DB");
+    let conn = schema::open(std::path::Path::new(&path)).unwrap();
+    let t = Truth::new(&conn);
+    let col: i64 = conn
+        .query_row("SELECT MIN(col) FROM collections", [], |r| r.get(0))
+        .unwrap();
+    let typ: Ref = conn
+        .query_row(
+            "SELECT note_type_id FROM notes WHERE col = ?1 AND deleted_at IS NULL \
+             GROUP BY note_type_id ORDER BY COUNT(*) DESC LIMIT 1",
+            [col],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut stmt = conn
+        .prepare("SELECT id FROM notes WHERE col = ?1 AND note_type_id = ?2 AND deleted_at IS NULL")
+        .unwrap();
+    let notes: Vec<Ref> = stmt
+        .query_map(rusqlite::params![col, typ], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let ids: Vec<String> = notes.iter().map(Ref::text).collect();
+    // 第一条笔记的第一个字段键（按类拼行的键已是规范形）。
+    let mut ix = Index::new(&t, col);
+    let first = ix
+        .in_read_pass(|ix| super::edit_rows(&t, ix, EntKind::Note, &notes[0], ""))
+        .unwrap();
+    let field = first
+        .iter()
+        .map(|r| r.0.clone())
+        .find(|f| f.starts_with("f/"))
+        .expect("a field key");
+    println!(
+        "BENCH type {} notes {} key {field}",
+        typ.text(),
+        notes.len()
+    );
+    // 同 Dart `_keyValues` / `noteFieldKeyPrefixValues`：每块 500 条一次读。
+    type Values = BTreeMap<(String, String), Value>;
+    let values_of = |rows: &[(String, String, Option<i64>)], e: &str, out: &mut Values| {
+        let stored: Vec<crate::registers::StoredEdit<'_>> = rows
+            .iter()
+            .map(|(_, j, st)| (j.as_str(), *st, None))
+            .collect();
+        let keys: BTreeSet<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        for k in keys {
+            out.insert(
+                (e.to_owned(), k.to_owned()),
+                register_value(&stored, k).unwrap(),
+            );
+        }
+    };
+    for (label, filter) in [
+        ("key", json!({"key": field})),
+        ("prefix notDup/", json!({"prefix": "notDup/"})),
+    ] {
+        let started = Instant::now();
+        let mut new = Values::new();
+        let mut n_rows = 0usize;
+        for chunk in ids.chunks(500) {
+            let mut req = json!({"q": "edits", "kind": "note", "ids": chunk});
+            for (k, v) in filter.as_object().unwrap() {
+                req[k] = v.clone();
+            }
+            let rows = read(&t, col, req).1;
+            n_rows += rows.len();
+            let mut by: BTreeMap<String, Vec<(String, String, Option<i64>)>> = BTreeMap::new();
+            for r in rows {
+                let f = serde_json::from_str::<Value>(&r[1]).unwrap()["f"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                by.entry(r[0].clone())
+                    .or_default()
+                    .push((f, r[1].clone(), r[2].parse().ok()));
+            }
+            for (e, rows) in by {
+                values_of(&rows, &e, &mut new);
+            }
+        }
+        let new_ms = started.elapsed().as_millis();
+        // 修前口径：每条笔记按类拼全部键的行，再按键筛（同一趟只读按类读）。
+        let keep = |f: &str| match filter.get("key") {
+            Some(k) => k == f,
+            None => f.starts_with("notDup/"),
+        };
+        let started = Instant::now();
+        let mut old = Values::new();
+        let mut ix = Index::new(&t, col);
+        ix.in_read_pass(|ix| {
+            for n in &notes {
+                let rows: Vec<(String, String, Option<i64>)> =
+                    super::edit_rows(&t, ix, EntKind::Note, n, "")?
+                        .into_iter()
+                        .filter(|r| keep(&r.0))
+                        .collect();
+                values_of(&rows, &n.text(), &mut old);
+            }
+            Ok(())
+        })
+        .unwrap();
+        let old_ms = started.elapsed().as_millis();
+        println!(
+            "BENCH {label}: new {new_ms} ms ({n_rows} rows, {} values), old {old_ms} ms ({} values)",
+            new.len(),
+            old.len()
+        );
+        assert_eq!(new, old, "{label}: per-key values differ");
+    }
+}

@@ -20,9 +20,10 @@
 //!   （`schema.rs`，只收种类 6 的行）按设备的主键区间读；再并上迁移时照搬的本机表 `checkpoints`（`carry.rs`：协议 3
 //!   `sync2_checkpoints` 的行），同一个 (设备, seq) 只出一次、以真相层为准。只读本机表会漏掉换代之后新写 / 新收的还原点。
 //! - **撤销校验**：判据只有一份（`registers::undo_verdict`）。「那次写入」按 dot（设备, seq）从真相层取
-//!   （[Truth::key_of] → [body_of]），现存记录是这个别名类在这个规范键上活着的修改行（[super::edit_rows]，笔记的 `tags`
-//!   是同一份合成行）。「唯一活着的那条因果上见没见过那次写入」不读行里的 `ctx`（不带旧戳的写入的投影上下文只覆盖别的
-//!   要输出的行，`derive.rs` `edit_lines_as`），按那条写入的依赖与旧闭包从真相层答（[Index::class_write_sees]）。
+//!   （[Truth::key_of] → [body_of]），现存记录是这个别名类在这个规范键上活着的修改行（[super::edit_rows_where] 只拼
+//!   这个键，笔记的 `tags` 是同一份合成行）。「唯一活着的那条因果上见没见过那次写入」不读行里的 `ctx`（不带旧戳的
+//!   写入的投影上下文只覆盖别的要输出的行，`derive.rs` `edit_lines_as`），按那条写入的依赖与旧闭包从真相层答
+//!   （[Index::class_write_sees]）。
 //!
 //! # 与协议 3 的差别（都是按类 D24 带来的）
 //!
@@ -41,7 +42,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 
 use super::writes::conflict_id;
-use super::{edit_rows, profile_of, ref_of, snapshot};
+use super::{edit_rows_where, profile_of, ref_of, snapshot};
 use crate::gen4::op::{Body4, KIND_CHECKPOINT};
 use crate::registers::{StoredEdit, UndoTarget, register_value, undo_verdict};
 use crate::store::gen4::derive::{Index, Ref, body_of};
@@ -204,12 +205,13 @@ fn check_item(
     let key = it["f"].as_str().ok_or("undo_check: missing f")?;
     let canon = ix.canonical(&ref_of(entity))?;
     let ckey = ix.canonical_key(key)?;
-    // 这个类在这个规范键上活着的修改行（行 JSON 已是规范形）。
-    let rows: Vec<(String, Option<i64>)> = edit_rows(t, ix, kind, &canon, profile)?
-        .into_iter()
-        .filter(|(f, _, _)| *f == ckey)
-        .map(|(_, json, st)| (json, st))
-        .collect();
+    // 这个类在这个规范键上活着的修改行（行 JSON 已是规范形）。只判、只拼这一个键（[edit_rows_where]）：判据
+    // （[undo_verdict]）只看这个键的寄存器，别的字段的正文不读。
+    let rows: Vec<(String, Option<i64>)> =
+        edit_rows_where(t, ix, kind, &canon, profile, Some(&|f: &str| f == ckey))?
+            .into_iter()
+            .map(|(_, json, st)| (json, st))
+            .collect();
     let items: Vec<StoredEdit<'_>> = rows.iter().map(|(j, s)| (j.as_str(), *s, None)).collect();
     // 那次写入：按 dot 从真相层取（活着的行里可能早已没有它）。
     let ours: Option<(String, i64, Value)> = match (it["w"].as_str(), it["s"].as_i64()) {

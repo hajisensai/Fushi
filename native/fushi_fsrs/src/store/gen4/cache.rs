@@ -121,7 +121,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 
-use super::class::{Pick, builtin_template_members};
+use super::class::builtin_template_members;
 use super::derive::{Index, R_LIVE, Ref, Reg, Settled, body_of};
 use super::schema::sql;
 use crate::anki_import_rules::derived_log_hlc;
@@ -1757,10 +1757,6 @@ impl<'t, 'c> Index<'t, 'c> {
                 .collect();
             let pre = |k: &str| k.starts_with("f/");
             let tracks = |k: &str| want.contains(k);
-            let pick = Pick::Keys {
-                pre: &pre,
-                tracks: &tracks,
-            };
             let rows: Vec<(Ref, caches::NoteKeys)> = {
                 let mut stmt = self
                     .t
@@ -1790,7 +1786,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     continue;
                 }
                 // 身份记录没了 / 不成形的笔记上一次收尾已经删了它的行（这一批才变的在 [skip] 里），这里不读身份记录。
-                let (lines, _) = self.class_lines_by(EntKind::Note, &n, &pick, true, "")?;
+                let (lines, _) = self.class_lines_picked(EntKind::Note, &n, &pre, &tracks, "")?;
                 let stored: Vec<StoredEdit<'_>> = lines
                     .iter()
                     .map(|(_, j, s)| (j.as_str(), *s, None))
