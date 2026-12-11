@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "استعادة النسخة الاحتياطية؟",
   "backup_import_contents_hint": "ألغِ تحديد عنصر لتخطيه.",
   "backup_import_contents_title": "تحتوي هذه النسخة الاحتياطية على",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "فشل استيراد النسخة الاحتياطية: $message",
   "backup_import_hint": "استعادة من ملف نسخة احتياطية. سيُعاد تشغيل التطبيق.",
   "backup_import_invalid": "ملف نسخة احتياطية غير صالح",

@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Khôi phục bản sao lưu?",
   "backup_import_contents_hint": "Bỏ chọn mục để bỏ qua.",
   "backup_import_contents_title": "Bản sao lưu này chứa",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Nhập bản sao lưu thất bại: $message",
   "backup_import_hint": "Khôi phục từ tệp sao lưu. Ứng dụng sẽ khởi động lại.",
   "backup_import_invalid": "Tệp sao lưu không hợp lệ",

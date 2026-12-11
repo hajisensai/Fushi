@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Back-up herstellen?",
   "backup_import_contents_hint": "Vink een item uit om het over te slaan.",
   "backup_import_contents_title": "Deze back-up bevat",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Back-up importeren mislukt: $message",
   "backup_import_hint": "Herstel vanuit een back-upbestand. De app wordt opnieuw gestart.",
   "backup_import_invalid": "Ongeldig back-upbestand",

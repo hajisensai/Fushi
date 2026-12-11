@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "恢复备份？",
   "backup_import_contents_hint": "取消勾选某项即可跳过它。",
   "backup_import_contents_title": "此备份包含",
+  "backup_import_export_running": "正在创建备份，请等它完成后再试。",
   "backup_import_failed": "备份导入失败：$message",
   "backup_import_hint": "从备份文件恢复。应用将会重启。",
   "backup_import_invalid": "无效的备份文件",

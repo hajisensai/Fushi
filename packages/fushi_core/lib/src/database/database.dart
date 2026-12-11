@@ -48,6 +48,7 @@ import 'migrations/v183/retired_pref_families.dart'
     show RetiredPrefSlice, retiredPrefWriteError, v183RetiredPrefFamilyOf;
 import 'migrations/v183/h1_progress.dart' show createVideoProgressRowTrigger;
 import 'migrations/v183/runner.dart';
+import 'migrations/v183/segment.dart' show V183UpgradeBusyException;
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
@@ -1034,8 +1035,14 @@ LazyDatabase _openDb(
   return LazyDatabase(() async {
     await _rejectPreRenameDatabase(dbDirectory);
     // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的旧快照：持升级锁补完、收编（换回来的库
-    // 要在任何连接之前就位）。只有主进程动文件。
-    if (isMainProcess) await RestorePointStore(dbDirectory).settleBeforeOpen();
+    // 要在任何连接之前就位）。只有主进程动文件；别的进程（`:popup`）见到回滚日志就拒绝开库——
+    // 活库这时可能正躺在回滚前还原点里，在原处开库会建一个空库。
+    final RestorePointStore restorePoints = RestorePointStore(dbDirectory);
+    if (isMainProcess) {
+      await restorePoints.settleBeforeOpen();
+    } else if (restorePoints.hasPendingRollback) {
+      throw const V183UpgradeBusyException(kDatabaseRollbackStepId);
+    }
     final DatabaseConnection connection = await _openFushiDatabase(
       File(p.join(dbDirectory, fushiDatabaseFileName)),
       allowSidecarDelete: isMainProcess,

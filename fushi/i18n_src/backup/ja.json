@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "バックアップを復元しますか？",
   "backup_import_contents_hint": "スキップする項目のチェックを外してください。",
   "backup_import_contents_title": "このバックアップの内容",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "バックアップの読み込みに失敗しました: $message",
   "backup_import_hint": "バックアップファイルから復元します。アプリが再起動します。",
   "backup_import_invalid": "無効なバックアップファイルです",

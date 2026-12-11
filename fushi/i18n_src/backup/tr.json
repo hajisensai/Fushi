@@ -50,6 +50,7 @@
   "backup_import_confirm_title": "Yedek Geri Yüklensin mi?",
   "backup_import_contents_hint": "Atlamak istediğiniz öğenin işaretini kaldırın.",
   "backup_import_contents_title": "Bu yedek şunları içeriyor",
+  "backup_import_export_running": "A backup is being created. Try again when it finishes.",
   "backup_import_failed": "Yedek içe aktarılamadı: $message",
   "backup_import_hint": "Bir yedek dosyasından geri yükle. Uygulama yeniden başlatılacak.",
   "backup_import_invalid": "Geçersiz yedek dosyası",

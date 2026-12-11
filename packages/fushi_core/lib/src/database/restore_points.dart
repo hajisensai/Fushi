@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../storage/root_registry.dart' show computeWithRoots;
+import '../utils/backup_retention.dart';
 import '../utils/fushi_debug_print.dart';
 import 'database.dart'
     show FushiDatabase, fushiDatabaseFileName, kMinSupportedSchemaVersion;
@@ -53,6 +54,31 @@ const int kRestorePointKeepPreUpdate = 3;
 /// 每个库保留的回滚前还原点数。
 const int kRestorePointKeepPreRollback = 3;
 
+/// 操作前还原点（覆盖下载、复习迁移、从还原点页「替换」之前）**每个 `reason`** 保留的最新份数。
+/// 按 reason 分开算：同步对比跑上几次不会把「Anki 迁移之前」那份挤掉（D6 的承诺）。
+const int kRestorePointKeepPreOperation = 5;
+
+/// 个别 reason 的保留份数（不在表里的用 [kRestorePointKeepPreOperation]）。
+const Map<String, int> kRestorePointKeepPreOperationByReason = <String, int>{};
+
+/// 定时还原点的保留（D3）：48 小时内全留，之后 7 天每天、4 周每周、3 个月每月各留最新一份，
+/// 总大小不超过 1 GiB（从最旧的定时还原点删起）。最新一份永远留。
+///
+/// 上限是拍板 `pr4463-chain` ⑤ 改的（PR 原为 5 GB，对手机偏大）：先取 1 GiB；「按可用空间的
+/// 10% 再收紧」要等 #4475 的剩余空间探测落地后接到同一处，不在这里另写一套空间查询。
+const BackupRetentionPolicy kRestorePointScheduledRetention =
+    BackupRetentionPolicy(
+      keepMinimum: 1,
+      keepAllWithin: Duration(hours: 48),
+      dailyDays: 7,
+      weeklyWeeks: 4,
+      monthlyMonths: 3,
+      maxTotalBytes: 1024 * 1024 * 1024,
+    );
+
+/// 定时还原点里的整包备份文件名（与手动导出同一格式的 zip）。
+const String kRestorePointArchiveFileName = 'backup.zip';
+
 /// 回滚进度日志（崩溃恢复用）。
 const String kRestorePointRollbackJournalFileName = 'rollback_pending.json';
 
@@ -69,12 +95,19 @@ const String _kRollbackTmpSuffix = '.rollback-tmp';
 /// 活库的侧车；回滚时随活库一起挪走（先挪侧车、最后挪主文件）。
 const List<String> _kSidecarSuffixes = <String>['-wal', '-shm', '-journal'];
 
-/// 还原点的种类（`scheduled` / `forced` 留给第二期）。
+/// 还原点的种类。
 enum RestorePointKind {
+  /// 主库 / 复习库迁移之前的原始库快照（第一期）。
   preUpdate('pre_update'),
+
+  /// 回滚 / 替换之前被换下来的活库（回滚本身可撤销）。
   preRollback('pre_rollback'),
+
+  /// 定时备份：一份整包备份 zip（[kRestorePointArchiveFileName]），内容按用户勾选的类别。
   scheduled('scheduled'),
-  forced('forced');
+
+  /// 有破坏性的操作之前强制拍的原始库快照（元数据 `reason` 写明是哪个操作）。
+  preOperation('pre_operation');
 
   const RestorePointKind(this.wire);
 
@@ -126,6 +159,28 @@ class RestorePointFile {
   };
 }
 
+/// [kind] 这类还原点的写入方会往点目录里放的文件名（[database] 是点的主库）：
+/// - 更新前：主库快照；
+/// - 回滚前：回滚第 1 步搬进来的活库与它的旁路文件；
+/// - 定时：备份归档；
+/// - 操作前：主库 / 复习库快照（给了哪个写哪个）。
+List<String> _restorePointFileNamesOf(
+  RestorePointKind kind,
+  RestorePointDatabase database,
+) => switch (kind) {
+  RestorePointKind.preUpdate => <String>[database.fileName],
+  RestorePointKind.preRollback => <String>[
+    database.fileName,
+    for (final String suffix in _kSidecarSuffixes)
+      '${database.fileName}$suffix',
+  ],
+  RestorePointKind.scheduled => const <String>[kRestorePointArchiveFileName],
+  RestorePointKind.preOperation => <String>[
+    for (final RestorePointDatabase db in RestorePointDatabase.values)
+      db.fileName,
+  ],
+};
+
 /// 还原点目录 [directory] 里写入方放进去的文件 [names] 的清单（按名字排序，不在盘上的跳过）。
 ///
 /// 清单只认写入方自己写的那几个名字、逐个取大小，不列目录：点目录里的文件是写入方定的，
@@ -159,6 +214,11 @@ class RestorePoint {
     required this.toSchema,
     required this.files,
     this.appVersion,
+    this.reason,
+    this.categories,
+    this.excludedCategories,
+    this.includesSrsMedia,
+    this.fullDatabase,
   });
 
   /// 目录名。
@@ -180,6 +240,23 @@ class RestorePoint {
   final String? appVersion;
   final List<RestorePointFile> files;
 
+  /// 操作前还原点：是哪个操作之前拍的（`sync_download` / `srs_migration` / `replace` …）。
+  final String? reason;
+
+  /// 定时还原点：备份里带了哪些类别（`BackupCategory.name`）；其它种类为 null。
+  final List<String>? categories;
+
+  /// 定时还原点：用户没勾的类别。
+  final List<String>? excludedCategories;
+
+  /// 定时还原点：复习媒体（卡片图片 / 音频）有没有随包（D2，默认不带）。
+  final bool? includesSrsMedia;
+
+  /// 定时还原点：zip 里的主库是不是整库（不按类别剥行；用户 2026-11-25 拍板）。整库点的
+  /// [categories] / [excludedCategories] 只说明哪些**文件树**随包，库里的数据一律都在。
+  /// 老的定时点为 null（按类别剥过行）。
+  final bool? fullDatabase;
+
   DateTime get createdAt =>
       DateTime.fromMillisecondsSinceEpoch(createdAtMs, isUtc: true);
 
@@ -189,6 +266,18 @@ class RestorePoint {
 
   /// 快照主文件的路径（与活库同名）。
   String get snapshotPath => p.join(directory, database.fileName);
+
+  /// [db] 的原始库快照路径（操作前还原点可能同时带主库与复习库）；不在这个点里返回 null。
+  String? rawDatabasePath(RestorePointDatabase db) {
+    if (!files.any((RestorePointFile f) => f.name == db.fileName)) return null;
+    return p.join(directory, db.fileName);
+  }
+
+  /// 整包备份 zip 的路径（定时还原点）；没有返回 null。
+  String? get archivePath =>
+      files.any((RestorePointFile f) => f.name == kRestorePointArchiveFileName)
+      ? p.join(directory, kRestorePointArchiveFileName)
+      : null;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'format': kRestorePointFormat,
@@ -201,6 +290,11 @@ class RestorePoint {
     'files': <Map<String, Object?>>[
       for (final RestorePointFile f in files) f.toJson(),
     ],
+    if (reason != null) 'reason': reason,
+    if (categories != null) 'categories': categories,
+    if (excludedCategories != null) 'excludedCategories': excludedCategories,
+    if (includesSrsMedia != null) 'srsMedia': includesSrsMedia,
+    if (fullDatabase != null) 'fullDatabase': fullDatabase,
   };
 
   /// 解析 [directory] 里的元数据；缺字段 / 不认识的种类 / 读不了返回 null（当作不完整）。
@@ -227,6 +321,15 @@ class RestorePoint {
         return null;
       }
       final Object? app = raw['appVersion'];
+      final Object? reason = raw['reason'];
+      final Object? srsMedia = raw['srsMedia'];
+      final Object? fullDb = raw['fullDatabase'];
+      List<String>? strings(Object? v) => v is List<Object?>
+          ? <String>[
+              for (final Object? e in v)
+                if (e is String) e,
+            ]
+          : null;
       return RestorePoint(
         id: p.basename(directory),
         directory: directory,
@@ -246,6 +349,11 @@ class RestorePoint {
                 size: f['size']! as int,
               ),
         ],
+        reason: reason is String ? reason : null,
+        categories: strings(raw['categories']),
+        excludedCategories: strings(raw['excludedCategories']),
+        includesSrsMedia: srsMedia is bool ? srsMedia : null,
+        fullDatabase: fullDb is bool ? fullDb : null,
       );
     } on Object {
       return null;
@@ -255,9 +363,39 @@ class RestorePoint {
 
 /// 一次回滚要换的库：[target] 换回来，当前活库挪进新的回滚前还原点。
 class RestorePointRollbackPlan {
-  const RestorePointRollbackPlan({required this.target});
+  const RestorePointRollbackPlan({required this.target, this.database});
 
   final RestorePoint target;
+
+  /// 换哪个库；null = [target] 自己的库。操作前还原点同时带两个库，换复习库时点名
+  /// [RestorePointDatabase.srs]。
+  final RestorePointDatabase? database;
+
+  /// 实际要换的库。
+  RestorePointDatabase get effectiveDatabase => database ?? target.database;
+
+  /// 目标快照文件。
+  String get snapshotPath =>
+      p.join(target.directory, effectiveDatabase.fileName);
+}
+
+/// 一个正在写的还原点：目录已占住，元数据还没写（[RestorePointStore.commit] 写元数据、
+/// [RestorePointStore.discard] 删目录）。进程内登记着，写的过程中 [RestorePointStore.prune]
+/// 不会把它当残留删掉。
+class RestorePointDraft {
+  const RestorePointDraft._({
+    required this.id,
+    required this.directory,
+    required this.kind,
+    required this.database,
+    required this.createdAtMs,
+  });
+
+  final String id;
+  final String directory;
+  final RestorePointKind kind;
+  final RestorePointDatabase database;
+  final int createdAtMs;
 }
 
 /// 仅供测试：回滚的每一步完成之后调用（步骤名），抛异常即模拟「崩在这一步之后」。
@@ -266,17 +404,51 @@ void Function(String step)? debugRestorePointRollbackStepForTesting;
 
 /// 一个库目录下的还原点存储。
 class RestorePointStore {
-  RestorePointStore(this.dbDirectory);
+  /// [rootDirectory] 缺省 = `<dbDirectory>/restore_points`；定时备份选了自定义文件夹时
+  /// 用那个文件夹（只放定时还原点，回滚与状态文件仍在默认位置）。
+  RestorePointStore(this.dbDirectory, {String? rootDirectory})
+    : _rootOverride = rootDirectory;
 
   /// 活库所在目录（`fushi.db` / `srs4.db` 都在这里）。
   final String dbDirectory;
+
+  final String? _rootOverride;
+
+  /// 进程内正在写的还原点目录（绝对路径）。
+  static final Set<String> _activeDrafts = <String>{};
+
+  /// 进程内正在被还原（替换 / 补回）的还原点目录（规范化路径 → 持有计数）。任何修剪都不删它们。
+  static final Map<String, int> _heldPoints = <String, int>{};
+
+  /// 在还原 [directory] 那个点的整个过程中把它钉住：[prune] / [pruneScheduled] 都不删它。
+  /// 返回的回调解除这一次持有（可重复调，只生效一次）。
+  static void Function() hold(String directory) {
+    final String key = p.normalize(directory);
+    _heldPoints[key] = (_heldPoints[key] ?? 0) + 1;
+    bool released = false;
+    return () {
+      if (released) return;
+      released = true;
+      final int left = (_heldPoints[key] ?? 1) - 1;
+      if (left <= 0) {
+        _heldPoints.remove(key);
+      } else {
+        _heldPoints[key] = left;
+      }
+    };
+  }
+
+  /// [directory] 是不是正被钉住（[hold]）。
+  static bool isHeld(String directory) =>
+      _heldPoints.containsKey(p.normalize(directory));
 
   /// 宿主注入的 app 版本，写进新建还原点的元数据。fushi_core 自己不知道版本号，由 app /
   /// 服务端在开库前设置；没设置时元数据里为 null。
   static String? appVersion;
 
   /// 还原点根目录。
-  String get root => p.join(dbDirectory, kRestorePointsDirName);
+  String get root =>
+      _rootOverride ?? p.join(dbDirectory, kRestorePointsDirName);
 
   /// 「升级拍了还原点、还没成功开库」标记：升级崩在中途时，下次升级认出这份还原点才是
   /// 升级前的原样副本，不再对升到一半的库重拍（见 [pendingUpgradePoint]）。
@@ -413,7 +585,7 @@ class RestorePointStore {
       fushiDebugPrint(
         '[restore-points] ${database.wire} v$fromSchema → v$toSchema: $id',
       );
-      prune(database);
+      prune(database, upgradeLockHeld: true);
       return point;
     } on Object {
       _deleteDirQuietly(pointDir);
@@ -461,6 +633,22 @@ class RestorePointStore {
         'fromSchema': point.fromSchema,
       }),
     );
+  }
+
+  /// 待完成升级标记指着的点 id（标记不在 / 读不了 = null）。只读，不像 [pendingUpgradePoint]
+  /// 那样核对版本、清标记：修剪据此不删重试升级要沿用的那份副本。
+  String? _pendingUpgradePointId(RestorePointDatabase database) {
+    final File marker = File(_pendingUpgradePath(database));
+    if (!marker.existsSync()) return null;
+    try {
+      final Object? raw = jsonDecode(marker.readAsStringSync());
+      if (raw is Map<String, Object?> && raw['pointId'] is String) {
+        return raw['pointId']! as String;
+      }
+    } on Object catch (e) {
+      fushiDebugPrint('[restore-points] unreadable upgrade marker: $e');
+    }
+    return null;
   }
 
   /// 库已按当前版本成功打开（没有升级要做）：上次升级的标记作废。
@@ -567,7 +755,7 @@ class RestorePointStore {
     fushiDebugPrint(
       '[restore-points] adopted legacy pre-v183 snapshot: ${point.id}',
     );
-    prune(RestorePointDatabase.fushi);
+    prune(RestorePointDatabase.fushi, upgradeLockHeld: true);
   }
 
   /// 删 `<快照>.<pid>.tmp`（旧 v183 快照写到一半的暂存件，和库一样大）。不碰锁文件。
@@ -584,34 +772,95 @@ class RestorePointStore {
   }
 
   /// 保留策略：[database] 的更新前还原点留最新 [kRestorePointKeepPreUpdate] 份、回滚前还原点
-  /// 留最新 [kRestorePointKeepPreRollback] 份；属于 [database]、没有元数据的残留目录删掉
-  /// （有没做完的回滚时不删：它的回滚前还原点要到最后才写元数据）。别的库、不认识的目录不碰。
-  void prune(RestorePointDatabase database) {
+  /// 留最新 [kRestorePointKeepPreRollback] 份、操作前还原点**按 reason 各留**最新
+  /// [kRestorePointKeepPreOperation] 份（[kRestorePointKeepPreOperationByReason] 可单独定）；
+  /// 属于 [database]、没有元数据的残留目录删掉（[_cleanResidue]：只在持有该库写入方的锁时）。别的
+  /// 库、不认识的目录不碰。[protectIds] 里的点、正被还原的点（[hold]）与待完成升级标记指着的点
+  /// （重试升级要沿用它，[pendingUpgradePoint]）永不删，也不占份额。
+  ///
+  /// [upgradeLockHeld]：调用方已持主库升级锁（升级前还原点、收编旧快照、回滚）；没持时残留清理
+  /// 自己非阻塞地试拿，拿不到（另一个进程在升级 / 回滚）这次就不清。
+  void prune(
+    RestorePointDatabase database, {
+    Set<String> protectIds = const <String>{},
+    bool upgradeLockHeld = false,
+  }) {
     final Directory dir = Directory(root);
     if (!dir.existsSync()) return;
-    final bool rollbackPending = hasPendingRollback;
-    final String marker = '-${database.wire}-';
-    for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
-      if (e is! Directory) continue;
-      final String id = p.basename(e.path);
-      if (!rollbackPending &&
-          id.contains(marker) &&
-          !File(p.join(e.path, kRestorePointMetaFileName)).existsSync()) {
-        _deleteDirQuietly(e.path);
+    _cleanResidue(database, upgradeLockHeld: upgradeLockHeld);
+    final String? pendingUpgradeId = _pendingUpgradePointId(database);
+    final Map<String, List<RestorePoint>> groups =
+        <String, List<RestorePoint>>{};
+    final Map<String, int> keepOf = <String, int>{};
+    for (final RestorePoint point in list(database: database)) {
+      if (protectIds.contains(point.id) ||
+          point.id == pendingUpgradeId ||
+          isHeld(point.directory)) {
+        continue;
       }
+      final (String group, int keep)? quota = switch (point.kind) {
+        RestorePointKind.preUpdate => (
+          'pre_update',
+          kRestorePointKeepPreUpdate,
+        ),
+        RestorePointKind.preRollback => (
+          'pre_rollback',
+          kRestorePointKeepPreRollback,
+        ),
+        RestorePointKind.preOperation => (
+          'pre_operation:${point.reason ?? ''}',
+          kRestorePointKeepPreOperationByReason[point.reason] ??
+              kRestorePointKeepPreOperation,
+        ),
+        // 定时还原点走 [pruneScheduled]。
+        RestorePointKind.scheduled => null,
+      };
+      if (quota == null) continue;
+      (groups[quota.$1] ??= <RestorePoint>[]).add(point);
+      keepOf[quota.$1] = quota.$2;
     }
-    final List<RestorePoint> points = list(database: database);
-    for (final (RestorePointKind kind, int keep) in <(RestorePointKind, int)>[
-      (RestorePointKind.preUpdate, kRestorePointKeepPreUpdate),
-      (RestorePointKind.preRollback, kRestorePointKeepPreRollback),
-    ]) {
-      final List<RestorePoint> ofKind = <RestorePoint>[
-        for (final RestorePoint point in points)
-          if (point.kind == kind) point,
-      ];
-      for (final RestorePoint stale in ofKind.skip(keep)) {
+    for (final MapEntry<String, List<RestorePoint>> g in groups.entries) {
+      // [list] 已经新的在前。
+      for (final RestorePoint stale in g.value.skip(keepOf[g.key]!)) {
         _deleteDirQuietly(stale.directory);
       }
+    }
+  }
+
+  /// 删 [database] 没有元数据的残留目录（写到一半就没了的点）。没有元数据的目录也可能是**另一个
+  /// 进程正在写**的点，所以只在持有那类写入方的锁时删：
+  /// - 主库：更新前 / 回滚前还原点都在升级锁内写（[takePreUpgradeRestorePoint]、[rollback]），
+  ///   持锁就排除了别的进程；本进程正写的草稿（[begin]）记在 [_activeDrafts] 里跳过。
+  /// - 复习库：还原点由 Rust 内核在 `srs4.db` 的写锁里写，残留也由它在同一把锁里清
+  ///   （`restore_point.rs` 的 `apply_retention`）；这边不持那把锁，一律不删。
+  /// 有没做完的回滚时不删：它的回滚前还原点要到最后才写元数据。
+  void _cleanResidue(
+    RestorePointDatabase database, {
+    required bool upgradeLockHeld,
+  }) {
+    if (database != RestorePointDatabase.fushi || hasPendingRollback) return;
+    DatabaseUpgradeLock? lock;
+    if (!upgradeLockHeld) {
+      lock = DatabaseUpgradeLock.tryAcquire(
+        p.join(dbDirectory, fushiDatabaseFileName),
+      );
+      if (lock == null) return;
+    }
+    try {
+      final String marker = '-${database.wire}-';
+      for (final FileSystemEntity e in Directory(
+        root,
+      ).listSync(followLinks: false)) {
+        if (e is! Directory) continue;
+        final String id = p.basename(e.path);
+        if (id.contains(marker) &&
+            !_activeDrafts.contains(e.path) &&
+            !File(p.join(e.path, kRestorePointMetaFileName)).existsSync()) {
+          _deleteDirQuietly(e.path);
+        }
+      }
+    } finally {
+      lock?.release();
     }
   }
 
@@ -622,6 +871,192 @@ class RestorePointStore {
       id = '$base-$n';
     }
     return id;
+  }
+
+  // ── 定时 / 操作前还原点（第二期） ─────────────────────────────────────────────
+
+  /// 占住一个新还原点目录（`<root>/<id>/`）。写完调 [commit]，失败调 [discard]。
+  RestorePointDraft begin({
+    required RestorePointKind kind,
+    RestorePointDatabase database = RestorePointDatabase.fushi,
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    Directory(root).createSync(recursive: true);
+    final String id = _uniqueId(now, database, kind);
+    final String dir = p.join(root, id);
+    Directory(dir).createSync();
+    _activeDrafts.add(dir);
+    return RestorePointDraft._(
+      id: id,
+      directory: dir,
+      kind: kind,
+      database: database,
+      createdAtMs: now,
+    );
+  }
+
+  /// 写 [draft] 的元数据（完整标记，最后写）。文件清单是这类点的写入方会放的文件
+  /// （[_restorePointFileNamesOf]）里实际写了的那些。
+  RestorePoint commit(
+    RestorePointDraft draft, {
+    required int fromSchema,
+    required int toSchema,
+    String? reason,
+    List<String>? categories,
+    List<String>? excludedCategories,
+    bool? includesSrsMedia,
+    bool? fullDatabase,
+  }) {
+    try {
+      final List<RestorePointFile> files = _restorePointManifestOf(
+        draft.directory,
+        _restorePointFileNamesOf(draft.kind, draft.database),
+      );
+      final RestorePoint point = RestorePoint(
+        id: draft.id,
+        directory: draft.directory,
+        kind: draft.kind,
+        database: draft.database,
+        createdAtMs: draft.createdAtMs,
+        fromSchema: fromSchema,
+        toSchema: toSchema,
+        appVersion: appVersion,
+        files: files,
+        reason: reason,
+        categories: categories,
+        excludedCategories: excludedCategories,
+        includesSrsMedia: includesSrsMedia,
+        fullDatabase: fullDatabase,
+      );
+      _writeAtomicSync(
+        p.join(draft.directory, kRestorePointMetaFileName),
+        jsonEncode(point.toJson()),
+      );
+      return point;
+    } finally {
+      _activeDrafts.remove(draft.directory);
+    }
+  }
+
+  /// 放弃 [draft]：删掉半截目录。
+  void discard(RestorePointDraft draft) {
+    _activeDrafts.remove(draft.directory);
+    _deleteDirQuietly(draft.directory);
+  }
+
+  /// 操作前还原点：[fushiDbPath] 非空时 `VACUUM INTO` 主库（活库开着也行：另开一条只读连接，
+  /// WAL 下读到一致的已提交状态），[snapshotSrs] 非空时由调用方把复习库快照写到给定路径
+  /// （复习库归 Rust 内核独占，走内核自己的快照命令）。主库副本再 `quick_check`，最后写元数据，
+  /// 然后按 [kRestorePointKeepPreOperation]（按 reason 分开算）修剪；[protectIds] 里的点（例如
+  /// 「替换」的目标点）这次修剪不删。失败删掉半截目录并抛出，由调用方决定要不要继续那个操作。
+  /// 两个都没给时抛 [ArgumentError]。
+  Future<RestorePoint> createPreOperationPoint({
+    required String reason,
+    String? fushiDbPath,
+    Future<void> Function(String destPath)? snapshotSrs,
+    Set<String> protectIds = const <String>{},
+  }) async {
+    if (fushiDbPath == null && snapshotSrs == null) {
+      throw ArgumentError('nothing to snapshot');
+    }
+    final RestorePointDraft draft = begin(
+      kind: RestorePointKind.preOperation,
+      database: fushiDbPath != null
+          ? RestorePointDatabase.fushi
+          : RestorePointDatabase.srs,
+    );
+    try {
+      int schema = 0;
+      if (fushiDbPath != null && File(fushiDbPath).existsSync()) {
+        final String dest = p.join(
+          draft.directory,
+          RestorePointDatabase.fushi.fileName,
+        );
+        await computeWithRoots(_vacuumIntoSync, (
+          source: fushiDbPath,
+          dest: dest,
+        ));
+        await computeWithRoots(_quickCheckSync, dest);
+        schema = await computeWithRoots(readSqliteUserVersionSync, dest);
+      }
+      if (snapshotSrs != null) {
+        await snapshotSrs(
+          p.join(draft.directory, RestorePointDatabase.srs.fileName),
+        );
+      }
+      if (Directory(draft.directory).listSync().isEmpty) {
+        throw const FileSystemException('no database to snapshot');
+      }
+      final RestorePoint point = commit(
+        draft,
+        fromSchema: schema,
+        toSchema: schema,
+        reason: reason,
+      );
+      prune(draft.database, protectIds: protectIds);
+      fushiDebugPrint('[restore-points] pre-operation ($reason): ${point.id}');
+      return point;
+    } on Object {
+      discard(draft);
+      rethrow;
+    }
+  }
+
+  /// 定时还原点的保留（[policy] 缺省 [kRestorePointScheduledRetention]）。[protectId] 那一份
+  /// （刚写好的）与正被还原的点（[hold]）永不删；返回删掉的点。只动 [root] 下的定时还原点，
+  /// 顺带清掉 [root] 下写到一半的定时点目录（[cleanIncompleteScheduled]）——自定义文件夹不归
+  /// [prune] 管，没有这一步那里的半截 zip 永远不会被清。
+  List<RestorePoint> pruneScheduled({
+    String? protectId,
+    DateTime? now,
+    BackupRetentionPolicy policy = kRestorePointScheduledRetention,
+  }) {
+    cleanIncompleteScheduled();
+    final List<RestorePoint> scheduled = <RestorePoint>[
+      for (final RestorePoint point in list())
+        if (point.kind == RestorePointKind.scheduled) point,
+    ];
+    final List<RestorePoint> doomed = planBackupRetention<RestorePoint>(
+      scheduled,
+      timestampOf: (RestorePoint point) => point.createdAt,
+      now: (now ?? DateTime.now()).toUtc(),
+      policy: policy,
+      sizeOf: (RestorePoint point) => point.totalBytes,
+      protect: (RestorePoint point) =>
+          point.id == protectId || isHeld(point.directory),
+    );
+    for (final RestorePoint point in doomed) {
+      _deleteDirQuietly(point.directory);
+    }
+    return doomed;
+  }
+
+  /// 删掉 [root] 下写到一半的定时还原点目录（id 带 `-scheduled`、没有元数据、本进程没在写）。
+  /// 返回删掉的目录数。
+  int cleanIncompleteScheduled() {
+    final Directory dir = Directory(root);
+    if (!dir.existsSync()) return 0;
+    final String marker = '-${RestorePointKind.scheduled.wire}';
+    int removed = 0;
+    for (final FileSystemEntity e in dir.listSync(followLinks: false)) {
+      if (e is! Directory) continue;
+      if (!p.basename(e.path).contains(marker) ||
+          _activeDrafts.contains(e.path) ||
+          File(p.join(e.path, kRestorePointMetaFileName)).existsSync()) {
+        continue;
+      }
+      _deleteDirQuietly(e.path);
+      removed++;
+    }
+    return removed;
+  }
+
+  /// 删掉一个还原点（还原点页「删除」）。
+  void delete(RestorePoint point) {
+    final Directory dir = Directory(point.directory);
+    if (!dir.existsSync()) return;
+    dir.deleteSync(recursive: true);
   }
 
   // ── 回滚 ────────────────────────────────────────────────────────────────────
@@ -654,19 +1089,19 @@ class RestorePointStore {
   ) async {
     if (hasPendingRollback) await _recoverPendingRollbackLocked();
     for (final RestorePointRollbackPlan plan in plans) {
-      final String snapshot = plan.target.snapshotPath;
+      final String snapshot = plan.snapshotPath;
       await computeWithRoots(_quickCheckSync, snapshot);
     }
     // 活库还被别的句柄占着（Windows 上改不了名）时在写日志之前就失败：否则日志落了盘，
     // 下次启动会把一次用户以为失败了的回滚补完。
     for (final RestorePointRollbackPlan plan in plans) {
-      _probeMovable(p.join(dbDirectory, plan.target.database.fileName));
+      _probeMovable(p.join(dbDirectory, plan.effectiveDatabase.fileName));
     }
     final int now = DateTime.now().millisecondsSinceEpoch;
     Directory(root).createSync(recursive: true);
     final List<_RollbackEntry> entries = <_RollbackEntry>[];
     for (final RestorePointRollbackPlan plan in plans) {
-      final RestorePointDatabase db = plan.target.database;
+      final RestorePointDatabase db = plan.effectiveDatabase;
       final String live = p.join(dbDirectory, db.fileName);
       int liveSchema = 0;
       if (File(live).existsSync()) {
@@ -806,7 +1241,7 @@ class RestorePointStore {
     }) {
       // 活库换掉了：上次升级的「待完成」标记说的是换走的那份库，作废。
       clearPendingUpgrade(db);
-      prune(db);
+      prune(db, upgradeLockHeld: true);
     }
   }
 
@@ -839,13 +1274,10 @@ class RestorePointStore {
     final Directory dir = Directory(backupDir);
     if (!dir.existsSync()) return;
     if (File(p.join(backupDir, kRestorePointMetaFileName)).existsSync()) return;
-    // 第 2 步搬进来的只有活库与它的旁路文件：清单按这几个名字取，不列目录。
-    final List<RestorePointFile> files =
-        _restorePointManifestOf(backupDir, <String>[
-          entry.database.fileName,
-          for (final String suffix in _kSidecarSuffixes)
-            '${entry.database.fileName}$suffix',
-        ]);
+    final List<RestorePointFile> files = _restorePointManifestOf(
+      backupDir,
+      _restorePointFileNamesOf(RestorePointKind.preRollback, entry.database),
+    );
     if (files.isEmpty) {
       _deleteDirQuietly(backupDir);
       return;
@@ -1011,6 +1443,21 @@ int? readSrsLibrarySchema(String path) {
     }
   } on Object {
     return null;
+  }
+}
+
+/// 用另一条只读连接把 [source] 一致地 `VACUUM INTO` [dest]（WAL 下读到已提交状态）。
+/// 只给「操作前」还原点用：那时库已开着、已升级完；升级前还原点走迁移连接自己拍。
+void _vacuumIntoSync(({String source, String dest}) job) {
+  final sqlite3.Database db = sqlite3.sqlite3.open(
+    job.source,
+    mode: sqlite3.OpenMode.readOnly,
+  );
+  try {
+    db.execute('PRAGMA busy_timeout = 5000');
+    db.execute('VACUUM INTO ?', <Object?>[job.dest]);
+  } finally {
+    db.close();
   }
 }
 

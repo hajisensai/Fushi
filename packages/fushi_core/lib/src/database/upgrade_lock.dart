@@ -8,7 +8,6 @@ library;
 
 import 'dart:io';
 
-import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'database.dart' show FushiDatabase;
@@ -20,6 +19,10 @@ const String kDatabaseUpgradeLockSuffix = '.pre-v183.lock';
 
 /// 整条升级阶梯 / 换库被另一个进程占着时 [V183UpgradeBusyException.segmentId] 里的名字。
 const String kDatabaseUpgradeLockStepId = 'upgrade';
+
+/// 主进程的「恢复更新前的数据」没做完（回滚日志在）时，别的进程开库被拒的
+/// [V183UpgradeBusyException.segmentId]：活库可能正挪在回滚前还原点里，只有主进程补完它。
+const String kDatabaseRollbackStepId = 'rollback';
 
 /// 整条 `onUpgrade` 阶梯的跨进程排他：先非阻塞地拿 [DatabaseUpgradeLock]，拿不到抛类型化的
 /// [V183UpgradeBusyException]（调用方显示「主程序正在升级数据」，不在原地重试），拿到后再读
@@ -69,8 +72,7 @@ final class DatabaseUpgradeLock {
   final RandomAccessFile _file;
 
   /// 非阻塞地拿 [dbFilePath] 的升级锁；别人持有时返回 null（调用方报「正在升级」，
-  /// 不原地重试）。锁文件打不开（目录不存在、无权限）照常抛。
-  @visibleForTesting
+  /// 不原地重试；还原点的残留清理拿不到就跳过这一次）。锁文件打不开（目录不存在、无权限）照常抛。
   static DatabaseUpgradeLock? tryAcquire(String dbFilePath) {
     final String lockPath = '$dbFilePath$kDatabaseUpgradeLockSuffix';
     final String key = p.canonicalize(lockPath);
