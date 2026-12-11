@@ -692,8 +692,8 @@ const List<String> _clipVideoCodecArgs = <String>[
   '+faststart',
 ];
 
-/// 纯函数：把 Flutter 离屏栅格化出的 **PNG** 字节（[renderAudiobookClipTextToPng]
-/// / [renderAudiobookClipFrames] 唯一支持的输出格式）重编码成 **JPEG** 字节，供
+/// 纯函数：把离屏 WebView 截出的 **PNG** 字节（`renderAudiobookClipFramesViaWebView`
+/// 的 `takeScreenshot` 输出格式）重编码成 **JPEG** 字节，供
 /// [buildFfmpegImageAudioToVideoArgs]（单图）或 [buildFfmpegImageSeqAudioToVideoArgs]
 /// （序列帧）的 image2 输入使用。
 ///

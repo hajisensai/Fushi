@@ -257,14 +257,20 @@ void main() {
     test('_exportAudiobookClip 只在计划没窗口时才回落单句锚', () {
       final String body = methodBody(part, 'void _exportAudiobookClip() {');
       expect(
-        containsCodeLine(
-          body,
-          'clipPlan.range ?? _currentSentenceAudioRange()',
-        ),
+        containsCodeLine(body, 'clipPlan.range ??'),
         isTrue,
         reason:
             'BUG-1320：窗口必须以多句计划为准，plan 为空不等于「没窗口」——'
             '超上限时 plan 为空但窗口有效，回落单句锚会把「太长」洗掉',
+      );
+      // BUG-6053：有原生选区时连「计划真的没窗口」也不回落当前句——那会导出「选了
+      // 几句、只有一句声音」；只有普通点词（无原生选区）才以当前句为锚。
+      expect(
+        containsCodeLine(
+          body,
+          '(hasNativeSelection ? null : _currentSentenceAudioRange())',
+        ),
+        isTrue,
       );
     });
   });

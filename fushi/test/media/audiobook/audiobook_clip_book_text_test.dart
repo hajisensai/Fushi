@@ -9,6 +9,8 @@ import 'package:fushi/src/media/audiobook/lyrics_cue_text.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 用户报「导出片段视频少了振假名」：画面文本此前直接排 cue.text（听写稿，没有 ruby），
 /// 横排还走排不了 ruby 的 Flutter 栅格化。现在画面文本取 EPUB 正文
 /// （[LyricsCueTextResolver.resolveClipSegments]），横竖排同一份 HTML 画 `<ruby>`。
@@ -305,11 +307,11 @@ void main() {
     test('a native selection never falls back to the current sentence', () {
       // 选了多句却只导出当前句的声音 = 违背「选区音频至少都要包含」。
       expect(
-        part,
-        contains(
-          'clipPlan.range ??\n'
-          '        (hasNativeSelection ? null : _currentSentenceAudioRange());',
+        containsCodeLine(
+          part,
+          '(hasNativeSelection ? null : _currentSentenceAudioRange())',
         ),
+        isTrue,
       );
     });
   });
