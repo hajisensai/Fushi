@@ -431,6 +431,8 @@ void main() {
           reason: 'no result row rendered a body: $tried',
         );
         await shot('b4-05-body');
+        // 竖排要在有正文的这一条上看（きく 是全空记录，只有提示）。
+        final String bodyKey = currentKey();
 
         // ── 4. 正文 entry:// 跳转（链接在沙箱 iframe 里，宿主读不到其 DOM：从 srcdoc 取一条
         //     指向别的键的链接，经与沙箱点链接同一条桥 onEntryLink 交给 Dart 路由）────────
@@ -560,14 +562,28 @@ void main() {
         );
         await settle(10);
         await tester.tap(
-          find.byKey(ValueKey<String>('dict_browse_row:$dict:$first')).first,
+          find.byKey(ValueKey<String>('dict_browse_row:$dict:$bodyKey')).first,
         );
         await settle(30);
         await tester.tap(
           find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
         );
         await settle(40);
-        record('vertical', await articleProbe());
+        final Map<String, Object?> vertical = await waitReadable();
+        record('vertical', <String, Object?>{'key': currentKey(), ...vertical});
+        // 竖排正文真的画出来，且 frame 占满阅读区高度、不是一条矮带。
+        final List<Object?> vFrames =
+            (vertical['frameInfo'] as List<Object?>?) ?? const <Object?>[];
+        final int viewportH =
+            ((vertical['viewport'] as List<Object?>?)?[1] as int?) ?? 0;
+        expect(
+          vFrames.any((Object? f) {
+            final Map<String, Object?> m = f! as Map<String, Object?>;
+            return m['v'] == true && ((m['h'] as int?) ?? 0) * 2 >= viewportH;
+          }),
+          isTrue,
+          reason: 'vertical body must fill the reader height: $vertical',
+        );
         await shot('b4-09-vertical');
         {
           final DictionaryPopupWebViewState s = tester.state(articleView.first);
