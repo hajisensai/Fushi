@@ -39,6 +39,16 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         kPickedVideoCopiesArea,
         managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
+export 'src/database/database_swap.dart'
+    show
+        DatabaseHolderEviction,
+        DatabaseSwapBusyException,
+        DatabaseSwapLease,
+        databaseOpenLockPath,
+        kDatabaseOpenLockFileName,
+        kDatabaseSwapStepId,
+        registerDatabaseHolderEviction,
+        runDatabaseSwap;
 export 'src/database/upgrade_lock.dart'
     show DatabaseUpgradeLock, kDatabaseUpgradeLockSuffix;
 export 'src/database/migrations/v183/segment.dart';

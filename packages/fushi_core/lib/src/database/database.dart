@@ -70,6 +70,7 @@ import '../storage/stored_path_shape.dart';
 import '../storage/stored_path_values.dart';
 import 'pref_codec.dart';
 import 'restore_points.dart';
+import 'database_swap.dart' show DatabaseOpenLock;
 import 'upgrade_lock.dart';
 import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
@@ -431,11 +432,25 @@ bool _mainDbHeaderIsValid(String path) {
 ///
 /// [allowSidecarDelete] 只给主进程：`:popup` 进程撞上侧车错误时退避（终态异常），不与
 /// 主进程抢删同一个侧车（TODO-905 D3）。
-Future<DatabaseConnection> _openFushiDatabase(
+/// [_openFushiDatabase] 的结果：连接，以及开库 isolate（这条连接的 drift 服务端）退出的
+/// 时刻——它退出时 sqlite 连接已经关掉（[FushiDatabase.close] 等它，持着的开库锁随之放掉）。
+typedef _OpenedFushiDatabase = ({
+  DatabaseConnection connection,
+  Future<void> isolateExited,
+});
+
+Future<_OpenedFushiDatabase> _openFushiDatabase(
   File dbFile, {
   required bool allowSidecarDelete,
 }) async {
   final ReceivePort port = ReceivePort('fushi-db-open');
+  // 开库 isolate 退出的通知（成功开库后才挂上；开库失败的路径不等它）。
+  final RawReceivePort exitPort = RawReceivePort();
+  final Completer<void> exited = Completer<void>();
+  exitPort.handler = (Object? _) {
+    exitPort.close();
+    if (!exited.isCompleted) exited.complete();
+  };
   // 回信走共享信封（package:fushi_isolate_reply）：开库成功回 drift 服务端的连接端口，失败回
   // 开库 isolate 里定好类型的原异常对象与栈；isolate 自己崩了 / 没回信就退出（`onError` /
   // `onExit` 挂在同一端口）以 [isolateDeath] 结束。
@@ -455,7 +470,7 @@ Future<DatabaseConnection> _openFushiDatabase(
     // 所以绑到起它的 isolate 上：所有者退出（`dart test` 每个测试文件一个 isolate、跑完
     // kill）时服务端随之退出，不留下整个 isolate 组（helper_isolate_lifetime_guard_test）。
     // 正常收尾仍是 [FushiDatabase.close] 断开最后一个客户端 → `shutdownAfterLastDisconnect`。
-    await spawnOwnedIsolate<_FushiDbOpenRequest>(
+    final Isolate isolate = await spawnOwnedIsolate<_FushiDbOpenRequest>(
       _fushiDbIsolateMain,
       _FushiDbOpenRequest(
         path: dbFile.absolute.path,
@@ -470,10 +485,17 @@ Future<DatabaseConnection> _openFushiDatabase(
       onExit: port.sendPort,
     );
     final SendPort connectPort = await opened.result;
-    return await DriftIsolate.fromConnectPort(
+    // 开库成功后 isolate 作为服务端一直活到连接关掉（[DriftIsolate.inCurrent] 关完 sqlite
+    // 连接才 kill 自己），这时挂上退出监听不会错过。
+    isolate.addOnExitListener(exitPort.sendPort);
+    final DatabaseConnection connection = await DriftIsolate.fromConnectPort(
       connectPort,
       serialize: false,
     ).connect(singleClientMode: true);
+    return (connection: connection, isolateExited: exited.future);
+  } on Object {
+    exitPort.close();
+    rethrow;
   } finally {
     port.close();
   }
@@ -1036,12 +1058,27 @@ LazyDatabase _openDb(
     // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的旧快照：持升级锁补完、收编（换回来的库
     // 要在任何连接之前就位）。只有主进程动文件。
     if (isMainProcess) await RestorePointStore(dbDirectory).settleBeforeOpen();
-    final DatabaseConnection connection = await _openFushiDatabase(
-      File(p.join(dbDirectory, fushiDatabaseFileName)),
-      allowSidecarDelete: isMainProcess,
+    // 活连接整个寿命持开库共享锁（`database_swap.dart`）：换库流程据此知道还有谁开着库；
+    // 别的进程正在换库时这里被拒，不在被换走的文件上开库。
+    final DatabaseOpenLock openLock = DatabaseOpenLock.acquireShared(
+      dbDirectory,
     );
-    ref?.connection = connection;
-    return connection.interceptWith(_TypedOpenErrorInterceptor());
+    final _OpenedFushiDatabase opened;
+    try {
+      opened = await _openFushiDatabase(
+        File(p.join(dbDirectory, fushiDatabaseFileName)),
+        allowSidecarDelete: isMainProcess,
+      );
+    } on Object {
+      openLock.release();
+      rethrow;
+    }
+    final Future<void> released = opened.isolateExited.whenComplete(
+      openLock.release,
+    );
+    ref?.connection = opened.connection;
+    ref?.closed = released;
+    return opened.connection.interceptWith(_TypedOpenErrorInterceptor());
   });
 }
 
@@ -1086,6 +1123,9 @@ final class FushiSharedConnection {
 /// isolate 的 [DriftIsolate]。开库是惰性的：首个查询之前为 null。
 final class _OpenedConnectionRef {
   DatabaseConnection? connection;
+
+  /// 开库 isolate 退出、开库锁已放的时刻（[FushiDatabase.close] 等它）；没开过时为 null。
+  Future<void>? closed;
 }
 
 /// Opens an arbitrary `.db` FILE (not a directory). Used by the backup MERGE
@@ -1093,11 +1133,11 @@ final class _OpenedConnectionRef {
 /// before ATTACHing it to the live DB. Same single background open as [_openDb].
 LazyDatabase _openDbFile(String dbFilePath, {bool isMainProcess = true}) {
   return LazyDatabase(() async {
-    final DatabaseConnection connection = await _openFushiDatabase(
+    final _OpenedFushiDatabase opened = await _openFushiDatabase(
       File(dbFilePath),
       allowSidecarDelete: isMainProcess,
     );
-    return connection.interceptWith(_TypedOpenErrorInterceptor());
+    return opened.connection.interceptWith(_TypedOpenErrorInterceptor());
   });
 }
 
@@ -1636,6 +1676,9 @@ base class FushiDatabase extends _$FushiDatabase
     await quiesced;
     try {
       await super.close();
+      // 等开库 isolate 真的退出（sqlite 连接已关、开库锁已放）：关库的调用方随后要换 /
+      // 挪库文件（[runDatabaseSwap]），drift 的 close 在服务端收尾之前就返回。
+      await _openedRef?.closed;
     } finally {
       writeGate.close();
     }
