@@ -112,6 +112,15 @@ impl Tally {
         }
     }
 
+    /// 一条只有协议 4 才有的本机操作落下（`cmd/writes.rs` `Session::land_native`）。查词（种类 16）只进 `lookup_ix`：
+    /// 不碰牌组树、修改记录、统计与 RWKV 分数表，只算「落了库」（宿主据此知道有东西要推送）。
+    pub fn native(&mut self, body: &crate::gen4::op::Body4) {
+        match body {
+            crate::gen4::op::Body4::Lookup(_) => self.landed = true,
+            _ => self.invalidate(),
+        }
+    }
+
     /// 可见性 / 派生层整体变了（信任改了、派生层整层重建）：按这些键记的缓存全部作废（协议 3 `Counters::invalidate`）。
     pub fn invalidate(&mut self) {
         self.landed = true;

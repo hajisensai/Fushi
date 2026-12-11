@@ -532,6 +532,10 @@ fn run(
             cmd::writes_local::trust(t, col, req)
         })?,
         "dedup" => local_write(c, profile, req, cmd::writes_local::dedup)?,
+        "lookup_record" => {
+            local_write(c, profile, req, |t, col| cmd::lookups::record(t, col, req))?
+        }
+        "lookup_read" => read_col(c, profile, |t, col| cmd::lookups::read(t, col, req))?,
         "digest_heal" => local_write(c, profile, req, |t, col| {
             cmd::writes_local::digest_heal(t, col, req)
         })?,
@@ -841,7 +845,7 @@ fn run(
 /// 升级（`cache.rs` `IN_PLACE_UPGRADES`，BUG-5547 / BUG-5881）：按顺序做那几步、记下当前修订号，不在这一个写事务里整层
 /// 重建（[InPlaceStep::RwkvLastFill] 记回填游标 [RWKV_FILL_KEY]，表由宿主分批回填 `rwkv_last_fill`；
 /// [InPlaceStep::DeletedPending] 重算标着待裁决的已删笔记；[InPlaceStep::WordField] 逐条笔记只重算 `term_key` /
-/// `reading_key`）。回包 `{changed, settled?, rwkvLastFill?}`：
+/// `reading_key`；[InPlaceStep::LookupFill] 把真相里的查词补进 `lookup_ix`）。回包 `{changed, settled?, rwkvLastFill?}`：
 /// `changed` = 缓存行变过（整层重建，或就地升级重算了行；宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填
 /// 还没做完（刚就地升级，或上次没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
@@ -884,6 +888,10 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                     // 只重算这两列（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
                     InPlaceStep::WordField => {
                         changed |= Index::new(t, col).refresh_term_keys()? > 0;
+                    }
+                    // 查词事件（`lookup_ix`）：旧版本原样存着的种类 16 从真相补进投影；缓存行不变，不算 `changed`。
+                    InPlaceStep::LookupFill => {
+                        Index::new(t, col).fill_lookups()?;
                     }
                 }
             }

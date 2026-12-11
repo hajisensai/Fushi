@@ -54,7 +54,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::op::{
-    BODY_FMT, Body4, KIND_JOIN, KIND_RETIRED_MEDIA_AT, KIND_SALTS, Op4, read_deps, read_kind_fmt,
+    BODY_FMT, Body4, KIND_JOIN, KIND_LOOKUP, KIND_RETIRED_MEDIA_AT, KIND_SALTS, Op4, read_deps,
+    read_kind_fmt,
 };
 use super::segment::{
     read_chain, read_magic_flags, read_op_slot, read_range, seal, stream_err, unseal, write_op_slot,
@@ -303,7 +304,8 @@ fn read_fp(r: &mut Reader<'_>) -> DResult<Fp> {
 }
 
 /// 操作槽的内容检查（写侧报错、读侧判段损坏）：转译出的操作必须是协议 4 的操作体，本版本格式号下还得是已知种类的规范字节；
-/// 退役的 12 与只属于原生日志的 14 / 15（带盐的种类）不论格式号一律拒。
+/// 退役的 12 与只属于原生日志的 14 / 15（带盐的种类）、16（查词：转译从不产生它，`gen4/op.rs` 文件头「查词」）不论格式号
+/// 一律拒。
 fn check_op(op: &Op4) -> Result<(), &'static str> {
     if op.fmt < BODY_FMT {
         return Err("heritage op body is not protocol 4");
@@ -312,6 +314,7 @@ fn check_op(op: &Op4) -> Result<(), &'static str> {
         KIND_RETIRED_MEDIA_AT => return Err("kind 12 is retired"),
         KIND_JOIN => return Err("join belongs to native logs only"),
         KIND_SALTS => return Err("salts belong to native logs only"),
+        KIND_LOOKUP => return Err("lookups belong to native logs only"),
         _ => {}
     }
     if op.fmt == BODY_FMT {
@@ -802,7 +805,7 @@ pub fn open_heritage(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::gen4::op::tests::{id, imported_log, native_edit, op_of};
+    use crate::gen4::op::tests::{id, imported_log, native_edit, op_of, sample_lookup};
     use crate::gen4::op::{Edit4, Join4, KIND_EDIT, KIND_LOG};
     use crate::gen4::segment::tests::{coll, signer, v3_segment};
     use crate::gen4::segment::{NativeItem, open_native, pack_native, peek_native_header};
@@ -1187,8 +1190,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// 带盐的两种操作体与各自的拒绝理由。
-    fn salt_carriers() -> [(Body4, &'static str); 2] {
+    /// 只属于原生日志的操作体（带盐的两种与查词）与各自的拒绝理由。
+    fn salt_carriers() -> [(Body4, &'static str); 3] {
         [
             (
                 Body4::Join(Join4 {
@@ -1201,6 +1204,10 @@ pub(crate) mod tests {
             (
                 Body4::salts(["u"]).unwrap(),
                 "salts belong to native logs only",
+            ),
+            (
+                Body4::Lookup(sample_lookup()),
+                "lookups belong to native logs only",
             ),
         ]
     }
