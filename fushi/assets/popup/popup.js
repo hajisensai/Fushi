@@ -8439,7 +8439,7 @@ function __fushiApplyGlossaryEmpty(content, empty) {
     __fushiArticleSyncEmpty();
 }
 
-// 词典翻阅的整条阅读：这条词条的记录按 BUG-6036 的同一判据全被收起时，阅读区不能只剩
+// 词典翻阅的整条阅读：这条词条的记录按 BUG-6046 的同一判据全被收起时，阅读区不能只剩
 // 空白——放一行「本条无可显示的内容」（文案由宿主随 __fushiSetArticle 下发）；有记录
 // 后来又显示出来（脚本晚填内容）就撤掉。查词弹窗不走这段。
 function __fushiArticleSyncEmpty() {

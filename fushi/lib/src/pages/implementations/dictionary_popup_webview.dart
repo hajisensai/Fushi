@@ -440,7 +440,7 @@ class DictionaryArticlePresentation {
   /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号）。
   final double scale;
 
-  /// 这条词条的记录全被判空收起时（BUG-6036 同一判据）阅读区显示的一行提示。
+  /// 这条词条的记录全被判空收起时（BUG-6046 同一判据）阅读区显示的一行提示。
   final String emptyLabel;
 
   Map<String, Object?> toJson() => <String, Object?>{
