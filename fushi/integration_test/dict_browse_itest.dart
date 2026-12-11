@@ -70,7 +70,10 @@ void main() {
                     .length <=
                 2) {
           // 出错这一刻哪条滚动条的控制器挂了多个位置、它在哪棵子树里。
-          for (final Element e in find.byType(RawScrollbar).evaluate()) {
+          for (final Element e
+              in find
+                  .byWidgetPredicate((Widget w) => w is RawScrollbar)
+                  .evaluate()) {
             final ScrollController? c =
                 (e.widget as RawScrollbar).controller ??
                 PrimaryScrollController.maybeOf(e);
@@ -211,7 +214,10 @@ void main() {
               'entries=${w.result.entries.length}',
             );
           }
-          for (final Element e in find.byType(RawScrollbar).evaluate()) {
+          for (final Element e
+              in find
+                  .byWidgetPredicate((Widget w) => w is RawScrollbar)
+                  .evaluate()) {
             final ScrollController? c = (e.widget as RawScrollbar).controller;
             final int n = c?.positions.length ?? -1;
             if (n <= 1) continue;
@@ -300,6 +306,11 @@ void main() {
             'parentText:((fr.parentElement||{}).textContent||"").trim().length,'
             'parentKids:(fr.parentElement||{children:[]}).children.length};}), '
             'containerText: ((document.getElementById("entries-container")||{}).innerText||"").trim().slice(0,120), '
+            'notice: (document.getElementById("fushi-article-empty")||{}).textContent||null, '
+            'records: document.querySelectorAll(".glossary-content").length, '
+            'emptyRecords: document.querySelectorAll("[data-fushi-empty-record]").length, '
+            'shownFrames: Array.prototype.slice.call(document.querySelectorAll("iframe.dict-script-sandbox"))'
+            '.filter(function(fr){return fr.getBoundingClientRect().height>0;}).length, '
             'viewport: [window.innerWidth, window.innerHeight, document.documentElement.scrollHeight], '
             'links: (function(){var out=[];Array.prototype.slice.call(document.querySelectorAll("iframe")).forEach(function(fr){'
             'var d=new DOMParser().parseFromString(fr.getAttribute("srcdoc")||"","text/html");'
@@ -321,13 +332,32 @@ void main() {
           );
         }
 
+        // D18：占位记录（判空）收起；一个键下全空时阅读区出一行提示，不留空白页。
+        Future<Map<String, Object?>> waitReadable() async {
+          Map<String, Object?> p = await articleProbe();
+          for (int i = 0; i < 40; i++) {
+            if (p['notice'] != null || ((p['shownFrames'] as int?) ?? 0) > 0) {
+              break;
+            }
+            await tester.pump(const Duration(milliseconds: 250));
+            p = await articleProbe();
+          }
+          return p;
+        }
+
         final DictionaryPopupWebView article0 = tester.widget(
           articleView.first,
         );
+        final Map<String, Object?> open0 = await waitReadable();
         record('browse-open', <String, Object?>{
           'title': article0.result.searchTerm,
-          ...await articleProbe(),
+          ...open0,
         });
+        expect(
+          open0['notice'] != null || ((open0['shownFrames'] as int?) ?? 0) > 0,
+          isTrue,
+          reason: 'reader must not be blank: $open0',
+        );
         await shot('b4-02-browse-candidates');
 
         // ── 3. 下一条 / 上一条 ─────────────────────────────────────────────
@@ -340,7 +370,20 @@ void main() {
           find.byKey(const ValueKey<String>('dict_browse_next')),
         );
         expect(await waitFor(() => currentKey() != first), isTrue);
-        record('next', <String, Object?>{'from': first, 'to': currentKey()});
+        final Map<String, Object?> next0 = await waitReadable();
+        record('next', <String, Object?>{
+          'from': first,
+          'to': currentKey(),
+          'notice': next0['notice'],
+          'records': next0['records'],
+          'emptyRecords': next0['emptyRecords'],
+          'shownFrames': next0['shownFrames'],
+        });
+        expect(
+          next0['notice'] != null || ((next0['shownFrames'] as int?) ?? 0) > 0,
+          isTrue,
+          reason: 'reader must not be blank: $next0',
+        );
         await shot('b4-03-next');
         final String second = currentKey();
         await tester.tap(
