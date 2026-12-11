@@ -24,8 +24,9 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 #[cfg(test)]
-use std::sync::{Arc, MutexGuard};
+use std::sync::MutexGuard;
 
 #[cfg(test)]
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
