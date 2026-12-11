@@ -236,6 +236,9 @@ class BackupRestoreTest(unittest.TestCase):
         with self.assertRaises(keybackup.BackupRejected) as cm:
             keybackup.parse_recipient(plugin)
         self.assertEqual(cm.exception.reason, "recipient_plugin_unsupported")
+        with self.assertRaises(keybackup.BackupRejected) as cm:
+            keybackup.parse_recipient("age1pq1" + "q" * 1950)
+        self.assertEqual(cm.exception.reason, "recipient_pq_unsupported")
         with self.assertRaises(keybackup.BackupRejected):
             keybackup.parse_backup_config({"holders": [{**ok[0], "name": "con"}, *ok[1:]], "threshold": 2})
         self.assertEqual(read_job(_write_job(self.src, "b.json", {"kind": "backup_identity", "config": {}}))["kind"], "backup_identity")

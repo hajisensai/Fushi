@@ -74,9 +74,13 @@ def parse_recipient(text: Any, index: int | None = None) -> Any:
     Plugin recipients (``age1yubikey1…`` and every other ``age1<plugin>1…``) are refused: encrypting to them
     means executing an ``age-plugin-*`` binary found on PATH inside the account that holds the identity,
     i.e. code outside the reviewed deployment.
+    Native post-quantum ``age1pq1…`` keys (age >= 1.4 ``age-keygen`` default) are refused with their own
+    reason: pyrage 1.4 cannot encrypt to them, so holders generate with ``age-keygen -pq=false``.
     """
-    if not isinstance(text, str) or not text.isascii() or len(text) > 2048:
+    if not isinstance(text, str) or not text.isascii() or len(text) > 4096:
         raise BackupRejected("recipient_invalid", index)
+    if text.startswith("age1pq1"):
+        raise BackupRejected("recipient_pq_unsupported", index)
     for mod in (pyrage.x25519, pyrage.tag, pyrage.tagpq):
         try:
             return mod.Recipient.from_str(text)

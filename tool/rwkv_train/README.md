@@ -91,7 +91,7 @@ is ciphertext and public keys only. The plaintext identity exists only in the me
 processes (backup / restore), never in a file or a log.
 
 **Holder keys.** Each holder needs an age recipient the job can encrypt to *without running an external
-program*: a plain X25519 key (`age-keygen -o holder.key` on the holder's machine, keep `holder.key` offline,
+program*: a plain X25519 key (`age-keygen -pq=false -o holder.key`; age >= 1.4 makes post-quantum `age1pq1…` keys by default, which pyrage 1.4 cannot encrypt to and the backup job refuses on the holder's machine, keep `holder.key` offline,
 send only the `age1…` line), or a native hardware recipient `age1tag1…` / `age1tagpq1…` if the holder's
 hardware tooling prints one. Plugin recipients (`age1yubikey1…`, any `age1<plugin>1…`) are refused
 (`job.rejected reason=recipient_plugin_unsupported`): encrypting to them would execute an `age-plugin-*`
