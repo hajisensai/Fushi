@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "Statistiques de lecture, vidéo et création de cartes",
   "backup_category_videos": "Vidéos",
   "backup_category_videos_desc": "Fichiers vidéo locaux",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "Exporter la sauvegarde",
   "backup_export_books_all": "Tous les livres",
   "backup_export_books_selected": "$count livres sélectionnés",

@@ -1045,12 +1045,33 @@ class BackupRestoreService {
   ///   pre-restore.bak (both at current schema → column-aligned, FK-safe). The
   ///   sidecar + bak written before the overwrite are a crash-recovery net so
   ///   [recoverPendingRestore] can finish the restore if this crashes mid-way.
+  ///
+  /// 换库的唯一入口 [runDatabaseSwap] 里做：别的进程（Android `:popup` 等）还开着库时先请它
+  /// 交出，交不出抛 [DatabaseSwapBusyException]、什么都不动。
   static Future<void> restoreBackup({
     required String dbDirectory,
     required String zipPath,
     bool importSettings = true,
     Set<BackupCategory>? categories,
     void Function(double progress)? onProgress,
+  }) => runDatabaseSwap<void>(
+    dbDirectory,
+    (_) => _restoreBackupSwapped(
+      dbDirectory: dbDirectory,
+      zipPath: zipPath,
+      importSettings: importSettings,
+      categories: categories,
+      onProgress: onProgress,
+    ),
+  );
+
+  /// [restoreBackup] 的本体（持着换库租约）。
+  static Future<void> _restoreBackupSwapped({
+    required String dbDirectory,
+    required String zipPath,
+    required bool importSettings,
+    required Set<BackupCategory>? categories,
+    required void Function(double progress)? onProgress,
   }) async {
     final dbPath = AppStorageArea.mainDatabase.pathUnder(dbDirectory);
     // 按树打包的内容落回各自的区域目录（[BackupArchiveTree]，第 3 批设计 §4.1）：库里
@@ -1945,7 +1966,17 @@ class BackupRestoreService {
   ///
   /// 调用方须先关掉 app 的数据库连接（与 [mergeRestoreBackup] 同一遮罩协议），
   /// 完成后重启。快照文件保留不删（存储页可删），重复执行幂等。
+  ///
+  /// 在换库的唯一入口 [runDatabaseSwap] 里做（同 [restoreBackup]）。
   static Future<void> mergeFromOverwriteSnapshot({
+    required String dbDirectory,
+  }) => runDatabaseSwap<void>(
+    dbDirectory,
+    (_) => _mergeFromOverwriteSnapshotSwapped(dbDirectory: dbDirectory),
+  );
+
+  /// [mergeFromOverwriteSnapshot] 的本体（持着换库租约）。
+  static Future<void> _mergeFromOverwriteSnapshotSwapped({
     required String dbDirectory,
   }) async {
     final File snapshot = File(overwriteSnapshotPath(dbDirectory));
@@ -2083,6 +2114,9 @@ class BackupRestoreService {
   /// 副本才被合并、最后删掉，回调里只许只读）。合并的输入是这份副本而不是包里原样的库：迁移会删行、搬表（如 v183
   /// 把漫画的 `reader_positions` 行搬进章状态），按导出时 schema 数出来的行数不能当合并后的下限，要核对「合并有没有
   /// 丢行」的调用方（同机换包名迁移）从这里数。
+  ///
+  /// 在换库的唯一入口 [runDatabaseSwap] 里做（同 [restoreBackup]）：合并前要拍整库的
+  /// `pre-merge.bak`、可能换掉复习库，别的进程不能同时开着库写。
   static Future<List<SrsBackupMergeResult>> mergeRestoreBackup({
     required String dbDirectory,
     required String zipPath,
@@ -2092,6 +2126,30 @@ class BackupRestoreService {
     bool mergePortableSettings = false,
     bool srsConfirmed = false,
     void Function(String migratedSourceDbPath)? onSourceMigrated,
+  }) => runDatabaseSwap<List<SrsBackupMergeResult>>(
+    dbDirectory,
+    (_) => _mergeRestoreBackupSwapped(
+      dbDirectory: dbDirectory,
+      zipPath: zipPath,
+      categories: categories,
+      onProgress: onProgress,
+      adoptSourcePreferences: adoptSourcePreferences,
+      mergePortableSettings: mergePortableSettings,
+      srsConfirmed: srsConfirmed,
+      onSourceMigrated: onSourceMigrated,
+    ),
+  );
+
+  /// [mergeRestoreBackup] 的本体（持着换库租约）。
+  static Future<List<SrsBackupMergeResult>> _mergeRestoreBackupSwapped({
+    required String dbDirectory,
+    required String zipPath,
+    required Set<BackupCategory>? categories,
+    required void Function(double progress)? onProgress,
+    required bool adoptSourcePreferences,
+    required bool mergePortableSettings,
+    required bool srsConfirmed,
+    required void Function(String migratedSourceDbPath)? onSourceMigrated,
   }) async {
     // Per-category merge selection (import dialog, merge mode). null = merge
     // every category (legacy full merge). Gates BOTH the DB row merge (via the

@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart'
         databasePreRestoreSnapshotFileName,
         databaseRestorePendingMarkerFileName,
         fushiDatabaseFileName,
+        kDatabaseOpenLockFileName,
         kRestorePointsDirName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -976,6 +977,16 @@ enum AppStorageArea implements StorageArea {
     id: 'local_audio_migration_lock',
     root: StorageRootId.support,
     relativePath: 'local_audio_migration.lock',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 主库旁的开库 / 换库锁 `<support>/fushi.db.open.lock`（fushi_core `database_swap.dart`：
+  /// 每条活连接持共享锁、换库流程持排他锁，主进程与 `:popup` / `:second_screen` 共用）。
+  databaseOpenLock(
+    id: 'database_open_lock',
+    root: StorageRootId.support,
+    relativePath: kDatabaseOpenLockFileName,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),

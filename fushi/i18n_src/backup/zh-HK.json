@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "閱讀、影片與製卡統計",
   "backup_category_videos": "影片",
   "backup_category_videos_desc": "本地影片檔案",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "匯出備份",
   "backup_export_books_all": "全部書籍",
   "backup_export_books_selected": "已選 $count 本書",

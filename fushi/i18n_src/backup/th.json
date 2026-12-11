@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "สถิติการอ่าน วิดีโอ และการสร้างบัตร",
   "backup_category_videos": "วิดีโอ",
   "backup_category_videos_desc": "ไฟล์วิดีโอในเครื่อง",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "ส่งออกข้อมูลสำรอง",
   "backup_export_books_all": "หนังสือทั้งหมด",
   "backup_export_books_selected": "เลือกหนังสือ $count เล่ม",

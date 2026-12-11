@@ -1209,51 +1209,54 @@ Future<void> runBackupImportFlowForFile({
     final bool mergeSettings =
         choice.mode == BackupImportMode.merge &&
         await SyncRepository(appModel.database).isBackupMergeSettingsEnabled();
-    await appModel.closeDatabase();
     // 合并里没落的复习数据（要确认而没确认：用户在上面答了否，或预设 / 控制通道不替用户确认）：不能当作全部成功报，
     // 完成提示里写明有几份没并入、要再导一次并确认。
     int srsDeclined = 0;
-    if (choice.mode == BackupImportMode.merge) {
-      // TODO-888 merge: keep this device's library + settings, only ADD what
-      // the backup carries (row-level upsert + copy-if-absent content trees).
-      // Never overwrites/deletes existing data, so importSettings is moot.
-      final List<SrsBackupMergeResult> srsResults =
-          await BackupRestoreService.mergeRestoreBackup(
-            dbDirectory: appModel.databaseDirectory.path,
-            zipPath: filePath,
-            // Per-category merge selection (merge mode now honours the dialog's
-            // toggles): an unticked category adds neither rows nor files.
-            categories: choice.categories,
-            // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
-            onProgress: appModel.reportBackupImportProgress,
-            mergePortableSettings: mergeSettings,
-            srsConfirmed: srsConfirmed,
+    // 换库的唯一入口：关本进程的库、让别的进程（Android `:popup` 等）交出库，交不出就整体
+    // 拒绝（DatabaseSwapBusyException → 下面的失败遮罩），什么都不动。
+    await appModel.swapDatabaseFiles<void>((DatabaseSwapLease _) async {
+      if (choice.mode == BackupImportMode.merge) {
+        // TODO-888 merge: keep this device's library + settings, only ADD what
+        // the backup carries (row-level upsert + copy-if-absent content trees).
+        // Never overwrites/deletes existing data, so importSettings is moot.
+        final List<SrsBackupMergeResult>
+        srsResults = await BackupRestoreService.mergeRestoreBackup(
+          dbDirectory: appModel.databaseDirectory.path,
+          zipPath: filePath,
+          // Per-category merge selection (merge mode now honours the dialog's
+          // toggles): an unticked category adds neither rows nor files.
+          categories: choice.categories,
+          // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
+          onProgress: appModel.reportBackupImportProgress,
+          mergePortableSettings: mergeSettings,
+          srsConfirmed: srsConfirmed,
+        );
+        srsDeclined = srsResults
+            .where(
+              (SrsBackupMergeResult r) =>
+                  r.action == SrsBackupMergeAction.declined,
+            )
+            .length;
+        if (srsDeclined > 0) {
+          ErrorLogService.instance.log(
+            'backupImport.srsDeclined',
+            'merge left $srsDeclined review data unit(s) unmerged: they need '
+                'the user to confirm (preset=${preset != null})',
           );
-      srsDeclined = srsResults
-          .where(
-            (SrsBackupMergeResult r) =>
-                r.action == SrsBackupMergeAction.declined,
-          )
-          .length;
-      if (srsDeclined > 0) {
-        ErrorLogService.instance.log(
-          'backupImport.srsDeclined',
-          'merge left $srsDeclined review data unit(s) unmerged: they need '
-              'the user to confirm (preset=${preset != null})',
+        }
+      } else {
+        await BackupRestoreService.restoreBackup(
+          dbDirectory: appModel.databaseDirectory.path,
+          zipPath: filePath,
+          importSettings: choice.importSettings,
+          categories: choice.categories,
+          // 全量恢复：内容树落回各自的存储区域（[BackupArchiveTree]），库里是逻辑路径，
+          // 落点就是值解析到的地方。
+          // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
+          onProgress: appModel.reportBackupImportProgress,
         );
       }
-    } else {
-      await BackupRestoreService.restoreBackup(
-        dbDirectory: appModel.databaseDirectory.path,
-        zipPath: filePath,
-        importSettings: choice.importSettings,
-        categories: choice.categories,
-        // 全量恢复：内容树落回各自的存储区域（[BackupArchiveTree]），库里是逻辑路径，
-        // 落点就是值解析到的地方。
-        // TODO-1183: 后台解压 isolate 经 SendPort 回报字节 → 确定进度条。
-        onProgress: appModel.reportBackupImportProgress,
-      );
-    }
+    });
 
     // TODO-1151: 导入成功。不再「延迟 500ms 后突然 exit」——那会让用户以为崩溃/失败。
     // 切到确认视图（导入完成 → 立即重启），并在其可见 ~1s 后自动重启（用户诉求「导入完

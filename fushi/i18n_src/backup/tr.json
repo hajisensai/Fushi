@@ -25,6 +25,7 @@
   "backup_category_statistics_desc": "Okuma, video ve kart çıkarma istatistikleri",
   "backup_category_videos": "Videolar",
   "backup_category_videos_desc": "Yerel video dosyaları",
+  "backup_db_swap_busy": "Another Fushi window (such as the lookup popup) is still using the data and could not be closed. Nothing was changed; close it and try again.",
   "backup_export": "Yedeği Dışa Aktar",
   "backup_export_books_all": "Tüm kitaplar",
   "backup_export_books_selected": "$count kitap seçildi",

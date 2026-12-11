@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseSwapLease, FushiDatabase;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
@@ -148,9 +149,11 @@ class _LibraryRecoveryPageState extends State<LibraryRecoveryPage> {
     try {
       app.beginBackupImport();
       await WidgetsBinding.instance.endOfFrame;
-      await app.closeDatabase();
-      await BackupRestoreService.mergeFromOverwriteSnapshot(
-        dbDirectory: app.databaseDirectory.path,
+      await app.swapDatabaseFiles<void>(
+        (DatabaseSwapLease _) =>
+            BackupRestoreService.mergeFromOverwriteSnapshot(
+              dbDirectory: app.databaseDirectory.path,
+            ),
       );
       app.completeBackupImport(t.storage_recovery_snapshot_success);
       await Future<void>.delayed(const Duration(seconds: 1));
