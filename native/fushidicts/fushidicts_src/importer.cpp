@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <cstddef>
 #include <cstdint>
@@ -1604,6 +1605,13 @@ std::vector<std::string> extract_css_url_names(std::string_view css) {
   return names;
 }
 
+// The stylesheet(s) inlined as the dictionary's styles.css, and the names they
+// were read under (what the entries' <link href> say, or the stem-named file).
+struct InlinedStylesheets {
+  std::string css;
+  std::vector<std::string> names;
+};
+
 // The stylesheet(s) to inline as the dictionary's styles.css.
 //
 // Preferred source is whatever the definitions <link> to, resolved inside the
@@ -1612,21 +1620,113 @@ std::vector<std::string> extract_css_url_names(std::string_view css) {
 // the fallback for dictionaries whose entries carry no <link> at all.
 // Multiple stylesheets are concatenated in first-seen order, matching the
 // cascade a browser would build from the same tags.
-std::string read_sibling_css(const std::string& primary_path, const std::vector<SimpleEntry>& entries) {
+//
+// Only names that actually produced bytes are reported: those are the sheets
+// the popup must not fetch again (inlined_stylesheets_marker below).
+InlinedStylesheets read_sibling_css(const std::string& primary_path, const std::vector<SimpleEntry>& entries) {
   const auto dir = fushi::fs_path(primary_path).parent_path();
 
-  std::string combined;
+  InlinedStylesheets out;
   for (const auto& name : extract_linked_css_names(entries, kCssScanEntryLimit)) {
     std::string css = read_file_text(dir / fushi::fs_path(name));
     if (css.empty()) continue;
-    if (!combined.empty()) combined += "\n";
-    combined += css;
+    if (!out.css.empty()) out.css += "\n";
+    out.css += css;
+    out.names.push_back(name);
   }
-  if (!combined.empty()) return combined;
+  if (!out.css.empty()) return out;
 
   auto css_path = fushi::fs_path(primary_path);
   css_path.replace_extension(".css");
-  return read_file_text(css_path);
+  out.css = read_file_text(css_path);
+  if (!out.css.empty()) out.names.push_back(fushi::fs_to_utf8(css_path.filename()));
+  return out;
+}
+
+// ── styles.css 首行的「已内联样式表」标记 ─────────────────────────────
+//
+// MDX 释义里的 <link href="style.css"> 指向 .mdx 旁的散 css：导入时把它内联进
+// styles.css（弹窗按词典加作用域），但散 css 本身不进媒体库。弹窗若仍把这条 <link>
+// 改写成 dictmedia:// 去取，只会 404。所以 styles.css 第一行记下被内联的名字，弹窗
+// 读到后跳过这些 <link>：
+//   /* fushi-inlined-stylesheets: ["style.css","sub\/x.css"] */
+// 数组是 JSON 字符串数组；元素按弹窗 normalizeDictMediaPath 同口径规范化（去首尾空白、
+// 反斜杠转 /、去开头的 ./ 与 /），保持大小写、去重、按出现顺序；`/` 一律写成 `\/`，
+// 注释里因此不会出现 `*/`。空数组 = 判定过、没有（存量迁移不再重扫）。弹窗用
+//   ^\/\* fushi-inlined-stylesheets: (\[.*?\]) \*\/
+// 读第一行。
+constexpr std::string_view kInlinedStylesheetsMarkerHead = "/* fushi-inlined-stylesheets: ";
+constexpr std::string_view kInlinedStylesheetsMarkerTail = " */";
+
+std::string normalize_stylesheet_name(std::string_view name) {
+  auto is_space = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; };
+  while (!name.empty() && is_space(name.front())) name.remove_prefix(1);
+  while (!name.empty() && is_space(name.back())) name.remove_suffix(1);
+  std::string out(name);
+  std::replace(out.begin(), out.end(), '\\', '/');
+  size_t start = 0;
+  for (;;) {
+    if (out.compare(start, 2, "./") == 0) {
+      start += 2;
+    } else if (start < out.size() && out[start] == '/') {
+      start += 1;
+    } else {
+      break;
+    }
+  }
+  return out.substr(start);
+}
+
+void append_json_string(std::string& out, std::string_view s) {
+  out += '"';
+  for (const char ch : s) {
+    const auto c = static_cast<unsigned char>(ch);
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '/': out += "\\/"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof buf, "\\u%04x", c);
+          out += buf;
+        } else {
+          out += ch;
+        }
+    }
+  }
+  out += '"';
+}
+
+// 标记行（不含换行）。
+std::string inlined_stylesheets_marker(const std::vector<std::string>& names) {
+  std::vector<std::string> normalized;
+  for (const auto& name : names) {
+    std::string n = normalize_stylesheet_name(name);
+    if (n.empty()) continue;
+    if (std::find(normalized.begin(), normalized.end(), n) == normalized.end()) normalized.push_back(std::move(n));
+  }
+  std::string out(kInlinedStylesheetsMarkerHead);
+  out += '[';
+  for (size_t i = 0; i < normalized.size(); i++) {
+    if (i > 0) out += ',';
+    append_json_string(out, normalized[i]);
+  }
+  out += ']';
+  out += kInlinedStylesheetsMarkerTail;
+  return out;
+}
+
+// styles.css 第一行已经是标记。
+bool has_inlined_stylesheets_marker(std::string_view css) {
+  if (!css.starts_with(kInlinedStylesheetsMarkerHead)) return false;
+  const std::string_view first_line = css.substr(0, css.find('\n'));
+  return first_line.find(std::string("]") + std::string(kInlinedStylesheetsMarkerTail)) != std::string_view::npos;
 }
 
 ImportResult import_mdx(const std::string& mdx_path, const std::string& output_dir) {
@@ -1722,9 +1822,20 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
     // dictmedia://, is what keeps the rules scoped to this dictionary: these
     // sheets style bare tags (table/th/td), which unscoped would repaint every
     // other dictionary's tables in the shared popup document.
-    styles_css = read_sibling_css(mdx_path, css_scan_sample);
+    //
+    // styles.css 的第一行记下内联了哪些名字（inlined_stylesheets_marker），弹窗据此
+    // 跳过这些 <link>。styles_css 本身保持不带标记：下面的 url() 资源收集只看样式表
+    // 内容。
+    InlinedStylesheets inlined = read_sibling_css(mdx_path, css_scan_sample);
+    styles_css = std::move(inlined.css);
+    std::string styles_file;
+    if (!styles_css.empty()) {
+      styles_file = inlined_stylesheets_marker(inlined.names);
+      styles_file += '\n';
+      styles_file += styles_css;
+    }
 
-    finish_simple_dict(*sink, accumulator->finish(), styles_css, result);
+    finish_simple_dict(*sink, accumulator->finish(), styles_file, result);
     result.success = true;
   } catch (const std::exception& e) {
     result.success = false;
@@ -2469,4 +2580,167 @@ ImportResult dictionary_importer::import(const std::string& file_path, const std
   // misreport this import as one.
   fushi::import_breadcrumb::clear(breadcrumb_dir);
   return result;
+}
+
+namespace {
+
+// [names] 里媒体库（media.idx + media.bin）取不到的那些，原顺序。查法与
+// DictionaryQuery::get_media_file 同口径：规范化路径二分，未中再按旧式反斜杠路径；
+// blob 为空的记录算取不到。没有 media.idx = 没有媒体库，原样返回；media.idx 在却读不了
+// 返回 nullopt（不能把弹窗本来取得到的名字当成取不到）。
+std::optional<std::vector<std::string>> names_missing_from_media_store(const std::string& dir,
+                                                                       const std::vector<std::string>& names) {
+  const auto idx_path = fushi::fs_path(dir + "/media.idx");
+  std::error_code ec;
+  if (names.empty() || !std::filesystem::exists(idx_path, ec)) return names;
+
+  std::ifstream idx(idx_path, std::ios::binary);
+  std::ifstream bin(fushi::fs_path(dir + "/media.bin"), std::ios::binary);
+  if (!idx || !bin) return std::nullopt;
+  const uint64_t idx_size = std::filesystem::file_size(idx_path, ec);
+  if (ec) return std::nullopt;
+  uint32_t count = 0;
+  if (!idx.read(reinterpret_cast<char*>(&count), sizeof count)) return std::nullopt;
+  if (idx_size < sizeof(uint32_t) + static_cast<uint64_t>(count) * sizeof(uint64_t)) return std::nullopt;
+  std::vector<uint64_t> offsets(count);
+  if (count > 0 &&
+      !idx.read(reinterpret_cast<char*>(offsets.data()), static_cast<std::streamsize>(count * sizeof(uint64_t)))) {
+    return std::nullopt;
+  }
+
+  std::string path_buf;
+  // 1 在 / 0 不在 / -1 读不了。
+  auto lookup = [&](std::string_view requested) -> int {
+    size_t left = 0;
+    size_t right = count;
+    while (left < right) {
+      const size_t mid = left + (right - left) / 2;
+      bin.clear();
+      bin.seekg(static_cast<std::streamoff>(offsets[mid]));
+      uint16_t path_size = 0;
+      if (!bin.read(reinterpret_cast<char*>(&path_size), sizeof path_size)) return -1;
+      path_buf.resize(path_size);
+      if (path_size > 0 && !bin.read(path_buf.data(), path_size)) return -1;
+      const std::string_view indexed = path_buf;
+      if (indexed < requested) {
+        left = mid + 1;
+      } else if (indexed > requested) {
+        right = mid;
+      } else {
+        uint32_t blob_size = 0;
+        if (!bin.read(reinterpret_cast<char*>(&blob_size), sizeof blob_size)) return -1;
+        return blob_size != 0 ? 1 : 0;
+      }
+    }
+    return 0;
+  };
+
+  std::vector<std::string> missing;
+  for (const auto& name : names) {
+    const std::string normalized = fushidicts::normalize_media_path(normalize_stylesheet_name(name));
+    int found = lookup(normalized);
+    if (found == 0) {
+      std::string legacy = normalized;
+      std::replace(legacy.begin(), legacy.end(), '/', '\\');
+      if (legacy != normalized) found = lookup(legacy);
+    }
+    if (found < 0) return std::nullopt;
+    if (found == 0) missing.push_back(name);
+  }
+  return missing;
+}
+
+}  // namespace
+
+std::string dictionary_importer::inlined_stylesheets_marker_line(const std::vector<std::string>& names) {
+  return inlined_stylesheets_marker(names);
+}
+
+// 存量迁移：见 importer.hpp。
+int dictionary_importer::ensure_inlined_stylesheets_marker(const std::string& dir) {
+  const std::string styles_path = dir + "/styles.css";
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(fushi::fs_path(styles_path), ec)) return 0;
+  std::string styles;
+  {
+    std::ifstream in(fushi::fs_path(styles_path), std::ios::binary);
+    if (!in) return -1;
+    styles.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    if (in.bad()) return -1;
+  }
+  if (has_inlined_stylesheets_marker(styles)) return 0;
+
+  // 只处理简单词典（MDX / StarDict / DSL 的 blobs 布局）：v1 记录，term 记录不带读音，
+  // glossary 是不带训练字典的 zstd 帧。Yomitan 等（v2 记录、或带读音 / 非 term 的记录）
+  // 一律不动；下面扫描途中见到任何一条不合的记录也当场判不适用。
+  if (fushidicts::dict_marker::record_version(dir) != 1) return 2;
+  hash::dict_index index;
+  if (!index.open(dir)) return -1;
+  const memory::blob_file& blobs = index.blobs();
+  std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx(ZSTD_createDCtx(), ZSTD_freeDCtx);
+  if (!dctx) return -1;
+
+  // 与导入同口径：只收带 <link 的记录，凑满 kCssScanEntryLimit 条为止，再交给
+  // extract_linked_css_names。同一 glossary blob 被多条记录共享，只解一次。
+  std::vector<SimpleEntry> sample;
+  ankerl::unordered_dense::set<uint64_t> seen;
+  std::string buf;
+  bool any_record = false;
+  bool simple = true;
+  index.for_each_location([&](hash::location loc) -> bool {
+    hash::for_each_record_offset(blobs, loc, [&](uint64_t record) -> bool {
+      hash::term_head head;
+      if (!hash::read_term_head(blobs, record, head)) return true;  // 坏记录：查询期同样读不出
+      any_record = true;
+      if (head.type != 0 || head.reading_len != 0) {
+        simple = false;
+        return false;
+      }
+      if (!seen.insert(head.glossary_offset).second) return true;
+      const memory::blob_span glossary = blobs.view(head.glossary_offset, head.glossary_size);
+      if (glossary.size < head.glossary_size) return true;
+      const unsigned long long raw_size = ZSTD_getFrameContentSize(glossary.data, glossary.size);
+      if (raw_size == ZSTD_CONTENTSIZE_ERROR || raw_size == ZSTD_CONTENTSIZE_UNKNOWN ||
+          raw_size > kMaxGlossarySizeBytes) {
+        return true;
+      }
+      buf.resize(static_cast<size_t>(raw_size));
+      const size_t n = ZSTD_decompressDCtx(dctx.get(), buf.data(), buf.size(), glossary.data, glossary.size);
+      if (ZSTD_isError(n)) return true;
+      buf.resize(n);
+      if (ci_find(buf, "<link", 0) == std::string_view::npos) return true;
+      sample.push_back({std::string(head.key), buf});
+      return sample.size() < kCssScanEntryLimit;
+    });
+    return simple && sample.size() < kCssScanEntryLimit;
+  });
+  if (!simple || !any_record) return 2;
+
+  // 存量数据分不清某个名字当初是被内联了还是根本缺失，两种情况弹窗去取都只会 404，跳过
+  // 与否渲染一致；媒体库里有的名字弹窗本来取得到，保持原行为，不写进标记。
+  const std::optional<std::vector<std::string>> names =
+      names_missing_from_media_store(dir, extract_linked_css_names(sample, kCssScanEntryLimit));
+  if (!names) return -1;
+
+  std::string out = inlined_stylesheets_marker(*names);
+  out += '\n';
+  out += styles;
+  const std::string tmp_path = styles_path + ".tmp";
+  {
+    std::ofstream f(fushi::fs_path(tmp_path), std::ios::binary | std::ios::trunc);
+    if (!f) return -1;
+    f.write(out.data(), static_cast<std::streamsize>(out.size()));
+    f.flush();
+    if (!f) {
+      f.close();
+      std::filesystem::remove(fushi::fs_path(tmp_path), ec);
+      return -1;
+    }
+  }
+  std::filesystem::rename(fushi::fs_path(tmp_path), fushi::fs_path(styles_path), ec);
+  if (ec) {
+    std::filesystem::remove(fushi::fs_path(tmp_path), ec);
+    return -1;
+  }
+  return 1;
 }

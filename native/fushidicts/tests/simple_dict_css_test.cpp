@@ -55,8 +55,10 @@ int main() {
       fail("styles.css was not written from sibling .css");
     } else {
       std::string got((std::istreambuf_iterator<char>(sf)), std::istreambuf_iterator<char>());
-      if (got != css) {
-        std::fprintf(stderr, "FAIL styles.css: got '%s' want '%s'\n", got.c_str(), css.c_str());
+      // 第一行是「已内联样式表」标记（mdx_inlined_stylesheets_marker_test）。
+      const std::string want = "/* fushi-inlined-stylesheets: [\"CssDict.css\"] */\n" + css;
+      if (got != want) {
+        std::fprintf(stderr, "FAIL styles.css: got '%s' want '%s'\n", got.c_str(), want.c_str());
         ++g_fail;
       }
     }
