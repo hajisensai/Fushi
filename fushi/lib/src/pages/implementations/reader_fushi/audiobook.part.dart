@@ -1733,8 +1733,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// TODO-945 M2-M5：把已验证的 {文本, 音频文件, 起止 ms} 走完整管线——裁音频片段
-  /// （M2，复用 [extractAudioSegmentViaFfmpeg]）→ 文本离屏渲 PNG（M3，复用
-  /// [renderAudiobookClipTextToPng]）→ 图+音频合成 H.264 .mp4（M4，复用
+  /// （M2，复用 [extractAudioSegmentViaFfmpeg]）→ 画面离屏渲 PNG（M3，横竖排同一个
+  /// HTML 渲染器 [renderAudiobookClipFramesViaWebView]，振假名照 `<ruby>` 画）→
+  /// 图+音频合成 H.264 .mp4（M4，复用
   /// [synthAudiobookClipVideoViaFfmpeg]）→ 分享/存盘（M5，桌面 FilePicker / 移动
   /// Share）。任一步失败各自 toast，绝不崩。临时文件落专属临时根，桌面导出后清理。
   Future<void> _runAudiobookClipPipeline({

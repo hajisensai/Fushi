@@ -97,7 +97,9 @@ String _cueInnerHtml(AudiobookClipTextSegment segment) {
 
   int cursor = 0;
   for (final EpubRubyAnnotation ruby in segment.rubies) {
-    if (ruby.start < cursor || ruby.end > text.length || ruby.end <= ruby.start) {
+    if (ruby.start < cursor ||
+        ruby.end > text.length ||
+        ruby.end <= ruby.start) {
       continue;
     }
     plain(cursor, ruby.start);
@@ -108,9 +110,7 @@ String _cueInnerHtml(AudiobookClipTextSegment segment) {
         emphasis != null &&
         emphasis.start < ruby.end &&
         emphasis.end > ruby.start;
-    sb.write(
-      emphasized ? '<span class="clip-sel">$rubyHtml</span>' : rubyHtml,
-    );
+    sb.write(emphasized ? '<span class="clip-sel">$rubyHtml</span>' : rubyHtml);
     cursor = ruby.end;
   }
   plain(cursor, text.length);
