@@ -155,7 +155,7 @@ if (-not $user -or -not $task) {
     $password = ConvertTo-SecureString $plain -AsPlainText -Force
     if (-not $user) {
         New-LocalUser -Name $Account -Password $password -PasswordNeverExpires -UserMayNotChangePassword -AccountNeverExpires `
-            -Description 'Fushi RWKV training (isolated; scheduled task only)' | Out-Null
+            -Description 'Fushi RWKV training (task only)' | Out-Null  # Description: New-LocalUser caps it at 48 chars
     } else {
         Set-LocalUser -Name $Account -Password $password  # safe: no identity exists yet
     }
