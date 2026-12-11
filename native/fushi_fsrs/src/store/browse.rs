@@ -24,6 +24,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 #[cfg(test)]
 use std::sync::MutexGuard;
 
@@ -706,9 +707,10 @@ struct Ctx {
     fallback: (String, bool),
     /// RWKV-Instant 此刻会出的卡；None = RWKV 不可用（照旧按存下的到期日）。
     instant: Option<HashSet<String>>,
-    /// 按 RWKV 回忆率排队的复习卡此刻的 RWKV 回忆率（Dart `instantRecallNow`，与统计页可提取度同一来源）：这些卡的
-    /// 保持率列 / `prop:r` / 按保持率排序用它，不用 FSRS 曲线。None = 调用方没给（照旧 FSRS）。
-    recall: Option<HashMap<String, f64>>,
+    /// 按 RWKV 回忆率排队的复习卡此刻的 RWKV 回忆率（会话的 [Recall] 表，宿主按需补齐；与统计页可提取度同一来源）：
+    /// 这些卡的保持率列 / `prop:r` / 按保持率排序用它，不用 FSRS 曲线。None = 宿主这次给不了（没有 RWKV / 没就绪），
+    /// 照旧 FSRS。不从请求解析：由会话在命令开头填（[Session::recall_for]）。
+    recall: Option<Arc<HashMap<String, f64>>>,
     now: i64,
     day: Day,
     today: i64,
@@ -760,19 +762,6 @@ impl Ctx {
                 .map(str::to_owned)
                 .collect()
         });
-        // `{"ids": [卡], "r": [回忆率 | null]}`（与统计上下文的 `recall` 同形），null / 非有限值 = 打不了分。
-        let recall = req.get("recall").map(|v| {
-            let ids = v.get("ids").and_then(Value::as_array);
-            let rs = v.get("r").and_then(Value::as_array);
-            ids.into_iter()
-                .flatten()
-                .zip(rs.into_iter().flatten())
-                .filter_map(|(id, r)| {
-                    let r = r.as_f64().filter(|r| r.is_finite())?;
-                    Some((id.as_str()?.to_owned(), r))
-                })
-                .collect()
-        });
         // 浏览与排程内核是同一个库：调用方一定给得出模型表（Dart `srsBrowseContext` 恒带），没有
         // 「不带模型 = 不算保持率」这种请求（统计命令同）。
         let models = req
@@ -805,7 +794,7 @@ impl Ctx {
             decks,
             fallback,
             instant,
-            recall,
+            recall: None,
             now,
             day,
             today: day.index(now),
@@ -829,7 +818,23 @@ impl Ctx {
                     .and_then(|a| crate::build_model(a, Some(params)).ok())
             })
             .collect();
-        Retention { ctx: self, models }
+        Retention {
+            ctx: self,
+            models,
+            recall: self.recall.clone(),
+        }
+    }
+
+    /// [cards] 里按 RWKV 回忆率排队、回忆率表里还没有的卡（去重）。表是 None（宿主给不了，照旧 FSRS）时一张都不缺。
+    fn recall_missing<'a>(&self, cards: impl Iterator<Item = &'a Card>) -> Vec<String> {
+        let Some(have) = &self.recall else {
+            return Vec::new();
+        };
+        let mut seen = HashSet::new();
+        cards
+            .filter(|c| self.by_recall(c) && !have.contains_key(&c.id) && seen.insert(&c.id))
+            .map(|c| c.id.clone())
+            .collect()
     }
 
     fn deck(&self, id: &str) -> &(String, bool) {
@@ -905,6 +910,8 @@ impl Ctx {
 struct Retention<'c> {
     ctx: &'c Ctx,
     models: Vec<Option<fsrs::FSRS>>,
+    /// 按 RWKV 回忆率排队的卡的回忆率表（默认取 [Ctx::recall]；取行用会话此刻的那份）。
+    recall: Option<Arc<HashMap<String, f64>>>,
 }
 
 impl Retention<'_> {
@@ -913,8 +920,8 @@ impl Retention<'_> {
             return None;
         }
         // 按 RWKV 回忆率排队的复习卡：保持率就是 RWKV 此刻的回忆率（决定它出不出的那个数），不是 FSRS 曲线。
-        if let (true, Some(recall)) = (self.ctx.by_recall(c), &self.ctx.recall) {
-            return recall.get(&c.id).copied();
+        if let (true, Some(recall)) = (self.ctx.by_recall(c), &self.recall) {
+            return recall.get(&c.id).copied().filter(|r| r.is_finite());
         }
         let (s, d, last) = (c.stab?, c.diff?, c.last_rev?);
         let k = self
@@ -1446,8 +1453,9 @@ struct Res {
 
 /// 浏览查询的复用钥匙：决定「同一条查询」的输入——筛选、排序、模式、笔记类型 / 牌组上下文、RWKV 此刻会出的卡、
 /// 调度日。**随时刻连续变的输入不在里面**：此刻 `now`（FSRS 保持率随它变）与按 RWKV 回忆率排队的卡此刻的回忆率
-/// `recall`（每次查询都重新打分，浮点每次都不同）。放进来的话没有写入的刷新（预览返回之类）永远复用不上、整份
-/// 重算重排；它们只在真正重查时更新，与 FSRS 保持率同一口径。查询与复用判断共用这一个函数，两边不会各写一份漂移。
+/// （会话的 [Recall] 表，钥匙带时间桶）。放进来的话没有写入的刷新（预览返回之类）永远复用不上、整份重算重排；它们
+/// 只在真正重查时更新，与 FSRS 保持率同一口径。复用命中时不碰回忆率表、不向宿主要分（BUG-5999）。查询与复用判断共用
+/// 这一个函数，两边不会各写一份漂移。
 fn reuse_key(req: &Value, today: i64) -> Value {
     json!([
         req.get("node"),
@@ -1459,6 +1467,30 @@ fn reuse_key(req: &Value, today: i64) -> Value {
         req.get("instant"),
         today,
     ])
+}
+
+/// 会话的 RWKV 回忆率表（BUG-5999）：按 RWKV 回忆率排队的复习卡此刻的回忆率，**按需**向宿主要、按钥匙缓存。
+///
+/// 内核只在真用到保持率时（`prop:r` 筛选、按保持率排序、取行的保持率列）点名缺的卡（`{"needRecall": [卡]}`），宿主
+/// （Dart `SrsDbStore.browseCommand`）只给这些卡打分、带着 `recall` 重发同一条命令；钥匙（`recallKey`：RWKV 日志
+/// 版本 + 时间桶，宿主给）不变时表一直留着，查询、计数、取行共用，不再每条命令整表打分。钥匙变了（有新日志 / 过了
+/// 一个时间桶 / RWKV 换了）整份作废。
+#[derive(Default)]
+struct Recall {
+    key: Option<String>,
+    /// 已打过分的卡 → 回忆率（NaN = 打不了分）。
+    scores: Arc<HashMap<String, f64>>,
+}
+
+/// 求值没跑成：查询本身不对（交回错误），或要用的保持率缺按 RWKV 排队的卡的回忆率（交回缺的卡，宿主补上重发）。
+enum Miss {
+    Search(search::SearchError),
+    Recall(Vec<String>),
+}
+
+/// 向宿主要回忆率的回包（[Recall]）。
+fn need_recall(ids: Vec<String>) -> Value {
+    json!({ "needRecall": ids })
 }
 
 /// 各 profile 的浏览会话与它们的持有者。
@@ -1500,6 +1532,8 @@ pub(crate) struct Session {
     detail: HashMap<String, Detail>,
     /// 会话对上的库版本（[Sessions::run] 的 `refresh` 交回、建 / 重读成功后记下；协议 3 不用、恒为 0）。
     stamp: i64,
+    /// RWKV 回忆率表（[Recall]）。
+    recall: Recall,
 }
 
 /// 按笔记读修改记录（[notes] = None：本 profile 全部笔记；[keys] 非空 = 只读这几个原样的字段键），每条笔记的记录
@@ -1813,6 +1847,7 @@ impl Session {
             sources: false,
             detail: HashMap::new(),
             stamp: 0,
+            recall: Recall::default(),
         };
         src.notes(None, &mut |n| {
             s.note_at.insert(n.id.clone(), s.notes.len() as u32);
@@ -1830,6 +1865,35 @@ impl Session {
     /// 会话对上的库版本（[Sessions::run] 记下的）。
     pub(crate) fn stamp(&self) -> i64 {
         self.stamp
+    }
+
+    /// 命令开头对上回忆率表（[Recall]）：请求的 `recallKey` 与表的不同就整份作废；收下请求带来的 `recall`
+    /// （`{"ids": [卡], "r": [回忆率 | null]}`，上一轮 `needRecall` 的回答；null / 非有限值 = 打不了分）。交回这条命令
+    /// 用的表；None = 宿主这次给不了（没有 `recallKey`，或 `recallUnavailable`：RWKV 没就绪），这些卡照旧按 FSRS。
+    fn recall_for(&mut self, req: &Value) -> Option<Arc<HashMap<String, f64>>> {
+        let key = req.get("recallKey").and_then(Value::as_str);
+        if self.recall.key.as_deref() != key {
+            self.recall = Recall {
+                key: key.map(str::to_owned),
+                scores: Arc::default(),
+            };
+        }
+        key?;
+        if req.get("recallUnavailable").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        if let Some(v) = req.get("recall") {
+            let ids = v.get("ids").and_then(Value::as_array);
+            let rs = v.get("r").and_then(Value::as_array);
+            let scores = Arc::make_mut(&mut self.recall.scores);
+            for (id, r) in ids.into_iter().flatten().zip(rs.into_iter().flatten()) {
+                if let Some(id) = id.as_str() {
+                    let r = r.as_f64().filter(|r| r.is_finite()).unwrap_or(f64::NAN);
+                    scores.insert(id.to_owned(), r);
+                }
+            }
+        }
+        Some(self.recall.scores.clone())
     }
 
     /// 会话里属于 [notes] 这几条笔记的卡 id（新代按笔记失效时用：笔记的卡增删 / 换笔记都要连同会话里的旧卡一起重读）。
@@ -2117,7 +2181,8 @@ impl Session {
 
     /// 一条查询：筛选（`node` = 搜索语法树 JSON，没有 = 全部）、排序、按模式成行。
     fn query(&mut self, src: &dyn Source, req: &Value) -> Result<Value, String> {
-        let ctx = Ctx::parse(req)?;
+        let mut ctx = Ctx::parse(req)?;
+        ctx.recall = self.recall_for(req);
         let node = req
             .get("node")
             .filter(|n| !n.is_null() && n.get("t").and_then(Value::as_str) != Some("all"));
@@ -2145,7 +2210,8 @@ impl Session {
         }
         let hits = match self.hits(src, &ctx, node, full, want)? {
             Ok(h) => h,
-            Err(e) => return Ok(search_error(e)),
+            Err(Miss::Search(e)) => return Ok(search_error(e)),
+            Err(Miss::Recall(ids)) => return Ok(need_recall(ids)),
         };
         let view = self.view.as_ref().expect("view");
         // 行：卡片模式一张卡一行；笔记模式每条笔记命中的第一张卡为主卡，该行是笔记的全部可见卡。
@@ -2160,6 +2226,17 @@ impl Session {
                     seen[vn] = true;
                     rows.push((h, view.note_cards[vn].clone()));
                 }
+            }
+        }
+        // 按保持率排序：先补齐各行（笔记模式是笔记的全部可见卡，排序取平均）里按 RWKV 排队的卡的回忆率。
+        if column == Column::Retention {
+            let missing = ctx.recall_missing(
+                rows.iter()
+                    .flat_map(|(_, cs)| cs)
+                    .map(|&x| self.card(view.order[x as usize])),
+            );
+            if !missing.is_empty() {
+                return Ok(need_recall(missing));
             }
         }
         let retention = (column == Column::Retention).then(|| ctx.retention());
@@ -2227,7 +2304,7 @@ impl Session {
         node: Option<&Value>,
         mut full: bool,
         mut want: HashSet<String>,
-    ) -> Result<Result<Vec<u32>, search::SearchError>, String> {
+    ) -> Result<Result<Vec<u32>, Miss>, String> {
         self.ensure_view(ctx)?;
         let rewritten = match node {
             Some(n) if SESSION_LEAVES.iter().any(|t| uses(n, t)) => {
@@ -2258,7 +2335,7 @@ impl Session {
                         }
                     }
                 }
-                Err(e) => return Ok(Err(e)),
+                Err(e) => return Ok(Err(Miss::Search(e))),
             }
         }
         if full {
@@ -2270,11 +2347,18 @@ impl Session {
         Ok(match &query {
             None => Ok(self.view.as_ref().expect("view").natural.clone()),
             Some(q) => {
+                // `prop:r`：整份语料的保持率列都要算，先补齐全部按 RWKV 排队的卡的回忆率。
+                if Corpus::columns_used(q).is_ok_and(|(_, floats)| floats & 4 != 0) {
+                    let missing = ctx.recall_missing(self.cards.iter().flatten());
+                    if !missing.is_empty() {
+                        return Ok(Err(Miss::Recall(missing)));
+                    }
+                }
                 self.set_columns(ctx, q)?;
                 let view = self.view.as_ref().expect("view");
                 let mut out = vec![0u8; view.order.len()];
                 match view.corpus.search(q, &mut out) {
-                    Err(e) => Err(e),
+                    Err(e) => Err(Miss::Search(e)),
                     Ok(_) => Ok(view
                         .natural
                         .iter()
@@ -2539,6 +2623,29 @@ impl Session {
         req: &Value,
         files: &mut Vec<(String, Vec<u8>)>,
     ) -> Result<Value, String> {
+        let recall = self.recall_for(req);
+        {
+            // 保持率列：只为这一页按 RWKV 排队的卡要回忆率（表用会话此刻的那份）。
+            let r = self.result(req)?;
+            let (from, to) = page_range(req, r.rows.len());
+            let missing = match &recall {
+                Some(have) => {
+                    let mut seen = HashSet::new();
+                    r.rows[from..to]
+                        .iter()
+                        .filter_map(|row| self.cards[row.primary as usize].as_ref())
+                        .filter(|c| {
+                            r.ctx.by_recall(c) && !have.contains_key(&c.id) && seen.insert(&c.id)
+                        })
+                        .map(|c| c.id.clone())
+                        .collect::<Vec<_>>()
+                }
+                None => Vec::new(),
+            };
+            if !missing.is_empty() {
+                return Ok(need_recall(missing));
+            }
+        }
         let page: Vec<String> = {
             let r = self.result(req)?;
             let (from, to) = page_range(req, r.rows.len());
@@ -2550,7 +2657,8 @@ impl Session {
         self.ensure_detail(src, &page)?;
         let r = self.result(req)?;
         let (from, to) = page_range(req, r.rows.len());
-        let retention = r.ctx.retention();
+        let mut retention = r.ctx.retention();
+        retention.recall = recall;
         let mut strings: Vec<Value> = Vec::with_capacity(to - from);
         let mut ints: Vec<u8> = Vec::with_capacity((to - from) * 88);
         let mut floats: Vec<u8> = Vec::with_capacity((to - from) * 16);
@@ -2759,7 +2867,8 @@ impl Session {
     /// `browse_counts`：几条查询各自的命中数（同 `browse_query` 的口径与上下文；`mode = notes` 数笔记）。`nodes` 每项是
     /// 语法树 JSON、null（空查询 = 全部）或 false（Dart 侧解析不了，回 -1）；求值出错的那一条回 -1。不留查询结果。
     fn counts(&mut self, src: &dyn Source, req: &Value) -> Result<Value, String> {
-        let ctx = Ctx::parse(req)?;
+        let mut ctx = Ctx::parse(req)?;
+        ctx.recall = self.recall_for(req);
         let notes_mode = req.get("mode").and_then(Value::as_str) == Some("notes");
         let nodes = req
             .get("nodes")
@@ -2776,10 +2885,11 @@ impl Session {
                 .filter(|n| !n.is_null() && n.get("t").and_then(Value::as_str) != Some("all"));
             let hits = match self.hits(src, &ctx, node, false, HashSet::new())? {
                 Ok(h) => h,
-                Err(_) => {
+                Err(Miss::Search(_)) => {
                     out.push(-1);
                     continue;
                 }
+                Err(Miss::Recall(ids)) => return Ok(need_recall(ids)),
             };
             let view = self.view.as_ref().expect("view");
             out.push(if notes_mode {
@@ -3018,7 +3128,9 @@ impl Session {
         let notes = req.get("mode").and_then(Value::as_str) == Some("notes");
         let hits = match self.hits(src, &ctx, node, false, HashSet::new())? {
             Ok(h) => h,
-            Err(e) => return Ok(search_error(e)),
+            Err(Miss::Search(e)) => return Ok(search_error(e)),
+            // 不会走到：AnkiConnect 的上下文没有 RWKV 此刻会出的卡（没有按回忆率排队的卡），也没有回忆率表。
+            Err(Miss::Recall(ids)) => return Ok(need_recall(ids)),
         };
         let view = self.view.as_ref().expect("view");
         let mut bytes: Vec<u8> = Vec::with_capacity(hits.len() * 8);
@@ -4179,9 +4291,68 @@ mod tests {
         assert_eq!(rows.int(a, 3) & 24, 0);
     }
 
-    /// 按 RWKV 回忆率排队的复习卡：保持率（列、`prop:r`、按保持率排序）取调用方给的 RWKV 此刻回忆率（`recall`，与统计页
-    /// 同一来源），不取 FSRS 曲线——决定它出不出的是 RWKV 的数。打不了分（null）= 没有保持率；没给 `recall`、或牌组按
-    /// FSRS 排时照旧 FSRS。
+    /// 宿主（Dart `SrsDbStore.browseCommand`）的按需打分：内核点名缺回忆率的卡（`needRecall`）就按 [scores] 给这些卡
+    /// 打分、带着 `recall` 重发同一条命令一次。交回结果、附件与被点名的卡（没点名 = 空：这条命令没打分）。
+    fn call_recall(
+        d: &Device,
+        op: &str,
+        req: Value,
+        scores: &[(&str, Option<f64>)],
+    ) -> (Value, Vec<(String, Vec<u8>)>, Vec<String>) {
+        let (r, files) = call_files(d, op, req.clone());
+        let Some(need) = r.get("needRecall") else {
+            return (r, files, Vec::new());
+        };
+        let ids: Vec<String> = need
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        let score = |id: &String| scores.iter().find(|(k, _)| k == id).and_then(|(_, r)| *r);
+        let mut again = req;
+        again["recall"] = json!({"ids": ids, "r": ids.iter().map(score).collect::<Vec<_>>()});
+        let (r, files) = call_files(d, op, again);
+        assert!(
+            r.get("needRecall").is_none(),
+            "still short after supplying: {r}"
+        );
+        (r, files, ids)
+    }
+
+    /// [query_rows] 经宿主的按需打分：交回结果与查询、取行各自被点名的卡。
+    fn recall_rows(
+        d: &Device,
+        deck: &str,
+        extra: Value,
+        scores: &[(&str, Option<f64>)],
+    ) -> (Rows, Vec<String>, Vec<String>) {
+        let key = extra.get("recallKey").cloned();
+        let (q, _, asked_query) = call_recall(d, "browse_query", browse_req(deck, extra), scores);
+        assert!(q.get("error").is_none(), "{q}");
+        let mut rows_req = json!({"owner": "page:test", "gen": q["gen"]});
+        if let Some(key) = key {
+            rows_req["recallKey"] = key;
+        }
+        let (r, files, asked_rows) = call_recall(d, "browse_rows", rows_req, scores);
+        let file = |name: &str| files.iter().find(|f| f.0 == name).unwrap().1.clone();
+        let rows = Rows {
+            s: r["s"].as_array().unwrap().clone(),
+            ints: file("rows.i64")
+                .chunks(8)
+                .map(|b| i64::from_le_bytes(b.try_into().unwrap()))
+                .collect(),
+            floats: file("rows.f64")
+                .chunks(8)
+                .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+                .collect(),
+        };
+        (rows, asked_query, asked_rows)
+    }
+
+    /// 按 RWKV 回忆率排队的复习卡：保持率（列、`prop:r`、按保持率排序）取 RWKV 此刻的回忆率（会话的回忆率表，宿主
+    /// 按需补齐；与统计页同一来源），不取 FSRS 曲线——决定它出不出的是 RWKV 的数。打不了分（null）= 没有保持率；
+    /// 宿主给不了（没有 `recallKey` / `recallUnavailable`）、或牌组按 FSRS 排时照旧 FSRS。
     #[test]
     fn recall_queued_reviews_take_retention_from_rwkv_recall() {
         let (d, _, deck) = rich_library();
@@ -4195,16 +4366,20 @@ mod tests {
                 rusqlite::params![NOW - DAY, card2],
             )
             .unwrap();
-        let recall = json!({"ids": [n1, card2], "r": [0.42, null]});
-        let (_, rows) = query_rows(
+        let scores = [(n1.as_str(), Some(0.42)), (card2.as_str(), None)];
+        let rwkv = |extra: Value| {
+            let mut v =
+                json!({"decks": {&deck: ["Default", true]}, "instant": [n1], "recallKey": "k1"});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        let (rows, asked_query, asked_rows) = recall_rows(
             &d,
             &deck,
-            json!({
-                "sort": {"col": "retention", "asc": true},
-                "decks": {&deck: ["Default", true]},
-                "instant": [n1],
-                "recall": recall,
-            }),
+            rwkv(json!({"sort": {"col": "retention", "asc": true}})),
+            &scores,
         );
         let (a, b) = (rows.by_note(N1), rows.by_note(N2));
         assert!(
@@ -4220,63 +4395,174 @@ mod tests {
             json!(N1),
             "retention sort uses the RWKV value"
         );
+        let mut asked = asked_query.clone();
+        asked.sort();
+        let mut both = vec![n1.clone(), card2.clone()];
+        both.sort();
+        assert_eq!(asked, both, "sorting asks once for the recall-queued hits");
+        assert!(asked_rows.is_empty(), "rows reuse the table");
 
-        // `prop:r` 搜索与列同一个数。
-        let (_, low) = query_rows(
+        // `prop:r` 搜索与列同一个数；同一把钥匙：表命中，不再打分。
+        let (low, asked_query, asked_rows) = recall_rows(
             &d,
             &deck,
-            json!({
-                "node": {"t": "prop", "p": "r", "op": "lt", "v": 0.5},
-                "decks": {&deck: ["Default", true]},
-                "instant": [n1],
-                "recall": recall,
-            }),
+            rwkv(json!({"node": {"t": "prop", "p": "r", "op": "lt", "v": 0.5}})),
+            &scores,
         );
         assert_eq!(low.s.len(), 1);
         assert_eq!(low.s[0][1], json!(N1));
+        assert!(asked_query.is_empty() && asked_rows.is_empty());
 
-        // 没给 recall / 牌组按 FSRS：照旧 FSRS 的 0.9。
+        // 宿主给不了 / 牌组按 FSRS：照旧 FSRS 的 0.9，也不向宿主要分。
         for extra in [
             json!({"decks": {&deck: ["Default", true]}, "instant": [n1]}),
-            json!({"instant": [n1], "recall": recall}),
+            json!({"instant": [n1], "recallKey": "k1"}),
         ] {
-            let (_, rows) = query_rows(&d, &deck, extra);
+            let (rows, asked_query, asked_rows) = recall_rows(&d, &deck, extra, &scores);
             let a = rows.by_note(N1);
             assert!(
                 (rows.float(a, 1) - 0.9).abs() < 1e-4,
                 "{}",
                 rows.float(a, 1)
             );
+            assert!(asked_query.is_empty() && asked_rows.is_empty());
         }
+
+        // 宿主这次给不了（RWKV 没就绪，回 `recallUnavailable`）：这条命令照旧 FSRS，表里不记。
+        let req = browse_req(
+            &deck,
+            rwkv(json!({"recallKey": "k9", "sort": {"col": "retention", "asc": true}})),
+        );
+        assert!(
+            call(&d, "browse_query", req.clone())
+                .get("needRecall")
+                .is_some()
+        );
+        let mut unavailable = req;
+        unavailable["recallUnavailable"] = json!(true);
+        let q = call(&d, "browse_query", unavailable);
+        let (r, files) = call_files(
+            &d,
+            "browse_rows",
+            json!({"owner": "page:test", "gen": q["gen"], "recallKey": "k9", "recallUnavailable": true}),
+        );
+        assert!(r.get("needRecall").is_none(), "{r}");
+        let floats = &files.iter().find(|f| f.0 == "rows.f64").unwrap().1;
+        let row = r["s"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|s| s[1] == json!(N1))
+            .unwrap();
+        let at = (row * 2 + 1) * 8;
+        let r = f64::from_le_bytes(floats[at..at + 8].try_into().unwrap());
+        assert!((r - 0.9).abs() < 1e-4, "{r}");
+        let again = call(
+            &d,
+            "browse_counts",
+            browse_req(
+                &deck,
+                rwkv(
+                    json!({"recallKey": "k9", "nodes": [{"t": "prop", "p": "r", "op": "lt", "v": 0.5}]}),
+                ),
+            ),
+        );
+        assert!(
+            again.get("needRecall").is_some(),
+            "unavailable is not cached"
+        );
     }
 
-    /// 没有写入的重查（`since`）复用上次结果：随时刻连续变的输入（`now`、RWKV 此刻回忆率 `recall`）不算「条件变了」，
-    /// 否则 RWKV 牌组每次刷新都整份重算（回忆率每次重新打分、浮点每次都不同）；真正的条件（RWKV 此刻会出的卡）变了照样重查。
+    /// 回忆率按需取（BUG-5999）：不用保持率的查询不打分；取行只为这一页按 RWKV 排队的卡要分；钥匙（RWKV 日志版本 +
+    /// 时间桶）不变时查询、计数、取行共用一张表，换了钥匙整份作废重要。
+    #[test]
+    fn recall_is_scored_on_demand_and_shared_under_one_key() {
+        let (d, _, deck) = rich_library();
+        let n1 = review_n1(&d);
+        let scores = [(n1.as_str(), Some(0.42))];
+        let ctx = |key: &str, extra: Value| {
+            let mut v =
+                json!({"decks": {&deck: ["Default", true]}, "instant": [n1], "recallKey": key});
+            v.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            v
+        };
+        // 按创建时刻排、不筛保持率：查询不打分；取行只点名这一页里按回忆率排队的那张。
+        let (rows, asked_query, asked_rows) = recall_rows(
+            &d,
+            &deck,
+            ctx("k1", json!({"sort": {"col": "created", "asc": true}})),
+            &scores,
+        );
+        assert!(
+            asked_query.is_empty(),
+            "query without retention: no scoring"
+        );
+        assert_eq!(
+            asked_rows,
+            vec![n1.clone()],
+            "rows: only the page's recall-queued card"
+        );
+        assert!((rows.float(rows.by_note(N1), 1) - 0.42).abs() < 1e-9);
+
+        // 计数（`prop:r`）同一把钥匙：表命中，不打分；不用保持率的计数也不打分。
+        let counts = |key: &str| {
+            call_recall(
+                &d,
+                "browse_counts",
+                browse_req(
+                    &deck,
+                    ctx(
+                        key,
+                        json!({"nodes": [{"t": "prop", "p": "r", "op": "lt", "v": 0.5}, null]}),
+                    ),
+                ),
+                &scores,
+            )
+        };
+        let (r, _, asked) = counts("k1");
+        assert_eq!(r["counts"][0], json!(1));
+        assert!(asked.is_empty(), "same key: the table is shared");
+        // 换了钥匙（新日志 / 过了一个时间桶）：整份作废，计数要用就重新打分一次。
+        let (r, _, asked) = counts("k2");
+        assert_eq!(r["counts"][0], json!(1));
+        assert_eq!(asked, vec![n1.clone()]);
+        let (_, _, asked) = counts("k2");
+        assert!(asked.is_empty());
+    }
+
+    /// 没有写入的重查（`since`）复用上次结果：随时刻连续变的输入（`now`、回忆率表的钥匙）不算「条件变了」，否则 RWKV
+    /// 牌组每次刷新都整份重算；复用命中时也不向宿主要分（BUG-5999）。真正的条件（RWKV 此刻会出的卡）变了照样重查。
     #[test]
     fn requery_reuse_ignores_time_varying_recall() {
         let (d, _, deck) = rich_library();
         let n1 = review_n1(&d);
-        let base = |r: f64, now: i64, instant: Value| {
+        let scores = [(n1.as_str(), Some(0.42))];
+        let base = |key: &str, now: i64, instant: Value| {
             browse_req(
                 &deck,
                 json!({
                     "now": now,
                     "decks": {&deck: ["Default", true]},
                     "instant": instant,
-                    "recall": {"ids": [n1], "r": [r]},
+                    "recallKey": key,
+                    "sort": {"col": "retention", "asc": true},
                 }),
             )
         };
-        let q = call(&d, "browse_query", base(0.42, NOW, json!([n1])));
+        let (q, _, asked) = call_recall(&d, "browse_query", base("k1", NOW, json!([n1])), &scores);
+        assert_eq!(asked, vec![n1.clone()]);
         let gen = q["gen"].as_u64().unwrap();
 
-        let mut again = base(0.41, NOW + 60_000, json!([n1]));
+        let mut again = base("k2", NOW + 60_000, json!([n1]));
         again["since"] = json!(gen);
-        let r = call(&d, "browse_query", again);
+        let (r, _, asked) = call_recall(&d, "browse_query", again, &scores);
         assert_eq!(r["same"], json!(true), "{r}");
         assert_eq!(r["gen"].as_u64(), Some(gen));
+        assert!(asked.is_empty(), "reuse hit: no scoring");
 
-        let mut changed = base(0.41, NOW + 60_000, json!([]));
+        let mut changed = base("k2", NOW + 60_000, json!([]));
         changed["since"] = json!(gen);
         let r = call(&d, "browse_query", changed);
         assert!(r.get("same").is_none(), "due set changed: {r}");
