@@ -1499,10 +1499,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
       ref.read(appProvider).navigatorKey,
     );
-    // 用到时再读：隐藏测试模式不压首帧，initState 会早于 AppModel 装载偏好执行，
-    // 这里同步取 prefsRepo 会抛 PrefsNotLoadedError（与下面 prefs: () => … 同理）。
-    FushiToast.mineNoticeFilter = (status) =>
-        ref.read(preferencesRepositoryProvider).mineNoticeShown(status);
+    FushiToast.mineNoticeFilter = ref
+        .read(preferencesRepositoryProvider)
+        .mineNoticeShown;
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
       prefs: () => ref.read(preferencesRepositoryProvider),
