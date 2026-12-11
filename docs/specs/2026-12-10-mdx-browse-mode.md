@@ -383,6 +383,16 @@ class DictBrowseHistory extends Table {
 - `dict_browse/` 组件、`HomeDictionaryPage` 模式状态、`DictionaryPopupWebView` 的 `article` 呈现、`entry://` 解析器、竖排、桥（卡片头 / 底）、偏好与设置项、i18n（`dart fushi/tool/i18n_sync.dart --add ...`，前缀 `dict_browse_`）。
 - 验收：widget 测试（模式切换、窄屏路由、分组候选、相邻导航）；JS 行为测试（`entry://` 各形态、`article` 呈现、竖排翻页）；Windows itest 录制一次完整路径（查词 → 「在大辞林中翻阅」→ 候选 → 上一条 / 下一条 → `entry://` 跳转 → 划词弹窗 → 付録），`fushi/tool/run_windows_itest.ps1`，焦点驱动；竖排在 `ssh mac` 的真 app / WKWebView 上截图验证，Android 真机验证左右滑。
 
+> **第 4 批实现偏差**
+>
+> - **D12（每本词典「竖排」存哪）——默认实现，待用户确认**：没有加 `DictionaryMetadata` 列，存成偏好名单 `dict_browse_vertical_dictionaries`（真名的 JSON 数组，随 Profile）。理由：本批不动 schema，书签 / 历史那次 schema 升级（第 5 批）若定为新列，届时从这份名单迁过去。草案担心的「删词典残留」已处理：删除词典（单本 `deleteDictionary` / 全部 `deleteDictionaries`）时 `PreferencesRepository.forgetDictBrowseDictionaries` 一并清掉该词典的竖排名单项、隐藏前缀与「默认词典」。
+> - **匹配方式只做两档**：检索栏只有「前方一致 / 完全一致」；后方 / 部分一致属第 3 批（引擎尚未提供），界面不放占位。偏好 `dict_browse_match_mode` 只认 `prefix` / `exact`。
+> - **书签 / 历史未做**：侧栏不画入口（不放假的「即将推出」），`DictBrowseSidebar.extraEntries` 留位，属第 5 批。
+> - **「翻到这条」**做成查词弹窗卡头的「在 X 中翻阅 ↗」（与查词结果区同一个桥），不另加按钮。
+> - **窄屏左右滑**：WebView 在 Flutter 手势竞技场里声明了水平拖（TODO-896，框选要用），外层手势检测器拿不到。改为页面里认（popup.js `__fushiArticleSwipeDir`：单指、700 ms 内、水平位移 ≥ 64 px 且 ≥ 竖直位移两倍、无选区、起点不在可横向滚动的元素里；沙箱 frame 里同判据经 `swipe` 消息上报），经 `onArticleSwipe` 回到阅读区。竖排时不翻条。沙箱 frame 上报的 `swipe` 不查用户激活：Chromium 不给成了滑动的触摸授予激活（Android 平板 Chromium 实测，查激活时沙箱里的左右滑全被丢掉），改为 400 ms 节流。Android 实测在浏览器 Chromium 页里跑真 popup.js（宿主文档与沙箱 frame 内左右滑各报 ±1，短滑不报），未在 App 内的 Android System WebView 上测。
+> - **页内监听按需挂载**：整条阅读的 wheel / keydown / touch 监听只在 `__fushiSetArticle` 进入时挂、退出时摘（BUG-1078 约定；扩展 content script 共用同一份 popup.js）。
+> - **词典组（D2）**：只收 MDX 词典；组按查词语言分，页脚「日语 · N 本 ▾」在已装可见词典的语言之间切换（含「全部」）。
+
 **第 5 批：书签 / 历史（需先拍板 D12 / D14）**
 - schema v188 两张表（+ 可选列）、迁移测试、仓库层、侧栏「书签 / 历史」。
 - 验收：Drift 迁移测试（v187 → v188，存量数据不变）；仓库单测；itest 加一段书签 → 重启 → 打开。
