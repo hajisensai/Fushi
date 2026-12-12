@@ -10,9 +10,12 @@
 //      不是简单词典（Yomitan，带读音）的 ensure 返回 2、不写文件。
 // 第 2 批：付録（特殊键分组）、隐藏前缀（检索 / 窗口 / 分段 / 付録排除，精确查找不受影响，
 // 规范行被隐藏时由代表别名顶替）、取消票据、MDX Description → description.html。
+// BUG-6053（fold v2）：StripKey MDX 里 C / C++ / C# 经 query_stripped 互查、翻阅完全一致同组，
+// 纯 ASCII 符号键（`+` `...`）各自独立；fold v1 时代的存量索引经 ensure 只重建一次。
 // 另经真实导出符号（本测试把 fushidicts_ffi.cpp 编进来）走一遍 C ABI。
 //
 // Usage: headword_index_test  (no args) -> exit 0 PASS.
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -26,6 +29,8 @@
 
 #include "fushidicts/headword_browser.hpp"
 #include "fushidicts/importer.hpp"
+#include "fushidicts/lookup.hpp"
+#include "fushidicts/deinflector.hpp"
 #include "fushidicts/query.hpp"
 #include "hash/dict_index.hpp"
 #include "hash/headword_index.hpp"
@@ -733,6 +738,96 @@ void test_ffi_batch2(const std::string& hide_dir) {
 
 }  // namespace
 
+// ── BUG-6053：fold v2 删 ASCII 符号，StripKey 词典里只差符号的键互相找得到 ──────────
+
+const std::vector<std::pair<std::string, std::string>> kSymbolEntries = {
+    {"C", "the letter C"},
+    {"C#", "a programming language (sharp)"},
+    {"C++", "a programming language (plus plus)"},
+    {"+", "plus sign"},
+    {"...", "ellipsis"},
+    {"dog", "an animal"},
+};
+
+// Lookup::lookup（app 走的那条路：query_raw + query_stripped 合并）里整串匹配 [text] 的词条键，
+// 排序去重后用 " | " 连起来。不装变形表：只看键比较，不看还原。
+std::string whole_matches(DictionaryQuery& q, const std::string& text) {
+  Deinflector deinflector;
+  Lookup lk(q, deinflector);
+  std::vector<std::string> keys;
+  for (const LookupResult& r : lk.lookup(text, 32)) {
+    if (r.matched == text) keys.push_back(r.term.expression);
+  }
+  std::sort(keys.begin(), keys.end());
+  keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+  std::string s;
+  for (const std::string& k : keys) {
+    if (!s.empty()) s += " | ";
+    s += k;
+  }
+  return s;
+}
+
+void expect_lookup(DictionaryQuery& q, const std::string& text, const std::string& want,
+                   const std::string& what) {
+  const std::string got = whole_matches(q, text);
+  if (got != want) fail(what + ": lookup(\"" + text + "\") got [" + got + "], want [" + want + "]");
+}
+
+void test_symbol_fold(const std::string& out_dir) {
+  const std::string dir =
+      import_mdx("Sym", kSymbolEntries, out_dir, R"( Stripkey="Yes" KeyCaseSensitive="No")");
+  if (dir.empty()) return;
+  const std::string imported = read_all(index_path(dir));
+  if (imported.size() < 64) return fail("Sym: import wrote no headwords.index");
+  {
+    DictionaryQuery q;
+    q.add_term_dict(dir);
+    // 查词（StripKey）：C / C++ / C# 互查。
+    expect_lookup(q, "C++", "C | C# | C++", "C++ finds C and C#");
+    expect_lookup(q, "C", "C | C# | C++", "C finds C# and C++");
+    expect_lookup(q, "C#", "C | C# | C++", "C# finds C and C++");
+    // 纯 ASCII 符号的查询：MDict 形为空，不做 StripKey 匹配（`+` 不连带 `...`），原样仍命中。
+    expect_lookup(q, "+", "+", "pure-symbol query '+': itself only");
+    expect_lookup(q, "...", "...", "pure-symbol query '...': itself only");
+
+    // 翻阅：完全一致按 fold，C++ / C# / C 同一 fold；纯符号键各自独立（退回原形）。
+    HeadwordBrowser b(q);
+    const std::vector<std::string> one = {"Sym"};
+    auto exact = [&](const std::string& query) {
+      const auto groups = b.search(query, HeadwordMatch::Exact, one, 50);
+      return groups.size() == 1 ? keys_of(groups.front().rows) : std::string("(no group)");
+    };
+    expect(exact("C++") == "C++ | C | C#", "browse exact C++: got [" + exact("C++") + "]");
+    expect(exact("C") == "C | C# | C++", "browse exact C: got [" + exact("C") + "]");
+    expect(exact("+") == "+", "browse exact '+': got [" + exact("+") + "]");
+    expect(exact("...") == "...", "browse exact '...': got [" + exact("...") + "]");
+  }
+
+  // 存量：fold v1 时代写的 headwords.index（文件头 fold_version = 1）。维护流程重建一次，
+  // 之后就是最新；重建产物与新导入的逐字节相同。
+  std::string legacy = imported;
+  legacy[12] = 1;
+  legacy[13] = legacy[14] = legacy[15] = 0;
+  write_all(index_path(dir), legacy);
+  {
+    DictionaryQuery q;
+    q.add_term_dict(dir);
+    // 旧版本索引不装载：StripKey 查词按原键匹配（与修复前同），翻阅显示缺索引。
+    expect_lookup(q, "C++", "C++", "legacy fold v1 index is not used");
+    expect(HeadwordBrowser(q).state("Sym") == HeadwordIndexState::Missing, "legacy fold v1 index -> Missing");
+  }
+  expect(ensure_headword_index(dir) == 1, "legacy fold v1 index: ensure rebuilds");
+  expect(ensure_headword_index(dir) == 0, "after the rebuild: up to date (rebuilt only once)");
+  expect(ensure_headword_index(dir) == 0, "third ensure: still up to date");
+  expect(read_all(index_path(dir)) == imported, "rebuilt fold v2 index is byte-identical to a fresh import");
+  {
+    DictionaryQuery q;
+    q.add_term_dict(dir);
+    expect_lookup(q, "C++", "C | C# | C++", "after the rebuild: C++ finds C and C#");
+  }
+}
+
 int main() {
   const std::string out_a = fresh_dir("out_a");
   const std::string out_b = fresh_dir("out_b");
@@ -765,6 +860,7 @@ int main() {
   test_cancel(dir_a);
   test_description(dir_a, dir_h);
   test_ffi_batch2(dir_h);
+  test_symbol_fold(fresh_dir("out_sym"));
 
   if (g_fail) {
     std::fprintf(stderr, "headword_index_test: %d failure(s)\n", g_fail);
