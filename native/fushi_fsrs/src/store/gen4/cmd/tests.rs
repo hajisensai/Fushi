@@ -659,6 +659,8 @@ fn dup_groups_only_offer_notes_created_concurrently() {
     const B1: &str = "0193a1b2-0000-7000-8000-0000000000b3";
     const A3: &str = "0193a1b2-0000-7000-8000-0000000000b4";
     const B2: &str = "0193a1b2-0000-7000-8000-0000000000b5";
+    const A4: &str = "0193a1b2-0000-7000-8000-0000000000b6";
+    const B3: &str = "0193a1b2-0000-7000-8000-0000000000b7";
     let deck = default_deck_id(P);
     let (a, b) = (fresh("g4da"), fresh("g4db"));
     let mut bucket = Bucket::default();
@@ -718,9 +720,117 @@ fn dup_groups_only_offer_notes_created_concurrently() {
         .collect();
     let want: BTreeSet<String> = [A3, B2].iter().map(|id| p.canon(id)).collect();
     assert_eq!(got, want, "只有离线各建的那对「ただ」");
-    // 协议 3 的口径（只看键）会把三条「しっかり」也交回去。
+    // A 同步见过 B2 之后再建一条「ただ」：与 A3 / B2 都有因果先后，不入选，A3 / B2 仍入选。
+    a.apply(T0 + 50, word(A4, "ただ", "仅仅", 50));
+    let offered = |d: &Device| -> BTreeSet<String> {
+        let p = Pair::new(d);
+        let (_, gf) = p.g4(json!({"q": "dup_groups"}));
+        decode(&gf[0].1)
+            .1
+            .into_iter()
+            .map(|r| r[0].clone())
+            .collect()
+    };
+    let canon = |d: &Device, ids: &[&str]| -> BTreeSet<String> {
+        let p = Pair::new(d);
+        ids.iter().map(|id| p.canon(id)).collect()
+    };
+    assert_eq!(offered(&a), canon(&a, &[A3, B2]), "A4 与两条都有因果先后");
+    // B 没同步 A4 就离线再建一条：与 A3 / B2 有因果先后（B 见过它们），与 A4 并发，所以 B3 与 A4 都入选（同键混合）。
+    b.apply(T0 + 51, word(B3, "ただ", "白白地", 51));
+    for _ in 0..2 {
+        a.sync(&mut bucket, "loc", T0 + 60);
+        b.sync(&mut bucket, "loc", T0 + 60);
+    }
+    assert_eq!(
+        offered(&a),
+        canon(&a, &[A3, B2, A4, B3]),
+        "B3 与 A4 并发，A3 / B2 仍是并发的一对"
+    );
+    // 协议 3 的口径（只看键）会把三条「しっかり」和四条「ただ」全交回去。
     let (_, pf) = p.p3(json!({"q": "dup_groups"}));
-    assert_eq!(decode(&pf[0].1).1.len(), 5);
+    assert_eq!(decode(&pf[0].1).1.len(), 7);
+}
+
+/// 别名类的笔记（双盐场景：同一条笔记两份带盐 ID）在 `dup_groups` 里按整个类判先后：[Reads::note_creations] 遍历
+/// `class_of`，取到的是各原值 ID 的全部身份记录，任一条与对方有因果就不是并发。
+#[test]
+fn dup_groups_judge_an_alias_class_by_all_of_its_member_creations() {
+    use super::tests_class::{DECK, base_seen, entity, land, set, u};
+    use crate::gen4::op::tests::id;
+    use crate::store::gen4::derive::tests::{native, op, with};
+    let _ = DECK;
+    with(|t, col| {
+        let w = land(t, col);
+        let (_, last) = base_seen(&w);
+        let field = format!("f/{}", w.field[0].text());
+        // base_ops：盐、牌组各一条，之后每份带盐的笔记类型占四条（类型、字段定义、模板定义、笔记）。
+        let nt0_defined = 2 + 3; // 第一份笔记类型的定义写完（笔记 0 还没建）
+        let note1_created = 2 + 4 + 4; // 第二份笔记（笔记 1）建完
+        t.tx(|t| {
+            let mut ix = crate::store::gen4::derive::Index::new(t, col);
+            // 词条字段 + 把类里的字段值定成「X」（见过两份各自的修改，胜过它们）。
+            let term = set(
+                EntKind::NoteType,
+                u(w.nt[0]),
+                "termField",
+                json!(w.field[0].text()),
+            );
+            native(t, &mut ix, col, &op(0xa1, last + 1, 500, &[], &term));
+            let x = set(EntKind::Note, u(w.note[0]), &field, json!("X"));
+            let seen = [(0xb1, 1), (0xb2, 1)];
+            native(t, &mut ix, col, &op(0xa1, last + 2, 501, &seen, &x));
+            // 0xd2 见过类里第二份的身份记录（没见过第一份）再建同词笔记：与类有因果先后，不是同步冲突。
+            let born = |dev: u8, note: u8, seen: &[(u8, u64)], wall: i64, ix: &mut _| {
+                let n = entity(
+                    EntKind::Note,
+                    u(id(note)),
+                    json!({"createdAt": 3, "guid": format!("d{note}"), "noteTypeId": w.nt[0].text()}),
+                );
+                native(t, ix, col, &op(dev, 1, wall, seen, &n));
+                let f = set(EntKind::Note, u(id(note)), &field, json!("X"));
+                native(t, ix, col, &op(dev, 2, wall + 1, seen, &f));
+            };
+            born(0xd2, 0xd2, &[(0xa1, note1_created as u64)], 600, &mut ix);
+            ix.settle()?;
+            Ok(())
+        })
+        .unwrap();
+        let offered = || -> BTreeSet<String> {
+            let mut files = Files::new();
+            reads::run(t, col, &json!({"q": "dup_groups"}), &mut files).unwrap();
+            decode(&files[0].1)
+                .1
+                .into_iter()
+                .map(|r| r[0].clone())
+                .collect()
+        };
+        assert!(
+            offered().is_empty(),
+            "0xd2 见过类里一份的创建：按整个类算有因果，不入选: {:?}",
+            offered()
+        );
+        // 0xd1 只见过笔记类型的定义，与类里两份的创建都并发：类与它、它与 0xd2 都是同步冲突。
+        t.tx(|t| {
+            let mut ix = crate::store::gen4::derive::Index::new(t, col);
+            let n = entity(
+                EntKind::Note,
+                u(id(0xd1)),
+                json!({"createdAt": 3, "guid": "d1", "noteTypeId": w.nt[0].text()}),
+            );
+            let seen = [(0xa1, nt0_defined as u64)];
+            native(t, &mut ix, col, &op(0xd1, 1, 700, &seen, &n));
+            let f = set(EntKind::Note, u(id(0xd1)), &field, json!("X"));
+            native(t, &mut ix, col, &op(0xd1, 2, 701, &seen, &f));
+            ix.settle()?;
+            Ok(())
+        })
+        .unwrap();
+        let want: BTreeSet<String> = [w.c_note.text(), id(0xd1).text(), id(0xd2).text()]
+            .into_iter()
+            .collect();
+        assert_eq!(offered(), want);
+    });
 }
 
 #[test]
