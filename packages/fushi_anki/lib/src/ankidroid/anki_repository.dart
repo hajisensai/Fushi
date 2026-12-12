@@ -400,6 +400,7 @@ class AnkiRepository extends BaseAnkiRepository {
         noteId: _asNoteId(addResult),
         deckName: deck.name,
         audioWarning: audioWarning,
+        noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
       );
     } on PlatformException catch (e, stack) {
       return MineOutcome.failure(

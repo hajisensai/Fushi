@@ -996,6 +996,28 @@ String? localizeAnkiMineError(String? code) {
   }
 }
 
+/// 成功结果随附、要告诉用户的提示（已本地化的整句，按顺序）：[MineOutcome.notice]（如「保存到」
+/// 被主机退回默认，BUG-4287），以及 [MineOutcome.noteTypeFallback]（制卡按钮点名的笔记类型在这次
+/// 落卡的库里没有、用了设置的笔记类型）。不含音频缺失（[MineOutcome.audioWarning] 各处各有说法）。
+///
+/// 制卡结果提示（[describeMineOutcome]）与不弹结果提示的路径（浮窗回话、收藏夹批量、视频待写
+/// 队列、待发补发）都从这里取，新的随附提示只加在这一处，哪条路径都不会漏报。
+List<String> mineOutcomeNotices(MineOutcome outcome) {
+  final String? notice = outcome.notice;
+  final String? noteType = outcome.noteTypeFallback;
+  return <String>[
+    if (notice != null && notice.isNotEmpty) notice,
+    if (noteType != null && noteType.isNotEmpty)
+      t.card_exported_note_type_fallback(name: noteType),
+  ];
+}
+
+/// [mineOutcomeNotices] 连成一句（用 [separator] 隔开）；没有时 null。
+String? mineOutcomeNoticeText(MineOutcome outcome, {String separator = ' '}) {
+  final List<String> notices = mineOutcomeNotices(outcome);
+  return notices.isEmpty ? null : notices.join(separator);
+}
+
 /// 把一次制卡结果映射成「给用户看的消息 + 是否成功 + 是否应计入制卡统计」的单一真相。
 ///
 /// 此前这套四分支 switch（success/duplicate/notConfigured/error）在各调用点
@@ -1040,19 +1062,19 @@ describeMineOutcome(MineOutcome outcome, {bool overwrite = false}) {
           : t.card_exported(deck: deckName);
       final bool hasAudioWarning =
           audioWarning != null && audioWarning.isNotEmpty;
-      // BUG-4287：结果附带的另一件事（如「保存到」被退回主机默认）接在同一条提示后面——单独弹会被
-      // 这条结果提示顶掉。
-      final String? notice = outcome.notice;
-      final bool hasNotice = notice != null && notice.isNotEmpty;
+      // BUG-4287：结果附带的另几件事（如「保存到」被退回主机默认、按钮点名的笔记类型这里没有）接在
+      // 同一条提示后面——单独弹会被这条结果提示顶掉。
+      final List<String> notices = mineOutcomeNotices(outcome);
+      final bool hasNotice = notices.isNotEmpty;
       final String message = <String>[
         baseMessage,
         if (hasAudioWarning) t.card_exported_audio_failed(reason: audioWarning),
-        if (hasNotice) notice,
+        ...notices,
       ].join(' ');
       final String detail = <String>[
         if (!hasAudioWarning && !hasNotice && deckName.isNotEmpty) deckName,
         if (hasAudioWarning) t.card_exported_audio_failed(reason: audioWarning),
-        if (hasNotice) notice,
+        ...notices,
       ].join(' ');
       return (
         message: message,

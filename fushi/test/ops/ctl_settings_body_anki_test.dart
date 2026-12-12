@@ -1,6 +1,15 @@
 import 'dart:io';
 
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show AnkiViewModel, ankiViewModelProvider;
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_settings_values.dart'
+    show ctlSettingOptionToken;
+import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
 import 'package:fushi/src/anki/ankiconnect_port_repair.dart'
     show AnkiConnectPortWriteStatus;
@@ -12,11 +21,17 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 
+import '../helpers/fake_anki_repository.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/test_platform_services.dart';
+
 List<SettingsItem> _allItems() => <SettingsItem>[
   for (final CtlBodyPage page in buildCtlAnkiBodyPages()) ...page.items,
 ];
 
 String _name(SettingsItem item) => item.id.substring(kCtlAnkiIdPrefix.length);
+
+late MemoryHost _host;
 
 void main() {
   group('buildCtlAnkiBodyPages 声明的完整性', () {
@@ -159,6 +174,7 @@ void main() {
         'note_type',
         'reposition',
         'reposition_auto',
+        'card_type',
         'allow_duplicates',
         'duplicate_scope',
         'overwrite_scope',
@@ -184,6 +200,81 @@ void main() {
       for (final String name in expected) {
         expect(names, contains(name));
       }
+    });
+  });
+
+  group('card_type（卡型）', () {
+    setUp(() async => _host = await openMemoryHost());
+
+    SettingsSegmentedItem<String> item() =>
+        _allItems().whereType<SettingsSegmentedItem<String>>().singleWhere(
+          (SettingsSegmentedItem<String> i) => _name(i) == 'card_type',
+        );
+
+    test('token = CardType.wire，「照笔记类型」是 note-type（不是任何卡型的 wire）', () {
+      expect(
+        <String>[
+          for (final SettingsSegmentOption<String> o in item().options)
+            ctlSettingOptionToken(o.value),
+        ],
+        <String>[
+          kCtlCardTypeNoteType,
+          'word',
+          'sentence',
+          'word-and-sentence',
+          'click',
+          'audio',
+        ],
+      );
+      expect(kCtlCardTypeNoteType, 'note-type');
+      expect(CardType.tryParse(kCtlCardTypeNoteType), isNull);
+      expect(item().title, t.anki_card_type);
+    });
+
+    testWidgets('读写落在 AnkiSettings.cardType；note-type 清回 null', (
+      WidgetTester tester,
+    ) async {
+      final FakeAnkiRepository repo = FakeAnkiRepository();
+      final AppModel app = AppModel(testPlatformServices());
+      wireMemoryHost(app, _host);
+      late SettingsContext ctx;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith((Ref ref) => app),
+            ankiViewModelProvider.overrideWith(
+              (Ref ref) => AnkiViewModel(repo),
+            ),
+          ],
+          child: Consumer(
+            builder: (BuildContext context, WidgetRef ref, Widget? _) {
+              ref.watch(ankiViewModelProvider);
+              ctx = SettingsContext(
+                context: context,
+                ref: ref,
+                readerSource: ReaderFushiSource.instance,
+                refresh: () {},
+              );
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+      final SettingsSegmentedItem<String> cardType = item();
+      expect(cardType.selected(ctx), kCtlCardTypeNoteType);
+
+      await tester.runAsync(() async => cardType.onChanged(ctx, 'audio'));
+      await tester.pump();
+      expect(cardType.selected(ctx), 'audio');
+      expect((await repo.loadSettings()).cardType, CardType.audio);
+
+      await tester.runAsync(
+        () async => cardType.onChanged(ctx, kCtlCardTypeNoteType),
+      );
+      await tester.pump();
+      expect(cardType.selected(ctx), kCtlCardTypeNoteType);
+      expect((await repo.loadSettings()).cardType, isNull);
     });
   });
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
@@ -46,7 +48,7 @@ class _FakeMining implements FushiRemoteMiningService {
   Future<RemoteMineResult> mineEntry({
     required Map<String, String> fields,
     required String sentence,
-  }) async => const RemoteMineResult(result: 'success');
+  }) async => result;
 
   @override
   Future<RemoteMineResult> mineImmersion(ImmersionMinePayload payload) async =>
@@ -96,6 +98,38 @@ void main() {
       );
       expect(resp['result'], 'error');
       expect(resp['errorCode'], 'ANKI_CONNECTION_REFUSED');
+    });
+
+    test('成功的随附字段经主机两条回包原样回到客户端（RemoteMineResult 唯一编解码）', () async {
+      const MineOutcome host = MineOutcome.success(
+        noteId: 7,
+        deckName: 'Host deck',
+        audioWarning: 'HTTP 404',
+        noteTypeFallback: 'Fushi audio',
+      );
+      final _FakeMining m = _FakeMining()
+        ..result = RemoteMineResult.successOf(host);
+      for (final Map<String, dynamic> resp in <Map<String, dynamic>>[
+        await buildForwardedMineResponse(<String, dynamic>{
+          'rawPayloadJson': '{"expression":"猫"}',
+        }, mining: m),
+        await buildRemoteMineResponse(<String, dynamic>{
+          'fields': <String, dynamic>{'expression': '猫'},
+        }, mining: m),
+      ]) {
+        expect(resp['noteTypeFallback'], 'Fushi audio');
+        final MineOutcome client = RemoteMineResult.successOutcomeFromJson(
+          jsonDecode(jsonEncode(resp)) as Map<String, dynamic>,
+          notice: 'n',
+        );
+        expect(client.result, MineResult.success);
+        expect(client.deckName, 'Host deck');
+        expect(client.audioWarning, 'HTTP 404');
+        expect(client.noteTypeFallback, 'Fushi audio');
+        expect(client.notice, 'n');
+        // 主机的 note id 对客户端没有意义，不上 wire。
+        expect(client.noteId, isNull);
+      }
     });
 
     test('rawPayloadJson 缺失 → FormatException（调用方转 400）', () {

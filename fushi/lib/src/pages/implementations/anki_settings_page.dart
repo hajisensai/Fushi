@@ -40,6 +40,7 @@ import 'package:fushi/src/anki/anki_settings_actions.dart';
 import 'package:fushi/src/anki/lapis_backup_retention.dart';
 import 'package:fushi/src/anki/lapis_style_editor_page.dart';
 import 'package:fushi/src/anki/anki_config_controls.dart';
+import 'package:fushi/src/anki/anki_card_type_row.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/anki_video_template_entry.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
@@ -92,6 +93,7 @@ enum AnkiSectionRow {
 
   // 两种目标都生效的分组（「卡片内容」「制卡提示」「默认标签」）：排在「Anki」分组
   // 之后，由 schema 各自成组。
+  cardType,
   allowDuplicates,
   overwriteScope,
   compactGlossaries,
@@ -546,6 +548,21 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
       ),
       // 「卡片内容」：两种目标都生效（SRS 制卡复用 AnkiNoteComposer：查重放行、✓ 覆写
       // 范围、紧凑释义都读同一份设置）。只对 Anki 成立的「查重范围」在「Anki」分组。
+      // 卡型：两条后端同一实现（MiningRequestOverrides.effectiveMapping）。
+      AnkiSectionRow.cardType => SettingsSearchTarget(
+        id: 'card_creation.anki.card_type',
+        child: AnkiCardTypeRow(
+          selected: settings.cardType,
+          noteType: cardTypeNoteTypeFor(
+            toLocalReview: ref
+                .watch(miningDestinationProvider)
+                .landsInLocalReview,
+            srsChoices: ref.watch(srsMiningChoicesProvider).valueOrNull,
+            settings: settings,
+          ),
+          onChanged: vm.updateCardType,
+        ),
+      ),
       AnkiSectionRow.allowDuplicates => SettingsSearchTarget(
         id: 'card_creation.anki.allow_duplicates',
         child: _buildAllowDuplicatesRow(settings, vm),

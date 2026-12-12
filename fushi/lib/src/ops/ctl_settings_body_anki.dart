@@ -14,6 +14,7 @@ import 'package:fushi/src/anki/ankiconnect_port_repair.dart'
 import 'package:fushi/src/anki/lapis_style_editor_page.dart'
     show LapisVisualEditorResult, applyLapisVisualEditorResult;
 import 'package:fushi/src/anki/lapis_template_service.dart';
+import 'package:fushi/src/mining/card_type_label.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -39,6 +40,10 @@ import 'package:fushi/src/platform/host_platform.dart';
 const String kCtlAnkiIdPrefix = 'card_creation.anki.cli.';
 
 String _id(String name) => '$kCtlAnkiIdPrefix$name';
+
+/// `card_type` 条目里「照笔记类型」（[AnkiSettings.cardType] 为 null）的 token；其余 token 是
+/// `CardType.wire`。
+const String kCtlCardTypeNoteType = 'note-type';
 
 String _crumb(String leaf) =>
     '${t.settings_destination_card_creation} › Anki › $leaf';
@@ -316,6 +321,29 @@ CtlBodyPage _deckPage() => CtlBodyPage(
           _vm(c).canAutoReposition && _cfg(c).autoRepositionEnabled,
       onChanged: (SettingsContext c, bool v) =>
           _vm(c).setAutoRepositionEnabled(v),
+    ),
+    // 卡型（`AnkiSettings.cardType`）：token 用 `CardType.wire`（与制卡方案 / `srs` 命令同一套
+    // 名字），「照笔记类型」是 [kCtlCardTypeNoteType]。值域恒为全部卡型：笔记类型没有那个开关时
+    // 制卡不生效（设置页同一行会提示），不在这里按笔记类型拒收。
+    _choice<String>(
+      id: 'card_type',
+      title: t.anki_card_type,
+      subtitle: t.anki_card_type_hint,
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: kCtlCardTypeNoteType,
+          label: t.anki_card_type_note_type_default,
+        ),
+        for (final CardType type in CardType.values)
+          SettingsSegmentOption<String>(
+            value: type.wire,
+            label: cardTypeLabel(type),
+          ),
+      ],
+      selected: (SettingsContext c) =>
+          _cfg(c).cardType?.wire ?? kCtlCardTypeNoteType,
+      onChanged: (SettingsContext c, String v) =>
+          _vm(c).updateCardType(CardType.tryParse(v)),
     ),
     SettingsSwitchItem(
       id: _id('allow_duplicates'),

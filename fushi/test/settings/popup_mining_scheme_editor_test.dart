@@ -31,6 +31,64 @@ const AnkiSettings _settings = AnkiSettings(
   },
 );
 
+/// 卡型用例：设置选 Lapis（四个开关全有），按钮可点名 Senren（只有例句 / 听力开关）或 Vocab（没开关）。
+const AnkiNoteType _lapis = AnkiNoteType(
+  id: 3,
+  name: 'Lapis',
+  fields: <String>[
+    'Expression',
+    'Sentence',
+    'IsSentenceCard',
+    'IsWordAndSentenceCard',
+    'IsClickCard',
+    'IsAudioCard',
+  ],
+);
+const AnkiNoteType _senren = AnkiNoteType(
+  id: 4,
+  name: 'Senren',
+  fields: <String>['word', 'sentence', 'sentenceCard', 'audioCard'],
+);
+const AnkiSettings _cardTypeSettings = AnkiSettings(
+  selectedNoteTypeId: 3,
+  availableNoteTypes: <AnkiNoteType>[_lapis, _senren, _vocab],
+);
+
+/// 挂一个「open」按钮打开编辑器；返回的函数在编辑器关上后取结果。
+Future<PopupMiningScheme? Function()> _openEditor(
+  WidgetTester tester,
+  PopupMiningSchemeTarget target,
+  PopupMiningScheme existing,
+) async {
+  PopupMiningScheme? result;
+  bool closed = false;
+  await tester.pumpWidget(
+    TranslationProvider(
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (BuildContext context) => TextButton(
+              onPressed: () async {
+                result = await showPopupMiningSchemeEditor(
+                  context: context,
+                  target: target,
+                  existing: existing,
+                );
+                closed = true;
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  return () {
+    expect(closed, isTrue);
+    return result;
+  };
+}
+
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -130,5 +188,143 @@ void main() {
       'Extra': '',
     });
     expect(result!.overrides.noteTypeName, 'Kana');
+  });
+
+  group('卡型', () {
+    test('卡型按这颗按钮真正写入的笔记类型认：点名的类型 / 找不到时回落设置的类型', () {
+      final PopupMiningSchemeTarget target = PopupMiningSchemeTarget.fromAnki(
+        _cardTypeSettings,
+      );
+      expect(target.inheritedNoteTypeName, 'Lapis');
+      expect(target.noteTypeNameFor(null), 'Lapis');
+      expect(target.noteTypeNameFor('Senren'), 'Senren');
+      expect(target.noteTypeNameFor('Gone'), 'Lapis');
+      expect(target.cardTypeFieldNamesFor('Senren'), _senren.fields);
+      expect(target.cardTypeFieldNamesFor(null), _lapis.fields);
+    });
+
+    testWidgets('选项跟着按钮的笔记类型走；做不出来的已存卡型照样列出并提示；卡型随方案保存', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final PopupMiningScheme? Function() result = await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'senren',
+          label: 'Senren',
+          noteTypeName: 'Senren',
+          cardType: CardType.click,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final Finder cardTypeMenu = find.descendant(
+        of: find.byKey(const ValueKey<String>('popup-mining-scheme-card-type')),
+        matching: find.byType(DropdownMenu<String>),
+      );
+      expect(cardTypeMenu, findsOneWidget);
+      final DropdownMenu<String> menu = tester.widget<DropdownMenu<String>>(
+        cardTypeMenu,
+      );
+      // Senren：跟随设置 + 单词 / 例句 / 听力 + 方案记着的点击卡（Senren 做不出来）。
+      expect(
+        <String>[
+          for (final DropdownMenuEntry<String> e in menu.dropdownMenuEntries)
+            e.label,
+        ],
+        <String>[
+          t.popup_mining_scheme_inherit,
+          t.card_type_word,
+          t.card_type_sentence,
+          t.card_type_audio,
+          t.card_type_click,
+        ],
+      );
+      expect(
+        find.byKey(
+          const ValueKey<String>('popup-mining-scheme-card-type-unsupported'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(t.anki_card_type_unsupported(noteType: 'Senren')),
+        findsOneWidget,
+      );
+
+      await tester.tap(cardTypeMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.card_type_audio).last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(
+          const ValueKey<String>('popup-mining-scheme-card-type-unsupported'),
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup-mining-scheme-save')),
+      );
+      await tester.pumpAndSettle();
+      final PopupMiningScheme? saved = result();
+      expect(saved, isNotNull);
+      expect(saved!.cardType, CardType.audio);
+      expect(saved.overrides.cardType, CardType.audio);
+      expect(saved.noteTypeName, 'Senren');
+    });
+
+    testWidgets('跟随设置：选「跟随设置」保存后方案不带卡型', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final PopupMiningScheme? Function() result = await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'audio',
+          label: 'Audio',
+          cardType: CardType.audio,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      final Finder cardTypeMenu = find.descendant(
+        of: find.byKey(const ValueKey<String>('popup-mining-scheme-card-type')),
+        matching: find.byType(DropdownMenu<String>),
+      );
+      // 跟随设置（Lapis）：五种卡型都能选，不提示。
+      expect(
+        tester
+            .widget<DropdownMenu<String>>(cardTypeMenu)
+            .dropdownMenuEntries
+            .length,
+        1 + CardType.values.length,
+      );
+      expect(
+        find.byKey(
+          const ValueKey<String>('popup-mining-scheme-card-type-unsupported'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(cardTypeMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.popup_mining_scheme_inherit).last);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup-mining-scheme-save')),
+      );
+      await tester.pumpAndSettle();
+      final PopupMiningScheme? saved = result();
+      expect(saved, isNotNull);
+      expect(saved!.cardType, isNull);
+      expect(saved.toJson().containsKey('cardType'), isFalse);
+    });
   });
 }

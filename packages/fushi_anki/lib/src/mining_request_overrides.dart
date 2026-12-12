@@ -298,7 +298,7 @@ class MiningRequestOverrides {
   /// 依次叠 设置卡型 [settingsCardType] → 按钮字段模板 → 按钮卡型（[cardType]）。
   ///
   /// 于是优先级是「按钮卡型 > 按钮字段模板 > 设置卡型 > 字段映射」：按钮点名了卡型就是它；按钮只
-  /// 手写了某个开关字段的模板时，手写的覆盖设置的卡型。[fieldNameOfKey] 是这个笔记类型**全部**字段的
+  /// 手写了开关字段的模板时，手写的开关定出卡型（[_cardTypeWrittenByTemplates]），覆盖设置的卡型。[fieldNameOfKey] 是这个笔记类型**全部**字段的
   /// 「映射键 → 字段名」（Anki 后端键即字段名，复习后端键是 fieldId）：卡型要能写到 [base] 里还没有的
   /// 开关字段（内置类型的出厂映射不含开关）。
   static Map<String, String> effectiveMapping(
@@ -320,9 +320,24 @@ class MiningRequestOverrides {
         withSettings;
     return applyCardType(
       withTemplates,
-      overrides?.cardType,
+      overrides?.cardType ??
+          overrides?._cardTypeWrittenByTemplates(fieldNameOfKey.values),
       fieldNameOfKey: fieldNameOfKey,
     );
+  }
+
+  /// 按钮没点名卡型、却手写了开关字段的模板（`IsAudioCard: x`、`IsWordAndSentenceCard` 留空……）时，
+  /// 它手写的开关就是它要的卡型：写了的开关按值判（非空 = 开），没写的开关算关，按
+  /// [CardTypeSwitches.typeOf] 得出卡型，再整组设置（其余开关一并关掉）。否则只替换已有键会
+  /// 够不着内置类型出厂映射里没有的开关，也会和设置的卡型叠出两个开关同时开着。没写任何开关为 null。
+  CardType? _cardTypeWrittenByTemplates(Iterable<String> fieldNames) {
+    if (fieldTemplates.isEmpty) return null;
+    final CardTypeSwitches switches = CardTypeSwitches.of(fieldNames);
+    final Map<String, String> written = <String, String>{
+      for (final String field in switches.fieldOf.values)
+        if (fieldTemplates[field] case final String template) field: template,
+    };
+    return written.isEmpty ? null : switches.typeOf(written);
   }
 
   bool get hasMosaic => mosaic.isNotEmpty;

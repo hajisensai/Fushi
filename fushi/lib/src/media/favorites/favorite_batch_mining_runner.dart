@@ -33,13 +33,14 @@ class FavoriteBatchMineOutcome {
 }
 
 /// 成功写入的一条在批量列表里附的那句话：音频缺失原因，加上结果带回的提示
-/// （[MineOutcome.notice]，如「保存到」被主机退回默认，BUG-4287）。批量制卡不弹逐张的结果
-/// 提示，这一行就是用户唯一能看到的地方；都没有时 null。
+/// （[mineOutcomeNotices]：「保存到」被主机退回默认 BUG-4287、按钮点名的笔记类型这里没有）。
+/// 批量制卡不弹逐张的结果提示，这一行就是用户唯一能看到的地方；都没有时 null。
 @visibleForTesting
 String? favoriteBatchAddedMessage(MineOutcome outcome) {
+  final String? audioWarning = outcome.audioWarning;
   final List<String> parts = <String>[
-    for (final String? part in <String?>[outcome.audioWarning, outcome.notice])
-      if (part != null && part.isNotEmpty) part,
+    if (audioWarning != null && audioWarning.isNotEmpty) audioWarning,
+    ...mineOutcomeNotices(outcome),
   ];
   return parts.isEmpty ? null : parts.join('\n');
 }

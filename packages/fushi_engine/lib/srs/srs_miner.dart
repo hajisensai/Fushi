@@ -145,6 +145,7 @@ class SrsResolvedMiningDestination {
     required this.deckFellBack,
     required this.noteTypeFellBack,
     this.destination,
+    this.requestedNoteTypeFallback,
   });
 
   final String deckId;
@@ -160,6 +161,11 @@ class SrsResolvedMiningDestination {
   /// 偏好里选的牌组 / 笔记类型已被删除（或不可用），回落到默认牌组 / Lapis。
   final bool deckFellBack;
   final bool noteTypeFellBack;
+
+  /// 这一次的制卡方案点名了笔记类型（`requestedNoteTypeName`），但这个库里没有（或没有字段、
+  /// 做不出卡），卡落在了偏好的笔记类型上：为点名的那个名字，否则 null。制卡结果据此报
+  /// [MineOutcome.noteTypeFallback]——与 Anki 后端的 `AnkiSettings.noteTypeFallbackFor` 同一语义。
+  final String? requestedNoteTypeFallback;
 
   bool get usesLapis => noteType == null;
 }
@@ -230,6 +236,11 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
       noteTypeFellBack = chosen;
     }
   }
+  // 点名的类型这里没有，或有但做不出卡（没有字段 → 回落了 Lapis）。点名的就是 Lapis 不算。
+  final bool requestedTypeUsed =
+      requestedTypeId != null &&
+      (requestedTypeId == store.lapisNoteTypeId ||
+          noteType?.id == requestedTypeId);
   return SrsResolvedMiningDestination(
     deckId: deckId,
     deckName: tree[deckId] == null ? null : tree.fullName(deckId),
@@ -237,6 +248,9 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
     deckFellBack: requestedId == null && wantsDeck && !deckExists,
     noteTypeFellBack: noteTypeFellBack,
     destination: destination,
+    requestedNoteTypeFallback: requestedType.isEmpty || requestedTypeUsed
+        ? null
+        : requestedType,
   );
 }
 
@@ -722,6 +736,7 @@ class SrsMiner with AnkiNoteComposer {
       noteId: SrsIds.ankiNumericId(noteId),
       deckName: target.deckName,
       audioWarning: rendered.audioWarning,
+      noteTypeFallback: target.requestedNoteTypeFallback,
     );
   }
 

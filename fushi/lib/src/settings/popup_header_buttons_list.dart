@@ -4,10 +4,12 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi/src/mining/card_type_label.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -22,7 +24,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiDeck, AnkiNoteType, AnkiSettings, MiningRequestOverrides;
+    show AnkiDeck, AnkiNoteType, AnkiSettings, CardType, MiningRequestOverrides;
 import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
 
 /// 设置 → 制卡 → 查词弹窗按钮（拍板台 b1JDe8McbS）：词条头上每颗按钮一行，整块可拖动
@@ -312,6 +314,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
     t.popup_mining_scheme_subtitle,
     if (s.deckName != null) s.deckName!,
     if (s.noteTypeName != null) s.noteTypeName!,
+    if (s.cardType != null) cardTypeLabel(s.cardType!),
     if (s.fieldTemplates.isNotEmpty)
       t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
     if (s.omitAudio) t.popup_mining_scheme_omit_audio,
@@ -333,6 +336,7 @@ class PopupMiningSchemeTarget {
     required this.decks,
     required this.noteTypes,
     required this.inheritedFields,
+    this.inheritedNoteTypeName,
   });
 
   /// 从 Anki 制卡设置组装。
@@ -350,6 +354,7 @@ class PopupMiningSchemeTarget {
           ),
       },
       inheritedFields: _ankiFields(settings, current),
+      inheritedNoteTypeName: current?.name ?? settings.selectedNoteTypeName,
     );
   }
 
@@ -366,10 +371,8 @@ class PopupMiningSchemeTarget {
                 case final List<PopupMiningSchemeField> fields)
               type.name: fields,
         },
-        inheritedFields:
-            choices.schemeFieldsByType[choices.resolved.noteType?.id ??
-                choices.lapisNoteTypeId] ??
-            const <PopupMiningSchemeField>[],
+        inheritedFields: choices.resolvedSchemeFields,
+        inheritedNoteTypeName: choices.resolvedNoteTypeName ?? 'Lapis',
       );
 
   /// 能选的卡组全名。
@@ -381,10 +384,25 @@ class PopupMiningSchemeTarget {
   /// 不换笔记类型（跟随设置）时的字段。
   final List<PopupMiningSchemeField> inheritedFields;
 
+  /// 不换笔记类型（跟随设置）时卡落进的笔记类型名（卡型提示里用）；不知道时为 null。
+  final String? inheritedNoteTypeName;
+
   /// [noteTypeName] 为 null（跟随设置）或这里没有的名字时给 [inheritedFields]。
   List<PopupMiningSchemeField> fieldsFor(String? noteTypeName) =>
       (noteTypeName == null ? null : noteTypes[noteTypeName]) ??
       inheritedFields;
+
+  /// 方案点名 [noteTypeName]（null = 跟随设置）时卡真正落进的笔记类型名：落点里找不到这个名字
+  /// 时制卡照设置的类型走（与 [fieldsFor] 同一回落）。
+  String? noteTypeNameFor(String? noteTypeName) =>
+      noteTypeName != null && noteTypes.containsKey(noteTypeName)
+      ? noteTypeName
+      : inheritedNoteTypeName;
+
+  /// 方案点名 [noteTypeName] 时卡型开关按哪些字段名认（[CardType] 能不能设看这些字段）。
+  List<String> cardTypeFieldNamesFor(String? noteTypeName) => <String>[
+    for (final PopupMiningSchemeField f in fieldsFor(noteTypeName)) f.name,
+  ];
 
   static List<PopupMiningSchemeField> _ankiFields(
     AnkiSettings settings,
@@ -443,6 +461,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   /// 空串 = 跟随设置。
   late String _deck = widget.existing?.deckName ?? '';
   late String _noteType = widget.existing?.noteTypeName ?? '';
+  late String _cardType = widget.existing?.cardType?.wire ?? '';
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
 
@@ -502,6 +521,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
         deckName: _deck.isEmpty ? null : _deck,
         noteTypeName: _noteType.isEmpty ? null : _noteType,
         fieldTemplates: templates,
+        cardType: CardType.tryParse(_cardType),
         omitAudio: _omitAudio,
         omitImage: _omitImage,
       ),
@@ -565,6 +585,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
                 n.isEmpty ? t.popup_mining_scheme_inherit : n,
             onChanged: (String? n) => setState(() => _noteType = n ?? ''),
           ),
+          ..._buildCardTypePicker(text),
           const SizedBox(height: 8),
           FushiSwitchListTile(
             key: const ValueKey<String>('popup-mining-scheme-omit-audio'),
@@ -612,6 +633,51 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
         ),
       ],
     );
+  }
+
+  /// 卡型下拉：「跟随设置」+ 这颗按钮写入的笔记类型支持的卡型（[cardTypeChoices]）。已选的卡型
+  /// 换了笔记类型后做不出来时照样留在列表里（不静默丢），下方提示它不生效。
+  List<Widget> _buildCardTypePicker(TextTheme text) {
+    final String? noteType = _noteType.isEmpty ? null : _noteType;
+    final List<String> fieldNames = widget.target.cardTypeFieldNamesFor(
+      noteType,
+    );
+    final CardType? current = CardType.tryParse(_cardType);
+    final String? targetName = widget.target.noteTypeNameFor(noteType);
+    final bool unsupported =
+        targetName != null && cardTypeUnsupported(fieldNames, current);
+    return <Widget>[
+      const SizedBox(height: 16),
+      Text(t.popup_mining_scheme_card_type, style: text.labelLarge),
+      const SizedBox(height: 4),
+      FushiDropdown<String>(
+        key: const ValueKey<String>('popup-mining-scheme-card-type'),
+        options: <String>[
+          for (final CardType? type in cardTypeChoices(
+            fieldNames,
+            current: current,
+          ))
+            type?.wire ?? '',
+        ],
+        initialOption: _cardType,
+        generateLabel: (String wire) => switch (CardType.tryParse(wire)) {
+          final CardType type => cardTypeLabel(type),
+          null => t.popup_mining_scheme_inherit,
+        },
+        onChanged: (String? wire) => setState(() => _cardType = wire ?? ''),
+      ),
+      if (unsupported)
+        Padding(
+          key: const ValueKey<String>(
+            'popup-mining-scheme-card-type-unsupported',
+          ),
+          padding: const EdgeInsets.only(top: 8),
+          child: FushiInlineNotice(
+            severity: FushiNoticeSeverity.warning,
+            message: t.anki_card_type_unsupported(noteType: targetName),
+          ),
+        ),
+    ];
   }
 
   Widget _buildFieldRow(PopupMiningSchemeField field) {

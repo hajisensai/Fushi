@@ -1,6 +1,8 @@
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
+    show RemoteMineResult;
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -157,9 +159,8 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
     if (result == MineResult.success.name) {
       // BUG-1549：主机回传它实际落卡的牌组名（主机侧配置的 deck）；旧版本主机
       // 无此字段 → null，由 [_withLocalDeckNameFallback] 降级到本地设置名。
-      return MineOutcome.success(
-        deckName: json['deckName'] as String?,
-        audioWarning: message,
+      return RemoteMineResult.successOutcomeFromJson(
+        json,
         // 只有手机显式选过落点时主机才回 targetUnavailable，所以这句话总是成立。
         notice: json['targetUnavailable'] == true
             ? _targetResetNotice?.call()
@@ -211,12 +212,7 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
       final AnkiSettings settings = await _local.loadSettings();
       final String? localDeckName =
           resolveSelectedDeck(settings)?.name ?? settings.selectedDeckName;
-      return MineOutcome.success(
-        noteId: outcome.noteId,
-        deckName: localDeckName,
-        audioWarning: outcome.audioWarning,
-        notice: outcome.notice,
-      );
+      return outcome.withDeckName(localDeckName);
     } catch (_) {
       return outcome;
     }

@@ -642,11 +642,8 @@ class AnkiSettings {
     if (!swapsOrTemplates && cardType == null && overrides?.cardType == null) {
       return this;
     }
-    final String? wanted = overrides?.noteTypeName;
     final AnkiNoteType? current = selectedNoteType;
-    final AnkiNoteType? target = wanted == null || wanted == current?.name
-        ? null
-        : availableNoteTypes.firstWhereOrNull((t) => t.name == wanted);
+    final AnkiNoteType? target = _swapTargetFor(overrides?.noteTypeName);
     if (target == null) {
       return copyWith(
         fieldMappings: MiningRequestOverrides.effectiveMapping(
@@ -678,6 +675,25 @@ class AnkiSettings {
         },
       ),
     );
+  }
+
+  /// [forRequest] 要换去的笔记类型：方案点名了、不是当前类型、且在 [availableNoteTypes] 里按名
+  /// 命中；否则 null（不换）。
+  AnkiNoteType? _swapTargetFor(String? wanted) =>
+      wanted == null || wanted == selectedNoteType?.name
+      ? null
+      : availableNoteTypes.firstWhereOrNull((t) => t.name == wanted);
+
+  /// 方案点名的笔记类型（[MiningRequestOverrides.noteTypeName]）在这里**没有**、[forRequest]
+  /// 只能留在设置的笔记类型上时，为点名的那个名字；没点名、点的就是当前类型、或换成了，为 null。
+  /// Anki 各后端据它填 [MineOutcome.noteTypeFallback]（判定只在这里，与 [forRequest] 同一个
+  /// [_swapTargetFor]）。
+  String? noteTypeFallbackFor(MiningRequestOverrides? overrides) {
+    final String? wanted = overrides?.noteTypeName;
+    if (wanted == null || _swapTargetFor(wanted) != null) return null;
+    return wanted == (selectedNoteType?.name ?? selectedNoteTypeName)
+        ? null
+        : wanted;
   }
 
   /// 查重 / 反查同词卡时拿去比的**第一字段值**：本设置叠上这一次的制卡方案
@@ -2402,6 +2418,7 @@ class MineOutcome {
     this.deckName,
     this.audioWarning,
     this.notice,
+    this.noteTypeFallback,
     this.errorDetail,
     this.errorCode,
     this.error,
@@ -2429,11 +2446,15 @@ class MineOutcome {
   /// [notice]：随成功结果一起告诉用户的另一件事（已本地化的整句），例如「保存到」所选的落点
   /// 主机已不再提供、卡落进了它的默认（BUG-4287）。它必须跟结果走同一条提示：单独再弹一条
   /// 会被紧随其后的结果提示顶掉。
+  ///
+  /// [noteTypeFallback]：制卡按钮点名的笔记类型在这里没有、卡用了设置里的笔记类型时，为点名的
+  /// 那个名字（原始名字，界面自己本地化成整句）。
   const MineOutcome.success({
     this.noteId,
     this.deckName,
     this.audioWarning,
     this.notice,
+    this.noteTypeFallback,
   }) : result = MineResult.success,
        errorDetail = null,
        errorCode = null,
@@ -2446,6 +2467,7 @@ class MineOutcome {
       deckName = null,
       audioWarning = null,
       notice = null,
+      noteTypeFallback = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2461,6 +2483,7 @@ class MineOutcome {
       noteId = null,
       audioWarning = null,
       notice = null,
+      noteTypeFallback = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2472,6 +2495,7 @@ class MineOutcome {
       deckName = null,
       audioWarning = null,
       notice = null,
+      noteTypeFallback = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2491,6 +2515,7 @@ class MineOutcome {
        deckName = null,
        audioWarning = null,
        notice = null,
+       noteTypeFallback = null,
        errorDetail = detail,
        errorCode = errorCode,
        error = error,
@@ -2517,6 +2542,27 @@ class MineOutcome {
 
   /// 仅成功时可能非空：随结果一起提示的另一件事（见 [MineOutcome.success]）。
   final String? notice;
+
+  /// 仅成功时可能非空：制卡按钮（[MiningRequestOverrides.noteTypeName]）点名的笔记类型在这次
+  /// 落卡的库里没有，卡留在了设置的笔记类型上——这里是点名的那个名字。不报的话用户以为按钮
+  /// 生效了（例如「听力卡」按钮在另一个复习库里悄悄制成普通卡）。Anki 后端由
+  /// [AnkiSettings.noteTypeFallbackFor]、复习后端由 `resolveSrsMiningDestination` 判定。
+  final String? noteTypeFallback;
+
+  /// 同一个结果、只换掉牌组名（转发结果按本地设置补牌组名时用）：其余字段原样带上，新加的
+  /// 字段不会在这一步被丢掉。
+  MineOutcome withDeckName(String? deckName) => MineOutcome(
+    result,
+    noteId: noteId,
+    deckName: deckName,
+    audioWarning: audioWarning,
+    notice: notice,
+    noteTypeFallback: noteTypeFallback,
+    errorDetail: errorDetail,
+    errorCode: errorCode,
+    error: error,
+    stackTrace: stackTrace,
+  );
 
   /// 仅在 [result] == [MineResult.error] 时非空：简短的人类可读失败原因（回退文案）。
   final String? errorDetail;
