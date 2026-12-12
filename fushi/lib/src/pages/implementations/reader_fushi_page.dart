@@ -197,6 +197,7 @@ import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
+import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_js_router.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/page_curl/page_curl.dart';
@@ -258,9 +259,11 @@ import 'package:fushi/src/reader/reader_top_progress.dart';
 import 'package:fushi/src/reader/ttu_toc_flatten.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/webview/parked_webview_slot.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
-import 'package:fushi/src/webview/webview_event_bridge.dart';
+import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
@@ -914,7 +917,7 @@ $gutterCss
 <div class="spread-half"><img src="$rightUrl" class="block-img"/></div>
 </div>
 <script>
-${webViewEventBridgeScript(envelope: (doc: documentId, gen: navigationGeneration))}
+${readerBodyEventBridgeScript(doc: documentId, gen: navigationGeneration)}
 (function(){
   var imgs = Array.prototype.slice.call(document.querySelectorAll('img'));
   imgs.forEach(function(img){
@@ -1497,6 +1500,11 @@ class ReaderFushiPage extends BaseSourcePage {
   /// 集成测试钩子：把阅读时钟当前段写穿（`StudyClock.flushNow`），让测试不用等
   /// 60 s tick 就能在 `study_segments` 里读到字数。
   static Future<void> Function()? debugFlushReadingStats;
+
+  /// 集成测试替身（BUG-6140）：非 null 时书内外链交给它、不真拉起外部应用，itest 用它
+  /// 断言「只有带用户激活的点击才交系统打开」。只由集成测试设置，用完置回 null。
+  @visibleForTesting
+  static Future<void> Function(Uri uri)? debugLaunchExternalUrl;
 
   @override
   BaseSourcePageState<ReaderFushiPage> createState() => _ReaderFushiPageState();
@@ -2117,7 +2125,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   late final ReaderJsRouter _bodyJsRouter = ReaderJsRouter(
     ReaderJsSurface.body,
     onEvent: (ReaderJsEvent event) => _onBodyJsEvent(event),
+    capability: _readerBridge,
   );
+
+  /// 正文 WebView 的秘密 handler 能力（BUG-6140）：输入类事件只按
+  /// [WebViewBridgeCapability.handlerName] 注册，网关脚本由 `initialUserScripts` 在文档起始装
+  /// （[readerCapabilityScript]）。本页 State 一份：渲染进程死后换 key 重建 WebView 时沿用同一
+  /// 秘密，handler 随新控制器重注册。
+  final WebViewBridgeCapability _readerBridge = WebViewBridgeCapability();
 
   /// 页面主 Stack（正文 / chrome / 歌词覆盖层 / 查词弹窗的共同坐标系）。
   final GlobalKey _pageStackKey = GlobalKey(debugLabel: 'reader_page_stack');

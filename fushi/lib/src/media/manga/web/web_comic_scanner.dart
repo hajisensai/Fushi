@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/web/web_comic_chapter.dart';
 import 'package:fushi/src/media/manga/web/web_comic_scan.dart';
 import 'package:fushi/src/media/manga/web/web_comic_site_rule.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 
 /// 扫图脚本（随包资产）。
 const String kWebComicScannerAsset = 'assets/web_comic/web_comic_scanner.js';
@@ -176,6 +177,10 @@ class HeadlessWebComicChapterScanner implements WebComicChapterScanner {
         javaScriptEnabled: true,
         sharedCookiesEnabled: true,
       ),
+      // 无头抓取任意站点页面（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+      onCreateWindow:
+          (InAppWebViewController controller, CreateWindowAction a) =>
+              declineWebViewNewWindow(controller, a),
       onWebViewCreated: driver.attach,
       onLoadStop: (InAppWebViewController controller, WebUri? _) {
         if (!loaded.isCompleted) loaded.complete(controller);

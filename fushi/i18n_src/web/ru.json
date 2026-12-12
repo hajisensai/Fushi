@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "Запомнить для этого сайта",
   "web_browser_permission_request_title": "Разрешить ${site} использовать ${what}?",
   "web_browser_play_in_fushi": "Воспроизвести в Fushi",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "За всё время",
   "web_browser_range_last_day": "Последние 24 часа",
   "web_browser_range_last_hour": "Последний час",

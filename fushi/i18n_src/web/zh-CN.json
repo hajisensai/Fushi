@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "记住对此网站的选择",
   "web_browser_permission_request_title": "允许 ${site} 使用${what}？",
   "web_browser_play_in_fushi": "用 Fushi 播放",
+  "web_browser_popup_allow_and_open": "允许并打开",
+  "web_browser_popup_blocked": "已拦截弹出式窗口",
   "web_browser_range_all": "全部时间",
   "web_browser_range_last_day": "过去 24 小时",
   "web_browser_range_last_hour": "过去一小时",

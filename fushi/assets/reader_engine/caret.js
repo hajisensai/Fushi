@@ -1027,6 +1027,26 @@ window.fushiCaret = {
     return this.lookup() ? 'lookup' : 'none';
   },
 
+  // BUG-6140: the link activate() would follow, as an absolute URL (null when
+  // activate() would do something else). The reader follows caret links in Dart:
+  // its link interceptor only forwards trusted clicks, and activate()'s
+  // link.click() is synthetic, so caret links must not go through the page.
+  linkHref: function() {
+    if (!this.active) return null;
+    var a = null;
+    if (this.el && document.contains(this.el)) {
+      if (window.fushiReader && this.el.tagName === 'IMG' && this.el.src) return null;
+      a = this.el.matches('a[href]') ? this.el : this.el.closest('a[href]');
+    } else if (this.node) {
+      var parent = this.node.parentElement;
+      a = parent && parent.closest('a[href]');
+    }
+    if (!a) return null;
+    var raw = a.getAttribute('href');
+    if (!raw || raw.charAt(0) === ' ' || raw.toLowerCase().indexOf('javascript:') === 0) return null;
+    return String(a.href);
+  },
+
   longPress: function() {
     if (!this.active) return 'none';
     this._markClickables();

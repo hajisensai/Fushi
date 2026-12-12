@@ -76,6 +76,7 @@ import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -940,7 +941,17 @@ NavigationActionPolicy srsCardNavigationPolicy(
   final String scheme = url?.scheme.toLowerCase() ?? '';
   if (scheme == 'fushi') {
     final CardSourceLink? link = CardSourceLink.tryParse(url.toString());
-    if (link != null && hasGesture == true) onSourceLink?.call(link);
+    // 判据只在 webview_escape_policy.dart 一处（外部 PR #4689 收口）。
+    if (link != null &&
+        webViewMayEscape(
+          permission: WebViewEscapePermission.userActivation,
+          activation: webViewPlatformActivation(
+            hasGesture: hasGesture,
+            request: WebViewEscapeRequest.navigation,
+          ),
+        )) {
+      onSourceLink?.call(link);
+    }
     return NavigationActionPolicy.CANCEL;
   }
   // 主框架只许停在外壳自己身上（[SrsCardOrigin.shellUrl]，带不带 fragment 都是同一文档）：
@@ -2926,6 +2937,14 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
         // 卡面自己源下的地址（外壳 / 媒体，Linux 上是回环服务）不是外链，不交系统浏览器。
         final Uri? url = Uri.tryParse(href);
         if (url != null && _origin?.canonical(url) != null) return;
+        // 外链 kind 只经网关的 activation 门转来（[kSrsCardGates]，BUG-5962）：这里就是
+        // 一次已确认的用户激活；放不放只由单一判据定（webview_escape_policy.dart）。
+        if (!webViewMayEscape(
+          permission: WebViewEscapePermission.userActivation,
+          activation: WebViewActivation.verified,
+        )) {
+          return;
+        }
         unawaited(openDictionaryExternalLink(href));
       case SrsCardLookupLink(:final String query, :final Rect rect):
         final SrsCardLookupController? lookup = _lookup;

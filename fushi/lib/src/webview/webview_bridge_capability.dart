@@ -16,7 +16,11 @@
 /// * 闭包对外只给两个不可写、不可重配置的入口：
 ///   - `window.<gate>(基名, 参数)`：按 [WebViewBridgeGate] 判这次调用有没有真实用户输入撑腰
 ///     （闭包自己在 window 捕获阶段最先听到的 trusted 事件），通过才用秘密名字转发。参数先经
-///     `JSON` 往返拷成纯数据，之后不再读页面对象。
+///     `JSON` 往返拷成纯数据，之后不再读页面对象。放行返回 true、不放行返回 false；可选的
+///     第三个参数 `receipt(回执)` 在放行时收到 `callHandler` 的回执（Promise），要宿主回包的
+///     发送方（如阅读器的鼠标按住连发背压）照常等它。参数是位置参数表（数组）时，
+///     [WebViewBridgeGate.activationIfExternal] 看第一项的 `kind`（阅读器经
+///     `fushiBridge.emit` 转来的事件就是这个形状）。
 ///   - `window.<setKeys>(键表, 弹窗键表)`：键盘桥的两张 token 表（宿主热更新用；页面改它只影响
 ///     「哪些键交给宿主」，宿主按自己的快捷键表解释）。弹窗键表只在文档级开关
 ///     `window.__fushiDictionaryPopupVisible`（[kWebViewDictionaryPopupVisibleFlag]）为 true 时
@@ -47,11 +51,11 @@ enum WebViewBridgeGate {
   /// 且每次激活只放行一次（外部打开链接这类）。
   activation,
 
-  /// 最近 1 秒内有 trusted 指针 / 按键输入，或指针正按着（手势回报、选区、点图）。
+  /// 最近 1 秒内有 trusted 指针 / 按键 / 滚轮输入，或指针正按着（手势回报、选区、点图、滚轮翻页）。
   recentInput,
 
-  /// 参数是 `{kind: 'external', ...}` 时按 [activation]，否则按 [recentInput]（卡面链接：
-  /// 外部打开与查词共用一个 handler）。
+  /// 参数（或位置参数表的第一项）是 `{kind: 'external', ...}` 时按 [activation]，否则按
+  /// [recentInput]（卡面链接：外部打开与查词共用一个 handler）。
   activationIfExternal,
 }
 
@@ -167,7 +171,7 @@ function read(get, obj, fallback){
   if (get === null) return fallback;
   try { return get(obj); } catch (err) { return fallback; }
 }
-var jsonParse = JSON.parse, jsonStringify = JSON.stringify;
+var jsonParse = JSON.parse, jsonStringify = JSON.stringify, isArray = Array.isArray;
 var now = bind.call(Date.now, Date);
 var later = bind.call(W.setTimeout, W);
 var cancel = bind.call(W.clearTimeout, W);
@@ -190,7 +194,7 @@ var callHandler = bridge && typeof bridge.callHandler === 'function'
   ? bind.call(bridge.callHandler, bridge) : null;
 if (callHandler === null) return;
 function send(base, data){
-  try { callHandler(base + '__' + SECRET, data); } catch (err) {}
+  try { return callHandler(base + '__' + SECRET, data); } catch (err) { return null; }
 }
 
 var isActive = null;
@@ -225,7 +229,7 @@ function onInput(type){
 }
 var INPUT_TYPES = ['pointerdown', 'pointerup', 'pointercancel', 'pointermove',
   'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'touchstart', 'touchmove',
-  'touchend', 'touchcancel', 'keydown', 'keyup'];
+  'touchend', 'touchcancel', 'keydown', 'keyup', 'wheel'];
 for (var i = 0; i < INPUT_TYPES.length; i++) {
   var opts = create(null);
   opts.capture = true;
@@ -245,7 +249,7 @@ function recentInput(){
 var GATES = create(null);
 var table = $gateTable;
 for (var name in table) { if (hasOwn(table, name)) GATES[name] = table[name]; }
-function gated(base, arg){
+function gated(base, arg, receipt){
   if (typeof base !== 'string' || !hasOwn(GATES, base)) return false;
   var data = null;
   if (arg !== undefined) {
@@ -253,8 +257,9 @@ function gated(base, arg){
   }
   var gate = GATES[base];
   if (gate === 2) {
-    gate = data !== null && typeof data === 'object' && hasOwn(data, 'kind') &&
-      data.kind === 'external' ? 0 : 1;
+    var head = isArray(data) ? (data.length > 0 ? data[0] : null) : data;
+    gate = head !== null && typeof head === 'object' && hasOwn(head, 'kind') &&
+      head.kind === 'external' ? 0 : 1;
   }
   if (gate === 0) {
     if (!activated()) return false;
@@ -262,7 +267,10 @@ function gated(base, arg){
   } else if (!recentInput()) {
     return false;
   }
-  send(base, data);
+  var sent = send(base, data);
+  if (typeof receipt === 'function') {
+    try { receipt(sent); } catch (err) {}
+  }
   return true;
 }
 defProp(W, ${_js(gateGlobal)}, {value: gated, writable: false, configurable: false, enumerable: false});

@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "Für diese Website merken",
   "web_browser_permission_request_title": "${site} erlauben, ${what} zu verwenden?",
   "web_browser_play_in_fushi": "In Fushi abspielen",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "Gesamter Zeitraum",
   "web_browser_range_last_day": "Letzte 24 Stunden",
   "web_browser_range_last_hour": "Letzte Stunde",

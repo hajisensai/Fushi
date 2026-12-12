@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "التذكّر لهذا الموقع",
   "web_browser_permission_request_title": "السماح لـ ${site} باستخدام ${what}؟",
   "web_browser_play_in_fushi": "التشغيل في Fushi",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "كل الأوقات",
   "web_browser_range_last_day": "آخر 24 ساعة",
   "web_browser_range_last_hour": "آخر ساعة",

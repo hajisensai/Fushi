@@ -66,6 +66,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -4236,6 +4237,10 @@ JSON.stringify((function(){
           },
         );
       },
+      // 词典内容来自导入的词典（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+      onCreateWindow:
+          (InAppWebViewController controller, CreateWindowAction action) =>
+              declineWebViewNewWindow(controller, action),
       onLoadStart: (controller, url) {
         if (!mounted || !_isCurrentPopupController(controller)) return;
         _invalidatePopupDocument();

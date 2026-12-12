@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
@@ -42,6 +43,8 @@ import 'package:fushi/src/web_browser/tab_view/web_browser_context_menu.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_downloader.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_incognito_profile.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_load_errors.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_new_window_policy.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_popup_notice.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_scripts.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_permissions.dart';
@@ -345,7 +348,10 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       sharedCookiesEnabled: !_tab.incognito,
       incognito: _tab.incognito,
       supportMultipleWindows: true,
-      javaScriptCanOpenWindowsAutomatically: true,
+      // BUG-6142：iOS / macOS 不上报手势，交 WebKit 自己的弹窗拦截（[webBrowserNewWindowVerdict]
+      // 把那两端的新窗口算作已确认手势的前提）。
+      javaScriptCanOpenWindowsAutomatically:
+          webViewJavaScriptCanOpenWindowsAutomatically(_platform),
       useOnDownloadStart: true,
       disableLongPressContextMenuOnLinks: true,
       allowsLinkPreview: false,
@@ -779,24 +785,55 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
     CreateWindowAction action,
   ) async {
     final String? origin = _originOf(_tab.url);
-    if (origin != null &&
-        WebBrowserSiteSettings(
-              _prefs,
-            ).decision(origin, WebBrowserSitePermission.popups) ==
-            WebBrowserPermissionDecision.block) {
-      // 不开：false 在 Android 以外会把地址载进当前标签页（BUG-5963）。
-      return declineWebViewNewWindow(controller, action);
+    final WebBrowserPermissionDecision decision = origin == null
+        ? WebBrowserPermissionDecision.ask
+        : WebBrowserSiteSettings(
+            _prefs,
+          ).decision(origin, WebBrowserSitePermission.popups);
+    // BUG-6142：没记住时只开用户手势发起的新窗口（弹窗拦截）。不开时经
+    // [declineWebViewNewWindow] 应答（BUG-5963：false 在 Android 以外会把地址载进当前标签页）。
+    switch (webBrowserNewWindowVerdict(
+      decision: decision,
+      hasGesture: action.hasGesture,
+      platform: _platform,
+    )) {
+      case WebBrowserNewWindowVerdict.open:
+        break;
+      case WebBrowserNewWindowVerdict.decline:
+        return declineWebViewNewWindow(controller, action);
+      case WebBrowserNewWindowVerdict.declineAndNotify:
+        _notifyPopupBlocked(origin, _popupTarget(action.request.url));
+        return declineWebViewNewWindow(controller, action);
     }
-    final WebUri? raw = action.request.url;
     widget.host.openTab(
-      raw == null || raw.toString().isEmpty || raw.toString() == 'about:blank'
-          ? null
-          : Uri.tryParse(raw.toString()),
+      _popupTarget(action.request.url),
       openerId: _tab.id,
       windowId: action.windowId,
       incognito: _tab.incognito,
     );
     return true;
+  }
+
+  /// 新窗口请求的目标地址；空白页（脚本先开空窗再写内容）为 null。
+  Uri? _popupTarget(WebUri? raw) {
+    final String text = raw?.toString() ?? '';
+    if (text.isEmpty || text == 'about:blank') return null;
+    return Uri.tryParse(text);
+  }
+
+  /// 默认档下被弹窗拦截拦下的新窗口：提示并给「允许并打开」（在新标签页打开被拦的地址）。
+  void _notifyPopupBlocked(String? origin, Uri? target) {
+    if (!mounted) return;
+    showWebBrowserPopupBlockedNotice(
+      context: context,
+      prefs: _prefs,
+      origin: origin,
+      target: target,
+      open: (Uri url) {
+        if (!mounted) return;
+        widget.host.openTab(url, openerId: _tab.id, incognito: _tab.incognito);
+      },
+    );
   }
 
   String? _originOf(Uri? url) => url == null ? null : webBrowserOriginOf(url);

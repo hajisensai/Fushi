@@ -11,6 +11,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// Anki 字段值的两种看法：渲染后的预览（默认）/ 原始 HTML 源码。
@@ -131,6 +132,12 @@ class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
                   ? NavigationActionPolicy.ALLOW
                   : NavigationActionPolicy.CANCEL;
             },
+            // 字段 HTML 来自导入的牌组（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+            onCreateWindow:
+                (
+                  InAppWebViewController controller,
+                  CreateWindowAction action,
+                ) => declineWebViewNewWindow(controller, action),
             onLoadStop: (InAppWebViewController controller, _) async {
               final Object? h = await controller.evaluateJavascript(
                 source: 'document.documentElement.scrollHeight',

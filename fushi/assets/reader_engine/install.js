@@ -582,23 +582,8 @@ install: function(C) {
       }
     }
   }
-  // BUG-117: intercept internal <a> link clicks in JS and route them through
-  // Dart's paginated navigation. shouldOverrideUrlLoading does NOT fire for
-  // clicks on the flutter_inappwebview_windows fork, so relying on it let link
-  // clicks navigate the WebView natively (bypassing pagination → stale chapter
-  // → broken page). Capturing the click here + preventDefault works on every
-  // platform; a.href is the browser-resolved absolute URL. Selection/tap
-  // gestures already skip <a> (selectText bails), so there is no conflict.
-  document.addEventListener('click', function(e) {
-    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-    if (!a) return;
-    var href = a.getAttribute('href');
-    if (!href || href.charAt(0) === ' ') return;
-    var lower = href.toLowerCase();
-    if (lower.indexOf('javascript:') === 0) return;
-    e.preventDefault();
-    window.fushiBridge.emit('onInternalLink', a.href);
-  }, true);
+  // BUG-117 / BUG-6140：链接点击拦截（只转发 trusted 点击，经网关事件 onInternalLink）。
+  M.link_interceptor(C, K);
   document.addEventListener('touchstart', function(e) {
     var t = e.touches[0];
     imageLongPressConsumed = false;

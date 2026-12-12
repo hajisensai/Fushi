@@ -688,7 +688,17 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   // navigation target). Internal book links jump within the reader; genuine
   // external schemes go to the OS handler; an unresolved fushi.local link stays
   // put (never pops a blank OS browser — see _openExternalUrl / BUG-097).
-  Future<void> _handleInternalLinkUrl(String url) async {
+  //
+  // BUG-6140: [activation] is the user-activation evidence behind the request —
+  // [WebViewActivation.verified] for a trusted link click that passed the
+  // capability gate (onInternalLink is a pageActivation event) or a host-received
+  // caret / gamepad activation; for navigations, what the platform reported
+  // ([webViewPlatformActivation]). An in-book jump always happens; leaving the
+  // reader for the OS is decided only by [webViewMayEscape].
+  Future<void> _handleInternalLinkUrl(
+    String url, {
+    required WebViewActivation activation,
+  }) async {
     if (url.isEmpty) return;
     final ({int chapterIndex, String? fragment})? link = _session.book
         ?.resolveInternalLink(url);
@@ -705,6 +715,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     }
     // HBK-AUDIT-038: route genuine external schemes (http/https/mailto/tel on a
     // foreign host) to the OS; _openExternalUrl no-ops for our own virtual host.
+    if (!webViewMayEscape(
+      permission: kReaderEscapePermission,
+      activation: activation,
+    )) {
+      return;
+    }
     await _openExternalUrl(url);
   }
 
@@ -925,6 +941,12 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     // BUG-097: an unresolved internal link (host == kHost) must stay in the
     // reader — never pop a blank OS browser for our virtual fushi.local host.
     if (!ReaderFushiSource.isExternalUrl(url)) return;
+    final Future<void> Function(Uri uri)? testLauncher =
+        ReaderFushiPage.debugLaunchExternalUrl;
+    if (testLauncher != null) {
+      await testLauncher(uri);
+      return;
+    }
     try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (e, stack) {

@@ -1,0 +1,19 @@
+## BUG-6140 · EPUB 正文不经真实点按就拉起外部浏览器 / 拨号：`<meta refresh>`、`location=`、`a.click()`、直接 `callHandler('onInternalLink', …)`
+- **报告**：2026-11-29（不可信内容 WebView 审查）
+- **真实性**：✅ 真 bug。EPUB 正文是不可信内容，书内 `<script>` / `<meta http-equiv=refresh>` 与阅读器脚本同处一个 realm。根因（修复前行号）：
+  - `fushi/lib/src/pages/implementations/reader_fushi/webview.part.dart:3249-3263` `shouldOverrideUrlLoading` 不看 `hasGesture` / `isForMainFrame`，一律 `_handleInternalLinkUrl(url)`；`_isNavigatingToChapter` 期间（`:3251`）对任何 URL（含外站）都 `ALLOW`；
+  - `fushi/lib/src/pages/implementations/reader_fushi/navigation.part.dart:791-809` 解析不到书内章节就 `_openExternalUrl` → `:1028` `launchUrl(…, LaunchMode.externalApplication)`：`<meta http-equiv=refresh content="0;url=https://evil">`（不用 JS）、`location = 'tel:…'`、脚本建的 iframe（iOS 子框架导航也上报）都直接拉起系统浏览器 / 拨号；
+  - `webview.part.dart:1609-1619` 链接点击拦截不看 `isTrusted`，书内 `a.click()` / `dispatchEvent` 照样 `callHandler('onInternalLink', a.href)`；`:2666` `onInternalLink` 按公开名注册，书内脚本直接 `callHandler('onInternalLink', 'https://evil')` 即可；
+  - 没有 `onCreateWindow`：`window.open` / `target=_blank` 走各端插件缺省行为；
+  - `webview.part.dart:2786` `onSpreadKey`（→ `_executeShortcutAction`，含 `globalBack` 等任意已绑定快捷键）按公开名注册，章节文档里的书内脚本可直接调。
+- **[x] ① 已修复** —（外部 PR #4689 作者原方案；我方接手后在 develop 的引擎资源化 / `ReaderJsRouter`（G3）架构上重做并按类收口）
+  - 判据单一实现：`fushi/lib/src/webview/webview_escape_policy.dart`（`webViewPlatformActivation` / `webViewMayEscape`）。阅读器只声明 `kReaderEscapePermission = userActivation`；唯一的拉起点 `navigation.part.dart` `_handleInternalLinkUrl(url, activation:)` 在 `_openExternalUrl` 之前经 `webViewMayEscape` 判，书内跳转不受影响。
+  - 事件登记表按类：`fushi/lib/src/reader/reader_js_event.dart` 每条 `ReaderJsEventSpec` 必须声明 `ReaderJsEventOrigin`（`pageInput` / `pageActivation` / `engine`）。正文 router（`ReaderJsRouter(capability:)`）把 `pageInput`（翻页 / 点按 / 右键 / 按键桥 / 滚轮 / 卷页等 15 个）与 `pageActivation`（`onInternalLink`）只按秘密名字注册；`fushiBridge.emit`（`webViewEventBridgeScript(gatedEvents:, gateGlobal:)`）把它们交文档起始能力闭包（`reader_bridge_capability.dart` `readerCapabilityScript`，网关表由登记表派生）核 trusted 输入后转发。书内脚本直调公开名 / 无输入调 `emit` 什么也不发生。
+  - 链接拦截搬进引擎模块 `fushi/assets/reader_engine/link_interceptor.js`：拦下全部 `<a href>` 默认导航，只有 `e.isTrusted` 的点击才 `emit('onInternalLink', a.href)`，经网关 `activation` 门（每次激活一次）。宿主收到即 `WebViewActivation.verified`。
+  - `shouldOverrideUrlLoading` 走 `readerNavigationVerdict`：主框架外链（换章途中也一样）一律取消、交链接落点按平台手势判；子框架只放行书内资源 / 惰性文档。`onCreateWindow` 经 `declineWebViewNewWindow`（BUG-5963）。
+  - `onSpreadKey` 另外只在 spread 文档在台时才认；光标（键盘 / 手柄）激活链接改在 Dart 跟随（`caret.js` `linkHref` + `ReaderCaretScripts.linkHrefInvocation`），那次激活是宿主收到的真实输入。
+  - 能力闭包：`WebViewBridgeCapability` 的输入类型加 `wheel`（滚轮翻页 / 跨章）；网关第三个可选参数 `receipt` 交回 `callHandler` 回执（鼠标按住连发的背压照常等它），返回值仍是 true / false。
+- **[x] ② 已加自动化测试** —
+  - `fushi/test/reader/reader_bridge_capability_test.dart`（`@Tags chrome`）：导航判据全表、登记表来源类别；真实 Chrome 跑手 `reader_bridge_capability_harness.mjs` 跑生产能力闭包 + 生产正文发送口 + 生产 `link_interceptor.js`：合成点击 / 真实点击里转手的 `a.click()` / 直调公开名 / 无输入 `emit` 都到不了秘密 handler；trusted 点击外链恰好一次且带信封、同一激活开不了第二次；真实输入后 `onSwipe` 经网关并带回执、输入过期后被拒；trusted 滚轮后 `onWheelPaginate` 放行；引擎类事件照走公开名；`about:blank` 装、书外 / 形似前缀不装。
+  - `fushi/test/webview/webview_escape_policy_test.dart`（判据）、`webview_escape_policy_guard_test.dart`（全库 WebView 登记 + 接线守卫，防第四处漏接）、`fushi/test/pages/reader_internal_link_guard_static_test.dart`（拦截模块接线、拉起前经 `webViewMayEscape`）。
+- **备注**：剩余边界——① `engine` 类事件（引擎状态回报，以及宿主经 `evaluateJavascript` 驱动的 `onTextSelected` / `onTapEmpty` / `onImageTap` / `onImageRevealed`）仍是公开名：页内网关看不到那些输入；它们不会让宿主离开视图。根治是把宿主驱动的结果改走 `evaluateJavascript` 返回值。② 与浏览器 `window.open` 同一语义：真实用户输入期间页面脚本仍可借这次输入经 `emit` 发一次它挑的事件。③ Windows WebView2 对 `tel:` / `mailto:` 外部协议导航不发 Fetch 请求，由 WebView2 自己弹确认框（不经 `launchUrl`）；彻底拦需在 fork 里接 `LaunchingExternalUriScheme`。④ 真机（iOS / Android / Windows）未复测；`integration_test/reader_external_link_gesture_itest.dart`（作者的 Windows 真 app 取证）未在本轮跑。
