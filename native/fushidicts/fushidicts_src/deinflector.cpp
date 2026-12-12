@@ -44,6 +44,9 @@ struct Transform {
   // 本组的 suffix/wholeWord 规则同时作用于短语动词的动词头（Yomitan 对 past / ing /
   // 3sg 三组做的 createPhrasalVerbInflectionsFromSuffixInflections）。
   bool phrasalVerb = false;
+  // 本组的 suffix/wholeWord 规则同时作用于多词串的首词、输出条件用规则自己的
+  // （名词复数："birds of prey" → "bird of prey"）。见 deinflect_phrasal 1)。
+  bool phraseHead = false;
 };
 
 // Yomitan english-transforms.js 的 phrasalVerbParticles / phrasalVerbPrepositions：
@@ -52,6 +55,15 @@ struct PhrasalVerbs {
   std::string condition;  // 动词头还原后的输出条件名（en: "v_phr"）
   std::vector<std::string> particles;
   std::vector<std::string> prepositions;
+};
+
+// 代词换占位词的一组词表（transforms JSON 顶层 `phrasePlaceholders` 的元素）。
+struct PhrasePlaceholders {
+  std::vector<std::string> forms;         // 原文里的代词（"his"、"me"）
+  std::vector<std::string> placeholders;  // 词头里的占位词（"your"、"somebody"）
+  // 只在后面还有词时才换（所有格限定词：后面必有名词，串尾的 "his" 是候选串截断在
+  // 半路，换成 "one's" 再被 possessive 规则剥成 "one" 只会造出 "on one" 这种假命中）。
+  bool requiresFollowingWord = false;
 };
 
 struct Condition {
@@ -65,6 +77,7 @@ struct Descriptor {
   std::map<std::string, Condition> conditions;
   std::map<std::string, Transform> transforms;
   std::optional<PhrasalVerbs> phrasalVerbs;
+  std::vector<PhrasePlaceholders> phrasePlaceholders;
 };
 
 }  // namespace fushidicts_json
@@ -94,7 +107,8 @@ struct glz::meta<fushidicts_json::Transform> {
     "name", &T::name,
     "description", &T::description,
     "rules", &T::rules,
-    "phrasalVerb", &T::phrasalVerb
+    "phrasalVerb", &T::phrasalVerb,
+    "phraseHead", &T::phraseHead
   );
 };
 
@@ -105,6 +119,16 @@ struct glz::meta<fushidicts_json::PhrasalVerbs> {
     "condition", &T::condition,
     "particles", &T::particles,
     "prepositions", &T::prepositions
+  );
+};
+
+template <>
+struct glz::meta<fushidicts_json::PhrasePlaceholders> {
+  using T = fushidicts_json::PhrasePlaceholders;
+  static constexpr auto value = object(
+    "forms", &T::forms,
+    "placeholders", &T::placeholders,
+    "requiresFollowingWord", &T::requiresFollowingWord
   );
 };
 
@@ -125,7 +149,8 @@ struct glz::meta<fushidicts_json::Descriptor> {
     "language", &T::language,
     "conditions", &T::conditions,
     "transforms", &T::transforms,
-    "phrasalVerbs", &T::phrasalVerbs
+    "phrasalVerbs", &T::phrasalVerbs,
+    "phrasePlaceholders", &T::phrasePlaceholders
   );
 };
 
@@ -282,10 +307,28 @@ void Deinflector::load_transforms_json(const std::string& json) {
     }
   }
 
+  // 代词换占位词词表：同一个代词可能出现在几组里（"her" 既是宾格又是所有格），
+  // 占位词按组的先后并起来、去重。
+  if (!descriptor.phrasePlaceholders.empty()) {
+    PhrasalLanguage& pl = phrasal_langs_[phrasal_lang_index(lang)];
+    pl.language = language;
+    for (const auto& group : descriptor.phrasePlaceholders) {
+      for (const auto& form : group.forms) {
+        auto& list = pl.placeholder_forms[form];
+        for (const auto& placeholder : group.placeholders) {
+          const bool seen = std::any_of(list.begin(), list.end(),
+                                        [&](const Placeholder& p) { return p.text == placeholder; });
+          if (!seen) list.push_back({.text = placeholder, .requires_following_word = group.requiresFollowingWord});
+        }
+      }
+    }
+  }
+
   // Load transform rules
   for (const auto& [transform_key, transform] : descriptor.transforms) {
     int group_id = add_group({.name = transform.name, .description = transform.description});
     const int phrasal_lang = transform.phrasalVerb ? phrasal_lang_index(lang) : -1;
+    const int head_lang = transform.phraseHead ? phrasal_lang_index(lang) : -1;
 
     for (const auto& rule : transform.rules) {
       uint64_t cond_in = 0;
@@ -303,7 +346,7 @@ void Deinflector::load_transforms_json(const std::string& json) {
         vec.push_back({.from = rule.fromSuffix, .to = rule.toSuffix,
                        .conditions_in = cond_in, .conditions_out = cond_out,
                        .group_id = group_id, .is_whole_word = false,
-                       .language = language, .phrasal_lang = phrasal_lang,
+                       .language = language, .phrasal_lang = phrasal_lang, .head_lang = head_lang,
                        .stem_exclude = rule.stemExclude.empty() ? nullptr
                                                                 : compile_stem_pattern(rule.stemExclude, lang)});
         size_t len = utf8::distance(rule.fromSuffix.begin(), rule.fromSuffix.end());
@@ -320,13 +363,17 @@ void Deinflector::load_transforms_json(const std::string& json) {
         vec.push_back({.from = rule.from, .to = rule.to,
                        .conditions_in = cond_in, .conditions_out = cond_out,
                        .group_id = group_id, .is_whole_word = true,
-                       .language = language, .phrasal_lang = phrasal_lang});
+                       .language = language, .phrasal_lang = phrasal_lang, .head_lang = head_lang});
         size_t len = utf8::distance(rule.from.begin(), rule.from.end());
         max_suffix_length_ = std::max(max_suffix_length_, len);
       } else if (rule.type == "phrasalVerbInterposedObject") {
         PhrasalLanguage& pl = phrasal_langs_[phrasal_lang_index(lang)];
         pl.language = language;
         pl.interposed.push_back({.conditions_in = cond_in, .conditions_out = cond_out, .group_id = group_id});
+      } else if (rule.type == "phrasePlaceholder") {
+        PhrasalLanguage& pl = phrasal_langs_[phrasal_lang_index(lang)];
+        pl.language = language;
+        pl.placeholder_rules.push_back({.conditions_in = cond_in, .conditions_out = cond_out, .group_id = group_id});
       }
     }
   }
@@ -514,8 +561,13 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
     if (!language_admits(language, pl.language, allowed_languages)) continue;
     const bool next_is_phrasal_word = pl.words.count(next) > 0;
 
-    // 1) 动词头变形：与主循环同一套后缀扫描，只放行本语言打了标记的规则。
-    if (next_is_phrasal_word) {
+    // 1) 首词变形：与主循环同一套后缀扫描，只放行本语言打了标记的规则。
+    //    不要求下一个词是小品词：动词起头的多词词条（"broke the ice" → "break the ice"、
+    //    "is in error" → "be in error"、"knew no bounds" → "know no bounds"）同样只有
+    //    首词带屈折，主循环的整串后缀扫描够不到它。phrasalVerb 组输出 v_phr，只有自带
+    //    动词词性（或无词性）的词条收得下；phraseHead 组（名词复数）输出规则自己的条件
+    //    （ns），"birds of prey" → "bird of prey" 只落到名词词条上。
+    {
       const size_t head_len = utf8::distance(head.begin(), head.end());
       const size_t start = std::min(max_suffix_length_, head_len);
       auto prefix_it = head.begin();
@@ -526,13 +578,19 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
         if (it != suffix_transforms_.end()) {
           std::string prefix(head.begin(), prefix_it);
           for (const auto& rule : it->second) {
-            if (rule.phrasal_lang != static_cast<int>(li)) continue;
+            const bool verb_head = rule.phrasal_lang == static_cast<int>(li);
+            const bool noun_head = rule.head_lang == static_cast<int>(li);
+            if (!verb_head && !noun_head) continue;
             if (rule.is_whole_word && !prefix.empty()) continue;
             if (!admits(conditions, rule.conditions_in)) continue;
             if (!stem_admitted(rule, prefix + rule.to)) continue;
             std::string transformed = prefix + rule.to + " " + tail;
+            // 动词头输出 v_phr（Yomitan 短语动词的条件），名词头输出规则自己的条件。
+            const uint64_t out = verb_head
+                ? pl.conditions_out | (rule.conditions_out & fushi::kRequiresPartOfSpeechBit)
+                : rule.conditions_out;
             trace.push_back(groups_[rule.group_id]);
-            deinflect_recursive(transformed, chain(conditions, pl.conditions_out | (rule.conditions_out & fushi::kRequiresPartOfSpeechBit)),
+            deinflect_recursive(transformed, chain(conditions, out),
                                 trace, results, depth + 1, pl.language, allowed_languages);
             trace.pop_back();
           }
@@ -568,6 +626,84 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
           trace.pop_back();
         }
       }
+    }
+
+    // 3) 代词换占位词：见 deinflect_placeholders。
+    if (!pl.placeholder_forms.empty()) {
+      deinflect_placeholders(pl, text, conditions, trace, results, depth, allowed_languages);
+    }
+  }
+}
+
+// 代词 / 所有格换回词头里的占位词。词典把带宾语或所有格的习语收成占位形（LDOCE
+// "cover your tracks" / "drive somebody to distraction" / "in somebody's power"，
+// wiktionary "lose one's cool"），原文里那个位置是具体代词（"cover his tracks"、
+// "drove me to distraction"），哪条后缀规则都还原不到。词表在 transforms JSON 顶层
+// `phrasePlaceholders`：每组列出原文代词（forms）与可换成的占位词（placeholders），
+// 不同词典用不同占位写法，所以一个代词换出全部占位词、各查一遍。
+//
+// 约束：首个 token 不换（占位词不会是词头首词，"my word" 之类也不该变）；一条串最多
+// 换前 kMaxPlaceholderSlots 个代词位、每条链只换一轮（trace 里已有本组就不再换），
+// 扇出因此有上界。换完的串照常递归，后面仍可接首词变形（"covered his tracks" →
+// "covered your tracks" → "cover your tracks"）。条件原样传下去：换代词不改变词性。
+void Deinflector::deinflect_placeholders(const PhrasalLanguage& pl, const std::string& text,
+                                         uint64_t conditions, std::vector<TransformGroup>& trace,
+                                         std::vector<DeinflectionResult>& results, int depth,
+                                         uint64_t allowed_languages) const {
+  for (const auto& applied : trace) {
+    for (const auto& rule : pl.placeholder_rules) {
+      if (applied.name == groups_[rule.group_id].name) return;
+    }
+  }
+
+  std::vector<std::string> tokens;
+  for (size_t pos = 0; pos <= text.size();) {
+    size_t end = text.find(' ', pos);
+    if (end == std::string::npos) end = text.size();
+    tokens.emplace_back(text.substr(pos, end - pos));
+    pos = end + 1;
+  }
+  if (tokens.size() < 2) return;
+
+  std::vector<size_t> slots;
+  for (size_t i = 1; i < tokens.size() && slots.size() < kMaxPlaceholderSlots; i++) {
+    if (pl.placeholder_forms.count(tokens[i]) > 0) slots.push_back(i);
+  }
+  if (slots.empty()) return;
+
+  for (const auto& rule : pl.placeholder_rules) {
+    if (!admits(conditions, rule.conditions_in)) continue;
+    const uint64_t next_conditions = rule.conditions_out != 0 ? chain(conditions, rule.conditions_out) : conditions;
+    // 每个代词位的取值：0 = 保留原词，k = 第 k 个占位词。全保留的组合跳过。
+    std::vector<std::vector<std::string>> choices;
+    for (size_t slot : slots) {
+      const bool last = slot + 1 == tokens.size();
+      auto& list = choices.emplace_back();
+      for (const auto& p : pl.placeholder_forms.at(tokens[slot])) {
+        if (!(last && p.requires_following_word)) list.push_back(p.text);
+      }
+    }
+    std::vector<size_t> pick(slots.size(), 0);
+    while (true) {
+      size_t k = 0;
+      while (k < pick.size() && ++pick[k] > choices[k].size()) pick[k++] = 0;
+      if (k == pick.size()) break;
+      std::vector<std::string> out = tokens;
+      bool changed = false;
+      for (size_t j = 0; j < slots.size(); j++) {
+        if (pick[j] == 0) continue;
+        const std::string& placeholder = choices[j][pick[j] - 1];
+        if (placeholder == tokens[slots[j]]) continue;
+        out[slots[j]] = placeholder;
+        changed = true;
+      }
+      if (!changed) continue;
+      std::string transformed = out[0];
+      for (size_t j = 1; j < out.size(); j++) transformed += " " + out[j];
+      trace.push_back(groups_[rule.group_id]);
+      deinflect_recursive(transformed, next_conditions, trace, results, depth + 1, pl.language,
+                          allowed_languages);
+      trace.pop_back();
     }
   }
 }

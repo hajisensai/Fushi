@@ -63,6 +63,9 @@ class Deinflector {
     // >= 0：这条规则同时作用于短语动词的动词头（"gave up" → "give up"），值是
     // phrasal_langs_ 的下标；-1 = 只作用于整个候选串。见 deinflect_phrasal。
     int phrasal_lang = -1;
+    // >= 0：这条规则同时作用于多词串的首词、输出规则自己的条件（transforms JSON 组上的
+    // `phraseHead`，名词复数 "birds of prey" → "bird of prey"），值同上。
+    int head_lang = -1;
     // transforms JSON 规则的 `stemExclude`：还原出的词形整串匹配它时这条规则不成立
     // （正字法约束，见 Deinflector::stem_admitted）。nullptr = 不约束。同一个模式串在
     // 整个 Deinflector 里只编译一次（stem_patterns_），各规则共享。
@@ -86,6 +89,12 @@ class Deinflector {
     int group_id;
   };
 
+  // 代词可换成的一个占位词。
+  struct Placeholder {
+    std::string text;
+    bool requires_following_word = false;  // 代词在串尾时不换（见 `requiresFollowingWord`）
+  };
+
   // 一门语言的短语动词配置（transforms JSON 顶层 `phrasalVerbs` 块，目前只有 en.json）。
   struct PhrasalLanguage {
     std::string lang;
@@ -94,9 +103,15 @@ class Deinflector {
     std::unordered_set<std::string> words;      // particles ∪ prepositions
     std::unordered_set<std::string> particles;  // 宾语插入规则只认 particles
     std::vector<InterposedObjectRule> interposed;
+    // 代词 → 可换成的占位词（`phrasePlaceholders`，见 deinflect_placeholders）。
+    std::unordered_map<std::string, std::vector<Placeholder>> placeholder_forms;
+    // `phrasePlaceholder` 规则：只提供 trace 组名与条件，形状同宾语插入规则。
+    std::vector<InterposedObjectRule> placeholder_rules;
   };
 
   static constexpr int kMaxRecursionDepth = 10;
+  // 一条候选串最多换几个代词位（组合数 = Π(占位词数 + 1) − 1，两位约三十来条）。
+  static constexpr size_t kMaxPlaceholderSlots = 2;
 
   // [language]：链上已用规则的语言（-1 = 链首）；[allowed_languages] 只约束链首。
   void deinflect_recursive(const std::string& text, uint64_t conditions,
@@ -108,6 +123,11 @@ class Deinflector {
                          std::vector<TransformGroup>& trace,
                          std::vector<DeinflectionResult>& results,
                          int depth, int language, uint64_t allowed_languages) const;
+
+  void deinflect_placeholders(const PhrasalLanguage& pl, const std::string& text, uint64_t conditions,
+                              std::vector<TransformGroup>& trace,
+                              std::vector<DeinflectionResult>& results, int depth,
+                              uint64_t allowed_languages) const;
 
   uint64_t resolve_condition(const std::string& name) const;
   uint64_t resolve_conditions(const std::vector<std::string>& names) const;

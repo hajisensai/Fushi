@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "검색하는 동안 오디오북 / 비디오를 일시 정지하고 팝업을 닫으면 다시 재생합니다",
   "settings_lookup_popup_summary": "크기, 위치, 스크롤, 닫기",
   "settings_lookup_popup_title": "검색 팝업",
-  "settings_lookup_scan_length_hint": "검색과 단어 분할이 커서 위치에서 가장 긴 후보로 시도할 글자 수(8–32, 기본값 16). 값이 클수록 더 긴 구문을 찾지만 검색이 느려집니다.",
+  "settings_lookup_scan_length_hint": "검색과 단어 분할이 커서 위치에서 가장 긴 후보로 시도할 글자 수(8–32, 기본값 16, 영어는 32). 값이 클수록 더 긴 구문을 찾지만 검색이 느려집니다.",
   "settings_lookup_scan_length_title": "스캔 범위 길이",
   "settings_lookup_section_audio": "발음 및 재생",
   "settings_lookup_section_dictionaries": "사전",

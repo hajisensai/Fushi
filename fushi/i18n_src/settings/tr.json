@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Arama sırasında sesli kitapları / videoları duraklat ve açılır pencere kapanınca sürdür",
   "settings_lookup_popup_summary": "Boyut, konum, kaydırma ve kapatma",
   "settings_lookup_popup_title": "Arama açılır penceresi",
-  "settings_lookup_scan_length_hint": "İmleçten itibaren arama ve kelime bölmenin en uzun aday olarak kaç karakter deneyeceği (8–32, varsayılan 16). Daha büyük değerler daha uzun ifadeleri eşleştirir ama her aramayı yavaşlatır.",
+  "settings_lookup_scan_length_hint": "İmleçten itibaren arama ve kelime bölmenin en uzun aday olarak kaç karakter deneyeceği (8–32, varsayılan 16, İngilizce için 32). Daha büyük değerler daha uzun ifadeleri eşleştirir ama her aramayı yavaşlatır.",
   "settings_lookup_scan_length_title": "Tarama penceresi uzunluğu",
   "settings_lookup_section_audio": "Telaffuz ve oynatma",
   "settings_lookup_section_dictionaries": "Sözlükler",

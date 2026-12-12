@@ -17,11 +17,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// 「查词请求与结果缓存键用同一个值」。真原生库上的端到端（长词头只在窗口够长时命中，
 /// 查词 / 匹配长度 / 分词同口径）在 packages/fushi_dictionary/test/background_tokenize_native_test.dart。
 void main() {
-  const int window = FushiDicts.defaultScanLength + 1;
+  // 窗口截取机制与出厂值无关：钉一个 16 码点的窗口来测（出厂值 32 在下方单独断言）。
+  const int scan = 16;
+  const int window = scan + 1;
 
-  test('窗口是前 defaultScanLength + 1 个码点', () {
+  test('窗口是前 scanLength + 1 个码点', () {
     const String text = 'もらうためには何をすればいいのかしらと思った';
-    final String w = FushiDicts.scanWindowOf(text);
+    final String w = FushiDicts.scanWindowOf(text, scanLength: scan);
     expect(w.runes.length, window);
     expect(text.startsWith(w), isTrue);
   });
@@ -33,7 +35,7 @@ void main() {
 
   test('增补平面字按一个码点计，不在代理对中间截断', () {
     final String text = '𠮷' * 40;
-    final String w = FushiDicts.scanWindowOf(text);
+    final String w = FushiDicts.scanWindowOf(text, scanLength: scan);
     expect(w.runes.length, window);
     expect(w, '𠮷' * window);
   });
@@ -42,13 +44,13 @@ void main() {
     const String head = 'もらうためには何をすればいいの';
     expect(head.runes.length, 15);
     expect(
-      FushiDicts.scanWindowOf('$headかbz'),
-      isNot(FushiDicts.scanWindowOf('$headかcz')),
+      FushiDicts.scanWindowOf('$headかbz', scanLength: scan),
+      isNot(FushiDicts.scanWindowOf('$headかcz', scanLength: scan)),
     );
     // 第 18 个码点起引擎看不到。
     expect(
-      FushiDicts.scanWindowOf('$headかaxyz'),
-      FushiDicts.scanWindowOf('$headかa123'),
+      FushiDicts.scanWindowOf('$headかaxyz', scanLength: scan),
+      FushiDicts.scanWindowOf('$headかa123', scanLength: scan),
     );
   });
 
@@ -65,6 +67,8 @@ void main() {
 
     test('没装配的宿主读出厂值；装配后读偏好并夹到合法区间', () {
       expect(FushiDicts.defaultScanLength, 16);
+      // 不带后缀的旧键 / 旧语料指纹钉在 16，不随出厂值走。
+      expect(FushiDicts.unsuffixedCacheScanLength, 16);
       expect(
         FushiDicts.defaultScanLength,
         inInclusiveRange(FushiDicts.minScanLength, FushiDicts.maxScanLength),
@@ -75,6 +79,50 @@ void main() {
       expect(FushiDicts.scanLength, FushiDicts.maxScanLength);
       FushiDicts.scanLengthReader = () => -3;
       expect(FushiDicts.scanLength, FushiDicts.minScanLength);
+    });
+
+    test('出厂值按查词语言分：英语 32，其余与未知 16', () {
+      expect(FushiDicts.englishDefaultScanLength, 32);
+      for (final String tag in <String>['en', 'en-GB', 'EN_us', ' en ']) {
+        expect(FushiDicts.defaultScanLengthFor(tag), 32, reason: tag);
+      }
+      for (final String? tag in <String?>[null, '', 'ja', 'zh-Hans', 'eng']) {
+        expect(FushiDicts.defaultScanLengthFor(tag), 16, reason: '$tag');
+      }
+    });
+
+    test('偏好把查词窗口按语言、把语料窗口按与语言无关的值绑到引擎', () {
+      final String prefs = File(
+        'lib/src/models/preferences_repository.dart',
+      ).readAsStringSync();
+      expect(
+        prefs,
+        contains(
+          'FushiDicts.scanLengthReader = () => lookupScanLengthFor(\n'
+          '      lookupLanguageReader?.call() ?? defaultContentLanguage,',
+        ),
+      );
+      // 语料跨全库多种语言：随当前查词语言走会让语料指纹来回变、整库重建。
+      expect(
+        prefs,
+        contains(
+          'FushiDicts.corpusScanLengthReader = () => lookupScanLengthFor(null);',
+        ),
+      );
+      final String corpus = File(
+        'lib/src/corpus/library_corpus_service.dart',
+      ).readAsStringSync();
+      expect(corpus, contains('scanLength: FushiDicts.corpusScanLength,'));
+      expect(corpus, isNot(contains('FushiDicts.scanLength')));
+      final String engine = File(
+        '../packages/fushi_dictionary/lib/src/engine/fushidicts.dart',
+      ).readAsStringSync();
+      expect(
+        RegExp(
+          r'runWithCorpusTerms<T>\([^{]*\{\s*final int window = corpusScanLength;',
+        ).hasMatch(engine),
+        isTrue,
+      );
     });
 
     test('原始结果缓存键：出厂值逐字不变，其余带 /s<n>', () {
@@ -119,10 +167,21 @@ void main() {
           ),
         ),
       );
+      // 32 码点窗口（英语出厂值）下第 21、22 个码点仍在窗口内，差异进键。
       expect(
-        buildFfiLookupCacheKey(term: '$headいう', maxResults: 5),
-        buildFfiLookupCacheKey(term: '$headいえ', maxResults: 5),
-        reason: '出厂窗口只到第 17 个码点',
+        buildFfiLookupCacheKey(term: '$headいう', maxResults: 5, scanLength: 32),
+        isNot(
+          buildFfiLookupCacheKey(
+            term: '$headいえ',
+            maxResults: 5,
+            scanLength: 32,
+          ),
+        ),
+      );
+      expect(
+        buildFfiLookupCacheKey(term: '$headいう', maxResults: 5, scanLength: 16),
+        buildFfiLookupCacheKey(term: '$headいえ', maxResults: 5, scanLength: 16),
+        reason: '16 码点窗口只到第 17 个码点',
       );
     });
   });
@@ -158,12 +217,14 @@ void main() {
         ).allMatches(source).length,
         2,
       );
+      // 两处都按本次查词语言取窗口（英语 32、其余 16），不读语言无关的全局值。
       expect(
         RegExp(
-          r'final int scanLength = FushiDicts\.scanLength;',
+          r'final int scanLength = _host\.lookupScanLengthFor\(',
         ).allMatches(source).length,
         2,
       );
+      expect(RegExp(r'=\s*FushiDicts\.scanLength\b').hasMatch(source), isFalse);
       // 管线把调用方给的那个值原样交给引擎请求（不给才现取）。
       final String pipeline = File(
         '../packages/fushi_dictionary/lib/src/lookup/local_lookup.dart',
