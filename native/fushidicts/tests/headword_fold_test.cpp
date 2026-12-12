@@ -1,11 +1,14 @@
-// 词头折叠 fold v1（text_processor::headword_fold，spec docs/specs/2026-12-10-mdx-browse-mode.md
-// §3.2）的规则表：全半角、大小写、片→平、长音、浊点保留、拉丁变音、空白标点、纯标点回退、
-// 非法 UTF-8。翻阅的前方一致与首字分段都建在这套规则上，规则一变 headwords.index 就要抬
+// 词头折叠 fold v2（text_processor::headword_fold，spec docs/specs/2026-12-10-mdx-browse-mode.md
+// §3.2）的规则表：全半角、大小写、片→平、长音、浊点保留、拉丁变音、空白标点、ASCII 符号、
+// 两级纯标点回退、非法 UTF-8；外加与 MDX StripKey 比较形（mdx_strip_key）的不变式：此形
+// 相等且非空 ⇒ fold 相等（BUG-6053：`C` / `C++` / `C#`）。翻阅的前方一致与首字分段都建在这套规则上，规则一变 headwords.index 就要抬
 // kHeadwordFoldVersion 重建——所以每条规则都钉一个例子。
 //
 // Usage: headword_fold_test  (no args) -> exit 0 PASS.
 #include <cstdio>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "text_processor.hpp"
 
@@ -21,6 +24,24 @@ void expect_fold(const std::string& in, const std::string& want, bool want_fallb
                  got.c_str(), fell_back ? 1 : 0, want.c_str(), want_fallback ? 1 : 0);
     ++g_fail;
   }
+}
+
+// StripKey 查词按 fold 在 headwords.index 定位候选、再用 mdx_strip_key 核对：两键 MDict 形
+// 相等（非空）而 fold 不等，就互相查不到。
+void expect_strip_implies_fold(const std::string& a, const std::string& b) {
+  for (const bool case_sensitive : {true, false}) {
+    const std::string sa = text_processor::mdx_strip_key(a, case_sensitive);
+    const std::string sb = text_processor::mdx_strip_key(b, case_sensitive);
+    if (sa != sb || sa.empty()) continue;
+    if (text_processor::headword_fold(a) != text_processor::headword_fold(b)) {
+      std::fprintf(stderr, "FAIL strip(\"%s\") == strip(\"%s\") (case_sensitive=%d) but folds differ\n", a.c_str(),
+                   b.c_str(), case_sensitive ? 1 : 0);
+      ++g_fail;
+    }
+    return;
+  }
+  std::fprintf(stderr, "FAIL fixture: \"%s\" and \"%s\" are not StripKey-equal\n", a.c_str(), b.c_str());
+  ++g_fail;
 }
 
 }  // namespace
@@ -59,15 +80,46 @@ int main() {
   expect_fold("(ぜろ)金融", "ぜろ金融");
   expect_fold("MONOKAKIDO:80:ABC", "monokakido80abc");
   expect_fold("　全角 空白", "全角空白");
-  // 符号（S* 类）不是标点，留下。
-  expect_fold("$100", "$100");
-  expect_fold("a+b", "a+b");
-  // 7. 全是标点：退回 1–3 步。
-  expect_fold("-", "-", true);
-  expect_fold("&", "&", true);
+  // v2：ASCII 非字母数字全删（符号 S* 与控制字符也删，同 MDX StripKey 的判据）。
+  expect_fold("$100", "100");
+  expect_fold("a+b", "ab");
+  expect_fold("C++", "c");
+  expect_fold("C#", "c");
+  expect_fold("C", "c");
+  expect_fold("a\x01" "b", "ab");
+  expect_fold("x<=y", "xy");
+  // 全角符号经 NFKC 成 ASCII 后同样删；非 ASCII 的符号（S*）不是标点，留下。
+  expect_fold("Ｃ＋＋", "c");
+  expect_fold("＄１００", "100");
+  expect_fold("€100", "€100");
+  expect_fold("a→b", "a→b");
+  // ASCII 非字母数字在合成与片→平之前删：两侧按「本来没有它」处理。
+  expect_fold("ラ.ー", "らあ");
+  // 7. 没有实字：先退回「删掉 ASCII 非字母数字」那一形的 1–3 步……
   expect_fold("・", "・", true);
   expect_fold("（）", "()", true);
   expect_fold("！？", "!?", true);
+  expect_fold("。", "。", true);
+  expect_fold("。!", "。", true);
+  expect_fold("- ・ -", "・", true);
+  // ……那一形也为空（纯 ASCII 符号 / 空白）时退回整个键的 1–3 步：各自独立、互不相等。
+  expect_fold("-", "-", true);
+  expect_fold("&", "&", true);
+  expect_fold("+", "+", true);
+  expect_fold("...", "...", true);
+  expect_fold("A+", "a");
+  expect_fold("+-", "+-", true);
+  expect_fold(" ", " ", true);
+  // 与 StripKey 比较形的不变式：MDict 形相等（非空）⇒ fold 相等。
+  const std::vector<std::pair<std::string, std::string>> strip_equal = {
+      {"C", "C++"},        {"C", "C#"},           {"C++", "C#"},         {"Ph.D.", ", Ph.D."},
+      {"PhD", "P.h.D."},   {"US", "U.S."},        {"$100", "100"},       {"a+b", "ab"},
+      {"x<=y", "x y"},     {"。", "。!"},          {"（）", "(（）)"},     {"・", "-・-"},
+      {"ラー", "ラ.ー"},    {"MR", "Mr."},         {"きく【菊】", "きく【菊】."},
+      {"a\x01" "b", "ab"}, {"ΣΟΦΙΑ", "σοφια!"},
+  };
+  for (const auto& [a, b] : strip_equal) expect_strip_implies_fold(a, b);
+
   // 不需要折叠的保持原样。
   expect_fold("", "");
   expect_fold("한국어", "한국어");

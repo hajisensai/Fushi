@@ -8,7 +8,7 @@ import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 
-import 'srs_test_support.dart' show openSrsTestStorage;
+import 'srs_test_support.dart' show openSrsTestStorage, srsOnPeerDevice;
 
 const String _kProfile = '01928c3e-0000-7000-8000-0000000000c7';
 
@@ -91,16 +91,21 @@ void main() {
     );
     addTearDown(sub.close);
 
-    Future<String> add(String expression, String reading) => store.createNote(
-      noteTypeId: store.lapisNoteTypeId,
-      fieldsById: <String, String>{
-        srsLapisFieldId(_kProfile, 'Expression'): expression,
-        srsLapisReadingFieldId(_kProfile): reading,
-      },
+    Future<String> add(SrsDbStore s, String expression, String reading) =>
+        s.createNote(
+          noteTypeId: s.lapisNoteTypeId,
+          fieldsById: <String, String>{
+            srsLapisFieldId(_kProfile, 'Expression'): expression,
+            srsLapisReadingFieldId(_kProfile): reading,
+          },
+        );
+    final String a = await add(store, '雪', 'ゆき');
+    await add(store, '雪', 'せつ');
+    // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
+    final String b = await srsOnPeerDevice(
+      store,
+      (SrsDbStore peer) => add(peer, '雪', 'ゆき'),
     );
-    final String a = await add('雪', 'ゆき');
-    final String b = await add('雪', 'ゆき');
-    await add('雪', 'せつ');
     container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
     expect(await store.duplicateNoteGroups(), hasLength(1));
     expect(

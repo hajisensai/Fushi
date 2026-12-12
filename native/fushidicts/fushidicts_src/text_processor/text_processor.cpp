@@ -1019,16 +1019,39 @@ void append_utf8(std::string& out, const std::u32string& text) {
 
 }  // namespace
 
+std::string mdx_strip_key(std::string_view key, bool case_sensitive) { return mdx_key_form(key, true, case_sensitive); }
+
+std::string mdx_key_form(std::string_view key, bool strip, bool case_sensitive) {
+  std::string valid;
+  if (!utf8::is_valid(key.begin(), key.end())) {
+    utf8::replace_invalid(key.begin(), key.end(), std::back_inserter(valid), 0xFFFD);
+    key = valid;
+  }
+  std::string out;
+  out.reserve(key.size());
+  for (auto it = key.begin(); it != key.end();) {
+    char32_t c = utf8::next(it, key.end());
+    // MDict 只删 ASCII 里非字母数字的字符（空白、标点、符号、控制字符）；全角 / CJK
+    // 标点照留。实测 86 本 StripKey MDX 的键序与此逐对一致（见 util/mdx_key_compare.hpp）。
+    if (strip && mdx_strip_removes(c)) continue;
+    if (!case_sensitive) c = static_cast<char32_t>(utf8proc_tolower(static_cast<utf8proc_int32_t>(c)));
+    utf8::append(c, std::back_inserter(out));
+  }
+  return out;
+}
+
 std::string headword_fold(std::string_view key, bool* fell_back) {
   if (fell_back) *fell_back = false;
-  // ASCII 快路：NFKC / 去变音 / 假名对 ASCII 都是恒等，只剩大小写与删 Z* / P*（类别
-  // 仍问 utf8proc，与慢路同一判据）。大词典里几十万条拉丁键走这里，省掉 utf8proc 往返。
+  // ASCII 快路：NFKC / 去变音 / 假名对 ASCII 都是恒等，ASCII 的 Z* / P* 都在
+  // mdx_strip_removes 里，所以只剩「留字母数字、转小写」（与慢路同一判据）。大词典里几十万条
+  // 拉丁键走这里，省掉 utf8proc 往返。第 7 步：留下的为空时，键里全是 ASCII 非字母数字，
+  // 删掉它们的那一级退回也为空，直接退回整个键（只转小写）。
   const bool ascii = std::all_of(key.begin(), key.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; });
   if (ascii) {
     std::string out;
     out.reserve(key.size());
     for (char c : key) {
-      if (is_fold_removed(static_cast<unsigned char>(c))) continue;
+      if (mdx_strip_removes(static_cast<unsigned char>(c))) continue;
       out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
     }
     if (!out.empty() || key.empty()) return out;
@@ -1046,10 +1069,11 @@ std::string headword_fold(std::string_view key, bool* fell_back) {
   }
   // 2–3. NFKD + 大小写折叠。
   const std::u32string decomposed = fold_decompose(key);
-  // 4. 删 Mn（保留 U+3099 / U+309A），NFC。
+  // 4. 删 Mn（保留 U+3099 / U+309A）与 ASCII 非字母数字（mdx_strip_removes），NFC。
   std::u32string text;
   text.reserve(decomposed.size());
   for (char32_t c : decomposed) {
+    if (mdx_strip_removes(c)) continue;
     if (c != 0x3099 && c != 0x309A &&
         utf8proc_category(static_cast<utf8proc_int32_t>(c)) == UTF8PROC_CATEGORY_MN) {
       continue;
@@ -1067,9 +1091,12 @@ std::string headword_fold(std::string_view key, bool* fell_back) {
     append_utf8(out, text);
     return out;
   }
-  // 7. 全是标点：退回 1–3 步（NFKC + 大小写折叠）。
+  // 7. 没有实字：退回 1–3 步（NFKC + 大小写折叠）。先对删掉 ASCII 非字母数字的形做
+  // （与 mdx_strip_key 同形，StripKey 下相等的键退回结果也相等：`。` 与 `。!`）；那也为空
+  // （只剩 ASCII 符号 / 空白，如 `+` `...`）才对整个键做。
   if (fell_back) *fell_back = true;
-  std::u32string base = decomposed;
+  const std::string stripped = mdx_strip_key(key, /*case_sensitive=*/true);
+  std::u32string base = fold_decompose(stripped.empty() ? key : std::string_view(stripped));
   fold_compose(base);
   append_utf8(out, base);
   return out;

@@ -26,6 +26,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/pump_until_state.dart';
 import '../../helpers/real_until.dart';
 
 /// 作品页「移出漫画书架」（用户 2026-09-13：加入书架应可取消，取消并删除这本
@@ -405,10 +406,12 @@ void main() {
       );
       await _pumpUntil(tester, find.text(t.dialog_cancel));
       await tester.tap(find.text(t.dialog_cancel));
-      for (int i = 0; i < 10; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-        await tester.pump();
-      }
+      // 取消 = 关弹窗：等弹窗真的关了（关闭动画走 fake 时钟），再断言书还在、按钮还在。
+      await pumpUntilGone(
+        tester,
+        find.text(t.dialog_cancel),
+        step: const Duration(milliseconds: 50),
+      );
     });
     expect(await db.getEpubBook(bookKey), isNotNull);
     expect(

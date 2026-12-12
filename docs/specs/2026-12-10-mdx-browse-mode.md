@@ -63,19 +63,25 @@
 - 主表：每个**不同的键**一行（不是每条记录一行），不含 `:` 开头的键。行号 `rank` 即翻阅里的位置。
 - 特殊键表：`:` 开头的全部键，按原始字节序。付録分组在引擎里做（§4.5）。
 
-### 3.2 折叠键（检索键）规则 `fold v1`
+### 3.2 折叠键（检索键）规则 `fold v2`
 
 目的：让「前方一致」和首字分段符合直觉，且对任何语言的词典都是同一套规则（不按资源、不按词典名分支）。对原始键依次：
 
 1. 非法 UTF-8 字节按 U+FFFD 参与折叠（显示与精确查找仍用原始字节）。
 2. NFKC（全半角、兼容字统一）。复用 `text_processor.cpp:350` 的 `nfkc`（`utf8proc_map`，不用 NULLTERM 模式）。
 3. Unicode 大小写折叠（`utf8proc` 的 CASEFOLD；现有 `to_lowercase`（`text_processor.cpp:196`）只覆盖拉丁 / 希腊 / 西里尔子集，不够）。
-4. 去拉丁等文字的变音符，**保留**假名的浊点 / 半浊点（NFD 后删 Mn 类但跳过 U+3099 / U+309A，再 NFC）。不能直接用 `UTF8PROC_STRIPMARK`：它会把「が」折成「か」。
+4. 去拉丁等文字的变音符，**保留**假名的浊点 / 半浊点（NFD 后删 Mn 类但跳过 U+3099 / U+309A，再 NFC）。不能直接用 `UTF8PROC_STRIPMARK`：它会把「が」折成「か」。同一遍里删掉全部 **ASCII 非字母数字**（空白、标点、`$+<=>^`|~` 等符号、控制字符；全角 `＋` 经 NFKC 成 `+` 后同样删），判据是 `text_processor::mdx_strip_removes`，与 MDX `StripKey` 的比较形 `mdx_strip_key` 共用这一个函数。在合成与第 5 步之前删，删掉后两侧按「本来就没有它」处理（`ラ.ー` 同 `ラー`）。（v2 新增）
 5. 片假名 → 平假名（复用 `text_processor.cpp:122` 的 `katakana_to_hiragana`，它把长音符折成前一假名的元音：`ラーメン` → `らあめん`，与国语辞典排列惯例一致）。
-6. 删除空白与标点（Unicode Z\* / P\* 类：`【】（）・-` 等）。这与 MDict 头部 `StripKey=Yes` 的语义同向，也与 GoldenDict-ng 的折叠同向（GoldenDict-ng 的确切折叠步骤待确认）。
-7. 结果为空（键全是标点，如 `$` `&` `-`）时退回第 1–3 步的结果。
+6. 删除空白与标点（Unicode Z\* / P\* 类：`【】（）・` 等非 ASCII 的在这一步删）。这与 MDict 头部 `StripKey=Yes` 的语义同向，也与 GoldenDict-ng 的折叠同向（GoldenDict-ng 的确切折叠步骤待确认）。
+7. 结果为空（键里没有实字）时退回，两级：先对 `mdx_strip_key(key, 区分大小写)`（只删 ASCII 非字母数字）做第 1–3 步（`。!` → `。`，`（）` → `()`）；它也为空（键只由 ASCII 非字母数字组成，如 `+` `...` `$` `-`）时对整个键做第 1–3 步（`+` → `+`，`...` → `...`）。两种退回都置 `fold_fallback` 标志。
 
-折叠规则固化成一个函数（建议 `text_processor::headword_fold`，导出给测试），版本号 `kHeadwordFoldVersion = 1` 写进文件头；规则一改就抬版本，旧文件全部失效重建（同 `redirect_glossary::kFlagCriterion` 的做法，`util/redirect_glossary.hpp:62-63`）。
+**纯符号词头的定义**：只由 ASCII 非字母数字组成的键（`+`、`...`、`-`）fold 保留原形，翻阅里各自独立、归「記号」段，完全一致只命中自己；它们的 MDict 比较形为空，StripKey 查词不对空形做匹配（查 `+` 只命中原样的 `+`，不连带 `...`）。
+
+**与 StripKey 查词的不变式**：两键的 `mdx_strip_key` 相等且非空 ⇒ fold 相等（第 4 步删的正是它删的字符，第 7 步第一级退回走的就是它）。`query_stripped` 靠它按 fold 在 `headwords.index` 定位全部候选，再用 `mdx_strip_key` 逐个核对。
+
+**v1 → v2（2026-12-12，拍板 mdx-symbol-headword-c-vs-cpp，BUG-6053）**：v1 只删 Z\* / P\*，ASCII 符号（S\*）与控制字符留着，于是声明 `StripKey` 的 MDX 里 `C` 与 `C++`（MDict 视为同一键）fold 不同，按 fold 定位候选时互相找不到。v2 让翻阅检索也忽略这些符号：用户可见的变化是翻阅里查 `C++` 的完全一致会同时列出 `C` / `C#` / `C++`（逐字节相等的排前），前方一致 `c+` 等同 `c`。存量 `headwords.index` 头部 `fold_version = 1`，新引擎当它不合法，由 §3.8 的维护流程（`ensure_headword_index`）逐本重建一次，重建后头部是 2、之后返回「已是最新」；重建完成前翻阅显示「索引未就绪」，StripKey 查词按原键匹配（与修复前相同）。
+
+折叠规则固化成一个函数（建议 `text_processor::headword_fold`，导出给测试），版本号 `kHeadwordFoldVersion`（当前 2）写进文件头；规则一改就抬版本，旧文件全部失效重建（同 `redirect_glossary::kFlagCriterion` 的做法，`util/redirect_glossary.hpp:62-63`）。
 
 显示键 = 原始键（从记录里读，见 §3.5）。
 
@@ -105,7 +111,7 @@
 
 ```
 [header 64B]
-  magic "FUSHIHWI" | u32 format_version=1 | u32 fold_version=1
+  magic "FUSHIHWI" | u32 format_version=1 | u32 fold_version（= kHeadwordFoldVersion，当前 2）
   u64 blobs_size           // 建它时的 blobs.bin / blobs3.bin 字节数（钉在那份记录文件上）
   u32 blobs_file           // 0 = blobs.bin，1 = blobs3.bin（key_index::blobs_file）；第 1 批实现时取代了原拟的 key_index_identity，理由见下
   u32 main_count | u32 special_count | u32 block_size=32
