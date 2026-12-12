@@ -1,12 +1,9 @@
-import 'dart:typed_data';
-
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/painting.dart' show Color;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
-
-import '../../helpers/real_until.dart';
+import 'package:fushi_engine/epub/epub_book.dart' show EpubRubyAnnotation;
 
 /// 拍板 GQoBc2cIjq（选 b）：片段画面恒显示覆盖这段音频的完整 cue 文本（逐句高亮），
 /// cue 宽于选区时选区在画面里加强调。反馈原案：12 秒片段音轨约 6 句，画面 144 帧
@@ -113,8 +110,8 @@ void main() {
     });
   });
 
-  test('vertical HTML wraps the emphasized part in an escaped .clip-sel', () {
-    final String html = buildAudiobookClipVerticalHtml(
+  test('HTML wraps the emphasized part in an escaped .clip-sel', () {
+    final String html = buildAudiobookClipHtml(
       segments: const <AudiobookClipTextSegment>[
         AudiobookClipTextSegment(
           text: 'a<b>c',
@@ -146,24 +143,7 @@ void main() {
     expect(html, contains('.clip-sel {'));
   });
 
-  testWidgets('horizontal frame draws the selection emphasis (pixels differ)', (
-    WidgetTester tester,
-  ) async {
-    final GlobalKey<OverlayState> overlayKey = GlobalKey<OverlayState>();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Overlay(
-          key: overlayKey,
-          initialEntries: <OverlayEntry>[
-            OverlayEntry(
-              builder: (BuildContext context) => const SizedBox.expand(),
-            ),
-          ],
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final OverlayState overlay = overlayKey.currentState!;
+  test('horizontal HTML draws the same selection emphasis (horizontal-tb)', () {
     final AudiobookClipTextLayout layout = computeClipTextLayout(
       textLength: 8,
       baseFontSize: 40,
@@ -173,47 +153,55 @@ void main() {
       foreground: const Color(0xFFFFFFFF),
       highlight: const Color(0xFFFF0000),
     );
-
-    Future<Uint8List?> renderOnce(AudiobookClipEmphasisRange? emphasis) async {
-      Uint8List? frame;
-      await tester.runAsync(() async {
-        bool done = false;
-        final Future<void> future =
-            renderAudiobookClipFrames(
-              overlay: overlay,
-              // 测试字体 Ahem 的字形是实心方块，会盖住同色下划线；强调区间覆盖
-              // 无墨的空格，下划线才落在可见像素上。
-              segments: <AudiobookClipTextSegment>[
-                AudiobookClipTextSegment(text: 'ab    gh', emphasis: emphasis),
-              ],
-              layout: layout,
-              highlightIndices: const <int>[-1],
-              onFrame: (int highlightIndex, Uint8List? png) async {
-                frame = png;
-                return false;
-              },
-            ).whenComplete(() {
-              done = true;
-            });
-        await untilRealAsync(
-          () async {
-            await tester.pump(const Duration(milliseconds: 16));
-            return done;
-          },
-          what: 'done',
-          interval: const Duration(milliseconds: 1),
+    String htmlFor(AudiobookClipEmphasisRange? emphasis) =>
+        buildAudiobookClipHtml(
+          segments: <AudiobookClipTextSegment>[
+            AudiobookClipTextSegment(text: 'abcdefgh', emphasis: emphasis),
+          ],
+          layout: layout,
         );
-        await future;
-      });
-      return frame;
-    }
-
-    final Uint8List? plain = await renderOnce(null);
-    final Uint8List? emphasized = await renderOnce(
+    final String plain = htmlFor(null);
+    final String emphasized = htmlFor(
       const AudiobookClipEmphasisRange(start: 1, end: 7),
     );
-    expect(plain, isNotNull);
-    expect(emphasized, isNotNull);
+    expect(emphasized, contains('writing-mode: horizontal-tb'));
+    expect(
+      emphasized,
+      contains('a<span class="clip-sel">bcdefg</span>h</span>'),
+    );
+    // 无强调时不产生 .clip-sel 节点（样式规则本身仍在 CSS 里）。
+    expect(plain.contains('<span class="clip-sel">'), isFalse);
     expect(emphasized, isNot(equals(plain)));
+  });
+
+  test('emphasis covering a ruby keeps the whole <ruby> inside .clip-sel', () {
+    final AudiobookClipTextLayout layout = computeClipTextLayout(
+      textLength: 4,
+      baseFontSize: 40,
+      vertical: false,
+      lineHeight: 1.6,
+      background: const Color(0xFF000000),
+      foreground: const Color(0xFFFFFFFF),
+      highlight: const Color(0xFFFF0000),
+    );
+    final String html = buildAudiobookClipHtml(
+      segments: const <AudiobookClipTextSegment>[
+        AudiobookClipTextSegment(
+          text: '漢字だ',
+          rubies: <EpubRubyAnnotation>[
+            EpubRubyAnnotation(start: 0, end: 2, reading: 'かんじ'),
+          ],
+          emphasis: AudiobookClipEmphasisRange(start: 1, end: 3),
+        ),
+      ],
+      layout: layout,
+    );
+    expect(
+      html,
+      contains(
+        '<span class="clip-sel"><ruby>漢字<rt>かんじ</rt></ruby></span>'
+        '<span class="clip-sel">だ</span>',
+      ),
+    );
   });
 }
