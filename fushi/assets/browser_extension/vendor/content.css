@@ -402,6 +402,18 @@
        `auto` already clipped (both are scroll containers), but is not
        user-scrollable, so the wheel goes to the popup body instead. */
     overflow-y: hidden;
+    /* 英文词头下行部被裁（「at first glance/sight」的 g、y、p、q 底部切平）：上面那条
+       BUG-3288 的「底部溢出约 2px」并不只是内容区——下行部的字形墨迹本身就落在行盒之外
+       （M3E 词头 line-height 1.2 比任何常见 UI 字体的 ascent+descent 都矮），而本盒为横向
+       滚动必须是滚动容器，裁切边界是 padding box。日文词头没有下行部所以一直没露出来。
+       修法：在滚动容器底部留一条透明 padding 让墨迹落在裁切边界之内，再用等量负 margin
+       抵掉它对布局的影响——词头行高、按钮组中线、下一行位置都不变，只是裁切边界往下挪了。
+       留量按词头字号 0.3em 计（下行部最深的常见字体约在基线下 0.25em，行盒底只比基线低
+       约 0.16em，0.3em 有余量），--fushi-headword-size 由基础层 / M3E 层各自给出。
+       透明 padding 叠在下一行（重定向标签 / 元数据列）上方几 px，但后者 DOM 顺序在后，
+       绘制与命中都在上层，不会挡点击。 */
+    padding-bottom: calc(var(--fushi-headword-size, 26px) * 0.3);
+    margin-bottom: calc(var(--fushi-headword-size, 26px) * -0.3);
 }
 
 .expression-scroll::-webkit-scrollbar {
@@ -3308,6 +3320,8 @@
 
 :where(#entries-container).fushi-m3e .expression-scroll {
     flex: 0 1 auto;
+    /* 下行部留量（见基础层 .expression-scroll）按本层词头字号算。 */
+    --fushi-headword-size: var(--fushi-m3e-headword-size);
 }
 
 /* Display small（36）；窄弹窗按视口宽收到 28，长词头不至于一上来就横向滚动。注音

@@ -1,0 +1,6 @@
+## BUG-6055 · 查词弹窗英文词头下行部被裁
+- **报告**：2026-12-12（用户截图：查「At first glance」，弹窗词头「at first glance」「at first glance/sight」的 g 底部被切平，「显示不全」）
+- **真实性**：✅ 真 bug，已复现。根因 `fushi/assets/popup/popup.css` `.expression-scroll`（BUG-3288 那条 `overflow-y: hidden` 所在规则）：词头为横向滚动必须是滚动容器，裁切边界是 padding box；M3E 词头 `line-height: 1.2`（`html.fushi-m3e .expression`）比常见 UI 字体的 ascent+descent 矮，行盒底只比基线低约 0.16em，而 g/y/p/q 的下行部墨迹在基线下约 0.2～0.25em，于是被裁。BUG-3288 当时测到的「底部溢出 2px」就是这段，但只处理了滚轮、没处理裁切；日文词头没有下行部所以一直没暴露。本机无头 Chrome（真实 popup.css + m3e-tokens.css，36px 词头，Microsoft YaHei 回落）截图复现：`at first glance/sight`、`jumpy gypsy query` 下行部全部切平，`scrollHeight 44 / clientHeight 43`。
+- **[x] ① 已修复** — `.expression-scroll` 底部加 `padding-bottom: 词头字号 × 0.3` 并以等量负 `margin-bottom` 抵消：裁切边界下移、布局盒高度不变（词头行高、按钮组中线、下一行位置都不动）。留量按 `--fushi-headword-size` 计算，基础层缺省 26px（= `.expression` 字号），M3E 层取 `--fushi-m3e-headword-size`。同一探针修复后下行部完整、「redirect」标签纵坐标不变、`scrollHeight == clientHeight`（BUG-3288 的滚轮问题不会回来）。三镜像 popup.css 同步，两份扩展 content.css 由 `generate-content-css.mjs` 重新生成。
+- **[x] ② 已加自动化测试** — `fushi/test/dictionary/popup_headword_descender_clip_bug6055_test.dart`（规则守卫：底部留量与负 margin 成对且等量、按词头字号变量计算，M3E 层把变量接到 M3E 词头字号）。
+- **备注**：flutter test 里渲染不出字体几何，所以守卫只锁规则本身；像素证据来自本机无头 Chrome。WebKit（Apple 设计系统 / iOS / macOS）没有单独上 Mac 验证：改动只涉及盒模型 padding/margin，与引擎的字体度量无关。
