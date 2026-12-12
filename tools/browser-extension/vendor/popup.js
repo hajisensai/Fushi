@@ -4549,10 +4549,15 @@ const __dictSandboxFrames = new Set();
 let __dictSandboxListening = false;
 let __dictSandboxLastAction = 0;
 
+// 不渲染文字的元素：它们下面的文字节点不算「看得见的字」。沙箱辅助脚本的 visibleText 与
+// 父文档的静态判据 __fushiGlossaryNodeEmpty 共用这一份（BUG-6133），改一处两边一起变。
+const __FUSHI_NON_RENDERED_TEXT_HOSTS = 'script,style,template,noscript';
+
 // iframe 内的辅助脚本（我们自己的，排在词典脚本之前）：把高度、链接点击、点词
 // 交给父页面。它和词典脚本同处沙箱，父页面因此只把这些消息当「用户在 iframe 里点了
 // 什么」的提示：类型白名单、长度封顶、要求真实用户激活、限频。
 const DICT_SANDBOX_HELPER_JS = `(function () {
+  var NON_RENDERED_TEXT_HOSTS = ${JSON.stringify(__FUSHI_NON_RENDERED_TEXT_HOSTS)};
   function post(message) {
     message.__fushiDictSandbox = 1;
     try { parent.postMessage(message, '*'); } catch (e) {}
@@ -4686,16 +4691,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 滚动（vertical-rl 文档初始就停在右端，正好是开头）。判据：竖排元素承载了一半以上的文字。
   function isVertical() {
     var body = document.body;
-    // 只数渲染出来的文字（renderableText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
+    // 只数看得见的文字（visibleText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
     // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
-    var total = body ? renderableText(body).length : 0;
+    var total = body ? visibleText(body).length : 0;
     if (!total) return false;
     var queue = [body];
     for (var seen = 0; queue.length && seen < 400; seen++) {
       var el = queue.shift();
       var mode = getComputedStyle(el).writingMode || '';
       if (mode.indexOf('vertical') === 0 || mode.indexOf('sideways') === 0) {
-        if (renderableText(el).length * 2 >= total) return true;
+        if (visibleText(el).length * 2 >= total) return true;
         continue;
       }
       for (var child = el.firstElementChild; child; child = child.nextElementSibling) queue.push(child);
@@ -4705,29 +4710,49 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 记录渲染完（含词典脚本的产出）仍没有可见文字、也没有图片 / 媒体 / 表单控件：父页面把
   // 这一条连同它的序号收起（BUG-6046）。随内容变化重报，脚本稍后才填进内容也会再显示出来。
   var MEDIA = 'img,svg,video,audio,canvas,object,embed,picture,math,input,select,textarea,button,iframe';
-  // 没字、没媒体，且整体不占高度——只有背景色 / 边框的色块也是给人看的内容，不算空。
+  // 判据与 frame 渲不渲染无关（BUG-6133）：父页面收起记录（display:none）后 frame 不再渲染，
+  // 依赖布局的量（innerText、getClientRects）会换一套结论——渲染时按 innerText 判空 → 收起 →
+  // 不渲染时又判不空 → 重新显示……来回翻转。所以文字与媒体只看 DOM + computed style
+  // （computed style 不需要布局，frame 不渲染时照样取得到），收起前后结论一致。
+  // 唯一依赖布局的是「整体占高度」（只有背景色 / 边框的色块）：它只在渲染时成立，只能把
+  // 「显示着的记录」判成不空，不会把收起的记录翻回来。
   function isEmpty() {
     if (pendingAssets > 0) return false;
     var body = document.body;
     if (!body) return true;
     if (body.scrollHeight > 1) return false;
-    // 这一条已被父页面收起时 frame 不渲染，innerText 退化成 textContent——会把 <script> 源码
-    // 当成文字，记录于是「不空」→ 重新显示 → 又量成空，来回翻转（BUG-6133）。不渲染时只数
-    // 脚本 / 样式之外的文字节点。
-    var rendered = document.documentElement.getClientRects().length > 0;
-    if (/\\S/.test(rendered ? (body.innerText || '') : renderableText(body))) return false;
+    if (/\\S/.test(visibleText(body))) return false;
     var media = body.querySelectorAll(MEDIA);
+    var hidden = hiddenCheck();
     for (var i = 0; i < media.length; i++) {
-      if (media[i].getClientRects().length) return false;
+      if (!hidden(media[i])) return false;
     }
     return true;
   }
-  function renderableText(root) {
+  // el 自身是否看不见：自己或任一祖先 display:none，或自己的 computed visibility 不是 visible
+  // （visibility 是继承属性，子元素可以设回 visible，所以只看自己这一层）。祖先的 display
+  // 结论在一次判定内缓存。
+  function hiddenCheck() {
+    var displayNone = new Map();
+    function undisplayed(el) {
+      if (!el || el.nodeType !== 1) return false;
+      if (displayNone.has(el)) return displayNone.get(el);
+      var none = getComputedStyle(el).display === 'none' || undisplayed(el.parentElement);
+      displayNone.set(el, none);
+      return none;
+    }
+    return function (el) {
+      return undisplayed(el) || getComputedStyle(el).visibility !== 'visible';
+    };
+  }
+  // 看得见的文字：跳过脚本 / 样式 / template / noscript 里的文字节点，以及被 CSS 藏起来的。
+  function visibleText(root) {
     var out = '';
+    var hidden = hiddenCheck();
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (var node = walker.nextNode(); node; node = walker.nextNode()) {
       var parent = node.parentElement;
-      if (parent && parent.closest('script,style,template,noscript')) continue;
+      if (!parent || parent.closest(NON_RENDERED_TEXT_HOSTS) || hidden(parent)) continue;
       out += node.data;
     }
     return out;
@@ -4786,11 +4811,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     reportHeight();
     try { new ResizeObserver(reportHeight).observe(document.documentElement); }
     catch (e) { setInterval(reportHeight, 500); }
-    // 已被收起的记录 frame 不渲染，ResizeObserver 不再触发；脚本晚填进内容时靠 DOM 变化重判，
-    // 记录才能重新显示出来（BUG-6133）。只在当前判为空时重判。
+    // 已被收起的记录 frame 不渲染，ResizeObserver 不再触发；脚本晚填进内容、或改 class / style
+    // 让藏着的内容露出来时，靠 DOM 变化重判，记录才能重新显示出来（BUG-6133）。只在当前判为空时重判。
     try {
       new MutationObserver(function () { if (lastEmpty) reportHeight(); })
-        .observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
+        .observe(document.body || document.documentElement,
+          { childList: true, subtree: true, characterData: true, attributes: true });
     } catch (e) {}
   });
   window.addEventListener('load', reportHeight);
@@ -5185,7 +5211,7 @@ function __dictSandboxHandleMessage(frame, data) {
         return;
     }
     if (data.type === 'asset') {
-        __dictSandboxServeAsset(frame, data, dictName);
+        void __dictSandboxServeAsset(frame, data, dictName);
         return;
     }
     if (data.type !== 'link' && data.type !== 'select') return;
@@ -5265,14 +5291,20 @@ function __dictSandboxResourcePath(url, dictName) {
 // 沙箱里的词典脚本运行时要的同包脚本（见 DICT_SANDBOX_HELPER_JS 的资源加载）：按 frame 所属
 // 词典取，只回这本词典资源根下的 .js（getDictAsset 本身也只放行 .js），回包只投给这个 frame。
 // 不要求用户激活：检索壳打开时就要载入索引，这只是让脚本读到本来就属于它的字节。
+// 只要 id 合法就必回一条 asset 消息（取不到 / 中途抛错回 text:null）：沙箱里的脚本在等这条回包，
+// 等不到它就不派发 load / error，pendingAssets 也不归零，记录永远判「不空」。
 async function __dictSandboxServeAsset(frame, data, dictName) {
     const id = Number(data.id);
     if (!Number.isSafeInteger(id) || id <= 0) return;
-    const path = __dictSandboxResourcePath(`${data.url || ''}`.slice(0, 2048), dictName);
-    const text = path && /\.js$/i.test(path) ? await fetchDictAsset(dictName, path) : null;
-    const target = frame.isConnected ? frame.contentWindow : null;
-    if (!target) return;
-    target.postMessage({ __fushiDictHost: 1, type: 'asset', id, text: typeof text === 'string' ? text : null }, '*');
+    let text = null;
+    try {
+        const path = __dictSandboxResourcePath(`${data.url || ''}`.slice(0, 2048), dictName);
+        const source = path && /\.js$/i.test(path) ? await fetchDictAsset(dictName, path) : null;
+        if (typeof source === 'string') text = source;
+    } finally {
+        const target = frame.isConnected ? frame.contentWindow : null;
+        if (target) target.postMessage({ __fushiDictHost: 1, type: 'asset', id, text }, '*');
+    }
 }
 
 // 外链 <script src> 的源码由父页面经桥取回、内联进 srcdoc，原位留一个不执行的占位
@@ -5364,10 +5396,17 @@ function __dictSandboxMatchMediaShim(theme) {
         'return v.toLowerCase()===t?"(min-width:0px)":"(min-width:1000000px)";}));};})();</script>';
 }
 
+// 注入沙箱 head 的词典 styles.css（剥掉外部引用）。app 内那条路先经 fushiDictSandboxInlineCss
+// 把其中的 url() 内联再交给 __dictSandboxDocument。
+function __dictSandboxDictCss(dictName) {
+    return stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? '');
+}
+
+// [dictCss]：词典 styles.css（__dictSandboxDictCss，app 内已内联 url()）。
 // [resourceBase]：词典资源根（dictResourceBaseUrl，BUG-6136），写成 <base href>，词典脚本运行时
 // 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
 // 这个资源根，传 null。
-function __dictSandboxDocument(bodyHtml, dictName, host, resourceBase = null) {
+function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null) {
     const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
@@ -5376,8 +5415,7 @@ function __dictSandboxDocument(bodyHtml, dictName, host, resourceBase = null) {
         color = computed.color;
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
-    const dictCss = __dictSandboxRewriteScheme(
-        stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? ''), theme);
+    const themedDictCss = __dictSandboxRewriteScheme(dictCss, theme);
     bodyHtml = __dictSandboxRewriteInlineStyles(bodyHtml, theme);
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
@@ -5386,7 +5424,7 @@ function __dictSandboxDocument(bodyHtml, dictName, host, resourceBase = null) {
         (resourceBase ? `<base href="${escapeHtmlAttribute(resourceBase)}">` : '') +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
-        `<style>${escapeStyle(dictCss)}</style>` +
+        `<style>${escapeStyle(themedDictCss)}</style>` +
         __dictSandboxMatchMediaShim(theme) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
@@ -5422,11 +5460,9 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
         // 扩展分叉 dict-media.js 的占位媒体（data-fushi-media-path）在主文档里由 MutationObserver
         // 兑现成 blob:——那是 content script 所在源的 blob，不透明源的沙箱页加载不了；这里先在
         // 父侧把字节取回、内联成 data: / <style>，再整份交给沙箱。
-        if (typeof fushiDictSandboxInlineMedia === 'function') {
-            body = await fushiDictSandboxInlineMedia(body);
-        }
+        body = await fushiDictSandboxInlineMedia(body);
         if (!wrapper.isConnected) return;
-        const documentHtml = __dictSandboxDocument(body, dictName, wrapper);
+        const documentHtml = __dictSandboxDocument(body, __dictSandboxDictCss(dictName), wrapper);
         // 不用 new URL().origin：非特殊 scheme 在不少 URL 实现里算出 'null'，postMessage 就投不出去。
         const frameOrigin = /^chrome-extension:\/\/[^/]+/i.exec(frameUrl)[0];
         const frame = document.createElement('iframe');
@@ -5492,9 +5528,11 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         // BUG-6132：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
         // （app 的 dict-media.js 走 getDictAsset 桥）。Windows 上隔离进程里的沙箱 frame 启动期
         // 发出的 image:// / dictmedia:// 请求宿主收不到。
-        if (typeof fushiDictSandboxInlineMedia === 'function') {
-            body = await fushiDictSandboxInlineMedia(body, dictName);
-        }
+        // 词典 styles.css 与正文里的 <style> / style 属性中的 url() 同理（沙箱 <base> 是词典资源根，
+        // 相对引用就是启动期请求）。一份预算，按文档序：head 里的 styles.css 先记账。
+        const budget = fushiDictInlineBudget();
+        const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
+        body = await fushiDictSandboxInlineMedia(body, dictName, budget);
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
@@ -5513,7 +5551,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
             frame.remove();
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
         });
-        frame.srcdoc = __dictSandboxDocument(body, dictName, wrapper, dictResourceBaseUrl(dictName));
+        frame.srcdoc = __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName));
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
         __dictSandboxKeepStatic(frame, wrapper);
@@ -8557,7 +8595,7 @@ function __fushiGlossaryNodeEmpty(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const parent = node.parentElement;
-        if (parent && parent.closest('script,style,template,noscript')) continue;
+        if (parent && parent.closest(__FUSHI_NON_RENDERED_TEXT_HOSTS)) continue;
         if (/\S/.test(node.data)) return false;
     }
     return true;

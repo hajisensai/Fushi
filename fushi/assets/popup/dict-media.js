@@ -355,7 +355,10 @@ async function fetchDictAsset(dictName, path) {
    （WebView2 Runtime 158 实测，_22 过滤器也只覆盖启动之后）——词条里的图、样式表一开始
    就裂。所以和浏览器扩展同一条路（扩展分叉的同名函数）：父页面经桥把字节取回，<img>
    换成 data: URL，<link> 换成 <style>，样式表里的相对 url()（字体、背景图）按**样式表
-   自身的路径**解析后同样内联；整串再交给沙箱。字节与 WebView 拦截同一个 Dart 出口
+   自身的路径**解析后同样内联；整串再交给沙箱。其余 CSS 文本——释义里的 <style>、style
+   属性、注入沙箱 head 的词典 styles.css——里的 url() 也一样：沙箱以词典资源根为
+   <base href>（BUG-6136），相对引用按词典根解析，不内联就是启动期的 image:// 请求。
+   字节与 WebView 拦截同一个 Dart 出口
    （getDictAsset 的 url 请求，含 SVG ink 着色）。
 
    单文件超过 __dictInlineFileMaxBytes、或这一份 srcdoc 的内联总量超过
@@ -463,22 +466,77 @@ function __dictInlineDecodeText(base64) {
 
 const __dictCssUrlRe = /url\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
 
-async function fushiDictSandboxInlineMedia(html, dictName) {
+// 一份 srcdoc 的内联预算：词典 styles.css（fushiDictSandboxInlineCss）与正文里的媒体
+// （fushiDictSandboxInlineMedia）共用一份，按文档序记账（head 里的 styles.css 在前）。
+function fushiDictInlineBudget() {
+    return { remaining: __dictInlineEntryMaxBytes };
+}
+
+// 记一笔账：取到了、没超单文件上限、也没超这份 srcdoc 的余量才内联。
+function __dictInlineTake(budget, result) {
+    if (!result || result.tooLarge || result.size > budget.remaining) return false;
+    budget.remaining -= result.size;
+    return true;
+}
+
+// CSS 文本里一处 url() 引用 → getDictAsset 认的词典媒体 URL：相对引用按 [basePath]（样式表
+// 自身的路径；<style> 文本、style 属性、词典 styles.css 取空串，即词典根——沙箱的
+// <base href> 也是词典资源根）解析；已经是 image:// 的原样取。其余（外部 scheme、data:、
+// 片段）回 null，不动。
+function __dictCssRefUrl(ref, basePath, dictName) {
+    const trimmed = `${ref}`.trim();
+    if (/^image:/i.test(trimmed)) return trimmed;
+    const path = resolveDictCssRef(trimmed, basePath);
+    return path === null ? null
+        : `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(path)}`;
+}
+
+// 把一段 CSS 文本里的词典内 url()（字体、背景图）取回、内联成 data:。超预算 / 取不到的换成
+// 能解析的 image:// 绝对 URL（相对路径在 srcdoc 里无处可解）。
+async function __dictInlineCssText(css, basePath, dictName, budget) {
+    const refs = new Map();
+    for (const match of `${css}`.matchAll(__dictCssUrlRe)) {
+        if (refs.has(match[2])) continue;
+        const url = __dictCssRefUrl(match[2], basePath, dictName);
+        if (url !== null) refs.set(match[2], url);
+    }
+    if (!refs.size) return `${css}`;
+    const urls = [...new Set(refs.values())];
+    const fetched = new Map(await Promise.all(urls.map(async (url) => [url, await fetchDictMediaInline(url)])));
+    return `${css}`.replace(__dictCssUrlRe, (match, quote, ref) => {
+        const url = refs.get(ref);
+        if (!url) return match;
+        const result = fetched.get(url);
+        return `url("${__dictInlineTake(budget, result) ? __dictInlineDataUrl(result) : url}")`;
+    });
+}
+
+// 文本进 <style> 后再序列化是原样输出：`</style` 会在沙箱里重新解析时提前闭合。
+function __dictInlineStyleText(css) {
+    return `${css}`.replace(/<\/style/gi, '<\\/style');
+}
+
+// 词典 styles.css（popup.js 的 __dictSandboxDocument 注入沙箱 head）里的 url() 同样内联：
+// 沙箱以词典资源根为 <base href>，相对引用会变成启动期的 image:// 请求，Windows 上收不到。
+function fushiDictSandboxInlineCss(css, dictName, budget) {
+    return __dictInlineCssText(css, '', dictName, budget);
+}
+
+async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInlineBudget()) {
     const source = `${html}`;
-    if (!/(?:image|dictmedia):\/\//i.test(source)) return source;
+    if (!/(?:image|dictmedia):\/\/|url\(/i.test(source)) return source;
     const template = document.createElement('template');
     template.innerHTML = source;
     const root = template.content;
-    let budget = __dictInlineEntryMaxBytes;
     // 预算按文档序记账（同一个 URL 出现几次就进几份 srcdoc，就记几份），取回全部并发。
-    const take = (result) => {
-        if (!result || result.tooLarge || result.size > budget) return false;
-        budget -= result.size;
-        return true;
-    };
+    const take = (result) => __dictInlineTake(budget, result);
 
     const links = [...root.querySelectorAll('link[href^="dictmedia:"]')];
     const images = [...root.querySelectorAll('img[src^="image:"]')];
+    // 释义自带的 CSS 文本（<style> 元素、style 属性）：相对 url() 按词典根解析。在下面把
+    // <link> 换成 <style> 之前收集，换出来的那些已按样式表自己的路径处理过。
+    const styles = [...root.querySelectorAll('style')];
+    const styled = [...root.querySelectorAll('[style]')];
     const linkResults = await Promise.all(links.map((link) => fetchDictMediaInline(link.getAttribute('href'))));
     const imageResults = Promise.all(images.map((img) => fetchDictMediaInline(img.getAttribute('src'))));
 
@@ -493,14 +551,7 @@ async function fushiDictSandboxInlineMedia(html, dictName) {
         } catch (_) {
             return;
         }
-        const css = stripDictCssRemoteRefs(__dictInlineDecodeText(result.data));
-        const refs = new Map();
-        for (const match of css.matchAll(__dictCssUrlRe)) {
-            const path = resolveDictCssRef(match[2], stylesheetPath);
-            if (path === null || refs.has(match[2])) continue;
-            refs.set(match[2], `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(path)}`);
-        }
-        sheets.push({ link, css, refs });
+        sheets.push({ link, css: stripDictCssRemoteRefs(__dictInlineDecodeText(result.data)), stylesheetPath });
     });
     const imageFetched = await imageResults;
     images.forEach((img, index) => {
@@ -508,19 +559,18 @@ async function fushiDictSandboxInlineMedia(html, dictName) {
         if (take(result)) img.setAttribute('src', __dictInlineDataUrl(result));
     });
     for (const sheet of sheets) {
-        const urls = [...new Set(sheet.refs.values())];
-        const fetched = new Map(await Promise.all(urls.map(async (url) => [url, await fetchDictMediaInline(url)])));
-        const css = sheet.css.replace(__dictCssUrlRe, (match, quote, ref) => {
-            const url = sheet.refs.get(ref);
-            if (!url) return match;
-            const result = fetched.get(url);
-            // 超预算 / 取不到：换成能解析的 image:// 绝对 URL（相对路径在 srcdoc 里无处可解）。
-            return `url("${take(result) ? __dictInlineDataUrl(result) : url}")`;
-        });
+        const css = await __dictInlineCssText(sheet.css, sheet.stylesheetPath, dictName, budget);
         const style = template.ownerDocument.createElement('style');
-        // 文本进 <style> 后再序列化是原样输出：`</style` 会在沙箱里重新解析时提前闭合。
-        style.textContent = css.replace(/<\/style/gi, '<\\/style');
+        style.textContent = __dictInlineStyleText(css);
         sheet.link.replaceWith(style);
+    }
+    for (const style of styles) {
+        style.textContent = __dictInlineStyleText(
+            await __dictInlineCssText(style.textContent, '', dictName, budget));
+    }
+    for (const element of styled) {
+        element.setAttribute('style',
+            await __dictInlineCssText(element.getAttribute('style'), '', dictName, budget));
     }
     return template.innerHTML;
 }

@@ -9,14 +9,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
+import { dictSandboxHelperJs } from "./dict_sandbox_helper_source.mjs";
 
 const src = readFileSync(
   new URL("../../fushi/assets/popup/popup.js", import.meta.url),
   "utf8",
 );
-const literal = src.match(/const DICT_SANDBOX_HELPER_JS = `([\s\S]*?)`;/);
-assert.ok(literal, "未能从 popup.js 提取 DICT_SANDBOX_HELPER_JS");
-const helperJs = new Function("return `" + literal[1] + "`;")();
+// 按模板字面量求值（连同拼进去的父文档常量），得到真正注入 iframe 的脚本文本。
+const helperJs = dictSandboxHelperJs(src);
 
 /** 在 jsdom 沙箱文档里装上辅助脚本，点第一个 <a>，回收发往父页面的消息。 */
 function clickIn(bodyHtml) {

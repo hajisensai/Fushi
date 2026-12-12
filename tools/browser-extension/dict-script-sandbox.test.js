@@ -251,6 +251,11 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     // BUG-6136：app 内沙箱文档的 <base href>（真实实现在 app 的 dict-media.js）。
     dictResourceBaseUrl: (dict) => `image://dict/${encodeURIComponent(dict)}/`,
     fetchDictAsset: async () => null,
+    // BUG-6132：沙箱 srcdoc 的媒体 / CSS url() 内联（真实实现在 dict-media.js，两条挂载路径都
+    // 无条件调用——缺了就该照常抛错，不能静默退回裂图）。这里原样返回。
+    fushiDictInlineBudget: () => ({ remaining: 0 }),
+    fushiDictSandboxInlineMedia: async (html) => `${html}`,
+    fushiDictSandboxInlineCss: async (css) => `${css}`,
     normalizeDictMediaPath: (p) => p,
     reportDictScriptError: () => {},
     stripDictCssRemoteRefs: (css) => css,

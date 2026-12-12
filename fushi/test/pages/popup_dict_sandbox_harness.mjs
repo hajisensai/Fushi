@@ -10,9 +10,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { decodePng, pngPixel } from '../../../tool/reader_pitch_headless/png.mjs';
+import { dictSandboxHelperJs } from '../../../test/js/dict_sandbox_helper_source.mjs';
 
 if (!resolveChrome()) {
   console.log('Chrome unavailable');
@@ -424,9 +424,7 @@ try {
 
   // 辅助脚本是 popup.js 里的模板串常量：取出字面量、按 JS 模板串求值，得到真正塞进
   // srcdoc 的那段源码（场景 11、12 共用）；装进一张不带 popup.js 的空白页，只测它自己。
-  const helperLiteral = /const DICT_SANDBOX_HELPER_JS = (`[\s\S]*?`);/.exec(scripts.popup);
-  assert.ok(helperLiteral, 'DICT_SANDBOX_HELPER_JS literal found in popup.js');
-  const helperJs = vm.runInNewContext(helperLiteral[1]);
+  const helperJs = dictSandboxHelperJs(scripts.popup);
 
   step('11');
   // 11. BUG-4753：沙箱里点字取词，起点是「字框真包含点」的那个字。caretRangeFromPoint 给的
@@ -782,18 +780,31 @@ try {
     const r = await driver.evalOnPage(page(LOCKED), `(async () => {
       document.body.replaceChildren();
       const contents = ${JSON.stringify(items)}.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
-      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      const section = createGlossarySection('D', contents, 0, 0, 1);
+      const lis = () => [...section.querySelectorAll('ol > li')];
+      // 晚填记录的每一次收起 / 显示（BUG-6133）。观察器在挂上文档前装好：沙箱消息都是之后的任务，
+      // 一次切换也漏不掉。
+      const lateStates = [];
+      new MutationObserver(() => {
+        const hidden = lis()[2].style.display === 'none';
+        if (lateStates[lateStates.length - 1] !== hidden) lateStates.push(hidden);
+      }).observe(lis()[2], { attributes: true, attributeFilter: ['style'] });
+      document.body.appendChild(section);
       await ${SETTLE};
-      const lis = () => [...document.querySelectorAll('ol > li')];
-      // 等事件而不是等墙钟：只有脚本的占位记录要等沙箱回报 empty 才收起，稍后填内容的
-      // 记录要等它的脚本跑完才重新显示；两件事都发生了再读（真不发生由整份 harness 的看门狗判红）。
-      // 以前「8 s 内等第三条 + 固定 600 ms 等第二条」在负载高的机器上第二条还没收起就读了。
-      while (lis()[1].style.display !== 'none' ||
+      // 等事件而不是等墙钟：晚填记录先按沙箱首报（内容还没填）收起，脚本填完再显示回来——
+      // 「收起过、现在显示着」才读（真不发生由整份 harness 的看门狗判红）。只等「现在显示着」
+      // 不够：沙箱首报晚于 SETTLE 时（CPU 4–6 倍节流下 5 次红 4 次），记录还没收起就读了，
+      // 读完它才收起；而 Chrome 把隐藏的跨源 frame 的计时器对齐到约 1 s，300 ms 的填充要再过
+      // 约 1 s 才到——PR #5141 头上 CI 的 [true,true,true,false] 就是这样读早了。
+      while (lis()[1].style.display !== 'none' || !lateStates.includes(true) ||
         lis()[2].style.display === 'none') {
         await new Promise((r) => setTimeout(r, 20));
       }
-      return { hidden: lis().map((li) => li.style.display === 'none'), listStyle: document.querySelector('ol').style.listStyle };
+      return { hidden: lis().map((li) => li.style.display === 'none'), lateStates,
+        listStyle: document.querySelector('ol').style.listStyle };
     })()`);
+    assert.deepEqual(r.lateStates, [true, false],
+      `the late-filled record collapses once, then comes back once (${JSON.stringify(r)})`);
     assert.deepEqual(r.hidden, [true, true, false, false],
       `empty and script-only records collapse; late-filled and static records stay (${JSON.stringify(r)})`);
     assert.equal(r.listStyle, '', `two visible records keep their numbering (${JSON.stringify(r)})`);
@@ -808,38 +819,49 @@ try {
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
     // 收起后的两处竞态（BUG-6133）：
-    //  a) 收起后 frame 不渲染，innerText 退化为 textContent 把 <script> 源码算成文字——占位记录
-    //     不能在「收起 / 显示」之间来回翻转：一旦收起，之后 1.5 s 内一直收着；
+    //  a) 收起后 frame 不渲染，依赖布局的判据（innerText）会换结论——占位记录、只有 CSS 藏起来的
+    //     文字的记录（display:none 的数据块）都不能在「收起 / 显示」之间来回翻转：一旦收起，
+    //     之后 1.5 s 内一直收着；
     //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。
     const flip = await driver.evalOnPage(page(LOCKED), `(async () => {
       document.body.replaceChildren();
       const items = ['<div data-stub="1"><script>0;</script></div>',
         '<div id="later"></div><script>setTimeout(function(){document.getElementById("later").textContent="later text";},1500);</script>',
-        '<p>real text</p>'];
+        '<p>real text</p>',
+        '<div><div style="display:none">hidden data</div><script>0;</script></div>'];
       const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
       document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
       const lis = () => [...document.querySelectorAll('ol > li')];
       const hidden = (i) => lis()[i].style.display === 'none';
       const t0 = Date.now();
-      for (const deadline = t0 + 8000; Date.now() < deadline && !(hidden(0) && hidden(1));) {
+      for (const deadline = t0 + 8000; Date.now() < deadline && !(hidden(0) && hidden(1) && hidden(3));) {
         await new Promise((r) => setTimeout(r, 10));
       }
       const laterHiddenAt = hidden(1) ? Date.now() - t0 : -1;
+      const cssHiddenCollapsed = hidden(3);
       let reshown = 0;
+      let cssHiddenReshown = 0;
       for (const until = Date.now() + 1500; Date.now() < until;) {
         if (!hidden(0)) reshown++;
+        if (!hidden(3)) cssHiddenReshown++;
         await new Promise((r) => setTimeout(r, 10));
       }
       for (const deadline = Date.now() + 6000; Date.now() < deadline && hidden(1);) {
         await new Promise((r) => setTimeout(r, 20));
       }
-      return { stubHidden: hidden(0), reshown, laterHiddenAt, laterShown: !hidden(1) };
+      return { stubHidden: hidden(0), reshown, laterHiddenAt, laterShown: !hidden(1),
+        cssHiddenCollapsed, cssHiddenReshown, cssHiddenEnd: hidden(3) };
     })()`);
     assert.ok(flip.laterHiddenAt >= 0 && flip.laterHiddenAt < 1500,
       `precondition: the late record collapses before its script fills it (${JSON.stringify(flip)})`);
     assert.equal(flip.reshown, 0,
       `a collapsed placeholder record stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
     assert.ok(flip.stubHidden, `placeholder record ends collapsed (${JSON.stringify(flip)})`);
+    assert.ok(flip.cssHiddenCollapsed,
+      `a record whose only text is display:none collapses (${JSON.stringify(flip)})`);
+    assert.equal(flip.cssHiddenReshown, 0,
+      `a collapsed record with only CSS-hidden text stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
+    assert.ok(flip.cssHiddenEnd, `CSS-hidden-only record ends collapsed (${JSON.stringify(flip)})`);
     assert.ok(flip.laterShown,
       `content filled in after the record collapsed brings it back (${JSON.stringify(flip)})`);
     passed++;
@@ -997,6 +1019,36 @@ try {
     assert.equal(pick('order:'), 'order:lib', 'inline script after the external one still runs after it');
     assert.equal(pick('rows:'), 'rows:ok:image://dict/D/idx/rows-1.js|type:text/x-fushi-dict-script');
     assert.ok(messages.includes('escape-blocked'), `a URL outside the resource root gets no bytes (${messages})`);
+    passed++;
+  }
+
+  step('24');
+  // 24. 样式文本里的相对 url() 启动即生效（BUG-6132 × BUG-6136）：沙箱以词典资源根为 <base href>，
+  //     释义里的 <style>、style 属性、注入 head 的词典 styles.css 中的相对 url() 都按词典根解析——
+  //     不内联就是启动期的 image:// 请求（Windows 上隔离进程里的 frame 收不到；这个 Chrome 不认
+  //     image://）。父侧要把三处都内联成 data:，沙箱里的脚本一开始就读到 data: 背景。
+  {
+    const content = '<style>.s{width:20px;height:20px;background:url(img/a.png)}</style>' +
+      '<div class="s" id="s"></div>' +
+      '<div id="p" style="width:20px;height:20px;background-image:url(\'img/bg.png\')"></div>' +
+      '<div class="d" id="d"></div>' +
+      '<script>(function () {' +
+      'function bg(id) { var v = getComputedStyle(document.getElementById(id)).backgroundImage;' +
+      ' return v.indexOf("data:image/png") >= 0 ? "data" : v; }' +
+      'parent.postMessage({ __fushiDictSandbox: 1, type: "error",' +
+      ' message: "css:" + bg("s") + "|" + bg("p") + "|" + bg("d") }, "*");' +
+      `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*");` +
+      '})();</script>';
+    const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' };
+    const r = await driver.evalOnPage(page(LOCKED, dictStyles), renderExpr(content, { until: sandboxDone }));
+    assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
+    const srcdoc = r.frames[0].srcdoc;
+    const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
+      .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
+    assert.deepEqual(custom, [], `no image:// reference left in any CSS text (${custom})`);
+    const probe = r.reports.find((m) => m.includes('css:'));
+    assert.ok(probe && probe.includes('css:data|data|data'),
+      `<style>, style attribute and dictionary styles.css url() are data: at startup (${r.reports})`);
     passed++;
   }
 
