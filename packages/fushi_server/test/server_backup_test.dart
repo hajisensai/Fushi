@@ -99,6 +99,25 @@ File _withFormatVersion(
   return File(path)..writeAsBytesSync(ZipEncoder().encode(out)!);
 }
 
+/// 把 [zip] 原样另存到 [path]，再加上 [extra] 这些条目（造「包里多了不该有的东西」）。
+File _withExtraEntries(File zip, String path, Map<String, String> extra) {
+  final InputFileStream input = InputFileStream(zip.path);
+  final Archive out = Archive();
+  try {
+    for (final ArchiveFile f in ZipDecoder().decodeBuffer(input).files) {
+      final List<int> bytes = f.content as List<int>;
+      out.addFile(ArchiveFile(f.name, bytes.length, bytes));
+    }
+  } finally {
+    input.closeSync();
+  }
+  extra.forEach((String name, String content) {
+    final List<int> bytes = utf8.encode(content);
+    out.addFile(ArchiveFile(name, bytes.length, bytes));
+  });
+  return File(path)..writeAsBytesSync(ZipEncoder().encode(out)!);
+}
+
 /// libtorrent `write_resume_data_buf` 形态的最小 resume 字典（`save_path` 是绝对路径）。
 Uint8List _resume(String savePath) {
   final BytesBuilder b = BytesBuilder();
@@ -378,8 +397,11 @@ void main() {
         reason: '互联其余数据照常按包还原',
       );
       final Directory previous = Directory(r['previousData']! as String);
+      // 文档库不挪；previous/documents/ 里只可能有逐项换下来的随包状态目录（词典、.torrent、续传）。
       expect(
-        Directory(p.join(previous.path, 'documents')).existsSync(),
+        Directory(
+          p.join(previous.path, 'documents', 'fushi_books'),
+        ).existsSync(),
         isFalse,
       );
       expect(
@@ -416,27 +438,30 @@ void main() {
       const String inboxCopy =
           'support/sync-data/fushi-data/__backups__/0123456789abcdef/'
           '20261125-040000-000-fushi-scheduled/backup.zip';
+      // 先写进包的那份互联数据（'packed'），包是真的（develop 起还原先打开暂存的数据库，假库过不了那一步）。
+      _write(data('support/sync-data/fushi-data/progress.json'), 'packed');
+      final File warm = File(p.join(h.tmp.path, 'warm.zip'));
       expect(
         await h.run(module, <String>[
           'backup',
           'create',
+          '--no-documents',
           '-o',
-          p.join(h.tmp.path, 'warm.zip'),
+          warm.path,
         ]),
         0,
+        reason: h.err.toString(),
       );
       _write(data(inboxCopy), 'device copy');
       _write(data('support/sync-data/fushi-data/progress.json'), 'live');
       _write(data('backups/keep.txt'), 'keep');
       await setPref('keep');
-      // 手造的包带着 data/backups/：换进来时撞上原地留着的 backups/，换到一半失败、回滚。
-      final File clash =
-          _craftZip(p.join(h.tmp.path, 'clash.zip'), <String, String>{
-            'manifest.json': _manifest(documents: false),
-            'data/support/fushi.db': 'SQLite format 3\u0000rest',
-            'data/support/sync-data/fushi-data/progress.json': 'packed',
-            'data/backups/other.txt': 'x',
-          });
+      // 包里多塞一个 data/backups/：换进来时撞上原地留着的 backups/，换到一半失败、回滚。
+      final File clash = _withExtraEntries(
+        warm,
+        p.join(h.tmp.path, 'clash.zip'),
+        <String, String>{'data/backups/other.txt': 'x'},
+      );
       expect(
         await h.run(module, <String>['backup', 'restore', clash.path, '--yes']),
         65,

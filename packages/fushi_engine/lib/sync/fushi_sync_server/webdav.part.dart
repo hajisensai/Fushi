@@ -185,8 +185,8 @@ extension _FushiSyncServerWebDav on FushiSyncServer {
   static const String _kPutTempMarker = '.fushi-put-';
 
   /// [byteBudget]：这次写最多能落多少字节（设备备份目录的剩余配额，device_backup_scope.dart）；null = 不限。
-  /// 声明的 `Content-Length` 已经超了就不读 body、直接 507；没声明或声明不实的，写到超出那一刻中止、删掉
-  /// 临时文件，同样 507（目标文件原样不动）。
+  /// 声明的 `Content-Length` 已经超了就不读 body、直接 507；没声明或声明不实的，写到超出那一刻停止落盘、删掉
+  /// 临时文件，读完请求体后同样 507（目标文件原样不动）。
   Future<shelf.Response> _handlePut(
     shelf.Request request,
     String fsPath, {
@@ -215,11 +215,14 @@ extension _FushiSyncServerWebDav on FushiSyncServer {
     bool overBudget = false;
     try {
       int written = 0;
+      // 超了以后不再落盘，但把请求体读完再回 507：中途取消请求体的订阅，dart:io 会在响应头写出去之前就
+      // 断开连接，客户端只看到「连接被关」而不是 507（分不出配额满和网络断）。
       await for (final List<int> chunk in request.read()) {
+        if (overBudget) continue;
         written += chunk.length;
         if (byteBudget != null && written > byteBudget) {
           overBudget = true;
-          break;
+          continue;
         }
         sink.add(chunk);
       }
