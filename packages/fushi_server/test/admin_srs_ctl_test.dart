@@ -29,6 +29,10 @@ import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_server/src/server_prefs.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsEntityKind;
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
@@ -173,6 +177,48 @@ void main() {
     },
   );
 
+  /// 另一台设备离线制了 [expression]，再与服务端的 [uid] 同步：同步后服务端上就有一条与本机已有同词笔记**并发创建**
+  /// 的笔记。合并建议只认这种（BUG-6051），同一台设备上先后建的同词笔记不算。返回那条笔记的 ID。
+  Future<String> addNoteOnPeer(String uid, String expression) async {
+    final SrsStorage st = await SrsStorage.open(
+      directory: (await Directory(
+        p.join(tmp.path, 'peer'),
+      ).create(recursive: true)).path,
+    );
+    final SrsDbStore peer = await SrsDbStore.open(
+      core: st.core,
+      profileUid: uid,
+      deviceId: 'peer',
+      engine: FfiFsrsEngine.create(),
+    );
+    final String id = await peer.createNote(
+      noteTypeId: peer.lapisNoteTypeId,
+      fieldsById: <String, String>{
+        srsLapisFieldId(uid, 'Expression'): expression,
+      },
+    );
+    final SrsMemoryLocationStore location = SrsMemoryLocationStore();
+    for (int r = 0; r < 2; r++) {
+      for (final SrsDbStore s in <SrsDbStore>[store(uid), peer]) {
+        await srsSync2Round(
+          host: s,
+          location: location,
+          locationId: 'peer-test',
+          nowMs: () => s.now().$1,
+        );
+      }
+    }
+    await st.close();
+    return id;
+  }
+
+  /// [a] 上记着「与 [b] 不是重复」的值（`notDup/<b>`；没写过 = null）。
+  Future<Object?> notDuplicate(String a, String b) async =>
+      (await store(kJa).entityEdits(
+        SrsEntityKind.note,
+        a,
+      )).value(SrsDuplicateNotes.notDuplicateKey(b));
+
   Future<String> sentence(String uid, String note) async =>
       (await store(uid).note(note))!.field(srsLapisFieldId(uid, 'Sentence'));
 
@@ -198,8 +244,9 @@ void main() {
         expect(body, <String, Object?>{'error': 'unauthorized'});
       }
     }
+    // 没鉴权的 merge / dismiss 都没落库：被吸收的还在，也没写「不是重复」。
     expect((await store(kJa).note(b))!.deletedAt, isNull);
-    expect(await store(kJa).duplicateNoteGroups(), hasLength(1));
+    expect(await notDuplicate(a, b), isNot(true));
 
     final (int code, Map<String, Object?> decks) = await request(
       'GET',
@@ -364,7 +411,7 @@ void main() {
       await serve(<String>[kJa, kZh]);
       final String fish = await addNote(kJa, '魚', sentence: '魚を食べる');
       await addNote(kJa, '雪');
-      await addNote(kJa, '雪');
+      await addNoteOnPeer(kJa, '雪');
 
       outputLanguage = 'zh';
       expect(await ctl(<String>['srs', 'decks', '--srs-profile', kJa]), 0);
@@ -505,7 +552,8 @@ void main() {
       final String rainB = await addNote(kJa, '雨');
       expect(await ctl(<String>['srs', 'not-duplicate', rainA]), 64);
       expect(await ctl(<String>['srs', 'not-duplicate', rainA, rainB]), 0);
-      expect(await store(kJa).duplicateNoteGroups(), isEmpty);
+      expect(await notDuplicate(rainA, rainB), isTrue);
+      expect(await notDuplicate(rainB, rainA), isTrue);
 
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1']), 64);
       expect('$err', contains('--yes'));

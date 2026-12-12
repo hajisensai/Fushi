@@ -19,6 +19,8 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:flutter_test/flutter_test.dart'
     show WidgetTester, addTearDown, fail;
 import 'package:fushi_srs/fushi_srs.dart';
@@ -217,4 +219,42 @@ Future<(FushiDatabase, SrsDbStore)> openSrsTestStore({
     styles: styles,
   );
   return (db, store);
+}
+
+/// 在 [store] 的集合里加一台「另一台设备」：[build] 在这台新设备上离线建东西（建之前它没见过 [store] 的任何
+/// 内容），然后两边同步并互相确认信任，[build] 建的笔记就作为与 [store] 上已有笔记**并发创建**的笔记出现在 [store] 上。返回
+/// [build] 的结果。新设备的主库随 [addTearDown] 关。
+///
+/// 重复笔记的合并建议（`duplicateNoteGroups`）只认并发创建的同键笔记（BUG-6051）：同一台设备上先后建的两条
+/// 同词笔记不算，要造一组建议就得这样从两台设备各建一条。
+Future<T> srsOnPeerDevice<T>(
+  SrsDbStore store,
+  Future<T> Function(SrsDbStore peer) build,
+) async {
+  final (FushiDatabase db, SrsDbStore peer) = await openSrsTestStore(
+    profileUid: store.profileUid,
+    deviceId: 'peer',
+  );
+  addTearDown(db.close);
+  final T out = await build(peer);
+  final SrsMemoryLocationStore location = SrsMemoryLocationStore();
+  Future<void> syncBoth() async {
+    for (int r = 0; r < 2; r++) {
+      for (final SrsDbStore s in <SrsDbStore>[store, peer]) {
+        await srsSync2Round(
+          host: s,
+          location: location,
+          locationId: 'test',
+          nowMs: () => s.now().$1,
+        );
+      }
+    }
+  }
+
+  await syncBoth();
+  // 两边互相确认（真实场景里用户自己的两台设备早已互信）：不留「待确认的设备」这类与重复无关的冲突项。
+  await store.sync2Trust(peer.sync2Device!, trust: true);
+  await peer.sync2Trust(store.sync2Device!, trust: true);
+  await syncBoth();
+  return out;
 }
