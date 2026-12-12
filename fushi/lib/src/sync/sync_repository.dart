@@ -1962,14 +1962,17 @@ class SyncRepository implements InterconnectPairingSource {
   static bool _mergedAlias(FushiClientUrl u, List<HostKeyMerge> merges) =>
       u.aliasMergePending && _isHostAlias(u, merges);
 
-  static bool _isHostAlias(FushiClientUrl u, List<HostKeyMerge> merges) =>
-      u.hostId != null &&
-      merges.any(
-        (HostKeyMerge m) =>
-            m.into.key == u.hostId &&
-            (m.keys.contains(u.url) ||
-                m.keys.contains(HostIdentity.addressKeyOf(u.url))),
-      );
+  static bool _isHostAlias(FushiClientUrl u, List<HostKeyMerge> merges) {
+    final String? hostId = HostIdentity.ownHostIdOf(u);
+    if (hostId == null) return false;
+    final HostIdentity owner = HostIdentity.hostId(hostId);
+    return merges.any(
+      (HostKeyMerge m) =>
+          m.into == owner &&
+          (m.keys.contains(u.url) ||
+              m.keys.contains(HostIdentity.addressKeyOf(u.url))),
+    );
+  }
 
   Future<void> _finishHostMerges(List<HostKeyMerge> merges) async {
     if (merges.every((HostKeyMerge m) => m.keys.isEmpty)) return;

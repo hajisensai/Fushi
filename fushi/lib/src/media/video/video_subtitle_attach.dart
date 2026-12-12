@@ -71,9 +71,8 @@ class SubtitleAttachResult {
 /// [book] 是命中的视频卡数据；播放列表（[playlistEpisodeCount] >= 2）整本无单一字幕
 /// 语义，返回 [SubtitleAttachOutcome.playlistNeedsPlayer]，不落库。
 ///
-/// **本函数是全函数（total）：任何失败都进返回值，绝不抛**（BUG-1504）。调用方
-/// 是 fire-and-forget 的拖放事件处理器，一旦异常从这里逃出去就没有任何调用栈能
-/// 承接它——用户看到的是「拖了一下，什么都没发生」。
+/// 拖放事件没有等待调用方，文件、字幕和数据库失败都进返回值供界面提示（BUG-1504）。
+/// 原生库加载失败属于运行环境错误，须原样抛出，不能误报成读文件或保存失败。
 ///
 /// [destDirOverride] / [contentReader] 仅供测试注入（默认走真实 appDocs 与
 /// [readTextWithEncoding]）。
@@ -132,6 +131,8 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
       cueCount: imported.result.cues.length,
       label: label,
     );
+  } on NativeLibraryUnavailableError {
+    rethrow;
   } catch (e, stack) {
     debugPrint('[subtitle-attach] import failed: ${book.bookUid}: $e\n$stack');
     return SubtitleAttachResult(

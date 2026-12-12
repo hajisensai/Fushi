@@ -239,7 +239,6 @@ class _SubtitleExportEditorState extends State<SubtitleExportEditor> {
       },
       child: FushiPageScaffold(
         title: t.video_subtitle_studio_edit_export,
-        extendBodyBehindHeader: false,
         actions: <Widget>[
           KeyedSubtree(
             key: const ValueKey<String>('subtitle-export-save'),
@@ -251,21 +250,28 @@ class _SubtitleExportEditorState extends State<SubtitleExportEditor> {
             ),
           ),
         ],
-        body: FushiEntranceScope(
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: FushiSearchBar(
-                  hintText: t.video_subtitle_list_search_hint,
-                  onQueryChanged: (String value) =>
-                      setState(() => _query = value.trim().toLowerCase()),
-                ),
+        headerBottom: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: FushiSearchBar(
+                hintText: t.video_subtitle_list_search_hint,
+                onQueryChanged: (String value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
               ),
-              if (_saving) const FushiLinearProgressIndicator(),
-              if (visible.isEmpty) Text(t.video_subtitle_list_search_empty),
-              Expanded(
-                child: ListView.builder(
+            ),
+            if (_saving) const FushiLinearProgressIndicator(),
+          ],
+        ),
+        body: FushiEntranceScope(
+          child: visible.isEmpty
+              ? SafeArea(
+                  child: Center(
+                    child: Text(t.video_subtitle_list_search_empty),
+                  ),
+                )
+              : ListView.builder(
                   itemCount: visible.length,
                   itemBuilder: fushiStaggeredItemBuilder((
                     BuildContext context,
@@ -290,9 +296,6 @@ class _SubtitleExportEditorState extends State<SubtitleExportEditor> {
                     );
                   }),
                 ),
-              ),
-            ],
-          ),
         ),
       ),
     );

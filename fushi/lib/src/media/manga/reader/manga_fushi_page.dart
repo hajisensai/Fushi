@@ -148,6 +148,7 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
@@ -1960,7 +1961,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
           child: DictionaryPopupToolGroup(
             children: <Widget>[
               FushiIconButton(
-                icon: saved ? Icons.star : Icons.star_border,
+                icon: FushiIcons.resolve(FushiIcons.star, filled: saved),
                 tooltip: saved
                     ? t.video_remote_control_unfavorite
                     : t.widget_activity_favorite_sentence,

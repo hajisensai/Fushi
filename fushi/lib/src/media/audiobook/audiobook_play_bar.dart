@@ -619,6 +619,14 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     }
   }
 
+  /// 各套迷你播放条共用同一处整书进度显示，跳转在途时显示目标位置。
+  double get _progressFraction {
+    final AudiobookPlayerController c = widget.controller;
+    final int totalMs = c.totalDuration.inMilliseconds;
+    if (totalMs <= 0) return 0.0;
+    return (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0);
+  }
+
   /// 进度线叠上跳转落点刻度（刻度比 3px 线高，上下溢出画，不改线占的高度）。
   Widget _withJumpMarks(Widget progress) {
     final ({List<double> back, List<double> forward})? marks = widget.jumpMarks;
@@ -692,11 +700,7 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     );
     final ({IconData icon, String tooltip, VoidCallback onPressed}) right =
         _key(forward: !widget.invertSkip);
-    final int totalMs = c.totalDuration.inMilliseconds;
-    final double fraction = totalMs > 0
-        // 汇点：播放条进度显示。
-        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
-        : 0.0;
+    final double fraction = _progressFraction;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
     final String chapter = widget.chapterLabel?.trim() ?? '';
@@ -912,11 +916,7 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
     );
     final ({IconData icon, String tooltip, VoidCallback onPressed}) right =
         _key(forward: !widget.invertSkip);
-    final int totalMs = c.totalDuration.inMilliseconds;
-    final double fraction = totalMs > 0
-        // 汇点：播放条进度显示。
-        ? (c.globalPosition.sinkMs / totalMs).clamp(0.0, 1.0)
-        : 0.0;
+    final double fraction = _progressFraction;
     final String cue = c.currentCue?.text.trim() ?? '';
     final String label = cue.isEmpty ? t.reader_audiobook_now_playing : cue;
     final Widget progress = _withJumpMarks(progressBar(context, fraction, fg));

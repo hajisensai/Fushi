@@ -2767,8 +2767,7 @@ class BackupRestoreService {
     await _deleteDbFileSet(
       AppStorageArea.restoreLocalLayer.pathUnder(dbDirectory),
     );
-    final Directory stagedSrs = Directory(_srsStagedDir(dbDirectory));
-    if (stagedSrs.existsSync()) await stagedSrs.delete(recursive: true);
+    await _discardStagedSrsLibrary(dbDirectory);
   }
 
   /// Finish a pending import at startup, before any sync code reads prefs.

@@ -163,9 +163,14 @@ void main() {
       isNotNull,
     );
     expect(item.value(settings), isFalse);
-    await tester.runAsync(() => prefs.setVideoMiningScreenshotSubtitles(true));
-    await tester.runAsync(prefs.loadFromDb);
-    expect(item.value(settings), isTrue);
+    for (final bool enabled in <bool>[true, false]) {
+      await tester.runAsync(() async {
+        await item.onChanged(settings, enabled);
+        await prefs.loadFromDb();
+      });
+      expect(prefs.videoMiningScreenshotSubtitles, enabled);
+      expect(item.value(settings), enabled);
+    }
   });
 
   testWidgets('galgame 六行只在 Windows 可见', (WidgetTester tester) async {

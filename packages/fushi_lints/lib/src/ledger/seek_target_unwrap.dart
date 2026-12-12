@@ -44,8 +44,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/media/audiobook/audiobook_play_bar.dart',
         bestKnownSink,
-        2,
-        '有声书播放条两套设计（M3E / Apple）的进度显示',
+        1,
+        '有声书迷你播放条共用的整书进度显示（M3E / Apple / 墨水屏）',
       ),
       Allowance(
         'fushi/lib/src/media/audiobook/audiobook_session.dart',

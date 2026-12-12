@@ -1,13 +1,17 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/video_fushi/**
+
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
-import 'video_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
-  final String pageSource = readVideoFushiSource();
+  final DartSource page = DartSource.library(
+    'lib/src/pages/implementations/video_fushi_page.dart',
+  );
 
   test('_applyLoad binds completed callback before controller.load', () {
-    final String fn = methodBody(pageSource, '  Future<void> _applyLoad({');
+    final String fn = page.bodyCode('_applyLoad');
     final int bindAt = fn.indexOf(
       'controller.setOnCompleted(_handlePlaybackCompleted);',
     );
@@ -28,33 +32,31 @@ void main() {
 
   test('completed handler gates on the auto-play-next toggle + playlist '
       'and reentry guards (TODO-639)', () {
-    expect(pageSource, contains('bool _autoAdvanceInFlight = false'));
+    expect(
+      page.declarationCode('_autoAdvanceInFlight'),
+      contains('bool _autoAdvanceInFlight = false'),
+    );
     // 媒体服务器线路故障转移落地后，EOF 回调分三层：_handlePlaybackCompleted
     // 取 EOF 那一刻的位置 → _handlePlaybackEnded 先问能否换线路续播（流中途断了）
     // → 换不了 / 真播完才进 _finishPlaybackCompleted 做连播门控。前两层只许转发，
     // 门控整段钉在 _finishPlaybackCompleted（连同它调用的 _autoAdvanceTargetEpisode）。
-    final String entry = _functionSource(
-      pageSource,
-      '  void _handlePlaybackCompleted() =>',
-      '  /// 播放器报 EOF',
+    expect(
+      callsNamed(page.body('_handlePlaybackCompleted'), '_handlePlaybackEnded'),
+      hasLength(1),
     );
-    expect(entry, contains('_handlePlaybackEnded('));
-    // 窗口按花括号配对取（H2 起这几层多带了一个「EOF 所属那一程」参数，签名尾巴
-    // 不再是固定文本，只锚方法名）。
-    final String ended = methodBody(pageSource, '  void _handlePlaybackEnded(');
+    final FunctionBody ended = page.body('_handlePlaybackEnded');
     // 转发给门控时带上 EOF 那一刻捕获的那一程与位置，不现读「当前一程」。
     expect(
-      compactCode(ended),
-      contains('_finishPlaybackCompleted(session,positionMs);'),
+      hasStatement(ended, '_finishPlaybackCompleted(session, positionMs);'),
+      isTrue,
     );
     expect(
-      ended,
-      isNot(contains('_startAutoAdvanceCountdown(')),
+      callsNamed(ended, '_startAutoAdvanceCountdown'),
+      isEmpty,
       reason: '连播只能经 _finishPlaybackCompleted 的门控进倒计时',
     );
-    final String fn =
-        methodBody(pageSource, '  void _finishPlaybackCompleted(') +
-        methodBody(pageSource, '  int? _autoAdvanceTargetEpisode()');
+    final String fn = page.bodyCode('_finishPlaybackCompleted');
+    final String target = page.bodyCode('_autoAdvanceTargetEpisode');
 
     expect(fn, contains('if (!mounted) return'));
     // 拍板台 QHbRRctQdW：目标集由连播顺序决定——顺序模式走纯函数
@@ -64,16 +66,16 @@ void main() {
       contains('final int? nextEpisode = _autoAdvanceTargetEpisode();'),
     );
     expect(
-      compactCode(fn),
+      normalizeCode(target),
       contains(
         'appModel.prefsRepo.videoPlaylistOrder==VideoPlaylistOrder.sequential',
       ),
     );
     expect(
-      fn,
+      target,
       contains('sequentialNextEpisode(count: episodes.length, current: cur)'),
     );
-    expect(fn, contains('VideoShuffleRounds.instance.next('));
+    expect(target, contains('VideoShuffleRounds.instance.next('));
     // TODO-639: the advance decision is the pure predicate gating on the
     // user's auto-play-next preference, next-episode existence, and reentry.
     expect(fn, contains('shouldAutoPlayNextOnCompletion('));
@@ -88,11 +90,7 @@ void main() {
     expect(fn, contains('_startAutoAdvanceCountdown('));
 
     // The real advance keeps the reentry guard + autoAdvance intent.
-    final String runFn = _functionSource(
-      pageSource,
-      '  void _runAutoAdvance(int targetEpisode) {',
-      '  /// 切到第 [index] 集',
-    );
+    final String runFn = page.bodyCode('_runAutoAdvance');
     expect(runFn, contains('if (_autoAdvanceInFlight) return'));
     expect(runFn, contains('if (!mounted) return'));
     expect(
@@ -108,39 +106,36 @@ void main() {
     () {
       // Countdown state + lifecycle.
       expect(
-        pageSource,
+        page.declarationCode('_autoAdvanceCountdownNotifier'),
         contains('ValueNotifier<int?> _autoAdvanceCountdownNotifier'),
       );
-      expect(pageSource, contains('void _cancelAutoAdvanceCountdown()'));
-      expect(pageSource, contains('Timer.periodic('));
       expect(
-        pageSource,
+        page.bodyCode('_startAutoAdvanceCountdown'),
+        contains('Timer.periodic('),
+      );
+      expect(
+        page.bodyCode('_cancelAutoAdvanceCountdown'),
         contains('_autoAdvanceCountdownTimer?.cancel();'),
         reason: 'countdown timer must be cancelable / disposed',
       );
-      // A manual episode switch cancels any pending countdown.
       expect(
-        _functionSource(
-          pageSource,
-          '  Future<void> _switchEpisode(',
-          '  void _showEpisodeList() {',
+        hasStatement(
+          page.body('_switchEpisode'),
+          '_cancelAutoAdvanceCountdown();',
         ),
-        contains('_cancelAutoAdvanceCountdown();'),
+        isTrue,
         reason:
             'switching episodes mid-countdown must clear the pending advance',
       );
-      // The interactive cancel overlay is built + mounted (not under IgnorePointer).
-      expect(pageSource, contains('Widget _buildAutoAdvanceOverlay()'));
       expect(
-        pageSource,
-        contains('_buildAutoAdvanceOverlay(),'),
+        callsNamed(
+          page.body('_buildVideoControlsInner'),
+          '_buildAutoAdvanceOverlay',
+        ),
+        isNotEmpty,
         reason: 'overlay must be mounted in the controls stack',
       );
-      final String overlayFn = _functionSource(
-        pageSource,
-        '  Widget _buildAutoAdvanceOverlay() {',
-        '\n}',
-      );
+      final String overlayFn = page.bodyCode('_buildAutoAdvanceOverlay');
       expect(overlayFn, contains('t.video_auto_play_next_countdown('));
       expect(overlayFn, contains('onPressed: _cancelAutoAdvanceCountdown'));
       expect(overlayFn, contains('t.video_auto_play_next_cancel'));
@@ -155,69 +150,83 @@ void main() {
   test(
     'episode switches require explicit start intents at every call site',
     () {
-      final String fn = _functionSource(
-        pageSource,
-        '  Future<void> _switchEpisode(',
-        '  void _showEpisodeList() {',
-      );
-
+      final String fn = page.declarationCode('_switchEpisode');
       expect(fn, contains('required EpisodeStartIntent intent'));
       // 原地换集（远端单条目多集 / 网页档）带着同一个起播意图交给 driver。
       expect(fn, contains('switchEpisodeInPage(index, intent: intent)'));
 
-      final String pageWithoutDefinition = pageSource.replaceFirst(fn, '');
-      final Iterable<String> calls = RegExp(
-        r'_switchEpisode\([\s\S]*?\);',
-      ).allMatches(pageWithoutDefinition).map((RegExpMatch m) => m.group(0)!);
-      expect(calls, isNotEmpty);
-      for (final String call in calls) {
-        expect(
-          call,
-          contains('intent: EpisodeStartIntent.'),
-          reason: 'episode switching must not fall back to an implicit resume',
-        );
+      final Set<String> intents = <String>{};
+      for (final CompilationUnit unit in page.units) {
+        for (final Expression call in callsNamed(unit, '_switchEpisode')) {
+          final String? intent = namedArgumentOf(call, 'intent')?.toSource();
+          expect(
+            intent,
+            startsWith('EpisodeStartIntent.'),
+            reason:
+                'episode switching must not fall back to an implicit resume',
+          );
+          intents.add(intent!);
+        }
       }
-
-      expect(pageSource, contains('EpisodeStartIntent.manualPrevious'));
-      expect(pageSource, contains('EpisodeStartIntent.manualNext'));
-      expect(pageSource, contains('EpisodeStartIntent.listSelect'));
-      expect(pageSource, contains('EpisodeStartIntent.autoAdvance'));
+      expect(
+        intents,
+        containsAll(<String>[
+          'EpisodeStartIntent.manualPrevious',
+          'EpisodeStartIntent.manualNext',
+          'EpisodeStartIntent.listSelect',
+          'EpisodeStartIntent.autoAdvance',
+        ]),
+      );
     },
   );
 
   test('弹窗在目标解析或暂停时入栈，都不能被视频页替换', () {
-    final String body = maskComments(
-      methodBody(pageSource, '  Future<void> _switchEpisode('),
+    final FunctionBody body = page.body('_switchEpisode');
+    final AwaitExpression target = nodesOf<AwaitExpression>(body).singleWhere(
+      (AwaitExpression e) =>
+          sameCode(e.toSource(), 'await _episodeTargetBookUid(index)'),
     );
-    final int target = body.indexOf('await _episodeTargetBookUid(index)');
-    final int before = body.indexOf('if (!canNavigate()) return;');
-    final int pause = body.indexOf('await _controller?.pause();');
-    final int after = body.lastIndexOf('if (!canNavigate()) return;');
-    final int replace = body.indexOf('navigator.pushReplacement');
-    expect(target, isNonNegative);
-    expect(before, greaterThan(target));
-    expect(pause, greaterThan(before));
-    expect(after, greaterThan(pause));
-    expect(replace, greaterThan(after));
-    expect(body.substring(after, replace), isNot(contains('await _')));
+    final Statement pause = singleStatement(
+      body,
+      'await _controller?.pause();',
+    );
+    final List<Statement> guards = statementsMatching(
+      body,
+      'if (!canNavigate()) return;',
+    );
+    final Expression replace = callsNamed(body, 'pushReplacement').single;
+    expect(replace.toSource(), startsWith('navigator.pushReplacement'));
+    expect(guards, hasLength(2));
+    expect(guards.first.offset, greaterThan(target.end));
+    expect(pause.offset, greaterThan(guards.first.end));
+    expect(guards.last.offset, greaterThan(pause.end));
+    expect(replace.offset, greaterThan(guards.last.end));
+    // pushReplacement 自身可以 await，但检查通过到发起导航之间不能再让出执行权。
+    expect(
+      nodesOf<AwaitExpression>(body).where(
+        (AwaitExpression e) =>
+            e.offset >= guards.last.end && e.end <= replace.offset,
+      ),
+      isEmpty,
+    );
   });
 
   test('initial open uses explicit start policy before autoplay', () {
     // 统一合集 Phase 3：每集（含播放列表某一集）都照单视频路径 _loadSingle 加载，显式
     // 起播策略（initialOpen / explicitCue）落在 _loadSingle。
-    final String loadSingleFn = methodBody(
-      pageSource,
-      '  Future<void> _loadSingle(',
-    );
-    final String loadFn = methodBody(pageSource, '  Future<void> _applyLoad({');
+    final String loadSingleFn = page.bodyCode('_loadSingle');
+    final String loadFn = page.bodyCode('_applyLoad');
 
     expect(
-      pageSource,
+      page.declarationCode('VideoFushiPage'),
       contains('this.initialEpisodeIntent = EpisodeStartIntent.initialOpen'),
     );
-    expect(pageSource, contains('initialEpisodeIntent: initialEpisodeIntent,'));
     expect(
-      methodBody(pageSource, '  Future<void> _switchEpisode('),
+      page.bodyCode('neutralized', owner: 'VideoFushiPage'),
+      contains('initialEpisodeIntent: initialEpisodeIntent,'),
+    );
+    expect(
+      page.bodyCode('_switchEpisode'),
       contains('initialEpisodeIntent: intent,'),
     );
     expect(loadSingleFn, contains('widget.initialEpisodeIntent'));
@@ -230,35 +239,31 @@ void main() {
   });
 
   test('_applyLoad prewarms current video and then next playlist episode', () {
-    final String fn = _functionSource(
-      pageSource,
-      '  Future<void> _applyLoad({',
-      // BUG-2587 起采集器按身份建，原「首次 load 建观看统计采集器」注释已删，
-      // 以调用行本身作尾界标。
-      '    _ensureWatchTracker(controller, title);',
+    final FunctionBody load = page.body('_applyLoad');
+    // BUG-4838：只钉当前视频的预热调用与顺序，允许附带取消信号等参数。
+    final Expression current = callsNamed(load, 'unawaited').singleWhere(
+      (Expression call) => normalizeCode(
+        call.toSource(),
+      ).startsWith('unawaited(prewarmEmbeddedSubtitleCache(videoPath,'),
     );
-    // BUG-4838：调用多了取消信号参数，按调用形状（不看换行）找。
-    final int currentAt =
-        RegExp(
-          r'unawaited\(\s*prewarmEmbeddedSubtitleCache\(\s*videoPath,',
-        ).firstMatch(fn)?.start ??
-        -1;
-    final int nextAt = fn.indexOf('_prewarmNextEpisodeSubtitleCache();');
-
-    expect(currentAt, greaterThan(-1));
+    final Statement next = singleStatement(
+      load,
+      '_prewarmNextEpisodeSubtitleCache();',
+    );
     expect(
-      nextAt,
-      greaterThan(currentAt),
+      next.offset,
+      greaterThan(current.end),
       reason: 'next episode should be warmed after the current file warmup',
     );
-    expect(pageSource, contains('String? _lastPrewarmedEpisodePath'));
+    expect(
+      next.end,
+      lessThan(
+        singleStatement(load, '_ensureWatchTracker(controller, title);').offset,
+      ),
+    );
+    expect(
+      page.declarationCode('_lastPrewarmedEpisodePath'),
+      contains('String? _lastPrewarmedEpisodePath'),
+    );
   });
-}
-
-String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

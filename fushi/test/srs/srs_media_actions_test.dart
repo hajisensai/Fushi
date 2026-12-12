@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
@@ -46,12 +47,14 @@ void main() {
             builder: (BuildContext context, Widget? child) =>
                 FushiGlassScope(child: child!),
             home: Scaffold(
-              body: Center(
-                child: SrsImageActions(
-                  provider: image,
-                  picture: () => const SizedBox.square(dimension: 200),
-                  onLink: () => links++,
-                  child: const SizedBox.square(dimension: 100),
+              body: ProviderScope(
+                child: Center(
+                  child: SrsImageActions(
+                    provider: image,
+                    picture: () => const SizedBox.square(dimension: 200),
+                    onLink: () => links++,
+                    child: const SizedBox.square(dimension: 100),
+                  ),
                 ),
               ),
             ),
@@ -74,6 +77,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(links, 1);
     expect(find.byType(InteractiveViewer), findsOneWidget);
+    // 复习库的作用域在页面内部，根导航器的看图路由也要沿用它。
+    expect(
+      ProviderScope.containerOf(
+        tester.element(find.byType(InteractiveViewer)),
+        listen: false,
+      ),
+      same(ProviderScope.containerOf(tester.element(cover), listen: false)),
+    );
     await tester.tap(find.byType(InteractiveViewer));
     await tester.pumpAndSettle();
     expect(find.byType(InteractiveViewer), findsNothing);

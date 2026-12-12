@@ -238,14 +238,17 @@ void main() {
   // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
   // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
   group('必过检查 ci-required', () {
+    late final String triggers;
+    setUpAll(() {
+      triggers = mainWorkflow.substring(
+        mainWorkflow.indexOf('\non:\n'),
+        mainWorkflow.indexOf('\npermissions:\n'),
+      );
+    });
     const String reviewEvent =
         "github.event.action != 'edited' || github.event.changes.base != null";
 
     test('BUG-6000 最上层改投 develop 补跑整串，改标题或正文不抢槽、不签发 gate', () {
-      final String triggers = mainWorkflow.substring(
-        mainWorkflow.indexOf('\non:\n'),
-        mainWorkflow.indexOf('\npermissions:\n'),
-      );
       expect(triggers, contains("branches: ['main', 'develop']"));
       expect(
         triggers,
@@ -287,11 +290,7 @@ void main() {
     });
 
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
-      final String on = mainWorkflow.substring(
-        mainWorkflow.indexOf('\non:\n'),
-        mainWorkflow.indexOf('\npermissions:\n'),
-      );
-      final Iterable<String> keys = on
+      final Iterable<String> keys = triggers
           .split('\n')
           .where((String l) => !l.trimLeft().startsWith('#'))
           .where(
@@ -305,7 +304,7 @@ void main() {
             '输入清单放进 plan 的 FUSHI_PATH_FILTER',
       );
       expect(
-        on,
+        triggers,
         contains("  pull_request:\n    branches: ['main', 'develop']\n"),
       );
     });

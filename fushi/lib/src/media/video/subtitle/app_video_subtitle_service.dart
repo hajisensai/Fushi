@@ -42,6 +42,7 @@ import 'package:fushi_core/fushi_core.dart'
         platformPathKey,
         rootRegistry,
         storedSubtitleSourceOf;
+import 'package:fushi_core/sha256_digest.dart' show kSha256HexPattern;
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show DiscAngleRef, discAnglePath, parseDiscAnglePath;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
@@ -617,7 +618,9 @@ class _CloudSubtitleRecognizer extends SlidingWindowVideoSubtitleRecognizer {
   @override
   final String id;
 
-  static final RegExp recordedId = RegExp(r'^cloud_whisper_[0-9a-f]{64}$');
+  static final RegExp recordedId = RegExp(
+    '^cloud_whisper_$kSha256HexPattern\$',
+  );
 }
 
 /// 管线识别稿按提供商、端点和模型分开；文件名和任务状态不含配置原文。

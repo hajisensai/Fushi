@@ -161,7 +161,7 @@ void main() {
         secondaryShiftMs: 0,
       );
       await c.skipToCue(rows.last.cue);
-      final int landing =
+      const int landing =
           313980 + 300 - VideoPlayerController.kCueSeekPreRollMs;
       landSeek(c, positionMs: landing);
       c.debugSetPositionForTesting(landing);

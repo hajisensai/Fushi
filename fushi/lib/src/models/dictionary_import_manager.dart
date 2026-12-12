@@ -307,13 +307,7 @@ class DictionaryImportManager {
       );
 
       try {
-        final tempOutputDir = Directory(
-          path.join(_resourceDirectory.path, 'import_temp'),
-        );
-        if (tempOutputDir.existsSync()) {
-          tempOutputDir.deleteSync(recursive: true);
-        }
-        tempOutputDir.createSync(recursive: true);
+        final Directory importStage = _prepareImportStage();
 
         ErrorLogService.instance.markImportStart(
           'native 词典导入(目录)未返回：${directory.path}',
@@ -322,7 +316,7 @@ class DictionaryImportManager {
         try {
           result = await nativeImport(
             zipPath: tempZipPath,
-            outputDir: tempOutputDir.path,
+            outputDir: importStage.path,
             breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
           );
         } finally {
@@ -339,7 +333,7 @@ class DictionaryImportManager {
 
         final bool installed = await _install(
           result: result,
-          tempOutputDir: tempOutputDir,
+          importStage: importStage,
           progressNotifier: progressNotifier,
           forceReplaceExisting: false,
           replaceTarget: null,
@@ -668,20 +662,14 @@ class DictionaryImportManager {
       progressNotifier.value = t.import_extract;
       await Future<void>.delayed(Duration.zero);
 
-      final tempOutputDir = Directory(
-        path.join(_resourceDirectory.path, 'import_temp'),
-      );
-      if (tempOutputDir.existsSync()) {
-        tempOutputDir.deleteSync(recursive: true);
-      }
-      tempOutputDir.createSync(recursive: true);
+      final Directory importStage = _prepareImportStage();
 
       ErrorLogService.instance.markImportStart('native 词典导入未返回：${file.path}');
       final FushiImportResult result;
       try {
         result = await nativeImport(
           zipPath: file.path,
-          outputDir: tempOutputDir.path,
+          outputDir: importStage.path,
           breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
         );
       } finally {
@@ -696,7 +684,7 @@ class DictionaryImportManager {
 
       final bool installed = await _install(
         result: result,
-        tempOutputDir: tempOutputDir,
+        importStage: importStage,
         progressNotifier: progressNotifier,
         forceReplaceExisting: forceReplaceExisting,
         replaceTarget: replaceTarget,
@@ -1031,12 +1019,22 @@ class DictionaryImportManager {
     }
   }
 
+  /// 原生导入只写词典资源区内的暂存目录，发布时可以在同一卷改名。
+  Directory _prepareImportStage() {
+    final Directory stage = Directory(
+      path.join(_resourceDirectory.path, 'import_temp'),
+    );
+    if (stage.existsSync()) stage.deleteSync(recursive: true);
+    stage.createSync(recursive: true);
+    return stage;
+  }
+
   /// 两个导入入口共用发布边界。CSS 和字体也在暂存区写完，
   /// 任何附件失败都不会碰到当前安装。成功才提交元数据和释放旧本。
   /// 已安装同名版本且未请求替换时返回 false，不触发成功回调。
   Future<bool> _install({
     required FushiImportResult result,
-    required Directory tempOutputDir,
+    required Directory importStage,
     required ValueNotifier<String> progressNotifier,
     required bool forceReplaceExisting,
     required Dictionary? replaceTarget,
@@ -1055,8 +1053,8 @@ class DictionaryImportManager {
     switch (decision) {
       case UpdateDecision.alreadyUpToDate:
         _notifyAlreadyUpToDate(progressNotifier, name);
-        if (await tempOutputDir.exists()) {
-          await tempOutputDir.delete(recursive: true);
+        if (await importStage.exists()) {
+          await importStage.delete(recursive: true);
         }
         return false;
       case UpdateDecision.replaceExact:
@@ -1069,7 +1067,7 @@ class DictionaryImportManager {
         preservedSettings = null;
     }
     DictionaryInstall.checkName(name);
-    final Directory staged = Directory(path.join(tempOutputDir.path, name));
+    final Directory staged = Directory(path.join(importStage.path, name));
     _checkPayload(staged);
     final ({int order, List<String> hiddenLanguages}) placement = _placementFor(
       name,
@@ -1118,8 +1116,8 @@ class DictionaryImportManager {
       },
     );
     try {
-      if (await tempOutputDir.exists()) {
-        await tempOutputDir.delete(recursive: true);
+      if (await importStage.exists()) {
+        await importStage.delete(recursive: true);
       }
     } on FileSystemException catch (error, stack) {
       ErrorLogService.instance.log('DictImport.cleanupStage', error, stack);

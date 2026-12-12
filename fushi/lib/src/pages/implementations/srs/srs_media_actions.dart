@@ -14,6 +14,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiPopupMenuItem;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -79,22 +80,21 @@ Future<void> showSrsImageViewer(
   BuildContext context,
   Widget picture,
   ImageProvider<Object> provider,
-) => Navigator.of(context, rootNavigator: true).push<void>(
-  illustrationZoomRoute(
-    context,
-    (BuildContext route) => ContextMenuTrigger(
-      surface: ShortcutSurface.srsReview,
-      onInvoke: (Offset point) => unawaited(
-        showImageCopyContextMenu(
-          route,
-          point,
-          onCopy: () => _copyPicture(() => srsImagePng(provider)),
-        ),
+) => srsPushOverlay<void>(
+  context,
+  illustrationZoomRoute,
+  (BuildContext route) => ContextMenuTrigger(
+    surface: ShortcutSurface.srsReview,
+    onInvoke: (Offset point) => unawaited(
+      showImageCopyContextMenu(
+        route,
+        point,
+        onCopy: () => _copyPicture(() => srsImagePng(provider)),
       ),
-      child: ImageZoomFrame(
-        onLongPress: () => unawaited(_copyPicture(() => srsImagePng(provider))),
-        child: picture,
-      ),
+    ),
+    child: ImageZoomFrame(
+      onLongPress: () => unawaited(_copyPicture(() => srsImagePng(provider))),
+      child: picture,
     ),
   ),
 );

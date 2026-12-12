@@ -229,6 +229,7 @@ void main() {
         hiddenLanguages: <String>['en'],
         collapsedLanguages: <String>['zh'],
       );
+      d.displayName = '我的 $name';
       await repo.persistDictionary(d);
       entry(name)
         ..createSync(recursive: true)
@@ -289,6 +290,7 @@ void main() {
       final Dictionary current = repo.dictionaries.single;
       expect(current.name, 'OALD V2');
       expect(current.order, 3);
+      expect(current.displayName, '我的 OALD V1');
       expect(current.hiddenLanguages, <String>['en']);
       expect(current.collapsedLanguages, <String>['zh']);
       expect(entry(old.name).existsSync(), isFalse);
@@ -298,8 +300,12 @@ void main() {
     test('同名强制替换、日期更新和旧目录缺失', () async {
       final Dictionary old = await seed('JMdict [2026-05-17]', 4);
       await install(old.name, force: true);
+      await restart();
+      expect(repo.dictionaries.single.displayName, '我的 JMdict [2026-05-17]');
       expect(entry(old.name).readAsStringSync(), 'new');
       await install('JMdict [2026-05-19]');
+      await restart();
+      expect(repo.dictionaries.single.displayName, '我的 JMdict [2026-05-17]');
       expect(repo.dictionaries.single.name, 'JMdict [2026-05-19]');
       expect(entry(old.name).existsSync(), isFalse);
       entry(repo.dictionaries.single.name).parent.deleteSync(recursive: true);
