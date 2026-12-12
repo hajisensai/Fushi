@@ -1027,8 +1027,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ],
           ),
         ),
+        // BUG-6051：tab 的主滚动控制器（home_page 给每个 tab 全平台继承）在宽屏只归
+        // 左栏；右栏整体隔开，里面现有与日后新增的任何滚动视图都认领不到它（一个
+        // controller 挂两个 position，桌面 Scrollbar 会每帧报错）。
         Expanded(
-          child: _hasActiveQuery ? _buildQueryBody() : _buildIdleResultPane(),
+          child: PrimaryScrollController.none(
+            child: _hasActiveQuery ? _buildQueryBody() : _buildIdleResultPane(),
+          ),
         ),
       ],
     );

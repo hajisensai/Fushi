@@ -12,11 +12,15 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_m3e_misc_themes.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/noop_search_history.dart';
 
 class _WideIdleAppModel extends AppModel {
   _WideIdleAppModel({required this.history}) : super(testPlatformServices()) {
@@ -32,6 +36,28 @@ class _WideIdleAppModel extends AppModel {
   );
 
   final List<DictionarySearchResult> history;
+
+  @override
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  /// 任何查询都查不到（无结果态）。
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    (
+      LookupQuery query, {
+      bool useCache = true,
+      bool allowRemoteLookup = true,
+    }) async => DictionarySearchResult(
+      searchTerm: query.rawTerm,
+      entries: <DictionaryEntry>[],
+    ),
+  );
 
   @override
   int get maximumTerms => 10;
@@ -118,7 +144,12 @@ class _WideIdleAppModelTheme extends ThemeNotifier {
 
 /// 与首页 tab 承载同一口径（home_page.dart 给每个 tab 包的那层）：全平台继承的
 /// [PrimaryScrollController]——桌面上没写 controller 的竖向滚动视图也会挂上它。
-Widget _wrap(_WideIdleAppModel appModel, ScrollController tabController) {
+Widget _wrap(
+  _WideIdleAppModel appModel,
+  ScrollController tabController, {
+  required bool apple,
+  required bool eink,
+}) {
   return ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
@@ -129,6 +160,10 @@ Widget _wrap(_WideIdleAppModel appModel, ScrollController tabController) {
         // 与 app 同一份滚动条主题（常驻拇指）：Scrollbar 在帧回调里校验 controller
         // 只挂一个 position，报错路径与真 app 一致。
         theme: ThemeData(
+          extensions: <ThemeExtension<dynamic>>[
+            FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+            if (eink) const FushiEinkTheme(true),
+          ],
           scrollbarTheme: fushiM3eScrollbarTheme(
             cs: ThemeData().colorScheme,
             eink: false,
@@ -170,50 +205,81 @@ void main() {
   });
 
   // BUG-6051：桌面宽屏、装了词典但还没有查词历史时，左栏空态（下拉同步用的
-  // SingleChildScrollView）与右栏 M3 空态卡（_LookupIdleState 的
-  // SingleChildScrollView）都没写 controller，同时继承了 tab 的全平台
+  // SingleChildScrollView）是 tab 页面主体；右栏里任何没写 controller 的滚动视图
+  // （M3 空态卡、FushiPlaceholderMessage 的溢出兜底）都会继承 tab 的全平台
   // PrimaryScrollController → 一个 controller 挂两个 position，桌面自动 Scrollbar
-  // 每帧报「ScrollController is attached to more than one ScrollPosition」。
-  testWidgets('桌面宽屏空态：tab 主滚动控制器只挂左栏一个 position，Scrollbar 不报多 position', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(1600, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  // 报「ScrollController is attached to more than one ScrollPosition」。
+  // 修在结构上（右栏整体 PrimaryScrollController.none），所以右栏每条路径都要覆盖。
+  final List<({String name, bool apple, bool eink, bool query})> cases =
+      <({String name, bool apple, bool eink, bool query})>[
+        (name: 'M3 空态卡', apple: false, eink: false, query: false),
+        (name: 'Apple 空态', apple: true, eink: false, query: false),
+        (name: '墨水屏空态', apple: false, eink: true, query: false),
+        (name: 'M3 无结果态', apple: false, eink: false, query: true),
+      ];
+  for (final c in cases) {
+    testWidgets(
+      '桌面宽屏${c.name}：tab 主滚动控制器只挂左栏一个 position，Scrollbar 不报多 position',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1600, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
 
-    final ScrollController tabController = ScrollController();
-    addTearDown(tabController.dispose);
-    final _WideIdleAppModel appModel = _WideIdleAppModel(
-      history: <DictionarySearchResult>[],
-    );
+        final ScrollController tabController = ScrollController();
+        addTearDown(tabController.dispose);
+        final _WideIdleAppModel appModel = _WideIdleAppModel(
+          history: <DictionarySearchResult>[],
+        );
 
-    await tester.pumpWidget(_wrap(appModel, tabController));
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 2));
+        await tester.pumpWidget(
+          _wrap(appModel, tabController, apple: c.apple, eink: c.eink),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
 
-    // 前提：真的进了宽屏主从、右栏是 M3 空态卡（不是 Apple / 墨水屏的图标空态）。
-    expect(
-      find.byKey(const ValueKey<String>('home_dictionary_idle_clipboard')),
-      findsOneWidget,
-    );
-    // 桌面滚动行为确实给滚动视图配了 Scrollbar（报错就出在它的帧回调里）。
-    expect(find.byType(Scrollbar), findsWidgets);
+        if (c.query) {
+          final dynamic page = tester.state(find.byType(HomeDictionaryPage));
+          await tester.enterText(find.byType(TextField).first, 'foo');
+          await tester.runAsync(
+            () => (page as HomeDictionarySearchDebug).debugSearch('foo'),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 2));
+          // 前提：真的是「有查询、无结果」。
+          expect(find.text(t.no_search_results), findsOneWidget);
+        } else if (!c.apple && !c.eink) {
+          // 前提：右栏是 M3 空态卡（不是 Apple / 墨水屏的图标空态）。
+          expect(
+            find.byKey(
+              const ValueKey<String>('home_dictionary_idle_clipboard'),
+            ),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.text(t.floating_ball_lookup_hint), findsOneWidget);
+        }
+        // 桌面滚动行为确实给滚动视图配了 Scrollbar（报错就出在它的帧回调里）。
+        expect(find.byType(Scrollbar), findsWidgets);
 
-    // 修前这里拿到的就是那条 FlutterError（Scrollbar 帧回调里抛的）。
-    expect(tester.takeException(), isNull);
-    expect(
-      tabController.positions.length,
-      1,
-      reason: '右栏空态卡的滚动视图不该抢 tab 主滚动控制器（左栏空态才是页面主体）',
+        expect(tester.takeException(), isNull);
+        expect(
+          tabController.positions.length,
+          1,
+          reason: '右栏的滚动视图不该抢 tab 主滚动控制器（左栏空态才是页面主体）',
+        );
+        // 这个 position 属于左栏：它的滚动视图整个落在左栏宽度（<= 360）以内。
+        final Finder owner = find.byType(Scrollable);
+        final Iterable<ScrollableState> owners = tester
+            .stateList<ScrollableState>(owner)
+            .where(
+              (ScrollableState st) =>
+                  identical(st.position, tabController.position),
+            );
+        expect(owners, hasLength(1));
+        final Rect box = tester.getRect(find.byWidget(owners.single.widget));
+        expect(box.right, lessThanOrEqualTo(360));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
-    final ScrollableState leftPane = tester.state<ScrollableState>(
-      find
-          .descendant(
-            of: find.byType(RefreshIndicator),
-            matching: find.byType(Scrollable),
-          )
-          .first,
-    );
-    expect(tabController.position, same(leftPane.position));
-  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
 }
