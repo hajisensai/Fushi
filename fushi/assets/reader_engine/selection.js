@@ -4353,10 +4353,13 @@ window.fushiSelection = {
   },
   clearSelectionOnViewportChange: function() {
     if (this.dragAnchor || this.activeHandle) return;
-    this.clearSelection();
+    // Scrolling expires lookup highlights/handles, but a native mouse selection
+    // belongs to the copy gesture and must keep its anchor for extending it.
+    this.clearSelection({preserveNativeSelection: true});
   },
-  clearSelection: function() {
-    window.getSelection()?.removeAllRanges();
+  clearSelection: function(options) {
+    // Navigation, dismissal and new lookups still perform a full reset.
+    if (!options?.preserveNativeSelection) window.getSelection()?.removeAllRanges();
     if (window.__fushiCssHighlightsSupported) {
       CSS.highlights.delete('fushi-selection');
       this.clearSelectionRubyHighlights();
