@@ -104,8 +104,9 @@ User verdict: option a, both halves, server self-backup on by default (D12–D16
 - **Per-device quota on the host** (was Phase 4A open question 3). Each device folder may hold at most
   `kDeviceBackupQuotaBytes` (5 GiB, `FushiHostInternals.deviceBackupQuotaBytes`); the check runs under a
   per-device-folder write lock (usage + incoming bytes, the replaced file not counted), a declared
-  `Content-Length` over the budget is refused before reading, an undeclared body is cut off when it crosses
-  it; both answer 507 and leave nothing behind. Making the quota configurable per host (server config / app
+  `Content-Length` over the budget is refused before reading, an undeclared body stops being written when it crosses
+  it (the rest is read and discarded so the client sees the 507, not a dropped connection); both answer 507 and
+  leave nothing behind. Making the quota configurable per host (server config / app
   setting) needs a new host-assembly slot and is not done in this round.
 - **Device side prunes before it uploads.** `_mirrorPoint` plans retention with the incoming copy included and
   deletes the doomed copies first, then uploads, so a device at its own size cap is not refused by a quota-ed
