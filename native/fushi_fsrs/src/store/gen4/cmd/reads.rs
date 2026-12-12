@@ -624,6 +624,14 @@ impl<'t, 'c> Reads<'t, 'c> {
     /// `edits {kind, ids, key? | prefix?}`：一组实体（每个别名类一份）活着的修改记录（`e` 规范实体 ID, `j`, `st`）。
     /// `key` = 只要这一个字段键；`prefix` = 只要以它开头的。实体按 ID 的 SQLite 序，同一实体内按 (键, JSON)。
     ///
+    /// 给了 `key` / `prefix` 时只判、只拼选中的键（[super::edit_rows_where]）：别的键的写入不读操作体、不拼行，笔记的
+    /// 合成 `tags` 行只在选中 `tags` 时拼。删字段前数「有内容的笔记」（Dart `notesWithFieldContent` →
+    /// `noteFieldKeyValues`）以前每条笔记都把全部字段的正文拼成行再丢掉，53 字段的类型 2.4 万条要十几秒。
+    /// 契约：出的行 = 不限键时那些行里键选中的，逐行相同，只是不带旧戳的写入的 `ctx.cloud` 只列出的行的 dot
+    /// （「行在选中的键里判」，[Index::class_lines_picked]）。每个键的寄存器（值、胜负、冲突）、选中键之间的「与删除
+    /// 并发」都与不限键再按键筛相同；调用方（`_keyValues`、`noteFieldKeyPrefixValues`）只取逐键的寄存器值。要整个实体
+    /// 才答得了的（笔记的待裁决：删除见没见过**别的**键上的内容修改）不能拿限了键的读来算，要读不限键的。
+    ///
     /// 行里的键是规范键（`f/<字段>` 等嵌着的 ID 换成规范 ID），所以 `key` 与 `prefix` 先按同一条规则归一
     /// （[Index::canonical_key]）再比：以一个完整 ID 结尾的前缀（`historyFrom/<卡>`、`f/<字段>`）换成规范 ID，请求给别名
     /// 成员的形也命中；不含 ID 的前缀（`notDup/`、`f/`）不变。停在 ID 中间的前缀（半截 UUID）无从归一，只按规范键的
@@ -666,14 +674,20 @@ impl<'t, 'c> Reads<'t, 'c> {
             Some(p) => Some(self.ix.canonical_key(p)?),
             None => None,
         };
+        let picked = |f: &str| {
+            key.as_ref().is_none_or(|k| k == f)
+                && prefix.as_ref().is_none_or(|p| f.starts_with(p.as_str()))
+        };
+        let filter: Option<&dyn Fn(&str) -> bool> = if key.is_some() || prefix.is_some() {
+            Some(&picked)
+        } else {
+            None
+        };
         let mut out = Table::new(&[("e", KIND_STR), ("j", KIND_STR), ("st", KIND_OPT_I64)]);
         for c in ids {
-            for (f, j, st) in self.class_rows(kind, &c)? {
-                if key.as_ref().is_some_and(|k| *k != f)
-                    || prefix.as_ref().is_some_and(|p| !f.starts_with(p.as_str()))
-                {
-                    continue;
-                }
+            for (_, j, st) in
+                super::edit_rows_where(self.t, &mut self.ix, kind, &c, &self.profile, filter)?
+            {
                 out.push(vec![Cell::S(c.text()), Cell::S(j), Cell::OptI(st)])?;
             }
         }
@@ -1216,9 +1230,22 @@ impl<'t, 'c> Reads<'t, 'c> {
                 ids
             }
         };
+        // 只看来源与目标这几个键（[super::edit_rows_where]）：别的字段的正文不读。
+        let wanted: HashSet<&str> = pairs
+            .iter()
+            .flat_map(|(src, dst)| [src.as_str(), dst.as_str()])
+            .collect();
+        let picked = |f: &str| wanted.contains(f);
         let mut hits: Vec<Ref> = Vec::new();
         for n in notes {
-            let rows = self.class_rows(EntKind::Note, &n)?;
+            let rows = super::edit_rows_where(
+                self.t,
+                &mut self.ix,
+                EntKind::Note,
+                &n,
+                &self.profile,
+                Some(&picked),
+            )?;
             let keys: HashSet<&str> = rows.iter().map(|r| r.0.as_str()).collect();
             let hit = pairs.iter().any(|(src, dst)| {
                 !keys.contains(dst.as_str())

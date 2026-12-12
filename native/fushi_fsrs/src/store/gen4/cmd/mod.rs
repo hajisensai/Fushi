@@ -449,20 +449,27 @@ pub(super) fn edit_rows(
     c: &Ref,
     profile: &str,
 ) -> Result<Vec<(String, String, Option<i64>)>, String> {
-    edit_rows_with(t, ix, kind, c, profile, true)
+    edit_rows_where(t, ix, kind, c, profile, None)
 }
 
-/// [edit_rows]；[tags] = false 时不拼笔记的合成 `tags` 行（调用方只要字段键时省掉 [tags_line] 的那几次查询，浏览
-/// `browse.rs` `edits_with`），别的行一样。
-pub(super) fn edit_rows_with(
+/// [edit_rows]；[keys] 给了 = 只要（规范）修改键过它的行：别的键不判、不读操作体、不拼行（[Index::class_lines_picked]），
+/// 笔记的合成 `tags` 行只在 `keys("tags")` 时拼（[tags_row] 那几次查询也省掉）。只要一个或几个键的调用方（读命令
+/// `edits` 的 `key` / `prefix`、撤销校验、浏览、`lapis_backfill`）走这里，不为一个键拼整条笔记几十个字段的正文。
+///
+/// 出的行 = [edit_rows] 里键过 [keys] 的那些，逐行相同，只是不带旧戳的写入的 `ctx.cloud` 只列出的行的 dot：在出的行上
+/// 算出的寄存器值、冲突、「与删除并发」都与 [edit_rows] 再按键筛相同（契约与理由见 [Index::class_lines_picked]）。
+pub(super) fn edit_rows_where(
     t: &Truth<'_>,
     ix: &mut Index<'_, '_>,
     kind: EntKind,
     c: &Ref,
     profile: &str,
-    tags: bool,
+    keys: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<Vec<(String, String, Option<i64>)>, String> {
-    let (lines, _) = ix.class_lines_keyed(kind, c, profile)?;
+    let (lines, _) = match keys {
+        None => ix.class_lines_keyed(kind, c, profile)?,
+        Some(keys) => ix.class_lines_picked(kind, c, &|_| true, keys, profile)?,
+    };
     let mut rows: Vec<(String, String, Option<i64>)> = Vec::with_capacity(lines.len() + 1);
     for (f, json, st) in lines {
         if kind == EntKind::Note && f == "tags" {
@@ -470,7 +477,7 @@ pub(super) fn edit_rows_with(
         }
         rows.push((f, json, st));
     }
-    if kind == EntKind::Note && tags {
+    if kind == EntKind::Note && keys.is_none_or(|k| k("tags")) {
         rows.extend(tags_edit_row(t, ix, c, profile)?);
     }
     rows.sort();
