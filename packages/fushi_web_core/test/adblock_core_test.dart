@@ -50,6 +50,52 @@ void main() {
     expect(c.first.host, 'easylist.to');
   });
 
+  test('原生条件还原仅写目标设置，冲突不覆盖手动修改', () {
+    final AdblockCore core = openOnly('easylist');
+    addTearDown(core.close);
+    core.setAllowlist('mine.example');
+    expect(
+      core
+          .restoreIfCurrent(
+            AdblockSetting.enabled,
+            expected: true,
+            previous: false,
+          )
+          ?.enabled,
+      isFalse,
+    );
+    expect(
+      core
+          .restoreIfCurrent(
+            AdblockSetting.listEnabled,
+            listId: 'easyprivacy',
+            expected: false,
+            previous: true,
+          )
+          ?.isListEnabled('easyprivacy'),
+      isTrue,
+    );
+    expect(
+      core.restoreIfCurrent(
+        AdblockSetting.allowlist,
+        expected: 'prior.example',
+        previous: '',
+      ),
+      isNull,
+    );
+    expect(core.snapshot().allowlist, 'mine.example');
+    expect(
+      core
+          .restoreIfCurrent(
+            AdblockSetting.allowlist,
+            expected: 'mine.example',
+            previous: 'a.cn; b.cn',
+          )
+          ?.allowlist,
+      'a.cn; b.cn',
+    );
+  });
+
   test('sync: plan -> raw bytes -> background finish -> check', () async {
     final AdblockCore core = openOnly('easylist');
     addTearDown(core.close);

@@ -901,9 +901,15 @@ class _ForwardingSubscriptionHost implements HostSubscriptionHost {
   Future<Map<String, Map<String, int>>> itemCounts() => _current().itemCounts();
 
   @override
+  Future<T> atomicWrite<T>(
+    Future<T> Function(HostSubscriptionHost host) write,
+  ) => _current().atomicWrite(write);
+
+  @override
   Future<VideoDownloadSubscriptionRow> create(
-    HostSubscriptionCreateRequest request,
-  ) => _current().create(request);
+    HostSubscriptionCreateRequest request, {
+    bool insertOnly = false,
+  }) => _current().create(request, insertOnly: insertOnly);
 
   @override
   Future<void> setEnabled(String subscriptionId, bool enabled) =>

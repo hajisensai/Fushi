@@ -19,6 +19,8 @@ library;
 
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -328,6 +330,7 @@ class SubtitleFillOutcome {
     this.previousSubtitleSource,
     this.selectionChanged = false,
     this.extraFiles = const <String>[],
+    this.fileStamps = const <String, String>{},
     this.notes = const <String>[],
   });
 
@@ -357,6 +360,9 @@ class SubtitleFillOutcome {
   /// 撤销时与 [path] 一起删，不然撤销后盘上还留着这次写的字幕。
   final List<String> extraFiles;
 
+  /// 写入时的文件内容和时间戳。缺凭据的老报告不再凭路径删除。
+  final Map<String, String> fileStamps;
+
   /// 前面几档为什么没成（下载被拒的原因、OCR 不可用……），按顺序。
   final List<String> notes;
 
@@ -383,6 +389,7 @@ class SubtitleFillOutcome {
       'previousSubtitleSource': previousSubtitleSource?.encode(),
     if (selectionChanged) 'selectionChanged': true,
     if (extraFiles.isNotEmpty) 'extraFiles': extraFiles,
+    if (fileStamps.isNotEmpty) 'fileStamps': fileStamps,
     if (notes.isNotEmpty) 'notes': notes,
   };
 }
@@ -908,6 +915,10 @@ class LibrarySubtitleFill {
       previousSubtitleSource: book.subtitleSource,
       selectionChanged: changed,
       extraFiles: extraFiles,
+      fileStamps: <String, String>{
+        for (final String file in <String>[path, ...extraFiles])
+          if (subtitleFileStamp(file) case final String stamp) file: stamp,
+      },
       notes: notes,
     );
   }
@@ -938,6 +949,35 @@ class LibrarySubtitleFill {
   }
 }
 
+/// 字幕文件较小。记录内容摘要以区分等长、相同修改时间的替换，拒绝符号链接。
+String? subtitleFileStamp(String path) {
+  if (!p.isAbsolute(path) ||
+      FileSystemEntity.typeSync(path, followLinks: false) !=
+          FileSystemEntityType.file) {
+    return null;
+  }
+  final File file = File(path);
+  final FileStat stat = file.statSync();
+  if (stat.type != FileSystemEntityType.file) return null;
+  return '${stat.modified.microsecondsSinceEpoch}:${stat.size}:${sha256.convert(file.readAsBytesSync())}';
+}
+
+/// 在同一 isolate 的同步临界区完成复核和删除，不在两者之间挂起。
+bool deleteSubtitleIfCurrent(
+  String path,
+  String expected, {
+  int? earliestModified,
+}) {
+  final File file = File(path);
+  if (earliestModified != null &&
+      file.statSync().modified.millisecondsSinceEpoch < earliestModified) {
+    return false;
+  }
+  if (subtitleFileStamp(path) != expected) return false;
+  file.deleteSync();
+  return true;
+}
+
 /// 撤销一次整库补字幕：删掉这次新写的文件（含 [SubtitleFillOutcome.extraFiles]），
 /// 把改过的 `subtitle_source` 还原。
 /// 用户之后又改过选择的那一集不还原（只还原仍指向这次产物的）。返回还原的集数。
@@ -949,29 +989,39 @@ Future<int> undoLibrarySubtitleFill(
   for (final SubtitleFillOutcome o in outcomes) {
     final String? path = o.path;
     if (path == null) continue;
+    // 选择和生成物是一组。用户改过主产物时保留当前指向它的选择。
+    if (o.wroteFile &&
+        (!o.fileStamps.containsKey(path) ||
+            subtitleFileStamp(path) != o.fileStamps[path])) {
+      continue;
+    }
     bool touched = false;
     if (o.selectionChanged) {
-      final VideoBookRow? row = await database.getVideoBookByBookUid(o.bookUid);
-      if (row != null && row.subtitleSource == storedSubtitleSourceOf(path)) {
+      touched = await database.transaction(() async {
+        final VideoBookRow? row = await database.getVideoBookByBookUid(
+          o.bookUid,
+        );
+        if (row == null || row.subtitleSource != storedSubtitleSourceOf(path)) {
+          return false;
+        }
+        if (o.wroteFile && subtitleFileStamp(path) != o.fileStamps[path]) {
+          return false;
+        }
         await database.updateVideoBookSubtitleSource(
           o.bookUid,
           o.previousSubtitleSource,
         );
-        touched = true;
-      }
+        return true;
+      });
+      if (!touched) continue;
     }
     for (final String written in <String>[
       if (o.wroteFile) path,
       ...o.extraFiles,
     ]) {
-      try {
-        final File file = File(written);
-        if (await file.exists()) {
-          await file.delete();
-          touched = true;
-        }
-      } on FileSystemException {
-        // 删不掉就留着；选择已经还原。
+      final String? stamp = o.fileStamps[written];
+      if (stamp != null && deleteSubtitleIfCurrent(written, stamp)) {
+        touched = true;
       }
     }
     if (touched) undone++;

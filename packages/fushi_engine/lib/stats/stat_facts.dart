@@ -550,6 +550,19 @@ final class StatFactsService {
   static StatFactsService of(FushiDatabase db) =>
       _ofDb[db] ??= StatFactsService._(db);
 
+  /// 视频登记跨 Profile 共享。撤销登记时，任一 Profile 留下的学习段或旧版观看
+  /// 事实都应保护它。只返回有无，不暴露其他 Profile 的统计内容。直接读当前
+  /// 事务内的事实，不能等待持有另一连接的后台统计或使用事务前的缓存。
+  Future<bool> hasRecordedVideoWatch(String uid) async {
+    final List<StudySegmentRow> segments = await _db.getStudySegments(
+      allProfiles: true,
+      mediaKind: kActivityMediaVideo,
+      mediaKey: uid,
+    );
+    return segments.isNotEmpty ||
+        (await _db.getVideoWatchStatisticsForMedia(bookUid: uid)).isNotEmpty;
+  }
+
   /// 还活着的全部服务（弱引用：不延长库实例 / 服务的寿命），供 [releaseAllCached] 遍历。
   static final List<WeakReference<StatFactsService>> _live =
       <WeakReference<StatFactsService>>[];

@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,8 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
+import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
+import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_maintenance_service.dart';
@@ -33,43 +37,19 @@ import '../helpers/memory_prefs.dart';
 
 // ── 假 app：游戏仓储 + 词典仓库 ─────────────────────────────────────────────
 
-class _FakeGalgameRepo implements GalgameRepository {
-  List<GalgameEntry> entries = <GalgameEntry>[];
-
-  @override
-  List<GalgameEntry> get games => entries;
-
-  @override
-  bool get isLoaded => true;
-
-  @override
-  Future<List<GalgameEntry>> load() async => entries;
-
-  @override
-  GalgameEntry? byId(String id) {
-    for (final GalgameEntry g in entries) {
-      if (g.id == id) return g;
-    }
-    return null;
-  }
-
-  void replace(String id, GalgameEntry Function(GalgameEntry g) f) {
-    entries = <GalgameEntry>[
-      for (final GalgameEntry g in entries) g.id == id ? f(g) : g,
-    ];
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw UnimplementedError('${invocation.memberName}');
-}
-
 class _TestAppModel extends AppModel {
   _TestAppModel() : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
   }
 
-  final _FakeGalgameRepo repo = _FakeGalgameRepo();
+  @override
+  final FushiDatabase database = FushiDatabase.forTesting(
+    NativeDatabase.memory(),
+  );
+  late final GalgameRepository repo = GalgameRepository(database);
+
+  @override
+  Directory get thumbnailsDirectory => Directory.systemTemp;
 
   /// 词典仓库的「已提交」状态；读出去的一律是拷贝（与真仓库同纪律）。
   final List<Dictionary> stored = <Dictionary>[];
@@ -227,7 +207,7 @@ class _Ref implements WidgetRef {
       throw UnimplementedError('${invocation.memberName}');
 }
 
-// ── 假 Hook 宿主：会话状态在内存里，条目写进假仓储 ───────────────────────────
+// ── 假 Hook 宿主：会话状态在内存里，条目写进内存 SQLite ───────────────────────────
 
 const GalAudioTrack _trackA = GalAudioTrack(
   sourcePtr: 77,
@@ -271,7 +251,7 @@ const ExternalWindowInfo _windowB = ExternalWindowInfo(
 class _GameHost implements GameCtlHost {
   _GameHost(this.repo);
 
-  final _FakeGalgameRepo repo;
+  final GalgameRepository repo;
 
   GalHookSessionState state = const GalHookSessionState(
     phase: GalHookSessionPhase.running,
@@ -302,8 +282,38 @@ class _GameHost implements GameCtlHost {
   final Map<String, int> lineTrack = <String, int>{'l1': 77};
   GalLookupSurfaceMode? attachedMode = GalLookupSurfaceMode.auto;
 
+  bool editAfterScrape = false;
+
   @override
-  Future<List<GalgameEntry>> loadGames() async => repo.entries;
+  Future<bool> applyScrape(
+    String gameId,
+    SourceCandidate candidate, {
+    bool replaceExistingCover = true,
+    GalgameScrapeJournal? journal,
+  }) async {
+    Future<void> save(String name, {GalgameScrapeJournal? journal}) =>
+        repo.saveScrapeResult(
+          gameId: gameId,
+          source: candidate.source,
+          primarySource: candidate.source.key,
+          draft: GalgameMetadataDraft(
+            name: name,
+            externalId: candidate.externalId,
+          ),
+          journal: journal,
+        );
+    await save('first', journal: journal);
+    if (editAfterScrape) await save('manual');
+    return true;
+  }
+
+  @override
+  Future<List<String>> metadataSources(String gameId) async => <String>[
+    for (final row in await repo.sourcesOf(gameId)) row.source,
+  ];
+
+  @override
+  Future<List<GalgameEntry>> loadGames() async => repo.games;
 
   @override
   GameCtlSessionSnapshot snapshot() => GameCtlSessionSnapshot(
@@ -320,14 +330,21 @@ class _GameHost implements GameCtlHost {
   String visibleText(TexthookerLineEntry entry) => entry.text;
 
   @override
-  Future<bool> selectThread(TexthookerTextThread? thread) async {
+  Future<bool> selectThread(
+    TexthookerTextThread? thread, {
+    bool Function()? ifCurrent,
+  }) async {
     selectedThread = thread?.key;
     return true;
   }
 
+  Future<void> Function()? onListWindows;
+
   @override
-  Future<List<ExternalWindowInfo>> listWindows() async =>
-      const <ExternalWindowInfo>[_windowA, _windowB];
+  Future<List<ExternalWindowInfo>> listWindows() async {
+    await onListWindows?.call();
+    return const <ExternalWindowInfo>[_windowA, _windowB];
+  }
 
   @override
   Future<void> bindWindow(ExternalWindowInfo? window) async {
@@ -393,7 +410,11 @@ class _GameHost implements GameCtlHost {
   int? lineVoiceSourcePtr(String lineId) => lineTrack[lineId];
 
   @override
-  Future<bool> setLineVoiceTrack(String lineId, int sourcePtr) async {
+  Future<bool> setLineVoiceTrack(
+    String lineId,
+    int sourcePtr, {
+    bool Function()? ifCurrent,
+  }) async {
     lineTrack[lineId] = sourcePtr;
     return true;
   }
@@ -409,51 +430,33 @@ class _GameHost implements GameCtlHost {
   }
 
   @override
-  Future<void> setLookupMode(GalLookupSurfaceMode mode) async =>
-      attachedMode = mode;
+  Future<void> setLookupMode(
+    GalLookupSurfaceMode mode, {
+    bool Function()? ifCurrent,
+  }) async => attachedMode = mode;
 
   @override
-  Future<void> setGameJapaneseLocaleMode(String gameId, String modeKey) async =>
-      repo.replace(
-        gameId,
-        (GalgameEntry g) => g.copyWith(japaneseLocaleMode: modeKey),
-      );
+  Future<void> setGameJapaneseLocaleMode(String gameId, String modeKey) =>
+      repo.setJapaneseLocaleMode(gameId, modeKey);
 
   @override
-  Future<void> setGameUpscalingMode(String gameId, String modeKey) async => repo
-      .replace(gameId, (GalgameEntry g) => g.copyWith(upscalingMode: modeKey));
+  Future<void> setGameUpscalingMode(String gameId, String modeKey) =>
+      repo.setUpscalingMode(gameId, modeKey);
 
   @override
-  Future<void> setGameLanguage(String gameId, String? language) async =>
-      repo.replace(
-        gameId,
-        (GalgameEntry g) => GalgameEntry(
-          id: g.id,
-          name: g.name,
-          exePath: g.exePath,
-          workdir: g.workdir,
-          launchArgs: g.launchArgs,
-          upscalingMode: g.upscalingMode,
-          japaneseLocaleMode: g.japaneseLocaleMode,
-          language: language,
-          addedAt: g.addedAt,
-          playStatus: g.playStatus,
-          releaseDate: g.releaseDate,
-          customData: g.customData,
-        ),
-      );
+  Future<void> setGameLanguage(String gameId, String? language) =>
+      repo.setLanguage(gameId, language);
 
   @override
-  Future<void> setCustomData(String gameId, GalgameCustomData custom) async =>
-      repo.replace(gameId, (GalgameEntry g) => g.copyWith(customData: custom));
+  Future<void> setCustomData(String gameId, GalgameCustomData custom) =>
+      repo.setCustomData(gameId, custom);
 
   @override
-  Future<void> setPlayStatus(String gameId, GalgamePlayStatus status) async =>
-      repo.replace(gameId, (GalgameEntry g) => g.copyWith(playStatus: status));
+  Future<void> setPlayStatus(String gameId, GalgamePlayStatus status) =>
+      repo.setPlayStatus(gameId, status);
 
   @override
-  Future<void> updateEntry(GalgameEntry entry) async =>
-      repo.replace(entry.id, (GalgameEntry g) => entry);
+  Future<void> updateEntry(GalgameEntry entry) => repo.updateEntry(entry);
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -468,10 +471,11 @@ void main() {
   late OpCatalog catalog;
   late OpInvoker invoker;
 
-  setUp(() {
+  setUp(() async {
     gameOpsPlatformSupported = () => true;
     app = _TestAppModel();
-    app.repo.entries = <GalgameEntry>[
+    addTearDown(app.database.close);
+    await app.repo.addAll(<GalgameEntry>[
       GalgameEntry(
         id: 'g1',
         name: 'Game 1',
@@ -485,7 +489,7 @@ void main() {
           userRating: 7,
         ),
       ),
-    ];
+    ]);
     app.stored.addAll(<Dictionary>[
       for (final (int i, String n) in <(int, String)>[
         (0, 'JMdict'),
@@ -501,6 +505,7 @@ void main() {
     ]);
     host = _GameHost(app.repo);
     final OpContext context = OpContext(ref: _Ref(app));
+    debugOverrideGameCtlHost(context, host);
     // 只把 buildGameCtlRoutes 那一组换成绑假宿主的版本；同在 /api/admin/game/ 下、
     // 但由别的构造器提供的路由（如 Hook Code 配置）照常保留，否则它们的操作描述挂不上。
     final OpGates gates = OpGates.fake(
@@ -544,7 +549,7 @@ void main() {
 
   GalgameEntry game() => app.repo.byId('g1')!;
 
-  group('游戏条目快照（仓储读旧值、写路由写回）', () {
+  group('游戏条目快照（真实仓储、事务内比较写回）', () {
     test('game.rename：撤销清掉自定义名', () async {
       final OpUndoRecord r = await run('game.rename', <String, Object?>{
         'id': 'g1',
@@ -569,6 +574,67 @@ void main() {
       expect(game().customData.name, 'Hand edited');
     });
 
+    test('game.rename：撤销读取库内最新值，保留缓存看不见的同列其他成员', () async {
+      final r = await run('game.rename', <String, Object?>{
+        'id': 'g1',
+        'name': 'new',
+      });
+      await app.database.setGalgameCustomData(
+        'g1',
+        '{"name":"new","summary":"new summary","unknown":42}',
+      );
+      expect(await undo('game.rename', r), OpUndoStatus.done);
+      expect(game().customData.name, isNull);
+      expect(game().customData.summary, 'new summary');
+      expect(
+        (await app.database.getGalgame('g1'))!.customDataJson,
+        contains('"unknown":42'),
+      );
+    });
+
+    test('game.edit：缓存外改动任一目标字段时整组跳过', () async {
+      final r = await run('game.edit', <String, Object?>{
+        'id': 'g1',
+        'summary': 'after',
+        'launchArgs': '-f',
+      });
+      await app.database.setGalgameCustomData('g1', '{"summary":"manual"}');
+      expect(await undo('game.edit', r), OpUndoStatus.superseded);
+      final row = (await app.database.getGalgame('g1'))!;
+      expect(row.launchArgs, '-f');
+      expect(row.customDataJson, '{"summary":"manual"}');
+    });
+
+    test('game.scrape.apply：按本次写入记账，响应前同 ID 再次写入也不会误撤', () async {
+      Future<OpUndoRecord> apply() => run(
+        'game.scrape.apply',
+        <String, Object?>{'id': 'g1', 'candidate': 'vndb:v1'},
+      );
+      final first = await apply();
+      expect(await undo('game.scrape.apply', first), OpUndoStatus.done);
+      expect(await app.repo.sourcesOf('g1'), isEmpty);
+      host.editAfterScrape = true;
+      final second = await apply();
+      expect(await undo('game.scrape.apply', second), OpUndoStatus.superseded);
+      expect(
+        (await app.repo.sourcesOf('g1')).single.dataJson,
+        contains('manual'),
+      );
+    });
+
+    test('game.rename：撤销载荷不能冒领其他字段', () async {
+      final r = await run('game.rename', <String, Object?>{
+        'id': 'g1',
+        'name': 'new',
+      });
+      (r.payload['key'] as Map)['keys'] = <String>['customName', 'summary'];
+      (r.payload['old'] as Map)['summary'] = 'injected';
+      (r.payload['new'] as Map)['summary'] = 'old summary';
+      expect(await undo('game.rename', r), OpUndoStatus.superseded);
+      expect(game().customData.name, 'new');
+      expect(game().customData.summary, 'old summary');
+    });
+
     test('game.play-status.set', () async {
       final GalgamePlayStatus before = game().playStatus;
       final GalgamePlayStatus target = GalgamePlayStatus.values.firstWhere(
@@ -581,6 +647,21 @@ void main() {
       expect(game().playStatus, target);
       expect(await undo('game.play-status.set', r), OpUndoStatus.done);
       expect(game().playStatus, before);
+    });
+
+    test('game.play-status.set：撤销离开已玩时恢复原完成时间', () async {
+      await app.database.setGalgamePlayStatus(
+        'g1',
+        GalgamePlayStatus.played.value,
+        now: 1234,
+      );
+      final r = await run('game.play-status.set', <String, Object?>{
+        'id': 'g1',
+        'status': 'playing',
+      });
+      expect((await app.database.getGalgame('g1'))!.completedAt, isNull);
+      expect(await undo('game.play-status.set', r), OpUndoStatus.done);
+      expect((await app.database.getGalgame('g1'))!.completedAt, 1234);
     });
 
     test('game.edit：设值 + 清空的字段都写回原值', () async {
@@ -616,7 +697,7 @@ void main() {
     });
   });
 
-  group('会话细项快照（读路由取旧值）', () {
+  group('会话细项快照（同一宿主内比较和写回）', () {
     test('game.thread.select：撤销选回原线程；被手动换过 → superseded', () async {
       final OpUndoRecord r = await run('game.thread.select', <String, Object?>{
         'key': 't2',
@@ -642,6 +723,13 @@ void main() {
       expect(host.state.boundWindow?.hwnd, 6);
       expect(await undo('game.window.bind', r), OpUndoStatus.done);
       expect(host.state.boundWindow?.hwnd, 5);
+    });
+
+    test('game.window.bind：异步查找旧窗口期间手动解绑，不覆盖', () async {
+      final r = await run('game.window.bind', <String, Object?>{'hwnd': 6});
+      host.onListWindows = () => host.bindWindow(null);
+      expect(await undo('game.window.bind', r), OpUndoStatus.superseded);
+      expect(host.state.boundWindow, isNull);
     });
 
     test('game.track.select / game.track.exclude（按 body 里的 ptr 取快照）', () async {
@@ -691,6 +779,27 @@ void main() {
       expect(await undo('game.ocr.region.set', r), OpUndoStatus.done);
       expect(host.state.ocrRegion, original);
       expect(host.state.ocrBinarize, isFalse);
+    });
+
+    test('game.ocr.region.set：只撤销二值化，之后用户重画的区域不受影响', () async {
+      host.state = host.state.copyWith(ocrRegion: GalOcrRegion.defaultDialogue);
+      final r = await run('game.ocr.region.set', <String, Object?>{
+        'binarize': true,
+      });
+      const manual = GalOcrRegion(left: 0.1, top: 0.2, width: 0.7, height: 0.5);
+      host.setOcrRegion(manual);
+      expect(await undo('game.ocr.region.set', r), OpUndoStatus.done);
+      expect(host.state.ocrRegion, manual);
+      expect(host.state.ocrBinarize, isFalse);
+    });
+
+    test('game.track.select：新会话即使使用一样的轨号也不可回写', () async {
+      final r = await run('game.track.select', <String, Object?>{'ptr': 88});
+      host.state = host.state.copyWith(
+        sessionStartedAt: DateTime.utc(2026, 12, 12),
+      );
+      expect(await undo('game.track.select', r), OpUndoStatus.superseded);
+      expect(host.state.selectedAudioSourcePtr, 88);
     });
 
     test('game.ocr.pause：撤销设回执行前；之后又手动改过 / 换了局 → superseded', () async {
@@ -804,6 +913,21 @@ void main() {
       expect(termOrder(), <String>['JMdict', 'Daijirin', 'Meikyo']);
       expect(byName()['Meikyo']!.isTermHidden, isFalse);
       expect(byName()['Meikyo']!.displayName, isNull);
+    });
+
+    test('dict.set：手动改名只跳过名字，仍还原启用状态', () async {
+      final OpUndoRecord r = await run('dict.set', <String, Object?>{
+        'name': 'Meikyo',
+        'enabled': false,
+        'displayName': '明鏡',
+      });
+      await invoker.invoke('dict.set', <String, Object?>{
+        'name': 'Meikyo',
+        'displayName': '手动',
+      });
+      expect(await undo('dict.set', r), OpUndoStatus.partial);
+      expect(byName()['Meikyo']!.displayName, '手动');
+      expect(byName()['Meikyo']!.isTermHidden, isFalse);
     });
 
     test('dict.set：执行后被手动重排 → superseded 且不覆盖', () async {

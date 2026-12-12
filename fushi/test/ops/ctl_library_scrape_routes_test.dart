@@ -132,7 +132,16 @@ void main() {
     expect(replaced['summary'], 'AI 写的', reason: '明确替换照写');
     expect(replaced['lockedFields'], <String>['summary'], reason: '锁不被脚本清掉');
 
-    await restoreItemScrapeState(ref.model, 'book:锁', before);
+    expect(
+      (await restoreItemScrapeState(
+        ref.model,
+        'book:锁',
+        before,
+        expected: await call('GET', 'book:锁'),
+        fields: itemScrapeOwnedFields,
+      )).status,
+      OpUndoStatus.done,
+    );
     final Map<String, Object?> undone =
         (await call('GET', 'book:锁'))['meta']! as Map<String, Object?>;
     expect(undone['summary'], '我写的');
@@ -158,7 +167,16 @@ void main() {
       body: <String, Object?>{'summary': 's', 'backdropPath': bg.path},
     );
     // 撤销 set：执行前没有资料也没有背景 → 两样都清掉。
-    await restoreItemScrapeState(ref.model, 'game:g1', before);
+    expect(
+      (await restoreItemScrapeState(
+        ref.model,
+        'game:g1',
+        before,
+        expected: await call('GET', 'game:g1'),
+        fields: itemScrapeOwnedFields,
+      )).status,
+      OpUndoStatus.done,
+    );
     final Map<String, Object?> undone = await call('GET', 'game:g1');
     expect(undone['meta'], isNull);
     expect(undone['images'], isEmpty);
@@ -174,6 +192,54 @@ void main() {
     // `files` 只增不改地保留（旧 CLI / AI 客户端读它）；文件由后台回收器删。
     expect(cleared['files'], isA<int>());
     expect(cleared['filesReclaimedAsync'], isTrue);
+  });
+
+  test('撤销保留之后单独编辑的字段和后来更换的附加图', () async {
+    await seedBook(db, '书');
+    await call(
+      'PUT',
+      'book:书',
+      body: <String, Object?>{'title': '原名', 'summary': '原简介'},
+    );
+    final Map<String, Object?> before = await call('GET', 'book:书');
+    final Map<String, Object?> written = await call(
+      'PUT',
+      'book:书',
+      body: <String, Object?>{'summary': '自动简介'},
+    );
+    final File bg = File(p.join(thumbs.path, 'later.gif'))
+      ..writeAsBytesSync(gif);
+    await call(
+      'PUT',
+      'book:书',
+      body: <String, Object?>{'title': '手工改名', 'backdropPath': bg.path},
+    );
+    expect(
+      (await restoreItemScrapeState(
+        ref.model,
+        'book:书',
+        before,
+        expected: written,
+        fields: itemScrapeOwnedFields,
+      )).status,
+      OpUndoStatus.done,
+    );
+    final Map<String, Object?> current = await call('GET', 'book:书');
+    expect((current['meta']! as Map)['title'], '手工改名');
+    expect((current['meta']! as Map)['summary'], '原简介');
+    expect(current['images'], hasLength(1));
+    await call('PUT', 'book:书', body: <String, Object?>{'summary': '手工简介'});
+    expect(
+      (await restoreItemScrapeState(
+        ref.model,
+        'book:书',
+        before,
+        expected: written,
+        fields: itemScrapeOwnedFields,
+      )).status,
+      OpUndoStatus.superseded,
+    );
+    expect(((await call('GET', 'book:书'))['meta']! as Map)['summary'], '手工简介');
   });
 
   test('拒绝：视频 422、条目不存在 404、坏评分 / 坏日期 400、相对路径 400、坏图 422', () async {

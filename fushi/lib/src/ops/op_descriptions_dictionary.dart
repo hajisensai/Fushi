@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 词典与 Anki 的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
@@ -113,16 +114,24 @@ List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-        'names': _stringList(result is Map ? result['added'] : null),
-      },
-      inverse: (Map<String, Object?> payload) async {
-        for (final String name in _stringList(payload['names'])) {
-          await _deleteDictionary(kit, name);
-        }
-        return null;
-      },
+    undo: opCustomUndo(
+      ownedFields: const <String>{'name', 'revision'},
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+          <String, Object?>{
+            'names': _stringList(result is Map ? result['added'] : null),
+            if (result is Map) 'addedRows': result['addedRows'],
+          },
+      restore: _dictionaryRestore((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        return _removeAdded(
+          kit,
+          _stringList(payload['names']),
+          payload['addedRows'],
+          fields,
+        );
+      }),
       describe: (Map<String, Object?> payload) =>
           _stringList(payload['names']).join(', '),
     ),
@@ -438,7 +447,21 @@ String _sectionOf(Map<String, Object?> dict, String field) =>
     ? 'kanji'
     : '${dict['type']}';
 
+ConditionalRestore _dictionaryRestore(
+  Future<OpUndoOutcome> Function(Map<String, Object?>, Set<String>) restore,
+) => ConditionalRestore(
+  (Map<String, Object?> payload, Set<String> fields) =>
+      DictionaryRepository.withMetadataWrite(() => restore(payload, fields)),
+);
+
 OpUndo _dictionarySetUndo(OpDescribeKit kit) => _keyedSnapshotUndo(
+  ownedFields: const <String>{
+    'enabled',
+    'customDisplayName',
+    'languageOverride',
+    'kanjiEnabled',
+    'orders',
+  },
   keyOf: (CtlCall call) async {
     final Map<String, Object?> target = _resolveDictionary(
       await _listDictionaries(kit),
@@ -446,6 +469,7 @@ OpUndo _dictionarySetUndo(OpDescribeKit kit) => _keyedSnapshotUndo(
     );
     return <String, Object?>{
       'name': target['name'],
+      'revision': target['revision'],
       'fields': _touchedDictionaryFields(call),
     };
   },
@@ -526,6 +550,10 @@ Map<String, Object?> _dictionarySnapshot(
   Map<String, Object?> key,
 ) {
   final Map<String, Object?> dict = _resolveDictionary(list, '${key['name']}');
+  if (dict['name'] != key['name'] ||
+      (key.containsKey('revision') && key['revision'] != dict['revision'])) {
+    throw const CtlFailure.notFound('原词典已被替换');
+  }
   final Map<String, Object?> out = <String, Object?>{};
   final Map<String, List<String>> orders = <String, List<String>>{};
   for (final String field in _stringList(key['fields'])) {
@@ -610,10 +638,45 @@ Future<void> _deleteDictionary(OpDescribeKit kit, String name) async {
 
 // ── dict.install / dict.job.cancel 的撤销 ─────────────────────────────────
 
-/// 安装的撤销：删掉「执行前不在、名字落在这次目标 key 名下」的词典（推荐词典按
-/// matchPrefix 认领已装词典，见 `isRecommendedDictionaryInstalled`）。任务还在跑
-/// 时报失败（先 dict.job.cancel），不去删半截。
+/// 只接受实际导入结果中的词典，真名必须相同，不能误匹配另一词典的显示名。
+Future<OpUndoOutcome> _removeAdded(
+  OpDescribeKit kit,
+  List<String> names,
+  Object? rows,
+  Set<String> fields,
+) async {
+  if (names.isEmpty) return const OpUndoOutcome.done();
+  final List<Map<String, Object?>> current = await _listDictionaries(kit);
+  final List<String> skipped = <String>[];
+  for (final String name in names) {
+    final Map<String, Object?>? row = current
+        .where((Map<String, Object?> item) => item['name'] == name)
+        .firstOrNull;
+    final Map? expected = rows is List
+        ? rows.whereType<Map>().where((Map r) => r['name'] == name).firstOrNull
+        : null;
+    if (row == null ||
+        !fields.contains('name') ||
+        (rows != null &&
+            (expected == null ||
+                fields.any((String field) => row[field] != expected[field])))) {
+      skipped.add(name);
+      continue;
+    }
+    await _deleteDictionary(kit, name);
+  }
+  if (skipped.isEmpty) return const OpUndoOutcome.done();
+  return skipped.length == names.length
+      ? const OpUndoOutcome.superseded()
+      : OpUndoOutcome.partial(skipped.join(', '));
+}
+
+Future<Object?> _dictionaryJob(OpDescribeKit kit) =>
+    kit.callRoute('GET', '/api/admin/dictionaries/job');
+
+/// 推荐词典任务异步返回，撤销只能认领该任务明确登记的新增词典。
 OpUndo _dictionaryInstallUndo(OpDescribeKit kit) => OpUndo(
+  ownedFields: const <String>{'name', 'revision'},
   capture: (CtlCall call) async => <String, Object?>{
     'before': <String>[
       for (final Map<String, Object?> d in await _listDictionaries(kit))
@@ -625,62 +688,88 @@ OpUndo _dictionaryInstallUndo(OpDescribeKit kit) => OpUndo(
       result is Map ? result['targets'] : null,
     );
     return OpUndoRecord(
-      payload: <String, Object?>{...before, 'keys': keys},
+      payload: <String, Object?>{
+        ...before,
+        'keys': keys,
+        if (result is Map) 'jobId': result['id'],
+        if (result is Map && result['finished'] == true)
+          'results': result['results'],
+      },
       after: keys.join(', '),
     );
   },
-  revert: (Map<String, Object?> payload) async {
-    try {
-      final Object? job = await kit.callRoute(
-        'GET',
-        '/api/admin/dictionaries/job',
-      );
-      if (job is Map && job['busy'] == true) {
-        return const OpUndoOutcome.failed('词典任务还在进行，先 dict.job.cancel 再撤销');
-      }
-      final Set<String> before = _stringList(payload['before']).toSet();
-      final List<String> keys = _stringList(payload['keys']);
-      final List<String> added = <String>[
-        for (final Map<String, Object?> d in await _listDictionaries(kit))
-          if (!before.contains('${d['name']}') &&
-              keys.any((String k) => '${d['name']}'.startsWith(k)))
-            '${d['name']}',
-      ];
-      if (added.isEmpty) {
-        return const OpUndoOutcome.superseded('这次安装的词典已不在');
-      }
-      for (final String name in added) {
-        await _deleteDictionary(kit, name);
-      }
-      return const OpUndoOutcome.done();
-    } on CtlFailure catch (failure) {
-      return OpUndoOutcome.failed(failure.message ?? failure.code);
+  restore: _dictionaryRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final Object? job = await _dictionaryJob(kit);
+    if (job is Map && job['busy'] == true) {
+      return const OpUndoOutcome.failed('词典任务还在进行，先 dict.job.cancel 再撤销');
     }
-  },
+    final Object? last = job is Map ? job['last'] : null;
+    final Object? results =
+        payload['results'] ??
+        (last is Map &&
+                last['finished'] == true &&
+                payload['jobId'] != null &&
+                last['id'] == payload['jobId']
+            ? last['results']
+            : null);
+    if (results is! List) {
+      return const OpUndoOutcome.superseded('无法确认原安装任务的新增词典');
+    }
+    final Set<String> prior = _stringList(payload['before']).toSet();
+    final List<Map> added = <Map>[
+      for (final Map item in results.whereType<Map>())
+        if (item['status'] == 'installed' && item['addedRows'] is List)
+          for (final Map row in (item['addedRows'] as List).whereType<Map>())
+            if (!prior.contains(row['name'])) row,
+    ];
+    return _removeAdded(
+      kit,
+      <String>[for (final Map row in added) '${row['name']}'],
+      added,
+      fields,
+    );
+  }),
 );
 
 /// 取消词典任务的撤销 = 按原目标重新发起（已完成的那几本在新任务里会被跳过）。
 /// 只有被取消的正是控制通道发起、尚未结束的那个任务时才能重发；app 内发起的任务
 /// 不在 `last` 里，撤销报失败。
 OpUndo _dictionaryJobCancelUndo(OpDescribeKit kit) => OpUndo(
+  ownedFields: const <String>{'cancelRequested'},
   capture: (CtlCall call) async {
-    final Object? job = await kit.callRoute(
-      'GET',
-      '/api/admin/dictionaries/job',
-    );
+    final Object? job = await _dictionaryJob(kit);
     final Object? last = job is Map ? job['last'] : null;
     final bool ours = last is Map && last['finished'] == false;
     return <String, Object?>{
       'restartable': ours,
+      if (ours) 'jobId': last['id'],
       if (ours) 'kind': last['kind'],
       if (ours) 'targets': _stringList(last['targets']),
     };
   },
   record: (CtlCall call, Map<String, Object?> before, Object? result) =>
       OpUndoRecord(payload: before, after: 'cancelled'),
-  revert: (Map<String, Object?> payload) async {
+  restore: _dictionaryRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
     if (payload['restartable'] != true) {
       return const OpUndoOutcome.failed('被取消的任务不是控制通道发起的，请在词典页重新开始');
+    }
+    final Object? job = await _dictionaryJob(kit);
+    final Object? last = job is Map ? job['last'] : null;
+    if (!fields.contains('cancelRequested') ||
+        job is! Map ||
+        job['busy'] == true ||
+        last is! Map ||
+        payload['jobId'] == null ||
+        last['id'] != payload['jobId'] ||
+        last['kind'] != payload['kind'] ||
+        !OpDescribeKit.sameJson(last['targets'], payload['targets'])) {
+      return const OpUndoOutcome.superseded();
     }
     try {
       await kit.callRoute(
@@ -694,7 +783,7 @@ OpUndo _dictionaryJobCancelUndo(OpDescribeKit kit) => OpUndo(
     } on CtlFailure catch (failure) {
       return OpUndoOutcome.failed(failure.message ?? failure.code);
     }
-  },
+  }),
 );
 
 List<String> _stringList(Object? raw) => <String>[
@@ -704,11 +793,15 @@ List<String> _stringList(Object? raw) => <String>[
 // ── 通用：带键的快照撤销（同 op_descriptions_games.dart，见回报：候选提进 kit）──
 
 OpUndo _keyedSnapshotUndo({
+  required Set<String> ownedFields,
   required Future<Map<String, Object?>> Function(CtlCall call) keyOf,
   required Future<Object?> Function(Map<String, Object?> key) read,
   required Future<void> Function(Map<String, Object?> key, Object? old) write,
   required Object? Function(CtlCall call, Object? old, Object? result) newValue,
 }) => OpUndo(
+  ownedFields: ownedFields,
+  aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
+      DictionaryRepository.withMetadataWrite(run),
   capture: (CtlCall call) async {
     final Map<String, Object?> key = await keyOf(call);
     return <String, Object?>{'key': key, 'old': await read(key)};
@@ -721,22 +814,37 @@ OpUndo _keyedSnapshotUndo({
       after: _display(after),
     );
   },
-  revert: (Map<String, Object?> payload) async {
+  restore: _dictionaryRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
     final Map<String, Object?> key = Map<String, Object?>.from(
-      payload['key'] as Map? ?? const <String, Object?>{},
+      payload['key'] as Map,
     );
-    try {
-      if (!OpDescribeKit.sameJson(await read(key), payload['new'])) {
-        return const OpUndoOutcome.superseded();
+    final Map previous = payload['old'] as Map;
+    final Map expected = payload['new'] as Map;
+    final Map current = await read(key) as Map;
+    final Map<String, Object?> patch = <String, Object?>{};
+    final List<String> skipped = <String>[];
+    for (final String field in fields) {
+      if (!current.containsKey(field) ||
+          !previous.containsKey(field) ||
+          !expected.containsKey(field)) {
+        continue;
       }
-      await write(key, payload['old']);
-      return const OpUndoOutcome.done();
-    } on CtlFailure catch (failure) {
-      return failure.status == 404
-          ? OpUndoOutcome.superseded(failure.message)
-          : OpUndoOutcome.failed(failure.message ?? failure.code);
+      if (OpDescribeKit.sameJson(previous[field], expected[field])) continue;
+      if (!OpDescribeKit.sameJson(current[field], expected[field])) {
+        skipped.add(field);
+        continue;
+      }
+      patch[field] = previous[field];
     }
-  },
+    if (patch.isNotEmpty) await write(key, patch);
+    if (skipped.isEmpty) return const OpUndoOutcome.done();
+    return patch.isEmpty
+        ? const OpUndoOutcome.superseded()
+        : OpUndoOutcome.partial(skipped.join(', '));
+  }),
 );
 
 String? _display(Object? value) {

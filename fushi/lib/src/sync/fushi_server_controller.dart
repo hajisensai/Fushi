@@ -493,6 +493,18 @@ class FushiSyncServerController extends ChangeNotifier {
   /// future，而不是各干各的。
   Future<FushiServerStartOutcome>? _starting;
 
+  // 同一个控制器内每次起停都使已有凭据失效。进程重启后的控制器从新的时刻起算。
+  int _hostRevision = DateTime.now().microsecondsSinceEpoch;
+  int _stopping = 0;
+  int get hostRevision => _hostRevision;
+
+  bool canRestoreHosting(Object? revision, Object? running) =>
+      !_disposed &&
+      _starting == null &&
+      _stopping == 0 &&
+      revision == _hostRevision &&
+      isRunning == running;
+
   /// 在飞那次启动**落地**的信号：不论成败都正常完成，只给 [stop] 排序用（它要等启动落地再拆，
   /// 但启动的失败归 [start] 的调用方处理，不该在停机路径上被接住吞掉）。
   Future<void>? _startSettled;
@@ -778,6 +790,7 @@ class FushiSyncServerController extends ChangeNotifier {
     // BUG-1551：已有一次启动在飞就并到它上面，绝不并发起第二个 server 去抢端口。
     final Future<FushiServerStartOutcome>? inFlight = _starting;
     if (inFlight != null) return inFlight;
+    _hostRevision++;
     final Future<FushiServerStartOutcome> started = _start();
     final Completer<void> settled = Completer<void>();
     _starting = started;
@@ -1140,6 +1153,16 @@ class FushiSyncServerController extends ChangeNotifier {
   /// toggled it off); an app-exit/transient stop leaves the flag untouched so a
   /// future launch restores hosting.
   Future<void> stop({bool persistDisabled = false}) async {
+    _hostRevision++;
+    _stopping++;
+    try {
+      await _stopHosting(persistDisabled: persistDisabled);
+    } finally {
+      _stopping--;
+    }
+  }
+
+  Future<void> _stopHosting({required bool persistDisabled}) async {
     // BUG-1551：先让在飞的那次启动落地，再拆。否则「拨开→立刻拨关」会是：stop 看到
     // `_server == null` 空转并写 serverEnabled=false，随后 start 落地绑上端口并把
     // 意图改写回 true —— 开关显示关闭、host 却在跑并对外广播，下次启动还自动开。

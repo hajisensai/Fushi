@@ -184,6 +184,27 @@ pub unsafe extern "C" fn fwc_adblock_set_allowlist(
     })
 }
 
+/// 条件还原一项设置。成功返回新快照，冲突返回 false，非法输入返回 NULL。
+///
+/// # Safety
+/// `request` 指向 `request_len` 个 JSON 字节，其余同 `fwc_adblock_snapshot`。
+#[no_mangle]
+pub unsafe extern "C" fn fwc_adblock_restore_if_current(
+    core: *const AdblockCore,
+    request: *const u8,
+    request_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    guarded(core, out_len, |c| {
+        let Ok(change) = serde_json::from_slice(bytes_in(request, request_len)) else {
+            set_last_error("invalid adblock restore request".into());
+            return Vec::new();
+        };
+        let result = c.restore_if_current(change).unwrap_or(Value::Bool(false));
+        serde_json::to_vec(&result).unwrap_or_default()
+    })
+}
+
 /// 开始同步，返回取数计划 `{"run":b,"fetch":[{"id","url","etag","lastModified"}]}`。
 ///
 /// # Safety

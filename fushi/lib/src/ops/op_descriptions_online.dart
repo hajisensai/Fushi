@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi/src/ops/ctl_online_support.dart';
+import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/models/store_compliance.dart';
@@ -302,7 +304,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/sources/:sourceId/settings',
       summary:
           'Enable / disable or pin / unpin one online source (give at least one). '
-          'Undo restores the previous enabled and pinned state.',
+          'Undo restores only the source settings changed by this call.',
       risk: OpRisk.write,
       params: const <OpParam>[
         _sourceIdAny,
@@ -461,7 +463,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       pattern: '/api/admin/playback/control',
       summary:
           'Pause / resume / toggle playback or jump to the next / previous cue. '
-          'Undo returns to the previous position and play state.',
+          'Undo restores only the affected position or play state.',
       risk: OpRisk.write,
       params: const <OpParam>[
         OpParam.string(
@@ -472,7 +474,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         ),
         _target,
       ],
-      undo: u.playbackPositionUndo(),
+      undo: u.playbackPositionUndo(control: true),
     ),
     OpDescription(
       id: 'playback.seek',
@@ -494,7 +496,7 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         ),
         _target,
       ],
-      undo: u.playbackPositionUndo(),
+      undo: u.playbackPositionUndo(control: false),
     ),
     OpDescription(
       id: 'playback.rate',
@@ -620,14 +622,31 @@ class _OnlineUndo {
 
   final OpDescribeKit kit;
 
+  ConditionalRestore _guarded(
+    Future<OpUndoOutcome> Function(Map<String, Object?>, Set<String>) restore, {
+    String? queue,
+  }) => ConditionalRestore((Map<String, Object?> payload, Set<String> fields) {
+    final Object? rawKind = payload['kind'] ?? _map(payload['body'])['kind'];
+    final String key = queue ?? parseOnlineSourceKind('$rawKind').name;
+    return onlineWriteGate.runAllReentrant(<String>{
+      key,
+      if (fields.contains('jobIds') && key == 'manga') 'mangaDownloads',
+      if (fields.contains('taskIds') && key == 'anime')
+        for (final String id in opUndoStrings(payload['taskIds']))
+          'episode:$id',
+    }, () => restore(payload, fields));
+  });
+
   /// 带 body 作用域的快照撤销（见 [_Scope]）。撤销前当前值已不是执行结果 →
   /// superseded，不覆盖用户的手动修改。
   OpUndo scopedSnapshot({
+    required Set<String> ownedFields,
     required List<String> scope,
     required Future<Object?> Function(_Scope s) read,
     required Future<void> Function(_Scope s, Object? old) write,
     required Object? Function(CtlCall call, Object? result) newValue,
   }) => OpUndo(
+    ownedFields: ownedFields,
     capture: (CtlCall call) async {
       final _Scope s = (
         params: Map<String, String>.of(call.params),
@@ -645,12 +664,19 @@ class _OnlineUndo {
     record: (CtlCall call, Map<String, Object?> before, Object? result) {
       final Object? after = newValue(call, result);
       return OpUndoRecord(
-        payload: <String, Object?>{...before, 'new': after},
+        payload: <String, Object?>{
+          ...before,
+          'new': after,
+          'changed': <String>[
+            for (final String field in ownedFields)
+              if (call.body.containsKey(field)) field,
+          ],
+        },
         before: _show(before['old']),
         after: _show(after),
       );
     },
-    revert: (Map<String, Object?> payload) async {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
       final _Scope s = (
         params: <String, String>{
           for (final MapEntry<String, Object?> e in _map(
@@ -661,15 +687,45 @@ class _OnlineUndo {
         body: _map(payload['body']),
       );
       try {
-        if (!OpDescribeKit.sameJson(await read(s), payload['new'])) {
+        final Object? current = await read(s);
+        if (fields.length > 1) {
+          final Map<String, Object?> old = _map(payload['old']);
+          final Map<String, Object?> expected = _map(payload['new']);
+          final Map<String, Object?> patch = <String, Object?>{};
+          final List<String> skipped = <String>[];
+          for (final String field in fields) {
+            if (payload['changed'] is List &&
+                !(payload['changed'] as List).contains(field)) {
+              continue;
+            }
+            if (old[field] is! bool ||
+                expected[field] is! bool ||
+                old[field] == expected[field]) {
+              continue;
+            }
+            if (_map(current)[field] != expected[field]) {
+              skipped.add(field);
+            } else {
+              patch[field] = old[field];
+            }
+          }
+          if (patch.isNotEmpty) await write(s, patch);
+          if (skipped.isEmpty) return const OpUndoOutcome.done();
+          return patch.isEmpty
+              ? const OpUndoOutcome.superseded()
+              : OpUndoOutcome.partial(skipped.join(', '));
+        }
+        if (!OpDescribeKit.sameJson(current, payload['new'])) {
           return const OpUndoOutcome.superseded();
         }
-        await write(s, payload['old']);
+        if (!OpDescribeKit.sameJson(payload['old'], payload['new'])) {
+          await write(s, payload['old']);
+        }
         return const OpUndoOutcome.done();
       } on CtlFailure catch (failure) {
         return _failure(failure);
       }
-    },
+    }),
   );
 
   Future<List<String>> _repoUrls(Object? kind) async => <String>[
@@ -684,71 +740,59 @@ class _OnlineUndo {
       '${row['url']}',
   ];
 
-  /// 添加仓库的撤销：删掉这次新出现的那个仓库。仓库地址可能被规范化（LNReader
-  /// 补 `/`、Mihon 用索引里的 indexUrl），所以按「执行前后差集」找，原样命中优先。
+  /// 只认写入当时登记的规范 URL。旧记录没有该字段时也绝不猜测后来新增的仓库。
   OpUndo repoAddUndo() => OpUndo(
+    ownedFields: const <String>{'url'},
     capture: (CtlCall call) async => <String, Object?>{
       'kind': call.body['kind'],
       'url': call.body['url'],
       'before': await _repoUrls(call.body['kind']),
     },
     record: (CtlCall call, Map<String, Object?> before, Object? result) =>
-        OpUndoRecord(payload: before, after: '${before['url']}'),
-    revert: (Map<String, Object?> payload) async {
-      try {
-        final String url = '${payload['url']}';
-        final Set<String> before = <String>{
-          for (final Object? u
-              in payload['before'] as List? ?? const <Object?>[])
-            '$u',
-        };
-        if (before.contains(url)) {
-          return const OpUndoOutcome.done('repository existed before; kept');
-        }
-        final List<String> added = <String>[
-          for (final String u in await _repoUrls(payload['kind']))
-            if (!before.contains(u)) u,
-        ];
-        final String? target = added.contains(url)
-            ? url
-            : (added.length == 1 ? added.single : null);
-        if (target == null) {
-          return added.isEmpty
-              ? const OpUndoOutcome.superseded('repository already removed')
-              : OpUndoOutcome.failed(
-                  'cannot tell which new repository to remove: ${added.join(', ')}',
-                );
-        }
-        await kit.callRoute(
-          'DELETE',
-          '/api/admin/extensions/repos',
-          body: <String, Object?>{
-            'kind': payload['kind'],
-            'url': target,
-            'confirm': true,
+        OpUndoRecord(
+          payload: <String, Object?>{
+            ...before,
+            if (_map(result).containsKey('addedUrl'))
+              'addedUrl': _map(result)['addedUrl'],
           },
-        );
-        return const OpUndoOutcome.done();
-      } on CtlFailure catch (failure) {
-        return _failure(failure);
+          after: '${before['url']}',
+        ),
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
+      final Object? url = payload.containsKey('addedUrl')
+          ? payload['addedUrl']
+          : payload[fields.single];
+      if (url == null || (payload['before'] as List?)?.contains(url) == true) {
+        return const OpUndoOutcome.done('repository existed before; kept');
       }
-    },
+      if (!(await _repoUrls(payload['kind'])).contains(url)) {
+        return const OpUndoOutcome.superseded();
+      }
+      await kit.callRoute(
+        'DELETE',
+        '/api/admin/extensions/repos',
+        body: <String, Object?>{
+          'kind': payload['kind'],
+          'url': url,
+          'confirm': true,
+        },
+      );
+      return const OpUndoOutcome.done();
+    }),
   );
 
   /// 删除仓库的撤销：把同一地址加回去（明文 http 地址当初就被用户信任过，按原
   /// scheme 放行）。仓库此时已在 → superseded。
-  OpUndo repoRemoveUndo() => kit.inverseRouteUndo(
-    payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-      'kind': call.body['kind'],
-      'url': call.body['url'],
-    },
+  OpUndo repoRemoveUndo() => opCustomUndo(
+    ownedFields: const <String>{'url'},
+    payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+        <String, Object?>{'kind': call.body['kind'], 'url': call.body['url']},
     describe: (Map<String, Object?> payload) => 'removed ${payload['url']}',
-    inverse: (Map<String, Object?> payload) async {
-      final String url = '${payload['url']}';
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
+      final String url = '${payload[fields.single]}';
       if ((await _repoUrls(payload['kind'])).contains(url)) {
         throw CtlFailure.notFound('repository $url is back already');
       }
-      return kit.callRoute(
+      await kit.callRoute(
         'POST',
         '/api/admin/extensions/repos',
         body: <String, Object?>{
@@ -757,7 +801,8 @@ class _OnlineUndo {
           if (Uri.tryParse(url)?.scheme == 'http') 'allowInsecure': true,
         },
       );
-    },
+      return const OpUndoOutcome.done();
+    }),
   );
 
   Future<Map<String, Object?>?> _installed(Object? kind, String id) async {
@@ -777,6 +822,7 @@ class _OnlineUndo {
   /// 安装的撤销：卸载（保留数据的那条）。执行前已装着（覆盖安装 / 升级）就不卸——
   /// 旧版本取不回来，卸掉反而比执行前更糟。
   OpUndo extensionInstallUndo() => OpUndo(
+    ownedFields: const <String>{'id', 'version'},
     capture: (CtlCall call) async {
       final String id = '${call.body['id']}';
       final Map<String, Object?>? row = await _installed(call.body['kind'], id);
@@ -789,13 +835,16 @@ class _OnlineUndo {
     },
     record: (CtlCall call, Map<String, Object?> before, Object? result) =>
         OpUndoRecord(
-          payload: before,
+          payload: <String, Object?>{
+            ...before,
+            'installedVersion': _map(result)['version'],
+          },
           before: before['wasInstalled'] == true
               ? '${before['id']} ${before['version']}'
               : null,
           after: '${before['id']} ${_map(result)['version'] ?? ''}'.trim(),
         ),
-    revert: (Map<String, Object?> payload) async {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
       if (payload['wasInstalled'] == true) {
         return OpUndoOutcome.failed(
           '${payload['id']} was installed before (version '
@@ -804,7 +853,14 @@ class _OnlineUndo {
       }
       try {
         final String id = '${payload['id']}';
-        if (await _installed(payload['kind'], id) == null) {
+        final Map<String, Object?>? row = await _installed(payload['kind'], id);
+        if (row != null &&
+            fields.contains('version') &&
+            payload['installedVersion'] != null &&
+            row['version'] != payload['installedVersion']) {
+          return const OpUndoOutcome.superseded('extension was upgraded');
+        }
+        if (row == null) {
           return const OpUndoOutcome.superseded('already uninstalled');
         }
         await kit.callRoute(
@@ -817,7 +873,7 @@ class _OnlineUndo {
       } on CtlFailure catch (failure) {
         return _failure(failure);
       }
-    },
+    }),
   );
 
   /// 卸载的撤销：从同一仓库重装同一版本（数据卸载时保留着，重装即接回），执行前
@@ -830,6 +886,7 @@ class _OnlineUndo {
   /// 撤销点击确认的是「装回原来那个」，不是信任一个新签名者。
   /// 仓库已不提供该扩展、版本变了、或别的仓库会让安装路由选中另一版本 → failed。
   OpUndo extensionRemoveUndo() => OpUndo(
+    ownedFields: const <String>{'id', 'version', 'enabled'},
     capture: (CtlCall call) async {
       final Object? kind = call.body['kind'];
       final String id = call.params['id']!;
@@ -862,7 +919,7 @@ class _OnlineUndo {
           before: '${before['id']} ${before['version'] ?? ''}'.trim(),
           after: 'uninstalled (data kept)',
         ),
-    revert: (Map<String, Object?> payload) async {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
       final Object? kind = payload['kind'];
       final String id = '${payload['id']}';
       final String? version = payload['version'] as String?;
@@ -913,7 +970,7 @@ class _OnlineUndo {
           '/api/admin/extensions/install',
           body: <String, Object?>{'kind': kind, 'id': id},
         );
-        if (payload['enabled'] == false) {
+        if (fields.contains('enabled') && payload['enabled'] == false) {
           await kit.callRoute(
             'POST',
             '/api/admin/extensions/:id/enabled',
@@ -925,10 +982,11 @@ class _OnlineUndo {
       } on CtlFailure catch (failure) {
         return OpUndoOutcome.failed(failure.message ?? failure.code);
       }
-    },
+    }),
   );
 
   OpUndo extensionEnabledUndo() => scopedSnapshot(
+    ownedFields: const <String>{'enabled'},
     scope: const <String>['kind'],
     read: (_Scope s) async {
       final Map<String, Object?>? row = await _installed(
@@ -970,6 +1028,7 @@ class _OnlineUndo {
   }
 
   OpUndo sourceSettingsUndo() => scopedSnapshot(
+    ownedFields: const <String>{'enabled', 'pinned'},
     scope: const <String>['kind'],
     read: (_Scope s) async {
       final Map<String, Object?> row = await _sourceRow(
@@ -977,7 +1036,7 @@ class _OnlineUndo {
         s.params['sourceId']!,
       );
       return <String, Object?>{
-        'enabled': row['enabled'] == true,
+        'enabled': (row['sourceEnabled'] ?? row['enabled']) == true,
         'pinned': row['pinned'] == true,
       };
     },
@@ -987,11 +1046,7 @@ class _OnlineUndo {
         'POST',
         '/api/admin/sources/:sourceId/settings',
         params: s.params,
-        body: <String, Object?>{
-          'kind': s.body['kind'],
-          'enabled': value['enabled'] == true,
-          'pinned': value['pinned'] == true,
-        },
+        body: <String, Object?>{'kind': s.body['kind'], ...value},
       );
     },
     newValue: (CtlCall call, Object? result) => <String, Object?>{
@@ -1003,6 +1058,11 @@ class _OnlineUndo {
   static Map<String, Object?>? _preference(Object? response, String key) {
     for (final Map<String, Object?> p in _rows(response, 'preferences')) {
       if ('${p['key']}' == key) {
+        if (_looksLikeCredential(p)) {
+          throw const CtlFailure.rejected(
+            'Credential preferences cannot be recorded',
+          );
+        }
         return <String, Object?>{'kind': p['kind'], 'value': p['value']};
       }
     }
@@ -1029,6 +1089,7 @@ class _OnlineUndo {
   }
 
   OpUndo sourcePreferenceUndo() => scopedSnapshot(
+    ownedFields: const <String>{'value'},
     scope: const <String>['kind', 'key'],
     read: (_Scope s) async {
       final String key = '${s.body['key']}';
@@ -1042,14 +1103,6 @@ class _OnlineUndo {
         key,
       );
       if (pref == null) throw CtlFailure.notFound('preference $key is gone');
-      // 撤销快照只在 AI 路径上抓：凭据类偏好（登录密码 / token）AI 不可写，旧值也
-      // 不该进本机操作记录（spec §4.3）。CLI 不经这里，照常可改。
-      if (_looksLikeCredential(pref)) {
-        throw const CtlFailure.rejected(
-          'This preference looks like a credential; the user must change it in '
-          'the source settings dialog.',
-        );
-      }
       return pref;
     },
     write: (_Scope s, Object? old) async {
@@ -1068,97 +1121,84 @@ class _OnlineUndo {
         _preference(result, '${call.body['key']}'),
   );
 
-  /// 库列表里某个种类的全部条目键；库页被关掉（hiddenKinds）时返回 null = 不知道。
-  Future<List<String>?> _libraryKeys(String libraryKind) async {
-    try {
-      final Object? listed = await kit.callRoute(
-        'GET',
-        '/api/admin/library/items',
-        body: <String, Object?>{'kind': libraryKind},
-      );
-      if (_map(listed)['hiddenKinds'] is List &&
-          (_map(listed)['hiddenKinds'] as List).isNotEmpty) {
-        return null;
-      }
-      return <String>[
-        for (final Map<String, Object?> row in _rows(listed, 'items'))
-          '${row['key']}',
-      ];
-    } on CtlFailure {
-      return null;
-    }
-  }
-
-  static String? _libraryKindOf(Object? kind) => switch ('$kind') {
-    'manga' => 'manga',
-    'novel' => 'book',
-    _ => null,
-  };
-
-  /// 删掉这次新进书架的条目：执行前就在 / 不知道执行前在不在 → 不动；之后被打开读过
-  /// （有进度或读完）→ superseded。
+  /// 无插入回执的旧操作无法证明创建过这本书。没有证据时保留条目。
   Future<OpUndoOutcome> _removeCreatedShelfBook(
-    String? bookKey,
-    List<String>? before,
+    Object? bookKey,
+    Map<String, Object?> receipt,
   ) async {
-    if (bookKey == null || bookKey.isEmpty) {
-      return const OpUndoOutcome.failed('no bookKey recorded');
+    if (receipt['created'] == false) {
+      return const OpUndoOutcome.done('no new shelf item; kept');
+    }
+    final Object? uid = receipt['bookUid'];
+    final Object? importedAt = receipt['importedAt'];
+    if (bookKey is! String ||
+        bookKey.isEmpty ||
+        receipt['created'] != true ||
+        uid is! String ||
+        uid.isEmpty ||
+        importedAt is! int) {
+      return const OpUndoOutcome.superseded('无法确认本次新建的书籍，已保留');
     }
     final String key = 'book:$bookKey';
-    if (before == null || before.contains(key)) {
-      return const OpUndoOutcome.done('was on the shelf before; kept');
-    }
     final Object? item = await kit.callRoute(
       'GET',
       '/api/admin/library/items/:key',
       params: <String, String>{'key': key},
     );
     final Object? percent = _map(item)['percent'];
-    if (_map(item)['completed'] == true || (percent is num && percent > 0)) {
-      return const OpUndoOutcome.superseded('opened since; kept');
+    if (_map(item)['bookUid'] != uid ||
+        _map(item)['importedAt'] != importedAt ||
+        _map(item)['audiobookKey'] != null ||
+        _map(item)['completed'] == true ||
+        (percent is num && percent > 0)) {
+      return const OpUndoOutcome.superseded('book has changed; kept');
     }
     await kit.callRoute(
       'DELETE',
       '/api/admin/library/items/:key',
       params: <String, String>{'key': key},
-      body: const <String, Object?>{'confirm': true},
+      body: <String, Object?>{
+        'confirm': true,
+        'ifUnread': true,
+        'ifImportedAt': importedAt,
+        'ifBookUid': uid,
+      },
     );
     return const OpUndoOutcome.done();
   }
 
   OpUndo sourceAddUndo() => OpUndo(
+    ownedFields: const <String>{'bookKey'},
     capture: (CtlCall call) async {
-      final String? libraryKind = _libraryKindOf(call.body['kind']);
-      return <String, Object?>{
-        'kind': call.body['kind'],
-        if (libraryKind != null) 'before': await _libraryKeys(libraryKind),
-      };
+      final String kind = parseOnlineSourceKind(call.optString('kind')).name;
+      return <String, Object?>{'kind': kind};
     },
     record: (CtlCall call, Map<String, Object?> before, Object? result) =>
         OpUndoRecord(
           payload: <String, Object?>{
             ...before,
             'bookKey': _map(result)['bookKey'],
+            'created': _map(result)['created'],
+            'bookUid': _map(result)['bookUid'],
+            'importedAt': _map(result)['importedAt'],
             'title': _map(result)['title'],
           },
           after: '${_map(result)['title'] ?? ''}',
         ),
-    revert: (Map<String, Object?> payload) async {
-      if (_libraryKindOf(payload['kind']) == null) {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
+      if (!fields.contains('bookKey') ||
+          !const <String>{'manga', 'novel'}.contains(payload['kind'])) {
         return const OpUndoOutcome.failed(
           'anime episodes added to the video library are not tracked by id; '
           'remove them from the video library',
         );
       }
       try {
-        return await _removeCreatedShelfBook(
-          payload['bookKey'] as String?,
-          (payload['before'] as List?)?.map((Object? k) => '$k').toList(),
-        );
+        return await _removeCreatedShelfBook(payload['bookKey'], payload);
       } on CtlFailure catch (failure) {
         return _failure(failure);
       }
-    },
+    }),
   );
 
   Future<List<String>> _mangaJobIds() async => <String>[
@@ -1176,13 +1216,13 @@ class _OnlineUndo {
   ///   再删这次新进书架的条目；
   /// - anime：未完成的剧集任务暂停后连 `.part` 放弃；已下完的保留并在消息里说明。
   OpUndo sourceDownloadUndo() => OpUndo(
+    ownedFields: const <String>{'bookKey', 'status', 'jobIds', 'taskIds'},
     capture: (CtlCall call) async {
-      final String kind = '${call.body['kind']}';
+      final String kind = parseOnlineSourceKind(call.optString('kind')).name;
       if (kind != 'manga') return <String, Object?>{'kind': kind};
       return <String, Object?>{
         'kind': kind,
         'jobsBefore': await _mangaJobIds(),
-        'before': await _libraryKeys('manga'),
       };
     },
     record: (CtlCall call, Map<String, Object?> before, Object? result) {
@@ -1191,15 +1231,20 @@ class _OnlineUndo {
         payload: <String, Object?>{
           ...before,
           'bookKey': r['bookKey'],
+          'created': r['created'],
+          'bookUid': r['bookUid'],
+          'importedAt': r['importedAt'],
           'jobIds': r['jobIds'],
+          'jobCreatedAt': r['jobCreatedAt'],
           'taskId': r['id'],
           'taskIds': r['taskIds'],
         },
         after: '${r['title'] ?? ''}',
       );
     },
-    revert: (Map<String, Object?> payload) async {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
       try {
+        if (!fields.contains('status')) return const OpUndoOutcome.superseded();
         switch ('${payload['kind']}') {
           case 'novel':
             return await _revertNovelDownload('${payload['taskId']}');
@@ -1215,7 +1260,7 @@ class _OnlineUndo {
       } on CtlFailure catch (failure) {
         return _failure(failure);
       }
-    },
+    }),
   );
 
   Future<OpUndoOutcome> _revertNovelDownload(String taskId) async {
@@ -1235,10 +1280,7 @@ class _OnlineUndo {
         );
         return const OpUndoOutcome.done('cancel requested');
       case 'done':
-        return _removeCreatedShelfBook(
-          task['resultKey'] as String?,
-          const <String>[],
-        );
+        return _removeCreatedShelfBook(task['resultKey'], task);
       default:
         return const OpUndoOutcome.done();
     }
@@ -1253,11 +1295,14 @@ class _OnlineUndo {
           in payload['jobsBefore'] as List? ?? const <Object?>[])
         '$id',
     };
-    // 升级前落盘的撤销记录没有 jobIds（当时的回包不带）：只剩「执行前不存在」
-    // 这一个判据可用。
     final Set<String>? queuedHere = (payload['jobIds'] as List?)
         ?.map((Object? id) => '$id')
         .toSet();
+    if (queuedHere == null) {
+      return const OpUndoOutcome.superseded('无法确认本次入队的任务');
+    }
+    final Map<String, Object?> created = _map(payload['jobCreatedAt']);
+    bool changed = false;
     for (final Map<String, Object?> job in _rows(
       await kit.callRoute(
         'GET',
@@ -1268,7 +1313,11 @@ class _OnlineUndo {
     )) {
       final String id = '${job['id']}';
       if (before.contains(id)) continue;
-      if (queuedHere != null && !queuedHere.contains(id)) continue;
+      if (!queuedHere.contains(id)) continue;
+      if (created.containsKey(id) && created[id] != job['createdAt']) {
+        changed = true;
+        continue;
+      }
       final Map<String, String> params = <String, String>{'id': id};
       if (job['status'] == 'queued' || job['status'] == 'running') {
         await kit.callRoute(
@@ -1284,10 +1333,8 @@ class _OnlineUndo {
         body: const <String, Object?>{'confirm': true},
       );
     }
-    return _removeCreatedShelfBook(
-      bookKey,
-      (payload['before'] as List?)?.map((Object? k) => '$k').toList(),
-    );
+    if (changed) return const OpUndoOutcome.partial('同名任务已被替换，保留新任务及书架条目');
+    return _removeCreatedShelfBook(bookKey, payload);
   }
 
   Future<OpUndoOutcome> _revertEpisodeDownloads(List<String> ids) async {
@@ -1322,7 +1369,11 @@ class _OnlineUndo {
         'DELETE',
         '/api/admin/online/episode-downloads/:id',
         params: params,
-        body: const <String, Object?>{'confirm': true, 'deleteFiles': true},
+        body: const <String, Object?>{
+          'confirm': true,
+          'deleteFiles': true,
+          'unfinishedOnly': true,
+        },
       );
     }
     return kept.isEmpty
@@ -1340,24 +1391,50 @@ class _OnlineUndo {
     ),
   );
 
+  static Map<String, Object?> _playbackGuard(
+    Map<String, Object?> status,
+    String field,
+  ) => <String, Object?>{
+    'kind': status['kind'],
+    'bookUid': status['bookUid'],
+    'bookKey': status['bookKey'],
+    field: status[field],
+  };
+
   /// 播放器身份：视频看 bookUid，有声书看 bookKey。
   static String _identity(Map<String, Object?> status) =>
       '${status['kind']}:${status['bookUid'] ?? status['bookKey'] ?? ''}';
 
   /// 控制 / 跳转的撤销：回到执行前的位置与播放状态。换了视频 / 书 → superseded。
-  OpUndo playbackPositionUndo() => OpUndo(
+  OpUndo playbackPositionUndo({required bool control}) => OpUndo(
+    aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
+        onlineWriteGate.runReentrant('playback', run),
+    ownedFields: control
+        ? const <String>{'positionMs', 'playing'}
+        : const <String>{'positionMs'},
     capture: (CtlCall call) async => <String, Object?>{
       'status': await _playback(call.body['target']),
     },
     record: (CtlCall call, Map<String, Object?> before, Object? result) {
       final Map<String, Object?> status = _map(before['status']);
       return OpUndoRecord(
-        payload: before,
+        payload: <String, Object?>{
+          ...before,
+          'field':
+              control &&
+                  !const <String>{'next', 'prev'}.contains(call.body['action'])
+              ? 'playing'
+              : 'positionMs',
+          'new': <String, Object?>{
+            'positionMs': _map(result)['positionMs'],
+            'playing': _map(result)['playing'],
+          },
+        },
         before: '${status['positionMs']} ms',
         after: '${_map(result)['positionMs']} ms',
       );
     },
-    revert: (Map<String, Object?> payload) async {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
       final Map<String, Object?> old = _map(payload['status']);
       if (old['active'] != true || old['positionMs'] is! num) {
         return const OpUndoOutcome.failed('nothing was playing');
@@ -1368,20 +1445,29 @@ class _OnlineUndo {
         if (now['active'] != true || _identity(now) != _identity(old)) {
           return const OpUndoOutcome.superseded('a different item is playing');
         }
-        await kit.callRoute(
-          'POST',
-          '/api/admin/playback/seek',
-          body: <String, Object?>{
-            'target': target,
-            'seconds': (old['positionMs']! as num) / 1000,
-          },
-        );
-        if (now['playing'] != old['playing']) {
+        final String field = '${payload['field']}';
+        if (!fields.contains(field) ||
+            _map(payload['new'])[field] != now[field]) {
+          return const OpUndoOutcome.superseded();
+        }
+        if (now[field] == old[field]) return const OpUndoOutcome.done();
+        if (field == 'positionMs') {
+          await kit.callRoute(
+            'POST',
+            '/api/admin/playback/seek',
+            body: <String, Object?>{
+              'target': target,
+              'expected': _playbackGuard(now, field),
+              'seconds': (old['positionMs']! as num) / 1000,
+            },
+          );
+        } else {
           await kit.callRoute(
             'POST',
             '/api/admin/playback/control',
             body: <String, Object?>{
               'target': target,
+              'expected': _playbackGuard(now, field),
               'action': old['playing'] == true ? 'resume' : 'pause',
             },
           );
@@ -1392,10 +1478,13 @@ class _OnlineUndo {
             ? OpUndoOutcome.superseded(failure.message)
             : _failure(failure);
       }
-    },
+    }, queue: 'playback'),
   );
 
   OpUndo playbackRateUndo() => OpUndo(
+    aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
+        onlineWriteGate.runReentrant('playback', run),
+    ownedFields: const <String>{'speed'},
     capture: (CtlCall call) async => <String, Object?>{
       'status': await _playback(call.body['target']),
     },
@@ -1405,7 +1494,7 @@ class _OnlineUndo {
           before: '${_map(before['status'])['speed']}x',
           after: '${_map(result)['speed']}x',
         ),
-    revert: (Map<String, Object?> payload) async {
+    restore: _guarded((Map<String, Object?> payload, Set<String> fields) async {
       final Map<String, Object?> old = _map(payload['status']);
       if (old['active'] != true || old['speed'] is! num) {
         return const OpUndoOutcome.failed('nothing was playing');
@@ -1415,13 +1504,17 @@ class _OnlineUndo {
         final Map<String, Object?> now = await _playback(target);
         if (now['active'] != true ||
             _identity(now) != _identity(old) ||
-            !OpDescribeKit.sameJson(now['speed'], payload['new'])) {
+            !OpDescribeKit.sameJson(now[fields.single], payload['new'])) {
           return const OpUndoOutcome.superseded();
         }
         await kit.callRoute(
           'POST',
           '/api/admin/playback/rate',
-          body: <String, Object?>{'target': target, 'rate': old['speed']},
+          body: <String, Object?>{
+            'target': target,
+            'rate': old['speed'],
+            'expected': _playbackGuard(now, fields.single),
+          },
         );
         return const OpUndoOutcome.done();
       } on CtlFailure catch (failure) {
@@ -1429,7 +1522,7 @@ class _OnlineUndo {
             ? OpUndoOutcome.superseded(failure.message)
             : _failure(failure);
       }
-    },
+    }, queue: 'playback'),
   );
 }
 

@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:fushi_cli/fushi_cli.dart';
@@ -20,6 +22,8 @@ import 'package:fushi/src/ops/ctl_settings_task_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/ops/ctl_settings_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/ops/op_preference_restore.dart';
 import 'package:fushi/src/ops/settings_index.dart';
 import 'package:fushi/src/profile/language_binding.dart';
 import 'package:fushi/src/profile/profile_deletion_cascade.dart';
@@ -389,6 +393,74 @@ Future<Object?> _listSettingItems(OpContext context, CtlCall call) async {
   };
 }
 
+final Expando<Map<String, Object?>> _itemReceipts =
+    Expando<Map<String, Object?>>();
+
+OpUndo settingItemCreationUndo(OpDescribeKit kit) => opCustomUndo(
+  ownedFields: const <String>{'item'},
+  capture: (CtlCall call) async {
+    final Map<String, Object?> receipt = <String, Object?>{
+      'key': call.params['key'],
+    };
+    _itemReceipts[call] = receipt;
+    return <String, Object?>{'receipt': receipt};
+  },
+  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      before['receipt']! as Map<String, Object?>,
+  describe: (Map<String, Object?> payload) =>
+      '${payload['key']} #${payload['id']}',
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final Object? key = payload['key'];
+    if (!fields.contains('item') || key is! String) {
+      return const OpUndoOutcome.superseded();
+    }
+    final CtlCall call = CtlCall(
+      method: 'DELETE',
+      path: '',
+      params: <String, String>{'key': key, 'id': '${payload['id']}'},
+      body: const <String, Object?>{'confirm': true},
+    );
+    final ({
+      SettingsContext settings,
+      SettingsIndexEntry entry,
+      SettingsCliList list,
+    })
+    target = _requireListEntry(kit.context, call);
+    final SettingsListCreationUndo? backend = target.list.creationUndo;
+    if (backend != null) {
+      final Object? receipt = payload['backend'];
+      if (receipt is! Map) return const OpUndoOutcome.superseded();
+      return await backend.restore(
+            target.settings,
+            receipt.cast<String, Object?>(),
+          )
+          ? const OpUndoOutcome.done()
+          : const OpUndoOutcome.superseded();
+    }
+    return preferenceRestore(kit, (
+      Map<String, Object?> row,
+      Set<String> fields,
+    ) async {
+      final Object? id = row['id'];
+      if (!fields.contains('item')) return const OpUndoOutcome.superseded();
+      if (id == null) return const OpUndoOutcome.failed('新增结果里没有记录 id');
+      final Map<String, Object?> current = await _requireListItem(
+        target.settings,
+        target.list,
+        '$id',
+      );
+      if (!OpDescribeKit.sameJson(current, row['item'])) {
+        return const OpUndoOutcome.superseded();
+      }
+      await _removeSettingItem(kit.context, call);
+      return const OpUndoOutcome.done();
+    }).restoreIfCurrent(payload, fields);
+  }),
+);
+
 Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
   final ({
     SettingsContext settings,
@@ -402,9 +474,38 @@ Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
     throw CtlFailure.badRequest('「${target.entry.key}」不支持新增');
   }
   final Map<String, String> args = _cliArgs(call, target.list.fields);
-  final Object? created = await guardSettingsCliInput(
-    () => add(target.settings, args),
-  );
+  final Map<String, Object?>? receipt = _itemReceipts[call];
+  final SettingsListCreationUndo? custom = target.list.creationUndo;
+  final Object? created;
+  if (receipt == null) {
+    created = await guardSettingsCliInput(() => add(target.settings, args));
+  } else if (custom != null) {
+    final Map<String, Object?> data = <String, Object?>{};
+    created = await guardSettingsCliInput(
+      () => custom.add(target.settings, args, data),
+    );
+    receipt['backend'] = data;
+  } else {
+    final Map<String, int?> versions = <String, int?>{};
+    created = await context.appModel.database.capturePreferenceVersions(
+      () async {
+        final Object? result = await guardSettingsCliInput(
+          () => add(target.settings, args),
+        );
+        if (result is Map && result['id'] != null) {
+          receipt['item'] = await _requireListItem(
+            target.settings,
+            target.list,
+            '${result['id']}',
+          );
+        }
+        return result;
+      },
+      versions,
+    );
+    receipt['prefVersions'] = versions;
+  }
+  if (receipt != null && created is Map) receipt['id'] = created['id'];
   return <String, Object?>{
     'key': target.entry.key,
     'action': '已添加',
@@ -735,15 +836,51 @@ Future<Object?> _activateProfile(OpContext context, CtlCall call) async {
   return _profileResult(context, '已切换到', target.id);
 }
 
+/// 仅对启用 captureUndo 的单次调用挂载本机回执。快照在实际写操作的配置锁内填充，
+/// 不进参数、HTTP 回包或模型可见结果。
+final Expando<Map<String, Object?>> _profileReceipts =
+    Expando<Map<String, Object?>>();
+
+OpUndo profileWriteUndo(OpContext context) => OpUndo(
+  capture: (CtlCall call) async {
+    final Map<String, Object?> receipt = <String, Object?>{};
+    _profileReceipts[call] = receipt;
+    return <String, Object?>{'receipt': receipt};
+  },
+  record: (CtlCall call, Map<String, Object?> before, Object? result) {
+    final Map<String, Object?> receipt =
+        before['receipt']! as Map<String, Object?>;
+    return OpUndoRecord(payload: receipt, after: 'profile ${receipt['id']}');
+  },
+  ownedFields: const <String>{'profile', 'activeProfileId', 'settings'},
+  restore: ConditionalRestore((
+    Map<String, Object?> receipt,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains('profile') ||
+        (receipt['previousId'] != null &&
+            !fields.contains('activeProfileId')) ||
+        (receipt['content'] != null && !fields.contains('settings'))) {
+      return const OpUndoOutcome.superseded();
+    }
+    if (receipt['expected'] is! String || receipt['id'] is! int) {
+      return const OpUndoOutcome.failed('缺少配置写入后的快照');
+    }
+    final ProfileViewModel viewModel = await _profileViewModel(context);
+    return await viewModel.undoProfileWrite(receipt)
+        ? const OpUndoOutcome.done()
+        : const OpUndoOutcome.superseded('配置已变更');
+  }),
+);
+
 Future<Object?> _createProfile(OpContext context, CtlCall call) async {
   final String name = call.requireString('name');
   final ProfileViewModel viewModel = await _profileViewModel(context);
-  await viewModel.createProfile(name);
-  return _profileResult(
-    context,
-    '已新建并切换到',
-    _profileState(context).activeProfileId,
+  final int id = await viewModel.writeNewProfile(
+    name,
+    undo: _profileReceipts[call],
   );
+  return _profileResult(context, '已新建并切换到', id);
 }
 
 Future<Object?> _renameProfile(OpContext context, CtlCall call) async {
@@ -764,21 +901,12 @@ Future<Object?> _copyProfile(OpContext context, CtlCall call) async {
     _profileState(context),
     call.params['id']!,
   );
-  final Set<int> before = <int>{
-    for (final ProfileRow profile in _profileState(context).profiles)
-      profile.id,
-  };
-  await viewModel.copyProfile(source.id, name);
-  final ProfileUiState after = _profileState(context);
-  final ProfileRow? created = after.profiles
-      .where((ProfileRow profile) => !before.contains(profile.id))
-      .firstOrNull;
-  // 找不到新建的那份就如实报错：回退成源 Profile 会让调用方（撤销「删掉复制出的
-  // 那份」）把源 Profile 当成复制结果删掉。
-  if (created == null) {
-    throw CtlFailure.conflict('复制「${source.name}」后没找到新建的 Profile');
-  }
-  return _profileResult(context, '已复制为', created.id);
+  final int id = await viewModel.writeNewProfile(
+    name,
+    copyFrom: source.id,
+    undo: _profileReceipts[call],
+  );
+  return _profileResult(context, '已复制为', id);
 }
 
 Future<Object?> _deleteProfile(OpContext context, CtlCall call) async {
@@ -829,6 +957,11 @@ String _requireAbsolutePath(CtlCall call) {
   return path;
 }
 
+final Expando<String> _exportDigests = Expando<String>();
+
+/// 只从这次写出的内容生成凭据，不重新读取可能已被用户替换的文件。
+String? settingsExportDigest(CtlCall call) => _exportDigests[call];
+
 /// 写出文件；目标已存在且没确认覆盖给 409。
 Future<Map<String, Object?>> _writeExport(
   CtlCall call,
@@ -836,12 +969,18 @@ Future<Map<String, Object?>> _writeExport(
   String content,
 ) async {
   final File file = File(path);
-  if (file.existsSync() && call.optBool('confirm') != true) {
-    throw CtlFailure.conflict('$path 已存在；覆盖请加 --yes');
-  }
   await file.parent.create(recursive: true);
-  await file.writeAsString(content);
-  return <String, Object?>{'path': path, 'bytes': await file.length()};
+  if (call.optBool('confirm') != true) {
+    try {
+      await file.create(exclusive: true);
+    } on PathExistsException {
+      throw CtlFailure.conflict('$path 已存在；覆盖请加 --yes');
+    }
+  }
+  final List<int> bytes = utf8.encode(content);
+  await file.writeAsBytes(bytes);
+  _exportDigests[call] = sha256.convert(bytes).toString();
+  return <String, Object?>{'path': path, 'bytes': bytes.length};
 }
 
 Future<Object?> _exportProfile(OpContext context, CtlCall call) async {
@@ -886,6 +1025,7 @@ Future<Object?> _importProfile(OpContext context, CtlCall call) async {
           ? ProfileImportMode.createNew
           : ProfileImportMode.overwrite,
       targetProfileId: targetId,
+      undo: _profileReceipts[call],
     );
   } on ProfileImportException catch (e) {
     throw CtlFailure.badRequest('Profile 文件无效：${e.message}');

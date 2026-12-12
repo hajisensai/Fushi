@@ -52,6 +52,7 @@ enum SrsKernelOp {
   importDrafts('import_drafts', projecting: true),
   change('change', projecting: true),
   noteFieldsIf('note_fields_if', projecting: true),
+  revertEdits('revert_edits', projecting: true),
   mergeNotes('merge_notes', projecting: true),
   sched('sched', projecting: true),
   deckDelete('deck_delete', projecting: true),

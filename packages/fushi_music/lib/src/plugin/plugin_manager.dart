@@ -127,6 +127,17 @@ class MusicPluginManager {
   final Set<String> _uninstalling = <String>{};
   int _stateWrites = 0;
 
+  // 不同插件共用同一份 .state.json。安装、卸载、UI 启停与条件恢复都走这条
+  // 写队列，否则即使比较了内存状态，后一次磁盘 rename 仍可把较旧状态写回。
+  Future<void> _mutation = Future<void>.value();
+
+  Future<T> _mutate<T>(Future<T> Function() action) {
+    final Future<void> previous = _mutation;
+    final Completer<void> done = Completer<void>();
+    _mutation = done.future;
+    return previous.then((_) => action()).whenComplete(done.complete);
+  }
+
   Future<Map<String, bool>> _enabledState() =>
       _enabledLoad ??= _readEnabled().catchError((Object e, StackTrace st) {
         // 读盘意外失败（IO / 格式错误已在 _readEnabled 里按空状态处理，这里只剩
@@ -256,7 +267,10 @@ class MusicPluginManager {
 
   /// 安装用户确认过的包（[digest] 来自 [inspect]）。同 id 覆盖升级，旧实例关闭；签名者变了
   /// （[signerChanged]）时清掉旧插件的凭据与存储，按新插件处理。
-  Future<MusicPluginPackageInfo> install(Uint8List zip, String digest) async {
+  Future<MusicPluginPackageInfo> install(Uint8List zip, String digest) =>
+      _mutate(() => _install(zip, digest));
+
+  Future<MusicPluginPackageInfo> _install(Uint8List zip, String digest) async {
     _ensureWritable('music plugin install');
     final MusicPluginPackageInfo pending = await inspect(zip);
     final String id = pending.manifest.id;
@@ -296,7 +310,30 @@ class MusicPluginManager {
     }
   }
 
-  Future<void> setEnabled(String id, bool enabled) async {
+  Future<void> setEnabled(String id, bool enabled) =>
+      _mutate(() => _setEnabled(id, enabled));
+
+  /// 按写入当时的实际状态返回前值。恢复时还要匹配包摘要，避免操作同名新版本。
+  Future<InstalledMusicPlugin?> changeInstalledEnabled(
+    String id,
+    bool enabled, {
+    bool? expected,
+    String? expectedDigest,
+  }) => _mutate(() async {
+    final InstalledMusicPlugin? plugin = (await listInstalled())
+        .where((InstalledMusicPlugin p) => p.id == id)
+        .firstOrNull;
+    if (plugin == null ||
+        (expected != null &&
+            (plugin.enabled != expected ||
+                plugin.info?.digest != expectedDigest))) {
+      return null;
+    }
+    if (plugin.enabled != enabled) await _setEnabled(id, enabled);
+    return plugin;
+  });
+
+  Future<void> _setEnabled(String id, bool enabled) async {
     _ensureWritable('music plugin enable $id');
     final Map<String, bool> state = await _enabledState();
     state[id] = enabled;
@@ -313,7 +350,9 @@ class MusicPluginManager {
   }
 
   /// 卸载：删包、插件存储与加密凭据。
-  Future<void> uninstall(String id) async {
+  Future<void> uninstall(String id) => _mutate(() => _uninstall(id));
+
+  Future<void> _uninstall(String id) async {
     if (!_idPattern.hasMatch(id)) return;
     _ensureWritable('music plugin uninstall $id');
     _uninstalling.add(id);

@@ -83,7 +83,32 @@ class FakeWebAdblock implements WebAdblockCtlPort {
       subscribed[id] = value;
 
   @override
-  void setAllowlist(String raw) => allowlist = raw.trim();
+  AdblockSnapshot setAllowlist(String raw) {
+    allowlist = raw.trim();
+    return snapshot;
+  }
+
+  @override
+  Future<bool> restoreIfCurrent(
+    AdblockSetting field, {
+    required Object expected,
+    required Object previous,
+    String? listId,
+  }) async {
+    if (!opened) return false;
+    switch (field) {
+      case AdblockSetting.enabled:
+        if (enabled != expected) return false;
+        enabled = previous as bool;
+      case AdblockSetting.listEnabled:
+        if (subscribed[listId] != expected) return false;
+        subscribed[listId!] = previous as bool;
+      case AdblockSetting.allowlist:
+        if (allowlist != expected) return false;
+        allowlist = previous as String;
+    }
+    return true;
+  }
 
   @override
   Future<bool> updateNow() async {

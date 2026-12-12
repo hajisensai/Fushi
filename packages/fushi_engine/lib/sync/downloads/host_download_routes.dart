@@ -62,6 +62,7 @@ class HostDownloadsInterconnectModule extends InterconnectHostModule {
     return <String, Object?>{
       ...downloads,
       kHostDownloadDeleteFilesParamCapability: true,
+      'conditionalRestore': true,
     };
   }
 

@@ -846,6 +846,57 @@ void main() {
       expect(roundTrip(preview.undo!)['undo'], isEmpty);
     });
 
+    test('所有可撤销操作拒绝夹带其他域的有效 dot，不产生写入', () async {
+      final OpCatalog catalog = catalogOf(env.host);
+      final String note = await _addNote(env.ja, '森');
+      final String card = (await env.ja.cardsOfNote(note)).single.id;
+      final SrsEditUndo receipt = await env.ja.editFieldsUndoable(
+        <SrsFieldChange>[
+          SrsFieldChange(SrsEntityKind.card, card, SrsFieldKeys.flag, 4),
+        ],
+      );
+      final Map<String, Object?> payload = <String, Object?>{
+        'profile': kJa,
+        'undo': receipt.toJson(),
+        // 冲突裁决只能还原裁决的那个键，不能借道改其他标志。
+        'kind': 'card',
+        'entity': card,
+        'key': SrsFieldKeys.suspended,
+      };
+      await env.wrote();
+      for (final FushiOp op in catalog.ops) {
+        if (op.risk != OpRisk.write) continue;
+        final OpUndoOutcome result = await op.undo!.revert(payload);
+        expect(result.status, OpUndoStatus.superseded, reason: op.id);
+      }
+      expect(await env.wrote(), isEmpty);
+      expect((await env.ja.cardRow(card))!.flag, 4);
+      final int commands = env.ja.debugCoreCommands;
+      expect((await env.ja.revertEdits(receipt)).reverted, 1);
+      expect(
+        env.ja.debugCoreCommands - commands,
+        1,
+        reason: '按 dot 裁决与写入不跨内核命令',
+      );
+      expect((await env.ja.cardRow(card))!.flag, 0);
+    });
+
+    test('旧合并没有删除时刻，不能用后来的删除冒充原来的删除', () async {
+      final OpCatalog catalog = catalogOf(env.host);
+      final String keep = await _addNote(env.zh, '雪');
+      final String other = await _addNote(env.zh, '雪');
+      await env.zh.deleteNote(other);
+      final OpUndo undo = catalog['server.srs.duplicates.merge']!.undo!;
+      final OpUndoOutcome result = await undo.revert(<String, Object?>{
+        'profile': kZh,
+        'keep': keep,
+        'absorb': <String>[other],
+        'alreadyDeleted': <String>[],
+      });
+      expect(result.status, OpUndoStatus.superseded);
+      expect((await env.zh.note(other))!.deletedAt, isNotNull);
+    });
+
     test('合并 / 不是重复：撤销拆回原样；之后又被改过的字段保留现值、报 partial', () async {
       final OpInvoker invoker = OpInvoker(catalogOf(env.host));
       final String keep = await _addNote(env.zh, '雪');

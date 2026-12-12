@@ -113,6 +113,52 @@ void main() {
   };
   final List<SourceFile> sources = _libSources();
 
+  test('每个可撤销操作必须绑定字段和后端，不得重建读回路由撤销', () {
+    final List<FushiOp> writes = catalog.ops
+        .where((FushiOp op) => op.risk == OpRisk.write)
+        .toList();
+    expect(writes, isNotEmpty);
+    for (final FushiOp op in writes) {
+      final OpUndo undo = op.undo!;
+      expect(undo.ownedFields, isNotEmpty, reason: op.id);
+      expect(undo.ownedFields, isNot(contains('*')), reason: op.id);
+      expect(undo.restore, isA<ConditionalRestore>(), reason: op.id);
+    }
+    final RegExp oldKit = RegExp(r'\b(?:readBackUndo|inverseRouteUndo)\s*\(');
+    expect(<String>[
+      for (final SourceFile source in sources)
+        if (oldKit.hasMatch(source.text)) _repoPath(source),
+    ], isEmpty);
+  });
+
+  test('所有可撤销操作在访问存储前拒绝超出声明范围的撤销记录', () async {
+    for (final FushiOp op in catalog.ops) {
+      final OpUndo? undo = op.undo;
+      if (undo == null) continue;
+      final OpUndoOutcome outcome = await undo.revert(const <String, Object?>{
+        '_fushiUndoFields': <String>['*'],
+      });
+      expect(outcome.status, OpUndoStatus.superseded, reason: op.id);
+    }
+  });
+
+  test('委托给组合操作的固定后端也拒绝不完整的字段范围', () async {
+    for (final String id in <String>[
+      'video.episode.pin',
+      'video.work.regroup',
+      'video.file.move',
+    ]) {
+      final OpUndo undo = catalog[id]!.undo!;
+      final Set<String> partial = undo.ownedFields.skip(1).toSet();
+      expect(partial, isNotEmpty, reason: id);
+      final OpUndoOutcome outcome = await undo.restore.restoreIfCurrent(
+        const <String, Object?>{},
+        partial,
+      );
+      expect(outcome.status, OpUndoStatus.superseded, reason: id);
+    }
+  });
+
   test('旧写法的存量只许减不许增（手写路由 / 自拼路径的 CLI 命令 / OpDescription 构造处 / '
       '字符串路由引用）', () {
     final Map<String, Object?> actual = <String, Object?>{

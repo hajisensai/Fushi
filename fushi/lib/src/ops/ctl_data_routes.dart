@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart'
     show
         EpubBookRow,
@@ -10,7 +11,6 @@ import 'package:fushi_core/fushi_core.dart'
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         kMinSupportedSchemaVersion,
-        kRestorePointMetaFileName,
         RestorePoint,
         VideoBookRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
@@ -211,10 +211,11 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
           'outcome': outcome.name,
           'id': ?point?.id,
           'path': ?point?.directory,
+          'createdAtMs': ?point?.createdAtMs,
           'bytes': ?point?.totalBytes,
         };
       },
-      undo: _createdRestorePointUndo(),
+      undo: _createdRestorePointUndo(context),
     ),
     // 从还原点恢复：fill = 只补缺合并（已有的行不动），replace = 先拍操作前还原点再整体换回。
     // 两种都关库、走全屏遮罩并重启，与还原点页同一套动作；需要用户表态（与恢复备份同一道门）。
@@ -285,23 +286,54 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
 }
 
 /// 「立即自动备份」的撤销：删掉它建的那个还原点目录（目录已不在 / 不是还原点 = superseded）。
-OpUndo _createdRestorePointUndo() => OpUndo(
+OpUndo _createdRestorePointUndo(OpContext context) => OpUndo(
   record: (OpArgs call, Map<String, Object?> before, Object? result) {
     final Object? path = result is Map ? result['path'] : null;
     return OpUndoRecord(
-      payload: <String, Object?>{'path': path is String ? path : null},
+      payload: <String, Object?>{
+        'path': path,
+        if (result is Map) ...<String, Object?>{
+          'id': result['id'],
+          'createdAtMs': result['createdAtMs'],
+          'bytes': result['bytes'],
+        },
+      },
       after: path is String ? path : null,
     );
   },
-  revert: (Map<String, Object?> payload) async {
-    final Object? path = payload['path'];
-    if (path is! String) return const OpUndoOutcome.superseded('这次没有新建还原点');
-    if (!await File(p.join(path, kRestorePointMetaFileName)).exists()) {
-      return const OpUndoOutcome.superseded('还原点已不在');
+  ownedFields: const <String>{'scheduledRestorePoint'},
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains('scheduledRestorePoint')) {
+      return const OpUndoOutcome.superseded();
     }
-    await Directory(path).delete(recursive: true);
-    return const OpUndoOutcome.done();
-  },
+    if (payload['path'] is! String) {
+      return const OpUndoOutcome.superseded('这次没有新建还原点');
+    }
+    final AppModel app = context.appModel;
+    final Object? lock = app.beginBackupExport();
+    if (lock == null) return const OpUndoOutcome.failed('备份或恢复正在进行中');
+    try {
+      // 只从当前定时还原点目录重新解析，不接受凭据里的任意目录。
+      final RestorePoint? point = app.autoBackup
+          .scheduledPoints()
+          .where(
+            (RestorePoint p) =>
+                p.id == payload['id'] &&
+                p.directory == payload['path'] &&
+                p.createdAtMs == payload['createdAtMs'] &&
+                p.totalBytes == payload['bytes'],
+          )
+          .firstOrNull;
+      if (point == null) return const OpUndoOutcome.superseded('还原点已改变');
+      app.autoBackup.scheduledStore().delete(point);
+      return const OpUndoOutcome.done();
+    } finally {
+      app.endBackupExport(lock);
+    }
+  }),
 );
 
 // ── 备份 ─────────────────────────────────────────────────────────────
@@ -495,7 +527,10 @@ List<CtlRoute> _backupRoutes(
     if (exportLock == null) {
       throw const CtlFailure.conflict('已有一个备份导出在进行中');
     }
+    final int exportId = DateTime.now().microsecondsSinceEpoch;
     Future<Map<String, Object?>> export() async {
+      final FileStat stat;
+      final String digest;
       List<String> skippedDictionaries = const <String>[];
       final BackupMeta meta;
       try {
@@ -508,18 +543,25 @@ List<CtlRoute> _backupRoutes(
           onDictionariesSkipped: (List<String> names) =>
               skippedDictionaries = names,
         );
-      } catch (_) {
-        // 半截 zip 不留给用户当成备份。
-        try {
-          await File(outputPath).delete();
-        } catch (_) {}
-        rethrow;
+        // 打包服务在写失败时清理半成品。读凭据失败不能删除已经写完的归档。
+        final File archive = File(outputPath);
+        stat = await archive.stat();
+        digest = await ffcSha256File(outputPath);
+        final FileStat checked = await archive.stat();
+        if (checked.type != FileSystemEntityType.file ||
+            checked.size != stat.size ||
+            checked.modified != stat.modified) {
+          throw const CtlFailure.conflict('导出文件在校验期间被修改，已保留');
+        }
       } finally {
         appModel.endBackupExport(exportLock);
       }
       return <String, Object?>{
         'path': outputPath,
-        'bytes': await File(outputPath).length(),
+        'bytes': stat.size,
+        'modifiedUs': stat.modified.microsecondsSinceEpoch,
+        'digest': digest,
+        'exportId': exportId,
         'categories': finalCategories == null
             ? <String>[
                 for (final BackupCategory c in BackupCategory.values) c.name,
@@ -562,6 +604,7 @@ List<CtlRoute> _backupRoutes(
     return <String, Object?>{
       'ok': true,
       'started': true,
+      'exportId': exportId,
       'path': outputPath,
       'message': '已开始打包备份（backup status 查看进度）',
     };
@@ -841,10 +884,57 @@ Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
   return <String, Object?>{
     'running': controller.isRunning,
+    'hostRevision': controller.hostRevision,
     'enabled': await repo.isServerEnabled(),
     'port': controller.boundPort ?? await repo.getServerPort(),
     'pairedPeers': (await appModel.database.getPairedPeers()).length,
   };
+}
+
+/// 互联启动前校验与设置首启选项可能等待数据库。最后一次核对与向控制器
+/// 提交起停命令之间不让出执行权，在途的命令和「重启后状态相同」也视为冲突。
+Future<OpUndoOutcome> restoreHostRunning(
+  OpContext context,
+  Map<String, Object?> payload,
+  Set<String> fields,
+) async {
+  final AppModel app = context.appModel;
+  final FushiSyncServerController controller =
+      app.syncHost.syncServerController;
+  final Object? previous = payload['old'];
+  if (previous is! bool ||
+      !fields.contains('running') ||
+      !controller.canRestoreHosting(payload['hostRevision'], payload['new'])) {
+    return const OpUndoOutcome.superseded();
+  }
+  if (previous == payload['new']) return const OpUndoOutcome.done();
+  if (previous) {
+    final SyncRepository repo = SyncRepository(app.database);
+    if (!await repo.isInterconnectEnabled()) {
+      return const OpUndoOutcome.superseded('互联已关闭');
+    }
+    if (!controller.canRestoreHosting(
+      payload['hostRevision'],
+      payload['new'],
+    )) {
+      return const OpUndoOutcome.superseded();
+    }
+    _checkHostingStarted(await controller.start());
+  } else {
+    await controller.stop(persistDisabled: true);
+  }
+  return const OpUndoOutcome.done();
+}
+
+void _checkHostingStarted(FushiServerStartOutcome outcome) {
+  switch (outcome) {
+    case FushiServerStarted():
+      return;
+    case FushiServerPortInUse(:final int port):
+      throw CtlFailure.conflict('端口 $port 已被占用');
+    case FushiServerStartError(:final String message):
+      throw CtlFailure.rejected(redactCtlSecrets(message));
+  }
 }
 
 List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
@@ -888,14 +978,8 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
         .syncHost
         .syncServerController
         .start();
-    switch (outcome) {
-      case FushiServerStarted():
-        return _hostStatus(appModel);
-      case FushiServerPortInUse(:final int port):
-        throw CtlFailure.conflict('端口 $port 已被占用');
-      case FushiServerStartError(:final String message):
-        throw CtlFailure.rejected(redactCtlSecrets(message));
-    }
+    _checkHostingStarted(outcome);
+    return _hostStatus(appModel);
   }),
   CtlRoute.post('/api/admin/peers/host/stop', (CtlCall call) async {
     final AppModel appModel = context.appModel;

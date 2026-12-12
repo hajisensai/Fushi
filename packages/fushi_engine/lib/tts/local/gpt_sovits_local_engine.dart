@@ -170,6 +170,9 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
     required String installDir,
     required GptSovitsPackageVariant variant,
   }) async {
+    if (installer.isBusy || !installer.commandVersion.tryAdvance()) {
+      return false;
+    }
     _autoStartBlocked = false;
     final GptSovitsInstallLayout? installed = await installer.install(
       installDir: installDir,
@@ -185,6 +188,10 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
 
   /// 指向一份已解压的整合包（用户自己下过的）。认不出返回 false、不保存。
   Future<bool> useExisting(String dir) async {
+    if (installer.isBusy || !installer.commandVersion.tryAdvance()) {
+      return false;
+    }
+    final int version = installer.commandVersion.revision;
     final GptSovitsInstallLayout? found = GptSovitsInstallLayout.find(dir);
     if (found == null) return false;
     try {
@@ -192,6 +199,7 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
     } on FileSystemException {
       return false;
     }
+    if (installer.commandVersion.revision != version) return false;
     _autoStartBlocked = false;
     await _save(settings.copyWith(dir: dir, owned: false));
     return true;
@@ -199,7 +207,30 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
 
   /// 停服务并忘掉整合包；[deleteFiles] 且是 app 装的才真删——只删 app 专属子目录
   /// （名字不是 [kGptSovitsInstallSubdir] 的一律不删，防记录被改坏时误删用户目录）。
+  /// 仅还原接入记录；不会删除、认领或重写目录里的文件。
+  Future<bool> restoreLink({
+    required String expected,
+    required String? previous,
+    required bool owned,
+  }) async {
+    if (installer.isBusy ||
+        settings.dir != expected ||
+        settings.owned ||
+        !installer.commandVersion.tryAdvance()) {
+      return false;
+    }
+    await _save(
+      settings.copyWith(
+        dir: previous,
+        clearDir: previous == null,
+        owned: owned,
+      ),
+    );
+    return true;
+  }
+
   Future<void> remove({required bool deleteFiles}) async {
+    if (!installer.commandVersion.tryAdvance()) return;
     await installer.cancelAndWait();
     await server.stop();
     _autoStartBlocked = false;

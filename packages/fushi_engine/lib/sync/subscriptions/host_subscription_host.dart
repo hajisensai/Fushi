@@ -215,9 +215,15 @@ abstract interface class HostSubscriptionHost {
   /// 每条订阅的 item 状态计数（`{subscriptionId: {status: count}}`）。
   Future<Map<String, Map<String, int>>> itemCounts();
 
+  /// 传入固定的宿主，读取、校验与写入在同一数据库事务内完成。涉及下载管线
+  /// 的副作用延至提交后，失败回滚时不派发。
+  Future<T> atomicWrite<T>(Future<T> Function(HostSubscriptionHost host) write);
+
+  /// 可撤销新建必须用 [insertOnly]，不能把同一稳定 id 的旧行当作新建撤销。
   Future<VideoDownloadSubscriptionRow> create(
-    HostSubscriptionCreateRequest request,
-  );
+    HostSubscriptionCreateRequest request, {
+    bool insertOnly = false,
+  });
 
   Future<void> setEnabled(String subscriptionId, bool enabled);
 

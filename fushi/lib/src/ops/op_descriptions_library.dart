@@ -1,18 +1,33 @@
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
+import 'package:fushi_engine/media/video/video_book_repository.dart';
+
+import 'package:fushi/src/media/video/video_watched_marks.dart'
+    show writeBackMediaServerPlayed;
+import 'package:fushi/src/ops/ctl_collection_routes.dart'
+    show resolveCollectionCtlKeys;
+import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
+import 'package:fushi/src/ops/ctl_library_shelf.dart';
+import 'package:fushi/src/ops/ctl_reader_routes.dart'
+    show readerCtlPositionRestore, readerCtlPosition;
+import 'package:fushi/src/ops/op_database_restore.dart';
+import 'package:fushi/src/ops/op_library_import_restore.dart';
+import 'package:fushi/src/ops/op_preference_restore.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart'
-    show kCtlSourceKindWireNames;
+    show kCtlSourceKindWireNames, LibraryCtlKey, LibraryCtlStore;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 
 /// 书库 / 漫画库管理、合集、阅读器、有声书、漫画 OCR、库整理的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §4）。
 ///
-/// 覆盖 `buildLibraryCtlRoutes` 返回的全部路由。撤销只拼现有路由：
+/// 覆盖 `buildLibraryCtlRoutes` 返回的全部路由。撤销在对应存储层核对并还原：
 /// - 改值（合集 / 标签 / 来源改名、读完标记、合集定序、阅读位置）= 执行前快照，撤销写回；
 /// - 新建（合集、标签、书签、导入、加来源、转录任务）= 删掉 / 取消刚建的那个；
-/// - 打 / 摘标签、加 / 移成员 = 反向路由；
+/// - 打 / 摘标签、加 / 移成员 = 按本次变动的成员身份做反向修改；
 /// - 库整理直接挂到它已有的 `organize-undo`（[spec §5.3]），不重写。
 /// 真删除（条目、合集、标签、书签、收藏句）、重置进度、换封面、有声书换音频 / 字幕、
 /// 重新匹配、可能上传给 Google Lens 的 OCR 都撤销不了，标 irreversible。
@@ -69,18 +84,20 @@ String? opUndoDisplay(Object? value) {
   return text.length > 200 ? '${text.substring(0, 200)}…' : text;
 }
 
-/// 快照撤销（body 感知版 [OpDescribeKit.snapshotUndo]）：执行前 [read] 旧值，撤销
-/// 前再读一次——当前值（经 [compareBy] 投影后）不等于这次执行的结果就报
-/// superseded、不覆盖用户之后的修改；否则 [write] 写回旧值。
+/// 同时用路径参数与 body 定位实体。展示投影 [compareBy] 不参与冲突判定，
+/// 由持有实体的后端在自己的写入边界校验载荷。
 OpUndo opScopedSnapshotUndo({
   List<String> bodyKeys = const <String>[],
   required Future<Object?> Function(OpUndoScope scope) read,
-  required Future<void> Function(OpUndoScope scope, Object? old) write,
+  required Set<String> ownedFields,
+  OpUndoAroundRun? aroundRun,
+  required ConditionalRestore restore,
   required Object? Function(CtlCall call, Object? result) newValue,
   Object? Function(Object? value)? compareBy,
 }) {
   Object? project(Object? v) => compareBy == null ? v : compareBy(v);
   return OpUndo(
+    aroundRun: aroundRun,
     capture: (CtlCall call) async {
       final OpUndoScope scope = _scopeOf(call, bodyKeys);
       return <String, Object?>{
@@ -97,17 +114,13 @@ OpUndo opScopedSnapshotUndo({
         after: after == kOpUndoNoop ? null : opUndoDisplay(project(after)),
       );
     },
-    revert: (Map<String, Object?> payload) => opUndoGuard(() async {
+    ownedFields: ownedFields,
+    restore: ConditionalRestore((
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
       if (payload['new'] == kOpUndoNoop) return const OpUndoOutcome.done();
-      final OpUndoScope scope = opUndoScopeFromPayload(payload);
-      if (!OpDescribeKit.sameJson(
-        project(await read(scope)),
-        project(payload['new']),
-      )) {
-        return const OpUndoOutcome.superseded();
-      }
-      await write(scope, payload['old']);
-      return const OpUndoOutcome.done();
+      return restore.restoreIfCurrent(payload, fields);
     }),
   );
 }
@@ -174,69 +187,6 @@ const OpParam _confirmGate = OpParam.userGate(
 // ─────────────────────────────────────────────────────────────────────────
 // 条目：列 / 查 / 删 / 打开 / 导入 / 最近 / 扫描
 // ─────────────────────────────────────────────────────────────────────────
-
-/// 删掉一条刚导入 / 刚扫进来的条目（只删库里的行，不删磁盘文件、不传播删除）。
-/// 已不在 = true（算「已经不在了」），删掉 = false。
-Future<bool> _removeEntryKeepFiles(OpDescribeKit kit, String key) async {
-  try {
-    await kit.callRoute(
-      'DELETE',
-      _item,
-      params: <String, String>{'key': key},
-      body: const <String, Object?>{'confirm': true},
-    );
-    return false;
-  } on CtlFailure catch (failure) {
-    if (failure.status == 404) return true;
-    rethrow;
-  }
-}
-
-/// 撤销「加来源」：先删掉这个来源扫进来的条目（库里的行，不动磁盘），再移除来源。
-/// 来源已不在 = superseded。
-Future<OpUndoOutcome> _revertSourceAdd(OpDescribeKit kit, int sourceId) async {
-  final Object? listed = await kit.callRoute('GET', _sources);
-  final Map<String, Object?>? source = _rows(
-    _map(listed)['sources'],
-  ).where((Map<String, Object?> s) => '${s['id']}' == '$sourceId').firstOrNull;
-  if (source == null) {
-    return OpUndoOutcome.superseded('source $sourceId is already gone');
-  }
-  final String? kind = switch (source['kind']) {
-    'book' => 'book,pdf,audiobook',
-    'manga' => 'manga',
-    'video' => 'video',
-    _ => null,
-  };
-  if (kind != null) {
-    final Object? items = await kit.callRoute(
-      'GET',
-      _items,
-      body: <String, Object?>{'kind': kind},
-    );
-    for (final Map<String, Object?> row in _rows(_map(items)['items'])) {
-      final String key = '${row['key']}';
-      final Object? detail = await kit.callRoute(
-        'GET',
-        _item,
-        params: <String, String>{'key': key},
-      );
-      if ('${_map(detail)['sourceId']}' == '$sourceId') {
-        await _removeEntryKeepFiles(kit, key);
-      }
-    }
-  }
-  await kit.callRoute(
-    'DELETE',
-    '$_sources/:id',
-    params: <String, String>{'id': '$sourceId'},
-    body: const <String, Object?>{'confirm': true},
-  );
-  return const OpUndoOutcome.done();
-}
-
-final RegExp _sourceIdInMessage = RegExp(r'id=(\d+)');
-final RegExp _jobIdInMessage = RegExp(r'（任务 ([^）\s]+)）');
 
 List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
   const OpDescription(
@@ -349,64 +299,7 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
         enumValues: <String>['skip', 'suffix'],
       ),
     ],
-    undo: opCustomUndo(
-      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-          <String, Object?>{
-            'keys': <String>[
-              for (final Map<String, Object?> row in _rows(
-                _map(result)['results'],
-              ))
-                if (row['status'] == 'imported') ...opUndoStrings(row['keys']),
-            ],
-            'sources': <String>[
-              for (final String message in _resultField(
-                result,
-                'source_added',
-                'message',
-              ))
-                ?_sourceIdInMessage.firstMatch(message)?.group(1),
-            ],
-            'jobs': <String>[
-              for (final String message in _resultField(
-                result,
-                'queued',
-                'message',
-              ))
-                ?_jobIdInMessage.firstMatch(message)?.group(1),
-            ],
-          },
-      describe: (Map<String, Object?> p) =>
-          'imported ${opUndoStrings(p['keys']).length} item(s), '
-          '${opUndoStrings(p['sources']).length} source(s), '
-          '${opUndoStrings(p['jobs']).length} transcription job(s)',
-      revert: (Map<String, Object?> payload) async {
-        int gone = 0;
-        int total = 0;
-        for (final String key in opUndoStrings(payload['keys'])) {
-          total++;
-          if (await _removeEntryKeepFiles(kit, key)) gone++;
-        }
-        for (final String id in opUndoStrings(payload['sources'])) {
-          total++;
-          final OpUndoOutcome outcome = await _revertSourceAdd(
-            kit,
-            int.parse(id),
-          );
-          if (outcome.status == OpUndoStatus.superseded) gone++;
-        }
-        for (final String id in opUndoStrings(payload['jobs'])) {
-          total++;
-          await kit.callRoute(
-            'POST',
-            '$_abJobs/:id/cancel',
-            params: <String, String>{'id': id},
-          );
-        }
-        return total > 0 && gone == total
-            ? const OpUndoOutcome.superseded('imported items are already gone')
-            : const OpUndoOutcome.done();
-      },
-    ),
+    undo: libraryImportUndo(kit),
   ),
   const OpDescription(
     id: 'library.history',
@@ -459,101 +352,158 @@ List<String> _memberTokens(Object? detail) => <String>[
 Future<Object?> _collectionDetail(OpDescribeKit kit, String id) =>
     kit.callRoute('GET', _collection, params: <String, String>{'id': id});
 
-/// 合集定序的快照撤销：旧顺序整表写回（手动定序路由）。
+/// 书架写入只在提交后失效。冲突回滚时不通知 UI。
+ConditionalRestore _shelfRestore(
+  OpDescribeKit kit,
+  Future<OpUndoOutcome> Function(
+    FushiDatabase db,
+    Map<String, Object?> payload,
+    Set<String> fields,
+  )
+  restore, {
+  bool tags = false,
+}) => databaseRestore(
+  kit,
+  restore,
+  afterCommit: (Map<String, Object?> _) =>
+      refreshLibraryShelf(kit.context, tags: tags),
+);
+
+int _scopeId(Map<String, Object?> payload) =>
+    int.parse(opUndoScopeFromPayload(payload).params['id']!);
+
+/// 比对的是整份当前顺序，包括未在界面上显示的成员，不能将后来的顺序覆盖掉。
+Future<bool> _restoreOrder(
+  FushiDatabase db,
+  LibraryCtlShelf shelf,
+  int id,
+  List<String> expected,
+  List<String> previous,
+) async {
+  final List<({MediaCollectionItemRow row, String key})> rows = [
+    for (final MediaCollectionItemRow row in await db.getCollectionItems(id))
+      (
+        row: row,
+        key:
+            (await shelf.keyForCollectionMember(row))?.wire ??
+            '${row.mediaType}|${row.entryKey}',
+      ),
+  ];
+  if (!OpDescribeKit.sameJson(<String>[
+        for (final r in rows) r.key,
+      ], expected) ||
+      previous.length != rows.length ||
+      await db.getMediaCollectionById(id) == null) {
+    return false;
+  }
+  if (previous.length > 1) {
+    await db.reorderCollectionItems(
+      id,
+      resolveCollectionCtlKeys(rows, previous),
+    );
+  }
+  return true;
+}
+
 OpUndo _collectionOrderUndo(
   OpDescribeKit kit,
   Object? Function(CtlCall call, Object? result) newOrder,
 ) => opScopedSnapshotUndo(
   read: (OpUndoScope scope) async =>
       _memberTokens(await _collectionDetail(kit, scope.params['id']!)),
-  write: (OpUndoScope scope, Object? old) async {
-    final List<String> tokens = opUndoStrings(old);
-    if (tokens.length < 2) return;
-    await kit.callRoute(
-      'PUT',
-      '$_collection/order',
-      params: scope.params,
-      body: <String, Object?>{'keys': tokens},
-    );
-  },
+  ownedFields: const <String>{'order'},
+  restore: _shelfRestore(kit, (
+    FushiDatabase db,
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final bool restored =
+        fields.contains('order') &&
+        await _restoreOrder(
+          db,
+          libraryUndoShelf(kit.context),
+          _scopeId(payload),
+          opUndoStrings(payload['new']),
+          opUndoStrings(payload['old']),
+        );
+    return restored
+        ? const OpUndoOutcome.done()
+        : const OpUndoOutcome.superseded();
+  }),
   newValue: newOrder,
 );
 
-/// 打标签的撤销：摘掉这次加上的，再删掉这次顺手新建、此后没被别处用上的标签。
-OpUndo _tagAddUndo(OpDescribeKit kit, String pattern) => opCustomUndo(
-  capture: (CtlCall call) async => <String, Object?>{
-    'params': call.params,
-    'tagIds': <String>[
-      for (final Map<String, Object?> tag in _rows(
-        _map(await kit.callRoute('GET', _tags))['tags'],
-      ))
-        '${tag['id']}',
-    ],
-  },
-  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-      <String, Object?>{
-        ...before,
-        'added': _resultField(result, 'added', 'tag'),
-      },
-  describe: (Map<String, Object?> p) =>
-      'tagged: ${opUndoStrings(p['added']).join(', ')}',
-  revert: (Map<String, Object?> payload) async {
-    final List<String> added = opUndoStrings(payload['added']);
-    if (added.isEmpty) return const OpUndoOutcome.done();
-    final OpUndoScope scope = opUndoScopeFromPayload(payload);
-    final Object? removed = await kit.callRoute(
-      'DELETE',
-      pattern,
-      params: scope.params,
-      body: <String, Object?>{'tags': added},
-    );
-    final Set<String> before = opUndoStrings(payload['tagIds']).toSet();
-    for (final Map<String, Object?> tag in _rows(
-      _map(await kit.callRoute('GET', _tags))['tags'],
-    )) {
-      if (added.contains(tag['name']) &&
-          !before.contains('${tag['id']}') &&
-          tag['count'] == 0) {
-        await kit.callRoute(
-          'DELETE',
-          '$_tags/:id',
-          params: <String, String>{'id': '${tag['id']}'},
-          body: const <String, Object?>{'confirm': true},
-        );
-      }
-    }
-    return _resultField(removed, 'removed', 'tag').isEmpty
-        ? const OpUndoOutcome.superseded('tags were already removed')
-        : const OpUndoOutcome.done();
-  },
-);
+/// 展示用的 countBooksForTag 刻意不统计合集，撤销删除必须覆盖全部宿主。
+Future<bool> _tagUsed(FushiDatabase db, int id) async =>
+    await (db.select(db.tagAssignments)
+          ..where((t) => t.tagId.equals(id))
+          ..limit(1))
+        .getSingleOrNull() !=
+    null;
 
-/// 摘标签的撤销：把这次摘掉的打回去（标签此后被删了就打不回，结果里报 missing）。
-OpUndo _tagRemoveUndo(OpDescribeKit kit, String pattern) => opCustomUndo(
+/// 用标签 id 定位，避免标签重命名后同名新建时误删别人的标签。
+OpUndo _tagMembershipUndo(
+  OpDescribeKit kit, {
+  required bool adding,
+}) => opCustomUndo(
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       <String, Object?>{
         'params': call.params,
-        'removed': _resultField(result, 'removed', 'tag'),
+        'changes': <Object?>[
+          for (final Map<String, Object?> row in _rows(_map(result)['results']))
+            if (row['status'] == (adding ? 'added' : 'removed')) row,
+        ],
       },
-  describe: (Map<String, Object?> p) =>
-      'untagged: ${opUndoStrings(p['removed']).join(', ')}',
-  revert: (Map<String, Object?> payload) async {
-    final List<String> removed = opUndoStrings(payload['removed']);
-    if (removed.isEmpty) return const OpUndoOutcome.done();
-    final Object? result = await kit.callRoute(
-      'POST',
-      pattern,
-      params: opUndoScopeFromPayload(payload).params,
-      body: <String, Object?>{'tags': removed},
-    );
-    final List<String> missing = _resultField(result, 'missing', 'tag');
-    if (missing.length == removed.length) {
-      return const OpUndoOutcome.superseded('the tags no longer exist');
+  describe: (Map<String, Object?> p) => opUndoDisplay([
+    for (final Map<String, Object?> change in _rows(p['changes']))
+      change['tag'],
+  ]),
+  ownedFields: adding
+      ? const <String>{'tagAssignments', 'createdTags'}
+      : const <String>{'tagAssignments'},
+  restore: _shelfRestore(kit, (
+    FushiDatabase db,
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!payload.containsKey('changes') || !fields.contains('tagAssignments')) {
+      return const OpUndoOutcome.superseded();
     }
-    return missing.isEmpty
-        ? const OpUndoOutcome.done()
-        : OpUndoOutcome.failed('tags deleted since: ${missing.join(', ')}');
-  },
+    final List<Map<String, Object?>> changes = _rows(payload['changes']);
+    if (changes.isEmpty) return const OpUndoOutcome.done();
+    final Map<String, String> params = opUndoScopeFromPayload(payload).params;
+    final LibraryCtlKey? key = params['key'] == null
+        ? null
+        : LibraryCtlKey.tryParse(params['key']!);
+    final int? collectionId = int.tryParse(params['id'] ?? '');
+    final LibraryCtlShelf shelf = libraryUndoShelf(kit.context);
+    final Map<int, BookTagRow> tags = {
+      for (final BookTagRow row in await db.getAllTags()) row.id: row,
+    };
+    int count = 0;
+    for (final Map<String, Object?> change in changes) {
+      final BookTagRow? tag = tags[change['id']];
+      if (tag == null || tag.name != change['tag']) continue;
+      final List<String> ids = <String>['${tag.id}'];
+      final Map<String, Object?> result = adding
+          ? await shelf.removeTags(ids, key: key, collectionId: collectionId)
+          : await shelf.addTags(ids, key: key, collectionId: collectionId);
+      if (_resultField(result, adding ? 'removed' : 'added', 'tag').isEmpty) {
+        continue;
+      }
+      count++;
+      if (fields.contains('createdTags') &&
+          change['created'] == true &&
+          formatLibraryCtlColor(tag.colorValue) == change['color'] &&
+          !await _tagUsed(db, tag.id)) {
+        await db.deleteTag(tag.id);
+      }
+    }
+    if (count == 0) return const OpUndoOutcome.superseded();
+    return count < changes.length
+        ? const OpUndoOutcome.partial('部分标签已改变')
+        : const OpUndoOutcome.done();
+  }, tags: true),
 );
 
 const OpParam _tagsParam = OpParam.stringList(
@@ -600,25 +550,30 @@ List<OpDescription> _describeCollectionOps(
           <String, Object?>{
             'id': '${_map(result)['id']}',
             'existed': _map(result)['existed'] == true,
+            'name': _map(result)['name'],
+            'type': _map(result)['type'],
           },
       describe: (Map<String, Object?> p) => 'collection ${p['id']}',
-      revert: (Map<String, Object?> payload) async {
-        if (payload['existed'] == true) return const OpUndoOutcome.done();
-        final String id = '${payload['id']}';
-        final Object? detail = await _collectionDetail(kit, id);
-        if (_rows(_map(detail)['items']).isNotEmpty) {
-          return const OpUndoOutcome.superseded(
-            'the collection has members now',
-          );
+      ownedFields: const <String>{'createdCollection'},
+      restore: _shelfRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.contains('createdCollection')) {
+          return const OpUndoOutcome.superseded();
         }
-        await kit.callRoute(
-          'DELETE',
-          _collection,
-          params: <String, String>{'id': id},
-          body: const <String, Object?>{'confirm': true},
-        );
-        return const OpUndoOutcome.done();
-      },
+        if (payload['existed'] == true) return const OpUndoOutcome.done();
+        final bool deleted = await libraryUndoShelf(kit.context)
+            .removeCreatedCollection(
+              int.parse('${payload['id']}'),
+              payload['name'] as String?,
+              payload['type'] as String?,
+            );
+        return deleted
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded();
+      }),
     ),
   ),
   const OpDescription(
@@ -639,12 +594,31 @@ List<OpDescription> _describeCollectionOps(
       _collectionIdParam,
       OpParam.string('name', description: 'New name.', required: true),
     ],
-    undo: kit.readBackUndo(
-      readMethod: 'GET',
-      readPattern: _collection,
-      writeMethod: 'PUT',
-      writePattern: _collection,
-      field: 'name',
+    undo: kit.snapshotUndo(
+      read: (Map<String, String> params) async =>
+          (await kit.context.appModel.database.getMediaCollectionById(
+            int.parse(params['id']!),
+          ))?.name,
+      newValue: (CtlCall call, Object? result) => _map(result)['name'],
+      ownedFields: const <String>{'name'},
+      aroundRun: captureDatabaseWrites(kit),
+      restore: _shelfRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final int id = _scopeId(payload);
+        final MediaCollectionRow? row = await db.getMediaCollectionById(id);
+        if (!fields.contains('name') ||
+            row == null ||
+            row.name != payload['new']) {
+          return const OpUndoOutcome.superseded();
+        }
+        await libraryUndoShelf(
+          kit.context,
+        ).renameCollection(id, payload['old']! as String);
+        return const OpUndoOutcome.done();
+      }),
     ),
   ),
   const OpDescription(
@@ -674,6 +648,7 @@ List<OpDescription> _describeCollectionOps(
       ),
     ],
     undo: opCustomUndo(
+      aroundRun: captureDatabaseWrites(kit),
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{
             'id': call.params['id'],
@@ -681,19 +656,29 @@ List<OpDescription> _describeCollectionOps(
           },
       describe: (Map<String, Object?> p) =>
           'added ${opUndoStrings(p['added']).length} member(s)',
-      revert: (Map<String, Object?> payload) async {
+      ownedFields: const <String>{'members'},
+      restore: _shelfRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.contains('members')) {
+          return const OpUndoOutcome.superseded();
+        }
         final List<String> added = opUndoStrings(payload['added']);
         if (added.isEmpty) return const OpUndoOutcome.done();
-        final Object? result = await kit.callRoute(
-          'DELETE',
-          '$_collection/members',
-          params: <String, String>{'id': '${payload['id']}'},
-          body: <String, Object?>{'keys': added},
-        );
-        return _resultField(result, 'removed', 'key').isEmpty
-            ? const OpUndoOutcome.superseded('members were already removed')
-            : const OpUndoOutcome.done();
-      },
+        final Map<String, Object?> result = await libraryUndoShelf(kit.context)
+            .removeMembers(int.parse('${payload['id']}'), <LibraryCtlKey>[
+              for (final String key in added) LibraryCtlKey.tryParse(key)!,
+            ]);
+        // 移空会级联删除合集、标签和作品连接，超出成员操作的授权。
+        // 任何一项已被移出也不能只撤销剩下一部分，由外层事务整体回滚。
+        if (result['collectionDeleted'] != false ||
+            _resultField(result, 'removed', 'key').length != added.length) {
+          return const OpUndoOutcome.superseded('合集或成员已经变化，保留现状');
+        }
+        return const OpUndoOutcome.done();
+      }),
     ),
   ),
   OpDescription(
@@ -713,6 +698,16 @@ List<OpDescription> _describeCollectionOps(
       ),
     ],
     undo: opCustomUndo(
+      // 只有请求可撤销凭据的调用不能移空。直接调用保留移空自删的语义。
+      aroundRun:
+          (Future<Object?> Function() run, Map<String, Object?> before) =>
+              captureDatabaseWrites(kit)(() async {
+                final Object? result = await run();
+                if (_map(result)['collectionDeleted'] != false) {
+                  throw const CtlFailure.rejected('移空会删除合集，无法仅通过恢复成员撤销');
+                }
+                return result;
+              }, before),
       capture: (CtlCall call) async {
         final Object? detail = await _collectionDetail(kit, call.params['id']!);
         return <String, Object?>{
@@ -729,7 +724,12 @@ List<OpDescription> _describeCollectionOps(
           },
       describe: (Map<String, Object?> p) =>
           'removed ${opUndoStrings(p['removed']).length} member(s)',
-      revert: (Map<String, Object?> payload) async {
+      ownedFields: const <String>{'members', 'order'},
+      restore: _shelfRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
         final List<String> removed = opUndoStrings(payload['removed']);
         if (removed.isEmpty) return const OpUndoOutcome.done();
         if (payload['collectionDeleted'] == true) {
@@ -737,34 +737,45 @@ List<OpDescription> _describeCollectionOps(
             'the collection was deleted automatically when it became empty',
           );
         }
-        final Map<String, String> params = <String, String>{
-          'id': '${payload['id']}',
-        };
-        await kit.callRoute(
-          'POST',
-          '$_collection/members',
-          params: params,
-          body: <String, Object?>{'keys': removed},
+        final int id = int.parse('${payload['id']}');
+        final LibraryCtlShelf shelf = libraryUndoShelf(kit.context);
+        final List<String> order = opUndoStrings(payload['order']);
+        final List<String> remaining = order
+            .where((String key) => !removed.contains(key))
+            .toList();
+        final List<String> current = <String>[
+          for (final MediaCollectionItemRow row in await db.getCollectionItems(
+            id,
+          ))
+            (await shelf.keyForCollectionMember(row))?.wire ??
+                '${row.mediaType}|${row.entryKey}',
+        ];
+        if (removed.any(current.contains)) {
+          return const OpUndoOutcome.superseded();
+        }
+        final bool restoreOrder =
+            ownedFields.contains('order') && payload['manualOrder'] == true;
+        if (restoreOrder && !OpDescribeKit.sameJson(current, remaining)) {
+          return const OpUndoOutcome.superseded();
+        }
+        final Map<String, Object?> result = await shelf.addMembers(
+          id,
+          <LibraryCtlKey>[
+            for (final String key in removed) LibraryCtlKey.tryParse(key)!,
+          ],
         );
-        if (payload['manualOrder'] == true) {
-          final Set<String> present = _memberTokens(
-            await _collectionDetail(kit, '${payload['id']}'),
-          ).toSet();
-          final List<String> order = <String>[
-            for (final String token in opUndoStrings(payload['order']))
-              if (present.contains(token)) token,
-          ];
-          if (order.length > 1) {
-            await kit.callRoute(
-              'PUT',
-              '$_collection/order',
-              params: params,
-              body: <String, Object?>{'keys': order},
-            );
-          }
+        if (_resultField(result, 'added', 'key').length != removed.length) {
+          return const OpUndoOutcome.superseded();
+        }
+        if (restoreOrder &&
+            !await _restoreOrder(db, shelf, id, <String>[
+              ...remaining,
+              ...removed,
+            ], order)) {
+          return const OpUndoOutcome.superseded();
         }
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   ),
   const OpDescription(
@@ -797,7 +808,7 @@ List<OpDescription> _describeCollectionOps(
         description: 'Create tags that do not exist yet.',
       ),
     ],
-    undo: _tagAddUndo(kit, '$_collection/tags'),
+    undo: _tagMembershipUndo(kit, adding: true),
   ),
   OpDescription(
     id: 'library.collection.untag',
@@ -806,7 +817,7 @@ List<OpDescription> _describeCollectionOps(
     summary: 'Remove tags from a collection.',
     risk: OpRisk.write,
     params: const <OpParam>[_collectionIdParam, _tagsParam],
-    undo: _tagRemoveUndo(kit, '$_collection/tags'),
+    undo: _tagMembershipUndo(kit, adding: false),
   ),
   OpDescription(
     id: 'library.collection.order',
@@ -889,27 +900,30 @@ List<OpDescription> _describeTagOps(OpDescribeKit kit) => <OpDescription>[
     ],
     undo: opCustomUndo(
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-          <String, Object?>{'id': '${_map(result)['id']}'},
+          _map(result),
       describe: (Map<String, Object?> p) => 'tag ${p['id']}',
-      revert: (Map<String, Object?> payload) async {
-        final String id = '${payload['id']}';
-        final Map<String, Object?>? tag = _rows(
-          _map(await kit.callRoute('GET', _tags))['tags'],
-        ).where((Map<String, Object?> t) => '${t['id']}' == id).firstOrNull;
-        if (tag == null) {
-          return const OpUndoOutcome.superseded('the tag is already gone');
+      ownedFields: const <String>{'createdTag'},
+      restore: _shelfRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        if (!fields.contains('createdTag')) {
+          return const OpUndoOutcome.superseded();
         }
-        if (tag['count'] != 0) {
-          return const OpUndoOutcome.superseded('the tag is in use now');
+        final int id = int.parse('${payload['id']}');
+        final BookTagRow? row = (await db.getAllTags())
+            .where((BookTagRow t) => t.id == id)
+            .firstOrNull;
+        if (row == null ||
+            row.name != payload['name'] ||
+            formatLibraryCtlColor(row.colorValue) != payload['color'] ||
+            await _tagUsed(db, id)) {
+          return const OpUndoOutcome.superseded();
         }
-        await kit.callRoute(
-          'DELETE',
-          '$_tags/:id',
-          params: <String, String>{'id': id},
-          body: const <String, Object?>{'confirm': true},
-        );
+        await db.deleteTag(id);
         return const OpUndoOutcome.done();
-      },
+      }, tags: true),
     ),
   ),
   OpDescription(
@@ -934,18 +948,48 @@ List<OpDescription> _describeTagOps(OpDescribeKit kit) => <OpDescription>[
             );
         return <String, Object?>{'name': tag['name'], 'color': tag['color']};
       },
-      write: (OpUndoScope scope, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '$_tags/:id',
-          params: scope.params,
-          body: _map(old),
-        );
-      },
+      ownedFields: const <String>{'name', 'color'},
+      aroundRun: captureDatabaseWrites(kit),
       newValue: (CtlCall call, Object? result) => <String, Object?>{
-        'name': _map(result)['name'],
-        'color': _map(result)['color'],
+        if (call.optString('name') != null) 'name': _map(result)['name'],
+        if (call.optString('color') != null) 'color': _map(result)['color'],
       },
+      restore: _shelfRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final int id = _scopeId(payload);
+        final Map<String, Object?> previous = _map(payload['old']);
+        final Map<String, Object?> expected = _map(payload['new']);
+        // 旧凭据存整行，只有值发生变化的字段才属于原操作。
+        final Set<String> changed = fields
+            .where(
+              (String field) =>
+                  expected.containsKey(field) &&
+                  previous.containsKey(field) &&
+                  expected[field] != previous[field],
+            )
+            .toSet();
+        if (changed.isEmpty) return const OpUndoOutcome.done();
+        final BookTagRow? row = (await db.getAllTags())
+            .where((BookTagRow t) => t.id == id)
+            .firstOrNull;
+        if (row == null ||
+            (changed.contains('name') && row.name != expected['name']) ||
+            (changed.contains('color') &&
+                formatLibraryCtlColor(row.colorValue) != expected['color'])) {
+          return const OpUndoOutcome.superseded();
+        }
+        await libraryUndoShelf(kit.context).updateTag(
+          id,
+          name: changed.contains('name') ? previous['name'] as String? : null,
+          color: changed.contains('color')
+              ? parseLibraryCtlColor('${previous['color']}')
+              : null,
+        );
+        return const OpUndoOutcome.done();
+      }, tags: true),
     ),
   ),
   const OpDescription(
@@ -977,7 +1021,7 @@ List<OpDescription> _describeTagOps(OpDescribeKit kit) => <OpDescription>[
         description: 'Create tags that do not exist yet.',
       ),
     ],
-    undo: _tagAddUndo(kit, '$_item/tags'),
+    undo: _tagMembershipUndo(kit, adding: true),
   ),
   OpDescription(
     id: 'library.item.untag',
@@ -986,7 +1030,7 @@ List<OpDescription> _describeTagOps(OpDescribeKit kit) => <OpDescription>[
     summary: 'Remove tags from a library item.',
     risk: OpRisk.write,
     params: const <OpParam>[_keyParam, _tagsParam],
-    undo: _tagRemoveUndo(kit, '$_item/tags'),
+    undo: _tagMembershipUndo(kit, adding: false),
   ),
 ];
 
@@ -994,10 +1038,158 @@ List<OpDescription> _describeTagOps(OpDescribeKit kit) => <OpDescription>[
 // 书签 / 收藏句 / 改名 / 封面 / 读完 / 重置
 // ─────────────────────────────────────────────────────────────────────────
 
-Future<Map<String, Object?>> _itemDetail(OpDescribeKit kit, String key) async =>
-    _map(
-      await kit.callRoute('GET', _item, params: <String, String>{'key': key}),
+ConditionalRestore _restoreTitle(OpDescribeKit kit) {
+  final ConditionalRestore video = databaseRestore(kit, (
+    FushiDatabase db,
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final LibraryCtlKey key = LibraryCtlKey.tryParse(
+      opUndoScopeFromPayload(payload).params['key']!,
+    )!;
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final VideoBookRow? row = await repo.getByBookUid(key.id);
+    if (!fields.contains('title') ||
+        row == null ||
+        row.title != _map(payload['new'])['title']) {
+      return const OpUndoOutcome.superseded();
+    }
+    await repo.updateTitle(key.id, _map(payload['old'])['title']! as String);
+    return const OpUndoOutcome.done();
+  });
+  final ConditionalRestore book = preferenceRestore(kit, (
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final OpUndoScope scope = opUndoScopeFromPayload(payload);
+    final Map<String, Object?> before = _map(payload['old']);
+    if (!fields.contains('title')) return const OpUndoOutcome.superseded();
+    if (!before.containsKey('overrideTitle')) {
+      return const OpUndoOutcome.superseded();
+    }
+    await restoreBookTitleOverride(
+      kit.context,
+      scope.params['key']!,
+      before['overrideTitle'] as String?,
     );
+    return const OpUndoOutcome.done();
+  });
+  return ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final bool isVideo = opUndoScopeFromPayload(
+      payload,
+    ).params['key']!.startsWith('video:');
+    final OpUndoOutcome result = await (isVideo ? video : book)
+        .restoreIfCurrent(payload, fields);
+    if (!isVideo && result.status == OpUndoStatus.done) {
+      refreshLibraryShelf(kit.context);
+    }
+    return result;
+  });
+}
+
+Future<Map<String, Object?>> _completionSnapshot(
+  FushiDatabase db,
+  String wire,
+) async {
+  final LibraryCtlKey key = LibraryCtlKey.tryParse(wire)!;
+  if (key.store == LibraryCtlStore.video) {
+    final VideoBookRow? row = await VideoBookRepository(
+      db,
+    ).getByBookUid(key.id);
+    if (row == null) throw CtlFailure.notFound(wire);
+    return <String, Object?>{
+      'completed': row.completedAt != null,
+      'completedAt': row.completedAt?.millisecondsSinceEpoch,
+      'positionMs': row.lastPositionMs,
+    };
+  }
+  final String? bookKey = key.store == LibraryCtlStore.srt
+      ? (await SrtBookRepository(db).findByUid(key.id))?.bookKey
+      : key.id;
+  if (bookKey == null || bookKey.isEmpty) throw CtlFailure.notFound(wire);
+  final EpubBookRow? row = await db.getEpubBook(bookKey);
+  if (row == null) throw CtlFailure.notFound(wire);
+  return <String, Object?>{
+    'bookKey': bookKey,
+    'completed': row.completedAt != null,
+    'completedAt': row.completedAt?.millisecondsSinceEpoch,
+    'completedStampAt': row.completedStampAt,
+  };
+}
+
+/// 恢复阅读 / 观看断点只写本地库。追番和媒体服务器回写须等主库提交。
+ConditionalRestore _restoreCompletion(OpDescribeKit kit) => databaseRestore(
+  kit,
+  (FushiDatabase db, Map<String, Object?> payload, Set<String> fields) async {
+    final String wire = opUndoScopeFromPayload(payload).params['key']!;
+    final LibraryCtlKey key = LibraryCtlKey.tryParse(wire)!;
+    final Map<String, Object?> previous = _map(payload['old']);
+    final Map<String, Object?> expected = _map(payload['new']);
+    final Map<String, Object?> current = await _completionSnapshot(db, wire);
+    if (!fields.contains('completedAt') ||
+        !previous.containsKey('completedAt') ||
+        !expected.containsKey('completed') ||
+        (key.store == LibraryCtlStore.video &&
+            !expected.containsKey('positionMs')) ||
+        current['bookKey'] != previous['bookKey'] ||
+        current.keys.any(
+          (String field) =>
+              expected.containsKey(field) && current[field] != expected[field],
+        )) {
+      return const OpUndoOutcome.superseded();
+    }
+    final int? at = previous['completedAt'] as int?;
+    final DateTime? completedAt = at == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(at);
+    if (key.store == LibraryCtlStore.video && fields.contains('positionMs')) {
+      await VideoBookRepository(db).restoreWatchState(
+        key.id,
+        completedAt: completedAt,
+        positionMs: previous['positionMs']! as int,
+      );
+    } else {
+      await db.setEpubBookCompleted(
+        previous['bookKey']! as String,
+        completedAt,
+      );
+    }
+    return const OpUndoOutcome.done();
+  },
+  afterCommit: (Map<String, Object?> payload) async {
+    refreshLibraryShelf(kit.context);
+    final LibraryCtlKey key = LibraryCtlKey.tryParse(
+      opUndoScopeFromPayload(payload).params['key']!,
+    )!;
+    final Map<String, Object?> previous = _map(payload['old']);
+    final bool completed = previous['completedAt'] != null;
+    final FushiDatabase db = kit.context.appModel.database;
+    if (key.store == LibraryCtlStore.video) {
+      final VideoBookRow? row = await db.getVideoBookByBookUid(key.id);
+      if (row == null ||
+          row.completedAt?.millisecondsSinceEpoch != previous['completedAt']) {
+        return;
+      }
+      if (completed) {
+        await kit.context.appModel.libraryFinishTracking.onVideosWatched(
+          <String>[key.id],
+        );
+      }
+      await writeBackMediaServerPlayed(
+        db: db,
+        rows: <VideoBookRow>[row],
+        played: completed,
+      );
+    } else if (completed) {
+      await kit.context.appModel.libraryFinishTracking.onBooksFinished(<String>[
+        previous['bookKey']! as String,
+      ]);
+    }
+  },
+);
 
 List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
   const OpDescription(
@@ -1022,16 +1214,26 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.number('progress', description: 'EPUB in-chapter percent 0-100.'),
       OpParam.string('label', description: 'Bookmark label.'),
     ],
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-        'id': '${_map(result)['id']}',
-      },
-      inverse: (Map<String, Object?> payload) => kit.callRoute(
-        'DELETE',
-        '$_root/bookmarks/:id',
-        params: <String, String>{'id': '${payload['id']}'},
-      ),
+    undo: opCustomUndo(
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+          _map(result),
       describe: (Map<String, Object?> p) => 'bookmark ${p['id']}',
+      ownedFields: const <String>{'createdBookmark'},
+      restore: databaseRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        if (!fields.contains('createdBookmark')) {
+          return const OpUndoOutcome.superseded();
+        }
+        final bool deleted = await libraryUndoShelf(
+          kit.context,
+        ).removeCreatedBookmark(int.parse('${payload['id']}'), payload);
+        return deleted
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded();
+      }),
     ),
   ),
   const OpDescription(
@@ -1122,28 +1324,11 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
       ),
     ],
     undo: opScopedSnapshotUndo(
-      read: (OpUndoScope scope) async {
-        final Map<String, Object?> detail = await _itemDetail(
-          kit,
-          scope.params['key']!,
-        );
-        return <String, Object?>{
-          'title': detail['title'],
-          'rawTitle': detail['rawTitle'],
-        };
-      },
-      write: (OpUndoScope scope, Object? old) async {
-        final Map<String, Object?> before = _map(old);
-        final bool isVideo = scope.params['key']!.startsWith('video:');
-        await kit.callRoute(
-          'PUT',
-          '$_item/title',
-          params: scope.params,
-          body: !isVideo && before['title'] == before['rawTitle']
-              ? const <String, Object?>{'reset': true}
-              : <String, Object?>{'title': before['title']},
-        );
-      },
+      read: (OpUndoScope scope) =>
+          captureLibraryTitle(kit.context, scope.params['key']!),
+      ownedFields: const <String>{'title'},
+      aroundRun: capturePreferenceWrites(kit),
+      restore: _restoreTitle(kit),
       newValue: (CtlCall call, Object? result) => <String, Object?>{
         'title': _map(result)['title'],
       },
@@ -1196,52 +1381,13 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
       ),
     ],
     undo: opScopedSnapshotUndo(
-      read: (OpUndoScope scope) async {
-        final Map<String, Object?> detail = await _itemDetail(
-          kit,
-          scope.params['key']!,
-        );
-        if (!scope.params['key']!.startsWith('video:')) {
-          return detail['completed'] == true;
-        }
-        // 视频：看完标记会连带收回断点，撤销要把两样都还回去。
-        return <String, Object?>{
-          'completed': detail['completed'] == true,
-          'completedAt': detail['completedAt'],
-          'positionMs': detail['positionMs'] ?? 0,
-        };
-      },
-      write: (OpUndoScope scope, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '$_item/completed',
-          params: scope.params,
-          body: old is Map
-              ? <String, Object?>{
-                  'completed': old['completed'] == true,
-                  'completedAt': ?old['completedAt'],
-                  'positionMs': old['positionMs'] ?? 0,
-                }
-              : <String, Object?>{'completed': old == true},
-        );
-      },
-      newValue: (CtlCall call, Object? result) {
-        final Map<String, Object?> after = _map(result);
-        if (!call.params['key']!.startsWith('video:')) {
-          return after['completed'] == true;
-        }
-        return <String, Object?>{
-          'completed': after['completed'] == true,
-          'positionMs': after['positionMs'] ?? 0,
-        };
-      },
-      // 撤销前比对「看完 + 断点」：之后又看过 / 又改过就 superseded，不覆盖。
-      compareBy: (Object? v) => v is Map
-          ? <String, Object?>{
-              'completed': v['completed'] == true,
-              'positionMs': v['positionMs'] ?? 0,
-            }
-          : v == true,
+      read: (OpUndoScope scope) => _completionSnapshot(
+        kit.context.appModel.database,
+        scope.params['key']!,
+      ),
+      ownedFields: const <String>{'completedAt', 'positionMs'},
+      restore: _restoreCompletion(kit),
+      newValue: (CtlCall call, Object? result) => _map(result),
     ),
   ),
   const OpDescription(
@@ -1306,21 +1452,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         enumValues: kCtlSourceKindWireNames,
       ),
     ],
-    undo: opCustomUndo(
-      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
-          <String, Object?>{
-            'added': _map(result)['added'] == true,
-            'id': _map(result)['id'],
-          },
-      describe: (Map<String, Object?> p) => 'source ${p['id']}',
-      revert: (Map<String, Object?> payload) async {
-        final int? id = int.tryParse('${payload['id']}');
-        if (payload['added'] != true || id == null) {
-          return const OpUndoOutcome.done();
-        }
-        return _revertSourceAdd(kit, id);
-      },
-    ),
+    undo: libraryImportUndo(kit, sourceOnly: true),
   ),
   OpDescription(
     id: 'library.source.rename',
@@ -1338,20 +1470,27 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.string('label', description: 'New label.', required: true),
     ],
     undo: kit.snapshotUndo(
-      read: (Map<String, String> params) => kit.readListField(
-        pattern: _sources,
-        listKey: 'sources',
-        id: params['id']!,
-        field: 'label',
-      ),
-      write: (Map<String, String> params, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '$_sources/:id',
-          params: params,
-          body: <String, Object?>{'label': old},
-        );
-      },
+      read: (Map<String, String> params) async =>
+          (await kit.context.appModel.database.getMediaSourceById(
+            int.parse(params['id']!),
+          ))?.label,
+      ownedFields: const <String>{'label'},
+      aroundRun: captureDatabaseWrites(kit),
+      restore: databaseRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final int id = _scopeId(payload);
+        final MediaSourceRow? row = await db.getMediaSourceById(id);
+        if (!fields.contains('label') ||
+            row == null ||
+            row.label != payload['new']) {
+          return const OpUndoOutcome.superseded();
+        }
+        await db.updateMediaSourceLabel(id, payload['old']! as String);
+        return const OpUndoOutcome.done();
+      }),
       newValue: (CtlCall call, Object? result) => _map(result)['label'],
     ),
   ),
@@ -1383,59 +1522,13 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
 // 阅读会话遥控
 // ─────────────────────────────────────────────────────────────────────────
 
-/// 阅读位置的比较投影（同一本书 + 章 / 页 + 章内进度）。
-Object? _readerPosition(Object? snapshot) {
-  final Map<String, Object?> s = _map(snapshot);
-  if (s['active'] != true) return null;
-  return <String, Object?>{
-    'key': s['key'],
-    'chapter': s['chapter'],
-    'page': s['page'],
-    'chapterProgress': s['chapterProgress'],
-  };
-}
-
 /// 翻页 / 跳转会覆盖续读位置：撤销把阅读器跳回执行前的位置。
 OpUndo _readerPositionUndo(OpDescribeKit kit) => opScopedSnapshotUndo(
   read: (OpUndoScope scope) => kit.callRoute('GET', _reader),
-  write: (OpUndoScope scope, Object? old) async {
-    final Map<String, Object?> before = _map(old);
-    final Map<String, Object?> now = _map(await kit.callRoute('GET', _reader));
-    if (before['active'] != true) return;
-    if (now['key'] != before['key']) {
-      throw const CtlFailure.conflict('another book is open now');
-    }
-    Future<void> go(Map<String, Object?> body) async {
-      await kit.callRoute('POST', '$_reader/goto', body: body);
-    }
-
-    switch (before['kind']) {
-      case 'epub':
-        if (before['chapter'] != null) {
-          await go(<String, Object?>{
-            'chapter': before['chapter'],
-            'progress': before['chapterProgress'] ?? 0,
-          });
-        } else if (before['percent'] != null) {
-          await go(<String, Object?>{'percent': before['percent']});
-        }
-      case 'manga':
-        if (before['chapterCount'] != null &&
-            before['chapter'] != null &&
-            now['chapter'] != before['chapter']) {
-          await go(<String, Object?>{'chapter': before['chapter']});
-        }
-        if (before['page'] != null) {
-          await go(<String, Object?>{'page': before['page']});
-        }
-      default:
-        if (before['page'] != null) {
-          await go(<String, Object?>{'page': before['page']});
-        }
-    }
-  },
+  ownedFields: const <String>{'page', 'chapter', 'chapterProgress', 'percent'},
+  restore: readerCtlPositionRestore(),
   newValue: (CtlCall call, Object? result) => result,
-  compareBy: _readerPosition,
+  compareBy: readerCtlPosition,
 );
 
 List<OpDescription> _describeReaderOps(OpDescribeKit kit) => <OpDescription>[
@@ -1629,7 +1722,14 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
           };
         },
         describe: (Map<String, Object?> p) => 'transcription job ${p['id']}',
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: const <String>{'jobId'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.contains('jobId')) {
+            return const OpUndoOutcome.superseded();
+          }
           // 队列把同一组音频去重成已有任务：那就不是这次排的，撤销不碰它。
           if (payload['preexisting'] == true) {
             return const OpUndoOutcome.done();
@@ -1644,7 +1744,7 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
             // 取消还在落定：任务记录留着（已取消），不影响撤销结论。
           }
           return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
     OpDescription(
@@ -1661,15 +1761,25 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       summary: 'Cancel a transcription job. Undo retries it.',
       risk: OpRisk.write,
       params: const <OpParam>[_jobIdParam],
-      undo: kit.inverseRouteUndo(
-        payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-          'id': call.params['id'],
-        },
-        inverse: (Map<String, Object?> payload) => kit.callRoute(
-          'POST',
-          '$_abJobs/:id/retry',
-          params: <String, String>{'id': '${payload['id']}'},
-        ),
+      undo: opCustomUndo(
+        payloadOf:
+            (CtlCall call, Map<String, Object?> before, Object? result) =>
+                <String, Object?>{'id': call.params['id']},
+        ownedFields: const <String>{'jobState'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
+          if (!fields.contains('jobState')) {
+            return const OpUndoOutcome.superseded();
+          }
+          await kit.callRoute(
+            'POST',
+            '$_abJobs/:id/retry',
+            params: <String, String>{'id': '${payload['id']}'},
+          );
+          return const OpUndoOutcome.done();
+        }),
       ),
     ),
     OpDescription(
@@ -1679,15 +1789,25 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       summary: 'Retry a failed / cancelled transcription job. Undo cancels it.',
       risk: OpRisk.write,
       params: const <OpParam>[_jobIdParam],
-      undo: kit.inverseRouteUndo(
-        payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-          'id': call.params['id'],
-        },
-        inverse: (Map<String, Object?> payload) => kit.callRoute(
-          'POST',
-          '$_abJobs/:id/cancel',
-          params: <String, String>{'id': '${payload['id']}'},
-        ),
+      undo: opCustomUndo(
+        payloadOf:
+            (CtlCall call, Map<String, Object?> before, Object? result) =>
+                <String, Object?>{'id': call.params['id']},
+        ownedFields: const <String>{'jobState'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
+          if (!fields.contains('jobState')) {
+            return const OpUndoOutcome.superseded();
+          }
+          await kit.callRoute(
+            'POST',
+            '$_abJobs/:id/cancel',
+            params: <String, String>{'id': '${payload['id']}'},
+          );
+          return const OpUndoOutcome.done();
+        }),
       ),
     ),
     OpDescription(
@@ -1774,7 +1894,14 @@ OpUndo _proposalUndo(OpDescribeKit kit) => opCustomUndo(
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       <String, Object?>{'id': _map(result)['id']},
   describe: (Map<String, Object?> p) => 'organize suggestion ${p['id']}',
-  revert: (Map<String, Object?> payload) async {
+  ownedFields: const <String>{'proposal'},
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
+    if (!ownedFields.contains('proposal')) {
+      return const OpUndoOutcome.superseded();
+    }
     final Object? id = payload['id'];
     if (id == null) return const OpUndoOutcome.done();
     try {
@@ -1789,7 +1916,7 @@ OpUndo _proposalUndo(OpDescribeKit kit) => opCustomUndo(
       );
     }
     return const OpUndoOutcome.done();
-  },
+  }),
 );
 
 List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
@@ -1835,7 +1962,14 @@ List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{'runId': _map(result)['runId']},
       describe: (Map<String, Object?> p) => 'organize run ${p['runId']}',
-      revert: (Map<String, Object?> payload) async {
+      ownedFields: const <String>{'organizeRun'},
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.contains('organizeRun')) {
+          return const OpUndoOutcome.superseded();
+        }
         final Object? runId = payload['runId'];
         if (runId == null) return const OpUndoOutcome.done();
         final Object? undone = await kit.callRoute(
@@ -1846,7 +1980,7 @@ List<OpDescription> _describeOrganizeOps(OpDescribeKit kit) => <OpDescription>[
         return _map(undone)['undone'] == 0
             ? const OpUndoOutcome.superseded('nothing left to undo in this run')
             : const OpUndoOutcome.done();
-      },
+      }),
     ),
   ),
   const OpDescription(

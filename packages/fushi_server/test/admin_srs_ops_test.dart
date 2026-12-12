@@ -1,6 +1,7 @@
 // 服务端操作目录里的复习（SRS）操作（admin_ops.dart）：对真的 AdminApi + HeadlessHost
 // 跑——只读转发、立即同步要用户表态、制卡落点 / 牌组 / 翻日时刻 / RWKV 模型档位可撤销（被手改过报
 // superseded）、改一份的牌组不动别的、AnkiConnect 设置与选哪几份 profile 不进目录。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -421,6 +422,26 @@ void main() {
     expect(host.config.srs.miningDecks, <String, String>{
       kZh: 'Chinese::Later',
     });
+  });
+
+  test('翻日时刻撤销已比较、正要提交时的 WebUI 写入不会被覆盖', () async {
+    const String operation = 'server.srs.rollover-hour.set';
+    final OpUndoRecord record = await runUndoable(operation, <String, Object?>{
+      'rolloverHour': 6,
+    });
+    final Completer<void> compared = Completer<void>();
+    final Completer<void> resume = Completer<void>();
+    beforeSrsPut = () {
+      compared.complete();
+      return resume.future;
+    };
+    final Future<OpUndoStatus> reverting = revert(operation, record);
+    await compared.future;
+    final Future<void> web = adminPut(<String, Object?>{'rolloverHour': 8});
+    resume.complete();
+    expect(await reverting, OpUndoStatus.done);
+    await web;
+    expect(host.config.srs.rolloverHour, 8);
   });
 
   test('翻日时刻兜底：改 → 撤销写回；超范围 → 400；被手改过 → superseded', () async {

@@ -30,6 +30,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
@@ -576,101 +577,112 @@ Future<void> _importVolume(
         );
       }
     }
-    o.bookKey = bookKey;
-    journal
-      ..['bookKey'] = bookKey
-      ..['created'] = o.created;
+    await mangaAudioWriteGate.run(bookKey, () async {
+      try {
+        if ((o.created ? null : busy?.call(bookKey)) case final String reason) {
+          throw MangaAudioPackageException('busy', reason);
+        }
+        o.bookKey = bookKey;
+        journal
+          ..['bookKey'] = bookKey
+          ..['created'] = o.created;
 
-    // 演出稿：经店写入（同一卷的读写串行、打开着的会话能察觉被别处存过）。
-    final String? scriptRel = volume.script;
-    if (scriptRel != null) {
-      final MangaAudioScriptStore store = mangaAudioScriptStoreFor(host);
-      final File target = store.fileFor(bookKey);
-      final File? previous = await target.exists() ? target : null;
-      if (previous != null) {
-        await backup.create(recursive: true);
-        await previous.copy(p.join(backup.path, 'script.json'));
-      }
-      final Object? raw = jsonDecode(
-        await File(p.join(staging.path, scriptRel)).readAsString(),
-      );
-      await store.save(bookKey, MangaAudioScript.fromJson(raw));
-      o.scriptWritten = true;
-      journal
-        ..['script'] = target.path
-        ..['scriptBackup'] = previous == null
-            ? null
-            : p.join(backup.path, 'script.json')
-        ..['scriptSha1'] = _sha1Of(await target.readAsString());
-      rollback.add(
-        () => _restoreScript(
-          target,
-          previous == null ? null : File(p.join(backup.path, 'script.json')),
-        ),
-      );
-    }
+        // 演出稿：经店写入（同一卷的读写串行、打开着的会话能察觉被别处存过）。
+        final String? scriptRel = volume.script;
+        if (scriptRel != null) {
+          final MangaAudioScriptStore store = mangaAudioScriptStoreFor(host);
+          final File target = store.fileFor(bookKey);
+          final File? previous = await target.exists() ? target : null;
+          if (previous != null) {
+            await backup.create(recursive: true);
+            await previous.copy(p.join(backup.path, 'script.json'));
+          }
+          final Object? raw = jsonDecode(
+            await File(p.join(staging.path, scriptRel)).readAsString(),
+          );
+          await store.save(bookKey, MangaAudioScript.fromJson(raw));
+          o.scriptWritten = true;
+          journal
+            ..['script'] = target.path
+            ..['scriptBackup'] = previous == null
+                ? null
+                : p.join(backup.path, 'script.json')
+            ..['scriptSha1'] = _sha1Of(await target.readAsString());
+          rollback.add(
+            () => store.restoreBackup(
+              bookKey,
+              previous == null
+                  ? null
+                  : File(p.join(backup.path, 'script.json')),
+            ),
+          );
+        }
 
-    // 成品：整个目录挪到规范位置（清单内容不改，`f` 本来就相对清单目录）。
-    final Map<String, Object?> dirs = <String, Object?>{};
-    for (final (String name, MangaAudioPackagePart? part, File manifest)
-        in <(String, MangaAudioPackagePart?, File)>[
-          ('audio', volume.audio, mangaRenderManifestFile(host, bookKey)),
-          ('drama', volume.drama, mangaDramaManifestFile(host, bookKey)),
-        ]) {
-      if (part == null) continue;
-      final Directory target = manifest.parent;
-      final Directory source = Directory(p.join(staging.path, part.dir));
-      String? moved;
-      if (await target.exists()) {
-        await backup.create(recursive: true);
-        moved = p.join(backup.path, '$name-previous');
-        await target.rename(moved);
-      }
-      await target.parent.create(recursive: true);
-      await source.rename(target.path);
-      dirs[name] = <String, Object?>{'dir': target.path, 'backup': moved};
-      rollback.add(() => _restoreDir(target, moved));
-    }
-    journal['dirs'] = dirs;
+        // 成品：整个目录挪到规范位置（清单内容不改，`f` 本来就相对清单目录）。
+        final Map<String, Object?> dirs = <String, Object?>{};
+        for (final (String name, MangaAudioPackagePart? part, File manifest)
+            in <(String, MangaAudioPackagePart?, File)>[
+              ('audio', volume.audio, mangaRenderManifestFile(host, bookKey)),
+              ('drama', volume.drama, mangaDramaManifestFile(host, bookKey)),
+            ]) {
+          if (part == null) continue;
+          final Directory target = manifest.parent;
+          final Directory source = Directory(p.join(staging.path, part.dir));
+          String? moved;
+          if (await target.exists()) {
+            await backup.create(recursive: true);
+            moved = p.join(backup.path, '$name-previous');
+            await target.rename(moved);
+          }
+          await target.parent.create(recursive: true);
+          await source.rename(target.path);
+          dirs[name] = <String, Object?>{'dir': target.path, 'backup': moved};
+          rollback.add(() => _restoreDir(target, moved));
+        }
+        journal['dirs'] = dirs;
 
-    final MangaAudioPackagePart? active = volume.activePart;
-    if (active != null) {
-      final File manifestFile = identical(active, volume.drama)
-          ? mangaDramaManifestFile(host, bookKey)
-          : mangaRenderManifestFile(host, bookKey);
-      final Map<String, Object?> before = await captureAudiobookRegistration(
-        db,
-        bookKey,
-      );
-      final MangaAudioManifestCheck check = await checkMangaAudioManifest(
-        db,
-        bookKey: bookKey,
-        manifestFile: manifestFile,
-      );
-      if (!check.ok) {
-        throw MangaAudioPackageException(
-          'audio_invalid',
-          '成品清单校验没过（${check.failure!.name}）',
-          details: check.missingFiles,
-        );
+        final MangaAudioPackagePart? active = volume.activePart;
+        if (active != null) {
+          final File manifestFile = identical(active, volume.drama)
+              ? mangaDramaManifestFile(host, bookKey)
+              : mangaRenderManifestFile(host, bookKey);
+          final Map<String, Object?> before =
+              await captureAudiobookRegistration(db, bookKey);
+          final MangaAudioManifestCheck check = await checkMangaAudioManifest(
+            db,
+            bookKey: bookKey,
+            manifestFile: manifestFile,
+          );
+          if (!check.ok) {
+            throw MangaAudioPackageException(
+              'audio_invalid',
+              '成品清单校验没过（${check.failure!.name}）',
+              details: check.missingFiles,
+            );
+          }
+          await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+            bookKey,
+          ]);
+          await registerMangaAudio(
+            db,
+            bookKey: bookKey,
+            manifestFile: manifestFile,
+            manifest: check.manifest!,
+          );
+          rollback.add(() => restoreAudiobookRegistration(db, bookKey, before));
+          o.audioWritten = true;
+          journal
+            ..['registrationBefore'] = before
+            ..['revision'] = await audiobookRegistrationRevision(db, bookKey);
+        }
+        o.status = 'imported';
+        o.journal = journal;
+      } catch (_) {
+        await undoAll();
+        rollback.clear();
+        rethrow;
       }
-      await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-        bookKey,
-      ]);
-      await registerMangaAudio(
-        db,
-        bookKey: bookKey,
-        manifestFile: manifestFile,
-        manifest: check.manifest!,
-      );
-      rollback.add(() => restoreAudiobookRegistration(db, bookKey, before));
-      o.audioWritten = true;
-      journal
-        ..['registrationBefore'] = before
-        ..['revision'] = await audiobookRegistrationRevision(db, bookKey);
-    }
-    o.status = 'imported';
-    o.journal = journal;
+    });
   } on Exception catch (e) {
     await undoAll();
     o
@@ -697,14 +709,6 @@ Future<void> _deleteCreatedBook(FushiDatabase db, String bookKey) async {
   await deleteEpubImageIndexCache(
     rootRegistry.localPathOrEmpty(row.extractDir),
   );
-}
-
-Future<void> _restoreScript(File target, File? backup) async {
-  if (backup != null && await backup.exists()) {
-    await backup.copy(target.path);
-  } else if (await target.exists()) {
-    await target.delete();
-  }
 }
 
 Future<void> _restoreDir(Directory target, String? backup) async {
@@ -790,10 +794,10 @@ Future<Map<String, Object?>?> _importSeries(
       linksAdded.add(bookKey);
     }
   }
-  entry['before'] = (await store.load(seriesKey)).toJson();
   final SeriesCastProfile after = await store.update(seriesKey, (
     SeriesCastProfile profile,
   ) {
+    entry['before'] = jsonDecode(jsonEncode(profile.toJson()));
     if (incoming != null) mergeImportedSeriesProfile(profile, incoming);
     mergeSeriesMemberOrder(profile.members, <String>[
       for (final _VolumeOutcome o in members) o.bookKey!,
@@ -859,140 +863,149 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
       for (final Object? v in raw['volumes']! as List<Object?>)
         if (v is Map) Map<String, Object?>.from(v),
   ];
-  for (final Map<String, Object?> v in volumes) {
-    final String? reason = busy?.call('${v['bookKey']}');
-    if (reason != null) return (status: 'failed', message: reason);
-  }
-  final FushiDatabase db = host.database;
-  final SeriesCastStore store = seriesCastStoreFor(host);
-  final List<String> kept = <String>[];
-  final Set<String> keptVolumes = <String>{};
-  final Set<String> deletedVolumes = <String>{};
-  int undone = 0;
+  return mangaAudioWriteGate.runAll(
+    <String>[for (final Map<String, Object?> v in volumes) '${v['bookKey']}'],
+    () async {
+      if (!await journalFile.exists()) {
+        return (status: 'superseded', message: '这次导入的撤销记录已不在（已撤销或已清理）');
+      }
+      for (final Map<String, Object?> v in volumes) {
+        final String? reason = busy?.call('${v['bookKey']}');
+        if (reason != null) return (status: 'failed', message: reason);
+      }
+      final FushiDatabase db = host.database;
+      final SeriesCastStore store = seriesCastStoreFor(host);
+      final List<String> kept = <String>[];
+      final Set<String> keptVolumes = <String>{};
+      final Set<String> deletedVolumes = <String>{};
+      int undone = 0;
 
-  for (final Map<String, Object?> v in volumes.reversed) {
-    final String bookKey = '${v['bookKey']}';
-    final Object? revision = v['revision'];
-    if (revision != null &&
-        await audiobookRegistrationRevision(db, bookKey) != revision) {
-      kept.add(bookKey);
-      keptVolumes.add(bookKey);
-      continue;
-    }
-    final Object? script = v['script'];
-    if (script is String &&
-        await File(script).exists() &&
-        _sha1Of(await File(script).readAsString()) != v['scriptSha1']) {
-      kept.add(bookKey);
-      keptVolumes.add(bookKey);
-      continue;
-    }
-    await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-      bookKey,
-    ]);
-    final Map<String, Object?> dirs = v['dirs'] is Map
-        ? Map<String, Object?>.from(v['dirs']! as Map)
-        : const <String, Object?>{};
-    if (v['created'] == true) {
-      await _deleteCreatedBook(db, bookKey);
-      deletedVolumes.add(bookKey);
-      for (final Object? d in dirs.values) {
-        if (d is! Map) continue;
-        final Directory dir = Directory('${d['dir']}');
-        if (await dir.exists()) await dir.delete(recursive: true);
-      }
-      if (script is String && await File(script).exists()) {
-        await File(script).delete();
-      }
-    } else {
-      if (script is String) {
-        final Object? backup = v['scriptBackup'];
-        await _restoreScript(
-          File(script),
-          backup is String ? File(backup) : null,
-        );
-      }
-      for (final Object? d in dirs.values) {
-        if (d is! Map) continue;
-        await _restoreDir(
-          Directory('${d['dir']}'),
-          d['backup'] is String ? d['backup']! as String : null,
-        );
-      }
-      final Object? before = v['registrationBefore'];
-      if (before is Map) {
-        await restoreAudiobookRegistration(
-          db,
+      for (final Map<String, Object?> v in volumes.reversed) {
+        final String bookKey = '${v['bookKey']}';
+        final Object? revision = v['revision'];
+        if (revision != null &&
+            await audiobookRegistrationRevision(db, bookKey) != revision) {
+          kept.add(bookKey);
+          keptVolumes.add(bookKey);
+          continue;
+        }
+        final Object? script = v['script'];
+        if (script is String &&
+            (!await File(script).exists() ||
+                _sha1Of(await File(script).readAsString()) !=
+                    v['scriptSha1'])) {
+          kept.add(bookKey);
+          keptVolumes.add(bookKey);
+          continue;
+        }
+        await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
           bookKey,
-          Map<String, Object?>.from(before),
-        );
+        ]);
+        final Map<String, Object?> dirs = v['dirs'] is Map
+            ? Map<String, Object?>.from(v['dirs']! as Map)
+            : const <String, Object?>{};
+        if (v['created'] == true) {
+          await _deleteCreatedBook(db, bookKey);
+          deletedVolumes.add(bookKey);
+          for (final Object? d in dirs.values) {
+            if (d is! Map) continue;
+            final Directory dir = Directory('${d['dir']}');
+            if (await dir.exists()) await dir.delete(recursive: true);
+          }
+          if (script is String && await File(script).exists()) {
+            await mangaAudioScriptStoreFor(host).restoreBackup(bookKey, null);
+          }
+        } else {
+          if (script is String) {
+            final Object? backup = v['scriptBackup'];
+            await mangaAudioScriptStoreFor(
+              host,
+            ).restoreBackup(bookKey, backup is String ? File(backup) : null);
+          }
+          for (final Object? d in dirs.values) {
+            if (d is! Map) continue;
+            await _restoreDir(
+              Directory('${d['dir']}'),
+              d['backup'] is String ? d['backup']! as String : null,
+            );
+          }
+          final Object? before = v['registrationBefore'];
+          if (before is Map) {
+            await restoreAudiobookRegistration(
+              db,
+              bookKey,
+              Map<String, Object?>.from(before),
+            );
+          }
+        }
+        undone++;
       }
-    }
-    undone++;
-  }
 
-  final List<Map<String, Object?>> series = <Map<String, Object?>>[
-    if (raw['series'] is List)
-      for (final Object? s in raw['series']! as List<Object?>)
-        if (s is Map) Map<String, Object?>.from(s),
-  ];
-  // 系列在卷之后撤：留下没撤的卷（导入之后又被改过）还要待在原来的系列 / 合集里，
-  // 这样的系列档案也不放回导入前（放回会把这些卷从成员里抹掉），只摘掉已撤卷的成员。
-  for (final Map<String, Object?> s in series.reversed) {
-    final Object? rawKey = s['seriesKey'];
-    final String? seriesKey = rawKey is String ? rawKey : null;
-    final bool keepsMember = <Object?>[
-      ...?(s['members'] as List<Object?>?),
-    ].any((Object? k) => keptVolumes.contains('$k'));
-    final Object? before = s['before'];
-    final Object? after = s['after'];
-    if (seriesKey != null && after is Map) {
-      final SeriesCastProfile current = await store.load(seriesKey);
-      final bool untouched =
-          jsonEncode(_withoutUpdated(current.toJson())) ==
-          jsonEncode(_withoutUpdated(Map<String, Object?>.from(after)));
-      final SeriesCastProfile? previous = SeriesCastProfile.fromJson(before);
-      if (untouched && !keepsMember && previous != null) {
-        await store.update(seriesKey, (SeriesCastProfile profile) {
-          _replaceProfile(profile, previous);
-        });
-      } else {
-        if (!untouched) kept.add(seriesKey);
-        if (deletedVolumes.isNotEmpty) {
+      final List<Map<String, Object?>> series = <Map<String, Object?>>[
+        if (raw['series'] is List)
+          for (final Object? s in raw['series']! as List<Object?>)
+            if (s is Map) Map<String, Object?>.from(s),
+      ];
+      // 系列在卷之后撤：留下没撤的卷（导入之后又被改过）还要待在原来的系列 / 合集里，
+      // 这样的系列档案也不放回导入前（放回会把这些卷从成员里抹掉），只摘掉已撤卷的成员。
+      for (final Map<String, Object?> s in series.reversed) {
+        final Object? rawKey = s['seriesKey'];
+        final String? seriesKey = rawKey is String ? rawKey : null;
+        final bool keepsMember = <Object?>[
+          ...?(s['members'] as List<Object?>?),
+        ].any((Object? k) => keptVolumes.contains('$k'));
+        final Object? before = s['before'];
+        final Object? after = s['after'];
+        if (seriesKey != null && after is Map) {
           await store.update(seriesKey, (SeriesCastProfile profile) {
-            profile.members.removeWhere(deletedVolumes.contains);
+            final bool untouched =
+                jsonEncode(_withoutUpdated(profile.toJson())) ==
+                jsonEncode(_withoutUpdated(Map<String, Object?>.from(after)));
+            final SeriesCastProfile? previous = SeriesCastProfile.fromJson(
+              before,
+            );
+            if (untouched && !keepsMember && previous != null) {
+              _replaceProfile(profile, previous);
+            } else {
+              if (!untouched) kept.add(seriesKey);
+              profile.members.removeWhere(deletedVolumes.contains);
+            }
           });
         }
+        for (final Object? add
+            in (s['collectionAdds'] as List<Object?>?) ?? const <Object?>[]) {
+          if (add is! Map || keptVolumes.contains('${add['bookKey']}')) {
+            continue;
+          }
+          await db.removeFromCollection(
+            (add['collection']! as num).toInt(),
+            MediaKind.epub,
+            '${add['entryKey']}',
+          );
+        }
+        for (final Object? k
+            in (s['linksAdded'] as List<Object?>?) ?? const <Object?>[]) {
+          if (keptVolumes.contains('$k')) continue;
+          if (await store.linkOf('$k') == seriesKey) {
+            await store.link('$k', null);
+          }
+        }
+        final Object? created = s['createdCollection'];
+        if (created is num &&
+            (await db.getCollectionItems(created.toInt())).isEmpty) {
+          await db.deleteMediaCollection(created.toInt());
+        }
       }
-    }
-    for (final Object? add
-        in (s['collectionAdds'] as List<Object?>?) ?? const <Object?>[]) {
-      if (add is! Map || keptVolumes.contains('${add['bookKey']}')) continue;
-      await db.removeFromCollection(
-        (add['collection']! as num).toInt(),
-        MediaKind.epub,
-        '${add['entryKey']}',
-      );
-    }
-    for (final Object? k
-        in (s['linksAdded'] as List<Object?>?) ?? const <Object?>[]) {
-      if (keptVolumes.contains('$k')) continue;
-      await store.link('$k', null);
-    }
-    final Object? created = s['createdCollection'];
-    if (created is num &&
-        (await db.getCollectionItems(created.toInt())).isEmpty) {
-      await db.deleteMediaCollection(created.toInt());
-    }
-  }
 
-  await undoDir.delete(recursive: true);
-  if (kept.isEmpty) {
-    return (status: 'done', message: '已撤销 $undone 卷');
-  }
-  return (
-    status: undone == 0 && volumes.isNotEmpty ? 'superseded' : 'partial',
-    message: '导入之后又被改过、没有覆盖：${kept.join('、')}',
+      await undoDir.delete(recursive: true);
+      if (kept.isEmpty) {
+        return (status: 'done', message: '已撤销 $undone 卷');
+      }
+      return (
+        status: undone == 0 && volumes.isNotEmpty ? 'superseded' : 'partial',
+        message: '导入之后又被改过、没有覆盖：${kept.join('、')}',
+      );
+    },
   );
 }
 

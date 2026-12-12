@@ -59,6 +59,7 @@ import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
 import 'package:fushi/src/pages/implementations/galgame_detail_page.dart'
     show parseGalgameTagInput;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_projection.dart';
@@ -81,12 +82,26 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 /// resource/pcm_ready → paired`）由 [galHookCtlStages] 从会话状态逐级如实给出，
 /// 不合并成一个「成功」；`e2e_verified` 永远不是本接口能证明的（见 docs/agent/galgame-hooking.md）。
 List<CtlRoute> buildGameCtlRoutes(OpContext context) =>
-    buildGameCtlRoutesWith(_AppGameCtlHost(context), gates: context.gates);
+    buildGameCtlRoutesWith(gameCtlHost(context), gates: context.gates);
+
+final Expando<GameCtlHost> _gameHosts = Expando<GameCtlHost>();
+
+/// 会话快照、条件写和正向命令必须指向同一宿主。
+GameCtlHost gameCtlHost(OpContext context) =>
+    _gameHosts[context] ??= _AppGameCtlHost(context);
+
+@visibleForTesting
+void debugOverrideGameCtlHost(OpContext context, GameCtlHost host) =>
+    _gameHosts[context] = host;
+
+/// 只给记录撤销的进程内调用附上凭据，不进 HTTP 参数或应答。
+final Expando<GalgameScrapeJournal> gameScrapeJournal =
+    Expando<GalgameScrapeJournal>();
 
 /// 已迁到 [OpSpec] 的 game 操作（声明在 `packages/fushi_cli/lib/src/ops/specs/game_ocr_ops.dart`），
 /// 路由由 [FushiOp.route] 派生，挂在 `buildDomainOpRoutes` 下。
 List<FushiOp> buildGameOcrOps(OpContext context) => buildGameOcrOpsWith(
-  _AppGameCtlHost(context),
+  gameCtlHost(context),
   availability: context.gates.galgameHook,
 );
 
@@ -123,7 +138,11 @@ List<FushiOp> buildGameOcrOpsWith(
                 ? 'paused'
                 : 'running',
           ),
-      revert: (Map<String, Object?> payload) async {
+      ownedFields: const <String>{'ocrPaused'},
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
         final GalHookSessionState state = host.snapshot().state;
         // 暂停只属于那一局：会话已换 / 已停就没有可撤的东西了。
         if (!state.isActive ||
@@ -131,12 +150,13 @@ List<FushiOp> buildGameOcrOpsWith(
             state.sessionStartedAt?.toIso8601String() != payload['startedAt']) {
           return const OpUndoOutcome.superseded('那一局 OCR 捕获已经结束');
         }
-        if (state.ocrPaused != payload['after']) {
+        if (!fields.contains('ocrPaused') ||
+            state.ocrPaused != payload['after']) {
           return const OpUndoOutcome.superseded('之后又手动暂停 / 恢复过');
         }
         host.setOcrPaused(payload['paused'] == true);
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   ),
 ];
@@ -502,7 +522,10 @@ abstract interface class GameCtlHost {
   void setOcrPaused(bool paused);
 
   /// [thread] 为 null = 清除选择。
-  Future<bool> selectThread(TexthookerTextThread? thread);
+  Future<bool> selectThread(
+    TexthookerTextThread? thread, {
+    bool Function()? ifCurrent,
+  });
 
   // ── 工作台细项（全部直通 [GalHookSessionController] 等现有 API）────────
 
@@ -522,7 +545,11 @@ abstract interface class GameCtlHost {
   Future<GalTrackPreview?> exportLineAudioPreview(String lineId);
   Future<List<GalAudioTrack>> tracksForLine(String lineId);
   int? lineVoiceSourcePtr(String lineId);
-  Future<bool> setLineVoiceTrack(String lineId, int sourcePtr);
+  Future<bool> setLineVoiceTrack(
+    String lineId,
+    int sourcePtr, {
+    bool Function()? ifCurrent,
+  });
 
   /// 在 app 内播放试听文件（工作台 / 诊断页同一个 [DesktopAudioPlayback]）。
   Future<bool> playAudioFile(String path);
@@ -538,7 +565,10 @@ abstract interface class GameCtlHost {
   bool? toggleLineFavorite(String lineId);
   void clearEvents();
 
-  Future<void> setLookupMode(GalLookupSurfaceMode mode);
+  Future<void> setLookupMode(
+    GalLookupSurfaceMode mode, {
+    bool Function()? ifCurrent,
+  });
   Future<void> clearLookupProfile();
 
   GameCtlLookupState lookupState();
@@ -593,6 +623,7 @@ abstract interface class GameCtlHost {
     String gameId,
     SourceCandidate candidate, {
     bool replaceExistingCover = true,
+    GalgameScrapeJournal? journal,
   });
   Future<List<String>> metadataSources(String gameId);
   Future<void> removeMetadataSource(
@@ -723,8 +754,11 @@ class _AppGameCtlHost implements GameCtlHost {
   int? lineVoiceSourcePtr(String lineId) => _session.lineVoiceSourcePtr(lineId);
 
   @override
-  Future<bool> setLineVoiceTrack(String lineId, int sourcePtr) =>
-      _session.setLineVoiceTrack(lineId, sourcePtr);
+  Future<bool> setLineVoiceTrack(
+    String lineId,
+    int sourcePtr, {
+    bool Function()? ifCurrent,
+  }) => _session.setLineVoiceTrack(lineId, sourcePtr, ifCurrent: ifCurrent);
 
   @override
   Future<bool> playAudioFile(String path) =>
@@ -760,8 +794,10 @@ class _AppGameCtlHost implements GameCtlHost {
   void clearEvents() => _session.clearEvents();
 
   @override
-  Future<void> setLookupMode(GalLookupSurfaceMode mode) =>
-      _attached.setMode(mode);
+  Future<void> setLookupMode(
+    GalLookupSurfaceMode mode, {
+    bool Function()? ifCurrent,
+  }) => _attached.setMode(mode, ifCurrent: ifCurrent);
 
   @override
   Future<void> clearLookupProfile() => _attached.clearProfile();
@@ -901,11 +937,13 @@ class _AppGameCtlHost implements GameCtlHost {
     String gameId,
     SourceCandidate candidate, {
     bool replaceExistingCover = true,
+    GalgameScrapeJournal? journal,
   }) => applyGalgameScrapeCandidate(
     repo: _app.galgameRepo,
     gameId: gameId,
     candidate: candidate,
     replaceExistingCover: replaceExistingCover,
+    journal: journal,
   );
 
   @override
@@ -1053,13 +1091,16 @@ class _AppGameCtlHost implements GameCtlHost {
   void setOcrPaused(bool paused) => _session.setOcrPaused(paused);
 
   @override
-  Future<bool> selectThread(TexthookerTextThread? thread) =>
-      _session.selectTextThread(
-        thread?.nativeThreadId,
-        threadKey: thread?.key,
-        // 与工作台线程下拉一致：用户主动选的线程写进本游戏记忆。
-        remember: true,
-      );
+  Future<bool> selectThread(
+    TexthookerTextThread? thread, {
+    bool Function()? ifCurrent,
+  }) => _session.selectTextThread(
+    thread?.nativeThreadId,
+    threadKey: thread?.key,
+    ifCurrent: ifCurrent,
+    // 与工作台线程下拉一致：用户主动选的线程写进本游戏记忆。
+    remember: true,
+  );
 
   @override
   String visibleText(TexthookerLineEntry entry) {
@@ -2750,6 +2791,7 @@ class _GameCtl {
         game.id,
         candidate,
         replaceExistingCover: !(call.optBool('keepCover') ?? false),
+        journal: gameScrapeJournal[call],
       );
     } on GalgameMetadataException catch (e) {
       throw CtlFailure(502, 'upstream_failed', '资料源请求失败：${e.message}');
@@ -2762,7 +2804,6 @@ class _GameCtl {
       'ok': true,
       'candidate': raw,
       'sources': await host.metadataSources(game.id),
-      // 撤销载荷据此判「之后有没有被改过」（`op_descriptions_games.dart`）。
       'primarySource': updated.primarySource,
       ..._gameJson(updated),
     };

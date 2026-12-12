@@ -80,7 +80,7 @@ Future<int> recordCliOpUndo(
     risk: op.risk.name,
     confirmation: 'user',
     resultCode: 'ok',
-    undoPayloadJson: Value<String?>(jsonEncode(undo.payload)),
+    undoPayloadJson: Value<String?>(jsonEncode(undo.storagePayload)),
     beforeText: Value<String?>(undo.before),
     afterText: Value<String?>(undo.after),
     createdAt: clock().millisecondsSinceEpoch,

@@ -45,6 +45,7 @@ import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show HostDownloadHost;
+import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
@@ -167,6 +168,23 @@ final OpParam _srsDeck = _paramOf(ServerOps.srsMiningDeckSet, 'deck');
 CtlFailure _confirmationRequired() =>
     const CtlFailure.rejected('confirmation_required');
 
+/// 执行与撤销都与 WebUI / ctl 写配置互斥。进入临界区后才读取当前字段。
+Future<Object?> _captureConfig(
+  Future<Object?> Function() run,
+  Map<String, Object?> before,
+) => adminConfigTransaction(run);
+
+ConditionalRestore _restoreConfig(
+  Future<OpUndoOutcome> Function(
+    Map<String, Object?> payload,
+    Set<String> fields,
+  )
+  restore,
+) => ConditionalRestore(
+  (Map<String, Object?> payload, Set<String> fields) =>
+      adminConfigTransaction(() => restore(payload, fields)),
+);
+
 /// 服务端操作目录里走 admin 端点的操作（[ServerOps] 逐条 [OpSpec.bind]）。[invoke] 现取
 /// 进程内调 admin 端点的入口（生产是 `AdminApi.invoke`）。
 List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
@@ -250,6 +268,12 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(
     ServerOps.libraryAdd,
     undo: OpUndo(
+      ownedFields: const <String>{
+        'libraries.id',
+        'libraries.path',
+        'libraries.kind',
+      },
+      aroundRun: _captureConfig,
       capture: (OpArgs call) async => <String, Object?>{
         'ids': <String>[
           for (final Object? l
@@ -264,34 +288,56 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           for (final Object? id in before['ids'] as List? ?? const <Object?>[])
             '$id',
         };
-        String? added;
+        Map<String, Object?>? added;
         final Object? libs = result is Map ? result['libraries'] : null;
         if (libs is List) {
           for (final Object? l in libs) {
-            if (l is Map && !old.contains('${l['id']}')) added = '${l['id']}';
+            if (l is Map && !old.contains('${l['id']}')) {
+              added = <String, Object?>{
+                'id': l['id'],
+                'kind': l['kind'],
+                'path': l['path'],
+              };
+            }
           }
         }
         return OpUndoRecord(
-          payload: <String, Object?>{'id': added},
+          payload: added ?? const <String, Object?>{},
           after: '${call.declaredValues['path']}',
         );
       },
-      revert: (Map<String, Object?> payload) async {
+      restore: _restoreConfig((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
         final Object? id = payload['id'];
-        if (id == null || await _library(invoke(), '$id') == null) {
-          return const OpUndoOutcome.superseded('library already removed');
+        final Map<String, Object?>? current = id is String
+            ? await _library(invoke(), id)
+            : null;
+        if (current == null ||
+            fields.any((String field) {
+              final String key = field.split('.').last;
+              return !payload.containsKey(key) || payload[key] != current[key];
+            })) {
+          return const OpUndoOutcome.superseded('library removed or changed');
         }
         await invoke()(
           ServerOps.libraryRemove,
           pathArgs: <String, String>{'id': '$id'},
         );
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   );
   expose(
     ServerOps.libraryRemove,
     undo: OpUndo(
+      ownedFields: const <String>{
+        'libraries.id',
+        'libraries.path',
+        'libraries.kind',
+      },
+      aroundRun: _captureConfig,
       capture: (OpArgs call) async {
         final Map<String, Object?>? lib = await _library(
           invoke(),
@@ -308,25 +354,29 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
       },
       record: (OpArgs call, Map<String, Object?> before, Object? result) =>
           OpUndoRecord(payload: before, before: '${before['path']}'),
-      revert: (Map<String, Object?> payload) async {
+      restore: _restoreConfig((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
         if (await _library(invoke(), '${payload['id']}') != null) {
           return const OpUndoOutcome.superseded('library was added back');
         }
         await invoke()(
           ServerOps.libraryAdd,
           body: <String, Object?>{
-            'id': payload['id'],
-            'path': payload['path'],
-            'kind': payload['kind'],
+            for (final String field in fields)
+              field.split('.').last: payload[field.split('.').last],
           },
         );
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   );
   expose(
     ServerOps.settingsSet,
     undo: OpUndo(
+      ownedFields: kServerAgentSettingKeys.toSet(),
+      aroundRun: _captureConfig,
       capture: (OpArgs call) async {
         final Map<String, Object?> current = await _getMap(
           invoke(),
@@ -352,19 +402,29 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           after: jsonEncode(next),
         );
       },
-      revert: (Map<String, Object?> payload) async {
+      restore: _restoreConfig((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
         final Map<String, Object?> old = Map<String, Object?>.from(
           payload['old'] as Map? ?? const <String, Object?>{},
         );
         final Map<String, Object?> next = Map<String, Object?>.from(
           payload['new'] as Map? ?? const <String, Object?>{},
         );
+        if (old.isEmpty ||
+            old.length != next.length ||
+            !fields.containsAll(old.keys) ||
+            !old.keys.toSet().containsAll(next.keys)) {
+          return const OpUndoOutcome.superseded('invalid settings fields');
+        }
+        old.removeWhere((String key, Object? value) => next[key] == value);
         final Map<String, Object?> current = await _getMap(
           invoke(),
           ServerOps.settingsGet,
         );
         for (final MapEntry<String, Object?> e in next.entries) {
-          if (current[e.key] != e.value) {
+          if (old.containsKey(e.key) && current[e.key] != e.value) {
             return const OpUndoOutcome.superseded();
           }
         }
@@ -373,13 +433,15 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           await invoke()(AdminEndpoints.settingsPut, body: old);
         }
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
     endpoint: AdminEndpoints.settingsPut,
   );
   expose(
     ServerOps.ankiLanding,
     undo: OpUndo(
+      ownedFields: const <String>{'landing.enabled'},
+      aroundRun: _captureConfig,
       capture: (OpArgs call) async {
         final Object? landing = (await _getMap(
           invoke(),
@@ -398,21 +460,27 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
             before: '${before['old']}',
             after: '${call.declaredValues['enabled'] == true}',
           ),
-      revert: (Map<String, Object?> payload) async {
+      restore: _restoreConfig((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
         final Object? landing = (await _getMap(
           invoke(),
           ServerOps.ankiStatus,
         ))['landing'];
         final bool current = landing is Map && landing['enabled'] == true;
-        if (current != (payload['new'] == true)) {
+        if (!fields.contains('landing.enabled') ||
+            payload['old'] is! bool ||
+            current != payload['new']) {
           return const OpUndoOutcome.superseded();
         }
+        if (current == payload['old']) return const OpUndoOutcome.done();
         await invoke()(
           ServerOps.ankiLanding,
           body: <String, Object?>{'enabled': payload['old'] == true},
         );
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   );
 
@@ -423,6 +491,8 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   /// 单个标量配置（miningTarget / rolloverHour / rwkvModel）的撤销：执行前记旧值，撤销时当前值
   /// 已不是这次写进去的就报 superseded。
   OpUndo srsScalarUndo(String key) => OpUndo(
+    ownedFields: <String>{key},
+    aroundRun: _captureConfig,
     capture: (OpArgs call) async => <String, Object?>{
       'old': (await _srsConfig(invoke()))[key],
     },
@@ -435,17 +505,20 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           before: '${before['old']}',
           after: '${call.declaredValues[key]}',
         ),
-    revert: (Map<String, Object?> payload) async {
-      final Object? current = (await _srsConfig(invoke()))[key];
+    restore: _restoreConfig((
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final Object? current = (await _srsConfig(invoke()))[fields.single];
       if (current != payload['new']) return const OpUndoOutcome.superseded();
       if (payload['old'] != null && payload['old'] != current) {
         await invoke()(
           AdminEndpoints.srsPut,
-          body: <String, Object?>{key: payload['old']},
+          body: <String, Object?>{fields.single: payload['old']},
         );
       }
       return const OpUndoOutcome.done();
-    },
+    }),
   );
 
   expose(
@@ -457,6 +530,8 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
   expose(
     ServerOps.srsMiningDeckSet,
     undo: OpUndo(
+      ownedFields: const <String>{'miningDecks'},
+      aroundRun: _captureConfig,
       capture: (OpArgs call) async {
         final String uid = '${call.declaredValues['profile'] ?? ''}';
         return <String, Object?>{
@@ -472,9 +547,19 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           after: next,
         );
       },
-      revert: (Map<String, Object?> payload) async {
+      restore: _restoreConfig((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
         final String uid = '${payload['profile']}';
-        final String current = _srsDeckOf(await _srsConfig(invoke()), uid);
+        final Map<String, Object?> config = await _srsConfig(invoke());
+        final Object? profiles = config['profiles'];
+        if (!fields.contains('miningDecks') ||
+            profiles is! List ||
+            !profiles.contains(uid)) {
+          return const OpUndoOutcome.superseded();
+        }
+        final String current = _srsDeckOf(config, uid);
         if (current != '${payload['new'] ?? ''}') {
           return const OpUndoOutcome.superseded();
         }
@@ -483,7 +568,7 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
           await _srsSetDeck(invoke(), uid, old);
         }
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
     handler: (OpArgs args) async {
       final String uid = args.requiredText(_srsDeckProfile);

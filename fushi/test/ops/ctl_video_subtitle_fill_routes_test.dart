@@ -98,6 +98,7 @@ void main() {
       path: r'C:\support\video_subtitles\disc-a.ja.srt',
       previousSubtitleSource: StoredSubtitleNonPath(SubtitleTrackEmbedded(2)),
       selectionChanged: true,
+      fileStamps: <String, String>{'ja.srt': 'stamp'},
       extraFiles: <String>[r'C:\support\jobs\disc_out\ep1.ja.srt'],
     );
     final SubtitleFillOutcome back = subtitleFillOutcomeFromJson(
@@ -112,6 +113,7 @@ void main() {
     );
     expect(back.selectionChanged, isTrue);
     expect(back.extraFiles, original.extraFiles);
+    expect(back.fileStamps, original.fileStamps);
     expect(back.wroteFile, isTrue);
   });
 

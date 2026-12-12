@@ -30,14 +30,43 @@
 /// - 撤销读得出每一代旧载荷（操作记录是冻结的持久化数据，[_payloadJobId]）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadJobFilesNotDeleted, VideoDownloadSubtitlePolicy;
+    show
+        VideoDownloadJobFilesNotDeleted,
+        VideoDownloadSubtitlePolicy,
+        downloadJobWrites;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
+
+/// 目标可能在本机门面里按偏好解析成远端。能力检查要等到选中实际 host 才能做。
+/// 仅要求记账的调用禁止在旧 host 上启动不可撤销写入，普通交互式 CLI 不受影响。
+final Object _requireRestore = Object();
+
+Future<Object?> _withDownloadRestore(
+  Future<Object?> Function() run,
+  Map<String, Object?> before,
+) => runZoned(run, zoneValues: <Object, Object>{_requireRestore: true});
+
+void checkDownloadRestoreSupport({required bool supported}) {
+  if (!supported && Zone.current[_requireRestore] == true) {
+    throw const CtlFailure.rejected('远端版本不支持条件撤销，请先升级');
+  }
+}
+
+/// 远端撤销是单次条件命令。客户端不先列远端任务再据此发普通写入。
+enum DownloadRestoreAction { discard, reopen, cancel }
+
+abstract interface class RemoteDownloadRestore {
+  Future<OpUndoOutcome> restoreLifecycle(
+    String id,
+    DownloadRestoreAction action,
+  );
+}
 
 /// 一次操作背后的任务门面（宿主注入，见库文档）。按任务 id 取不到的一律抛 404
 /// [CtlFailure]；状态不允许的操作抛 409；这个门面做不了的操作抛 400（带原因）。
@@ -228,20 +257,26 @@ List<FushiOp> buildDownloadOps(
         ),
         DownloadOpKind.cancel => mount.cancel.bind(
           availability: gate,
-          handler: (OpArgs args) =>
-              impl.on(args, (DownloadOpFacade f, String id) async {
-                await f.cancel(id);
-                return _ok;
-              }),
+          handler: (OpArgs args) => impl.conditional(
+            args,
+            impl.cancelAgainUndo,
+            () => impl.on(args, (DownloadOpFacade f, String id) async {
+              await f.cancel(id);
+              return _ok;
+            }),
+          ),
           undo: impl.cancelUndo,
         ),
         DownloadOpKind.retry => mount.retry.bind(
           availability: gate,
-          handler: (OpArgs args) =>
-              impl.on(args, (DownloadOpFacade f, String id) async {
-                await f.retry(id);
-                return _ok;
-              }),
+          handler: (OpArgs args) => impl.conditional(
+            args,
+            impl.cancelUndo,
+            () => impl.on(args, (DownloadOpFacade f, String id) async {
+              await f.retry(id);
+              return _ok;
+            }),
+          ),
           undo: impl.cancelAgainUndo,
         ),
         DownloadOpKind.resume => mount.resume!.bind(
@@ -252,16 +287,24 @@ List<FushiOp> buildDownloadOps(
         ),
         DownloadOpKind.priority => mount.priority!.bind(
           availability: gate,
-          handler: (OpArgs args) => impl.on(
-            args,
-            (DownloadOpFacade f, String id) =>
-                f.setPriority(id, args.integer(DownloadOps.priority)!),
-          ),
+          handler: (OpArgs args) =>
+              impl.on(args, (DownloadOpFacade f, String id) async {
+                final Map<String, Object?> prior = await f.getJob(id);
+                final Map<String, Object?> result = await f.setPriority(
+                  id,
+                  args.integer(DownloadOps.priority)!,
+                );
+                return <String, Object?>{
+                  ...result,
+                  'previousPriority': prior['priority'],
+                };
+              }),
           undo: impl.priorityUndo,
         ),
         DownloadOpKind.delete => mount.delete.bind(
           availability: gate,
-          handler: impl.delete,
+          handler: (OpArgs args) =>
+              impl.conditional(args, impl.addUndo, () => impl.delete(args)),
           gates: <OpParam, OpGateRule>{
             DownloadOps.confirm: OpGateRule(
               modelOnly: !mount.deleteConfirmsEveryCaller,
@@ -330,6 +373,29 @@ class _DownloadOps {
     if (f.remote) 'remote': true,
   };
 
+  /// 互联 host 复用本地撤销的状态机，老 host 会忽略新参数，客户端发送前先检查能力位。
+  Future<Map<String, Object?>> conditional(
+    OpArgs args,
+    OpUndo undo,
+    Future<Map<String, Object?>> Function() normal,
+  ) async {
+    if (!args.spec.params.contains(DownloadOps.ifCurrent) ||
+        args.boolean(DownloadOps.ifCurrent) != true) {
+      return normal();
+    }
+    if (identical(undo, addUndo) &&
+        args.boolean(DownloadOps.deleteFiles) != true) {
+      throw const CtlFailure.badRequest('discard requires deleteFiles=true');
+    }
+    final OpUndoOutcome outcome = await undo.revert(<String, Object?>{
+      'jobId': _validId(args.requiredText(DownloadOps.id)),
+    });
+    return <String, Object?>{
+      'restoreStatus': outcome.status.name,
+      'message': ?outcome.message,
+    };
+  }
+
   /// 按 `device` 取门面、按路径取任务 id，跑 [body]，用完释放门面。
   Future<Map<String, Object?>> on(
     OpArgs args,
@@ -338,7 +404,10 @@ class _DownloadOps {
     final String id = _validId(args.requiredText(DownloadOps.id));
     final DownloadOpFacade f = await _facade(_device(args));
     try {
-      return _decorate(f, await body(f, id));
+      return _decorate(
+        f,
+        await downloadJobWrites.runReentrant(id, () => body(f, id)),
+      );
     } finally {
       f.release();
     }
@@ -376,25 +445,26 @@ class _DownloadOps {
     }
   }
 
-  Future<Map<String, Object?>> delete(OpArgs args) async {
-    final String id = _validId(args.requiredText(DownloadOps.id));
-    final DownloadOpFacade f = await _facade(_device(args));
-    try {
-      final DownloadDeleteOutcome outcome = await f.delete(
-        id,
-        deleteFiles: args.boolean(DownloadOps.deleteFiles),
-      );
-      return _decorate(f, <String, Object?>{
-        'ok': true,
-        'jobId': id,
-        'deletedFiles': outcome.deletedFiles,
-        'undeletedFiles': outcome.undeletedFiles,
-        'message': ?outcome.message,
+  Future<Map<String, Object?>> delete(OpArgs args) => downloadJobWrites
+      .runReentrant(_validId(args.requiredText(DownloadOps.id)), () async {
+        final String id = _validId(args.requiredText(DownloadOps.id));
+        final DownloadOpFacade f = await _facade(_device(args));
+        try {
+          final DownloadDeleteOutcome outcome = await f.delete(
+            id,
+            deleteFiles: args.boolean(DownloadOps.deleteFiles),
+          );
+          return _decorate(f, <String, Object?>{
+            'ok': true,
+            'jobId': id,
+            'deletedFiles': outcome.deletedFiles,
+            'undeletedFiles': outcome.undeletedFiles,
+            'message': ?outcome.message,
+          });
+        } finally {
+          f.release();
+        }
       });
-    } finally {
-      f.release();
-    }
-  }
 
   /// 新建的长任务 id（[taskStatus] 读它）：本机任务就是 `jobId`（会话存档里已有的
   /// 格式）；由互联 host 代办的（回包 `remote: true`，「下载执行设备」偏好或调用方给了
@@ -428,8 +498,10 @@ class _DownloadOps {
 
   /// 撤销的共同骨架：从载荷取任务 id 与执行设备，读一次任务，交给 [body]。任务已经
   /// 不在了（404）= 被别的操作抢先了（superseded）。
-  Future<OpUndoOutcome> _revert(
+  Future<OpUndoOutcome> _restore(
     Map<String, Object?> payload,
+    Set<String> fields,
+    DownloadRestoreAction? action,
     Future<OpUndoOutcome> Function(
       DownloadOpFacade f,
       Map<String, Object?> job,
@@ -446,7 +518,23 @@ class _DownloadOps {
           device is String && device.isNotEmpty ? device : null,
         );
         try {
-          return await body(f, await f.getJob(id), id);
+          if (action != null && f.remote) {
+            if (f case final RemoteDownloadRestore remote) {
+              return await remote.restoreLifecycle(id, action);
+            }
+            return const OpUndoOutcome.failed('远端不支持条件撤销');
+          }
+          return await downloadJobWrites.runReentrant(id, () async {
+            final Map<String, Object?> current = await f.getJob(id);
+            final Map<String, Object?> owned = <String, Object?>{
+              for (final String field in fields) field: current[field],
+            };
+            if (payload['createdAt'] != null &&
+                payload['createdAt'] != current['createdAt']) {
+              return const OpUndoOutcome.superseded();
+            }
+            return body(f, owned, id);
+          });
         } finally {
           f.release();
         }
@@ -473,6 +561,8 @@ class _DownloadOps {
 
   /// 新建的撤销：没下完的连同数据一起移除；已经下完的不动（文件可能已入库）。
   late final OpUndo addUndo = OpUndo(
+    aroundRun: _withDownloadRestore,
+    ownedFields: const <String>{'lifecycle', 'jobId'},
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final Map<Object?, Object?> map = result is Map
           ? result
@@ -480,30 +570,36 @@ class _DownloadOps {
       return OpUndoRecord(
         payload: <String, Object?>{
           'jobId': map['jobId'],
+          'createdAt': ?map['createdAt'],
           'device': _undoDevice(args, result),
         },
         after: map['title'] is String ? map['title'] as String : null,
       );
     },
-    revert: (Map<String, Object?> payload) => _revert(payload, (
-      DownloadOpFacade f,
-      Map<String, Object?> job,
-      String id,
-    ) async {
-      if (_finished(job)) {
-        return const OpUndoOutcome.superseded(
-          'download already finished; files are kept',
-        );
-      }
-      final List<String> undeleted = await f.discard(id);
-      return undeleted.isEmpty
-          ? const OpUndoOutcome.done()
-          // 任务已移除，部分已下载文件被占用没删掉（BUG-5864）：如实报部分完成。
-          : OpUndoOutcome.partial(
-              'download job removed; ${undeleted.length} downloaded file(s) '
-              'are still in use and were not deleted: ${undeleted.join(', ')}',
-            );
-    }),
+    restore: ConditionalRestore(
+      (
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) => _restore(payload, fields, DownloadRestoreAction.discard, (
+        DownloadOpFacade f,
+        Map<String, Object?> job,
+        String id,
+      ) async {
+        if (_finished(job)) {
+          return const OpUndoOutcome.superseded(
+            'download already finished; files are kept',
+          );
+        }
+        final List<String> undeleted = await f.discard(id);
+        return undeleted.isEmpty
+            ? const OpUndoOutcome.done()
+            // 任务已移除，部分已下载文件被占用没删掉（BUG-5864）：如实报部分完成。
+            : OpUndoOutcome.partial(
+                'download job removed; ${undeleted.length} downloaded file(s) '
+                'are still in use and were not deleted: ${undeleted.join(', ')}',
+              );
+      }),
+    ),
   );
 
   OpUndoRecord _byIdRecord(
@@ -513,83 +609,99 @@ class _DownloadOps {
   ) => OpUndoRecord(
     payload: <String, Object?>{
       'jobId': args.requiredText(DownloadOps.id),
+      if (result is Map) 'createdAt': ?result['createdAt'],
       'device': _undoDevice(args, result),
     },
   );
 
   /// 暂停的撤销：任务还停着就带回来，已经被别处恢复 / 删掉就算了。
   late final OpUndo cancelUndo = OpUndo(
+    aroundRun: _withDownloadRestore,
+    ownedFields: const <String>{'lifecycle'},
     record: _byIdRecord,
-    revert: (Map<String, Object?> payload) => _revert(payload, (
-      DownloadOpFacade f,
-      Map<String, Object?> job,
-      String id,
-    ) async {
-      if (job['lifecycle'] != VideoDownloadJobLifecycle.cancelled) {
-        return const OpUndoOutcome.superseded();
-      }
-      await f.reopen(id);
-      return const OpUndoOutcome.done();
-    }),
+    restore: ConditionalRestore(
+      (Map<String, Object?> payload, Set<String> fields) => _restore(
+        payload,
+        fields,
+        DownloadRestoreAction.reopen,
+        (DownloadOpFacade f, Map<String, Object?> job, String id) async {
+          if (job['lifecycle'] != VideoDownloadJobLifecycle.cancelled) {
+            return const OpUndoOutcome.superseded();
+          }
+          await f.reopen(id);
+          return const OpUndoOutcome.done();
+        },
+      ),
+    ),
   );
 
   /// 重试 / 恢复的撤销：再暂停；已经下完的不动，已经停着的算撤销完成。
   late final OpUndo cancelAgainUndo = OpUndo(
+    aroundRun: _withDownloadRestore,
+    ownedFields: const <String>{'lifecycle'},
     record: _byIdRecord,
-    revert: (Map<String, Object?> payload) => _revert(payload, (
-      DownloadOpFacade f,
-      Map<String, Object?> job,
-      String id,
-    ) async {
-      if (_finished(job)) {
-        return const OpUndoOutcome.superseded(
-          'download already finished; files are kept',
-        );
-      }
-      if (job['lifecycle'] == VideoDownloadJobLifecycle.cancelled) {
-        return const OpUndoOutcome.done();
-      }
-      await f.cancel(id);
-      return const OpUndoOutcome.done();
-    }),
+    restore: ConditionalRestore(
+      (Map<String, Object?> payload, Set<String> fields) => _restore(
+        payload,
+        fields,
+        DownloadRestoreAction.cancel,
+        (DownloadOpFacade f, Map<String, Object?> job, String id) async {
+          if (_finished(job)) {
+            return const OpUndoOutcome.superseded(
+              'download already finished; files are kept',
+            );
+          }
+          if (job['lifecycle'] == VideoDownloadJobLifecycle.cancelled) {
+            return const OpUndoOutcome.done();
+          }
+          if (!const <String>{
+            'active',
+            'queued',
+            'running',
+            'waitingRetry',
+          }.contains(job['lifecycle'])) {
+            return const OpUndoOutcome.superseded();
+          }
+          await f.cancel(id);
+          return const OpUndoOutcome.done();
+        },
+      ),
+    ),
   );
 
   /// 优先级的撤销：当前值还是这次设的才写回旧值（被别处改过 = superseded）。
   late final OpUndo priorityUndo = OpUndo(
-    capture: (OpArgs args) async {
-      final String id = _validId(args.requiredText(DownloadOps.id));
-      final DownloadOpFacade f = await _facade(_device(args));
-      try {
-        return <String, Object?>{
-          'jobId': id,
-          'old': (await f.getJob(id))['priority'],
-        };
-      } finally {
-        f.release();
-      }
-    },
+    ownedFields: const <String>{'priority'},
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
-      final Object? after = result is Map
-          ? result['priority']
-          : args.integer(DownloadOps.priority);
+      final Map job = result! as Map;
+      final Object? after = job['priority'];
       return OpUndoRecord(
-        payload: <String, Object?>{...before, 'new': after},
-        before: '${before['old']}',
+        payload: <String, Object?>{
+          'jobId': args.requiredText(DownloadOps.id),
+          'createdAt': ?job['createdAt'],
+          'old': job['previousPriority'],
+          'new': after,
+        },
+        before: '${job['previousPriority']}',
         after: '$after',
       );
     },
-    revert: (Map<String, Object?> payload) => _revert(payload, (
-      DownloadOpFacade f,
-      Map<String, Object?> job,
-      String id,
-    ) async {
-      if (jsonEncode(job['priority']) != jsonEncode(payload['new'])) {
-        return const OpUndoOutcome.superseded();
-      }
-      final Object? old = payload['old'];
-      await f.setPriority(id, old is int ? old : 0);
-      return const OpUndoOutcome.done();
-    }),
+    restore: ConditionalRestore(
+      (Map<String, Object?> payload, Set<String> fields) => _restore(
+        payload,
+        fields,
+        null,
+        (DownloadOpFacade f, Map<String, Object?> job, String id) async {
+          if (jsonEncode(job['priority']) != jsonEncode(payload['new'])) {
+            return const OpUndoOutcome.superseded();
+          }
+          final Object? old = payload['old'];
+          if (old is! int) return const OpUndoOutcome.failed('缺少原优先级');
+          await f.setPriority(id, old);
+          return const OpUndoOutcome.done();
+        },
+      ),
+    ),
   );
 }
 
@@ -769,8 +881,14 @@ class HostDownloadOpFacade implements DownloadOpFacade {
   @override
   Future<List<String>> discard(String id) async {
     final VideoDownloadJobRow job = await _job(id);
+    if (job.lifecycle == VideoDownloadJobLifecycle.completed) {
+      throw const CtlFailure.notFound('任务已下载完成');
+    }
     if (job.lifecycle == VideoDownloadJobLifecycle.active) {
       await host.cancelJob(id);
+      if ((await _job(id)).lifecycle != VideoDownloadJobLifecycle.cancelled) {
+        throw const CtlFailure.notFound('任务状态已变');
+      }
     }
     try {
       await host.deleteJob(id, deleteFiles: true);

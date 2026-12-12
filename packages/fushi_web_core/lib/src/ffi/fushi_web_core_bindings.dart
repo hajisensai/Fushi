@@ -329,6 +329,10 @@ class FushiWebCoreBindings {
         'fwc_adblock_set_allowlist',
         (String s) => lib.lookupFunction<_CoreStrOutC, _CoreStrOutDart>(s),
       ),
+      fwc_adblock_restore_if_current = NativeFn(
+        'fwc_adblock_restore_if_current',
+        (String s) => lib.lookupFunction<_CoreStrOutC, _CoreStrOutDart>(s),
+      ),
       fwc_adblock_begin_sync = NativeFn(
         'fwc_adblock_begin_sync',
         (String s) => lib.lookupFunction<_CoreFlagOutC, _CoreFlagOutDart>(s),
@@ -455,6 +459,7 @@ class FushiWebCoreBindings {
     )
   >
   fwc_adblock_set_allowlist;
+  final NativeFn<_CoreStrOutDart> fwc_adblock_restore_if_current;
   final NativeFn<
     ffi.Pointer<ffi.Uint8> Function(
       ffi.Pointer<FwcAdblockCore>,

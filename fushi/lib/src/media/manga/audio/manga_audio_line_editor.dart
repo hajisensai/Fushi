@@ -23,6 +23,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/ai/ai_manga_audio_assistant.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
@@ -417,13 +418,16 @@ Future<bool> regenerateMangaLineWithReview(
   final int useSeed = seed ?? math.Random().nextInt(MangaScriptLimits.maxSeed);
   MangaRegenerateCandidate? candidate;
   try {
-    candidate = await regenerateMangaLine(
-      host,
-      volume: volume,
-      lineId: lineId,
-      seed: useSeed,
-      defaultVoice: voice,
-      cancel: TtsRenderCancelToken(),
+    candidate = await mangaAudioWriteGate.run(
+      volume.bookKey,
+      () => regenerateMangaLine(
+        host,
+        volume: volume,
+        lineId: lineId,
+        seed: useSeed,
+        defaultVoice: voice,
+        cancel: TtsRenderCancelToken(),
+      ),
     );
   } on MangaLineFailure catch (e) {
     FushiToast.show(

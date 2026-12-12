@@ -200,6 +200,13 @@ abstract final class DownloadOps {
         'omit or "local" for this device.',
   );
 
+  /// 只有互联 host 公开这个参数，协商能力后才可调用。
+  static const OpParam ifCurrent = OpParam.boolean(
+    'ifCurrent',
+    description:
+        'Apply the inverse only if the job is still eligible on this host.',
+  );
+
   static const OpParam deleteFiles = OpParam.boolean(
     'deleteFiles',
     description:
@@ -735,7 +742,7 @@ abstract final class InterconnectDownloadOps {
     pattern: '$_root/:id/cancel',
     summary: _Shape.cancelSummary,
     risk: OpRisk.write,
-    params: _byId,
+    params: <OpParam>[..._byId, DownloadOps.ifCurrent],
   );
 
   static const OpSpec retry = OpSpec(
@@ -744,7 +751,7 @@ abstract final class InterconnectDownloadOps {
     pattern: '$_root/:id/retry',
     summary: _Shape.retrySummary,
     risk: OpRisk.write,
-    params: _byId,
+    params: <OpParam>[..._byId, DownloadOps.ifCurrent],
   );
 
   /// `deleteFiles` 走 query（`DELETE /api/downloads/<id>?deleteFiles=true`）；不给 = 旧
@@ -758,6 +765,7 @@ abstract final class InterconnectDownloadOps {
     params: <OpParam>[
       DownloadOps.id,
       DownloadOps.deleteFiles,
+      DownloadOps.ifCurrent,
       DownloadOps.confirm,
     ],
   );

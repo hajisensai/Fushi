@@ -60,132 +60,142 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         ],
       };
     }),
-    CtlRoute.put('/api/admin/dictionaries/:name', (CtlCall call) async {
-      final AppModel model = app();
-      final Dictionary target = resolveCtlDictionary(
-        model.dictRepo.dictionaries,
-        call.params['name']!,
-      );
-      final bool? enabled = call.optBool('enabled');
-      final int? position = call.optInt('position');
-      final String? displayName = call.optString('displayName');
-      final bool resetDisplayName = call.optBool('resetDisplayName') ?? false;
-      final String? language = call.optString('language');
-      // 混合词典的汉字部分（BUG-3573）：「汉字」分区里的开关与位置，与上面两项互不影响。
-      final bool? kanjiEnabled = call.optBool('kanjiEnabled');
-      final int? kanjiPosition = call.optInt('kanjiPosition');
-      ctlCheckKanjiPartParams(
-        target,
-        kanjiEnabled: kanjiEnabled,
-        kanjiPosition: kanjiPosition,
-      );
-      if (displayName != null && resetDisplayName) {
-        throw const CtlFailure.badRequest(
-          'displayName 与 resetDisplayName 不能同时给',
-        );
-      }
-      if (enabled == null &&
-          position == null &&
-          displayName == null &&
-          !resetDisplayName &&
-          language == null &&
-          kanjiEnabled == null &&
-          kanjiPosition == null) {
-        throw const CtlFailure.badRequest(
-          '至少给 enabled / position / kanjiEnabled / kanjiPosition / '
-          'displayName / resetDisplayName / language 之一',
-        );
-      }
-      if (displayName != null || resetDisplayName) {
-        // 词典管理页「重命名」同一入口（空 / 等于真名 = 清掉覆盖；同时清查词缓存）。
-        await model.dictRepo.setDictionaryDisplayName(
-          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
-          resetDisplayName ? null : displayName,
-        );
-      }
-      if (language != null) {
-        // 词典管理页「内容语言」同一入口；null = 恢复自动（读包内 index.json 声明）。
-        await model.dictRepo.setDictionaryLanguageOverride(
-          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
-          ctlParseLanguageOverride(language),
-        );
-      }
-      if (enabled != null && enabled == target.isTermHidden) {
-        // 词典管理页的开关同一入口：toggle 内部持久化 + 引擎重载 + 清查词缓存。
-        // 必须 await：写入失败要回给 HTTP 调用方，而不是漏成没人接的异步错误。
-        await model.toggleDictionaryHidden(target);
-      }
-      if (position != null) {
-        if (position < 1) throw const CtlFailure.badRequest('position 从 1 起算');
-        // 与词典管理页 `_reorderRows` 同语义：position 是在整个分区里的位置（内容
-        // 语言只是标签、不参与排序，拍板台 zBzX4B7037），移动后按新顺序改 order。
-        // 「汉字」分区还含混合词典的汉字部分（BUG-3573），位置要按该分区数、写入
-        // 走分区专用的 updateKanjiSectionOrder，否则纯 kanji 词典的 order 与混合
-        // 词典的 kanjiOrder 各排各的。
-        final List<Dictionary> reordered = ctlReorderDictionaries(
-          _dictionariesOfType(model, target.type),
-          target,
-          position,
-        );
-        if (target.type == DictionaryType.kanji) {
-          await model.updateKanjiSectionOrder(reordered);
-        } else {
-          // position 只数本机词典（`fushi_cli dict ls` 列的就是它们）；同分区的服务器
-          // 词典由仓库一起重编号，守在没挪动的本机词典旁边（moved = 这一本）。
-          await model.updateDictionaryOrder(reordered, moved: target.name);
-        }
-      }
-      if (kanjiEnabled != null) {
-        // 词典管理页「汉字」分区开关同一入口（只写 kanjiHidden，术语部分不动）。
-        await model.dictRepo.setDictionaryKanjiPartHidden(
-          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
-          !kanjiEnabled,
-        );
-      }
-      if (kanjiPosition != null) {
-        // 「汉字」分区重排同一入口：混合词典只写 kanjiOrder，纯 kanji 词典写 order。
-        // 位置按整个「汉字」分区算。
-        final Dictionary current = resolveCtlDictionary(
+    CtlRoute.put(
+      '/api/admin/dictionaries/:name',
+      (CtlCall call) => DictionaryRepository.withMetadataWrite(() async {
+        final AppModel model = app();
+        final Dictionary target = resolveCtlDictionary(
           model.dictRepo.dictionaries,
-          target.name,
+          call.params['name']!,
         );
-        await model.updateKanjiSectionOrder(
-          ctlReorderDictionaries(
-            model.dictRepo.kanjiSectionDictionaries,
-            current,
-            kanjiPosition,
-            section: DictionaryType.kanji,
-          ),
+        final bool? enabled = call.optBool('enabled');
+        final int? position = call.optInt('position');
+        final String? displayName = call.optString('displayName');
+        final bool resetDisplayName = call.optBool('resetDisplayName') ?? false;
+        final String? language = call.optString('language');
+        // 混合词典的汉字部分（BUG-3573）：「汉字」分区里的开关与位置，与上面两项互不影响。
+        final bool? kanjiEnabled = call.optBool('kanjiEnabled');
+        final int? kanjiPosition = call.optInt('kanjiPosition');
+        ctlCheckKanjiPartParams(
+          target,
+          kanjiEnabled: kanjiEnabled,
+          kanjiPosition: kanjiPosition,
         );
-      }
-      // `model.dictionaries` 借出的是拷贝、提交成功后才发布新状态：回的必须是
-      // 提交后重新取的那本，而不是改之前借出的 [target]。
-      return ctlDictionaryJson(
-        resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
-      );
-    }),
-    CtlRoute.delete('/api/admin/dictionaries/:name', (CtlCall call) async {
-      if (call.optBool('confirm') != true) {
-        throw const CtlFailure.badRequest('删除词典需要 confirm=true');
-      }
-      final AppModel model = app();
-      final Dictionary target = resolveCtlDictionary(
-        model.dictRepo.dictionaries,
-        call.params['name']!,
-      );
-      if (model.dictionaryMaintenance.dictionaryDownloadController.isBusy) {
-        throw const CtlFailure.conflict('词典正在下载 / 导入，稍后再删');
-      }
-      // deleteDictionary 内部吞异常并弹 toast，这里按删后状态判定成败。
-      await model.dictionaryMaintenance.deleteDictionary(target);
-      final bool stillThere = model.dictRepo.dictionaries.any(
-        (Dictionary d) => d.name == target.name,
-      );
-      if (stillThere) {
-        throw CtlFailure.conflict('词典「${target.name}」删除失败，详见 app 错误日志');
-      }
-      return <String, Object?>{'deleted': target.name};
-    }),
+        if (displayName != null && resetDisplayName) {
+          throw const CtlFailure.badRequest(
+            'displayName 与 resetDisplayName 不能同时给',
+          );
+        }
+        if (enabled == null &&
+            position == null &&
+            displayName == null &&
+            !resetDisplayName &&
+            language == null &&
+            kanjiEnabled == null &&
+            kanjiPosition == null) {
+          throw const CtlFailure.badRequest(
+            '至少给 enabled / position / kanjiEnabled / kanjiPosition / '
+            'displayName / resetDisplayName / language 之一',
+          );
+        }
+        if (displayName != null || resetDisplayName) {
+          // 词典管理页「重命名」同一入口（空 / 等于真名 = 清掉覆盖；同时清查词缓存）。
+          await model.dictRepo.setDictionaryDisplayName(
+            resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+            resetDisplayName ? null : displayName,
+          );
+        }
+        if (language != null) {
+          // 词典管理页「内容语言」同一入口；null = 恢复自动（读包内 index.json 声明）。
+          await model.dictRepo.setDictionaryLanguageOverride(
+            resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+            ctlParseLanguageOverride(language),
+          );
+        }
+        if (enabled != null && enabled == target.isTermHidden) {
+          // 词典管理页的开关同一入口：toggle 内部持久化 + 引擎重载 + 清查词缓存。
+          // 必须 await：写入失败要回给 HTTP 调用方，而不是漏成没人接的异步错误。
+          await model.toggleDictionaryHidden(target);
+        }
+        if (position != null) {
+          if (position < 1) {
+            throw const CtlFailure.badRequest('position 从 1 起算');
+          }
+          // 与词典管理页 `_reorderRows` 同语义：position 是在整个分区里的位置（内容
+          // 语言只是标签、不参与排序，拍板台 zBzX4B7037），移动后按新顺序改 order。
+          // 「汉字」分区还含混合词典的汉字部分（BUG-3573），位置要按该分区数、写入
+          // 走分区专用的 updateKanjiSectionOrder，否则纯 kanji 词典的 order 与混合
+          // 词典的 kanjiOrder 各排各的。
+          final List<Dictionary> reordered = ctlReorderDictionaries(
+            _dictionariesOfType(model, target.type),
+            target,
+            position,
+          );
+          if (target.type == DictionaryType.kanji) {
+            await model.updateKanjiSectionOrder(reordered);
+          } else {
+            // position 只数本机词典（`fushi_cli dict ls` 列的就是它们）；同分区的服务器
+            // 词典由仓库一起重编号，守在没挪动的本机词典旁边（moved = 这一本）。
+            await model.updateDictionaryOrder(reordered, moved: target.name);
+          }
+        }
+        if (kanjiEnabled != null) {
+          // 词典管理页「汉字」分区开关同一入口（只写 kanjiHidden，术语部分不动）。
+          await model.dictRepo.setDictionaryKanjiPartHidden(
+            resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+            !kanjiEnabled,
+          );
+        }
+        if (kanjiPosition != null) {
+          // 「汉字」分区重排同一入口：混合词典只写 kanjiOrder，纯 kanji 词典写 order。
+          // 位置按整个「汉字」分区算。
+          final Dictionary current = resolveCtlDictionary(
+            model.dictRepo.dictionaries,
+            target.name,
+          );
+          await model.updateKanjiSectionOrder(
+            ctlReorderDictionaries(
+              model.dictRepo.kanjiSectionDictionaries,
+              current,
+              kanjiPosition,
+              section: DictionaryType.kanji,
+            ),
+          );
+        }
+        // `model.dictionaries` 借出的是拷贝、提交成功后才发布新状态：回的必须是
+        // 提交后重新取的那本，而不是改之前借出的 [target]。
+        return ctlDictionaryJson(
+          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+        );
+      }),
+    ),
+
+    CtlRoute.delete(
+      '/api/admin/dictionaries/:name',
+      (CtlCall call) => DictionaryRepository.withMetadataWrite(() async {
+        if (call.optBool('confirm') != true) {
+          throw const CtlFailure.badRequest('删除词典需要 confirm=true');
+        }
+        final AppModel model = app();
+        final Dictionary target = resolveCtlDictionary(
+          model.dictRepo.dictionaries,
+          call.params['name']!,
+        );
+        if (model.dictionaryMaintenance.dictionaryDownloadController.isBusy) {
+          throw const CtlFailure.conflict('词典正在下载 / 导入，稍后再删');
+        }
+        // deleteDictionary 内部吞异常并弹 toast，这里按删后状态判定成败。
+        await model.dictionaryMaintenance.deleteDictionary(target);
+        final bool stillThere = model.dictRepo.dictionaries.any(
+          (Dictionary d) => d.name == target.name,
+        );
+        if (stillThere) {
+          throw CtlFailure.conflict('词典「${target.name}」删除失败，详见 app 错误日志');
+        }
+        return <String, Object?>{'deleted': target.name};
+      }),
+    ),
+
     CtlRoute.post('/api/admin/dictionaries/import', (CtlCall call) async {
       final List<String> paths = call.stringList('paths');
       if (paths.isEmpty) throw const CtlFailure.badRequest('paths 缺失');
@@ -660,6 +670,10 @@ Future<Map<String, Object?>> _importDictionaries(
   return <String, Object?>{
     'ok': results.every((Map<String, Object?> r) => r['ok'] == true),
     'added': added,
+    'addedRows': <Map<String, Object?>>[
+      for (final Dictionary d in model.dictRepo.dictionaries)
+        if (added.contains(d.name)) ctlDictionaryJson(d),
+    ],
     'results': results,
     if (memoryError) 'memoryError': true,
   };
@@ -846,6 +860,9 @@ class _CtlDictionaryUpdateJobs {
       job.markDownloadPhase();
       job.progress.value = 0;
       job.message.value = rec.name;
+      final Set<String> before = model.dictRepo.dictionaries
+          .map((Dictionary d) => d.name)
+          .toSet();
       await downloadAndImportRecommendedDictionary(
         appModel: model,
         rec: rec,
@@ -861,7 +878,14 @@ class _CtlDictionaryUpdateJobs {
           job.message.value = rec.name;
         },
       );
-      return _installResult(rec, 'installed');
+      return <String, Object?>{
+        ..._installResult(rec, 'installed'),
+        'addedRows': <Map<String, Object?>>[
+          for (final Dictionary d in model.dictRepo.dictionaries)
+            if (!before.contains(d.name) && d.name.startsWith(rec.matchPrefix))
+              ctlDictionaryJson(d),
+        ],
+      };
     } on Exception catch (e, stack) {
       if (DictionaryDownloadController.isCancellation(e)) {
         return _installResult(rec, 'cancelled');

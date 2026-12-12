@@ -24,6 +24,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
@@ -631,6 +632,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
 
   /// 在途安装登记：同步占位防并发重入，完成信号给「删除」等。
   final LocalInstallRun _inFlight = LocalInstallRun();
+  final ModelWriteRevision commandVersion = ModelWriteRevision();
 
   bool _cancelled = false;
   HttpClient? _client;
@@ -650,7 +652,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
   }
 
   void cancel() {
-    if (!isBusy) return;
+    if (!isBusy || !commandVersion.tryAdvance()) return;
     _cancelled = true;
     _client?.close(force: true);
     _process?.kill();
@@ -671,7 +673,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
     required IrodoriModelChoice model,
     required IrodoriDownloadSource source,
   }) async {
-    if (!_inFlight.tryBegin()) return false;
+    if (commandVersion.busy || !_inFlight.tryBegin()) return false;
     try {
       return await _install(
         root: root,

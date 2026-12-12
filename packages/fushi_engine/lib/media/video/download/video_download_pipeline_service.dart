@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
@@ -1361,6 +1362,9 @@ final class VideoDownloadPipelineHooks {
   ];
 }
 
+/// 用户操作和撤销共享任务写队列。后台工作仍由原有数据库租约和生命周期 CAS 仲裁。
+final EntityWriteGate<String> downloadJobWrites = EntityWriteGate<String>();
+
 class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoDownloadPipelineService({
     required this.database,
@@ -1990,16 +1994,19 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   ///
   /// 写完立刻 [wake]：优先级只在「下一次取任务」时才起作用，不唤醒的话用户会看到
   /// 调了没反应，直到下一个轮询周期——那和没生效在观感上没区别。
-  Future<void> setJobPriority(String jobId, int priority) async {
-    await database.setVideoDownloadJobPriority(
-      jobId: jobId,
-      priority: priority,
-      nowAt: _now().millisecondsSinceEpoch,
-    );
-    wake();
-  }
+  Future<void> setJobPriority(String jobId, int priority) =>
+      downloadJobWrites.runReentrant(jobId, () async {
+        await database.setVideoDownloadJobPriority(
+          jobId: jobId,
+          priority: priority,
+          nowAt: _now().millisecondsSinceEpoch,
+        );
+        wake();
+      });
 
-  Future<void> retryJob(String jobId) async {
+  Future<void> retryJob(
+    String jobId,
+  ) => downloadJobWrites.runReentrant(jobId, () async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {
       throw const VideoDownloadPipelineActionRequired(
@@ -2034,7 +2041,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       );
     }
     wake();
-  }
+  });
 
   /// 目标来源已被删 / 不可用的任务改绑到订阅的当前来源，没有订阅（或订阅的来源
   /// 也不可用）时改绑到默认来源（BUG-2755）。否则重试只会在整理阶段再撞一次
@@ -2089,7 +2096,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     return failures;
   }
 
-  Future<void> _resumeJob(String jobId, _BackendTorrentLookup lookup) async {
+  Future<void> _resumeJob(
+    String jobId,
+    _BackendTorrentLookup lookup,
+  ) => downloadJobWrites.runReentrant(jobId, () async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {
       throw const VideoDownloadPipelineActionRequired(
@@ -2159,13 +2169,15 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         'The download job changed while it was being resumed',
       );
     }
-  }
+  });
 
   /// Cancels Fushi's durable workflow without deleting downloaded data.
   /// When the original backend supports user pause, its exact task is paused
   /// before the lifecycle CAS so cancellation never leaves an actively
   /// downloading task behind merely because the UI stopped tracking it.
-  Future<void> cancelJob(String jobId) async {
+  Future<void> cancelJob(
+    String jobId,
+  ) => downloadJobWrites.runReentrant(jobId, () async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {
       throw const VideoDownloadPipelineActionRequired(
@@ -2210,7 +2222,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       jobId,
       'The download job was paused before it could be imported',
     );
-  }
+  });
 
   /// 停止一个**已完成**任务的做种（BUG-5072）：在它自己绑定的后端上把那颗
   /// 种子按用户显式暂停（内置引擎 = `pauseTorrentByUser`，记进跨会话持久的
@@ -2745,7 +2757,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     String jobId, {
     required bool deleteFiles,
     bool deleteBackendPayload = true,
-  }) async {
+  }) => downloadJobWrites.runReentrant(jobId, () async {
     _failEarlyImportRequest(
       jobId,
       'The download job was deleted before it could be imported',
@@ -2834,7 +2846,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       // the scheduler must be kicked before the partial-failure report leaves.
       wake();
     }
-  }
+  });
 
   // 认领口径：总线列的是后端里**全部**种子，供按任务行记的 info hash 精确认领。
   //

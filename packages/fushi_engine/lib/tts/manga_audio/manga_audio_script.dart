@@ -935,6 +935,22 @@ class MangaAudioScriptStore {
     return _serialized(f, (_ScriptFileState state) => _write(f, state, script));
   }
 
+  /// 导入回滚或撤销：保留备份的原始字节，包括当前版本不认识的字段。
+  /// 原来没有稿子时删除；与普通写入一样使已打开的复核会话失效。
+  Future<void> restoreBackup(String bookKey, File? backup) {
+    final File target = fileFor(bookKey);
+    return _serialized(target, (_ScriptFileState state) async {
+      if (backup == null) {
+        if (await target.exists()) await target.delete();
+      } else {
+        final File tmp = File('${target.path}.tmp');
+        await backup.copy(tmp.path);
+        await tmp.rename(target.path);
+      }
+      state.revision++;
+    });
+  }
+
   /// 只有 [script] 读盘（或上次经店存盘）之后本卷没被别处存过才写，返回是否写了。
   /// 拿着旧稿的会话（标注任务刚在后台改过这卷）因此不会把整份旧稿写回去盖掉新结果；
   /// 调用方拿到 false 应重读最新稿。

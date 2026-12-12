@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -69,6 +72,7 @@ abstract interface class MusicCtlPlayer {
   List<MusicPlayItem> get queue;
   MusicPlayItem? get current;
   bool get isPlaying;
+  bool get playIntent;
   Duration get position;
   Duration? get duration;
   @startsPlayback
@@ -77,6 +81,7 @@ abstract interface class MusicCtlPlayer {
     int? startIndex,
     MusicQueueContext context,
     bool shuffle,
+    bool play,
   });
   @startsPlayback
   Future<void> play();
@@ -86,7 +91,7 @@ abstract interface class MusicCtlPlayer {
   @startsPlayback
   Future<void> skipPrevious();
   @startsPlayback
-  Future<void> jumpTo(int index);
+  Future<void> jumpTo(int index, {bool play});
 }
 
 /// 生产实现：直接委托给进程级音乐会话的引擎。
@@ -102,6 +107,8 @@ class EngineMusicCtlPlayer implements MusicCtlPlayer {
   @override
   bool get isPlaying => engine.isPlaying;
   @override
+  bool get playIntent => engine.playIntent;
+  @override
   Duration get position => engine.position;
   @override
   Duration? get duration => engine.duration;
@@ -111,8 +118,10 @@ class EngineMusicCtlPlayer implements MusicCtlPlayer {
     int? startIndex,
     MusicQueueContext context = MusicQueueContext.mixed,
     bool shuffle = false,
+    bool play = true,
   }) => engine.playQueue(
     items,
+    play: play,
     startIndex: startIndex,
     context: context,
     shuffle: shuffle,
@@ -126,7 +135,8 @@ class EngineMusicCtlPlayer implements MusicCtlPlayer {
   @override
   Future<void> skipPrevious() => engine.skipPrevious();
   @override
-  Future<void> jumpTo(int index) => engine.jumpTo(index);
+  Future<void> jumpTo(int index, {bool play = true}) =>
+      engine.jumpTo(index, play: play);
 }
 
 /// 识别入口：[MusicScrapeService] 的两个方法（测试注入假件，不联网）。
@@ -235,9 +245,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
   /// 曲库快照；上锁（未解锁）的专辑与其曲目不给控制通道 / AI 助手看。
   Future<MusicLibrarySnapshot> snapshot() async {
     final FushiDatabase db = database();
-    return (await MusicLibrarySnapshot.load(
-      db,
-    )).withoutAlbums((await MediaVisibility.load(db)).hidesMusicAlbum);
+    return loadMusicCtlSnapshot(db);
   }
 
   Future<MusicTrackRow> requireTrack(CtlCall call) async {
@@ -249,22 +257,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     return track;
   }
 
-  Map<String, Object?> playerJson() {
-    final MusicCtlPlayer p = player();
-    final MusicPlayItem? item = p.current;
-    final List<MusicPlayItem> queue = p.queue;
-    return <String, Object?>{
-      'active': item != null,
-      'playing': p.isPlaying,
-      if (item != null) ...<String, Object?>{
-        'track': _playItemJson(item),
-        'index': _indexOf(queue, item),
-        'positionMs': p.position.inMilliseconds,
-        if (p.duration != null) 'durationMs': p.duration!.inMilliseconds,
-      },
-      'queue': <String>[for (final MusicPlayItem q in queue) q.trackUid],
-    };
-  }
+  Map<String, Object?> playerJson() => musicPlayerStateJson(player());
 
   Future<List<MusicSourceRowJson>> musicSources() async => <MusicSourceRowJson>[
     for (final MediaSourceRow row in await database().getMediaSourcesByKind(
@@ -526,6 +519,11 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         );
         return <String, Object?>{
           'added': result.outcome == AddLocalFolderOutcome.added,
+          if (result.sourceId != null &&
+              result.outcome == AddLocalFolderOutcome.added)
+            'sourceStamp': musicSourceStamp(
+              await db.getMediaSourceById(result.sourceId!),
+            ),
           if (result.sourceId != null) 'id': result.sourceId,
           'path': result.rootPath,
           'tracks': (await db.listMusicTracks()).length,
@@ -620,7 +618,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         if (p.current == null) {
           throw const CtlFailure.conflict('没有可续播的队列：给 album 或 tracks');
         }
-        await p.play();
+        await applyMusicPlayback(p);
         return playerJson();
       }
       final MusicLibrarySnapshot snap = await snapshot();
@@ -637,20 +635,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         queueContext = MusicQueueContext.album;
       } else {
         // 曲目列表点一首 = 以该列表为队列从这首开始播。
-        final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
-          for (final MusicTrackRow t in snap.tracks) t.trackUid: t,
-        };
-        items = <MusicPlayItem>[
-          for (final String uid in trackUids)
-            if (byUid[uid] case final MusicTrackRow t)
-              musicPlayItemOf(
-                t,
-                album: snap.albumByUid[t.albumUid],
-                trackPathOf: snap.trackPathOf,
-              )
-            else
-              throw CtlFailure.notFound('曲库里没有曲目 $uid'),
-        ];
+        items = musicQueueForTracks(snap, trackUids);
         queueContext = MusicQueueContext.mixed;
       }
       if (items.isEmpty) throw const CtlFailure.conflict('专辑里没有曲目');
@@ -659,9 +644,10 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       if (index != null && (index < 0 || index >= items.length)) {
         throw CtlFailure.badRequest('index 越界：$index（共 ${items.length} 首）');
       }
-      await p.playQueue(
-        items,
-        startIndex: index,
+      await applyMusicPlayback(
+        p,
+        items: items,
+        index: index,
         context: queueContext,
         shuffle: call.optBool('shuffle') ?? false,
       );
@@ -693,9 +679,79 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         throw CtlFailure.badRequest('index 越界：$index（队列 ${p.queue.length} 首）');
       }
       // 队列面板点一首。
-      await p.jumpTo(index);
+      await applyMusicPlayback(p, index: index);
       return playerJson();
     }, availability: music),
+  ];
+}
+
+/// 遥控和条件恢复共用的播放入口。一次只发一个命令，不在换曲之后补发暂停。
+Future<void> applyMusicPlayback(
+  MusicCtlPlayer player, {
+  List<MusicPlayItem>? items,
+  int? index,
+  MusicQueueContext context = MusicQueueContext.mixed,
+  bool shuffle = false,
+  bool play = true,
+}) {
+  if (items != null) {
+    return player.playQueue(
+      items,
+      startIndex: index,
+      context: context,
+      shuffle: shuffle,
+      play: play,
+    );
+  }
+  if (index != null) return player.jumpTo(index, play: play);
+  return play ? player.play() : player.pause();
+}
+
+/// 登记行可能包含目录授权，控制响应和撤销账本只持有摘要。
+String? musicSourceStamp(MediaSourceRow? row) => row == null
+    ? null
+    : sha256.convert(utf8.encode(jsonEncode(row.toJson()))).toString();
+
+Map<String, Object?> musicPlayerStateJson(MusicCtlPlayer p) {
+  final MusicPlayItem? item = p.current;
+  final List<MusicPlayItem> queue = p.queue;
+  return <String, Object?>{
+    'active': item != null,
+    'playing': p.isPlaying,
+    'playIntent': p.playIntent,
+    if (item != null) ...<String, Object?>{
+      'track': _playItemJson(item),
+      'index': _indexOf(queue, item),
+      'positionMs': p.position.inMilliseconds,
+      if (p.duration != null) 'durationMs': p.duration!.inMilliseconds,
+    },
+    'queue': <String>[for (final MusicPlayItem q in queue) q.trackUid],
+  };
+}
+
+Future<MusicLibrarySnapshot> loadMusicCtlSnapshot(FushiDatabase db) async {
+  return (await MusicLibrarySnapshot.load(
+    db,
+  )).withoutAlbums((await MediaVisibility.load(db)).hidesMusicAlbum);
+}
+
+List<MusicPlayItem> musicQueueForTracks(
+  MusicLibrarySnapshot snap,
+  List<String> trackUids,
+) {
+  final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
+    for (final MusicTrackRow t in snap.tracks) t.trackUid: t,
+  };
+  return <MusicPlayItem>[
+    for (final String uid in trackUids)
+      if (byUid[uid] case final MusicTrackRow t)
+        musicPlayItemOf(
+          t,
+          album: snap.albumByUid[t.albumUid],
+          trackPathOf: snap.trackPathOf,
+        )
+      else
+        throw CtlFailure.notFound('曲库里没有曲目 $uid'),
   ];
 }
 

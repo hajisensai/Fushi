@@ -97,6 +97,7 @@ void main() {
       'study',
       'preview',
       'undo_check',
+      'revert_edits',
     });
     expect(lane(SrsCoreLane.file), <String>{
       'seal_file',

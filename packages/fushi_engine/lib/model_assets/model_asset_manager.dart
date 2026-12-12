@@ -24,6 +24,7 @@ import 'dart:async';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:meta/meta.dart';
 
@@ -165,6 +166,11 @@ class ModelAssetOutcome {
 
 /// 见文件头。
 class ModelAssetManager extends EngineChangeNotifier {
+  final Map<String, ModelWriteRevision> _versions =
+      <String, ModelWriteRevision>{};
+  ModelWriteRevision versionOf(String id) =>
+      _versions.putIfAbsent(id, ModelWriteRevision.new);
+
   final Map<String, _Flight> _flights = <String, _Flight>{};
   final Map<String, String> _lastErrors = <String, String>{};
   final Map<String, String> _lastCompanionErrors = <String, String>{};
@@ -319,7 +325,11 @@ class ModelAssetManager extends EngineChangeNotifier {
     ModelAsset asset, {
     void Function(ModelAssetOutcome outcome)? onFinished,
   }) {
-    if (_disposed || _flights.containsKey(asset.id)) return false;
+    if (_disposed ||
+        _flights.containsKey(asset.id) ||
+        versionOf(asset.id).busy) {
+      return false;
+    }
     _launch(asset).onFinished = onFinished;
     return true;
   }
@@ -329,11 +339,12 @@ class ModelAssetManager extends EngineChangeNotifier {
   /// 不停。挂着的监听方收到 [ModelAssetCancelled]。
   Future<void> cancel(String id) async {
     final _Flight? flight = _flights[id];
-    if (flight == null) return;
+    if (flight == null || !versionOf(id).tryAdvance()) return;
     await flight.cancel();
   }
 
   _Flight _launch(ModelAsset asset) {
+    if (!versionOf(asset.id).tryAdvance()) throw ModelAssetCancelled(asset.id);
     final _Flight flight = _Flight(this, asset);
     _flights[asset.id] = flight;
     _lastErrors.remove(asset.id);

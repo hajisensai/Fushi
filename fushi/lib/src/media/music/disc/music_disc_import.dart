@@ -15,9 +15,12 @@
 /// 把光盘曲目当成消失的文件。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:crypto/crypto.dart';
+
+import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/disc/music_disc.dart';
 import 'package:fushi_engine/media/music/metadata/music_release_match.dart';
@@ -296,9 +299,13 @@ class MusicDiscRegisterReport {
   const MusicDiscRegisterReport({
     required this.albumUids,
     required this.failures,
+    this.added = const <String, String>{},
   });
 
   final List<String> albumUids;
+
+  /// 逐张盘在登记事务内签发，不能用全库前后差集推断本次新增。
+  final Map<String, String> added;
 
   /// 盘路径 → 异常（[MusicDiscUnreadableException] 或别的 [Exception]）。
   final Map<String, Exception> failures;
@@ -310,15 +317,25 @@ Future<MusicDiscRegisterReport> registerMusicDiscs(
   Iterable<String> discs,
 ) async {
   final List<String> albums = <String>[];
+  final Map<String, String> added = <String, String>{};
   final Map<String, Exception> failures = <String, Exception>{};
   for (final String disc in discs) {
     try {
-      albums.add(await service.registerDisc(disc));
+      albums.add(
+        await service.registerDisc(
+          disc,
+          onAdded: (String uid, String stamp) => added[uid] = stamp,
+        ),
+      );
     } on Exception catch (e) {
       failures[disc] = e;
     }
   }
-  return MusicDiscRegisterReport(albumUids: albums, failures: failures);
+  return MusicDiscRegisterReport(
+    albumUids: albums,
+    failures: failures,
+    added: added,
+  );
 }
 
 typedef MusicDiscReader = Future<MusicDiscInfo?> Function(String path);
@@ -344,7 +361,10 @@ class MusicDiscImportService {
 
   /// 把 [path] 这张盘登记进曲库，返回专辑 uid。不是盘 / 读不出抛
   /// [MusicDiscUnreadableException]。
-  Future<String> registerDisc(String path) async {
+  Future<String> registerDisc(
+    String path, {
+    void Function(String uid, String stamp)? onAdded,
+  }) async {
     final MusicDiscInfo info = await readDisc(path);
     final int now = _now();
     final MusicDiscImportRows rows = musicDiscImportRows(
@@ -356,9 +376,52 @@ class MusicDiscImportService {
       fileSize: 0,
       coverPath: findMusicDiscCover(info),
     );
-    await _db.registerMusicDisc(album: rows.album, disc: rows.disc);
-    return rows.album.albumUid.value;
+    final String uid = rows.disc.discUid.value;
+    final String albumUid = rows.album.albumUid.value;
+    final String? stamp = await _db.transaction(() async {
+      final bool added =
+          onAdded != null &&
+          await _db.getMusicDiscSource(uid) == null &&
+          await _db.getMusicAlbum(albumUid) == null;
+      await _db.registerMusicDisc(album: rows.album, disc: rows.disc);
+      return added ? await _registrationStamp(uid) : null;
+    });
+    if (stamp != null) onAdded!(uid, stamp);
+    return albumUid;
   }
+
+  /// 只允许撤销未做过二次编辑的空盘。导入过章节、改过专辑或重新登记到
+  /// 另一路径的盘，不再由这次操作拥有。
+  Future<String?> _registrationStamp(String uid) async {
+    final MusicDiscSourceRow? disc = await _db.getMusicDiscSource(uid);
+    if (disc == null || disc.titleMapJson != null) return null;
+    final List<MusicAlbumRow> albums = await (_db.select(
+      _db.musicAlbums,
+    )..where((t) => t.discUid.equals(uid))).get();
+    if (albums.length != 1) return null;
+    final MusicAlbumRow album = albums.single;
+    if ((await (_db.select(_db.musicTracks)
+              ..where(
+                (t) => t.albumUid.equals(album.albumUid) & t.deletedAt.isNull(),
+              )
+              ..limit(1))
+            .get())
+        .isNotEmpty) {
+      return null;
+    }
+    final String data = jsonEncode(<Object?>[
+      disc.toJson(),
+      album.toJson(),
+    ], toEncodable: (Object? value) => (value! as StoredPath).encode());
+    return sha256.convert(utf8.encode(data)).toString();
+  }
+
+  Future<bool> removeRegistrationIfCurrent(String uid, String expected) =>
+      _db.transaction(() async {
+        if (await _registrationStamp(uid) != expected) return false;
+        await _db.removeMusicDisc(discUid: uid, deletedAt: _now());
+        return true;
+      });
 
   /// 导入选中 title 的章节为曲目（重新导入覆盖上一轮的选择）。返回导入的曲目数。
   Future<int> importChapters(

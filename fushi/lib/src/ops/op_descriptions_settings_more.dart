@@ -1,11 +1,27 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/op_preference_restore.dart';
+import 'package:fushi/src/ops/ctl_settings_model_routes.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
+import 'package:fushi/src/ops/ctl_settings_wire.dart';
+import 'package:fushi/src/profile/profile_view_model.dart';
+import 'package:fushi/src/shortcuts/shortcut_preferences.dart';
+import 'package:fushi/src/settings/created_file_undo.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId, orderModules;
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
-import 'package:fushi_engine/ai/ai_provider_config.dart' show AiWireProtocol;
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/ai/ai_provider_config.dart'
+    show AiWireProtocol, AiProviderConfig;
 
+import 'package:fushi/src/ops/ctl_settings_routes.dart'
+    show profileWriteUndo, settingsExportDigest, settingItemCreationUndo;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 设置域其余路由：Profile、统计、快捷键、模块排序、设置记录列表、AI 提供商、
@@ -48,12 +64,27 @@ List<OpDescription> _moduleOrderOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: kit.readBackUndo(
-      readMethod: 'GET',
-      readPattern: '/api/admin/modules',
-      writeMethod: 'POST',
-      writePattern: '/api/admin/modules/order',
-      field: 'order',
+    undo: kit.snapshotUndo(
+      ownedFields: const <String>{'order'},
+      aroundRun: capturePreferenceWrites(kit),
+      read: (Map<String, String> params) async => _order(kit),
+      newValue: (CtlCall call, Object? result) =>
+          result is Map ? result['order'] : null,
+      restore: preferenceRestore(kit, (
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        if (!fields.contains('order') ||
+            !OpDescribeKit.sameJson(_order(kit), payload['new'])) {
+          return const OpUndoOutcome.superseded();
+        }
+        await kit.callRoute(
+          'POST',
+          '/api/admin/modules/order',
+          body: <String, Object?>{'order': payload['old']},
+        );
+        return const OpUndoOutcome.done();
+      }),
     ),
   ),
 ];
@@ -87,7 +118,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     params: const <OpParam>[
       OpParam.string('name', description: 'Profile name.', required: true),
     ],
-    undo: _createdProfileUndo(kit, switchesActive: true),
+    undo: profileWriteUndo(kit.context),
   ),
   OpDescription(
     id: 'settings.profile.import',
@@ -113,7 +144,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
         description: 'User approved overwriting an existing profile.',
       ),
     ],
-    undo: _profileImportUndo(kit),
+    undo: profileWriteUndo(kit.context),
   ),
   OpDescription(
     id: 'settings.profile.activate',
@@ -125,13 +156,26 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     undo: kit.snapshotUndo(
       read: (Map<String, String> params) async =>
           (await _profiles(kit)).activeId,
-      write: (Map<String, String> params, Object? old) async {
-        await kit.callRoute(
-          'POST',
-          '/api/admin/profiles/:id/activate',
-          params: <String, String>{'id': '$old'},
+      ownedFields: const <String>{'activeProfileId'},
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        if (!fields.contains('activeProfileId') ||
+            payload['new'] is! int ||
+            payload['old'] is! int) {
+          return const OpUndoOutcome.superseded();
+        }
+        final ProfileViewModel vm = kit.context.ref.read(
+          profileViewModelProvider.notifier,
         );
-      },
+        return await vm.restoreActiveProfile(
+              payload['new']! as int,
+              payload['old']! as int,
+            )
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded();
+      }),
       newValue: (CtlCall call, Object? result) => _resultProfileId(result),
     ),
   ),
@@ -145,22 +189,40 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
       _profileRef,
       OpParam.string('name', description: 'New name.', required: true),
     ],
-    undo: _resolvedSnapshotUndo(
-      resolve: (CtlCall call) async =>
-          '${(await _profiles(kit)).resolve(call.params['id']!)['id']}',
-      read: (String id) async => (await _profiles(kit)).resolve(id)['name'],
-      write: (String id, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '/api/admin/profiles/:id',
-          params: <String, String>{'id': id},
-          body: <String, Object?>{'name': old},
-        );
-      },
+    undo: kit.snapshotUndo(
+      ownedFields: const <String>{'name'},
+      read: (Map<String, String> params) async =>
+          (await _profiles(kit)).resolve(params['id']!)['name'],
       newValue: (CtlCall call, Object? result) =>
           result is Map && result['profile'] is Map
           ? (result['profile'] as Map)['name']
-          : call.body['name'],
+          : null,
+      recordExtra:
+          (CtlCall call, Map<String, Object?> before, Object? result) =>
+              <String, Object?>{'id': _resultProfileId(result)},
+      restore: databaseRestore(
+        kit,
+        (
+          FushiDatabase db,
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
+          final int? id = int.tryParse('${payload['id']}');
+          if (!fields.contains('name') ||
+              id == null ||
+              payload['old'] is! String ||
+              payload['new'] is! String) {
+            return const OpUndoOutcome.superseded();
+          }
+          if ((await db.getProfileById(id))?.name != payload['new']) {
+            return const OpUndoOutcome.superseded();
+          }
+          await db.updateProfileName(id, payload['old']! as String);
+          return const OpUndoOutcome.done();
+        },
+        afterCommit: (Map<String, Object?> payload) =>
+            kit.context.ref.read(profileViewModelProvider.notifier).reload(),
+      ),
     ),
   ),
   OpDescription(
@@ -175,7 +237,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
       _profileRef,
       OpParam.string('name', description: 'Name of the copy.', required: true),
     ],
-    undo: _createdProfileUndo(kit, switchesActive: false),
+    undo: profileWriteUndo(kit.context),
   ),
   const OpDescription(
     id: 'settings.profile.delete',
@@ -257,19 +319,42 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
         await kit.callRoute('GET', '/api/admin/profiles/bindings'),
         params,
       ),
-      write: (Map<String, String> params, Object? old) async {
+      ownedFields: const <String>{'profileId'},
+      restore: databaseRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final Map<String, String> params = _params(payload);
+        final Object? old = payload['old'];
+        if (!fields.contains('profileId') ||
+            (old is int && await db.getProfileById(old) == null)) {
+          return const OpUndoOutcome.superseded();
+        }
+        if (_bindingOf(
+              await kit.callRoute('GET', '/api/admin/profiles/bindings'),
+              params,
+            ) !=
+            payload['new']) {
+          return const OpUndoOutcome.superseded();
+        }
         await kit.callRoute(
           'PUT',
           '/api/admin/profiles/bindings/:scope/:key',
           params: params,
           body: <String, Object?>{'profile': old == null ? 'none' : '$old'},
         );
-      },
+        return const OpUndoOutcome.done();
+      }),
       newValue: (CtlCall call, Object? result) =>
           _bindingOf(result, call.params),
     ),
   ),
 ];
+
+List<String> _order(OpDescribeKit kit) => orderModules(
+  kit.context.appModel.prefsRepo.moduleOrder,
+).map((ModuleId module) => module.name).toList();
 
 /// `GET /api/admin/profiles` 的快照。
 class _ProfileList {
@@ -277,10 +362,6 @@ class _ProfileList {
 
   final Object? activeId;
   final List<Map<Object?, Object?>> rows;
-
-  Set<String> get ids => <String>{
-    for (final Map<Object?, Object?> row in rows) '${row['id']}',
-  };
 
   /// 与路由同一口径：整数优先按 id，其次唯一名字。
   Map<Object?, Object?> resolve(String ref) {
@@ -311,141 +392,6 @@ Object? _resultProfileId(Object? result) =>
     result is Map && result['profile'] is Map
     ? (result['profile'] as Map)['id']
     : null;
-
-/// 新建 / 复制出来的 Profile 的撤销：删掉它（新建会切过去，先切回原来的）。
-/// 结果里的 id 执行前就存在（复制没真建出来）时拒绝撤销，绝不删原 Profile。
-OpUndo _createdProfileUndo(OpDescribeKit kit, {required bool switchesActive}) =>
-    OpUndo(
-      capture: (CtlCall call) async {
-        final _ProfileList list = await _profiles(kit);
-        return <String, Object?>{
-          'activeId': list.activeId,
-          'ids': list.ids.toList(),
-        };
-      },
-      record: (CtlCall call, Map<String, Object?> before, Object? result) {
-        final Object? created = _resultProfileId(result);
-        final bool isNew =
-            created != null &&
-            !((before['ids'] as List?) ?? const <Object?>[]).contains(
-              '$created',
-            );
-        return OpUndoRecord(
-          payload: <String, Object?>{
-            'id': isNew ? '$created' : null,
-            'activeId': switchesActive ? before['activeId'] : null,
-          },
-          after: created == null ? null : 'profile $created',
-        );
-      },
-      revert: (Map<String, Object?> payload) => _guardUndo(() async {
-        final Object? id = payload['id'];
-        if (id == null) return const OpUndoOutcome.failed('这次没有建出新 Profile');
-        final _ProfileList list = await _profiles(kit);
-        if (!list.ids.contains(id)) {
-          return const OpUndoOutcome.superseded('Profile 已被删除');
-        }
-        final Object? previous = payload['activeId'];
-        if (previous != null &&
-            '$previous' != '$id' &&
-            list.ids.contains('$previous')) {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/profiles/:id/activate',
-            params: <String, String>{'id': '$previous'},
-          );
-        }
-        await kit.callRoute(
-          'DELETE',
-          '/api/admin/profiles/:id',
-          params: <String, String>{'id': '$id'},
-          body: const <String, Object?>{'confirm': true},
-        );
-        return const OpUndoOutcome.done();
-      }),
-    );
-
-/// 导入 Profile 的撤销：新建的删掉；覆盖的执行前先经导出路由抓一份原内容，撤销时
-/// 再经导入路由覆盖回去（与配置管理页导出 / 导入同一对方法）。
-OpUndo _profileImportUndo(OpDescribeKit kit) => OpUndo(
-  capture: (CtlCall call) async {
-    final _ProfileList list = await _profiles(kit);
-    final Object? into = call.body['into'];
-    String? targetId;
-    String? content;
-    if (into != null) {
-      targetId = '${list.resolve('$into')['id']}';
-      final Directory dir = await createScratchTemp('fushi_ai_undo_');
-      try {
-        final String path = p.join(dir.path, 'profile.json');
-        await kit.callRoute(
-          'POST',
-          '/api/admin/profiles/:id/export',
-          params: <String, String>{'id': targetId},
-          body: <String, Object?>{'path': path},
-        );
-        content = await File(path).readAsString();
-      } finally {
-        await dir.delete(recursive: true);
-      }
-    }
-    return <String, Object?>{
-      'ids': list.ids.toList(),
-      'targetId': targetId,
-      'content': content,
-    };
-  },
-  record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Object? written = _resultProfileId(result);
-    return OpUndoRecord(
-      payload: <String, Object?>{
-        'writtenId': written == null ? null : '$written',
-        'ids': before['ids'],
-        'targetId': before['targetId'],
-        'content': before['content'],
-      },
-      after: written == null ? null : 'profile $written',
-    );
-  },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    final Object? targetId = payload['targetId'];
-    final Object? content = payload['content'];
-    if (targetId != null && content is String) {
-      final Directory dir = await createScratchTemp('fushi_ai_undo_');
-      try {
-        final String path = p.join(dir.path, 'profile.json');
-        await File(path).writeAsString(content);
-        await kit.callRoute(
-          'POST',
-          '/api/admin/profiles/import',
-          body: <String, Object?>{
-            'path': path,
-            'into': '$targetId',
-            'confirm': true,
-          },
-        );
-      } finally {
-        await dir.delete(recursive: true);
-      }
-      return const OpUndoOutcome.done();
-    }
-    final Object? written = payload['writtenId'];
-    final List<Object?> before = (payload['ids'] as List?) ?? const <Object?>[];
-    if (written == null || before.contains(written)) {
-      return const OpUndoOutcome.failed('这次没有建出新 Profile');
-    }
-    if (!(await _profiles(kit)).ids.contains(written)) {
-      return const OpUndoOutcome.superseded('Profile 已被删除');
-    }
-    await kit.callRoute(
-      'DELETE',
-      '/api/admin/profiles/:id',
-      params: <String, String>{'id': '$written'},
-      body: const <String, Object?>{'confirm': true},
-    );
-    return const OpUndoOutcome.done();
-  }),
-);
 
 /// 绑定表（`GET /api/admin/profiles/bindings` 同形）里 [params] 指的那一行的 profileId。
 Object? _bindingOf(Object? listed, Map<String, String> params) {
@@ -517,32 +463,39 @@ List<OpDescription> _statsOps(OpDescribeKit kit) => <OpDescription>[
 ];
 
 /// 撤销 = 删掉这次写出的新文件（不声明 `confirm`，模型覆盖不了已有文件）。
-/// 文件已不在或大小变了（之后被替换）报 superseded。
+/// 将文件先原子移到同目录，再核验内容；期间同名新建的文件不受影响。
 OpUndo _exportedFileUndo() => OpUndo(
+  ownedFields: const <String>{'file'},
   record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Map<Object?, Object?> map = result is Map
-        ? result
-        : const <Object?, Object?>{};
+    final Object? path = result is Map ? result['path'] : null;
     return OpUndoRecord(
       payload: <String, Object?>{
-        'path': map['path'] is String ? map['path'] : null,
-        'bytes': map['bytes'] is int ? map['bytes'] : null,
+        'path': path,
+        'digest': settingsExportDigest(call),
       },
-      after: map['path'] is String ? map['path'] as String : null,
+      after: path is String ? path : null,
     );
   },
-  revert: (Map<String, Object?> payload) async {
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
     final Object? path = payload['path'];
-    if (path is! String) return const OpUndoOutcome.failed('没有记录文件路径');
-    final File file = File(path);
-    if (!await file.exists()) return const OpUndoOutcome.superseded('文件已不在');
-    final Object? bytes = payload['bytes'];
-    if (bytes is int && await file.length() != bytes) {
-      return const OpUndoOutcome.superseded('文件之后被改过，不删');
+    if (path is! String || payload['digest'] == null) {
+      return const OpUndoOutcome.failed('没有导出文件凭据');
     }
-    await file.delete();
-    return const OpUndoOutcome.done();
-  },
+    if (!fields.contains('file')) return const OpUndoOutcome.superseded();
+    try {
+      return await removeCreatedFileIfCurrent(
+            File(path),
+            payload['digest']! as String,
+          )
+          ? const OpUndoOutcome.done()
+          : const OpUndoOutcome.superseded();
+    } on FileSystemException catch (error) {
+      return OpUndoOutcome.failed(error.toString());
+    }
+  }),
 );
 
 // ── 快捷键 ───────────────────────────────────────────────────────────────
@@ -648,87 +601,59 @@ List<OpDescription> _shortcutOps(OpDescribeKit kit) => <OpDescription>[
   ),
 ];
 
-Future<Map<String, List<String>>> _shortcutTable(OpDescribeKit kit) async {
-  final Object? listed = await kit.callRoute('GET', '/api/admin/shortcuts');
-  return _shortcutRows(listed is Map ? listed['shortcuts'] : null);
-}
-
-Map<String, List<String>> _shortcutRows(Object? rows) => <String, List<String>>{
-  for (final Object? row in (rows is List ? rows : const <Object?>[]))
-    if (row is Map)
-      '${row['action']}': <String>[
-        for (final Object? token
-            in (row['tokens'] as List? ?? const <Object?>[]))
-          '$token',
-      ],
-};
-
-/// 快捷键撤销：执行前抓整张表；执行后从结果里取受影响的动作（被 steal 摘走绑定的
-/// 动作也算），撤销时先清空它们再按原绑定加回（conflict=keep，避免互相拦）。
-/// 结果里列出的动作当前绑定已不是这次执行的结果 → superseded。
+/// 只记录实际发生变化的动作，包含被抢占的旧归属动作。一次交换整组绑定，
+/// 避免逐条解绑再绑定的中间态。
 OpUndo _shortcutsUndo(OpDescribeKit kit) => OpUndo(
+  ownedFields: const <String>{'bindings'},
+  aroundRun: capturePreferenceWrites(
+    kit,
+    record: (Map<String, Object?> before, Object? result) {
+      before['written'] = kit.context.appModel.shortcutRegistry.toJson();
+    },
+  ),
   capture: (CtlCall call) async => <String, Object?>{
-    'table': await _shortcutTable(kit),
+    'table': kit.context.appModel.shortcutRegistry.toJson(),
   },
   record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Map<Object?, Object?> map = result is Map
-        ? result
-        : const <Object?, Object?>{};
-    final Map<String, List<String>> after = <String, List<String>>{
-      ..._shortcutRows(<Object?>[if (map['shortcut'] != null) map['shortcut']]),
-      ..._shortcutRows(map['shortcuts']),
-    };
-    final Set<String> affected = <String>{
-      ...after.keys,
-      for (final Object? c in (map['conflicts'] as List? ?? const <Object?>[]))
-        if (c is Map && c['resolution'] == 'removed') '${c['action']}',
-    };
-    final Map<Object?, Object?> table =
-        before['table'] as Map? ?? const <Object?, Object?>{};
-    final Map<String, Object?> old = <String, Object?>{
-      for (final String action in affected) action: table[action],
-    };
+    final Map<Object?, Object?> table = before['table']! as Map;
+    final Map<String, Object?> now = before['written']! as Map<String, Object?>;
+    final List<String> keys = <String>[
+      for (final ShortcutAction action in ShortcutAction.values)
+        if (!OpDescribeKit.sameJson(table[action.key], now[action.key]))
+          action.key,
+    ];
     return OpUndoRecord(
-      payload: <String, Object?>{'before': old, 'after': after},
-      before: _shortDisplay(old),
-      after: _shortDisplay(after),
+      payload: <String, Object?>{
+        'prefVersions': before['prefVersions'],
+        'old': <String, Object?>{
+          for (final String key in keys) key: table[key],
+        },
+        'new': <String, Object?>{for (final String key in keys) key: now[key]},
+      },
+      after: keys.join(', '),
     );
   },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    final Map<String, List<String>> current = await _shortcutTable(kit);
-    final Map<Object?, Object?> after =
-        payload['after'] as Map? ?? const <Object?, Object?>{};
-    for (final MapEntry<Object?, Object?> e in after.entries) {
-      if (!OpDescribeKit.sameJson(current['${e.key}'], e.value)) {
+  restore: preferenceRestore(kit, (
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains('bindings')) return const OpUndoOutcome.superseded();
+    final FushiShortcutRegistry registry =
+        kit.context.appModel.shortcutRegistry;
+    final Map<String, Object?> now = registry.toJson();
+    final Map<Object?, Object?> old = payload['old']! as Map;
+    final Map<Object?, Object?> expected = payload['new']! as Map;
+    for (final ShortcutAction action in ShortcutAction.values) {
+      if (!old.containsKey(action.key)) continue;
+      if (!OpDescribeKit.sameJson(now[action.key], expected[action.key])) {
         return const OpUndoOutcome.superseded();
       }
+      now[action.key] = old[action.key];
     }
-    final Map<Object?, Object?> old =
-        payload['before'] as Map? ?? const <Object?, Object?>{};
-    for (final Object? action in old.keys) {
-      await kit.callRoute(
-        'POST',
-        '/api/admin/shortcuts/:action/unbind',
-        params: <String, String>{'action': '$action'},
-        body: const <String, Object?>{'all': true, 'confirm': true},
-      );
-    }
-    for (final MapEntry<Object?, Object?> e in old.entries) {
-      final List<Object?> tokens = e.value as List? ?? const <Object?>[];
-      if (tokens.isEmpty) continue;
-      await kit.callRoute(
-        'PUT',
-        '/api/admin/shortcuts/:action',
-        params: <String, String>{'action': '${e.key}'},
-        body: <String, Object?>{
-          'bindings': <String>[for (final Object? t in tokens) '$t'],
-          'mode': 'add',
-          'conflict': 'keep',
-        },
-      );
-    }
+    registry.loadFromJson(now);
+    await saveShortcutRegistry(registry, kit.context.appModel.prefsRepo.core);
     return const OpUndoOutcome.done();
-  }),
+  }, mergeFields: true),
 );
 
 // ── 设置记录列表 ─────────────────────────────────────────────────────────
@@ -775,30 +700,7 @@ List<OpDescription> _settingItemOps(OpDescribeKit kit) => <OpDescription>[
             'settings.get for this key).',
       ),
     ],
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-        'key': call.params['key'],
-        'id': result is Map && result['item'] is Map
-            ? '${(result['item'] as Map)['id']}'
-            : null,
-      },
-      inverse: (Map<String, Object?> payload) async {
-        if (payload['id'] == null) {
-          throw const CtlFailure.conflict('新增结果里没有记录 id');
-        }
-        return kit.callRoute(
-          'DELETE',
-          '/api/admin/settings/:key/items/:id',
-          params: <String, String>{
-            'key': '${payload['key']}',
-            'id': '${payload['id']}',
-          },
-          body: const <String, Object?>{'confirm': true},
-        );
-      },
-      describe: (Map<String, Object?> payload) =>
-          '${payload['key']} #${payload['id']}',
-    ),
+    undo: settingItemCreationUndo(kit),
   ),
   OpDescription(
     id: 'settings.item.update',
@@ -859,6 +761,8 @@ Future<Map<Object?, Object?>> _settingItem(
 /// 只回滚这次改过的字段：执行前读记录里这些字段的旧值，撤销时用 update 路由写回。
 /// 列表输出里读不到的字段（只写字段）回不去，撤销报失败而不是瞎写。
 OpUndo _settingItemUpdateUndo(OpDescribeKit kit) => OpUndo(
+  ownedFields: const <String>{'args'},
+  aroundRun: capturePreferenceWrites(kit),
   capture: (CtlCall call) async {
     final Map<Object?, Object?> item = await _settingItem(kit, call.params);
     final Object? args = call.body['args'];
@@ -885,7 +789,8 @@ OpUndo _settingItemUpdateUndo(OpDescribeKit kit) => OpUndo(
     final Map<Object?, Object?> old =
         before['old'] as Map? ?? const <Object?, Object?>{};
     final Map<String, Object?> after = <String, Object?>{
-      for (final Object? k in old.keys) '$k': item[k],
+      for (final Object? k in old.keys)
+        if (!OpDescribeKit.sameJson(old[k], item[k])) '$k': item[k],
     };
     return OpUndoRecord(
       payload: <String, Object?>{...before, 'new': after},
@@ -893,7 +798,10 @@ OpUndo _settingItemUpdateUndo(OpDescribeKit kit) => OpUndo(
       after: _shortDisplay(after),
     );
   },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
+  restore: preferenceRestore(kit, (
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
     final List<Object?> unreadable =
         payload['unreadable'] as List? ?? const <Object?>[];
     if (unreadable.isNotEmpty) {
@@ -909,6 +817,8 @@ OpUndo _settingItemUpdateUndo(OpDescribeKit kit) => OpUndo(
     final Map<Object?, Object?> current = await _settingItem(kit, params);
     final Map<Object?, Object?> after =
         payload['new'] as Map? ?? const <Object?, Object?>{};
+    if (!fields.contains('args')) return const OpUndoOutcome.superseded();
+    if (after.isEmpty) return const OpUndoOutcome.done();
     for (final MapEntry<Object?, Object?> e in after.entries) {
       if (!OpDescribeKit.sameJson(current[e.key], e.value)) {
         return const OpUndoOutcome.superseded();
@@ -922,13 +832,13 @@ OpUndo _settingItemUpdateUndo(OpDescribeKit kit) => OpUndo(
       params: params,
       body: <String, Object?>{
         'args': <String, Object?>{
-          for (final MapEntry<Object?, Object?> e in old.entries)
-            '${e.key}': _fieldText(e.value),
+          for (final Object? key in after.keys)
+            if (old.containsKey(key)) '$key': _fieldText(old[key]),
         },
       },
     );
     return const OpUndoOutcome.done();
-  }),
+  }, mergeFields: true),
 );
 
 String _fieldText(Object? value) => switch (value) {
@@ -946,18 +856,6 @@ const OpParam _providerRef = OpParam.string(
   required: true,
   inPath: true,
 );
-
-/// 提供商的可回滚字段（不含 key：key 不进撤销载荷，也不由模型写）。
-const List<String> _providerFields = <String>[
-  'name',
-  'baseUrl',
-  'model',
-  'protocol',
-  'reasoning',
-  'enabled',
-  'allowInsecureHttp',
-  'rpm',
-];
 
 /// 新增时可填的 base URL。改已有提供商的 URL 刻意不声明：路由改 URL 会保留已存的
 /// API Key，模型（受网页 / 字幕里的提示注入）把 URL 指到别处，下一次请求就把 key
@@ -1048,42 +946,7 @@ List<OpDescription> _aiOps(OpDescribeKit kit) => <OpDescription>[
         'restores the previous values.',
     risk: OpRisk.write,
     params: <OpParam>[_providerRef, ..._providerEditable],
-    undo: _resolvedSnapshotUndo(
-      resolve: (CtlCall call) async =>
-          '${(await _provider(kit, call.params['id']!))['id']}',
-      read: (String id) async => _providerSnapshot(await _provider(kit, id)),
-      write: (String id, Object? old) async {
-        final Map<Object?, Object?> before =
-            old as Map? ?? const <Object?, Object?>{};
-        await kit.callRoute(
-          'PUT',
-          '/api/admin/ai/providers/:id',
-          params: <String, String>{'id': id},
-          body: <String, Object?>{
-            for (final MapEntry<Object?, Object?> e in before.entries)
-              '${e.key}': e.value,
-          },
-        );
-        // 写回后再核一遍：路由没能还原的字段（显式空串之外的边界）如实报失败，
-        // 让用户手动处理，不报「已撤销」。
-        final Map<String, Object?> now = _providerSnapshot(
-          await _provider(kit, id),
-        );
-        final List<String> stuck = <String>[
-          for (final String f in _providerFields)
-            if (!OpDescribeKit.sameJson(now[f], before[f])) f,
-        ];
-        if (stuck.isNotEmpty) {
-          throw CtlFailure.conflict(
-            '${stuck.join(', ')} 没能还原；其余字段已还原，请在设置页手动改回',
-          );
-        }
-      },
-      newValue: (CtlCall call, Object? result) =>
-          result is Map && result['provider'] is Map
-          ? _providerSnapshot(result['provider'] as Map)
-          : null,
-    ),
+    undo: _providerUpdateUndo(kit),
   ),
   const OpDescription(
     id: 'settings.ai.provider.delete',
@@ -1149,34 +1012,7 @@ List<OpDescription> _aiOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: kit.snapshotUndo(
-      read: (Map<String, String> params) => kit.readListField(
-        pattern: '/api/admin/ai/features',
-        listKey: 'features',
-        idField: 'feature',
-        id: params['feature']!,
-        field: 'assignment',
-      ),
-      write: (Map<String, String> params, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '/api/admin/ai/features/:feature',
-          params: params,
-          body: <String, Object?>{'provider': old ?? 'default'},
-        );
-      },
-      newValue: (CtlCall call, Object? result) {
-        for (final Object? row
-            in (result is Map
-                ? result['features'] as List? ?? const <Object?>[]
-                : const <Object?>[])) {
-          if (row is Map && row['feature'] == call.params['feature']) {
-            return row['assignment'];
-          }
-        }
-        return null;
-      },
-    ),
+    undo: _assignmentUndo(kit, feature: true),
   ),
   OpDescription(
     id: 'settings.ai.default.set',
@@ -1193,88 +1029,176 @@ List<OpDescription> _aiOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: kit.snapshotUndo(
-      read: (Map<String, String> params) async {
-        final Object? listed = await kit.callRoute(
-          'GET',
-          '/api/admin/ai/features',
-        );
-        return listed is Map ? listed['defaultProviderId'] : null;
-      },
-      write: (Map<String, String> params, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '/api/admin/ai/default',
-          body: <String, Object?>{'provider': old ?? 'none'},
-        );
-      },
-      newValue: (CtlCall call, Object? result) =>
-          result is Map ? result['defaultProviderId'] : null,
-    ),
+    undo: _assignmentUndo(kit, feature: false),
   ),
 ];
 
-Future<Map<Object?, Object?>> _provider(OpDescribeKit kit, String ref) async {
-  final Object? listed = await kit.callRoute('GET', '/api/admin/ai/providers');
-  final List<Object?> rows = listed is Map
-      ? listed['providers'] as List? ?? const <Object?>[]
-      : const <Object?>[];
-  for (final Object? row in rows) {
-    if (row is Map && row['id'] == ref.trim()) return row;
+OpUndo _assignmentUndo(OpDescribeKit kit, {required bool feature}) {
+  AiFeature? target(Map<String, String> params) {
+    if (!feature) return null;
+    final AiFeature? value = parseCtlAiFeature(params['feature']!);
+    if (value == null) throw const CtlFailure.notFound('没有这个 AI 功能');
+    return value;
   }
-  final List<Map<Object?, Object?>> byName = <Map<Object?, Object?>>[
-    for (final Object? row in rows)
-      if (row is Map && row['name'] == ref.trim()) row,
-  ];
-  if (byName.length == 1) return byName.single;
-  throw CtlFailure.notFound('没有 AI 提供商「$ref」');
+
+  String? read(Map<String, String> params) {
+    final AiFeatureAssignments assignments =
+        kit.context.appModel.prefsRepo.storedAiFeatureAssignments;
+    final AiFeature? key = target(params);
+    return key == null
+        ? assignments.defaultProviderId
+        : assignments.providerIdFor(key);
+  }
+
+  return kit.snapshotUndo(
+    ownedFields: feature
+        ? const <String>{'assignment'}
+        : const <String>{'defaultProviderId'},
+    aroundRun: capturePreferenceWrites(kit),
+    read: (Map<String, String> params) async => read(params),
+    newValue: (CtlCall call, Object? result) {
+      if (result is! Map) return null;
+      final AiFeature? key = target(call.params);
+      if (key == null) return result['defaultProviderId'];
+      for (final Object? row in result['features']! as List) {
+        if (row is Map && row['feature'] == key.name) {
+          return switch (row['assignment']) {
+            'off' => kAiFeatureDisabled,
+            'default' => null,
+            final Object? value => value,
+          };
+        }
+      }
+      return null;
+    },
+    restore: preferenceRestore(kit, (
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final PreferencesRepository prefs = kit.context.appModel.prefsRepo;
+      final Map<String, String> params = _params(payload);
+      final String? old = payload['old'] as String?;
+      if (!fields.contains(feature ? 'assignment' : 'defaultProviderId') ||
+          read(params) != payload['new'] ||
+          (old != null &&
+              old != kAiFeatureDisabled &&
+              !prefs.aiProviders.any((AiProviderConfig p) => p.id == old))) {
+        return const OpUndoOutcome.superseded();
+      }
+      final AiFeature? key = target(params);
+      final AiFeatureAssignments current = prefs.storedAiFeatureAssignments;
+      await prefs.setAiFeatureAssignments(
+        key == null
+            ? current.withDefault(old)
+            : current.withAssignment(key, old),
+      );
+      return const OpUndoOutcome.done();
+    }, mergeFields: true),
+  );
 }
 
-Map<String, Object?> _providerSnapshot(Map<Object?, Object?> row) =>
-    <String, Object?>{for (final String f in _providerFields) f: row[f]};
+OpUndo _providerUpdateUndo(OpDescribeKit kit) {
+  Map<String, Object?> snapshot(String ref) {
+    final AiProviderConfig target = resolveCtlAiProvider(
+      kit.context.appModel.prefsRepo.aiProviders,
+      ref,
+    );
+    return <String, Object?>{...ctlAiProviderJson(target), 'name': target.name};
+  }
 
-/// 新增提供商的撤销：删掉它；若这次顺带设成了默认，删后把原默认设回去。
-OpUndo _providerAddUndo(OpDescribeKit kit) => OpUndo(
-  capture: (CtlCall call) async {
-    final Object? listed = await kit.callRoute(
-      'GET',
-      '/api/admin/ai/providers',
-    );
-    return <String, Object?>{
-      'oldDefault': listed is Map ? listed['defaultProviderId'] : null,
-    };
-  },
-  record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Object? provider = result is Map ? result['provider'] : null;
-    final Object? id = provider is Map ? provider['id'] : null;
-    return OpUndoRecord(
-      payload: <String, Object?>{
-        'id': id,
-        'madeDefault': call.body['makeDefault'] == true,
-        'oldDefault': before['oldDefault'],
-      },
-      after: provider is Map ? '${provider['name']}' : null,
-    );
-  },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    final Object? id = payload['id'];
-    if (id == null) return const OpUndoOutcome.failed('没有记录提供商 id');
-    await kit.callRoute(
-      'DELETE',
-      '/api/admin/ai/providers/:id',
-      params: <String, String>{'id': '$id'},
-      body: const <String, Object?>{'confirm': true},
-    );
-    final Object? oldDefault = payload['oldDefault'];
-    if (payload['madeDefault'] == true && oldDefault != null) {
-      await kit.callRoute(
-        'PUT',
-        '/api/admin/ai/default',
-        body: <String, Object?>{'provider': '$oldDefault'},
+  return _editedFieldsUndo(
+    kit,
+    ownedFields: const <String>{
+      'name',
+      'model',
+      'protocol',
+      'reasoning',
+      'enabled',
+      'rpm',
+    },
+    snapshot: snapshot,
+    apply: (String id, Map<String, Object?> patch) async {
+      final PreferencesRepository prefs = kit.context.appModel.prefsRepo;
+      final List<AiProviderConfig> providers = prefs.aiProviders;
+      final AiProviderConfig target = resolveCtlAiProvider(providers, id);
+      final AiProviderConfig updated = updateCtlAiProvider(
+        target,
+        name: patch['name'] as String?,
+        model: patch['model'] as String?,
+        protocol: patch['protocol'] == null
+            ? null
+            : parseCtlAiProtocol('${patch['protocol']}'),
+        reasoning: patch['reasoning'] == null
+            ? null
+            : parseCtlAiReasoning('${patch['reasoning']}'),
+        enabled: patch['enabled'] as bool?,
+        rpm: patch['rpm'] as int?,
       );
+      await prefs.setAiProviders(<AiProviderConfig>[
+        for (final AiProviderConfig p in providers) p.id == id ? updated : p,
+      ]);
+    },
+  );
+}
+
+/// 不删除已有新指派、凭据或后续配置的提供商，也不改动其他功能的指派。
+OpUndo _providerAddUndo(OpDescribeKit kit) => opCustomUndo(
+  ownedFields: const <String>{'provider', 'defaultProviderId'},
+  aroundRun: capturePreferenceWrites(
+    kit,
+    record: (Map<String, Object?> before, Object? result) {
+      final Map<Object?, Object?> provider =
+          (result! as Map)['provider']! as Map;
+      final String id = provider['id']! as String;
+      before['id'] = id;
+      before['digest'] = _digest(
+        resolveCtlAiProvider(
+          kit.context.appModel.prefsRepo.aiProviders,
+          id,
+        ).toJson(),
+      );
+    },
+  ),
+  capture: (CtlCall call) async => <String, Object?>{
+    'oldDefault': kit
+        .context
+        .appModel
+        .prefsRepo
+        .storedAiFeatureAssignments
+        .defaultProviderId,
+    'madeDefault': call.body['makeDefault'] == true,
+  },
+  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      before,
+  restore: preferenceRestore(kit, (
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final PreferencesRepository prefs = kit.context.appModel.prefsRepo;
+    final String id = payload['id']! as String;
+    final List<AiProviderConfig> providers = prefs.aiProviders;
+    final AiFeatureAssignments assignments = prefs.storedAiFeatureAssignments;
+    final String? previous = payload['oldDefault'] as String?;
+    final bool madeDefault = payload['madeDefault'] == true;
+    if (!fields.contains('provider') ||
+        (madeDefault && !fields.contains('defaultProviderId')) ||
+        _digest(resolveCtlAiProvider(providers, id).toJson()) !=
+            payload['digest'] ||
+        assignments.providerIdByFeature.containsValue(id) ||
+        (assignments.defaultProviderId == id) != madeDefault ||
+        (madeDefault &&
+            previous != null &&
+            !providers.any((AiProviderConfig p) => p.id == previous))) {
+      return const OpUndoOutcome.superseded();
     }
+    if (madeDefault) {
+      await prefs.setAiFeatureAssignments(assignments.withDefault(previous));
+    }
+    await prefs.setAiProviders(
+      providers.where((AiProviderConfig p) => p.id != id),
+    );
     return const OpUndoOutcome.done();
-  }),
+  }, mergeFields: true),
 );
 
 // ── 模型文件 ─────────────────────────────────────────────────────────────
@@ -1347,7 +1271,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         description: 'gpt-sovits / irodori absolute install directory.',
       ),
     ],
-    undo: _modelDownloadUndo(kit),
+    undo: settingsModelDownloadUndo(kit, cancel: false),
   ),
   OpDescription(
     id: 'settings.model.cancel',
@@ -1358,20 +1282,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'next time). Undo restarts the download.',
     risk: OpRisk.write,
     params: _modelRef,
-    undo: kit.inverseRouteUndo(
-      payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-        'kind': call.params['kind'],
-        'id': call.params['id'],
-      },
-      inverse: (Map<String, Object?> payload) => kit.callRoute(
-        'POST',
-        '/api/admin/models/:kind/:id/download',
-        params: <String, String>{
-          'kind': '${payload['kind']}',
-          'id': '${payload['id']}',
-        },
-      ),
-    ),
+    undo: settingsModelDownloadUndo(kit, cancel: true),
   ),
   OpDescription(
     id: 'settings.model.link',
@@ -1390,36 +1301,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: kit.snapshotUndo(
-      read: (Map<String, String> params) async {
-        final Object? status = await kit.callRoute(
-          'GET',
-          '/api/admin/models/:kind/:id',
-          params: params,
-        );
-        return status is Map ? status['dir'] : null;
-      },
-      write: (Map<String, String> params, Object? old) async {
-        if (old == null) {
-          // 原来没接入：忘掉这次接入的目录（用户自己的目录不删文件）。
-          await kit.callRoute(
-            'DELETE',
-            '/api/admin/models/:kind/:id',
-            params: params,
-            body: const <String, Object?>{'confirm': true},
-          );
-          return;
-        }
-        await kit.callRoute(
-          'POST',
-          '/api/admin/models/:kind/:id/link',
-          params: params,
-          body: <String, Object?>{'dir': old},
-        );
-      },
-      newValue: (CtlCall call, Object? result) =>
-          result is Map ? result['dir'] : call.body['dir'],
-    ),
+    undo: settingsModelLinkUndo(kit),
   ),
   OpDescription(
     id: 'settings.model.start',
@@ -1430,7 +1312,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'was not running.',
     risk: OpRisk.write,
     params: _modelRef,
-    undo: _serverRunningUndo(kit),
+    undo: settingsModelServerUndo(kit),
   ),
   OpDescription(
     id: 'settings.model.stop',
@@ -1441,7 +1323,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'if it was running.',
     risk: OpRisk.write,
     params: _modelRef,
-    undo: _serverRunningUndo(kit),
+    undo: settingsModelServerUndo(kit),
   ),
   const OpDescription(
     id: 'settings.model.delete',
@@ -1460,87 +1342,6 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
     ],
   ),
 ];
-
-/// 下载 / 安装的撤销：取消进行中的下载，再删掉下好的文件。执行前已就绪
-/// （ASR / OCR 直接回 alreadyReady，什么也没改）就什么都不做；本机 TTS 整合包
-/// 执行前已装好、这次是重装的，删了会连原安装一起没，报失败不动。
-OpUndo _modelDownloadUndo(OpDescribeKit kit) => OpUndo(
-  capture: (CtlCall call) async {
-    final Object? status = await kit.callRoute(
-      'GET',
-      '/api/admin/models/:kind/:id',
-      params: call.params,
-    );
-    return <String, Object?>{
-      'params': call.params,
-      'wasReady': status is Map && status['ready'] == true,
-    };
-  },
-  record: (CtlCall call, Map<String, Object?> before, Object? result) =>
-      OpUndoRecord(
-        payload: <String, Object?>{
-          ...before,
-          'alreadyReady': result is Map && result['alreadyReady'] == true,
-        },
-        after: '${call.params['kind']}/${call.params['id']}',
-      ),
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    if (payload['alreadyReady'] == true) return const OpUndoOutcome.done();
-    if (payload['wasReady'] == true) {
-      return const OpUndoOutcome.failed('执行前已安装，这次是重装；删除会连原安装一起删掉，未动');
-    }
-    final Map<String, String> params = <String, String>{
-      for (final MapEntry<Object?, Object?> e
-          in (payload['params'] as Map? ?? const <Object?, Object?>{}).entries)
-        '${e.key}': '${e.value}',
-    };
-    try {
-      await kit.callRoute(
-        'POST',
-        '/api/admin/models/:kind/:id/cancel',
-        params: params,
-      );
-    } on CtlFailure catch (failure) {
-      // 409 = 已经不在下载（下完了或失败了）：直接删。
-      if (failure.status != 409) rethrow;
-    }
-    await kit.callRoute(
-      'DELETE',
-      '/api/admin/models/:kind/:id',
-      params: params,
-      body: const <String, Object?>{'confirm': true},
-    );
-    return const OpUndoOutcome.done();
-  }),
-);
-
-/// 本机 TTS 服务起停的撤销：回到执行前是否在运行的状态。
-OpUndo _serverRunningUndo(OpDescribeKit kit) {
-  Future<bool> running(Map<String, String> params) async {
-    final Object? status = await kit.callRoute(
-      'GET',
-      '/api/admin/models/:kind/:id',
-      params: params,
-    );
-    return status is Map && status['server'] == 'running';
-  }
-
-  return kit.snapshotUndo(
-    read: running,
-    write: (Map<String, String> params, Object? old) async {
-      if (await running(params) == (old == true)) return;
-      await kit.callRoute(
-        'POST',
-        old == true
-            ? '/api/admin/models/:kind/:id/start'
-            : '/api/admin/models/:kind/:id/stop',
-        params: params,
-      );
-    },
-    newValue: (CtlCall call, Object? result) =>
-        result is Map ? result['server'] == 'running' : null,
-  );
-}
 
 // ── 朗读声音 ─────────────────────────────────────────────────────────────
 
@@ -1611,38 +1412,7 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
         description: 'Invalidate cached audio of this voice.',
       ),
     ],
-    undo: _resolvedSnapshotUndo(
-      resolve: (CtlCall call) async =>
-          '${(await _voice(kit, call.params['id']!))['id']}',
-      read: (String id) async => _voiceSnapshot(await _voice(kit, id)),
-      write: (String id, Object? old) async {
-        final Map<Object?, Object?> before =
-            old as Map? ?? const <Object?, Object?>{};
-        final Map<Object?, Object?> oldParams =
-            before['params'] as Map? ?? const <Object?, Object?>{};
-        final Map<Object?, Object?> currentParams =
-            (await _voice(kit, id))['params'] as Map? ??
-            const <Object?, Object?>{};
-        await kit.callRoute(
-          'PUT',
-          '/api/admin/voices/:id',
-          params: <String, String>{'id': id},
-          body: <String, Object?>{
-            'name': before['name'],
-            'params': <String, Object?>{
-              for (final Object? k in currentParams.keys)
-                if (!oldParams.containsKey(k)) '$k': '',
-              for (final MapEntry<Object?, Object?> e in oldParams.entries)
-                '${e.key}': e.value,
-            },
-          },
-        );
-      },
-      newValue: (CtlCall call, Object? result) =>
-          result is Map && result['voice'] is Map
-          ? _voiceSnapshot(result['voice'] as Map)
-          : null,
-    ),
+    undo: _voiceUpdateUndo(kit),
   ),
   OpDescription(
     id: 'settings.voice.activate',
@@ -1652,24 +1422,25 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
     risk: OpRisk.write,
     params: const <OpParam>[_voiceRef],
     undo: kit.snapshotUndo(
-      read: (Map<String, String> params) async {
-        final Object? listed = await kit.callRoute('GET', '/api/admin/voices');
-        return listed is Map ? listed['activeId'] : null;
-      },
-      write: (Map<String, String> params, Object? old) async {
-        if (old == null) {
-          throw const CtlFailure.conflict('执行前没有默认声音，无从恢复');
+      ownedFields: const <String>{'activePresetId'},
+      aroundRun: capturePreferenceWrites(kit),
+      read: (Map<String, String> params) async => _voices(kit).activePresetId,
+      newValue: (CtlCall call, Object? result) => _voices(kit).activePresetId,
+      restore: preferenceRestore(kit, (
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final TtsPresetStore store = _voices(kit);
+        final String? old = payload['old'] as String?;
+        if (!fields.contains('activePresetId') ||
+            store.activePresetId != payload['new'] ||
+            (old != null &&
+                !store.loadPresets().any((TtsVoicePreset p) => p.id == old))) {
+          return const OpUndoOutcome.superseded();
         }
-        await kit.callRoute(
-          'POST',
-          '/api/admin/voices/:id/activate',
-          params: <String, String>{'id': '$old'},
-        );
-      },
-      newValue: (CtlCall call, Object? result) =>
-          result is Map && result['voice'] is Map
-          ? (result['voice'] as Map)['id']
-          : null,
+        await store.setActivePresetId(old);
+        return const OpUndoOutcome.done();
+      }),
     ),
   ),
   const OpDescription(
@@ -1712,74 +1483,116 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: kit.readBackUndo(
-      readMethod: 'GET',
-      readPattern: '/api/admin/voices',
-      writeMethod: 'PUT',
-      writePattern: '/api/admin/tts/speed',
-      field: 'speed',
+    undo: kit.snapshotUndo(
+      ownedFields: const <String>{'speed'},
+      aroundRun: capturePreferenceWrites(kit),
+      read: (Map<String, String> params) async => _voices(kit).speed,
+      newValue: (CtlCall call, Object? result) =>
+          result is Map ? result['speed'] : null,
+      restore: preferenceRestore(kit, (
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final TtsPresetStore store = _voices(kit);
+        if (!fields.contains('speed') || store.speed != payload['new']) {
+          return const OpUndoOutcome.superseded();
+        }
+        await store.setSpeed((payload['old']! as num).toDouble());
+        return const OpUndoOutcome.done();
+      }),
     ),
   ),
 ];
 
-Future<Map<Object?, Object?>> _voice(OpDescribeKit kit, String ref) async {
-  final Object? listed = await kit.callRoute('GET', '/api/admin/voices');
-  final List<Object?> rows = listed is Map
-      ? listed['voices'] as List? ?? const <Object?>[]
-      : const <Object?>[];
-  for (final Object? row in rows) {
-    if (row is Map && row['id'] == ref.trim()) return row;
-  }
-  final List<Map<Object?, Object?>> byName = <Map<Object?, Object?>>[
-    for (final Object? row in rows)
-      if (row is Map && row['name'] == ref.trim()) row,
-  ];
-  if (byName.length == 1) return byName.single;
-  throw CtlFailure.notFound('没有声音「$ref」');
-}
+TtsPresetStore _voices(OpDescribeKit kit) =>
+    TtsPresetStore(kit.context.appModel.prefsRepo);
 
-Map<String, Object?> _voiceSnapshot(Map<Object?, Object?> row) =>
-    <String, Object?>{'name': row['name'], 'params': row['params']};
-
-/// 新增声音的撤销：删掉它，原默认声音还在就设回默认。
-OpUndo _voiceAddUndo(OpDescribeKit kit) => OpUndo(
-  capture: (CtlCall call) async {
-    final Object? listed = await kit.callRoute('GET', '/api/admin/voices');
+OpUndo _voiceUpdateUndo(OpDescribeKit kit) => _editedFieldsUndo(
+  kit,
+  ownedFields: const <String>{'name', 'params', 'revision'},
+  snapshot: (String id) {
+    final TtsVoicePreset voice = resolveCtlTtsPreset(
+      _voices(kit).loadPresets(),
+      id,
+    );
     return <String, Object?>{
-      'oldActive': listed is Map ? listed['activeId'] : null,
+      'id': voice.id,
+      'name': voice.name,
+      'params': voice.params,
+      'revision': voice.revision,
     };
   },
-  record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Object? voice = result is Map ? result['voice'] : null;
-    return OpUndoRecord(
-      payload: <String, Object?>{
-        'id': voice is Map ? voice['id'] : null,
-        'oldActive': before['oldActive'],
-      },
-      after: voice is Map ? '${voice['name']}' : null,
-    );
-  },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    final Object? id = payload['id'];
-    if (id == null) return const OpUndoOutcome.failed('没有记录声音 id');
-    final Object? deleted = await kit.callRoute(
-      'DELETE',
-      '/api/admin/voices/:id',
-      params: <String, String>{'id': '$id'},
-      body: const <String, Object?>{'confirm': true},
-    );
-    final Object? oldActive = payload['oldActive'];
-    if (oldActive != null &&
-        deleted is Map &&
-        deleted['activeId'] != oldActive) {
-      await kit.callRoute(
-        'POST',
-        '/api/admin/voices/:id/activate',
-        params: <String, String>{'id': '$oldActive'},
-      );
+  apply: (String id, Map<String, Object?> patch) async {
+    final TtsPresetStore store = _voices(kit);
+    final List<TtsVoicePreset> presets = store.loadPresets();
+    final TtsVoicePreset target = resolveCtlTtsPreset(presets, id);
+    final Map<String, String> params = Map<String, String>.of(target.params);
+    for (final MapEntry<Object?, Object?> entry
+        in (patch['params'] as Map? ?? const <Object?, Object?>{}).entries) {
+      if (entry.value == null) {
+        params.remove(entry.key);
+      } else {
+        params[entry.key! as String] = entry.value! as String;
+      }
     }
+    final TtsVoicePreset updated = target.copyWith(
+      name: patch['name'] as String?,
+      revision: patch['revision'] as int?,
+      params: params,
+    );
+    await store.savePresets(<TtsVoicePreset>[
+      for (final TtsVoicePreset p in presets) p.id == id ? updated : p,
+    ]);
+  },
+);
+
+OpUndo _voiceAddUndo(OpDescribeKit kit) => opCustomUndo(
+  ownedFields: const <String>{'preset', 'activePresetId'},
+  aroundRun: capturePreferenceWrites(
+    kit,
+    record: (Map<String, Object?> before, Object? result) {
+      final Map<Object?, Object?> voice = (result! as Map)['voice']! as Map;
+      final String id = voice['id']! as String;
+      final TtsPresetStore store = _voices(kit);
+      before['id'] = id;
+      before['selected'] = store.activePresetId == id;
+      before['digest'] = _digest(
+        resolveCtlTtsPreset(store.loadPresets(), id).toJson(),
+      );
+    },
+  ),
+  capture: (CtlCall call) async => <String, Object?>{
+    'oldActive': _voices(kit).activePresetId,
+  },
+  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      before,
+  restore: preferenceRestore(kit, (
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final String id = payload['id']! as String;
+    final TtsPresetStore store = _voices(kit);
+    final List<TtsVoicePreset> presets = store.loadPresets();
+    final String? previous = payload['oldActive'] as String?;
+    final bool selected = payload['selected'] == true;
+    if (!fields.contains('preset') ||
+        (selected && !fields.contains('activePresetId')) ||
+        _digest(resolveCtlTtsPreset(presets, id).toJson()) !=
+            payload['digest'] ||
+        (store.activePresetId == id) != selected ||
+        store.loadMediaVoices().forgetPreset(id) ||
+        (selected &&
+            previous != null &&
+            !presets.any((TtsVoicePreset p) => p.id == previous))) {
+      return const OpUndoOutcome.superseded();
+    }
+    if (selected) await store.setActivePresetId(previous);
+    await store.savePresets(<TtsVoicePreset>[
+      for (final TtsVoicePreset p in presets)
+        if (p.id != id) p,
+    ]);
     return const OpUndoOutcome.done();
-  }),
+  }, mergeFields: true),
 );
 
 // ── 后台任务 ─────────────────────────────────────────────────────────────
@@ -1840,47 +1653,92 @@ List<OpDescription> _taskOps() => const <OpDescription>[
 
 // ── 通用私有形态 ─────────────────────────────────────────────────────────
 
-/// [OpDescribeKit.snapshotUndo] 的变体：路径参数可能是名字（改名后就对不上），
-/// 所以执行前先 [resolve] 出稳定 id，读写都按 id。当前值已不是这次执行的结果报
-/// superseded。
-OpUndo _resolvedSnapshotUndo({
-  required Future<String> Function(CtlCall call) resolve,
-  required Future<Object?> Function(String id) read,
-  required Future<void> Function(String id, Object? old) write,
-  required Object? Function(CtlCall call, Object? result) newValue,
+Map<String, String> _params(Map<String, Object?> payload) =>
+    (payload['params']! as Map).cast<String, String>();
+
+String _digest(Object? value) =>
+    sha256.convert(utf8.encode(jsonEncode(value))).toString();
+
+/// 名称会变，用稳定 id 定位；只存本次确实改动的字段，嵌套参数细到参数名。
+OpUndo _editedFieldsUndo(
+  OpDescribeKit kit, {
+  required Set<String> ownedFields,
+  required Map<String, Object?> Function(String ref) snapshot,
+  required Future<void> Function(String id, Map<String, Object?> patch) apply,
 }) => OpUndo(
+  ownedFields: ownedFields,
+  aroundRun: capturePreferenceWrites(
+    kit,
+    record: (Map<String, Object?> before, Object? result) {
+      before['written'] = snapshot(before['id']! as String);
+    },
+  ),
   capture: (CtlCall call) async {
-    final String id = await resolve(call);
-    return <String, Object?>{'id': id, 'old': await read(id)};
+    final Map<String, Object?> row = snapshot(call.params['id']!);
+    return <String, Object?>{
+      'id': row['id'],
+      'old': <String, Object?>{for (final String f in ownedFields) f: row[f]},
+    };
   },
   record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Object? after = newValue(call, result);
+    final Map<String, Object?> now =
+        before.remove('written')! as Map<String, Object?>;
+    final Map<Object?, Object?> previous = before['old']! as Map;
+    final Map<String, Object?> old = <String, Object?>{};
+    final Map<String, Object?> after = <String, Object?>{};
+    for (final String key in ownedFields) {
+      if (OpDescribeKit.sameJson(previous[key], now[key])) continue;
+      if (previous[key] is Map && now[key] is Map) {
+        final Map<Object?, Object?> a = previous[key]! as Map;
+        final Map<Object?, Object?> b = now[key]! as Map;
+        final Iterable<String> diff = <String>{
+          ...a.keys.cast<String>(),
+          ...b.keys.cast<String>(),
+        }.where((String k) => a[k] != b[k]);
+        old[key] = <String, Object?>{for (final String k in diff) k: a[k]};
+        after[key] = <String, Object?>{for (final String k in diff) k: b[k]};
+      } else {
+        old[key] = previous[key];
+        after[key] = now[key];
+      }
+    }
     return OpUndoRecord(
-      payload: <String, Object?>{...before, 'new': after},
-      before: _shortDisplay(before['old']),
+      payload: <String, Object?>{...before, 'old': old, 'new': after},
+      before: _shortDisplay(old),
       after: _shortDisplay(after),
     );
   },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    final String id = '${payload['id']}';
-    if (!OpDescribeKit.sameJson(await read(id), payload['new'])) {
-      return const OpUndoOutcome.superseded();
+  restore: preferenceRestore(kit, (
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final String id = payload['id']! as String;
+    final Map<String, Object?> current = snapshot(id);
+    if (current['id'] != id) return const OpUndoOutcome.superseded();
+    final Map<Object?, Object?> after = payload['new']! as Map;
+    final Map<Object?, Object?> old = payload['old']! as Map;
+    final Map<String, Object?> patch = <String, Object?>{};
+    for (final String key in fields) {
+      if (!after.containsKey(key)) continue;
+      final Object? expected = after[key];
+      if (expected is Map) {
+        final Map<Object?, Object?> actual = current[key]! as Map;
+        final Map<Object?, Object?> previous = old[key]! as Map;
+        if (expected.keys.any((Object? k) => expected[k] != actual[k])) {
+          return const OpUndoOutcome.superseded();
+        }
+        patch[key] = <String, Object?>{
+          for (final String k in expected.keys.cast<String>()) k: previous[k],
+        };
+      } else {
+        if (current[key] != expected) return const OpUndoOutcome.superseded();
+        patch[key] = old[key];
+      }
     }
-    await write(id, payload['old']);
+    if (patch.isNotEmpty) await apply(id, patch);
     return const OpUndoOutcome.done();
-  }),
+  }, mergeFields: true),
 );
-
-/// 撤销体里的 [CtlFailure]：404（对象已不在）→ superseded，其余 → failed。
-Future<OpUndoOutcome> _guardUndo(Future<OpUndoOutcome> Function() body) async {
-  try {
-    return await body();
-  } on CtlFailure catch (failure) {
-    return failure.status == 404
-        ? OpUndoOutcome.superseded(failure.message)
-        : OpUndoOutcome.failed(failure.message ?? failure.code);
-  }
-}
 
 String? _shortDisplay(Object? value) {
   if (value == null) return null;

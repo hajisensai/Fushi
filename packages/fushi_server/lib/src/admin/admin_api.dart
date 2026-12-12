@@ -36,6 +36,7 @@ import 'package:fushi_engine/sync/host_jobs/host_job_ops.dart';
 import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
@@ -359,7 +360,9 @@ class AdminApi {
         (CtlCall c) => _putAnkiSettings(c.body),
       )
       ..json(ServerOps.ankiLanding, object, (CtlCall c) async {
-        await _ankiLanding().setLandingEnabled(c.body['enabled'] == true);
+        await adminConfigMutation(
+          () => _ankiLanding().setLandingEnabled(c.body['enabled'] == true),
+        );
         return _ok;
       })
       ..json(AdminEndpoints.ankiRun, none, (CtlCall c) async {
@@ -788,7 +791,10 @@ class AdminApi {
     ],
   };
 
-  Future<CtlReply> _addLibrary(Map<String, dynamic> body) async {
+  Future<CtlReply> _addLibrary(Map<String, dynamic> body) =>
+      adminConfigMutation(() => _addLibraryLocked(body));
+
+  Future<CtlReply> _addLibraryLocked(Map<String, dynamic> body) async {
     final String path = (body['path'] ?? '').toString().trim();
     if (path.isEmpty) throw const FormatException('path required');
     final SourceLibraryKind kind = parseServerLibraryRootKind(
@@ -829,7 +835,13 @@ class AdminApi {
   ///
   /// 只认来源成员表（`source_entries`）里的条目；该根还没有来源行时先按扫描同一口径
   /// 登记，视频根下还没有归属的旧行由成员同步认进来（见 `LibraryScanner.purgeRoot`）。
-  Future<CtlReply> _removeLibrary(String id, {bool purge = false}) async {
+  Future<CtlReply> _removeLibrary(String id, {bool purge = false}) =>
+      adminConfigMutation(() => _removeLibraryLocked(id, purge: purge));
+
+  Future<CtlReply> _removeLibraryLocked(
+    String id, {
+    required bool purge,
+  }) async {
     final LibraryRootConfig? library = ctx.config.libraries
         .cast<LibraryRootConfig?>()
         .firstWhere((LibraryRootConfig? l) => l!.id == id, orElse: () => null);
@@ -1503,7 +1515,10 @@ class AdminApi {
     ],
   });
 
-  Future<CtlReply> _putSettings(Map<String, dynamic> body) async {
+  Future<CtlReply> _putSettings(Map<String, dynamic> body) =>
+      adminConfigMutation(() => _putSettingsLocked(body));
+
+  Future<CtlReply> _putSettingsLocked(Map<String, dynamic> body) async {
     final Map<String, dynamic>? qb = body['qbittorrent'] is Map
         ? Map<String, dynamic>.from(body['qbittorrent'] as Map)
         : null;

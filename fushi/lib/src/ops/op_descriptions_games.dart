@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:path/path.dart' as p;
 
@@ -9,6 +11,10 @@ import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/magpie_upscaling.dart';
+import 'package:fushi/src/mining/galgame_cover_lock.dart';
+import 'package:fushi/src/ops/ctl_game_routes.dart';
+import 'package:fushi/src/ops/game_session_undo.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 游戏库（Galgame Hook 工作台 + 游戏条目管理）的操作描述（spec
@@ -17,12 +23,13 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 ///
 /// 撤销形态：
 /// * 条目配置（重命名 / 游玩状态 / 详情 / 启动期配置）= 快照：执行前从游戏仓储
-///   读旧值（路由没有单条读接口，`game ls` 也不带这些字段），撤销经同一组写路由写回；
+///   读旧值，撤销在数据库事务里只还原本次修改的字段；
 /// * 会话细项（线程 / 绑定窗口 / 选轨 / 排除轨 / 取音策略 / 逐句轨 / 收藏 /
-///   文本处理 / 内嵌查词模式）= 快照：读路由取旧值、写路由写回；
+///   文本处理 / 内嵌查词模式）= 会话内条件还原；
 /// * 刮削落库 = 快照（源行 + 两列 + 封面备份），见 [_scrapeApplyUndo]；
 /// * 启动 / 附着 / 结束会话 / 制卡 / 删除类 / 校准 = 不可逆，见各条说明。
 List<OpDescription> describeGameOps(OpDescribeKit kit) {
+  final GameCtlHost host = gameCtlHost(kit.context);
   OpDescription read(
     String id,
     String method,
@@ -169,26 +176,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
               'Binarize before OCR (helps low-contrast or outlined text).',
         ),
       ],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async => _ocrSettings(
-          _field(await kit.callRoute('GET', '/api/admin/game/status'), <String>[
-            'session',
-            'ocr',
-          ]),
-        ),
-        write: (Map<String, String> params, Object? old) async {
-          if (old is! Map || old['region'] is! Map) return;
-          await kit.callRoute(
-            'PUT',
-            '/api/admin/game/ocr/region',
-            body: <String, Object?>{
-              ...(old['region'] as Map).cast<String, Object?>(),
-              'binarize': old['binarize'] == true,
-            },
-          );
-        },
-        newValue: (CtlCall call, Object? result) => _ocrSettings(result),
-      ),
+      gameSessionUndo(host, GameSessionSetting.ocr),
     ),
     // 不可逆：结束会话会丢掉进行中的 hook、台词缓冲与计时，没有路由能接回同一会话。
     irreversible(
@@ -233,23 +221,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         OpParam.string('key', description: 'Thread key from game.thread.list.'),
         OpParam.boolean('clear', description: 'true = clear the selection.'),
       ],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async => _field(
-          await kit.callRoute('GET', '/api/admin/game/threads'),
-          <String>['selected'],
-        ),
-        write: (Map<String, String> params, Object? old) async {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/game/threads/select',
-            body: old == null
-                ? const <String, Object?>{'clear': true}
-                : <String, Object?>{'key': old},
-          );
-        },
-        newValue: (CtlCall call, Object? result) =>
-            _field(result, <String>['selected']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.thread),
     ),
     read(
       'game.text',
@@ -328,6 +300,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       ],
       _entryUndo(
         kit,
+        ownedFields: const <String>{'locale', 'upscaling', 'language'},
         touched: (CtlCall call) => <String>[
           if (call.body['locale'] != null) 'locale',
           if (call.body['upscaling'] != null) 'upscaling',
@@ -336,18 +309,6 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
             'language',
         ],
         readEntry: _configFields,
-        restore: (String id, Map<String, Object?> old) => kit.callRoute(
-          'PUT',
-          '/api/admin/game/games/:id/config',
-          params: <String, String>{'id': id},
-          body: <String, Object?>{
-            for (final MapEntry<String, Object?> e in old.entries)
-              if (e.key == 'language' && e.value == null)
-                'clearLanguage': true
-              else
-                e.key: e.value,
-          },
-        ),
       ),
     ),
     write(
@@ -367,23 +328,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         ),
         OpParam.boolean('clear', description: 'true = clear the binding.'),
       ],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async => _field(
-          await kit.callRoute('GET', '/api/admin/game/status'),
-          <String>['session', 'window', 'hwnd'],
-        ),
-        write: (Map<String, String> params, Object? old) async {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/game/bind',
-            body: old == null
-                ? const <String, Object?>{'clear': true}
-                : <String, Object?>{'hwnd': old},
-          );
-        },
-        newValue: (CtlCall call, Object? result) =>
-            _field(result, <String>['session', 'window', 'hwnd']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.window),
     ),
     // 不可逆：没有读路由报出当前的「外部窗口模式」开关（会话 JSON 不带），
     // 执行前抓不到旧值，撤销写不回去。
@@ -421,29 +366,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async => _field(
-          await kit.callRoute(
-            'GET',
-            '/api/admin/game/tracks',
-            body: const <String, Object?>{'refresh': false},
-          ),
-          <String>['selected'],
-        ),
-        write: (Map<String, String> params, Object? old) async {
-          if (old == null) {
-            // 会话级选轨没有「取消选择」的入口：执行前就没选过时写不回去。
-            throw const CtlFailure.conflict('执行前没有选中的音轨，无法退回「未选择」');
-          }
-          await kit.callRoute(
-            'POST',
-            '/api/admin/game/tracks/select',
-            body: <String, Object?>{'ptr': old},
-          );
-        },
-        newValue: (CtlCall call, Object? result) =>
-            _field(result, <String>['selected']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.track),
     ),
     write(
       'game.track.exclude',
@@ -462,32 +385,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           description: 'true = exclude (default), false = include again.',
         ),
       ],
-      _keyedSnapshotUndo(
-        keyOf: (CtlCall call) async => <String, Object?>{
-          'ptr': call.optInt('ptr'),
-        },
-        read: (Map<String, Object?> key) async {
-          final Object? listed = await kit.callRoute(
-            'GET',
-            '/api/admin/game/tracks',
-            body: const <String, Object?>{'refresh': false},
-          );
-          final Object? rows = listed is Map ? listed['tracks'] : null;
-          for (final Object? row in rows is List ? rows : const <Object?>[]) {
-            if (row is Map && row['ptr'] == key['ptr']) return row['excluded'];
-          }
-          throw CtlFailure.notFound('会话音轨里已没有 ${key['ptr']}');
-        },
-        write: (Map<String, Object?> key, Object? old) async {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/game/tracks/exclude',
-            body: <String, Object?>{'ptr': key['ptr'], 'excluded': old == true},
-          );
-        },
-        newValue: (CtlCall call, Object? old, Object? result) =>
-            _field(result, <String>['excluded']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.exclude),
     ),
     // 只导出试听文件到临时目录、可选在 app 内播放，不改任何存储数据。
     read(
@@ -529,21 +427,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           enumValues: <String>['full', 'cleanOnly', 'resourceOnly'],
         ),
       ],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async => _field(
-          await kit.callRoute('GET', '/api/admin/game/status'),
-          <String>['session', 'audioFallbackPolicy'],
-        ),
-        write: (Map<String, String> params, Object? old) async {
-          await kit.callRoute(
-            'PUT',
-            '/api/admin/game/audio-policy',
-            body: <String, Object?>{'policy': old},
-          );
-        },
-        newValue: (CtlCall call, Object? result) =>
-            _field(result, <String>['policy']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.policy),
     ),
     read(
       'game.line.tracks',
@@ -565,29 +449,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async => _field(
-          await kit.callRoute(
-            'GET',
-            '/api/admin/game/lines/:id/tracks',
-            params: params,
-          ),
-          <String>['chosen'],
-        ),
-        write: (Map<String, String> params, Object? old) async {
-          if (old == null) {
-            throw const CtlFailure.conflict('执行前这句没有指定音轨，无法退回');
-          }
-          await kit.callRoute(
-            'POST',
-            '/api/admin/game/lines/:id/track',
-            params: params,
-            body: <String, Object?>{'ptr': old},
-          );
-        },
-        newValue: (CtlCall call, Object? result) =>
-            _field(result, <String>['chosen']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.lineTrack),
     ),
     read(
       'game.line.preview',
@@ -622,33 +484,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       '/api/admin/game/lines/:id/favorite',
       'Toggle the favorite mark of a captured line.',
       const <OpParam>[_lineIdParam],
-      kit.snapshotUndo(
-        read: (Map<String, String> params) async {
-          final Object? text = await kit.callRoute(
-            'GET',
-            '/api/admin/game/text',
-            body: const <String, Object?>{'limit': 1 << 30},
-          );
-          final Object? lines = text is Map ? text['lines'] : null;
-          for (final Object? line
-              in lines is List ? lines : const <Object?>[]) {
-            if (line is Map && line['id'] == params['id']) {
-              return line['favorited'];
-            }
-          }
-          throw CtlFailure.notFound('台词 ${params['id']} 已不在当前会话里');
-        },
-        // 走到这里说明当前状态仍是执行后的状态：再切换一次即回到执行前。
-        write: (Map<String, String> params, Object? old) async {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/game/lines/:id/favorite',
-            params: params,
-          );
-        },
-        newValue: (CtlCall call, Object? result) =>
-            _field(result, <String>['favorited']),
-      ),
+      gameSessionUndo(host, GameSessionSetting.favorite),
     ),
     read(
       'game.textproc.get',
@@ -672,13 +508,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      kit.readBackUndo(
-        readMethod: 'GET',
-        readPattern: '/api/admin/game/textproc',
-        writeMethod: 'PUT',
-        writePattern: '/api/admin/game/textproc',
-        field: 'pipeline',
-      ),
+      gameSessionUndo(host, GameSessionSetting.pipeline),
     ),
     // 不可逆：清掉内存里的诊断事件，没有恢复入口。
     irreversible(
@@ -706,13 +536,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           enumValues: <String>['auto', 'nativeOnly', 'attachedOnly', 'off'],
         ),
       ],
-      kit.readBackUndo(
-        readMethod: 'GET',
-        readPattern: '/api/admin/game/lookup-mode',
-        writeMethod: 'PUT',
-        writePattern: '/api/admin/game/lookup-mode',
-        field: 'mode',
-      ),
+      gameSessionUndo(host, GameSessionSetting.lookup),
     ),
     // 不可逆：删除这款游戏已保存的内嵌查词校准 profile（实测几何），无法还原。
     irreversible(
@@ -816,18 +640,11 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       ],
       _entryUndo(
         kit,
+        ownedFields: const <String>{'customName'},
         touched: (CtlCall call) => const <String>['customName'],
         readEntry: (GalgameEntry g, List<String> keys) => <String, Object?>{
           'customName': g.customData.name,
         },
-        restore: (String id, Map<String, Object?> old) => kit.callRoute(
-          'PUT',
-          '/api/admin/game/games/:id/name',
-          params: <String, String>{'id': id},
-          body: old['customName'] == null
-              ? const <String, Object?>{'clear': true}
-              : <String, Object?>{'name': old['customName']},
-        ),
       ),
     ),
     write(
@@ -848,16 +665,11 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       ],
       _entryUndo(
         kit,
-        touched: (CtlCall call) => const <String>['playStatus'],
+        ownedFields: const <String>{'playStatus', 'completedAt'},
+        touched: (CtlCall call) => const <String>['playStatus', 'completedAt'],
         readEntry: (GalgameEntry g, List<String> keys) => <String, Object?>{
           'playStatus': g.playStatus.name,
         },
-        restore: (String id, Map<String, Object?> old) => kit.callRoute(
-          'PUT',
-          '/api/admin/game/games/:id/play-status',
-          params: <String, String>{'id': id},
-          body: <String, Object?>{'status': old['playStatus']},
-        ),
       ),
     ),
     // 不可逆：导入封面会先删掉游戏封面目录里的旧封面文件，没有路由能找回旧图。
@@ -902,6 +714,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       ],
       _entryUndo(
         kit,
+        ownedFields: _editFields.toSet(),
         touched: (CtlCall call) {
           final List<String> clear = call.stringList('clear');
           return <String>[
@@ -910,12 +723,6 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           ];
         },
         readEntry: _detailFields,
-        restore: (String id, Map<String, Object?> old) => kit.callRoute(
-          'PUT',
-          '/api/admin/game/games/:id/details',
-          params: <String, String>{'id': id},
-          body: _detailRestoreBody(old),
-        ),
       ),
     ),
     // 不可逆：从库移除条目（磁盘上的游戏文件不动）；没有「按原 id 加回」的路由，
@@ -1069,11 +876,6 @@ const List<OpParam> _ocrRegionParams = <OpParam>[
   OpParam.number('height', description: 'Dialogue area height, 0-1.'),
 ];
 
-/// `session.ocr` / `game ocr region` 应答里参与撤销比对的部分（region + binarize）。
-Object? _ocrSettings(Object? ocr) => ocr is Map
-    ? <String, Object?>{'region': ocr['region'], 'binarize': ocr['binarize']}
-    : null;
-
 /// 沿 [path] 取嵌套 Map 里的一个值；任一层不是 Map 时为 null。
 Object? _field(Object? value, List<String> path) {
   Object? current = value;
@@ -1130,40 +932,6 @@ Map<String, Object?> _configFields(GalgameEntry g, List<String> keys) {
   return <String, Object?>{for (final String k in keys) k: all[k]};
 }
 
-/// 把详情快照写回：空值进 `clear`，其余按路由入参格式给。
-Map<String, Object?> _detailRestoreBody(Map<String, Object?> old) {
-  final List<String> clear = <String>[];
-  final Map<String, Object?> body = <String, Object?>{};
-  for (final MapEntry<String, Object?> e in old.entries) {
-    final Object? v = e.value;
-    final bool empty =
-        v == null ||
-        (e.key == 'launchArgs' && v == '') ||
-        (e.key == 'tags' && v is List && v.isEmpty);
-    if (empty) {
-      clear.add(e.key);
-    } else if (v is List) {
-      body[e.key] = v.join(',');
-    } else if (v is num) {
-      body[e.key] = '$v';
-    } else {
-      body[e.key] = v;
-    }
-  }
-  return <String, Object?>{...body, if (clear.isNotEmpty) 'clear': clear};
-}
-
-/// 写路由出参（`_gameJson` / config 出参）里对应 [keys] 的值；缺省的可空项为 null，
-/// 标签缺省为空表（`_gameJson` 只在非空时带 tags）。
-Map<String, Object?> _resultFields(Object? result, List<String> keys) =>
-    <String, Object?>{
-      for (final String k in keys)
-        k: switch (_field(result, <String>[k])) {
-          null when k == 'tags' => const <String>[],
-          final Object? v => v,
-        },
-    };
-
 /// 刮削落库撤销备份目录（`<thumbnails>/undo_backups/game_scrape/`，与书封面 / 视频
 /// 认领撤销备份同一落点，30 天清理）。
 Directory _scrapeBackupDirectory(OpDescribeKit kit) => Directory(
@@ -1177,53 +945,13 @@ Directory _scrapeBackupDirectory(OpDescribeKit kit) => Directory(
 /// `game.scrape.apply` 的撤销：执行前抓快照（[captureGalgameScrapeSnapshot]），载荷
 /// 带执行后状态，撤销经 [revertGalgameScrape] 判 superseded 后整块恢复，再重载仓储。
 OpUndo _scrapeApplyUndo(OpDescribeKit kit) => opCustomUndo(
+  ownedFields: galgameScrapeFields,
   capture: (CtlCall call) async {
-    final String raw = call.optString('candidate') ?? '';
-    final int colon = raw.indexOf(':');
-    // 候选 id 格式不对：路由自己会回 400，这里不抓快照。
-    if (colon <= 0) return const <String, Object?>{};
-    final GalgameEntry entry = await _entryOf(kit, call.params['id']!);
-    final GalgameScrapeSnapshot snapshot;
-    try {
-      snapshot = await captureGalgameScrapeSnapshot(
-        kit.context.appModel.database,
-        gameId: entry.id,
-        source: raw.substring(0, colon).toLowerCase(),
-        backupDirectory: _scrapeBackupDirectory(kit),
-      );
-    } on StateError catch (e) {
-      throw CtlFailure.notFound(e.message);
-    }
-    return <String, Object?>{'snapshot': snapshot.toJson()};
+    gameScrapeJournal[call] = GalgameScrapeJournal(_scrapeBackupDirectory(kit));
+    return const <String, Object?>{};
   },
-  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) {
-    if (before['snapshot'] == null) return <String, Object?>{'skip': true};
-    final Map<Object?, Object?> r = result is Map ? result : const {};
-    final String candidate = '${r['candidate'] ?? ''}';
-    final String? coverPath = r['coverPath'] as String?;
-    final GalgameScrapeAfter after = GalgameScrapeAfter(
-      primarySource: r['primarySource'] as String?,
-      releaseDate: r['releaseDate'] as String?,
-      coverPath: coverPath,
-      coverStamp: galgameCoverStamp(coverPath),
-      externalId: candidate.contains(':')
-          ? candidate.substring(candidate.indexOf(':') + 1)
-          : null,
-    );
-    final GalgameScrapeSnapshot snapshot = GalgameScrapeSnapshot.fromJson(
-      before['snapshot'],
-    );
-    Map<String, Object?> snap = snapshot.toJson();
-    // 封面没换：备份用不上，当场删掉。
-    if (snapshot.coverBackup != null &&
-        after.coverPath == snapshot.coverPath &&
-        after.coverStamp == snapshot.coverStamp) {
-      final File backup = File(snapshot.coverBackup!);
-      if (backup.existsSync()) backup.deleteSync();
-      snap = <String, Object?>{...snap, 'coverBackup': null};
-    }
-    return <String, Object?>{'snapshot': snap, 'after': after.toJson()};
-  },
+  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      gameScrapeJournal[call]!.toJson(),
   describe: (Map<String, Object?> payload) => payload['skip'] == true
       ? null
       : _display(<String, Object?>{
@@ -1231,7 +959,10 @@ OpUndo _scrapeApplyUndo(OpDescribeKit kit) => opCustomUndo(
           'source': _field(payload['snapshot'], <String>['source']),
           'externalId': _field(payload['after'], <String>['externalId']),
         }),
-  revert: (Map<String, Object?> payload) async {
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
     if (payload['skip'] == true) return const OpUndoOutcome.done();
     final GalgameScrapeSnapshot snapshot;
     try {
@@ -1239,10 +970,14 @@ OpUndo _scrapeApplyUndo(OpDescribeKit kit) => opCustomUndo(
     } on FormatException catch (e) {
       return OpUndoOutcome.failed('撤销载荷损坏：${e.message}');
     }
-    final GalgameScrapeRevertResult result = await revertGalgameScrape(
-      kit.context.appModel.database,
-      snapshot,
-      after: GalgameScrapeAfter.fromJson(payload['after']),
+    final GalgameScrapeRevertResult result = await GalgameCoverLock.run(
+      snapshot.gameId,
+      () => revertGalgameScrape(
+        kit.context.appModel.database,
+        snapshot,
+        after: GalgameScrapeAfter.fromJson(payload['after']),
+        ownedFields: fields,
+      ),
     );
     switch (result.status) {
       case GalgameScrapeRevertStatus.restored:
@@ -1253,86 +988,196 @@ OpUndo _scrapeApplyUndo(OpDescribeKit kit) => opCustomUndo(
       case GalgameScrapeRevertStatus.failed:
         return OpUndoOutcome.failed(result.message ?? 'failed');
     }
-  },
+  }),
 );
 
-/// 游戏条目当前值：直接读游戏仓储（与路由宿主同一个 `AppModel.galgameRepo`）。
-Future<GalgameEntry> _entryOf(OpDescribeKit kit, String rawId) async {
-  final String id = rawId.startsWith('game:') ? rawId.substring(5) : rawId;
-  final GalgameRepository repo = kit.context.appModel.galgameRepo;
-  if (!repo.isLoaded) await repo.load();
-  final GalgameEntry? entry = repo.byId(id);
-  if (entry == null) throw CtlFailure.notFound('游戏库里没有 game:$id');
-  return entry;
-}
-
-/// 条目字段的快照撤销：执行前从仓储读 [touched] 那几项，撤销前再读一次与执行
-/// 结果比对（被手动改过 → superseded），再经 [restore]（同一组写路由）写回。
+/// 旧记录的键仍为 key.id / key.keys。路径快照保留逻辑路径（本机可能无法解析），
+/// 游玩状态和完成时间成对还原。
 OpUndo _entryUndo(
   OpDescribeKit kit, {
+  required Set<String> ownedFields,
   required List<String> Function(CtlCall call) touched,
-  required Map<String, Object?> Function(GalgameEntry g, List<String> keys)
+  required Map<String, Object?> Function(GalgameEntry game, List<String> keys)
   readEntry,
-  required Future<Object?> Function(String id, Map<String, Object?> old)
-  restore,
-}) => _keyedSnapshotUndo(
-  keyOf: (CtlCall call) async {
-    final GalgameEntry entry = await _entryOf(kit, call.params['id']!);
-    return <String, Object?>{'id': entry.id, 'keys': touched(call)};
-  },
-  read: (Map<String, Object?> key) async =>
-      readEntry(await _entryOf(kit, key['id']! as String), _keys(key)),
-  write: (Map<String, Object?> key, Object? old) async {
-    await restore(key['id']! as String, Map<String, Object?>.from(old! as Map));
-  },
-  newValue: (CtlCall call, Object? old, Object? result) =>
-      _resultFields(result, _keys(<String, Object?>{'keys': touched(call)})),
-);
+}) {
+  Map<String, Object?> values(GalgameRow row, List<String> keys) =>
+      <String, Object?>{
+        ...readEntry(galgameEntryFromRow(row), keys),
+        if (keys.contains('completedAt')) 'completedAt': row.completedAt,
+        if (keys.contains('exePath')) 'exePath': row.exePath?.encode(),
+        if (keys.contains('workdir')) 'workdir': row.workdir?.encode(),
+      };
+  return OpUndo(
+    ownedFields: ownedFields,
+    aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
+        kit.context.appModel.database.transaction(() async {
+          final Object? result = await run();
+          final key = before['key']! as Map;
+          final row = await kit.context.appModel.database.getGalgame(
+            key['id']! as String,
+          );
+          if (row == null) throw const CtlFailure.notFound('游戏已不存在');
+          before['new'] = values(row, opUndoStrings(key['keys']));
+          return result;
+        }),
+    capture: (CtlCall call) async {
+      final String raw = call.params['id']!;
+      final String id = raw.startsWith('game:') ? raw.substring(5) : raw;
+      final GalgameRow? row = await kit.context.appModel.database.getGalgame(
+        id,
+      );
+      if (row == null) throw CtlFailure.notFound('游戏库里没有 game:$id');
+      // 正向路由按缓存组装更新，先在同一事务里刷新它。
+      await kit.context.appModel.galgameRepo.load();
+      final List<String> keys = touched(call);
+      return <String, Object?>{
+        'key': <String, Object?>{'id': id, 'keys': keys},
+        'old': values(row, keys),
+        'storedPaths': true,
+      };
+    },
+    record: (CtlCall call, Map<String, Object?> before, Object? result) =>
+        OpUndoRecord(
+          payload: before,
+          before: _display(before['old']),
+          after: _display(before['new']),
+        ),
+    restore: databaseRestore(
+      kit,
+      (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final Object? key = payload['key'];
+        final Object? old = payload['old'];
+        final Object? expected = payload['new'];
+        if (key is! Map ||
+            key['id'] is! String ||
+            old is! Map ||
+            expected is! Map) {
+          return const OpUndoOutcome.failed('游戏条目快照不完整');
+        }
+        final String id = key['id']! as String;
+        final List<String> keys = opUndoStrings(key['keys']);
+        if (keys.isEmpty ||
+            !fields.containsAll(keys) ||
+            keys.any(
+              (String k) => !old.containsKey(k) || !expected.containsKey(k),
+            ) ||
+            (keys.contains('completedAt') && !keys.contains('playStatus'))) {
+          return const OpUndoOutcome.superseded('游戏条目字段不匹配');
+        }
+        if (!(await gameCtlHost(
+          kit.context,
+        ).loadGames()).any((GalgameEntry g) => g.id == id)) {
+          return const OpUndoOutcome.superseded('游戏已不在库中或不可见');
+        }
+        final GalgameRow? row = await db.getGalgame(id);
+        if (row == null) return const OpUndoOutcome.superseded();
+        final bool stored = payload['storedPaths'] == true;
+        final Map<String, Object?> current = stored
+            ? values(row, keys)
+            : readEntry(galgameEntryFromRow(row), keys);
+        if (keys.any(
+          (String k) => jsonEncode(current[k]) != jsonEncode(expected[k]),
+        )) {
+          return const OpUndoOutcome.superseded();
+        }
+        final patch = <String, Object?>{for (final String k in keys) k: old[k]};
+        if (patch.containsKey('playStatus')) {
+          final int status = GalgamePlayStatus.values
+              .byName(patch['playStatus']! as String)
+              .value;
+          if (patch.containsKey('completedAt')) {
+            await db.restoreGalgamePlayStatus(
+              id,
+              status,
+              patch['completedAt'] as int?,
+            );
+          } else {
+            // 旧账本没有完成时间，由原状态写口维护。
+            await db.setGalgamePlayStatus(id, status);
+          }
+        } else {
+          await _restoreEntryFields(db, row, patch, stored);
+        }
+        return const OpUndoOutcome.done();
+      },
+      afterCommit: (Map<String, Object?> payload) async {
+        final GalgameRepository repo = kit.context.appModel.galgameRepo;
+        await repo.load();
+        final key = payload['key']! as Map;
+        if (opUndoStrings(key['keys']).contains('playStatus')) {
+          final String id = key['id']! as String;
+          final GalgameEntry? updated = repo.byId(id);
+          if (updated != null) {
+            repo.onPlayStatusChanged?.call(id, updated.playStatus);
+          }
+        }
+      },
+    ),
+  );
+}
 
-List<String> _keys(Map<String, Object?> key) => <String>[
-  for (final Object? k in (key['keys'] as List? ?? const <Object?>[])) '$k',
-];
-
-// ── 通用：带键的快照撤销 ──────────────────────────────────────────────────
-
-/// [OpDescribeKit.snapshotUndo] 的变体：快照键由 [keyOf] 从整个调用（含 body、
-/// 可异步解析，如把 `game:` 前缀 id 归一）算出并持久化进载荷，[newValue] 还能看到
-/// 旧值。撤销前读当前值，不等于执行结果就报 superseded、不覆盖手动修改。
-OpUndo _keyedSnapshotUndo({
-  required Future<Map<String, Object?>> Function(CtlCall call) keyOf,
-  required Future<Object?> Function(Map<String, Object?> key) read,
-  required Future<void> Function(Map<String, Object?> key, Object? old) write,
-  required Object? Function(CtlCall call, Object? old, Object? result) newValue,
-}) => OpUndo(
-  capture: (CtlCall call) async {
-    final Map<String, Object?> key = await keyOf(call);
-    return <String, Object?>{'key': key, 'old': await read(key)};
-  },
-  record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Object? after = newValue(call, before['old'], result);
-    return OpUndoRecord(
-      payload: <String, Object?>{...before, 'new': after},
-      before: _display(before['old']),
-      after: _display(after),
+/// 只提交当前操作拥有的列；自定义列是 JSON，只替换指定的成员。
+Future<void> _restoreEntryFields(
+  FushiDatabase db,
+  GalgameRow row,
+  Map<String, Object?> patch,
+  bool stored,
+) async {
+  const customKeys = <String, String>{
+    'customName': 'name',
+    'summary': 'summary',
+    'tags': 'tags',
+    'developer': 'developer',
+    'review': 'userReview',
+    'rating': 'userRating',
+    'nsfw': 'nsfw',
+  };
+  Value<String?> custom = const Value.absent();
+  if (patch.keys.any(customKeys.containsKey)) {
+    final data = Map<String, Object?>.from(
+      jsonDecode(row.customDataJson ?? '{}') as Map,
     );
-  },
-  revert: (Map<String, Object?> payload) async {
-    final Map<String, Object?> key = Map<String, Object?>.from(
-      payload['key'] as Map? ?? const <String, Object?>{},
-    );
-    try {
-      if (!OpDescribeKit.sameJson(await read(key), payload['new'])) {
-        return const OpUndoOutcome.superseded();
+    for (final MapEntry<String, Object?> e in patch.entries) {
+      final String? key = customKeys[e.key];
+      if (key == null) continue;
+      final Object? value = e.value;
+      if (value == null || (value is List && value.isEmpty)) {
+        data.remove(key);
+      } else {
+        data[key] = value;
       }
-      await write(key, payload['old']);
-      return const OpUndoOutcome.done();
-    } on CtlFailure catch (failure) {
-      return failure.status == 404
-          ? OpUndoOutcome.superseded(failure.message)
-          : OpUndoOutcome.failed(failure.message ?? failure.code);
     }
-  },
-);
+    custom = Value<String?>(data.isEmpty ? null : jsonEncode(data));
+  }
+  Value<T> column<T>(String name) =>
+      patch.containsKey(name) ? Value<T>(patch[name] as T) : Value<T>.absent();
+  Value<StoredPath?> path(String name) {
+    if (!patch.containsKey(name)) return const Value.absent();
+    final String? raw = patch[name] as String?;
+    return Value<StoredPath?>(
+      stored && raw != null
+          ? StoredPath.parse(raw)
+          : rootRegistry.toStoredNullable(raw),
+    );
+  }
+
+  await (db.update(db.galgames)..where((t) => t.id.equals(row.id))).write(
+    GalgamesCompanion(
+      exePath: path('exePath'),
+      workdir: path('workdir'),
+      launchArgs: column('launchArgs'),
+      japaneseLocaleMode: column('locale'),
+      upscalingMode: column('upscaling'),
+      language: column('language'),
+      releaseDate: column('releaseDate'),
+      customDataJson: custom,
+    ),
+  );
+}
 
 String? _display(Object? value) {
   if (value == null) return null;

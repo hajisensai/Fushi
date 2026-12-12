@@ -37,6 +37,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_name_readings.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
@@ -548,7 +549,7 @@ class MangaAudioAnnotateSession {
   /// （[MangaAudioScriptStore.saveIfCurrent]）：本会话读盘后这卷被别处存过（标注任务、
   /// 生成回填、ctl）就什么都不写、返回 false，调用方应重开会话——账本与演出稿总是
   /// 一起由标注写入方落盘，演出稿没被动过即说明这份账本也还是最新的。
-  Future<bool> saveEdits() async {
+  Future<bool> saveEdits() => mangaAudioWriteGate.run(bookKey, () async {
     final bool written = await mangaAudioScriptStoreFor(
       appModel,
     ).saveIfCurrent(bookKey, script);
@@ -556,20 +557,20 @@ class MangaAudioAnnotateSession {
     await mangaAnnotationLedgerStoreFor(appModel).save(bookKey, ledger);
     await _saveSeries();
     return true;
-  }
+  });
 
   /// 逐句复核的存盘：只写复核会改的演出稿与系列档案改动，账本不动（复核不改账本，
   /// 写回会拿本会话的旧账本盖掉标注任务刚记下的失败）。演出稿按读盘修订写
   /// （[MangaAudioScriptStore.saveIfCurrent]）：本会话读盘后这卷被别处存过就不写、
   /// 返回 false，调用方应重开会话，不能拿整份旧稿盖掉新结果。
-  Future<bool> saveReviewEdits() async {
+  Future<bool> saveReviewEdits() => mangaAudioWriteGate.run(bookKey, () async {
     final bool written = await mangaAudioScriptStoreFor(
       appModel,
     ).saveIfCurrent(bookKey, script);
     if (!written) return false;
     await _saveSeries();
     return true;
-  }
+  });
 }
 
 /// 系列的成员卷（按标注顺序 = [seriesMemberBooks] 的系列顺序，与生成、小说按系列跑

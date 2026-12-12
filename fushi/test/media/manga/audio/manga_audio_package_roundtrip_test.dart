@@ -378,6 +378,9 @@ void main() {
     );
     expect(await sourceDb.getCuesForBook(_bookKey), hasLength(3));
 
+    final MangaAudioScript stale = await mangaAudioScriptStoreFor(
+      source,
+    ).load(_bookKey);
     final MangaPackageUndoResult undo = await revertMangaAudioPackageImport(
       source,
       'r2',
@@ -387,6 +390,11 @@ void main() {
       (await mangaAudioScriptStoreFor(source).load(_bookKey)).lines,
       isEmpty,
       reason: '撤销回到导入前（导入前演出稿是空的那份）',
+    );
+    expect(
+      await mangaAudioScriptStoreFor(source).saveIfCurrent(_bookKey, stale),
+      isFalse,
+      reason: '撤销必须使导入期间打开的复核会话失效',
     );
     expect(scriptBefore, isNotEmpty);
     expect(await sourceDb.getEpubBook(_bookKey), isNotNull, reason: '已有的卷不删');

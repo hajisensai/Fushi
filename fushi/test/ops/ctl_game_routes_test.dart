@@ -19,6 +19,7 @@ import 'package:fushi/src/mining/galgame_scrape_controller.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
+import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
@@ -208,7 +209,10 @@ class _FakeHost implements GameCtlHost {
   }
 
   @override
-  Future<bool> selectThread(TexthookerTextThread? thread) async {
+  Future<bool> selectThread(
+    TexthookerTextThread? thread, {
+    bool Function()? ifCurrent,
+  }) async {
     calls.add('select:${thread?.key}:${thread?.nativeThreadId}');
     return selectResult;
   }
@@ -366,7 +370,11 @@ class _FakeHost implements GameCtlHost {
   int? lineVoiceSourcePtr(String lineId) => lineTrack[lineId];
 
   @override
-  Future<bool> setLineVoiceTrack(String lineId, int sourcePtr) async {
+  Future<bool> setLineVoiceTrack(
+    String lineId,
+    int sourcePtr, {
+    bool Function()? ifCurrent,
+  }) async {
     calls.add('lineTrack:$lineId:$sourcePtr');
     if (lineTrackResult) lineTrack[lineId] = sourcePtr;
     return lineTrackResult;
@@ -420,7 +428,10 @@ class _FakeHost implements GameCtlHost {
   }
 
   @override
-  Future<void> setLookupMode(GalLookupSurfaceMode mode) async {
+  Future<void> setLookupMode(
+    GalLookupSurfaceMode mode, {
+    bool Function()? ifCurrent,
+  }) async {
     calls.add('lookupMode:${mode.wireName}');
     update(attachedMode: mode);
   }
@@ -536,6 +547,7 @@ class _FakeHost implements GameCtlHost {
     String gameId,
     SourceCandidate candidate, {
     bool replaceExistingCover = true,
+    GalgameScrapeJournal? journal,
   }) async {
     applied = candidate;
     appliedReplaceCover = replaceExistingCover;

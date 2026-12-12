@@ -19,10 +19,7 @@ import 'package:fushi/src/sync/pref_redaction_policy.dart';
 /// `packages/fushi_cli/lib/src/ops/specs/profile_combo_ops.dart`）：组合编辑页与作品「作品配置」
 /// 背后的同一组 [ProfileViewModel] 方法（都在配置变更锁里做）。
 ///
-/// 拆 / 恢复都可撤销：执行前抓整份拆分快照（组合：[ProfileViewModel.comboSplitsOf]；作品：
-/// [ProfileViewModel.workComboSnapshotOf]），撤销时整份换回——「恢复继承」丢掉的单独设置值也回得来，
-/// 作品「全部恢复」删掉的匿名组合按快照重建。复习库归属（`srs.library`）不在这里改：独立库只能经
-/// 「合并进共享库」回到共享，合并要逐条裁决冲突，留给用户在组合编辑页亲手做。
+/// 撤销只记录此次受影响的拆分，恢复时在配置锁与事务内合并。复习库归属不在这里改。
 List<FushiOp> buildProfileComboOps(OpContext context) =>
     buildProfileComboOpsFor(
       viewModel: () => context.ref.read(profileViewModelProvider.notifier),
@@ -70,7 +67,12 @@ List<FushiOp> buildProfileComboOpsFor({
         final int id = _profileIdOf(args);
         final String node = _nodeOf(args);
         await _editableOrThrow(model, id);
-        await model.splitComboNode(id, node);
+        await model.editComboNode(
+          id,
+          node,
+          split: true,
+          onChange: _comboRecorder(args),
+        );
         return _comboJson(await _editorData(model, id));
       },
       undo: _comboUndo(vm),
@@ -81,7 +83,12 @@ List<FushiOp> buildProfileComboOpsFor({
         final int id = _profileIdOf(args);
         final String node = _nodeOf(args);
         await _editableOrThrow(model, id);
-        await model.restoreComboNode(id, node);
+        await model.editComboNode(
+          id,
+          node,
+          split: false,
+          onChange: _comboRecorder(args),
+        );
         return _comboJson(await _editorData(model, id));
       },
       undo: _comboUndo(vm),
@@ -105,7 +112,9 @@ List<FushiOp> buildProfileComboOpsFor({
           mediaType: work.mediaType,
         );
         if (!before.canEditOnWork) throw _workNotEditable(before);
-        await model.splitWorkNode(
+        await model.editWorkComboNode(
+          split: true,
+          onChange: _workRecorder(args),
           bookUid: book,
           languageTag: work.languageTag,
           mediaType: work.mediaType,
@@ -129,7 +138,12 @@ List<FushiOp> buildProfileComboOpsFor({
           book,
         );
         if (!before.canEditOnWork) throw _workNotEditable(before);
-        await model.restoreWorkNode(bookUid: book, nodeId: node);
+        await model.editWorkComboNode(
+          split: false,
+          onChange: _workRecorder(args),
+          bookUid: book,
+          nodeId: node,
+        );
         return _workJson(await _workTable(model, workContext, book));
       },
       undo: _workUndo(vm),
@@ -198,63 +212,120 @@ CtlFailure _workNotEditable(WorkComboTable table) => !table.comboFormat
 
 // ── 撤销 ────────────────────────────────────────────────────────────────────
 
+final Expando<Map<String, Object?>> _receipts = Expando<Map<String, Object?>>();
+
+Future<Map<String, Object?>> _capture(OpArgs args) async {
+  final Map<String, Object?> receipt = <String, Object?>{'node': _nodeOf(args)};
+  _receipts[args] = receipt;
+  return <String, Object?>{'receipt': receipt};
+}
+
+OpUndoRecord _record(
+  OpArgs args,
+  Map<String, Object?> before,
+  Object? result,
+) => OpUndoRecord(
+  payload: before['receipt']! as Map<String, Object?>,
+  after: args.text(ProfileComboOps.node),
+);
+
+void Function(ComboDocument, ComboDocument)? _comboRecorder(OpArgs args) {
+  final Map<String, Object?>? receipt = _receipts[args];
+  if (receipt == null) return null;
+  return (ComboDocument before, ComboDocument after) {
+    final Set<String> leaves = _changedLeaves(_nodeOf(args), before, after);
+    receipt.addAll(<String, Object?>{
+      'id': _profileIdOf(args),
+      'before': _encodeDocument(before, leaves),
+      'after': _encodeDocument(after, leaves),
+    });
+  };
+}
+
+Set<String> _changedLeaves(
+  String node,
+  ComboDocument before,
+  ComboDocument after,
+) => <String>{
+  for (final SettingsNode leaf in fushiSettingsTree.leavesUnder(node))
+    if (leaf.diffable && before.isSplit(leaf.id) != after.isSplit(leaf.id))
+      leaf.id,
+};
+
+void Function(WorkComboSnapshot, WorkComboSnapshot)? _workRecorder(
+  OpArgs args,
+) {
+  final Map<String, Object?>? receipt = _receipts[args];
+  if (receipt == null) return null;
+  return (WorkComboSnapshot before, WorkComboSnapshot after) {
+    final Set<String> leaves = _changedLeaves(
+      _nodeOf(args),
+      before.workLocalDocument ?? ComboDocument.empty,
+      after.workLocalDocument ?? ComboDocument.empty,
+    );
+    receipt.addAll(<String, Object?>{
+      'book': args.requiredText(ProfileComboOps.book),
+      'before': _encodeWorkSnapshot(before, leaves),
+      'after': _encodeWorkSnapshot(after, leaves),
+    });
+  };
+}
+
 OpUndo _comboUndo(Future<ProfileViewModel> Function() vm) => OpUndo(
-  capture: (OpArgs args) async {
-    final int id = _profileIdOf(args);
-    return <String, Object?>{
-      'id': id,
-      'splits': _encodeDocument(await (await vm()).comboSplitsOf(id)),
-    };
-  },
-  record: (OpArgs args, Map<String, Object?> before, Object? result) =>
-      OpUndoRecord(payload: before, after: args.text(ProfileComboOps.node)),
-  revert: (Map<String, Object?> payload) async {
-    final Object? id = payload['id'];
-    final ComboDocument? splits = _decodeComboSplits(payload['splits']);
-    if (id is! int || splits == null) {
+  ownedFields: const <String>{'splits'},
+  capture: _capture,
+  record: _record,
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains('splits')) return const OpUndoOutcome.superseded();
+    final Object? id = payload['id'], node = payload['node'];
+    final ComboDocument? before = _decodeComboSplits(payload['before']),
+        after = _decodeComboSplits(payload['after']);
+    if (id is! int || node is! String || before == null || after == null) {
       return const OpUndoOutcome.failed('撤销载荷不完整');
     }
-    final ProfileViewModel model = await vm();
-    if (await model.loadComboEditor(id) == null) {
-      return const OpUndoOutcome.superseded('这份组合已被删除');
-    }
-    await model.replaceComboSplits(id, splits);
-    return const OpUndoOutcome.done();
-  },
+    return await (await vm()).restoreComboFields(id, node, before, after)
+        ? const OpUndoOutcome.done()
+        : const OpUndoOutcome.superseded();
+  }),
 );
 
 OpUndo _workUndo(Future<ProfileViewModel> Function() vm) => OpUndo(
-  capture: (OpArgs args) async {
-    final String book = args.requiredText(ProfileComboOps.book);
-    return <String, Object?>{
-      'book': book,
-      'before': _encodeWorkSnapshot(
-        await (await vm()).workComboSnapshotOf(book),
-      ),
-    };
-  },
-  record: (OpArgs args, Map<String, Object?> before, Object? result) =>
-      OpUndoRecord(payload: before, after: args.text(ProfileComboOps.node)),
-  revert: (Map<String, Object?> payload) async {
-    final Object? book = payload['book'];
-    final WorkComboSnapshot? before = _decodeWorkSnapshot(payload['before']);
-    if (book is! String || before == null) {
+  ownedFields: const <String>{'workLocal', 'splits'},
+  capture: _capture,
+  record: _record,
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.containsAll(const <String>{'workLocal', 'splits'})) {
+      return const OpUndoOutcome.superseded();
+    }
+    final Object? book = payload['book'], node = payload['node'];
+    final WorkComboSnapshot? before = _decodeWorkSnapshot(payload['before']),
+        after = _decodeWorkSnapshot(payload['after']);
+    if (book is! String || node is! String || before == null || after == null) {
       return const OpUndoOutcome.failed('撤销载荷不完整');
     }
-    final bool done = await (await vm()).restoreWorkComboSnapshot(book, before);
-    return done
+    return await (await vm()).restoreWorkComboFields(book, node, before, after)
         ? const OpUndoOutcome.done()
-        : const OpUndoOutcome.superseded('这部作品之后被改绑到了别的组合');
-  },
+        : const OpUndoOutcome.superseded();
+  }),
 );
 
 /// [ComboDocument] → 可 JSON 编码的撤销载荷：`{节点: [[category, key, value], …]}`。
-Map<String, Object?> _encodeDocument(ComboDocument d) => <String, Object?>{
+Map<String, Object?> _encodeDocument(
+  ComboDocument d,
+  Set<String> leaves,
+) => <String, Object?>{
   for (final MapEntry<String, Map<SettingKey, String>> e in d.splits.entries)
-    e.key: <List<String>>[
-      for (final MapEntry<SettingKey, String> kv in e.value.entries)
-        <String>[kv.key.category, kv.key.key, kv.value],
-    ],
+    if (leaves.contains(e.key))
+      e.key: <List<String>>[
+        for (final MapEntry<SettingKey, String> kv in e.value.entries)
+          <String>[kv.key.category, kv.key.key, kv.value],
+      ],
 };
 
 /// [_encodeDocument] 的逆；形状不对时 null。
@@ -282,14 +353,16 @@ ComboDocument? _decodeComboSplits(Object? raw) {
   return ComboDocument(splits);
 }
 
-Map<String, Object?> _encodeWorkSnapshot(WorkComboSnapshot s) =>
-    <String, Object?>{
-      if (s.sharedProfileId case final int id) 'shared': id,
-      if (s.workLocalProfileId case final int id) 'workLocal': id,
-      if (s.workLocalName case final String name) 'name': name,
-      if (s.workLocalDocument case final ComboDocument d)
-        'splits': _encodeDocument(d),
-    };
+Map<String, Object?> _encodeWorkSnapshot(
+  WorkComboSnapshot s,
+  Set<String> leaves,
+) => <String, Object?>{
+  if (s.sharedProfileId case final int id) 'shared': id,
+  if (s.workLocalProfileId case final int id) 'workLocal': id,
+  if (s.workLocalName case final String name) 'name': name,
+  if (s.workLocalDocument case final ComboDocument d)
+    'splits': _encodeDocument(d, leaves),
+};
 
 WorkComboSnapshot? _decodeWorkSnapshot(Object? raw) {
   if (raw is! Map) return null;

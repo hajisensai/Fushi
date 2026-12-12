@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/process/system_command.dart';
 
@@ -141,6 +142,7 @@ Future<bool> localServicePidOwnerCheck(int pid, String executable) async {
 }
 
 class LocalServiceProcess extends EngineChangeNotifier {
+  final ModelWriteRevision commandVersion = ModelWriteRevision();
   LocalServiceProcess({
     required LocalServiceProbe probe,
     required this.pidFileName,
@@ -259,6 +261,7 @@ class LocalServiceProcess extends EngineChangeNotifier {
   /// 启动并等就绪。已在跑 / 正在起时复用同一次（并发调用者共享结论）。
   /// 返回是否就绪。
   Future<bool> start(LocalServiceLaunchSpec spec) {
+    if (!commandVersion.tryAdvance()) return Future<bool>.value(false);
     final Completer<bool>? pending = _starting;
     if (pending != null) return pending.future;
     if (_phase == LocalServicePhase.running && _owns) {
@@ -384,6 +387,7 @@ class LocalServiceProcess extends EngineChangeNotifier {
   /// 停止本对象起的（或认领的）服务并等它真正退出（释放显存与端口）。启动中调用
   /// 会取消那次启动：不再 spawn，已 spawn 的进程一并杀掉。
   Future<void> stop() async {
+    if (!commandVersion.tryAdvance()) return;
     _generation++;
     _starting = null;
     final Process? process = _process;

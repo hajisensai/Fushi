@@ -3,7 +3,10 @@
 library;
 
 import 'package:fushi_engine/sync/downloads/download_ops.dart'
-    show DownloadDeleteOutcome, downloadDeleteOutcomeFromWire;
+    show
+        DownloadDeleteOutcome,
+        downloadDeleteOutcomeFromWire,
+        DownloadRestoreAction;
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
@@ -21,6 +24,7 @@ class HostDownloadTarget {
     this.fingerprintSha256,
     this.peerUrls = const <String>{},
     this.deleteFilesParam = false,
+    this.conditionalRestore = false,
     this.host,
   });
 
@@ -36,6 +40,7 @@ class HostDownloadTarget {
   /// `downloads.deleteFilesParam`，BUG-3437）。false = 老 host：删不删文件由它的
   /// 历史缺省决定（app 当 host 保留、无头服务端连数据一起删），客户端无从选择。
   final bool deleteFilesParam;
+  final bool conditionalRestore;
 
   /// 这台 host 的持久代表地址（`p2p://` 而非本次的本地转发口）。
   final String baseUrl;
@@ -263,6 +268,7 @@ class InterconnectDownloadClient {
               : const <String>['video'],
           fingerprintSha256: groupPin,
           deleteFilesParam: downloads['deleteFilesParam'] == true,
+          conditionalRestore: downloads['conditionalRestore'] == true,
           peerUrls: <String>{
             for (final FushiClientUrl u in interconnectPeerAddressesOf(
               book,
@@ -328,6 +334,31 @@ class InterconnectDownloadClient {
       for (final Object? row in rows)
         if (row is Map) Map<String, Object?>.from(row),
     ];
+  }
+
+  Future<Map<String, dynamic>> restore(
+    HostDownloadTarget target,
+    String id,
+    DownloadRestoreAction action,
+  ) {
+    if (!target.conditionalRestore) {
+      throw const HostDownloadException('conditional_restore_unsupported');
+    }
+    final String path = '/api/downloads/${Uri.encodeComponent(id)}';
+    final String suffix = switch (action) {
+      DownloadRestoreAction.discard => '',
+      DownloadRestoreAction.reopen => '/retry',
+      DownloadRestoreAction.cancel => '/cancel',
+    };
+    return _call(
+      target,
+      suffix.isEmpty ? 'DELETE' : 'POST',
+      '$path$suffix',
+      query: <String, String>{
+        'ifCurrent': 'true',
+        if (action == DownloadRestoreAction.discard) 'deleteFiles': 'true',
+      },
+    );
   }
 
   Future<void> cancel(HostDownloadTarget target, String jobId) => _call(

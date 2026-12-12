@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
@@ -378,6 +379,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
 
   /// 在途安装登记：同步占位防并发重入，完成信号给「删除」等。
   final LocalInstallRun _inFlight = LocalInstallRun();
+  final ModelWriteRevision commandVersion = ModelWriteRevision();
 
   bool _cancelled = false;
   HttpClient? _client;
@@ -390,7 +392,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
   }
 
   void cancel() {
-    if (!isBusy) return;
+    if (!isBusy || !commandVersion.tryAdvance()) return;
     _cancelled = true;
     _client?.close(force: true);
     _tar?.kill();
@@ -411,7 +413,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
     required GptSovitsPackageSource source,
     required GptSovitsPackageVariant variant,
   }) async {
-    if (!_inFlight.tryBegin()) return null;
+    if (commandVersion.busy || !_inFlight.tryBegin()) return null;
     try {
       return await _install(
         installDir: installDir,

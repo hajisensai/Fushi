@@ -188,7 +188,7 @@ pub fn undo_check(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String>
 }
 
 /// 一项的裁决：(能不能撤, 现值)。
-fn check_item(
+pub(super) fn check_item(
     t: &Truth<'_>,
     ix: &mut Index<'_, '_>,
     col: i64,

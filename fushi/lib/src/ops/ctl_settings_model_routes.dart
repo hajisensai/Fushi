@@ -4,6 +4,12 @@ import 'dart:io';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/model_assets/model_write_revision.dart';
+import 'package:fushi_engine/tts/local/local_service_process.dart';
+import 'package:fushi/src/asr_host/asr_model_assets.dart'
+    show asrPackAssetId, asrSongAssetId;
+import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/ops/op_preference_restore.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
     show ModelAssetProgress;
@@ -70,12 +76,17 @@ List<CtlRoute> buildSettingsModelCtlRoutes(OpContext context) {
     ),
     CtlRoute.post(
       '/api/admin/models/:kind/:id/download',
-      (CtlCall call) =>
-          state.download(call.params['kind']!, call.params['id']!, call),
+      (CtlCall call) => state.recordCommand(
+        call,
+        () => state.download(call.params['kind']!, call.params['id']!, call),
+      ),
     ),
     CtlRoute.post(
       '/api/admin/models/:kind/:id/cancel',
-      (CtlCall call) => state.cancel(call.params['kind']!, call.params['id']!),
+      (CtlCall call) => state.recordCommand(
+        call,
+        () => state.cancel(call.params['kind']!, call.params['id']!),
+      ),
     ),
     CtlRoute.post(
       '/api/admin/models/:kind/:id/link',
@@ -84,13 +95,19 @@ List<CtlRoute> buildSettingsModelCtlRoutes(OpContext context) {
     ),
     CtlRoute.post(
       '/api/admin/models/:kind/:id/start',
-      (CtlCall call) =>
-          state.startServer(call.params['kind']!, call.params['id']!),
+      (CtlCall call) => state.recordCommand(
+        call,
+        () => state.startServer(call.params['kind']!, call.params['id']!),
+        server: true,
+      ),
     ),
     CtlRoute.post(
       '/api/admin/models/:kind/:id/stop',
-      (CtlCall call) =>
-          state.stopServer(call.params['kind']!, call.params['id']!),
+      (CtlCall call) => state.recordCommand(
+        call,
+        () => state.stopServer(call.params['kind']!, call.params['id']!),
+        server: true,
+      ),
     ),
     // 不放在 /api/admin/voices/ 下：与 PUT /api/admin/voices/:id 同形会互相遮挡。
     CtlRoute.put(
@@ -136,6 +153,85 @@ abstract final class CtlModelKind {
   static const List<String> all = <String>[asr, ocr, gptSovits, irodori];
 }
 
+/// 仅在记账时绑定到本次命令，模型和 HTTP 调用方拿不到本机写版本。
+final Expando<Map<String, Object?>> _modelReceipts =
+    Expando<Map<String, Object?>>();
+
+OpUndo settingsModelLinkUndo(OpDescribeKit kit) {
+  GptSovitsLocalEngine engine() =>
+      TtsServices.of(kit.context.appModel.prefsRepo).localGptSovits;
+  return kit.snapshotUndo(
+    ownedFields: const <String>{'dir', 'owned'},
+    aroundRun: capturePreferenceWrites(kit),
+    read: (Map<String, String> params) async => engine().settings.dir,
+    captureExtra: (CtlCall call) async => <String, Object?>{
+      'owned': engine().settings.owned,
+    },
+    newValue: (CtlCall call, Object? result) =>
+        result is Map ? result['dir'] : null,
+    restore: preferenceRestore(kit, (
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final Object? expected = payload['new'];
+      if (!fields.containsAll(const <String>{'dir', 'owned'}) ||
+          expected is! String) {
+        return const OpUndoOutcome.superseded();
+      }
+      final bool done = await engine().restoreLink(
+        expected: expected,
+        previous: payload['old'] as String?,
+        owned: payload['owned'] == true,
+      );
+      return done
+          ? const OpUndoOutcome.done()
+          : const OpUndoOutcome.superseded();
+    }, mergeFields: true),
+  );
+}
+
+OpUndo settingsModelServerUndo(OpDescribeKit kit) =>
+    _modelCommandUndo(kit, server: true, cancel: false);
+OpUndo settingsModelDownloadUndo(OpDescribeKit kit, {required bool cancel}) =>
+    _modelCommandUndo(kit, server: false, cancel: cancel);
+
+OpUndo _modelCommandUndo(
+  OpDescribeKit kit, {
+  required bool server,
+  required bool cancel,
+}) => opCustomUndo(
+  ownedFields: server
+      ? const <String>{'server'}
+      : cancel
+      ? const <String>{'download'}
+      : const <String>{'download', 'installation'},
+  capture: (CtlCall call) async {
+    final Map<String, Object?> receipt = <String, Object?>{};
+    _modelReceipts[call] = receipt;
+    return <String, Object?>{'receipt': receipt};
+  },
+  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      <String, Object?>{
+        ...before['receipt']! as Map<String, Object?>,
+        'alreadyReady': result is Map && result['alreadyReady'] == true,
+        if (server) 'running': result is Map && result['server'] == 'running',
+        if (result is Map && result['installDir'] is String)
+          'installDir': result['installDir'],
+      },
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains(server ? 'server' : 'download') ||
+        (!server && !cancel && !fields.contains('installation'))) {
+      return const OpUndoOutcome.superseded();
+    }
+    return _CtlModelState(
+      kit.context,
+    ).restoreCommand(payload, server: server, cancel: cancel);
+  }),
+);
+
 class _CtlModelState {
   _CtlModelState(this.context);
 
@@ -152,6 +248,151 @@ class _CtlModelState {
       _asrService ??= createAsrTranscriptionService();
 
   TtsServices get _tts => TtsServices.of(context.appModel.prefsRepo);
+
+  ModelWriteRevision _version(String kind, String id, {required bool server}) {
+    if (server) return _localServer(kind).commandVersion;
+    return switch (kind) {
+      CtlModelKind.asr => _asrDownloads.assets.versionOf(asrPackAssetId(id)),
+      CtlModelKind.ocr => _ocrDownloads.assets.versionOf(
+        MangaOcrModelAsset.idOf(_requireOcrModel(id)),
+      ),
+      CtlModelKind.irodori =>
+        _requireIrodoriSupported().installer.commandVersion,
+      _ => _requireGptSovitsSupported().installer.commandVersion,
+    };
+  }
+
+  LocalServiceProcess _localServer(String kind) => switch (kind) {
+    CtlModelKind.irodori => _requireIrodoriSupported().server,
+    CtlModelKind.gptSovits => _requireGptSovitsSupported().server,
+    _ => throw const CtlFailure.badRequest('该模型没有本机服务'),
+  };
+
+  Future<Object?> recordCommand(
+    CtlCall call,
+    Future<Object?> Function() run, {
+    bool server = false,
+  }) async {
+    final Map<String, Object?>? receipt = _modelReceipts[call];
+    if (receipt == null) return run();
+    final String kind = _requireKind(call.params['kind']!);
+    final String ref = call.params['id']!;
+    final String id = switch (kind) {
+      CtlModelKind.asr => _requireAsrPack(ref).id,
+      CtlModelKind.ocr => _requireOcrModel(ref).key,
+      _ => ref,
+    };
+    final ModelWriteRevision version = _version(kind, id, server: server);
+    receipt.addAll(<String, Object?>{'kind': kind, 'id': id});
+    if (server) {
+      receipt['wasRunning'] = _localServer(kind).isRunning;
+    } else {
+      final Object? prior = await status(kind, id);
+      receipt['wasReady'] =
+          prior is Map && (prior['ready'] == true || prior['dir'] != null);
+    }
+    if (kind == CtlModelKind.asr) {
+      receipt['songVersion'] = _asrDownloads.assets
+          .versionOf(asrSongAssetId(id))
+          .revision;
+    }
+    return version.capture(run, (int current) {
+      receipt['version'] = current;
+    });
+  }
+
+  /// 控制通道和设置页都由模型下载器 / 服务进程推进版本。撤销持有对应版本
+  /// 直到收尾完成；撤销期间其他下载不能占用同一份目录。
+  Future<OpUndoOutcome> restoreCommand(
+    Map<String, Object?> payload, {
+    required bool server,
+    required bool cancel,
+  }) async {
+    if (payload['alreadyReady'] == true) return const OpUndoOutcome.done();
+    final Object? kind = payload['kind'],
+        id = payload['id'],
+        revision = payload['version'];
+    if (kind is! String || id is! String || revision is! int) {
+      return const OpUndoOutcome.superseded();
+    }
+    final ModelWriteRevision version = _version(kind, id, server: server);
+    Future<OpUndoOutcome> restore() async {
+      if (server) {
+        final LocalServiceProcess process = _localServer(kind);
+        if (process.isRunning != payload['running']) {
+          return const OpUndoOutcome.superseded();
+        }
+        if (process.isRunning != payload['wasRunning']) {
+          if (process.isRunning) {
+            await stopServer(kind, id);
+          } else {
+            await startServer(kind, id);
+          }
+        }
+        return const OpUndoOutcome.done();
+      }
+      final CtlCall call = CtlCall(
+        method: 'POST',
+        path: '',
+        params: <String, String>{'kind': kind, 'id': id},
+        body: const <String, Object?>{'confirm': true},
+      );
+      if (cancel) {
+        await download(kind, id, call);
+        return const OpUndoOutcome.done();
+      }
+      if (payload['wasReady'] == true) {
+        return const OpUndoOutcome.failed('原来已有安装，保留现有文件');
+      }
+      switch (kind) {
+        case CtlModelKind.asr:
+          final AsrModelPack pack = _requireAsrPack(id);
+          if (localAsrModelDirectory(pack) != null) {
+            return const OpUndoOutcome.superseded();
+          }
+          await _asrDownloads.cancel(id);
+          if (localAsrModelDirectory(pack) != null) {
+            return const OpUndoOutcome.superseded();
+          }
+        case CtlModelKind.ocr:
+          await _ocrDownloads.cancel(_requireOcrModel(id));
+        case CtlModelKind.gptSovits:
+        case CtlModelKind.irodori:
+          final Object? root = payload['installDir'];
+          if (root is! String) return const OpUndoOutcome.superseded();
+          if (kind == CtlModelKind.gptSovits) {
+            final GptSovitsLocalEngine engine = _requireGptSovitsSupported();
+            await engine.installer.cancelAndWait();
+            if (engine.settings.dir == null) return const OpUndoOutcome.done();
+            if (!engine.canDeleteFiles ||
+                engine.settings.dir != gptSovitsPackageDir(root)) {
+              return const OpUndoOutcome.superseded();
+            }
+          } else {
+            final IrodoriLocalEngine engine = _requireIrodoriSupported();
+            await engine.installer.cancelAndWait();
+            if (engine.settings.dir == null) return const OpUndoOutcome.done();
+            if (!engine.canDeleteFiles ||
+                engine.settings.dir != irodoriPackageDir(root)) {
+              return const OpUndoOutcome.superseded();
+            }
+          }
+      }
+      await delete(kind, id, call);
+      return const OpUndoOutcome.done();
+    }
+
+    return await version.restore(revision, () async {
+          if (kind != CtlModelKind.asr) return restore();
+          final Object? song = payload['songVersion'];
+          if (song is! int) return const OpUndoOutcome.superseded();
+          return await _asrDownloads.assets
+                  .versionOf(asrSongAssetId(id))
+                  .restore(song, restore) ??
+              const OpUndoOutcome.superseded();
+        }) ??
+        const OpUndoOutcome.superseded();
+  }
 
   // ── 总览 / 分派 ───────────────────────────────────────────────────────────
 

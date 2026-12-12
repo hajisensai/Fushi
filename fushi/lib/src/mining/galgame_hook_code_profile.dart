@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show fullwidthAsciiToHalfwidth;
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/storage/app_paths.dart';
@@ -216,54 +217,94 @@ class LunaHookCodeProfileStore {
     return store;
   }
 
-  Future<void> ensureExists() async {
+  // UI、操作目录会打开不同实例。以同一个文件为键，把读改写和条件还原排在同一队列。
+  static final EntityWriteGate<String> _gate = EntityWriteGate<String>();
+
+  String get _key => p.normalize(file.absolute.path).toLowerCase();
+
+  Future<void> ensureExists() => _gate.run(_key, _ensureExists);
+
+  Future<void> _ensureExists() async {
     await file.parent.create(recursive: true);
     if (!await file.exists()) {
-      await file.writeAsString(
-        encodeLunaHookCodeProfiles(const []),
-        encoding: utf8,
-        flush: true,
-      );
+      await _write(encodeLunaHookCodeProfiles(const []));
     }
   }
 
-  Future<List<LunaHookCodeProfile>> load() async {
-    await ensureExists();
-    return parseLunaHookCodeProfiles(await file.readAsString(encoding: utf8));
+  Future<String> _read() async {
+    await _ensureExists();
+    return file.readAsString(encoding: utf8);
   }
 
+  Future<void> _write(String content) async {
+    await file.writeAsString(content, encoding: utf8, flush: true);
+  }
+
+  Future<List<LunaHookCodeProfile>> load() =>
+      _gate.run(_key, () async => parseLunaHookCodeProfiles(await _read()));
+
+  static String _revision(String content) =>
+      sha1.convert(utf8.encode(content)).toString();
+
+  Future<String> revision() =>
+      _gate.run(_key, () async => _revision(await _read()));
+
+  Future<bool> restoreIfCurrent(String expected, String previous) =>
+      _gate.run(_key, () async {
+        if (!await file.exists() ||
+            _revision(await file.readAsString(encoding: utf8)) != expected) {
+          return false;
+        }
+        await _write(previous);
+        return true;
+      });
+
   Future<void> replaceFrom(File imported) async {
+    await importWithSnapshot(imported);
+  }
+
+  /// 原文与新指纹都在提交本次替换的临界区内取得，保留手写注释与未知列。
+  Future<({String before, String revision, int count})> importWithSnapshot(
+    File imported,
+  ) => _gate.run(_key, () async {
     final List<LunaHookCodeProfile> profiles = parseLunaHookCodeProfiles(
       await imported.readAsString(encoding: utf8),
     );
-    await save(profiles);
-  }
+    final String next = _encode(profiles);
+    final String before = await _read();
+    await _write(next);
+    return (before: before, revision: _revision(next), count: profiles.length);
+  });
 
-  Future<void> exportTo(File destination) async {
+  Future<void> exportTo(File destination) => _gate.run(_key, () async {
     await destination.writeAsString(
-      encodeLunaHookCodeProfiles(await load()),
+      encodeLunaHookCodeProfiles(parseLunaHookCodeProfiles(await _read())),
       encoding: utf8,
       flush: true,
     );
-  }
+  });
 
-  Future<void> upsert(LunaHookCodeProfile profile) async {
+  Future<void> upsert(LunaHookCodeProfile profile) => _gate.run(_key, () async {
     profile.validate();
-    final List<LunaHookCodeProfile> profiles = await load();
+    final List<LunaHookCodeProfile> profiles = parseLunaHookCodeProfiles(
+      await _read(),
+    );
     profiles.removeWhere((item) => item.identityKey == profile.identityKey);
     profiles.add(profile);
-    await save(profiles);
-  }
+    await _write(_encode(profiles));
+  });
 
-  Future<void> save(Iterable<LunaHookCodeProfile> profiles) async {
+  String _encode(Iterable<LunaHookCodeProfile> profiles) {
     for (final LunaHookCodeProfile profile in profiles) {
       profile.validate();
     }
-    await ensureExists();
-    await file.writeAsString(
-      encodeLunaHookCodeProfiles(profiles),
-      encoding: utf8,
-      flush: true,
-    );
+    return encodeLunaHookCodeProfiles(profiles);
   }
+
+  Future<void> save(Iterable<LunaHookCodeProfile> profiles) =>
+      _gate.run(_key, () async {
+        final String next = _encode(profiles);
+        await _ensureExists();
+        await _write(next);
+      });
 }

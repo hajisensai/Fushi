@@ -185,6 +185,11 @@ class CtlReply {
 /// 路由处理器。返回值必须可 JSON 编码（或一个 [CtlReply]）；null 视为 `{"ok": true}`。
 typedef CtlRouteHandler = Future<Object?> Function(CtlCall call);
 
+/// 只在入口与可用性检查全部通过后进入的执行作用域。捕获前态和执行写操作
+/// 可以共享同一个存储事务；具体事务/写锁由领域后端提供。
+typedef CtlHandlerScope =
+    Future<Object?> Function(Future<Object?> Function() run);
+
 /// 原始路由的处理器：直接拿 shelf 请求（body 是没读过的字节流）、回 shelf 响应。
 /// [params] 是路由模式匹配到的路径参数。
 typedef CtlRawRouteHandler =
@@ -436,11 +441,12 @@ class CtlRoute {
     FutureOr<CtlCall> Function() call, {
     required bool ready,
     CtlFace face = CtlFace.direct,
+    CtlHandlerScope? aroundHandler,
   }) async {
     try {
       _enter(ready, face);
       // `return await`：async 函数里 `return future` 的错误不归这个 try 管。
-      return await _run(await call(), face);
+      return await _run(await call(), face, aroundHandler: aroundHandler);
     } on Object catch (error, stack) {
       Error.throwWithStackTrace(_translated(error), stack);
     }
@@ -450,7 +456,11 @@ class CtlRoute {
   ///
   /// 按调用判的可用性两个面同一种拒绝（[OpAvailability.toDirectFailure]）：它顶替的
   /// 是处理器体内的判断，那些判断对谁都回同一条。
-  Future<Object?> _run(CtlCall raw, CtlFace face) {
+  Future<Object?> _run(
+    CtlCall raw,
+    CtlFace face, {
+    CtlHandlerScope? aroundHandler,
+  }) {
     final CtlRouteHandler? handler = _handler;
     if (handler == null) {
       throw StateError('$method $pattern 是原始路由，没有 JSON 处理器');
@@ -461,19 +471,23 @@ class CtlRoute {
       final OpAvailability? now = _availability?.call();
       if (now != null && !now.isAvailable) throw now.toDirectFailure();
     }
+    Future<Object?> invokeHandler() => aroundHandler == null
+        ? handler(prepared)
+        : aroundHandler(() => handler(prepared));
+
     final FutureOr<OpAvailability>? forCall = _availabilityFor?.call(prepared);
     // 要查库才能判的门（按条目所在的库种类定模块）是异步的；其余的同步判完，处理器
     // 仍在同一个同步段里开始跑。
     if (forCall is Future<OpAvailability>) {
       return forCall.then<Object?>((OpAvailability result) {
         if (!result.isAvailable) throw result.toDirectFailure();
-        return handler(prepared);
+        return invokeHandler();
       });
     }
     if (forCall != null && !forCall.isAvailable) {
       throw forCall.toDirectFailure();
     }
-    return handler(prepared);
+    return invokeHandler();
   }
 
   Future<Object?> _translating(Future<Object?> result) => _translators.isEmpty

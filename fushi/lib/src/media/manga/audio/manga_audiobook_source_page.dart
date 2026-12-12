@@ -13,6 +13,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/display_title.dart';
 import 'package:fushi/src/media/manga/audio/manga_audiobook_source.dart';
 import 'package:fushi/src/media/manga/audio/manga_drama_track_page.dart';
@@ -223,20 +224,21 @@ class _MangaAudiobookSourcePanelState extends State<MangaAudiobookSourcePanel> {
   String _titleOf(String bookKey) => _titles[bookKey] ?? bookKey;
 
   /// 读最新演出稿 → [mutate] → 原子写，再把书单 / 策略同步回界面。
-  Future<MangaAudioScript> _mutate(
-    void Function(MangaAudioScript) mutate,
-  ) async {
-    final MangaAudioScript script = await _backend.loadScript(widget.bookKey);
-    mutate(script);
-    await _backend.saveScript(widget.bookKey, script);
-    if (mounted) {
-      setState(() {
-        _sources = List<String>.unmodifiable(script.audiobookSources);
-        _policy = script.sourcePolicy;
+  Future<MangaAudioScript> _mutate(void Function(MangaAudioScript) mutate) =>
+      mangaAudioWriteGate.run(widget.bookKey, () async {
+        final MangaAudioScript script = await _backend.loadScript(
+          widget.bookKey,
+        );
+        mutate(script);
+        await _backend.saveScript(widget.bookKey, script);
+        if (mounted) {
+          setState(() {
+            _sources = List<String>.unmodifiable(script.audiobookSources);
+            _policy = script.sourcePolicy;
+          });
+        }
+        return script;
       });
-    }
-    return script;
-  }
 
   Future<void> _guard(Future<void> Function() action) async {
     if (_busy) return;

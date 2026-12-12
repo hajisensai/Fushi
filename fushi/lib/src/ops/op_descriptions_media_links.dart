@@ -1,4 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/ops/ctl_media_links_routes.dart';
@@ -20,7 +21,6 @@ import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 ///   （执行前没有就删掉）。
 /// 执行后用户又处理过（确认 / 否决 / 改判）的，撤销报 superseded、不覆盖。
 List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
-  FushiDatabase db() => kit.context.appModel.database;
   return <OpDescription>[
     const OpDescription(
       id: 'links.candidates',
@@ -75,7 +75,8 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: _pickParams,
       undo: _linkUndo(
-        (MediaLinkId id) => db().unconfirmMediaLink(id),
+        kit,
+        (FushiDatabase db, MediaLinkId id) => db.unconfirmMediaLink(id),
         verb: 'unconfirm',
       ),
     ),
@@ -89,7 +90,8 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: _pickParams,
       undo: _linkUndo(
-        (MediaLinkId id) => db().restoreMediaLinkSuggestion(id),
+        kit,
+        (FushiDatabase db, MediaLinkId id) => db.restoreMediaLinkSuggestion(id),
         verb: 'restore',
       ),
     ),
@@ -163,7 +165,7 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
               '1-6,8; omit for all.',
         ),
       ],
-      undo: _snapshotUndo(db),
+      undo: _snapshotUndo(kit, removing: false),
     ),
     OpDescription(
       id: 'links.remove',
@@ -174,7 +176,7 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
           'on the detail page). For a pending suggestion use links.reject.',
       risk: OpRisk.write,
       params: _pickParams,
-      undo: _snapshotUndo(db),
+      undo: _snapshotUndo(kit, removing: true),
     ),
     OpDescription(
       id: 'links.infer',
@@ -197,10 +199,10 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
       undo: opCustomUndo(
         payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) =>
             <String, Object?>{
-              'ids': <Object?>[
+              'fresh': <Object?>[
                 if (r is Map && r['suggestions'] is List)
-                  for (final Object? s in r['suggestions'] as List)
-                    if (s is Map) s['id'],
+                  for (final Object? item in r['suggestions'] as List)
+                    if (item is Map) _linkReceipt(item),
               ],
               // AI 把已有建议升成生效的：id + 升级前的行（撤销退回建议）。
               'upgraded': <Object?>[
@@ -208,26 +210,44 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
                   for (final Object? u in r['upgraded'] as List)
                     if (u is Map)
                       <String, Object?>{
-                        'id': u['id'],
+                        ..._linkReceipt(u),
                         'previous': u['previous'],
                       },
               ],
             },
         describe: (Map<String, Object?> p) =>
-            '${(p['ids'] as List? ?? const <Object?>[]).length + (p['upgraded'] as List? ?? const <Object?>[]).length} link(s)',
-        revert: (Map<String, Object?> payload) async {
-          final List<Object?> ids =
-              payload['ids'] as List? ?? const <Object?>[];
+            '${(p['fresh'] as List? ?? const <Object?>[]).length + (p['upgraded'] as List? ?? const <Object?>[]).length} link(s)',
+        ownedFields: const <String>{
+          'confirmedBy',
+          'isUserConfirmed',
+          'deletedAt',
+          'source',
+          'role',
+          'confidence',
+          'reason',
+        },
+        restore: databaseRestore(kit, (
+          FushiDatabase db,
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (payload['fresh'] is! List) {
+            return const OpUndoOutcome.superseded();
+          }
+          final List<Object?> fresh = payload['fresh']! as List;
           final List<Object?> upgraded =
               payload['upgraded'] as List? ?? const <Object?>[];
           int reverted = 0;
-          for (final Object? raw in ids) {
-            final MediaLinkId? id = mediaLinkIdFromJson(raw);
-            if (id == null) continue;
+          for (final Object? raw in fresh) {
+            if (raw is! Map) continue;
+            final MediaLinkId? id = mediaLinkIdFromJson(raw['id']);
+            if (id == null || !await _sameLinkWrite(db, id, raw, ownedFields)) {
+              continue;
+            }
             // 这一轮新写的行：建议直接删；AI 生效的写墓碑（之前没有这一行）。用户
             // 之后确认 / 否决过的两者都拒绝，算已被处理。
-            if (await db().discardMediaLinkSuggestion(id) ||
-                await db().revertAiMediaLink(id)) {
+            if (await db.discardMediaLinkSuggestion(id) ||
+                await db.revertAiMediaLink(id)) {
               reverted++;
             }
           }
@@ -235,8 +255,12 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
             if (raw is! Map) continue;
             final MediaLinkId? id = mediaLinkIdFromJson(raw['id']);
             final Object? previous = raw['previous'];
-            if (id == null || previous is! Map) continue;
-            if (await db().revertAiMediaLink(
+            if (id == null ||
+                previous is! Map ||
+                !await _sameLinkWrite(db, id, raw, ownedFields)) {
+              continue;
+            }
+            if (await db.revertAiMediaLink(
               id,
               previous: MediaLinkRow.fromJson(
                 Map<String, dynamic>.from(previous),
@@ -245,14 +269,14 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
               reverted++;
             }
           }
-          final int total = ids.length + upgraded.length;
+          final int total = fresh.length + upgraded.length;
           if (total > 0 && reverted == 0) {
             return const OpUndoOutcome.superseded('这些连接都已被处理过');
           }
           return OpUndoOutcome.done(
             reverted < total ? '已撤回 $reverted 条，其余已被处理过，保留' : null,
           );
-        },
+        }),
       ),
     ),
     const OpDescription(
@@ -310,10 +334,18 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
           };
         },
         describe: (Map<String, Object?> p) => opUndoDisplay(p['pair']),
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: _personBridgeFields,
+        restore: databaseRestore(kit, (
+          FushiDatabase db,
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.containsAll(_personBridgeFields)) {
+            return const OpUndoOutcome.superseded();
+          }
           final List<String> pair = opUndoStrings(payload['pair']);
           if (pair.length != 2) return const OpUndoOutcome.failed('撤销载荷缺 pair');
-          final PersonIdentityBridgeRow? now = await db().manualPersonBridge(
+          final PersonIdentityBridgeRow? now = await db.manualPersonBridge(
             pair[0],
             pair[1],
           );
@@ -325,7 +357,7 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
           if (!unchanged) return const OpUndoOutcome.superseded();
           final Object? prev = payload['previous'];
           final bool ordered = pair[0].compareTo(pair[1]) <= 0;
-          await db().restoreManualPersonBridge(
+          await db.restoreManualPersonBridge(
             pair[0],
             pair[1],
             previous: prev is Map
@@ -339,7 +371,7 @@ List<OpDescription> describeMediaLinksOps(OpDescribeKit kit) {
                 : null,
           );
           return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
   ];
@@ -380,61 +412,141 @@ const List<OpParam> _pickParams = <OpParam>[
 
 /// 关联 / 移除关联的撤销：载荷是连接身份、这次写入的时刻与执行前的整行快照；
 /// 执行后用户又改过这一行（`updatedAt` 变了）就报 superseded。
-OpUndo _snapshotUndo(FushiDatabase Function() db) => opCustomUndo(
-  payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) {
-    final Map<Object?, Object?> m = r is Map ? r : const {};
-    final Object? link = m['link'];
-    return <String, Object?>{
-      'id': link is Map ? link['id'] : null,
-      'other': link is Map && link['other'] is Map
-          ? (link['other'] as Map)['title']
-          : null,
-      'writtenAt': m['writtenAt'],
-      'previous': m['previous'],
-    };
-  },
-  describe: (Map<String, Object?> p) => '${p['other'] ?? ''}',
-  revert: (Map<String, Object?> payload) async {
-    final MediaLinkId? id = mediaLinkIdFromJson(payload['id']);
-    final Object? writtenAt = payload['writtenAt'];
-    if (id == null || writtenAt is! num) {
-      return const OpUndoOutcome.failed('撤销载荷缺连接身份');
-    }
-    final Object? previous = payload['previous'];
-    final bool restored = await db().restoreMediaLinkSnapshot(
-      id,
-      writtenAt: writtenAt.toInt(),
-      previous: previous is Map
-          ? MediaLinkRow.fromJson(Map<String, dynamic>.from(previous))
-          : null,
+OpUndo _snapshotUndo(OpDescribeKit kit, {required bool removing}) =>
+    opCustomUndo(
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) {
+        final Map<Object?, Object?> m = r is Map ? r : const {};
+        final Object? link = m['link'];
+        return <String, Object?>{
+          'id': link is Map ? link['id'] : null,
+          'other': link is Map && link['other'] is Map
+              ? (link['other'] as Map)['title']
+              : null,
+          'writtenAt': m['writtenAt'],
+          'previous': m['previous'],
+        };
+      },
+      describe: (Map<String, Object?> p) => '${p['other'] ?? ''}',
+      ownedFields: removing
+          ? const <String>{'deletedAt'}
+          : const <String>{
+              'role',
+              'episodeRange',
+              'source',
+              'confidence',
+              'reason',
+              'confirmedBy',
+              'isUserConfirmed',
+              'deletedAt',
+            },
+      restore: databaseRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        final MediaLinkId? id = mediaLinkIdFromJson(payload['id']);
+        final Object? writtenAt = payload['writtenAt'];
+        if (id == null || writtenAt is! num) {
+          return const OpUndoOutcome.failed('撤销载荷缺连接身份');
+        }
+        final Object? previous = payload['previous'];
+        final bool restored = await db.restoreMediaLinkSnapshot(
+          id,
+          writtenAt: writtenAt.toInt(),
+          restoreDeletionOnly:
+              ownedFields.length == 1 && ownedFields.contains('deletedAt'),
+          previous: previous is Map
+              ? MediaLinkRow.fromJson(Map<String, dynamic>.from(previous))
+              : null,
+        );
+        return restored
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded();
+      }),
     );
-    return restored
-        ? const OpUndoOutcome.done()
-        : const OpUndoOutcome.superseded();
-  },
-);
 
 /// 接受 / 否决的撤销：载荷是结果里那条连接的五元组身份，[inverse] 是数据层的对称
 /// 方法；它回 false（用户之后又处理过这条）就报 superseded。
 OpUndo _linkUndo(
-  Future<bool> Function(MediaLinkId id) inverse, {
+  OpDescribeKit kit,
+  Future<bool> Function(FushiDatabase db, MediaLinkId id) inverse, {
   required String verb,
 }) => opCustomUndo(
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? r) {
     final Object? link = r is Map ? r['link'] : null;
     return <String, Object?>{
       'id': link is Map ? link['id'] : null,
+      'writtenAt': r is Map ? r['writtenAt'] : null,
       'other': link is Map && link['other'] is Map
           ? (link['other'] as Map)['title']
           : null,
     };
   },
   describe: (Map<String, Object?> p) => '$verb ${p['other'] ?? ''}'.trim(),
-  revert: (Map<String, Object?> payload) async {
+  ownedFields: verb == 'restore'
+      ? const <String>{'deletedAt'}
+      : const <String>{'confirmedBy', 'isUserConfirmed'},
+  restore: databaseRestore(kit, (
+    FushiDatabase db,
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
     final MediaLinkId? id = mediaLinkIdFromJson(payload['id']);
     if (id == null) return const OpUndoOutcome.failed('撤销载荷缺连接身份');
-    return await inverse(id)
+    final MediaLinkRow? row = await db.mediaLinkById(id);
+    if (row == null ||
+        (payload['writtenAt'] != null &&
+            payload['writtenAt'] != row.updatedAt) ||
+        (ownedFields.contains('confirmedBy') &&
+            mediaLinkConfirmerOf(row) != MediaLinkConfirmer.user)) {
+      return const OpUndoOutcome.superseded();
+    }
+    return await inverse(db, id)
         ? const OpUndoOutcome.done()
         : const OpUndoOutcome.superseded();
-  },
+  }),
 );
+
+/// 推断产生的新建议与 AI 生效连接能共用基准时钟，只比 updatedAt 不能区分两次写入。
+Map<String, Object?> _linkReceipt(Map<Object?, Object?> view) =>
+    <String, Object?>{
+      for (final String field in const <String>[
+        'id',
+        'createdAt',
+        'updatedAt',
+        'source',
+        'confidence',
+        'reason',
+        'role',
+        'confirmedBy',
+      ])
+        field: view[field],
+    };
+
+Future<bool> _sameLinkWrite(
+  FushiDatabase db,
+  MediaLinkId id,
+  Map<Object?, Object?> expected,
+  Set<String> fields,
+) async {
+  final MediaLinkRow? row = await db.mediaLinkById(id);
+  if (row == null ||
+      row.createdAt != expected['createdAt'] ||
+      row.updatedAt != expected['updatedAt'] ||
+      row.deletedAt != null) {
+    return false;
+  }
+  final Map<String, Object?> current = <String, Object?>{
+    'source': row.source,
+    'confidence': row.confidence,
+    'role': row.role,
+    'reason': row.reason,
+    'confirmedBy': mediaLinkConfirmerOf(row),
+  };
+  return current.keys
+      .where(fields.contains)
+      .every((String field) => current[field] == expected[field]);
+}
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _personBridgeFields = <String>{'createdAt', 'deletedAt'};

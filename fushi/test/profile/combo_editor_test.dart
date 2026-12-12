@@ -96,6 +96,34 @@ void main() {
       expect((await decoded(combo)).document.splits, isEmpty);
     });
 
+    test('条件还原只触及本次拆出的节点，同节点被编辑过时拒绝回写', () async {
+      final ComboDocument before = await repo.comboSplitsOf(combo);
+      await repo.splitComboNode(combo, FushiComboNode.appearanceTheme);
+      final ComboDocument expected = await repo.comboSplitsOf(combo);
+      await repo.splitComboNode(combo, FushiComboNode.appearanceFonts);
+      expect(
+        await repo.restoreComboFields(
+          combo,
+          FushiComboNode.appearanceTheme,
+          before,
+          expected,
+        ),
+        isFalse,
+      );
+      expect((await repo.comboSplitsOf(combo)).splitLeafIds, <String>{
+        FushiComboNode.appearanceFonts,
+      });
+      expect(
+        await repo.restoreComboFields(
+          combo,
+          FushiComboNode.appearanceTheme,
+          before,
+          expected,
+        ),
+        isNull,
+      );
+    });
+
     test('子组整体拆 = 其下能拆的叶子全拆（复习库归属不在内）；整体恢复同理', () async {
       await repo.splitComboNode(combo, FushiComboNode.appearance);
       expect((await decoded(combo)).document.splitLeafIds, <String>{

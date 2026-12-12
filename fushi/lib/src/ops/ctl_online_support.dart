@@ -7,6 +7,8 @@
 /// - [resolveCtlPlaybackTarget]：`play --target video|audiobook` 的选择。
 library;
 
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, EpubBookRow, LibraryInsertCapture;
 import 'package:fushi_cli/fushi_cli.dart'
     show CtlFailure, ProcessLocalId, ProcessLocalTable;
 
@@ -75,6 +77,37 @@ List<int> parseCtlIndexRanges(String? spec, int total) {
   return picked.toList()..sort();
 }
 
+/// 仅本次实际插行的回执可用于撤销。复用已有书、修复缺失文件和刷新章节都不算新建。
+/// 书架列表会折叠配对字幕书，不能从列表缺少某个 key 推断本次新建。
+typedef OnlineShelfWrite<T> = ({T result, Map<String, Object?> receipt});
+
+Future<OnlineShelfWrite<T>> captureOnlineShelfWrite<T>(
+  FushiDatabase db,
+  Future<T> Function() write,
+  String Function(T result) keyOf,
+) async {
+  final Map<String, ({String uid, int importedAt})> inserted =
+      <String, ({String uid, int importedAt})>{};
+  final T result = await LibraryInsertCapture.run<T>(db, write, (
+    Object row,
+  ) async {
+    if (row is EpubBookRow) {
+      inserted[row.bookKey] = (uid: row.uid, importedAt: row.importedAt);
+    }
+  });
+  final ({String uid, int importedAt})? created = inserted[keyOf(result)];
+  return (
+    result: result,
+    receipt: <String, Object?>{
+      'created': created != null,
+      if (created != null) ...<String, Object?>{
+        'bookUid': created.uid,
+        'importedAt': created.importedAt,
+      },
+    },
+  );
+}
+
 /// 一个 CLI 发起的后台任务的快照。
 class CtlOnlineTask {
   CtlOnlineTask({
@@ -98,6 +131,7 @@ class CtlOnlineTask {
 
   /// 完成后的产物（如入库书的 bookKey）。
   String? resultKey;
+  Map<String, Object?>? _bookReceipt;
   int? finishedAt;
 
   /// CLI 请求了取消；任务在下一个检查点（章节之间）停下并转为 `cancelled`。
@@ -112,6 +146,7 @@ class CtlOnlineTask {
     'total': total,
     if (error != null) 'error': error,
     if (resultKey != null) 'resultKey': resultKey,
+    ...?_bookReceipt,
     if (cancelRequested && status == 'running') 'cancelRequested': true,
     'createdAt': createdAt,
     if (finishedAt != null) 'finishedAt': finishedAt,
@@ -176,11 +211,13 @@ class CtlOnlineTaskRegistry {
     required String status,
     String? error,
     String? resultKey,
+    Map<String, Object?>? bookReceipt,
   }) {
     task
       ..status = status
       ..error = error
       ..resultKey = resultKey
+      .._bookReceipt = bookReceipt
       ..finishedAt = _clock();
     _tasks.prune();
   }

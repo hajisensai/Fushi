@@ -160,7 +160,29 @@ Future<HostDownloadJob> requireCtlHostJob(
 /// 设备」偏好）：与下载页「远端任务」段同一套客户端、同一组动作判据。远端代下载协议
 /// 只有列表 / 新建（磁链）/ 字幕 / 取消 / 重试 / 删除，继续 / 优先级 / 详情明确拒绝。
 /// 门面持有自建的客户端，[release] 时关掉。
-class RemoteDownloadOpFacade implements DownloadOpFacade {
+class RemoteDownloadOpFacade
+    implements DownloadOpFacade, RemoteDownloadRestore {
+  @override
+  Future<OpUndoOutcome> restoreLifecycle(
+    String id,
+    DownloadRestoreAction action,
+  ) async {
+    if (!_target.conditionalRestore) {
+      return const OpUndoOutcome.failed('远端版本不支持条件撤销，请先升级');
+    }
+    final Map<String, dynamic> reply = await mapCtlHostErrors(
+      _target,
+      () => _client.restore(_target, id, action),
+    );
+    final String? message = reply['message'] as String?;
+    return switch (reply['restoreStatus']) {
+      'done' => OpUndoOutcome.done(message),
+      'partial' => OpUndoOutcome.partial(message),
+      'superseded' => OpUndoOutcome.superseded(message),
+      _ => OpUndoOutcome.failed(message ?? '远端未返回撤销结果'),
+    };
+  }
+
   RemoteDownloadOpFacade(this._remote);
 
   final CtlDownloadDeviceRemote _remote;
@@ -215,6 +237,7 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
   /// 策略、作品身份——远端协议客户端没有这几项，硬塞只会被静默丢掉）。
   @override
   Future<Map<String, Object?>> add(Map<String, Object?> values) async {
+    checkDownloadRestoreSupport(supported: _target.conditionalRestore);
     final String target = '${values[DownloadOps.target.name]}';
     switch (classifyDownloadTarget(target)) {
       case CtlDownloadTargetKind.url:
@@ -268,6 +291,7 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
   /// 远端任务卡同一判据：只有未结束的任务有「取消」。
   @override
   Future<void> cancel(String id) async {
+    checkDownloadRestoreSupport(supported: _target.conditionalRestore);
     final HostDownloadJob job = await _job(id);
     if (hostDownloadJobFinished(job)) {
       throw CtlFailure.conflict('任务已结束，不能取消（当前：${job.lifecycle}）');
@@ -277,6 +301,7 @@ class RemoteDownloadOpFacade implements DownloadOpFacade {
 
   @override
   Future<void> retry(String id) async {
+    checkDownloadRestoreSupport(supported: _target.conditionalRestore);
     final HostDownloadJob job = await _job(id);
     if (!hostDownloadJobRetryable(job)) {
       throw CtlFailure.conflict('只有失败 / 需要处理的任务能重试（当前：${job.lifecycle}）');
