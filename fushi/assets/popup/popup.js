@@ -4553,14 +4553,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 滚动（vertical-rl 文档初始就停在右端，正好是开头）。判据：竖排元素承载了一半以上的文字。
   function isVertical() {
     var body = document.body;
-    var total = body ? (body.textContent || '').length : 0;
+    // 只数渲染出来的文字（renderableText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6050），
+    // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
+    var total = body ? renderableText(body).length : 0;
     if (!total) return false;
     var queue = [body];
     for (var seen = 0; queue.length && seen < 400; seen++) {
       var el = queue.shift();
       var mode = getComputedStyle(el).writingMode || '';
       if (mode.indexOf('vertical') === 0 || mode.indexOf('sideways') === 0) {
-        if ((el.textContent || '').length * 2 >= total) return true;
+        if (renderableText(el).length * 2 >= total) return true;
         continue;
       }
       for (var child = el.firstElementChild; child; child = child.nextElementSibling) queue.push(child);
@@ -4581,6 +4583,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       if (media[i].getClientRects().length) return false;
     }
     return true;
+  }
+  function renderableText(root) {
+    var out = '';
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var parent = node.parentElement;
+      if (parent && parent.closest('script,style,template,noscript')) continue;
+      out += node.data;
+    }
+    return out;
   }
   var lastEmpty = null;
   function reportHeight() {
