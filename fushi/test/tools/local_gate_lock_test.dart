@@ -77,6 +77,17 @@ Future<void> main(List<String> args) async {
   return (p, await held.future.timeout(const Duration(seconds: 60)));
 }
 
+/// 杀掉持锁进程并等它真的死了（锁随之释放）。
+///
+/// 杀的是持锁的 VM 本身（[pid] 是它自己报的 `pid`），不是 [holder]：Windows 上
+/// `dart.exe` 是另起 `dartvm.exe` 的启动器，杀启动器只是让 VM 稍后因 stdin 断开自己
+/// 退出，那时锁还占着，紧接着的抢锁在满载机器上会撞上 Busy。启动器等 VM 退出后才退出，
+/// 所以 `holder.exitCode` 完成时 VM 已死、锁已放。POSIX 上二者是同一个进程。
+Future<void> _killHolder(Process holder, int pid) async {
+  Process.killPid(pid, ProcessSignal.sigkill);
+  await holder.exitCode;
+}
+
 ProcessResult _git(String cwd, List<String> args) {
   final ProcessResult r = Process.runSync('git', <String>[
     '-c',
@@ -133,8 +144,7 @@ void main() {
   test('a holder that died is taken over, with what it recorded', () async {
     final String wt = '${scratch.path}/wt-dead';
     final (Process dead, int deadPid) = await _holder(scratch, locks, wt);
-    dead.kill(ProcessSignal.sigkill);
-    await dead.exitCode;
+    await _killHolder(dead, deadPid);
     final GateLockAttempt next = acquireGateRunLock(dir: locks, sha: _sha);
     expect(next, isA<GateLockAcquired>());
     final GateRunLock lock = (next as GateLockAcquired).lock;
@@ -153,10 +163,9 @@ void main() {
     _git(repo, <String>['commit', '-q', '--allow-empty', '-m', 'init']);
     // A run of _sha killed after setting up its worktree.
     final String deadWt = '${scratch.path}/local-gate-dead';
-    final (Process dead, _) = await _holder(scratch, locks, deadWt);
+    final (Process dead, int deadPid) = await _holder(scratch, locks, deadWt);
     _git(repo, <String>['worktree', 'add', '-q', '--detach', deadWt]);
-    dead.kill(ProcessSignal.sigkill);
-    await dead.exitCode;
+    await _killHolder(dead, deadPid);
     // A live run of yet another head, with its worktree set up.
     final String liveWt = '${scratch.path}/local-gate-live';
     final (Process live, _) = await _holder(

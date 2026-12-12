@@ -185,11 +185,13 @@ import 'package:fushi/src/media/video/subtitle/video_subtitle_pipeline_gate.dart
     show canRunLocalVideoSubtitlePipeline, localVideoSubtitlePipelineMediaPath;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio.dart'
     show
+        StreamAlignAudioInput,
         VideoStreamSubtitleAudioInput,
         VideoStreamSubtitleAudioStaging,
         VideoStreamSubtitleAudioUnavailable,
         appVideoStreamSubtitleAudioStager,
         currentVideoStreamSubtitleAudio,
+        resolveStreamAlignAudioInput,
         videoStreamSubtitleAudioAvailable,
         videoStreamSubtitleAudioKey,
         videoStreamSubtitleExportDirUnder,
@@ -411,6 +413,7 @@ import 'package:fushi/src/media/video/video_slim_progress_bar.dart';
 import 'package:fushi/src/platform/desktop/desktop_mini_window_mode.dart';
 import 'package:fushi/src/platform/mobile/android_picture_in_picture.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction, ReaderPanelSwitcher, readerSideSheetWidth;
@@ -440,7 +443,7 @@ import 'package:fushi/src/media/video/video_screenshot_destination.dart';
 import 'package:fushi/src/media/video/video_screenshot_filename.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
-import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi/src/platform/desktop/window_fullscreen_lease.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/focus/panel_focus_scope.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
@@ -569,6 +572,10 @@ import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi/src/profile/combo/work_combo_panel.dart'
+    show showWorkComboDialog, workComboToolbarItem;
+import 'package:fushi/src/pages/implementations/profile_management_page.dart'
+    show askWorkComboSaveAsName;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -3291,9 +3298,6 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 「先呼出控制栏」那一步。页面随即 pop，不需要复位。
   bool _discSessionExitRequested = false;
 
-  /// macOS 原盘会话正处于应用自有的无边框全屏（[WindowCaptionChannel.setBorderlessFullscreen]），
-  /// 退全屏时要走同一条通道还原，而不是 AppKit 的原生全屏退出。
-  bool _macBorderlessFullscreen = false;
   List<SubtitleTrack>? _discLastSubtitleTracks;
   int _discSubtitleTracksRevision = 0;
   String get _activeBookUid =>
@@ -12153,6 +12157,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                   !_kVideoBottomFoldedItems.contains(item),
             ),
             if (jumpMenu != null) jumpMenu,
+            ?_videoWorkComboMenuEntry(),
           ]
         : const <VideoBarEntry>[];
     // 原盘会话播放正片时，「主菜单 / 弹出菜单」挂在右上组头部：与其它顶栏按钮同一
@@ -14486,44 +14491,46 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final bool canDelete =
         row != null && !_isPlaylist && _driver.offersLibraryRepair;
     final String title = _title ?? row?.title ?? '';
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(Icons.video_file_outlined, color: cs.error, size: 48),
-            const SizedBox(height: 16),
-            Text(
-              t.video_resource_missing_message(title: title),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 24),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: <Widget>[
-                // 重新导入 = 主修复动作（真动作：单视频重链选文件 / 播放列表打开导入对话框）。
-                FushiFilledButton.tonal(
-                  onPressed: () => unawaited(_reimportMissingResource(row)),
-                  child: Text(t.video_resource_missing_reimport),
-                ),
-                if (canDelete)
-                  FushiTextButton(
-                    onPressed: () =>
-                        unawaited(_confirmMissingResourceDelete(row)),
-                    child: Text(t.dialog_delete),
+    return FloatingBallLane(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIcon(Icons.video_file_outlined, color: cs.error, size: 48),
+              const SizedBox(height: 16),
+              Text(
+                t.video_resource_missing_message(title: title),
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  // 重新导入 = 主修复动作（真动作：单视频重链选文件 / 播放列表打开导入对话框）。
+                  FushiFilledButton.tonal(
+                    onPressed: () => unawaited(_reimportMissingResource(row)),
+                    child: Text(t.video_resource_missing_reimport),
                   ),
-                // BUG-2229：退出入口。缺失态没有视频内顶栏，这是唯一的出口。
-                FushiTextButton(
-                  onPressed: () => unawaited(_handleBackOrExit()),
-                  child: Text(t.back),
-                ),
-              ],
-            ),
-          ],
+                  if (canDelete)
+                    FushiTextButton(
+                      onPressed: () =>
+                          unawaited(_confirmMissingResourceDelete(row)),
+                      child: Text(t.dialog_delete),
+                    ),
+                  // BUG-2229：退出入口。缺失态没有视频内顶栏，这是唯一的出口。
+                  FushiTextButton(
+                    onPressed: () => unawaited(_handleBackOrExit()),
+                    child: Text(t.back),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -14720,61 +14727,64 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 下载中心在 iOS 上整体缺席（判据只问 store_compliance.dart）：那边只说原因、不给入口。
     final bool offerTorrentDownload =
         torrent != null && StoreRestrictedCapability.downloads.isAvailable;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(Icons.error_outline, color: cs.error, size: 48),
-            const SizedBox(height: 16),
-            Text(
-              t.video_load_failed_title,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (title.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 4),
+    return FloatingBallLane(
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIcon(Icons.error_outline, color: cs.error, size: 48),
+              const SizedBox(height: 16),
               Text(
-                title,
+                t.video_load_failed_title,
                 textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                style: Theme.of(context).textTheme.titleMedium,
               ),
-            ],
-            const SizedBox(height: 12),
-            Text(
-              reason,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-            const SizedBox(height: 24),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: <Widget>[
-                if (torrent != null && offerTorrentDownload)
-                  FushiFilledButton.icon(
-                    onPressed: () => unawaited(_downloadTorrentVideo(torrent)),
-                    icon: const FushiIcon(FushiIcons.download),
-                    label: Text(t.video_online_stream_torrent_download),
-                  ),
-                FushiFilledButton.tonalIcon(
-                  onPressed: _retryLoad,
-                  icon: const FushiIcon(Icons.refresh),
-                  label: Text(t.video_load_failed_retry),
-                ),
-                FushiTextButton(
-                  onPressed: () => unawaited(_handleBackOrExit()),
-                  child: Text(t.video_load_failed_back),
+              if (title.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 4),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ],
-            ),
-          ],
+              const SizedBox(height: 12),
+              Text(
+                reason,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: <Widget>[
+                  if (torrent != null && offerTorrentDownload)
+                    FushiFilledButton.icon(
+                      onPressed: () =>
+                          unawaited(_downloadTorrentVideo(torrent)),
+                      icon: const FushiIcon(FushiIcons.download),
+                      label: Text(t.video_online_stream_torrent_download),
+                    ),
+                  FushiFilledButton.tonalIcon(
+                    onPressed: _retryLoad,
+                    icon: const FushiIcon(Icons.refresh),
+                    label: Text(t.video_load_failed_retry),
+                  ),
+                  FushiTextButton(
+                    onPressed: () => unawaited(_handleBackOrExit()),
+                    child: Text(t.video_load_failed_back),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -15049,20 +15059,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 这里再门控一次（[_isDesktopVideoControls]）双保险。右键菜单含完整播放控制，沉浸锁
   /// 仅 full 模式允许打开；shortcutAndLookup / lookupOnly / unlockOnly 均不能绕过四段 gate。
   ///
-  /// 界面缩放坐标对齐（BUG-260）：视频页整页被 [FushiAppUiScaleNeutralizer] 中和回
-  /// 净缩放=1 的**真实视口空间**（见 [VideoFushiPage.neutralized]），故
-  /// [_videoControlsContext] 的 RenderBox 在真实屏幕坐标系；而 [showMenu] 把
-  /// [RelativeRect] 解读为路由 **Overlay** 的坐标系——该 Overlay 在全局
-  /// [FushiAppUiScale] 的 `FittedBox(BoxFit.fill)` 之内＝缩放后的画布空间。两套坐标差
-  /// 一个 factor=scale，原实现直接拿 controls 盒子的 `globalToLocal` 当锚点（真实空间），
-  /// 界面大小≠100% 时菜单偏离鼠标 factor≈scale（用户报「调界面大小后右键菜单不在鼠标处」）。
-  ///
-  /// 修复与查词浮层（[_lookupAt]/[_buildPopupOverlay]）同范式：不读 scale 数值逆算
-  /// （界面大小「自动」模式下生效 scale 由视口/平台动态算出，≠ `appModel.themeNotifier.appUiScale`），
-  /// 而用 `localToGlobal(..., ancestor: overlay)` 把右键点从 controls 盒子的本地（真实）
-  /// 空间沿真实渲染变换链一路映射到 **Overlay 盒子** 坐标系——其间的 FittedBox 缩放被
-  /// render transform 链自动吸收，对任意 scale（含自动模式）都自洽、无残差；缩放=1 时
-  /// `ancestor` 变换为单位阵，与原行为逐像素等价（向后兼容）。
+  /// 界面缩放坐标对齐（BUG-260 / BUG-6010）：视频页整页被 [FushiAppUiScaleNeutralizer]
+  /// 中和回净缩放=1 的**真实视口空间**，而菜单路由的 Overlay 在全局 [FushiAppUiScale]
+  /// 的缩放画布之内，两套坐标差一个 factor=scale。这里不换算：只把右键松手处的窗口
+  /// 坐标交给 [showFushiContextMenu]，由菜单路由在自己所在的 Overlay 里沿真实渲染变换链
+  /// 换算（`fushiMenuGlobalRectPosition`，见 [_showVideoContextMenu]）；调用点自取
+  /// Overlay 做 `globalToLocal` / `localToGlobal(ancestor:)` 正是 context_menu_unified_guard_test
+  /// 禁止的二次换算。
   void _handleSecondaryTap(Offset globalPosition) {
     if (!_isDesktopVideoControls) return;
     if (!_immersiveAllowsFullControls) return;

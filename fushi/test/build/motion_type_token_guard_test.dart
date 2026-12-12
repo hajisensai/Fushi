@@ -1261,7 +1261,7 @@ const Map<String, int> _lyricVisualizerContentFontBudget = <String, int>{
 /// 下 [musicAppleLyricsAppearance] 的主行字号与 M3E 的 `KaraokeLyricsAppearance`
 /// 默认字号同属歌词外观常量（再乘系统文字缩放），只豁免这一处。
 const Map<String, int> _lyricsContentFontBudget = <String, int>{
-  'lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart': 1,
+  'lib/src/pages/implementations/music/music_lyrics_appearance.dart': 1,
 };
 
 /// 2026-10-05 存量：`Curves.` 每文件出现次数（只许减少）。

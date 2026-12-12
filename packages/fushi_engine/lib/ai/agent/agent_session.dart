@@ -599,11 +599,19 @@ final RegExp _kJsonResultHead = RegExp(r'^Result of ([^\n]+):\n');
 final RegExp _kUntrustedOpen = RegExp(r'^<untrusted_data source="([^"]*)">\n');
 const String _kUntrustedClose = '\n</untrusted_data>';
 
-/// 一条消息计入预算的字符数：正文 + 工具调用的名字与参数 JSON。
+/// 一条消息计入预算的字符数：正文 + 工具调用的名字与参数 JSON + 要回放的思考
+/// （`thinking` 原文与 `redacted_thinking` 的密文，都会原样发回去）。
 int _agentMessageChars(AiChatMessage m) {
   int n = m.content.length;
   for (final AiChatToolCall c in m.toolCalls) {
     n += c.name.length + jsonEncode(c.arguments).length;
+  }
+  for (final Map<String, Object?> block
+      in m.providerContent?.blocks ?? const <Map<String, Object?>>[]) {
+    for (final String key in const <String>['thinking', 'data']) {
+      final Object? text = block[key];
+      if (text is String) n += text.length;
+    }
   }
   return n;
 }
@@ -665,13 +673,22 @@ String? _elidedAgentResult(String toolId, String body) {
 /// tool_use / tool_result 配对不变；降级协议保留 `Result of <tool>:` 头。用户话、
 /// 模型回复与工具调用参数不动。确定性：同一份历史同一组参数结果相同。压过的
 /// 历史照常进存档（[AgentSession.toJson]），读回不再膨胀。
+///
+/// 超预算时先去掉全部 assistant 消息的回放块（[AiChatMessage.withoutProviderContent]），
+/// 再按需压工具结果：思考块的签名绑定产出它时的对话前缀，改写较早的工具结果后，
+/// 其后的思考块全部失效，原样回放会被 Anthropic 拒收（新账号 400）；而整段不回放
+/// 是协议允许的形状。压缩本来就让前缀缓存整段失效，去掉思考不多付代价，还常常
+/// 单靠它就回到目标以下，一条工具结果都不用压。返回值只数被压的工具结果。
 int compactAgentHistory(
   List<AiChatMessage> history, {
   required int charBudget,
   required int keepRecent,
 }) {
+  if (agentHistoryChars(history) <= charBudget) return 0;
+  for (int i = 0; i < history.length; i++) {
+    history[i] = history[i].withoutProviderContent();
+  }
   int total = agentHistoryChars(history);
-  if (total <= charBudget) return 0;
   final int target = (charBudget * kAgentCompactTargetRatio).floor();
   final List<int> results = <int>[
     for (int i = 0; i < history.length; i++)
@@ -1334,7 +1351,12 @@ class AgentSession {
       _addUsage(turn.usage);
       if (!turn.hasToolCalls) {
         final String reply = turn.text.trim();
-        _history.add(AiChatMessage.assistant(reply.isEmpty ? '…' : reply));
+        _history.add(
+          AiChatMessage.assistant(
+            reply.isEmpty ? '…' : reply,
+            providerContent: turn.providerContent,
+          ),
+        );
         if (reply.isNotEmpty) {
           _add(
             AgentEntry(
@@ -1349,7 +1371,11 @@ class AgentSession {
       }
       if (_llm.supportsTools) {
         _history.add(
-          AiChatMessage.assistantToolCalls(turn.text, turn.toolCalls),
+          AiChatMessage.assistantToolCalls(
+            turn.text,
+            turn.toolCalls,
+            providerContent: turn.providerContent,
+          ),
         );
       }
       if (turn.text.trim().isNotEmpty) {
@@ -2092,6 +2118,7 @@ Map<String, Object?> agentMessageToJson(AiChatMessage m) => <String, Object?>{
   if (m.toolCallId != null) 'toolCallId': m.toolCallId,
   if (m.toolName != null) 'toolName': m.toolName,
   if (m.isError) 'isError': true,
+  if (m.providerContent != null) 'providerContent': m.providerContent!.toJson(),
 };
 
 AiChatMessage? agentMessageFromJson(Map<String, Object?> json) {
@@ -2115,9 +2142,16 @@ AiChatMessage? agentMessageFromJson(Map<String, Object?> json) {
               ),
             ),
       ];
+      final AiProviderContent? replay = AiProviderContent.fromJson(
+        json['providerContent'],
+      );
       return calls.isEmpty
-          ? AiChatMessage.assistant(content)
-          : AiChatMessage.assistantToolCalls(content, calls);
+          ? AiChatMessage.assistant(content, providerContent: replay)
+          : AiChatMessage.assistantToolCalls(
+              content,
+              calls,
+              providerContent: replay,
+            );
     case 'tool':
       return AiChatMessage.toolResult(
         toolCallId: json['toolCallId'] as String? ?? '',

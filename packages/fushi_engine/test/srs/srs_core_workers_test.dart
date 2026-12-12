@@ -11,6 +11,7 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:test/test.dart';
 
 import 'support/srs_test_storage.dart';
+import '../support/poll_until.dart';
 
 int _ping(SrsCore core) => 7;
 
@@ -179,12 +180,12 @@ void main() {
     expect(pool.debugLive(SrsCoreLane.query), cap);
     expect(await Future.wait(burst), everyElement(1));
     expect(pool.debugLive(SrsCoreLane.query), cap);
-    // 空闲满 300 ms：回收到一个（等定时器，最多 5 秒）。
-    final Stopwatch sw = Stopwatch()..start();
-    while (pool.debugLive(SrsCoreLane.query) > 1 &&
-        sw.elapsed < const Duration(seconds: 5)) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    }
+    // 空闲满 300 ms：回收到一个（等定时器）。
+    await pollUntil(
+      () => pool.debugLive(SrsCoreLane.query) <= 1,
+      reason: '空闲的 query worker 回收到一个',
+      interval: const Duration(milliseconds: 50),
+    );
     expect(pool.debugLive(SrsCoreLane.query), 1);
     // 留下的那个照常执行，不必重起。
     final int spawned = pool.debugSpawned;

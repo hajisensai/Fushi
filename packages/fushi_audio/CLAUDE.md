@@ -58,9 +58,9 @@
 ## 相关文件清单
 
 - `lib/fushi_audio.dart` -- 库入口
-- `lib/src/parsers/` -- 字幕解析器（8 个）
-- `lib/src/audiobook/` -- 有声书核心（控制器/仓库/模型，14 个文件）
-- `lib/src/matching/` -- 匹配与对齐（6 个文件）
+- `lib/src/parsers/` -- 字幕解析器
+- `lib/src/audiobook/` -- 有声书核心（仓库 / 模型）
+- `lib/src/matching/` -- 匹配与对齐
 
 ## 变更记录 (Changelog)
 

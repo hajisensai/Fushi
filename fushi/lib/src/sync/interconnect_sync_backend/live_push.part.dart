@@ -34,24 +34,44 @@ mixin _LivePushEndpoints
   Future<Map<String, RemoteMangaChapterState>?> getLiveMangaChapterProgress(
     String bookKey, {
     InterconnectHostPin? pin,
-  }) => _pinned(pin, () => _mangaChapterProgressRequest('GET', bookKey));
+  }) => _pinned(
+    pin,
+    () async => (await _mangaChapterProgressRequest('GET', bookKey))?.states,
+  );
 
   /// 钉住 [pin] 把本端较新的章 [states] 推给 host（`PUT` [kMangaChapterProgressPath]），host 按章
   /// LWW 合并后回合并后的全部章状态。404 → null（同 [getLiveMangaChapterProgress]）。只在同一本书的
-  /// GET 成功之后调：老 host 会把这条路径上的 PUT 当 WebDAV 写文件。
-  Future<Map<String, RemoteMangaChapterState>?> putLiveMangaChapterProgress(
+  /// GET 成功之后调，或 host 报了 `liveLibrary.progressOnlyMangaChapters` 之后：老 host 会把这条路径
+  /// 上的 PUT 当 WebDAV 写文件。
+  ///
+  /// [createProgressOnly] / [title]：host 书库里没有这部作品时请它建 progress-only 章记录（设计稿
+  /// 2026-11-28 §7），只对合格的在线源书架行发（`progressOnlyEligibleMangaChapters`）。host 记录数
+  /// 已满时回包带 [kLiveProgressOnlyLimitReachedKey]（[MangaChapterProgressPut.progressOnlyLimitReached]）。
+  Future<MangaChapterProgressPut?> putLiveMangaChapterProgress(
     String bookKey,
     Map<String, RemoteMangaChapterState> states, {
     InterconnectHostPin? pin,
+    bool createProgressOnly = false,
+    String title = '',
   }) => _pinned(
     pin,
-    () => _mangaChapterProgressRequest('PUT', bookKey, body: states),
+    () => _mangaChapterProgressRequest(
+      'PUT',
+      bookKey,
+      body: <String, Object?>{
+        ...encodeMangaChapterStates(states),
+        if (createProgressOnly) kLiveCreateProgressOnlyKey: true,
+        if (createProgressOnly && title.isNotEmpty)
+          kMangaChapterProgressTitleKey: title,
+      },
+    ),
   );
 
-  Future<Map<String, RemoteMangaChapterState>?> _mangaChapterProgressRequest(
+  /// 章状态端点的一次请求：404 / 405 → null，其余错误照抛；成功回 host 的章状态与「记录已满」标记。
+  Future<MangaChapterProgressPut?> _mangaChapterProgressRequest(
     String method,
     String bookKey, {
-    Map<String, RemoteMangaChapterState>? body,
+    Map<String, Object?>? body,
   }) async {
     await _resolvedForLive();
     final _HostRequest req = _request(
@@ -60,7 +80,7 @@ mixin _LivePushEndpoints
     );
     if (body != null) {
       req.setHeader('Content-Type', 'application/json; charset=utf-8');
-      req.add(utf8.encode(jsonEncode(encodeMangaChapterStates(body))));
+      req.add(utf8.encode(jsonEncode(body)));
     }
     final _HostReply res = await _send(req);
     if (res.statusCode == 404 || res.statusCode == 405) {
@@ -73,7 +93,13 @@ mixin _LivePushEndpoints
         serverReason: res.errorBody,
       );
     }
-    return res.decode((dynamic json) => decodeMangaChapterStates(json));
+    return res.decode(
+      (dynamic json) => (
+        states: decodeMangaChapterStates(json),
+        progressOnlyLimitReached:
+            json is Map && json[kLiveProgressOnlyLimitReachedKey] == true,
+      ),
+    );
   }
 
   /// 钉住 [pin] 读 host 视频播放位置（内容同 [remoteVideoPosition]）。

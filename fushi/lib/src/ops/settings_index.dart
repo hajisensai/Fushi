@@ -464,8 +464,7 @@ Map<String, SettingsIndexEntry> buildSettingsIndex(
   // 逃生口页面（Anki 设置页、媒体服务器配置页…）的条目：schema 树里没有，
   // 用同一套 item 类型在 ctl_settings_body_*.dart 里声明。
   for (final CtlBodyPage page in bodyPages ?? buildCtlBodyPages()) {
-    final bool pageVisible =
-        page.visible == null || safeVisible(() => page.visible!(context));
+    final bool pageVisible = safeVisible(() => page.isVisible(context));
     for (final SettingsItem item in page.items) {
       add(
         item,

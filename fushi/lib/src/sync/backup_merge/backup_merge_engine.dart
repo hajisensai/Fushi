@@ -7,6 +7,8 @@ import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:fushi/src/models/audio_source_config.dart' show AudioSourceKind;
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey, kWorkProfileSessionPrefKey;
+import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
+    show fushiSettingsTree, normalizeLegacySettingKey;
 import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart'
     show joinPrefTag, splitPrefTag;
@@ -48,6 +50,14 @@ import 'package:fushi_engine/media/video/strm_file.dart'
         isNetworkOnlyVideoPath,
         kNetworkStreamSchemes,
         kSourceLibrarySftpScheme;
+import 'package:fushi_engine/profile/combo/combo_rows.dart'
+    show ComboRole, decodeComboRows, kComboRoleKey;
+import 'package:fushi_engine/profile/combo/combo_share.dart'
+    show mergeComboProfileRows;
+import 'package:fushi_engine/profile/profile_document.dart'
+    show uniqueProfileNameAmong;
+import 'package:fushi_engine/profile/combo/settings_tree.dart'
+    show SettingKey, SettingsTree, kComboSyntheticCategory;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart'
     show AggregateMergeService;
 import 'package:fushi_engine/sync/collection_book_identity_index.dart'
@@ -573,8 +583,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
         await _mergeVideoProgress();
         await _mergeMangaChapterStates();
       }
-      // v105：Profile 先于统计并入——段 / 游玩会话按 Profile **名字**落到本机
-      // 同名 Profile，src 独有的 Profile 得先按名建出来，统计才有归属可落。
+      // v105：Profile 先于统计并入——段 / 游玩会话经 [_profileMapTable] 落到本机
+      // 对应的 Profile，src 独有的 Profile 得先建出来，统计才有归属可落。
       await _mergeProfilesAndChildren();
       if (_wants('statistics')) {
         await _mergeReadingStatistics();
@@ -660,6 +670,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
       await _target.dropScratch(BackupMergeScratchTable.gameMap);
       await _target.dropScratch(BackupMergeScratchTable.gameAmbiguous);
       await _target.dropScratch(BackupMergeScratchTable.sourceMap);
+      await _target.dropScratch(BackupMergeScratchTable.profileMap);
     });
   }
 
@@ -990,6 +1001,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// dropped at the end of [merge].
   static final String _gameMapTable = BackupMergeScratchTable.gameMap.sql;
 
+  /// TEMP table `(src_id, dst_id, is_new)`：src `profiles.id` → 本机对应的 Profile id
+  /// （[_buildProfileMap]）。Profile 的绑定、设置与统计归属都只经它落，不再各自按名字连。
+  static final String _profileMapTable = BackupMergeScratchTable.profileMap.sql;
+
   /// TEMP table `(src_id)` of the src games whose identity is ambiguous on this
   /// device ([GameIdentityAmbiguous]: no key hits exactly one local game, some
   /// key hits several — the user has the work in the library more than once).
@@ -1102,10 +1117,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// sessions whose game has no host on this device are skipped (never a
   /// dangling `game_id`).
   ///
-  /// v105：`profile_id` 经 [_profileMapJoin] 按 Profile 名落到本机 id；src 里没有
+  /// v105：`profile_id` 经 [_profileMapJoin] 落到本机对应 Profile 的 id；src 里没有
   /// 归属（0）的行落进当前激活 Profile。
   Future<void> _mergeGalgameSessions() async {
-    final String profileId = await _mappedProfileId('s', 'sp', 'tp');
+    final String profileId = await _mappedProfileId('pm');
     await _target.write(
       BackupMergeTable.galgameSessions,
       'INSERT INTO galgame_sessions '
@@ -1114,26 +1129,25 @@ class BackupMergeEngine extends BackupMergePreviewer {
       '$profileId '
       'FROM $_srcAlias.galgame_sessions AS s '
       'JOIN $_gameMapTable AS m ON m.src_id = s.game_id '
-      '${_profileMapJoin('s', 'sp', 'tp')}'
+      '${_profileMapJoin('s', 'pm')}'
       'WHERE NOT EXISTS (SELECT 1 FROM galgame_sessions AS t '
       'WHERE t.game_id = m.dst_id AND t.start_ms = s.start_ms '
       'AND t.end_ms = s.end_ms)',
     );
   }
 
-  /// v105：把 src 行（别名 [s]，列 `profile_id`）的 Profile 经名字映射到本机
-  /// `profiles.id` 的 LEFT JOIN 片段：src profiles 别名 [sp]、本机 profiles 别名
-  /// [tp]。src 里 profile_id = 0 / Profile 已删的行两侧都 NULL。
-  String _profileMapJoin(String s, String sp, String tp) =>
-      'LEFT JOIN $_srcAlias.profiles AS $sp ON $sp.id = $s.profile_id '
-      'LEFT JOIN profiles AS $tp ON $tp.name = $sp.name ';
+  /// v105：把 src 行（别名 [s]，列 `profile_id`）的 Profile 经 [_profileMapTable]
+  /// 映射到本机 `profiles.id` 的 LEFT JOIN 片段（映射表别名 [pm]）。src 里
+  /// profile_id = 0 / Profile 已删 / 合并后被删掉的孤儿匿名组合的行 [pm] 侧为 NULL。
+  static String _profileMapJoin(String s, String pm) =>
+      'LEFT JOIN $_profileMapTable AS $pm ON $pm.src_id = $s.profile_id ';
 
-  /// v105：配合 [_profileMapJoin] 的目标 profile_id 表达式——映射到了用本机同名
-  /// Profile，否则落当前激活 Profile（`_mergeProfilesAndChildren` 已先按名建出
-  /// src 独有的 Profile，所以只有 src 无归属的行会走兜底）。
-  Future<String> _mappedProfileId(String s, String sp, String tp) async {
+  /// v105：配合 [_profileMapJoin] 的目标 profile_id 表达式——映射到了用映射的本机
+  /// Profile，否则落当前激活 Profile（`_mergeProfilesAndChildren` 已先建出 src 独有的
+  /// Profile，所以只有 src 无归属的行会走兜底）。
+  Future<String> _mappedProfileId(String pm) async {
     final int active = await _target.resolveActiveProfileId();
-    return 'COALESCE($tp.id, $active)';
+    return 'COALESCE($pm.dst_id, $active)';
   }
 
   /// SQL fragment (src alias [s]) resolving a `media_kind`/`media_key` pair to
@@ -1936,15 +1950,15 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 对应游戏；没有宿主的游戏行跳过（不造悬空键）。
   /// 旧备份（v92 前）没有这两张表：ATTACH 前已迁到当前 schema，两侧必有表。
   ///
-  /// v105：段与碑都带 `profile_id`，经 [_profileMapJoin] 按 Profile 名落到本机
+  /// v105：段与碑都带 `profile_id`，经 [_profileMapJoin] 落到本机对应 Profile 的
   /// id（src 无归属的落当前激活 Profile）；LWW 覆盖**不改**已有段的归属（与 DAO
   /// `upsertStudySegmentsIfNewer` 同律）；碑只压同 Profile 的段。
   Future<void> _mergeStudySegments() async {
     final String key = _mappedMediaKey('s', 'm');
     final String join = _gameMapJoin('s', 'm');
     final String hasHost = _hasHost('s', 'm');
-    final String profileJoin = _profileMapJoin('s', 'sp', 'tp');
-    final String profileId = await _mappedProfileId('s', 'sp', 'tp');
+    final String profileJoin = _profileMapJoin('s', 'pm');
+    final String profileId = await _mappedProfileId('pm');
     // 只补缺：不引入源库的删除碑（会删掉本机既有段）。
     if (!_fillMissingOnly) {
       // 几个 src 游戏可能映射到同一个本机游戏 → 同 (profile, kind, key) 多条碑，取最新
@@ -2095,58 +2109,319 @@ class BackupMergeEngine extends BackupMergePreviewer {
     );
   }
 
-  /// Profiles UNION by name (device keeps its own profile + id on a name clash),
-  /// then the three child tables with src profile_id REMAPPED to the target id
-  /// resolved by profile name (necessary because Profiles.id is autoincrement --
-  /// FK children would otherwise dangle / cross).
+  /// 每份 src Profile 的 `profile_settings` 落到 [_profileMapTable] 映射到的本机那份（组合阶段 6 的备份合并规则，设计
+  /// `docs/specs/2026-11-23-combo-settings-tree-design.md` §4.4，规则本体在引擎
+  /// [mergeComboProfileRows]）：本机默认组合保持默认；对端的默认组合 / 整份快照按本机默认组合
+  /// diff 成普通组合；两边同名的组合单独设置的叶子取并集、都拆了的叶子整组以本机为准（叶子是
+  /// 原子的，不逐键混拼）；对端的共享复习库指针不带进来。本机还不是组合格式（迁移前）时照旧
+  /// 「本机有的键保留、缺的键补」。映射到合并时新建的那份（`is_new`）按本机没有对应的落。
+  ///
+  /// 本机默认组合的值取它的行（它是激活配置时行是上次切走 / 快照时的值）：只用来判对端哪些
+  /// 叶子与本机默认不同，不改本机任何设置值。
+  Future<void> _mergeProfileSettings() async {
+    final SettingsTree tree = fushiSettingsTree;
+    final Map<int, Map<SettingKey, String>> srcRows =
+        <int, Map<SettingKey, String>>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT profile_id, category, "key", "value" '
+              'FROM $_srcAlias.profile_settings',
+            )
+            .get()) {
+      (srcRows[r.read<int>('profile_id')] ??=
+          <SettingKey, String>{})[SettingKey(
+        r.read<String>('category'),
+        r.read<String>('key'),
+      )] = r.read<String>(
+        'value',
+      );
+    }
+    int? localDefaultId;
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT profile_id FROM profile_settings '
+              'WHERE category = ? AND "key" = ? AND "value" = ?',
+              variables: <Variable<Object>>[
+                Variable<String>(kComboSyntheticCategory),
+                Variable<String>(kComboRoleKey),
+                Variable<String>(ComboRole.defaults.wire),
+              ],
+            )
+            .get()) {
+      final int id = r.read<int>('profile_id');
+      if (localDefaultId == null || id < localDefaultId) localDefaultId = id;
+    }
+    final bool comboWorld = localDefaultId != null;
+    Future<Map<SettingKey, String>> localRowsOf(int id) async =>
+        _normalizedProfileRows(<SettingKey, String>{
+          for (final QueryRow r
+              in await _target
+                  .select(
+                    'SELECT category, "key", "value" FROM profile_settings '
+                    'WHERE profile_id = ?',
+                    variables: <Variable<Object>>[Variable<int>(id)],
+                  )
+                  .get())
+            SettingKey(r.read<String>('category'), r.read<String>('key')): r
+                .read<String>('value'),
+        }, comboWorld: comboWorld);
+    final Map<SettingKey, String>? localDefaultValues = localDefaultId == null
+        ? null
+        : decodeComboRows(tree, await localRowsOf(localDefaultId)).values;
+
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT m.src_id, m.dst_id, m.is_new, s.uid '
+              'FROM $_profileMapTable AS m '
+              'JOIN $_srcAlias.profiles AS s ON s.id = m.src_id',
+            )
+            .get()) {
+      final int targetId = r.read<int>('dst_id');
+      final Map<SettingKey, String>? merged = mergeComboProfileRows(
+        tree: tree,
+        local: r.read<int>('is_new') != 0 ? null : await localRowsOf(targetId),
+        incoming: _normalizedProfileRows(
+          srcRows[r.read<int>('src_id')] ?? const <SettingKey, String>{},
+          comboWorld: comboWorld,
+        ),
+        incomingUid: r.readNullable<String>('uid'),
+        localDefaultValues: localDefaultValues,
+      );
+      if (merged == null) continue;
+      await _target.write(
+        BackupMergeTable.profileSettings,
+        'DELETE FROM profile_settings WHERE profile_id = ?',
+        args: <Object?>[targetId],
+      );
+      for (final MapEntry<SettingKey, String> e in merged.entries) {
+        await _target.write(
+          BackupMergeTable.profileSettings,
+          'INSERT INTO profile_settings (profile_id, category, "key", "value") '
+          'VALUES (?, ?, ?, ?)',
+          args: <Object?>[targetId, e.key.category, e.key.key, e.value],
+        );
+      }
+    }
+  }
+
+  /// 组合格式的库里，存量快照的旧 category（`dictionary` / `reader`）换成今天落到的 pref 键再比较
+  /// （与 `ComboRepository.rowsOf` 同一映射，撞键时新式行优先）；迁移前的库原样保留行。
+  static Map<SettingKey, String> _normalizedProfileRows(
+    Map<SettingKey, String> rows, {
+    required bool comboWorld,
+  }) {
+    if (!comboWorld) return rows;
+    final Map<SettingKey, String> modern = <SettingKey, String>{};
+    final Map<SettingKey, String> legacy = <SettingKey, String>{};
+    for (final MapEntry<SettingKey, String> e in rows.entries) {
+      final SettingKey k = normalizeLegacySettingKey(e.key);
+      (identical(k, e.key) ? modern : legacy)[k] = e.value;
+    }
+    return <SettingKey, String>{...legacy, ...modern};
+  }
+
+  /// Profile 与三张绑定表并入：先由 [_buildProfileMap] 定下每份 src Profile 落到本机哪份（需要
+  /// 新建的先建出来），设置与绑定再一律经 [_profileMapTable] 换成本机 id（Profiles.id 是自增的，
+  /// 不换的话子表会悬空 / 串到别的 Profile 上）。
   Future<void> _mergeProfilesAndChildren() async {
-    await _target.write(
-      BackupMergeTable.profiles,
-      'INSERT INTO profiles (name, created_at, updated_at) '
-      'SELECT name, created_at, updated_at FROM $_srcAlias.profiles AS s '
-      'WHERE NOT EXISTS (SELECT 1 FROM profiles AS t WHERE t.name = s.name)',
-    );
-    await _target.write(
-      BackupMergeTable.profileSettings,
-      'INSERT INTO profile_settings (profile_id, category, "key", "value") '
-      'SELECT tp.id, sps.category, sps."key", sps."value" '
-      'FROM $_srcAlias.profile_settings AS sps '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = sps.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
-      'WHERE NOT EXISTS (SELECT 1 FROM profile_settings AS m '
-      'WHERE m.profile_id = tp.id AND m.category = sps.category '
-      'AND m."key" = sps."key")',
-    );
+    await _buildProfileMap();
+    await _mergeProfileSettings();
     await _target.write(
       BackupMergeTable.mediaTypeProfiles,
       'INSERT INTO media_type_profiles (media_type, profile_id) '
-      'SELECT smtp.media_type, tp.id '
+      'SELECT smtp.media_type, pm.dst_id '
       'FROM $_srcAlias.media_type_profiles AS smtp '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = smtp.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
+      'JOIN $_profileMapTable AS pm ON pm.src_id = smtp.profile_id '
       'WHERE NOT EXISTS (SELECT 1 FROM media_type_profiles AS m '
       'WHERE m.media_type = smtp.media_type)',
     );
     await _target.write(
       BackupMergeTable.bookProfiles,
       'INSERT INTO book_profiles (book_key, profile_id) '
-      'SELECT sbp.book_key, tp.id '
+      'SELECT sbp.book_key, pm.dst_id '
       'FROM $_srcAlias.book_profiles AS sbp '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = sbp.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
+      'JOIN $_profileMapTable AS pm ON pm.src_id = sbp.profile_id '
       'WHERE NOT EXISTS (SELECT 1 FROM book_profiles AS m '
       'WHERE m.book_key = sbp.book_key)',
     );
     await _target.write(
       BackupMergeTable.languageProfiles,
       'INSERT INTO language_profiles (language_tag, profile_id) '
-      'SELECT slp.language_tag, tp.id '
+      'SELECT slp.language_tag, pm.dst_id '
       'FROM $_srcAlias.language_profiles AS slp '
-      'JOIN $_srcAlias.profiles AS sp ON sp.id = slp.profile_id '
-      'JOIN profiles AS tp ON tp.name = sp.name '
+      'JOIN $_profileMapTable AS pm ON pm.src_id = slp.profile_id '
       'WHERE NOT EXISTS (SELECT 1 FROM language_profiles AS m '
       'WHERE m.language_tag = slp.language_tag)',
     );
+    await _dropUnboundWorkLocalCombos();
+  }
+
+  /// 建 [_profileMapTable]：每份 src Profile 对上本机哪份，对不上的按名字新建（重名加后缀）。
+  ///
+  /// * 作品上的匿名组合（`role = work_local`）**不按名字对**——它的名字只是建它时取的显示名，
+  ///   两部不同作品的匿名组合完全可能同名。它按自己挂的作品（`book_profiles.book_key`）对：本机
+  ///   同一部作品挂着匿名组合就是同一份（设置按叶子规则合并），否则新建一份（与本机同名时改名
+  ///   去重）。新建的那份所挂作品在本机已挂别的组合时绑定落空，由 [_dropUnboundWorkLocalCombos]
+  ///   删掉。
+  /// * 其它 Profile（命名组合、默认组合、迁移前的存量快照）照旧按名字对上本机同名的那份；
+  ///   同名的只有本机的匿名组合时不并进去（同样新建、改名去重），不把一部作品的匿名组合变成
+  ///   别处也在用的组合。
+  Future<void> _buildProfileMap() async {
+    await _target.createScratch(BackupMergeScratchTable.profileMap);
+    String roleJoin(String settingsTable) =>
+        'LEFT JOIN $settingsTable AS r ON r.profile_id = p.id '
+        'AND r.category = ? AND r."key" = ? ';
+    final List<Variable<Object>> roleVars = <Variable<Object>>[
+      Variable<String>(kComboSyntheticCategory),
+      Variable<String>(kComboRoleKey),
+    ];
+    final String workLocal = ComboRole.workLocal.wire;
+
+    final Set<String> takenNames = <String>{};
+    final Map<String, int> localNamedIdByName = <String, int>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT p.id, p.name, r."value" AS role FROM profiles AS p '
+              '${roleJoin('profile_settings')}',
+              variables: roleVars,
+            )
+            .get()) {
+      final String name = r.read<String>('name');
+      takenNames.add(name);
+      if (r.readNullable<String>('role') != workLocal) {
+        localNamedIdByName[name] = r.read<int>('id');
+      }
+    }
+    final Map<String, int> localWorkLocalIdByBook = <String, int>{
+      for (final QueryRow r
+          in await _target
+              .select(
+                'SELECT b.book_key, b.profile_id FROM book_profiles AS b '
+                'JOIN profile_settings AS r ON r.profile_id = b.profile_id '
+                'AND r.category = ? AND r."key" = ? AND r."value" = ?',
+                variables: <Variable<Object>>[
+                  ...roleVars,
+                  Variable<String>(workLocal),
+                ],
+              )
+              .get())
+        r.read<String>('book_key'): r.read<int>('profile_id'),
+    };
+    final Map<int, List<String>> srcBooksOf = <int, List<String>>{};
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT book_key, profile_id FROM $_srcAlias.book_profiles '
+              'ORDER BY book_key',
+            )
+            .get()) {
+      (srcBooksOf[r.read<int>('profile_id')] ??= <String>[]).add(
+        r.read<String>('book_key'),
+      );
+    }
+
+    for (final QueryRow r
+        in await _target
+            .select(
+              'SELECT p.id, p.name, p.created_at, p.updated_at, '
+              'r."value" AS role FROM $_srcAlias.profiles AS p '
+              '${roleJoin('$_srcAlias.profile_settings')}'
+              'ORDER BY p.id',
+              variables: roleVars,
+            )
+            .get()) {
+      final int srcId = r.read<int>('id');
+      final String name = r.read<String>('name');
+      int? dstId;
+      if (r.readNullable<String>('role') == workLocal) {
+        for (final String book in srcBooksOf[srcId] ?? const <String>[]) {
+          dstId = localWorkLocalIdByBook[book];
+          if (dstId != null) break;
+        }
+      } else {
+        dstId = localNamedIdByName[name];
+      }
+      final bool isNew = dstId == null;
+      if (dstId == null) {
+        final String landed = uniqueProfileNameAmong(takenNames, name);
+        takenNames.add(landed);
+        await _target.write(
+          BackupMergeTable.profiles,
+          'INSERT INTO profiles (name, created_at, updated_at) '
+          'VALUES (?, ?, ?)',
+          args: <Object?>[
+            landed,
+            r.read<int>('created_at'),
+            r.read<int>('updated_at'),
+          ],
+        );
+        dstId =
+            (await _target
+                    .select(
+                      'SELECT id FROM profiles WHERE name = ?',
+                      variables: <Variable<Object>>[Variable<String>(landed)],
+                    )
+                    .getSingle())
+                .read<int>('id');
+      }
+      await _target.write(
+        BackupMergeScratchTable.profileMap,
+        'INSERT INTO $_profileMapTable (src_id, dst_id, is_new) '
+        'VALUES (?, ?, ?)',
+        args: <Object?>[srcId, dstId, if (isNew) 1 else 0],
+      );
+    }
+  }
+
+  /// 作品上直接拆出的匿名组合（`role = work_local`）只靠绑定存在：它不进配置列表
+  /// （引擎 `listedComboProfiles`），没有绑定就看不见也删不掉。三张绑定表都按「本机已有的路由键为准」
+  /// 合并，对端那份所挂的作品在本机已挂别的组合时它就落空——绑定合完后，没有任何绑定行引用的
+  /// 匿名组合一并删掉（与 `ProfileRepository` 撤绑时删孤儿同一判据；在合并事务里，排在经
+  /// [_profileMapTable] 落统计之前，删掉的那份同时移出映射表）。
+  Future<void> _dropUnboundWorkLocalCombos() async {
+    final List<int> orphans = <int>[
+      for (final QueryRow r
+          in await _target
+              .select(
+                'SELECT ps.profile_id FROM profile_settings AS ps '
+                'WHERE ps.category = ? AND ps."key" = ? AND ps."value" = ? '
+                'AND NOT EXISTS (SELECT 1 FROM book_profiles AS b '
+                'WHERE b.profile_id = ps.profile_id) '
+                'AND NOT EXISTS (SELECT 1 FROM media_type_profiles AS m '
+                'WHERE m.profile_id = ps.profile_id) '
+                'AND NOT EXISTS (SELECT 1 FROM language_profiles AS l '
+                'WHERE l.profile_id = ps.profile_id)',
+                variables: <Variable<Object>>[
+                  Variable<String>(kComboSyntheticCategory),
+                  Variable<String>(kComboRoleKey),
+                  Variable<String>(ComboRole.workLocal.wire),
+                ],
+              )
+              .get())
+        r.read<int>('profile_id'),
+    ];
+    for (final int id in orphans) {
+      await _target.write(
+        BackupMergeTable.profileSettings,
+        'DELETE FROM profile_settings WHERE profile_id = ?',
+        args: <Object?>[id],
+      );
+      await _target.write(
+        BackupMergeTable.profiles,
+        'DELETE FROM profiles WHERE id = ?',
+        args: <Object?>[id],
+      );
+      // 映射到它的 src Profile 名下的统计改落兜底（当前激活 Profile），不挂到删掉的 id 上。
+      await _target.write(
+        BackupMergeScratchTable.profileMap,
+        'DELETE FROM $_profileMapTable WHERE dst_id = ?',
+        args: <Object?>[id],
+      );
+    }
   }
 
   /// Bookmarks dedupe-union by {book_uid, section_index, norm_char_offset,
@@ -2953,6 +3228,8 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       // host 替别的 client 记的进度。
       'progress_only_books',
       'progress_only_positions',
+      'progress_only_manga_series',
+      'progress_only_manga_chapters',
       // v153：服务器托管词典的本机目录。键含本机配对的 hostId（老配对是本机记的服务器
       // 地址），目录列由本机刷新建立；顺序 / 开关随配置快照走，不靠备份合并。
       'remote_dictionary_metadata',

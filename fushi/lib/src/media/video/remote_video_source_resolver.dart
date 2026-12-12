@@ -1,6 +1,7 @@
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/jellyfin_library_scope.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart';
 import 'package:fushi/src/sync/own_library_remote_sources.dart';
@@ -88,11 +89,7 @@ Future<List<RemoteVideoSource>> resolveVisibleRemoteVideoSources({
 Future<RemoteVideoClient?> resolveInterconnectVideoClient({
   required FushiDatabase database,
 }) async {
-  final SyncRepository syncRepo = SyncRepository(database);
-  if (!await syncRepo.isInterconnectEnabled()) return null;
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-  if (!await backend.restoreAuth(syncRepo)) return null;
-  return backend;
+  return authenticatedInterconnectClient(SyncRepository(database));
 }
 
 /// 云盘分支（多端库联合视图 §2.2/§2.6）：把 `resolveSyncBackend` 的产物（含解混淆

@@ -9,6 +9,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_task_board.dart' show resetSyncTasksForTest;
 import 'package:fushi_core/fushi_core.dart';
+import 'interconnect_role_fixture.dart';
 
 /// BUG-1569 守卫：互联自动同步触发层的三处生命周期缺口。
 ///
@@ -109,9 +110,10 @@ void main() {
       );
       final int deadPort = dead.port;
       await dead.close();
-      await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: 'http://127.0.0.1:$deadPort'),
-      ]);
+      await becomeInterconnectClient(
+        repo,
+        hostUrl: 'http://127.0.0.1:$deadPort',
+      );
       await repo.applyManualFushiClientToken('tok');
 
       Future<SyncOutcomeReason> runOnce() async {
@@ -173,9 +175,10 @@ void main() {
       );
       final int deadPort = dead.port;
       await dead.close();
-      await repo.setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(url: 'http://127.0.0.1:$deadPort'),
-      ]);
+      await becomeInterconnectClient(
+        repo,
+        hostUrl: 'http://127.0.0.1:$deadPort',
+      );
       await repo.applyManualFushiClientToken('tok');
       return (db, work);
     }

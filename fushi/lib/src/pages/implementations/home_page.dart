@@ -4,13 +4,17 @@ import 'dart:io';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show showInterconnectUnreachableNotice;
 import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/app_model.dart'
     show
+        appProvider,
         appUpdatesProvider,
         dictionaryLookupProvider,
+        interconnectNetworkCheckServicesProvider,
         localAudioProvider,
         syncHostProvider;
 import 'package:material_ui/material_ui.dart';
@@ -837,6 +841,8 @@ class _HomePageState extends BasePageState<HomePage>
       // 启动期：用户最想知道「我不在的时候更新了什么」的时刻就是刚打开应用。
       // 各域自己的到期判据挡住频繁重启造成的重复请求。
       ref.read(appUpdatesProvider).startUpdateChecks();
+      // 自动备份与更新检查同一个时机起：首页已就绪，第一次到期检查挂在空闲任务上。
+      ref.read(appProvider).startAutoBackup();
       // 在线漫画章节下载 worker（设计稿 2026-09-12 §4）：复位上次进程死亡留下的
       // running 行并续跑队列。放在这里而不是 initialise()：完成钩子的自动 OCR 要
       // 从 navigator 的 context 装配引擎，HomePage 就绪之前拿不到。
@@ -3115,6 +3121,15 @@ class _HomePageState extends BasePageState<HomePage>
     if (!context.mounted) return;
     switch (execution) {
       case final DownloadExecutionUnreachable unreachable:
+        if (unreachable.failure == InterconnectHostFailure.unreachable) {
+          showInterconnectUnreachableNotice(
+            context,
+            downloadExecutionUnreachableMessage(unreachable),
+            services: ref.read(interconnectNetworkCheckServicesProvider),
+            hostUrl: unreachable.url,
+          );
+          return;
+        }
         _showVideoDiscoveryMessage(
           context,
           downloadExecutionUnreachableMessage(unreachable),
@@ -3210,18 +3225,29 @@ class _HomePageState extends BasePageState<HomePage>
         :final InterconnectHostFailure failure,
         :final String label,
         :final int? statusCode,
+        :final InterconnectHostRef host,
       ):
         client.dispose();
+        if (failure == InterconnectHostFailure.unreachable) {
+          // 连不上：带「检测网络」直达检测页并定位到这台设备。
+          if (context.mounted) {
+            showInterconnectUnreachableNotice(
+              context,
+              t.download_execution_host_unreachable,
+              services: ref.read(interconnectNetworkCheckServicesProvider),
+              hostUrl: host.anchorUrl,
+            );
+          }
+          return;
+        }
         // 凭据 / 证书 / 配对 / 版本这类用户能动手解决的，说出具体原因。
         _showVideoDiscoveryMessage(
           context,
-          failure == InterconnectHostFailure.unreachable
-              ? t.download_execution_host_unreachable
-              : interconnectHostFailureLine(
-                  failure,
-                  device: label,
-                  statusCode: statusCode,
-                ),
+          interconnectHostFailureLine(
+            failure,
+            device: label,
+            statusCode: statusCode,
+          ),
         );
     }
   }

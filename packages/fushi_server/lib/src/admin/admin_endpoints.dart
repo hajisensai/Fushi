@@ -926,11 +926,14 @@ abstract final class AdminEndpoints {
     // 两个 `:段`，按段匹配、逐段解码（key 里的 `/` 由调用方编码成 %2F）。
     paths: CtlPathStyle.segments,
     summary:
-        'Delete one progress-only record (kind: book / audiobook / video).',
+        'Delete one progress-only record (kind: book / audiobook / video / '
+        'manga_chapters).',
     params: <OpParam>[
       OpParam.string(
         'kind',
-        description: 'Record kind: book, audiobook or video (path segment).',
+        description:
+            'Record kind: book, audiobook, video or manga_chapters (an '
+            'online-source manga series with all its chapters; path segment).',
         required: true,
         inPath: true,
       ),

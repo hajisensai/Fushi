@@ -117,6 +117,57 @@ void main() {
       );
     });
   });
+  group('suites --exclude-tags leaves nothing of', () {
+    test('the library tags are the leading @Tags strings, every one', () {
+      expect(
+        distSuiteLibraryTags(
+          "$_tags(<String>['$_goldenTag', 'slow'])\nlibrary;\nvoid main() {}\n",
+        ),
+        <String>{_goldenTag, 'slow'},
+      );
+      // A test's own `tags:` and text in a string are no library tag.
+      expect(
+        distSuiteLibraryTags(
+          "// $_tags(['$_goldenTag'])\nvoid main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      '--exclude-tags / -x / =: a plain list; a selector excludes no tag',
+      () {
+        expect(
+          distExcludedTags(<String>['--exclude-tags', _goldenTag]),
+          <String>{_goldenTag},
+        );
+        expect(distExcludedTags(<String>['-x', 'a,b']), <String>{'a', 'b'});
+        expect(distExcludedTags(<String>['--exclude-tags=golden']), <String>{
+          _goldenTag,
+        });
+        expect(distExcludedTags(<String>['--exclude-tags', 'a && b']), isEmpty);
+        expect(distExcludedTags(<String>['--tags', _goldenTag]), isEmpty);
+        expect(distExcludedTags(const <String>[]), isEmpty);
+      },
+    );
+
+    test('a suite is excluded whole only by a tag of its library', () {
+      const String golden =
+          "$_tags(<String>['$_goldenTag'])\nlibrary;\nvoid main() {}\n";
+      expect(distSuiteExcludedWhole(golden, <String>{_goldenTag}), isTrue);
+      expect(distSuiteExcludedWhole(golden, <String>{}), isFalse);
+      expect(distSuiteExcludedWhole(golden, <String>{'slow'}), isFalse);
+      // One test tagged: the rest of the suite still runs.
+      expect(
+        distSuiteExcludedWhole(
+          "void main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+          <String>{_goldenTag},
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('scanSuiteRequirement', () {
     test('no gate: anywhere', () {
       final SuiteRequirement r = scanSuiteRequirement('void main() {}');

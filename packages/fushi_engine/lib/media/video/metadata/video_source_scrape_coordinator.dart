@@ -51,6 +51,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/metadata/zero_based_episode_alignment.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show hasCanonicalVideoMetadataIdentity;
@@ -1275,7 +1276,11 @@ class VideoSourceScrapeCoordinator
           if (notify != null) {
             try {
               await notify(
-                VideoScrapedWorkNotice(work: localWork, metadata: metadata),
+                VideoScrapedWorkNotice(
+                  work: localWork,
+                  metadata: metadata,
+                  episodeOverrides: resolved.episodeOverrides,
+                ),
               );
             } on VideoSourceScrapeCancelled {
               rethrow;
@@ -2074,10 +2079,16 @@ class VideoSourceScrapeCoordinator
     );
     // 按集展开 / 跨盘的原盘作品：集号就是成员在盘合集里的顺序（盘序 × 盘内集序），
     // 成员文件名（`00001.p03.mpls`）不携带集号。识别词偏移照旧可以再盖上去。
+    final Map<String, (int, int)> discOverrides = discOrdinalEpisodeOverrides(
+      localWork,
+    );
+    final Map<String, (int, int)> identifierOverrides =
+        _identifierEpisodeOverrides(localWork, identifierOffsets);
     Map<String, (int, int)> episodeOverrides = <String, (int, int)>{
-      ...discOrdinalEpisodeOverrides(localWork),
-      ..._identifierEpisodeOverrides(localWork, identifierOffsets),
+      ...discOverrides,
+      ...identifierOverrides,
     };
+    final Set<String> anidbLockedMembers = <String>{};
     // 多季一张卡（设计稿 B）：MAL 一个 id 只是一季。本地合集含多季（季目录 /
     // 绝对集号）时，用 Fribb 同一 TMDB 剧的季条目序列把各季映射到各自 MAL id
     // 逐季抓分集，绝对集号经 anime-relations 重定向；卡片仍是这一个合集。
@@ -2229,6 +2240,7 @@ class VideoSourceScrapeCoordinator
             );
             if (epno == null || key == null) continue;
             if (filled.ratings.containsKey((key.$1, epno))) {
+              anidbLockedMembers.add(member.bookUid);
               episodeOverrides = <String, (int, int)>{
                 ...episodeOverrides,
                 member.bookUid: (key.$1, epno),
@@ -2326,12 +2338,43 @@ class VideoSourceScrapeCoordinator
           skipMembers: userVerified.keys.toSet(),
         );
         episodeOverrides = applied.overrides;
+        for (final String uid in applied.xrefs.keys) {
+          if (applied.overrides.containsKey(uid)) {
+            anidbLockedMembers.add(uid);
+          }
+        }
         anidbXrefs = <String, AnidbEpisodeXref>{
           ...anidbXrefs,
           ...applied.xrefs,
         };
         anidbAdditional = applied.additional;
       }
+    }
+    final Set<String> zeroBasedLocked = <String>{
+      ...discOverrides.keys,
+      ...identifierOverrides.keys,
+      ...anidbLockedMembers,
+      ...userVerified.keys,
+    };
+    final Set<(int, int)> zeroBasedReserved = <(int, int)>{
+      for (final String uid in zeroBasedLocked)
+        if (episodeOverrides[uid] case final (int, int) key) key,
+      for (final VideoEpisodeBindingOverrideRow row in userVerified.values)
+        (row.seasonNumber, row.episodeNumber),
+    };
+    final Map<String, (int, int)> zeroBasedOverrides =
+        resolveZeroBasedEpisodeOverrides(
+          members: localWork.members,
+          metadata: metadata,
+          existingOverrides: episodeOverrides,
+          lockedMembers: zeroBasedLocked,
+          reservedKeys: zeroBasedReserved,
+        );
+    if (zeroBasedOverrides.isNotEmpty) {
+      episodeOverrides = <String, (int, int)>{
+        ...episodeOverrides,
+        ...zeroBasedOverrides,
+      };
     }
     if (userVerified.isNotEmpty) {
       episodeOverrides = <String, (int, int)>{
@@ -6456,13 +6499,21 @@ extension _FirstOrNull<T> on Iterable<T> {
 /// 刻意只带这两样：消费方要什么（补字幕 / 推送通知 / 统计）自己从这两个对象里
 /// 取，协调器不预先替它们裁剪。
 class VideoScrapedWorkNotice {
-  const VideoScrapedWorkNotice({required this.work, required this.metadata});
+  const VideoScrapedWorkNotice({
+    required this.work,
+    required this.metadata,
+    this.episodeOverrides = const <String, (int, int)>{},
+  });
 
   /// 本地作品（`work.members` 是这次涉及的 `VideoBookRow`，可能多集）。
   final VideoSourceScrapeWork work;
 
   /// 刮出来的规范元数据（含 ids / seasons / episodes / runtimeMinutes）。
   final VideoMetadataWork metadata;
+
+  /// 本轮刮削最终生效的分集覆盖（`bookUid -> (season, episode)`），供下游消费方
+  /// （如自动补字幕）与分集绑定保持同一套季集口径。
+  final Map<String, (int, int)> episodeOverrides;
 }
 
 /// 单元形态从哪来；决定离线标题命中能不能改形态。

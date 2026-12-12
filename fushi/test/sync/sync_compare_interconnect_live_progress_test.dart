@@ -27,6 +27,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+import 'interconnect_role_fixture.dart';
 import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// BUG-2506：互联通道的冲突对比弹窗此前只看 host 上的 WebDAV 文件箱
@@ -419,6 +420,7 @@ void main() {
     addTearDown(db.close);
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
+    await becomeInterconnectClient(SyncRepository(db));
     await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
     await db.seedAudiobookPosition('BookA', 4000);
     await db.seedAudiobookPositionStamp('BookA', 2000);
@@ -477,6 +479,7 @@ void main() {
     addTearDown(db.close);
     final EpubBookRow book = await _seedBook(db, 'BookA');
     await _seedPosition(db, book.uid, norm: 3000, updatedAt: 1000);
+    await becomeInterconnectClient(SyncRepository(db));
     await SyncRepository(db).setInterconnectSyncStatsEnabled(true);
     await db.setMiningCount(
       sourceType: 'book',

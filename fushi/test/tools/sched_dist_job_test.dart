@@ -418,6 +418,48 @@ void main() {
     }
   });
 
+  group('test plan', () {
+    test('a suite --exclude-tags leaves nothing of is not planned '
+        '(2026-12-09: the golden suites "produced no events" and failed '
+        'their batch)', () {
+      makeRepo();
+      File('$repo/packages/demo/test/g_test.dart').writeAsStringSync(
+        // Split so the golden-location guard's grep does not take this
+        // test file for a golden suite.
+        '@Ta'
+        "gs(<String>['gold"
+        "en'])\nlibrary;\nvoid main() {}\n",
+      );
+      SchedTestPlan plan(List<String> flutterArgs) => planSchedTest(
+        SchedTestJobSpec(
+          repoRoot: repo,
+          package: 'packages/demo',
+          flutterArgs: flutterArgs,
+          localBookMb: 4000,
+          localCapMb: 8000,
+          label: 'flutter test (demo)',
+          outputDir: '$repo/run',
+        ),
+      );
+      final SchedTestPlan excluding = plan(<String>[
+        '--exclude-tags',
+        'golden',
+      ]);
+      expect(excluding.excluded, <String>['test/g_test.dart']);
+      expect(
+        excluding.units.map((DistUnit u) => u.path),
+        isNot(contains('test/g_test.dart')),
+      );
+      expect(excluding.units, hasLength(4));
+      final SchedTestPlan all = plan(const <String>[]);
+      expect(all.excluded, isEmpty);
+      expect(
+        all.units.map((DistUnit u) => u.path),
+        contains('test/g_test.dart'),
+      );
+    });
+  });
+
   group('test jobs', () {
     test('local batches are worktree-exclusive, held under the worktree '
         'lock (2026-11-30: they were neither)', () async {

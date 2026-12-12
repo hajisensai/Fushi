@@ -26,8 +26,6 @@ import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart'
-    show isSettingsDestinationVisible;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/settings/audio_sources_cli.dart'
@@ -116,12 +114,11 @@ SettingsSegmentedItem<AfterMiningPopupAction> _afterMiningPopupItem(
     video: module == ModuleId.video
         ? const VideoPlacement(group: VideoGroup.controls, order: 40)
         : null,
-    visible: (SettingsContext settingsContext) {
-      final ModuleVisibility modules =
-          settingsContext.appModel.moduleVisibility;
-      return modules.isEnabled(ModuleId.cardCreation) &&
-          (module == ModuleId.lookup || modules.isEnabled(module));
-    },
+    // 制卡模块关着就不会制卡（制卡入口的总闸读同一个模块开关），所在模块关着它的页面也打不开。
+    requiresModules: <ModuleId>[
+      ModuleId.cardCreation,
+      if (module != ModuleId.lookup) module,
+    ],
     options: <SettingsSegmentOption<AfterMiningPopupAction>>[
       for (final AfterMiningPopupAction action in actions)
         SettingsSegmentOption<AfterMiningPopupAction>(
@@ -193,8 +190,7 @@ SettingsSwitchItem _popupBottomDockedModuleSwitch(ModuleId module) {
         : null,
     // 每个模块一个独立开关，始终可见（BUG-4713：不再挂在总开关之下）；模块在本
     // 平台不存在或被用户在功能模块里关掉时不出——判据走 [AppModel.moduleVisibility]。
-    visible: (SettingsContext settingsContext) =>
-        settingsContext.appModel.moduleVisibility.isEnabled(module),
+    requiresModules: <ModuleId>[module],
     value: (SettingsContext settingsContext) =>
         settingsContext.appModel.prefsRepo.popupBottomDockedIn(module),
     onChanged: (SettingsContext settingsContext, bool value) async {
@@ -1606,10 +1602,7 @@ SettingsItem buildRemoteDictionaryLookupItem() {
         ),
     icon: Icons.hub_outlined,
     showIcon: true,
-    visible: (SettingsContext settingsContext) => isSettingsDestinationVisible(
-      SettingsDestinationId.interconnect,
-      settingsContext.appModel.moduleVisibility,
-    ),
+    requiresModules: const <ModuleId>[ModuleId.sync],
     onTap: (SettingsContext settingsContext) async {
       await openInterconnectPairingPage(settingsContext);
       await settingsContext.appModel.refreshPairedFushiClientUrls();

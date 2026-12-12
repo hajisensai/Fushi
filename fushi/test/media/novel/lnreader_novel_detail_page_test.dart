@@ -110,15 +110,16 @@ void main() {
   });
 
   /// 建书走真实 EPUB 导入（`Isolate.run` 解析 + 落盘），并发跑测试时可能要好几秒：
-  /// 兜底给 30 秒，条件一达成立即返回。
-  Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
-    for (int i = 0; i < 600; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+  /// 只看状态，条件一达成立即返回，时限是测试自己的超时。
+  Future<void> pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+    () async {
+      if (finder.evaluate().isNotEmpty) return true;
       await tester.pump();
-      if (finder.evaluate().isNotEmpty) return;
-    }
-    fail('never found $finder');
-  }
+      return finder.evaluate().isNotEmpty;
+    },
+    what: '$finder 出现',
+    interval: const Duration(milliseconds: 20),
+  );
 
   Future<_TestAppModel> pumpDetail(
     WidgetTester tester, {

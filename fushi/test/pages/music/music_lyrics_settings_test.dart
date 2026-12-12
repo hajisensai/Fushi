@@ -1,0 +1,547 @@
+// 设置 › 音乐 › 歌词重写（设计稿 feedback_1210_design/lyrics_settings.html，用户 2026-12-10
+// 拍板）：一页四个页签 + 实时预览、新增字号 / 对齐 / 非当前行三态 / 逐字高亮、歌词页
+// 快捷面板是同一份 schema 的投影、偏移挪进面板。
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart'
+    show kMusicLyricsFontScaleMax;
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/shared/library_section_tabs.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart'
+    show SettingsSectionJumpBar;
+import 'package:fushi/src/settings/settings_renderer.dart';
+import 'package:fushi/src/settings/settings_schema_music_lyrics.dart';
+import 'package:fushi/src/settings/settings_search.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
+    show FushiPlaybackClock;
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_music/fushi_music.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/video_quick_settings_harness.dart';
+
+class _FixedClock implements FushiPlaybackClock {
+  const _FixedClock(this.ms);
+
+  final int ms;
+
+  @override
+  Duration get position => Duration(milliseconds: ms);
+
+  @override
+  Duration get duration => const Duration(seconds: 16);
+}
+
+Future<PreferencesRepository> _prefs() async {
+  final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  addTearDown(db.close);
+  final PreferencesRepository repo = PreferencesRepository(db);
+  await repo.loadFromDb();
+  return repo;
+}
+
+SettingsItem _item(String id) {
+  for (final SettingsSection s in buildMusicLyricsDestination().sections) {
+    for (final SettingsItem i in s.items) {
+      if (i.id == id) return i;
+    }
+  }
+  throw StateError('no item $id');
+}
+
+/// 渲染歌词设置页（经设置渲染器的推入详情页，与真实设置页同一条路）。
+Future<VideoSheetHarness> _pumpSettingsPage(
+  WidgetTester tester, {
+  required Size size,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  final VideoSheetHarness harness =
+      await tester.runAsync(VideoSheetHarness.create) as VideoSheetHarness;
+  addTearDown(() => tester.runAsync(harness.dispose));
+  await tester.pumpWidget(
+    harness.scope(
+      child: MaterialApp(
+        home: Consumer(
+          builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+              resolveSettingsRenderer(context).buildDetailPage(
+                settingsContext: SettingsContext(
+                  context: context,
+                  ref: ref,
+                  readerSource: ReaderFushiSource.instance,
+                  refresh: () {},
+                ),
+                destination: buildMusicLyricsDestination(),
+              ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump(const Duration(milliseconds: 600));
+  return harness;
+}
+
+void main() {
+  group('偏好：非当前行三态取代旧布尔（旧值兼容读取）', () {
+    test('新键没有行时按旧布尔读：false = 清晰，缺省 = 模糊', () async {
+      final PreferencesRepository repo = await _prefs();
+      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
+      await repo.setPref('music_lyrics_blur_inactive', false);
+      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.clear);
+      await repo.setPref('music_lyrics_blur_inactive', true);
+      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
+    });
+
+    test('写过新键就以新键为准，旧键不再被写', () async {
+      final PreferencesRepository repo = await _prefs();
+      await repo.setPref('music_lyrics_blur_inactive', false);
+      await repo.setMusicLyricsInactiveLines(KaraokeInactiveLines.hidden);
+      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.hidden);
+      expect(repo.getPref('music_lyrics_inactive_lines'), 'hidden');
+      expect(repo.getPref('music_lyrics_blur_inactive'), false);
+      await repo.setMusicLyricsInactiveLines(KaraokeInactiveLines.blur);
+      expect(repo.musicLyricsInactiveLines, KaraokeInactiveLines.blur);
+    });
+
+    test('字号 / 对齐 / 逐字高亮进同一份显示快照，字号规整进范围', () async {
+      final PreferencesRepository repo = await _prefs();
+      expect(repo.musicLyricsDisplay, const KaraokeLyricsDisplay());
+      await repo.setMusicLyricsFontScale(1.3);
+      await repo.setMusicLyricsAlign(KaraokeLyricsAlign.center);
+      await repo.setMusicLyricsSyllableHighlight(false);
+      await repo.setMusicLyricsShowRuby(false);
+      expect(
+        repo.musicLyricsDisplay,
+        const KaraokeLyricsDisplay(
+          fontScale: 1.3,
+          align: KaraokeLyricsAlign.center,
+          syllableHighlight: false,
+          showRuby: false,
+        ),
+      );
+      await repo.setMusicLyricsFontScale(9);
+      expect(repo.musicLyricsFontScale, kMusicLyricsFontScaleMax);
+    });
+  });
+
+  test('withDisplay：字号按倍数缩放各布局的基准，其余取偏好，布局自己的取值保留', () {
+    const KaraokeLyricsAppearance base = KaraokeLyricsAppearance(
+      fontSize: 34,
+      activeColor: Color(0xFF112233),
+      anchor: 1 / 3,
+    );
+    final KaraokeLyricsAppearance a = base.withDisplay(
+      const KaraokeLyricsDisplay(
+        fontScale: 1.5,
+        align: KaraokeLyricsAlign.center,
+        inactiveLines: KaraokeInactiveLines.hidden,
+        syllableHighlight: false,
+        showTranslation: false,
+      ),
+    );
+    expect(a.fontSize, 51);
+    expect(a.align, KaraokeLyricsAlign.center);
+    expect(a.inactiveLines, KaraokeInactiveLines.hidden);
+    expect(a.blurInactive, isFalse);
+    expect(a.syllableHighlight, isFalse);
+    expect(a.showTranslation, isFalse);
+    expect(a.showRomanization, isTrue);
+    expect(a.activeColor, const Color(0xFF112233));
+    expect(a.anchor, 1 / 3);
+  });
+
+  group('歌词视图消费非当前行三态', () {
+    Future<void> pumpView(WidgetTester tester, KaraokeInactiveLines mode) {
+      return tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox(
+            width: 600,
+            height: 500,
+            child: KaraokeLyricsView(
+              timeline: musicLyricsSampleTimeline(),
+              // 第二句中段：第 1 行是当前行。
+              clock: const _FixedClock(5200),
+              playing: false,
+              appearance: KaraokeLyricsAppearance(inactiveLines: mode),
+            ),
+          ),
+        ),
+      );
+    }
+
+    double opacityOf(WidgetTester tester, int row) =>
+        tester.widget<AnimatedOpacity>(find.byKey(ValueKey<int>(row))).opacity;
+
+    bool blurredRow(WidgetTester tester, int row) => tester
+        .widget<ImageFiltered>(
+          find.descendant(
+            of: find.byKey(ValueKey<int>(row)),
+            matching: find.byType(ImageFiltered),
+          ),
+        )
+        .enabled;
+
+    testWidgets('隐藏：只剩当前行，看不见的行不接点按', (WidgetTester tester) async {
+      await pumpView(tester, KaraokeInactiveLines.hidden);
+      await tester.pump(const Duration(seconds: 1));
+      expect(opacityOf(tester, 1), 1);
+      expect(opacityOf(tester, 0), 0);
+      expect(opacityOf(tester, 2), 0);
+      expect(
+        tester
+            .widget<IgnorePointer>(
+              find
+                  .descendant(
+                    of: find.byKey(const ValueKey<int>(2)),
+                    matching: find.byType(IgnorePointer),
+                  )
+                  .first,
+            )
+            .ignoring,
+        isTrue,
+      );
+    });
+
+    testWidgets('清晰：前后句可见且不模糊；模糊：前后句有模糊层', (WidgetTester tester) async {
+      await pumpView(tester, KaraokeInactiveLines.clear);
+      await tester.pump(const Duration(seconds: 1));
+      expect(opacityOf(tester, 0), greaterThan(0));
+      expect(blurredRow(tester, 0), isFalse);
+      await pumpView(tester, KaraokeInactiveLines.blur);
+      await tester.pump(const Duration(seconds: 1));
+      expect(opacityOf(tester, 0), greaterThan(0));
+      expect(blurredRow(tester, 0), isTrue);
+      expect(blurredRow(tester, 1), isFalse, reason: '当前行不模糊');
+    });
+  });
+
+  group('schema 声明', () {
+    test('新增四项的默认值与读写', () {
+      expect(
+        (_item('music.lyrics_font_scale') as SettingsSliderItem).defaultValue,
+        100,
+      );
+      expect(
+        (_item('music.lyrics_align')
+                as SettingsSegmentedItem<KaraokeLyricsAlign>)
+            .defaultValue,
+        KaraokeLyricsAlign.start,
+      );
+      expect(
+        (_item('music.lyrics_inactive_lines')
+                as SettingsSegmentedItem<KaraokeInactiveLines>)
+            .options
+            .map((SettingsSegmentOption<KaraokeInactiveLines> o) => o.value),
+        KaraokeInactiveLines.values,
+      );
+      expect(
+        (_item('music.lyrics_syllable_highlight') as SettingsSwitchItem)
+            .defaultValue,
+        isTrue,
+      );
+    });
+
+    test('四个页签各有分组，每个分组都属于某个页签', () {
+      final SettingsDestination d = buildMusicLyricsDestination();
+      expect(d.tabs.map((SettingsDestinationTab t) => t.id), <String>[
+        'display',
+        'backdrop',
+        'visualizer',
+        'behavior',
+      ]);
+      for (final SettingsDestinationTab tab in d.tabs) {
+        expect(d.tabPage(tab.id).sections, isNotEmpty, reason: tab.id);
+      }
+      expect(d.sections.where((SettingsSection s) => s.tab == null), isEmpty);
+      expect(d.tabOfItem('music.visualizer_mode'), kMusicLyricsVisualizerTab);
+      // 旧的两项被三态 / 三选一取代，不再声明。
+      final List<String> ids = <String>[
+        for (final SettingsSection s in d.sections)
+          for (final SettingsItem i in s.items) i.id,
+      ];
+      expect(ids, isNot(contains('music.lyrics_blur_inactive')));
+      expect(ids, isNot(contains('music.lyrics_mv_backdrop')));
+    });
+
+    test('快捷面板投影的就是设置页声明的那几行（同一份定义）', () {
+      final List<SettingsItem> quick = musicLyricsQuickItems(
+        kMusicLyricsQuickItemIds,
+      );
+      expect(
+        quick.map((SettingsItem i) => i.id).toList(),
+        kMusicLyricsQuickItemIds,
+      );
+    });
+  });
+
+  group('背景三选一落到存量两键', () {
+    testWidgets('MV / 流体 / 封面', (WidgetTester tester) async {
+      final VideoSheetHarness harness =
+          await tester.runAsync(VideoSheetHarness.create) as VideoSheetHarness;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      final SettingsSegmentedItem<MusicLyricsBackdropKind> kind =
+          _item('music.lyrics_backdrop_kind')
+              as SettingsSegmentedItem<MusicLyricsBackdropKind>;
+      late SettingsContext c;
+      await tester.pumpWidget(
+        harness.scope(
+          child: MaterialApp(
+            home: Consumer(
+              builder: (BuildContext ctx, WidgetRef ref, Widget? _) {
+                c = SettingsContext(
+                  context: ctx,
+                  ref: ref,
+                  readerSource: ReaderFushiSource.instance,
+                  refresh: () {},
+                );
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      final PreferencesRepository prefs = c.appModel.prefsRepo;
+      expect(kind.selected(c), MusicLyricsBackdropKind.mv);
+
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.cover),
+      );
+      expect(prefs.musicLyricsMvBackdrop, isFalse);
+      expect(prefs.musicLyricsBackdropStyle, 'classic');
+      expect(kind.selected(c), MusicLyricsBackdropKind.cover);
+
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.fluid),
+      );
+      expect(prefs.musicLyricsMvBackdrop, isFalse);
+      expect(
+        prefs.hasStoredMusicLyricsBackdropStyle,
+        isFalse,
+        reason: '从封面回到流体 = 回到出厂默认样式（删行，不钉成手选）',
+      );
+      expect(kind.selected(c), MusicLyricsBackdropKind.fluid);
+
+      await tester.runAsync(
+        () async => kind.onChanged(c, MusicLyricsBackdropKind.mv),
+      );
+      expect(prefs.musicLyricsMvBackdrop, isTrue);
+      expect(kind.selected(c), MusicLyricsBackdropKind.mv);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('设置页：页签 + 实时预览', () {
+    testWidgets('宽屏：左设置右预览，页签切换只换分组', (WidgetTester tester) async {
+      await _pumpSettingsPage(tester, size: const Size(1280, 800));
+      final Finder preview = find.byKey(
+        const ValueKey<String>('music_lyrics_settings_preview'),
+      );
+      expect(preview, findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('settings-tabs')), findsOne);
+      expect(
+        find.byKey(const ValueKey<String>('music.lyrics_font_scale')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('music.visualizer_mode')),
+        findsNothing,
+      );
+      // 并排：预览在设置列右边。
+      expect(
+        tester.getTopLeft(preview).dx,
+        greaterThan(
+          tester
+              .getTopRight(
+                find.byKey(const ValueKey<String>('music.lyrics_font_scale')),
+              )
+              .dx,
+        ),
+      );
+      // 页签就是分页导航：分组不再进页壳的跳转条（否则叠在页签条 / 预览上）。
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(SettingsSectionJumpBar), findsNothing);
+      // 没在放歌：预览用示例歌词。
+      expect(
+        find.byKey(const ValueKey<String>('music_lyrics_preview_tag')),
+        findsOneWidget,
+      );
+      expect(find.byType(KaraokeLyricsView), findsOneWidget);
+
+      // 换页签走页签条自己的回调（测试字体下英文页签宽，部分页签收进溢出菜单）。
+      tester
+          .widget<LibrarySectionTabs<String>>(
+            find.byKey(const ValueKey<String>('settings-tabs')),
+          )
+          .onChanged!('behavior');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(
+        find.byKey(const ValueKey<String>('music.lyrics_lookup_pause')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('music.lyrics_font_scale')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('改设置预览即时跟上（字号 / 非当前行）', (WidgetTester tester) async {
+      final VideoSheetHarness harness = await _pumpSettingsPage(
+        tester,
+        size: const Size(1280, 800),
+      );
+      KaraokeLyricsAppearance appearance() => tester
+          .widget<KaraokeLyricsView>(find.byType(KaraokeLyricsView))
+          .appearance;
+      final double base = appearance().fontSize;
+      await tester.runAsync(
+        () => harness.appModel.prefsRepo.setMusicLyricsFontScale(1.5),
+      );
+      await tester.runAsync(
+        () => harness.appModel.prefsRepo.setMusicLyricsInactiveLines(
+          KaraokeInactiveLines.hidden,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(appearance().fontSize, closeTo(base * 1.5, 0.001));
+      expect(appearance().inactiveLines, KaraokeInactiveLines.hidden);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('窄屏：预览在顶部', (WidgetTester tester) async {
+      await _pumpSettingsPage(tester, size: const Size(400, 860));
+      final Finder preview = find.byKey(
+        const ValueKey<String>('music_lyrics_settings_preview'),
+      );
+      expect(preview, findsOneWidget);
+      expect(
+        tester.getBottomLeft(preview).dy,
+        lessThanOrEqualTo(
+          tester
+              .getTopLeft(find.byKey(const ValueKey<String>('settings-tabs')))
+              .dy,
+        ),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('搜索跳到别的页签里的项：直接开在那一页', (WidgetTester tester) async {
+      SettingsSearchReveal.pendingItemId = 'music.lyrics_lookup_pause';
+      addTearDown(() => SettingsSearchReveal.pendingItemId = null);
+      await _pumpSettingsPage(tester, size: const Size(1280, 800));
+      expect(
+        find.byKey(const ValueKey<String>('music.lyrics_lookup_pause')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('music.lyrics_font_scale')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  group('歌词页快捷面板', () {
+    testWidgets('投影行 + 偏移 +「全部歌词设置…」；副行说明跟当前这首', (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final VideoSheetHarness harness =
+          await tester.runAsync(VideoSheetHarness.create) as VideoSheetHarness;
+      addTearDown(() => tester.runAsync(harness.dispose));
+      final ValueNotifier<MusicLyricsExtras> extras =
+          ValueNotifier<MusicLyricsExtras>(
+            const MusicLyricsExtras(
+              translation: true,
+              romanization: false,
+              ruby: true,
+            ),
+          );
+      addTearDown(extras.dispose);
+      final ValueNotifier<int> offset = ValueNotifier<int>(0);
+      addTearDown(offset.dispose);
+      await tester.pumpWidget(
+        harness.scope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (BuildContext context) => TextButton(
+                  key: const ValueKey<String>('open'),
+                  onPressed: () => showMusicLyricsDisplaySheet(
+                    context,
+                    extras: extras,
+                    offset: MusicLyricsOffsetControl(
+                      offsetMs: offset,
+                      nudge: (int d) => offset.value += d,
+                    ),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('open')));
+      await tester.pump(const Duration(milliseconds: 600));
+      for (final String id in <String>[
+        ...kMusicLyricsQuickItemIds,
+        'music.lyrics_offset',
+        'music.lyrics_all_settings',
+      ]) {
+        expect(find.byKey(ValueKey<String>(id)), findsOneWidget, reason: id);
+      }
+      // 说明按当前这首：罗马音缺失，翻译 / 注音有。
+      expect(
+        find.text(t.music_lyrics_show_romanization_missing),
+        findsOneWidget,
+      );
+      expect(find.text(t.music_lyrics_show_translation_missing), findsNothing);
+      // 切歌：翻译也没了，说明跟着变（面板没关）。
+      extras.value = MusicLyricsExtras.none;
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.byKey(const ValueKey<String>('music_lyrics_quick_panel')),
+        findsOneWidget,
+      );
+      expect(
+        find.text(t.music_lyrics_show_translation_missing),
+        findsOneWidget,
+      );
+
+      // 偏移：面板里的 + 一档 = +100 ms，经歌词页的 nudge 落库。
+      final Finder later = find.descendant(
+        of: find.byKey(const ValueKey<String>('music.lyrics_offset')),
+        matching: find.byTooltip(t.increase),
+      );
+      await tester.ensureVisible(later);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(later);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(offset.value, 100);
+      expect(find.text('100 ms'), findsOneWidget);
+    });
+  });
+
+  test('示例歌词：逐字时间轴，带注音 / 罗马音 / 译文', () {
+    final LyricTimeline t = musicLyricsSampleTimeline();
+    expect(t.isSynced, isTrue);
+    expect(t.timingQuality.isPerSyllable, isTrue);
+    expect(t.lines, hasLength(4));
+    for (final LyricLine l in t.lines) {
+      expect(l.romanization, isNotEmpty);
+      expect(l.primaryTranslation, isNotEmpty);
+      expect(l.syllables.any((LyricSyllable s) => s.ruby != null), isTrue);
+    }
+  });
+}

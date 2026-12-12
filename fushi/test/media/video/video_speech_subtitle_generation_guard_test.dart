@@ -494,7 +494,7 @@ void main() {
     // 本机转录 / 重定时用整集副本；自动对轴与波形仍只从流里裁要看的那一段。
     final String timing = source
         .split('Future<_SubtitleTimingAudio?> _resolveSubtitleTimingAudio()')[1]
-        .split('String? get _streamAlignAudioSource')[0];
+        .split('StreamAlignAudioInput? get _streamAlignAudio')[0];
     expect(timing, contains('_stageStreamWholeAudioWithDialog(remote)'));
     expect(
       source,

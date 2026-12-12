@@ -69,7 +69,7 @@ void main() {
   test('full wizard must complete tutorial pages, including verified Anki', () {
     final List<OnboardingStepId> steps = onboardingStepSequence(
       selected: <OnboardingFeature>{
-        OnboardingFeature.recommendedPack,
+        OnboardingFeature.manualResources,
         // anki 配置步骤的总闸是 cardCreation 模块（模块关了就不该再引导配 Anki）；
         // 不勾它，firstAnkiCard 教程页根本不会进序列，这条用例就测不到它要测的
         // 「Anki 页没走完不算完成」。

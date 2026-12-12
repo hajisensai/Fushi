@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show DatabaseSwapLease, kDatabaseOpenLockFileName;
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
@@ -157,9 +159,10 @@ class DataRootMigrationRequest {
     required this.oldDocumentsRoot,
     required this.oldSupportRoot,
     required this.target,
-    required this.closeResources,
+    this.closeResources,
     required this.commitLocation,
     required this.documentsTopLevelIncludeNames,
+    this.swapLease,
     this.onProgress,
     this.resolvedExecutablePath,
     this.onDiagnostic,
@@ -180,9 +183,15 @@ class DataRootMigrationRequest {
   /// BUG-1188：本次迁移的目标形态（两个根 + 位置如何记录）。见 [DataRootMigrationTarget]。
   final DataRootMigrationTarget target;
 
-  /// 迁移前**必须**完成的运行时关闭：checkpoint+关 Drift DB、关词典 FFI 句柄、停音频。
-  /// 引擎在搬任何文件前 `await` 它；调用方负责真正关闭全局单例（保持引擎可纯测）。
-  final Future<void> Function() closeResources;
+  /// 迁移前要完成的运行时关闭：关词典 FFI 句柄、停音频等。引擎在搬任何文件前 `await` 它；
+  /// 调用方负责真正关闭全局单例（保持引擎可纯测）。app 里迁移整个跑在
+  /// `AppModel.swapDatabaseFiles` 里，句柄在那之前已经关好、库已关，不传。
+  final Future<void> Function()? closeResources;
+
+  /// 换库租约（app 里迁移跑在 `AppModel.swapDatabaseFiles` 里时给）：旧 support 根里的开库锁
+  /// 文件（[kDatabaseOpenLockFileName]）在整个搬移期间持着排他锁、不随库搬走；新位置提交之后
+  /// [DatabaseSwapLease.vacate] 放掉它，旧根才删得掉。
+  final DatabaseSwapLease? swapLease;
 
   /// 迁移全部成功后**提交新位置**：自定义根写 [AppPaths.dataRootPrefKey]；默认位置清掉
   /// 它并把 [AppPaths.documentsLayoutPrefKey] 锚成
@@ -302,7 +311,7 @@ class DataRootMigrator {
     await _validateTarget(req, newDocs, newSupport, supportUnchanged);
 
     // ① 先关运行时句柄（DB/FFI/音频），否则 Windows 上 rename/删源会被占用锁住。
-    await req.closeResources();
+    await req.closeResources?.call();
 
     // ② 整目录搬动（同盘 rename / 跨盘 copy+verify+delete）。先 documents 再 support；
     //    任一失败 → 回滚已搬的部分，清理新根半成品。
@@ -312,9 +321,14 @@ class DataRootMigrator {
     // 迁移后固定落点读不到 data_root，重启回退默认根（TODO-935/959 根因）。故对 support
     // 搬移排除源根顶层的 prefs 文件族；从自定义根迁移时源根顶层无 prefs → 排除集为空 →
     // 走原子 rename 快路径，行为不变。
-    final Set<String> supportExclude = supportUnchanged
+    final Set<String> supportPrefs = supportUnchanged
         ? const <String>{}
         : _prefsFileNamesToPreserveAt(req.oldSupportRoot);
+    // 开库 / 换库锁文件是旧位置上的协调文件、不是数据：搬移期间换库方持着它（Windows 上
+    // 持着的文件所在目录改不了名），不搬；新位置提交后放锁、随旧根一起删（见 [swapLease]）。
+    final Set<String> supportExclude = supportUnchanged
+        ? const <String>{}
+        : <String>{...supportPrefs, kDatabaseOpenLockFileName};
     final List<_MovePlan> moves = <_MovePlan>[
       // documents：共享默认根（白名单非 null）只搬 Fushi 自有顶层项；自定义根整树搬。
       _MovePlan(
@@ -429,10 +443,9 @@ class DataRootMigrator {
     // BUG-1188：support 根未变时**绝不**跑这一步——它会把源根里除 prefs 外的一切删光，
     // 而此时源根就是目标根（fushi.db 正躺在里面）。
     if (!supportUnchanged) {
-      await _deleteOldSupportPreservingPrefs(
-        req.oldSupportRoot,
-        supportExclude,
-      );
+      // 库已经整体搬到新位置、新位置已提交：放掉旧根里的开库锁（删掉锁文件），旧根才删得掉。
+      req.swapLease?.vacate();
+      await _deleteOldSupportPreservingPrefs(req.oldSupportRoot, supportPrefs);
     }
 
     await req.onDiagnostic?.call(

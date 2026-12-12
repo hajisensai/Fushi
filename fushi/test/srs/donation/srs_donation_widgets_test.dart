@@ -10,13 +10,11 @@ import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
-import 'package:fushi/src/srs/donation/srs_donation_words_page.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
-import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -59,28 +57,10 @@ Widget _app({
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
-  test('词表搜索：词头或读音包含即命中', () {
-    const List<SrsDonationWord> words = <SrsDonationWord>[
-      SrsDonationWord(noteId: 'a', headword: '漢字', reading: 'かんじ'),
-      SrsDonationWord(noteId: 'b', headword: '言葉', reading: 'ことば'),
-      SrsDonationWord(noteId: 'c', headword: 'ゲーム'),
-    ];
-    expect(srsDonationFilterWords(words, ''), words);
-    expect(
-      srsDonationFilterWords(words, 'かん').map((SrsDonationWord w) => w.noteId),
-      <String>['a'],
-    );
-    expect(
-      srsDonationFilterWords(words, '葉').map((SrsDonationWord w) => w.noteId),
-      <String>['b'],
-    );
-    expect(srsDonationFilterWords(words, 'ゲ').single.noteId, 'c');
-  });
-
   for (final bool apple in <bool>[false, true]) {
     final String ds = apple ? 'Apple' : 'M3E';
 
-    testWidgets('[$ds] 横幅：首次与更新两种文案、三个按钮', (WidgetTester tester) async {
+    testWidgets('[$ds] 横幅：首次 / 更新 / 旧格式三种文案与按钮', (WidgetTester tester) async {
       tester.view.physicalSize = const Size(900, 1400);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -104,13 +84,14 @@ void main() {
               ),
               srsDonationStatusProvider.overrideWith(
                 () => _FixedStatus(
-                  kind == SrsDonationPromptKind.update
-                      ? SrsDonationStatus.donated((
+                  kind == SrsDonationPromptKind.donate
+                      ? const SrsDonationStatus.none()
+                      : SrsDonationStatus.donated((
                           reviews: 1200,
                           cards: 100,
                           updatedAt: DateTime(2026),
-                        ))
-                      : const SrsDonationStatus.none(),
+                          legacyFormat: kind == SrsDonationPromptKind.reformat,
+                        )),
                 ),
               ),
             ],
@@ -123,10 +104,20 @@ void main() {
           findsOneWidget,
         );
         expect(
+          find.text(switch (kind) {
+            SrsDonationPromptKind.donate => t.srs_donation_banner_body(n: 3200),
+            SrsDonationPromptKind.update => t.srs_donation_banner_update_body(
+              n: 2000,
+            ),
+            SrsDonationPromptKind.reformat => t.srs_donation_reformat_body,
+          }),
+          findsOneWidget,
+        );
+        expect(
           find.text(
-            kind == SrsDonationPromptKind.donate
-                ? t.srs_donation_banner_body(n: 3200)
-                : t.srs_donation_banner_update_body(n: 2000),
+            kind == SrsDonationPromptKind.reformat
+                ? t.srs_donation_reformat_title
+                : t.srs_donation_banner_title,
           ),
           findsOneWidget,
         );
@@ -139,7 +130,13 @@ void main() {
           findsOneWidget,
         );
         expect(find.text(t.srs_donation_later), findsOneWidget);
-        expect(find.text(t.srs_donation_never), findsOneWidget);
+        // 旧格式提示只提示一次：没有「不再提示」。
+        expect(
+          find.text(t.srs_donation_never),
+          kind == SrsDonationPromptKind.reformat
+              ? findsNothing
+              : findsOneWidget,
+        );
       }
     });
 
@@ -168,12 +165,14 @@ void main() {
         'srs-donation-about',
         'srs-donation-consent',
         'srs-donation-card',
-        'srs-donation-include-words',
+        'srs-donation-review-only',
+        'srs-donation-includes-extras',
         'srs-donation-submit',
       ]) {
         expect(find.byKey(ValueKey<String>(key)), findsOneWidget, reason: key);
       }
       expect(find.text(t.srs_donation_stats_counting), findsOneWidget);
+      expect(find.text(t.srs_donation_review_only), findsOneWidget);
       expect(
         tester
             .widget<FushiFilledButton>(
@@ -189,56 +188,40 @@ void main() {
       );
     });
 
-    testWidgets('[$ds] 词表页：搜索过滤、逐词排除回调', (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(900, 1400);
+    testWidgets('[$ds] 捐赠页：服务端上是旧格式时状态行说明可更新替换', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final List<Set<String>> changes = <Set<String>>[];
+      final Completer<SrsDbStore?> never = Completer<SrsDbStore?>();
       await tester.pumpWidget(
         _app(
           apple: apple,
-          home: SrsDonationWordsPage(
-            words: const <SrsDonationWord>[
-              SrsDonationWord(noteId: 'a', headword: '漢字', reading: 'かんじ'),
-              SrsDonationWord(noteId: 'b', headword: '言葉', reading: 'ことば'),
-            ],
-            excluded: const <String>{'b'},
-            onChanged: changes.add,
-          ),
+          overrides: <Override>[
+            srsStoreProvider.overrideWith((Ref ref) => never.future),
+            srsDonationPrefsProvider.overrideWithValue(
+              const SrsDonationPrefsState(),
+            ),
+            srsDonationStatusProvider.overrideWith(
+              () => _FixedStatus(
+                SrsDonationStatus.donated((
+                  reviews: 1200,
+                  cards: 100,
+                  updatedAt: DateTime(2026),
+                  legacyFormat: true,
+                )),
+              ),
+            ),
+          ],
+          home: const SrsDonationPage(),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       expect(
-        find.text(t.srs_donation_words_summary(n: 2, excluded: 1)),
+        find.byKey(const ValueKey<String>('srs-donation-status-legacy')),
         findsOneWidget,
       );
-      await tester.tap(
-        find.byKey(const ValueKey<String>('srs-donation-word-a')),
-      );
-      await tester.pumpAndSettle();
-      expect(changes.last, <String>{'a', 'b'});
-      expect(
-        find.text(t.srs_donation_words_summary(n: 2, excluded: 2)),
-        findsOneWidget,
-      );
-      await tester.enterText(
-        find.byKey(const ValueKey<String>('srs-donation-words-search')),
-        'ことば',
-      );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey<String>('srs-donation-word-a')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey<String>('srs-donation-word-b')),
-        findsOneWidget,
-      );
-      await tester.tap(
-        find.byKey(const ValueKey<String>('srs-donation-word-b')),
-      );
-      await tester.pumpAndSettle();
-      expect(changes.last, <String>{'a'});
+      expect(find.text(t.srs_donation_status_legacy), findsOneWidget);
     });
   }
 }

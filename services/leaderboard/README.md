@@ -13,6 +13,7 @@ Cloudflare Worker + D1 + R2。设计与分期见
   而 NFKC / punycode 会改写成另一个地址的老账户不回退旧哈希（码会发去另一个收件箱），只能联系管理员。
 - 书架**增量上报**（每批 ≤ 500）；跨用户作品靠匹配键（bgm / isbn / vndb / anidb / mal / tmdb / src / 标题+作者）汇合，见 `src/shelf.js` 文件头。
 - **AI 额度消耗**：`POST /v1/ci/usage`（Bearer `USAGE_UPLOAD_TOKEN`，没配则 404）收维护者机器按「UTC 日 × 模型」汇总的 Claude Code 用量，`GET /usage` 公开展示近 30 天（只存计数，不含项目名 / 提示词）。上传端 `tool/claude_usage_upload.mjs`，计划任务安装 `tool/install_claude_usage_upload.ps1`；部署前先 `d1 migrations apply` 到 `0019_ai_usage.sql`，再 `wrangler secret put USAGE_UPLOAD_TOKEN`。同一个上传端另把明细（harness × 模型 × 项目 × 身份（主会话 / 子代理类型）、冷启动、会话榜、models.dev 单价）传到 `POST /v1/ci/usage/detail`（同一个 token，一次请求带一台机器若干天、每天整天覆盖），处理台 `/dev/usage` 展示总 Token / API 折算费用 / 缓存命中率 / 冷启动浪费、Token 构成、按费用排序的会话榜（列出子任务占比与子代理）与多维归因（设备 / Harness / 设备 × Harness / 模型 / 项目 / 身份），可按主会话 / 子任务、身份、模型筛选；首次或换机器后用 `--days 60` 回补历史（只有开发者会话能看；这部分含项目目录名与会话 id 前 12 位，口径见 `src/ai_usage_detail.js` 文件头）。
+- **出口 IP 回显**：`GET /v1/ip`（`src/ip_echo.js`）只把 `CF-Connecting-IP` 原样回给请求方（`{ip, family}`，`no-store`），供 App「设置 › 互联 › 网络检测」判断公网出口 IPv4 / IPv6；不碰 D1 / R2、处理函数自己不打日志（但 `wrangler.toml` 开着 Workers Logs，Cloudflare 平台的请求日志会像记录任何请求一样记下调用方 IP 与请求元数据，对外表述不得写成「不收集」），限流走 `READ_LIMITER` binding。App 分别「只解析 A」「只解析 AAAA」后直连 `rank.fushi.moe`（SNI 不变），所以**不需要**额外的 v4-only / v6-only 主机名，只要求这个自定义域名同时有 A 与 AAAA（Cloudflare 代理的自定义域名默认如此）。没有 AAAA 时 App 把 IPv6 出口显示为「未知」。
 
 ## 成本（防 Cloudflare / 发信超额计费）
 
@@ -79,6 +80,8 @@ dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wr
 > `0007_feedback_video_mine.sql`（`feedback.has_video` + 两个索引）：没迁移就部署时视频补传、`GET /v1/feedback/mine` 与定时清理会 500。
 > `0008_media_video_pool.sql`（`media_usage.video_bytes`，反馈视频配额池）：没迁移就部署时视频补传与视频到期清理会 500。
 > `0027_srs_donations.sql`（SRS 捐赠四张新表 + `media_usage.donation_bytes` 捐赠配额池）：没迁移就部署时捐赠上传 / 撤回 / 统计会 500（其余接口不受影响）——**先迁移**。
+> `0033_srs_donation_format.sql`（`srs_donations.format`，捐赠改交 `.revlog`）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；迁移后旧 Worker 照常（列有默认值）。
+> `0034_srs_donation_extras.sql`（`srs_donations.extras_bytes` / `extras_updated_at`，捐赠附加文件）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
 > `0029_srs_donation_feeds.sql`（新表 `srs_donation_feeds`；删 `srs_donation_batches` 与 `srs_donation_withdrawals.reported_batch`）：没迁移就部署时 feed 下载 / 管理与撤回会 500——**先迁移**；迁移后、部署前旧 Worker 的撤回会 500（只有一次部署的窗口）。
 > 例如 `0006_feedback_dev_notes.sql`：新代码的处理台列表显式选 `ai_summary` 列，没迁移就部署时 `/v1/dev/feedback` 与网页 `/dev` 会整页 500（反馈人接口不受影响）。迁移只加列，先迁移、旧代码照跑不受影响。
 > `0011_install_stats.sql`（`installs` / `install_days` 两张表 + `feedback.install_id`）：没迁移就部署时 `POST /v1/ping`、反馈提交、处理台详情与定时清理都会 500——**这条迁移碰了反馈提交，务必先迁移**。
@@ -91,6 +94,7 @@ dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wr
 > `0022_notices.sql`（新表 `notice_rules` / `notice_known_h` / `notice_seen`，`POST /v1/notices`、`/admin/api/notices/**`、处理台 `/dev/notices`，src/notices.js）：没迁移就部署时这几个接口与定时任务的计数清理一步会 500（定时任务后面的步骤随之不跑）——**先迁移**。纯新表。
 > `0026_feedback_api_keys.sql`（新表 `feedback_api_keys`，反馈密钥 `/v1/agent/feedback/**` 与 `/dev/keys` 的反馈密钥一节）：没迁移就部署时 `/dev/keys` 与反馈 JSON API 会 500（其余接口不受影响）——**先迁移**。纯新表，旧 Worker 不读它。
 > `0025_decision_file_shares.sql`（新表 `decision_file_shares`，拍板台附件公开分享 `/share/f/:token`）：没迁移就部署时 `/dev/decisions`（列表要读分享状态）、拍板 / 上传后的回卡、`/v1/decisions` 列表与公开分享路由会 500——**先迁移**。纯新表，旧 Worker 不读它。
+> `0033_decision_blocks.sql`（`decisions.blocked_on` / `blocked_at` / `blocked_note` 三个可空列 + 部分索引，拍板台「等待中」）：没迁移就部署时 `/dev/decisions`、`/v1/decisions` 列表与结单会 500——**先迁移**。只加可空列，旧 Worker 在线时先迁移不受影响。
 > `0009_feedback_release.sql`（修复 / 发布追踪列）同理：处理台列表显式选 `fix_*` 列，`/v1/ci/feedback/**` 也读写这些列，没迁移就部署时都会 500（反馈人接口 `SELECT *` 不受影响，`fix` 恒为 null）。
 
 部署后还要知道的：
@@ -187,7 +191,7 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 | GET/POST | `/dev/**` | 会话 Cookie | 开发者网页处理台（邮箱验证码登录，仅 role = dev，`triage` 只能进反馈只读页、批改与 `/dev/keys` 签自己的反馈密钥；除拍板台外无脚本、POST 验 Origin）：`/dev` 反馈（`/dev/feedback.json?status&cursor&q`、`/dev/f/:id.json` 同数据的 JSON）、`/dev/stats` 安装统计（读定时快照，每 6 小时重算，页面可「刷新」、冷却 15 分钟；`/dev/stats.json` 同一份数据的 JSON 加 `computedAt`，供维护者看板 Fushi Pulse 用同一会话取数，没会话回 401 而不是跳登录页）、`/dev/project` 项目数据（GitHub star / fork / 关注 / issue、App Release 各平台下载、官网 fushi.moe 每日页面浏览 / 访客 / 流量 / 国家；定时任务每 3 / 6 小时取一次存成每日快照画趋势，页面可「立即刷新」；细节见 `src/project_stats.js` 文件头）、`/dev/decisions` 拍板台（AI 代理经 `node scripts/decisions.mjs` 写入待拍事项，开发者点做 / 不做 / 以后 / 永远不做 / 没看懂 / 你定并留言；`POST /dev/d/:id`（带 `Accept: application/json` 回新卡片，不跳转）；页面只放行本站脚本 `/dev/decisions.js`（`src/decisions_client.js`）做无刷新提交、本地切栏、撤销、键盘快捷键，并每 20 秒按签名轮询 `/dev/decisions.json` 同步；没有脚本时退回普通表单；规则见 `docs/agent/decision-board.md`） |
 | GET | `/share/f/:token` | 无（链接即凭据） | 拍板台附件公开分享（迁移 0025，`src/decisions.js`）：开发者在处理台附件旁「分享」签发（`POST /dev/d/:id/f/:n/share`，撤销 `…/unshare`），或 API `POST/DELETE /v1/decisions/:id/files/:n/share`。只读一个附件，回包与处理台同一套 CSP sandbox + nosniff，另加 `frame-ancestors 'none'`、`no-store`、`X-Robots-Tag: noindex`；撤销 / 附件已删 / 签发人不再是开发者 → 404。按 IP 过 READ_LIMITER |
 | GET/POST | `/v1/agent/feedback/**` | Bearer 反馈密钥 `ffk_…` | 给 AI 代理读反馈的 JSON API（迁移 0026，`src/feedback_api.js` 文件头）：`GET /v1/agent/feedback?status&q&cursor&limit` 列表、`GET …/:id` 详情（与 `/dev/feedback.json`、`/dev/f/:id.json` 同一份数据）、`GET …/:id/a/:slot` 附件（`log` / `s0..s2` / `v0` / `f0..f2`，`?view=text`）、`POST …/:id/note {devNote, base}` 改内部批改（`base` = 改之前读到的批改，期间被改过 409 `note_changed`，不覆盖）。开发者与 `triage` 都能在 `/dev/keys` 签发（每人 ≤ 5 把未吊销，库里只存 SHA-256），开发者的反馈密钥同样只有这些权限，**不能回复反馈人、改状态**，也碰不到拍板台；与 `fdk_` 拍板台密钥互不通用；账户不再是 dev / triage 后失效。按 IP 过 READ_LIMITER |
-| GET/POST/DELETE | `/v1/decisions/**` | Bearer 开发者个人密钥 `fdk_…` | 拍板台 JSON API（`src/decisions_api.js` 文件头）：列 / 取事项、写待拍事项、Claude 留言、结单、校正决定、附件上传 / 下载 / 删除。密钥由开发者在 `/dev/keys` 自己签发（库里只存 SHA-256，明文只显示一次，每人 ≤ 5 把未吊销），账户被撤开发者后失效；`scripts/decisions.mjs` 设了 `FUSHI_DECISIONS_TOKEN` 就走这里，不需要 Cloudflare 凭据。按 IP 过 READ_LIMITER |
+| GET/POST/DELETE | `/v1/decisions/**` | Bearer 开发者个人密钥 `fdk_…` | 拍板台 JSON API（`src/decisions_api.js` 文件头）：列 / 取事项、写待拍事项、Claude 留言、结单、挂 / 解除等待（`block` / `unblock`）、校正决定、附件上传 / 下载 / 删除。密钥由开发者在 `/dev/keys` 自己签发（库里只存 SHA-256，明文只显示一次，每人 ≤ 5 把未吊销），账户被撤开发者后失效；`scripts/decisions.mjs` 设了 `FUSHI_DECISIONS_TOKEN` 就走这里，不需要 Cloudflare 凭据。按 IP 过 READ_LIMITER |
 
 「ticket 或同账户签名」：带了非空 `X-Fushi-Ticket` 就只认 ticket；否则验 `X-Fushi-Account` 签名，反馈须是该账户提交的。
 不存在 / 不是你的 / 匿名提交的 / 什么都没带一律 404（不区分）；匿名提交的反馈只能凭 ticket。
@@ -195,23 +199,30 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 社交写（好友 / 屏蔽 / 举报）按账户每小时 120 次限流（`LIMITS.socialWritePerHour`）。被管理员隐藏的账户
 不出现在任何列表里，也不能被加好友或屏蔽。
 
-## SRS 复习历史捐赠（迁移 0027 / 0029，`src/srs_donations.js`）
+## SRS 复习历史捐赠（迁移 0027 / 0029 / 0033 / 0034，`src/srs_donations.js`）
 
-用户自愿把脱敏复习历史（Anki 兼容 `.apkg`）捐给 anki-rwkv 训练调度模型（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。
-文件存 R2 `srs-donations/<donorId>.apkg`，一个捐赠者一个文件，重传覆盖。字节占捐赠专用配额池（`budget.js` 的 `donation` 池，`media_usage.donation_bytes`，
+用户自愿把复习历史捐给 anki-rwkv 训练调度模型（设计 `docs/specs/2026-11-26-srs-review-donation.md`）。2026-12 起新客户端交 Anki 研究数据集
+`.revlog`（`anki.stats.Dataset` 的 protobuf 字节，只有复习记录与 id，不含任何卡面内容；头 `x-donation-format: revlog`），
+旧客户端不带格式头、交的 `.apkg`（可能带词头 / 读音）过渡期照收。文件存 R2 `srs-donations/<donorId>.<format>`，一个捐赠者一个文件，
+重传覆盖（换格式时成功后删掉旧格式的对象）。字节占捐赠专用配额池（`budget.js` 的 `donation` 池，`media_usage.donation_bytes`，
 `DONATION_QUOTA_BYTES` 默认 2 GiB，满了 507 `donation_quota`）：捐赠包永不过期，不与 30 天过期的反馈视频共池；
 上传按声明长度预占（重传只预占比旧文件多出的部分，变小归还差额），撤回整份归还。
 
+附加文件（迁移 0034）：`.revlog` 放不下的数字（逐条来源 / 翻面前用时，整份 UTC 偏移、换日时刻、app 版本）由新客户端另传一个
+gzip JSON，存为同一 donorId 的第二个对象 `srs-donations/<donorId>.extras.json.gz`，同占捐赠池。它逐条对齐当时那份 `.revlog`：
+上传必须带那份的 `updatedAt`，`.revlog` 重传时旧附加文件删掉；撤回一并删。可选：旧客户端没有它，照常。
+
 | 方法 | 路径 | 鉴权 | 作用 |
 |---|---|---|---|
-| PUT | `/v1/srs-donations/:donorId` | Bearer donorKey | body = apkg 原始字节（必须 `Content-Length`，≤ 64 MiB，zip 魔数，流式写 R2），头 `x-donation-reviews` / `x-donation-cards` / 可选 `x-donation-app-version` → `{donated: true, updatedAt}`。首次上传的 key 认领该 ID（库里只存 SHA-256），之后换 key 403 `donor_key_mismatch`；每 donorId 每小时 2 次、每 IP 每日 128 MiB（429 `upload_quota_daily`） |
-| GET | `/v1/srs-donations/:donorId` | Bearer donorKey | `{donated, reviews, cards, updatedAt}`，无记录 `{donated: false}` |
-| DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件与行、记撤回（立即出现在 feed 清单的 `withdrawn`）→ `{donated: false}`，幂等 |
+| PUT | `/v1/srs-donations/:donorId` | Bearer donorKey | body = 捐赠文件原始字节（必须 `Content-Length`，≤ 64 MiB，流式写 R2），头 `x-donation-format`（`revlog`；不带 = `apkg`；其他 400 `bad_format`）/ `x-donation-reviews` / `x-donation-cards` / 可选 `x-donation-app-version`；魔数：apkg 是 zip（415 `not_a_zip`），revlog 首字节是 Dataset 字段 tag（415 `not_a_revlog`）→ `{donated: true, reviews, cards, updatedAt, format}`。首次上传的 key 认领该 ID（库里只存 SHA-256），之后换 key 403 `donor_key_mismatch`；每 donorId 每小时 2 次、每 IP 每日 128 MiB（429 `upload_quota_daily`） |
+| PUT | `/v1/srs-donations/:donorId/extras` | Bearer donorKey | 附加文件（gzip，≤ 16 MiB，415 `not_gzip`），头 `x-donation-revlog-updated-at` = 对齐的 `.revlog` 的 `updatedAt`；没有 `.revlog` 409 `no_revlog`，对不上 409 `revlog_changed`；每 donorId 每小时 4 次 → 状态（同 GET） |
+| GET | `/v1/srs-donations/:donorId` | Bearer donorKey | `{donated, reviews, cards, updatedAt, format, extrasBytes?, extrasUpdatedAt?}`，无记录 `{donated: false}`（app 见 `format: 'apkg'` 提示一次重传；`revlog` 而无 `extrasUpdatedAt` 时补传附加文件） |
+| DELETE | `/v1/srs-donations/:donorId` | Bearer donorKey | 撤回：删文件（含附加文件）与行、记撤回（立即出现在 feed 清单的 `withdrawn`）→ `{donated: false}`，幂等 |
 | POST | `/v1/admin/srs-donations/feeds` | Basic | body `{label}` 签发长期 feed（token 只给这一次，库里存哈希，不过期）→ `{id, label, createdAt, url, token}` |
 | DELETE | `/v1/admin/srs-donations/feeds/:id` | Basic | 吊销 feed（幂等，不存在 404）→ `{id, revokedAt}` |
 | GET | `/v1/srs-donations/stats` | 无（公开） | `{donors, reviews}`：捐赠者数与复习条数合计（无记录各为 0）；其他方法 405，走 READ_LIMITER |
-| GET | `/v1/admin/srs-donations` | Basic | 统计（含捐赠池占用 `pool: {usedBytes, quotaBytes}`、撤回数 `withdrawals`）与全部 feed |
-| GET | `/d/srs-donations/<token>/`、`…/<donorId>.apkg`、`…/withdrawn.txt` | 链接即凭据 | 实时 JSON 清单 / 文件下载（attachment）/ 撤回 ID，均带 ETag（`If-None-Match` 命中 304）；吊销后或已撤回 404 |
+| GET | `/v1/admin/srs-donations` | Basic | 统计（含各格式份数 `formats: {apkg, revlog}`、捐赠池占用 `pool: {usedBytes, quotaBytes}`、撤回数 `withdrawals`）与全部 feed |
+| GET | `/d/srs-donations/<token>/`、`…/<donorId>.revlog`（旧的 `.apkg`）、`…/<donorId>.extras.json.gz`、`…/withdrawn.txt` | 链接即凭据 | 实时 JSON 清单（有附加文件的条目带 `extrasUrl` / `extrasBytes` / `extrasEtag`）/ 文件下载（attachment）/ 撤回 ID，均带 ETag（`If-None-Match` 命中 304）；吊销后或已撤回 404 |
 
 签发一次：`ADMIN_USER=… ADMIN_PASS=… node scripts/srs_donation_feed.mjs create anki-rwkv` 打印长期链接交给作者（token 只出现这一次；
 泄露或丢了用 `revoke <id>` 吊销再签发；不带命令 = `stats` 看数字与全部 feed）。作者自行定时拉清单（ETag 304）。捐赠者数到 30 的提醒不在服务端做：所有者本地的 kaguya bot（fushi-bot）每小时轮询

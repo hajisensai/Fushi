@@ -144,19 +144,30 @@ const List<String> _hostOnlyInterfaceHints = <String>[
   'hyper-v',
 ];
 
+/// [interfaceName] 是不是虚拟组网网卡（Tailscale / ZeroTier / EasyTier / WireGuard
+/// / utun）。与 [classifyInterconnectAddress] 同一判据，网络检测据此区分「网卡上的
+/// 100.64/10 是组网地址」还是「运营商大内网直接发到本机的地址」。
+bool isInterconnectOverlayInterface(String interfaceName) {
+  final String name = interfaceName.toLowerCase();
+  return _overlayInterfaceHints.any(name.contains) ||
+      RegExp(r'^zt[0-9a-z]').hasMatch(name);
+}
+
+/// [interfaceName] 是不是本机虚拟机 / 容器网桥（对别的设备不可达）。与
+/// [classifyInterconnectAddress] 同一判据。
+bool isInterconnectHostOnlyInterface(String interfaceName) =>
+    _hostOnlyInterfaceHints.any(interfaceName.toLowerCase().contains);
+
 /// 按网卡名 + IP 给一个地址分类；返回 null 表示不公布（回环 / 链路本地 / 本机网桥
 /// / 其它不可路由段）。纯函数，可单测。
 InterconnectAddressKind? classifyInterconnectAddress(
   String interfaceName,
   InternetAddress address,
 ) {
-  final String name = interfaceName.toLowerCase();
-  if (_hostOnlyInterfaceHints.any(name.contains)) return null;
+  if (isInterconnectHostOnlyInterface(interfaceName)) return null;
   if (address.isLoopback || address.isLinkLocal) return null;
   final List<int> raw = address.rawAddress;
-  final bool overlayName =
-      _overlayInterfaceHints.any(name.contains) ||
-      RegExp(r'^zt[0-9a-z]').hasMatch(name);
+  final bool overlayName = isInterconnectOverlayInterface(interfaceName);
 
   if (address.type == InternetAddressType.IPv4) {
     final int a = raw[0];

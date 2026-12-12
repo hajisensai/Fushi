@@ -965,8 +965,7 @@ SettingsSection buildHomePanelsSection() {
     id: 'navigation.section.home_widgets',
     presentation: SettingsSectionPresentation.alwaysExpanded,
     title: t.nav_home,
-    visible: (SettingsContext c) =>
-        c.appModel.moduleVisibility.isEnabled(ModuleId.home),
+    requiresModules: const <ModuleId>[ModuleId.home],
     items: <SettingsItem>[
       SettingsNavigationItem(
         id: 'navigation.home_widgets.edit',

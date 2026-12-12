@@ -1369,6 +1369,10 @@ public class MainActivity extends AudioServiceActivity
                 if ("moveTaskToBack".equals(call.method)) {
                     moveTaskToBack(true);
                     result.success(null);
+                } else if ("stopDatabaseHolderProcesses".equals(call.method)) {
+                    // 换库前结束开着同一个库的 :popup / :second_screen，等它们退出再回（拍板
+                    // design-db-swap-handover，Dart 侧 runDatabaseSwap）。
+                    DatabaseHolderProcesses.INSTANCE.stopAll(this, result);
                 } else {
                     result.notImplemented();
                 }

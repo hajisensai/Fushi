@@ -165,6 +165,43 @@ const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
   kind: PrefKind.setting,
 );
 
+/// 歌词显示（设置 › 音乐 › 歌词「显示」分段，歌词页快捷面板同一组键）。与同组存量键
+/// （`music_lyrics_show_*` 等，[kKnownPreferenceKeys] 里按默认策略处理）同一策略：随 Profile、
+/// 可同步的观感设置。读取 / 规整在 `PreferencesRepository.musicLyricsDisplay`。
+///
+/// 歌词主行字号倍数（0.7–1.6，乘在各布局自己的基准字号上）。
+const PrefKey<double> kMusicLyricsFontScalePref = PrefKey<double>(
+  'music_lyrics_font_scale',
+  defaultValue: 1.0,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 歌词对齐（`KaraokeLyricsAlign.prefValue`：start / center）。
+const PrefKey<String> kMusicLyricsAlignPref = PrefKey<String>(
+  'music_lyrics_align',
+  defaultValue: 'start',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 非当前行三态（`KaraokeInactiveLines.prefValue`：clear / blur / hidden），取代存量布尔
+/// `music_lyrics_blur_inactive`：本键没有行时按旧布尔读（true = blur，false = clear）。
+const PrefKey<String> kMusicLyricsInactiveLinesPref = PrefKey<String>(
+  'music_lyrics_inactive_lines',
+  defaultValue: 'blur',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 逐字高亮：有逐字时间轴时按字擦色；false = 当前行整行一起亮。
+const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
+  'music_lyrics_syllable_highlight',
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
@@ -173,6 +210,10 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kPdfLockHorizontalScrollPref,
   kMiningUntimedAudioModePref,
   kMiningUntimedAudioWindowMsPref,
+  kMusicLyricsFontScalePref,
+  kMusicLyricsAlignPref,
+  kMusicLyricsInactiveLinesPref,
+  kMusicLyricsSyllableHighlightPref,
   kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
@@ -191,6 +232,14 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // 更新缓存命中 `update_` 设备通道前缀（不跨设备同步、不随 Profile）→ [PrefPolicy.unscoped]。
   PrefKey<String>(
     dictStyleRulesPrefKey,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 词典翻阅里隐藏的键前缀（spec 2026-12-10-mdx-browse-mode D17）：`{词典名: [前缀, ...]}`
+  // JSON。按词典配置的阅读偏好，随 Profile；设置界面在第 4 批。
+  PrefKey<String>(
+    'dict_browse_hidden_key_prefixes',
     defaultValue: '',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,

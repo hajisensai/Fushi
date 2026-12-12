@@ -14,7 +14,6 @@ import 'package:fushi/src/lookup/gal_line_tts_settings_page.dart';
 import 'package:fushi/src/lookup/gal_line_tts_voice_overrides_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/game_shared.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
@@ -64,12 +63,9 @@ SettingsDestination buildGameDestination() {
     icon: homeNavItemFor(HomeTab.games).icon,
     // 本分类的三条导航项与全部配置都属于本机 galgame 库（hook / 捕获工作台 /
     // 兼容性诊断）；非 Windows 的 games 模块是串流接收端，这里一条都用不上。
+    // games 模块的门由 id 派生（[SettingsDestination.isVisible]），这里只叠形态。
     visible: (SettingsContext c) =>
-        c.appModel.gamesModuleForm == GamesModuleForm.localLibrary &&
-        isSettingsDestinationVisible(
-          SettingsDestinationId.game,
-          c.appModel.moduleVisibility,
-        ),
+        c.appModel.gamesModuleForm == GamesModuleForm.localLibrary,
     sections: <SettingsSection>[
       SettingsSection(
         id: 'game.section.library',

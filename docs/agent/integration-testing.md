@@ -63,7 +63,7 @@ flutter test integration_test/<t>_test.dart -d emulator-<port>     # 或 ci/inte
 # （0x80070003，实测二分）；该开关保留三者真实、APPDATA 与 WebView2 profile 仍隔离
 .\fushi\tool\run_windows_itest.ps1 -Visible -KeepUserDirs integration_test/web_video_netflix_live_itest.dart
 # Mac 跨机 / iOS 模拟器（Windows 当总指挥，sync→Mac ff→跑）
-#   入口脚本含内网地址与 SSH 主机，**不入库**：用法见本机的 CLAUDE.local.md
+#   入口脚本含内网地址与 SSH 主机，**不入库**；仓库内的等价入口是下文 `dart tool/dist_test.dart --itest`
 #   （iOS 模拟器同一台 Mac，WebKit + 真安全区 34pt）。
 #   隐藏窗口下 WKWebView 页面常报 document.hidden=true、requestAnimationFrame 不跑
 #   （2026-09-12 探针多次 raf=0，非每次）。重锚落定已改经 _reanchorFrame（隐藏页走

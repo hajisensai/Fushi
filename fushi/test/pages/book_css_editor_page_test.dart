@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 void main() {
   late Directory tmpDir;
@@ -43,15 +44,12 @@ void main() {
   // (pumpAndSettle can't be used — it spins forever on the indicator's
   // indefinite animation).
   Future<void> settleAsyncLoad(WidgetTester tester) async {
-    for (int i = 0; i < 50; i++) {
-      if (find.byType(FushiExpressiveLoadingIndicator).evaluate().isEmpty) {
-        return;
-      }
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => find.byType(FushiExpressiveLoadingIndicator).evaluate().isEmpty,
+      what: 'CSS 编辑页加载指示器消失',
+      realStep: const Duration(milliseconds: 10),
+    );
   }
 
   Future<void> pumpEditor(WidgetTester tester, String extractDir) async {

@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart'
         databasePreRestoreSnapshotFileName,
         databaseRestorePendingMarkerFileName,
         fushiDatabaseFileName,
+        kDatabaseOpenLockFileName,
         kRestorePointsDirName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -390,6 +391,17 @@ enum AppStorageArea implements StorageArea {
     id: 'srs_card_loopback_port',
     root: StorageRootId.support,
     relativePath: 'srs_card_loopback_port',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 复习历史捐赠待补传的附加文件 `<support>/srs_donation_pending/<donorId>-<updatedAt>.extras.json.gz`
+  /// （`srs/donation/srs_donation_flow.dart`）：附加文件上传失败时留下，下次查服务端状态补传，对不上
+  /// 服务端那份 `.revlog` 就删（补传的续传状态，归 control）。丢了只是那份捐赠缺附加文件，下次捐赠重新带上。
+  srsDonationPending(
+    id: 'srs_donation_pending',
+    root: StorageRootId.support,
+    relativePath: 'srs_donation_pending',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),
@@ -908,6 +920,17 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 从定时还原点（zip）补回 / 替换时解出的主库副本 `<support>/fushi.db.restore-point-src`
+  /// （`restore_point_actions.dart`：用完即删；崩在中途才留得下来，下次补回前先覆盖）。
+  restorePointSourceDatabase(
+    id: 'restore_point_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-point-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(
@@ -976,6 +999,16 @@ enum AppStorageArea implements StorageArea {
     id: 'local_audio_migration_lock',
     root: StorageRootId.support,
     relativePath: 'local_audio_migration.lock',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 主库旁的开库 / 换库锁 `<support>/fushi.db.open.lock`（fushi_core `database_swap.dart`：
+  /// 每条活连接持共享锁、换库流程持排他锁，主进程与 `:popup` / `:second_screen` 共用）。
+  databaseOpenLock(
+    id: 'database_open_lock',
+    root: StorageRootId.support,
+    relativePath: kDatabaseOpenLockFileName,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),

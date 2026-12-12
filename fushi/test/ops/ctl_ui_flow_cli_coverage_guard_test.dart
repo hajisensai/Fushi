@@ -42,8 +42,6 @@ const Map<String, String> _notRouted = <String, String>{
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
   'importFromFile':
       'covered: fushi_cli dict import（/api/admin/dictionaries/import）',
-  'importRecommendedPackFile':
-      'covered: fushi_cli dict pack-import（/api/admin/dictionary-pack/import）',
   'lib/src/models/local_audio_manager.dart#importFile':
       'covered: 设置动作的 CLI 入口（settings/audio_sources_cli.dart，fushi_cli config run）；设置页与 CLI 都直接调它',
   'importShaderFile':

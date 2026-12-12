@@ -127,7 +127,8 @@ void main() {
     expect(unknown, isEmpty);
   });
 
-  test('本机正在做互联 host 或互联未启用：不探、不列', () async {
+  test('互联未启用：不探、不列；本机同时当主机照样列（角色可并存，'
+      'review-interconnect-role-single-source）', () async {
     await repo.setFushiClientUrls(<FushiClientUrl>[pcLan]);
     int calls = 0;
     Future<bool?> probe(SyncRepository _, InterconnectHostTarget target) async {
@@ -135,13 +136,8 @@ void main() {
       return true;
     }
 
-    await repo.setServerEnabled(true);
-    expect(
-      await probeVideoRemoteTargets(repository: repo, probe: probe),
-      isEmpty,
-    );
-    await repo.setServerEnabled(false);
     await repo.setInterconnectEnabled(false);
+    await repo.setServerEnabled(true);
     expect(
       await probeVideoRemoteTargets(repository: repo, probe: probe),
       isEmpty,
@@ -149,6 +145,12 @@ void main() {
     expect(calls, 0);
 
     await repo.setInterconnectEnabled(true);
+    expect(
+      await probeVideoRemoteTargets(repository: repo, probe: probe),
+      hasLength(1),
+      reason: '本机当主机不妨碍它遥控已配对的电脑',
+    );
+    await repo.setServerEnabled(false);
     expect(
       await probeVideoRemoteTargets(repository: repo, probe: probe),
       hasLength(1),

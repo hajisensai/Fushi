@@ -1,11 +1,10 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/sync/sync_repository.dart' show FushiClientUrl;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
@@ -49,11 +48,6 @@ bool _qb(SettingsContext c) =>
 bool _fushiHost(SettingsContext c) =>
     _backend(c) == QbConnectionConfig.backendFushiHost;
 
-bool _pageVisible(SettingsContext c) => isSettingsDestinationVisible(
-  SettingsDestinationId.downloads,
-  c.appModel.moduleVisibility,
-);
-
 /// 全部下载设置条目，按页面 scope 分页。
 List<CtlBodyPage> buildCtlDownloadsBodyPages() => <CtlBodyPage>[
   _commonPage(),
@@ -66,7 +60,7 @@ List<CtlBodyPage> buildCtlDownloadsBodyPages() => <CtlBodyPage>[
 
 CtlBodyPage _commonPage() => CtlBodyPage(
   breadcrumb: t.nav_downloads,
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     SettingsCustomItem(
       id: _id('execution_host'),
@@ -209,7 +203,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
 
 CtlBodyPage _connectionPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.video_setting_torrent_backend_qb}',
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     _text(
       id: 'qb_url',
@@ -242,7 +236,7 @@ CtlBodyPage _connectionPage() => CtlBodyPage(
 
 CtlBodyPage _trackersPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.download_tracker_section}',
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     _switch(
       id: 'tracker_auto_add',
@@ -280,7 +274,7 @@ CtlBodyPage _trackersPage() => CtlBodyPage(
 
 CtlBodyPage _advancedPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.settings_downloads_advanced_title}',
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     SettingsTextItem(
       id: _id('category'),

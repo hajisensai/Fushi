@@ -10,8 +10,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
-import 'package:media_kit_video/media_kit_video.dart'
-    show defaultEnterNativeFullscreen, defaultExitNativeFullscreen;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -125,7 +123,7 @@ import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
-import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi/src/platform/desktop/window_fullscreen_lease.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
@@ -811,11 +809,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       removeAndDisposeOwnedOverlayEntry(entry);
       _popupOverlayEntry = null;
     }
-    if (_fullscreen.window && Platform.isWindows) {
-      // 全屏中退页：runner 拥有的窗口全屏态不随路由消失，这里必须亲手退出，
-      // 否则回到书架的是一扇没有标题栏、盖着任务栏的巨窗。
-      unawaited(WindowCaptionChannel.setFullscreen(false));
-      FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
+    if (_fullscreen.window) {
+      // 全屏中退页：窗口全屏态不随路由消失，本页切进去的必须亲手还回去，否则回到书架
+      // 的是一扇没有标题栏、盖着任务栏的巨窗；借用来的（用户自己开的）原样留着
+      // （BUG-6025，[WindowFullscreenLease]）。
+      unawaited(WindowFullscreenLease.exit());
+      if (Platform.isWindows) {
+        FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
+      }
     }
     _session?.dispose();
     _session = null;
@@ -2573,36 +2574,29 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 本页全屏的唯一执行体：F 键 / 全屏按钮 / F11（[buildVideoPlayerShortcutsFromRegistry]
   /// 把 `globalToggleFullscreen` 映射到这里，BUG-2462）三者同路。
   ///
-  /// Windows 走 runner 自有的保边框全屏 [WindowCaptionChannel.setFullscreen]
-  /// （BUG-1933）：media_kit 的 `defaultEnterNativeFullscreen` 与 window_manager 同技法
-  /// ——剥 `WS_CAPTION|WS_THICKFRAME` 迫使 DWM 重建窗口 visual，Flutter 子窗图层缺席
-  /// 一帧、露出表面色（浅色主题 = 白帧）。BUG-1933 当初只改了 app 根 F11 与视频页
-  /// 两个入口，本页被漏掉，F 键一直闪白；F11 改由本页接管后（BUG-2462）连 F11 也
-  /// 落回了那条路。与 `fullscreen.part.dart` 同序：进入前先藏 app frame，退出时
-  /// 等 runner 同步还原窗口矩形后再亮出 frame（早亮会在退出过程闪一下标题栏）。
-  /// macOS / Linux 保留 media_kit 默认回调。
+  /// 窗口全屏经 [WindowFullscreenLease]（BUG-6025）：它按平台落到原生实现（Windows
+  /// runner 保边框全屏，BUG-1933；macOS / Linux media_kit 原生全屏），只在本页真把窗口
+  /// 切进全屏时退出才切回，借用来的全屏（用户自己开的）原样留着。与
+  /// `fullscreen.part.dart` 同序：进入前先藏 app frame，退出时等 runner 同步还原窗口
+  /// 矩形后再亮出 frame（早亮会在退出过程闪一下标题栏）。
   Future<void> _toggleFullscreen() async {
     if (!Platform.isWindows && !Platform.isMacOS && !Platform.isLinux) return;
     final bool enter = _fullscreen.toggleWindow();
     setState(() {});
-    if (Platform.isWindows) {
+    if (enter && Platform.isWindows) {
+      FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: true);
+    }
+    try {
       if (enter) {
-        FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: true);
-        await WindowCaptionChannel.setFullscreen(true);
+        await WindowFullscreenLease.enter();
       } else {
-        await WindowCaptionChannel.setFullscreen(false);
-        FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
+        await WindowFullscreenLease.exit();
       }
-    } else {
-      try {
-        if (enter) {
-          await defaultEnterNativeFullscreen();
-        } else {
-          await defaultExitNativeFullscreen();
-        }
-      } catch (e) {
-        ErrorLogService.instance.log('web_video', 'fullscreen: $e');
-      }
+    } catch (e) {
+      ErrorLogService.instance.log('web_video', 'fullscreen: $e');
+    }
+    if (!enter && Platform.isWindows) {
+      FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
     }
     _focusOwnership.reclaimAfterFrame(FocusReclaimCause.chromeToggled);
   }

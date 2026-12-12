@@ -572,13 +572,14 @@ void main() {
         contains('boolget_canAiAcquire=>$gates;'),
       );
 
-      // 设置分类：section 级 visible，正文 / 主从详情 / 搜索索引三条路径共用。
+      // 设置分类：section 级 visible（合规两道门）+ 浏览模块归属，正文 / 主从详情 / 搜索
+      // 索引三条路径共用。
       expect(
         compactCode(read('lib/src/settings/settings_schema_ai.dart')),
         contains(
           "id:'ai.video_download',title:t.ai_video_download_section,"
-          'visible:(SettingsContextc)=>$gates&&'
-          'c.appModel.moduleVisibility.isEnabled(ModuleId.browse),',
+          'requiresModules:const<ModuleId>[ModuleId.browse],'
+          'visible:(SettingsContextc)=>$gates,',
         ),
       );
 
@@ -1246,8 +1247,13 @@ void main() {
       // 设置 › 音乐：不再挂插件管理（来源管理只在曲库「来源」页，与其他媒体一致），
       // 歌词来源那行（含插件歌词来源）整行 visible 走「能用」门：经中继用 host 歌词插件的
       // iOS 也要能启停 / 排序；安装（拖放落点 + 安装按钮）仍只在本机能跑插件时出现。
+      expect(
+        compactCode(read('lib/src/settings/settings_schema_music.dart')),
+        isNot(contains('MusicPluginSettingsBody')),
+      );
+      // 歌词来源行住在 设置 › 音乐 › 歌词 子页（settings_schema_music_lyrics.dart）。
       final String musicSettings = compactCode(
-        read('lib/src/settings/settings_schema_music.dart'),
+        read('lib/src/settings/settings_schema_music_lyrics.dart'),
       );
       expect(musicSettings, isNot(contains('MusicPluginSettingsBody')));
       expect(

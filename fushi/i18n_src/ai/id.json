@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "Saldo atau kuota habis",
   "ai_error_rate_limited": "Dibatasi laju, coba lagi nanti",
   "ai_error_reasoning_unsupported": "Model ini tidak menerima pengaturan penalaran. Atur Penalaran ke Mati untuk penyedia ini di pengaturan AI.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "Host tidak memahami permintaan. Perbarui kedua perangkat ke versi yang sama",
   "ai_error_relay_disabled": "Host telah mematikan berbagi AI-nya dengan perangkat berpasangan",
   "ai_error_relay_host_not_paired": "Host ini tidak lagi berpasangan dengan perangkat ini. Pasangkan lagi, atau hapus penyedia ini",

@@ -422,6 +422,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// （AniDB 一文件多集），列表首条是主集；单集文件恒为一条。
   Map<String, List<VideoMetadataEpisodeRow>> _canonicalEpisodesByUid =
       const <String, List<VideoMetadataEpisodeRow>>{};
+
+  /// 规范季 `seasonId → seasonNumber`（供判断绑定集属正片季或特典季）。
+  Map<int, int> _canonicalSeasonNumberById = const <int, int>{};
   String? _canonicalCoverPath;
   String? _canonicalCoverRemoteUrl;
 
@@ -615,6 +618,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         : await widget.database.getVideoMetadataTermsForWork(canonicalWork.id);
     final Map<String, List<VideoMetadataEpisodeRow>> canonicalEpisodes =
         <String, List<VideoMetadataEpisodeRow>>{};
+    final Map<int, int> canonicalSeasonNumberById = <int, int>{};
     final List<VideoMetadataImageRow> canonicalImages = canonicalWork == null
         ? const <VideoMetadataImageRow>[]
         : await widget.database.getVideoMetadataImages(
@@ -623,6 +627,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     if (canonicalWork != null) {
       for (final VideoMetadataSeasonRow season
           in await widget.database.getVideoMetadataSeasons(canonicalWork.id)) {
+        canonicalSeasonNumberById[season.id] = season.seasonNumber;
         for (final VideoMetadataEpisodeRow episode
             in await widget.database.getVideoMetadataEpisodes(season.id)) {
           if (episode.bookUid case final String uid) {
@@ -723,6 +728,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       _rebuildSections();
       _episodeMetaByUid = episodeMeta;
       _canonicalEpisodesByUid = canonicalEpisodes;
+      _canonicalSeasonNumberById = canonicalSeasonNumberById;
       _fileEpisodesByUid = fileEpisodes;
       _workCredits = workCredits;
       _canonicalWork = canonicalWork;
@@ -1970,31 +1976,18 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     );
   }
 
-  /// 「补齐缺集」：按文件名集号找 1..max 的第一个缺口；无内部缺口但刮削话数
-  /// 大于 max → 下一集（max+1）。真没有缺集（或一集集号都解不出）→ 提示。
+  /// 「补齐缺集」：优先用规范分集绑定的正片集号（含 0-based 对齐/识别词偏移/
+  /// 手动指定），未绑定成员与远端槽回落文件名解析集号；找 1..max 的第一个缺口，
+  /// 无内部缺口但刮削话数大于 max → 下一集（max+1）。真没有缺集 → 提示。
   void _fillMissingEpisodes() {
     // 集号取全部成员（含只在 host 上的集）：客户端上「第 5 集在对端」不是缺集，
     // 只按本地行算会把已经有的集报成缺口、去下载一份重复的。
-    final Set<int> present = <int>{
-      for (final CollectionEpisodeSlot slot in _slots)
-        if (parseVideoFilename(p.basename(slot.filename)).episode
-            case final int episode)
-          episode,
-    };
-    int? firstMissing;
-    if (present.isNotEmpty) {
-      final int maxEpisode = present.reduce((int a, int b) => a > b ? a : b);
-      for (int i = 1; i <= maxEpisode; i++) {
-        if (!present.contains(i)) {
-          firstMissing = i;
-          break;
-        }
-      }
-      final int episodeCount = _scrapeMeta?.episodeCount ?? 0;
-      if (firstMissing == null && episodeCount > maxEpisode) {
-        firstMissing = maxEpisode + 1;
-      }
-    }
+    final int? firstMissing = firstMissingCollectionEpisode(
+      slots: _slots,
+      canonicalEpisodesByUid: _canonicalEpisodesByUid,
+      canonicalSeasonNumberById: _canonicalSeasonNumberById,
+      scrapedEpisodeCount: _scrapeMeta?.episodeCount,
+    );
     if (firstMissing == null) {
       FushiToast.show(
         msg: t.collection_episode_no_missing,

@@ -104,6 +104,7 @@ class SchedTestJobSpec {
     this.maxRun,
     this.outputDir,
     this.memScope,
+    this.priority = SchedPriority.normal,
   });
 
   /// The checkout root (forward slashes).
@@ -151,6 +152,9 @@ class SchedTestJobSpec {
   /// Default `<repoRoot>/.codex-test/dist/<runId>`.
   final String? outputDir;
 
+  /// Its class (SchedJobRequest.priority).
+  final SchedPriority priority;
+
   /// The shape its batches' memory is classed by (heavy_budget.dart
   /// testMemScope; heavy.dart knows the import closure); null: a whole
   /// directory run of [concurrency] processes.
@@ -177,6 +181,7 @@ class SchedSingleJobSpec {
     this.maxRun,
     this.weightMs = 60000,
     this.outputDir,
+    this.priority = SchedPriority.normal,
   });
 
   /// [SchedJobKind.analyze], [SchedJobKind.build] or [SchedJobKind.other].
@@ -205,6 +210,9 @@ class SchedSingleJobSpec {
   /// Expected wall time on a speed-1.0 node.
   final int weightMs;
   final String? outputDir;
+
+  /// Its class (SchedJobRequest.priority).
+  final SchedPriority priority;
 }
 
 /// What remote batches of a job run: the snapshot, the Flutter version it
@@ -413,9 +421,17 @@ String schedRunId() {
 
 /// What a test job runs: every placement, and the weight of every suite.
 class SchedTestPlan {
-  const SchedTestPlan({required this.units, required this.weights});
+  const SchedTestPlan({
+    required this.units,
+    required this.weights,
+    this.excluded = const <String>[],
+  });
 
   final List<DistUnit> units;
+
+  /// Suites the run's `--exclude-tags` leaves nothing of
+  /// ([distSuiteExcludedWhole]): not placed, not requested.
+  final List<String> excluded;
 
   /// Suite path -> weight (also the set of known suites for timings).
   final Map<String, int> weights;
@@ -487,9 +503,28 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       'Dart package)',
     );
   }
-  final Map<String, int> bytes = schedDiscoverSuites(packageDir, spec.paths);
-  if (bytes.isEmpty) {
+  final Map<String, int> found = schedDiscoverSuites(packageDir, spec.paths);
+  if (found.isEmpty) {
     throw SchedPlanError('no *_test.dart under ${spec.paths.join(', ')}');
+  }
+  final Set<String> excludedTags = distExcludedTags(spec.flutterArgs);
+  final Map<String, String> sources = <String, String>{
+    for (final String p in found.keys)
+      p: File('$packageDir/$p').readAsStringSync(),
+  };
+  final List<String> excluded = <String>[
+    for (final String p in found.keys)
+      if (distSuiteExcludedWhole(sources[p]!, excludedTags)) p,
+  ]..sort();
+  final Map<String, int> bytes = <String, int>{
+    for (final MapEntry<String, int> e in found.entries)
+      if (!excluded.contains(e.key)) e.key: e.value,
+  };
+  if (bytes.isEmpty) {
+    throw SchedPlanError(
+      'every suite under ${spec.paths.join(', ')} is excluded whole by '
+      '--exclude-tags ${excludedTags.join(',')}: nothing to run',
+    );
   }
   final List<String> unsafe = <String>[
     for (final String p in bytes.keys)
@@ -516,14 +551,12 @@ SchedTestPlan planSchedTest(SchedTestJobSpec spec) {
       : <String, Set<DistPlatform>>{};
   final Map<String, SuiteRequirement> requirements = <String, SuiteRequirement>{
     for (final String p in bytes.keys)
-      p: applyDistPin(
-        scanSuiteRequirement(File('$packageDir/$p').readAsStringSync()),
-        pins[p],
-      ),
+      p: applyDistPin(scanSuiteRequirement(sources[p]!), pins[p]),
   };
   return SchedTestPlan(
     units: distUnits(weights: weights, requirements: requirements),
     weights: weights,
+    excluded: excluded,
   );
 }
 
@@ -701,6 +734,13 @@ Future<int> runSchedTestJob(
       return kSchedUsageExit;
     }
     _printPlan(log, plan.units);
+    if (plan.excluded.isNotEmpty) {
+      log.say(
+        '${plan.excluded.length} suite(s) not run: --exclude-tags excludes '
+        'every test of them (their library tags): '
+        '${plan.excluded.join(', ')}',
+      );
+    }
     log.say('logs: ${dir.absolute.path}');
     final SchedJobSource? src = spec.remoteAllowed
         ? await source(spec.repoRoot, log.say)
@@ -898,6 +938,7 @@ class _TestJob {
         runKey: spec.runKey,
         waitMax: spec.waitMax,
         maxRun: spec.maxRun,
+        priority: spec.priority,
       ),
     );
     final StreamSubscription<SchedJobEvent> sub = _handle.events.listen(
@@ -1803,6 +1844,7 @@ Future<_SingleOutcome> _singleRound(
       runKey: spec.runKey,
       waitMax: spec.waitMax,
       maxRun: spec.maxRun,
+      priority: spec.priority,
     ),
   );
   final Completer<_SingleOutcome> done = Completer<_SingleOutcome>();

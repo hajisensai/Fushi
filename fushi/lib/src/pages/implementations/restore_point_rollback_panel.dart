@@ -101,7 +101,7 @@ class _RestorePointRollbackPanelState extends State<RestorePointRollbackPanel> {
       if (!mounted) return;
       setState(() {
         _running = false;
-        _error = '$e';
+        _error = e is DatabaseSwapBusyException ? t.backup_db_swap_busy : '$e';
       });
       return;
     }

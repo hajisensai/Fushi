@@ -30,6 +30,7 @@ void main() {
   late String navDart;
   late String videoFullscreenDart;
   late String webVideoDart;
+  late String leaseDart;
   late String placementDart;
   late String channelDart;
 
@@ -52,6 +53,11 @@ void main() {
     webVideoDart = maskComments(
       File(
         'lib/src/pages/implementations/web_video_fushi_page.dart',
+      ).readAsStringSync(),
+    );
+    leaseDart = maskComments(
+      File(
+        'lib/src/platform/desktop/window_fullscreen_lease.dart',
       ).readAsStringSync(),
     );
     placementDart = maskComments(
@@ -552,72 +558,95 @@ void main() {
             'state.',
       );
 
-      // Video player native fullscreen callbacks (media_kit replacement).
-      final int enterAt = videoFullscreenDart.indexOf(
-        '_enterVideoNativeFullscreen()',
+      // Video / web-video native fullscreen goes through the single owner
+      // (WindowFullscreenLease, BUG-6025). Its Windows branch must take the
+      // runner path before the media_kit default the other desktops keep.
+      final int leaseWriteAt = leaseDart.indexOf(
+        'Future<void> setNativeFullscreen(bool fullscreen) async {',
       );
-      expect(enterAt, isNonNegative);
-      final int enterRouteAt = videoFullscreenDart.indexOf(
-        'WindowCaptionChannel.setFullscreen(true)',
-        enterAt,
+      expect(leaseWriteAt, isNonNegative);
+      final int leaseRunnerAt = leaseDart.indexOf(
+        'WindowCaptionChannel.setFullscreen(fullscreen)',
+        leaseWriteAt,
       );
-      final int enterDefaultAt = videoFullscreenDart.indexOf(
+      final int leaseDefaultAt = leaseDart.indexOf(
         'defaultEnterNativeFullscreen()',
-        enterAt,
+        leaseWriteAt,
       );
-      expect(enterRouteAt, isNonNegative);
-      expect(enterDefaultAt, greaterThan(enterRouteAt));
-
-      final int exitAt = videoFullscreenDart.indexOf(
-        '_exitVideoNativeFullscreen()',
-      );
-      expect(exitAt, isNonNegative);
-      final int exitRouteAt = videoFullscreenDart.indexOf(
-        'WindowCaptionChannel.setFullscreen(false)',
-        exitAt,
-      );
-      final int exitDefaultAt = videoFullscreenDart.indexOf(
-        'defaultExitNativeFullscreen()',
-        exitAt,
-      );
-      expect(exitRouteAt, isNonNegative);
-      expect(exitDefaultAt, greaterThan(exitRouteAt));
-
-      // Web video page: the entry BUG-1933 originally missed. Its F key always
-      // took media_kit's style-stripping path, and once F11 was routed to the
-      // page's own toggle (BUG-2462) F11 regressed to it too. One toggle body
-      // serves F / F11 / the button, so a single Windows branch covers all.
-      final int webToggleAt = webVideoDart.indexOf(
-        'Future<void> _toggleFullscreen()',
-      );
-      expect(webToggleAt, isNonNegative);
-      final int webEnterAt = webVideoDart.indexOf(
-        'WindowCaptionChannel.setFullscreen(true)',
-        webToggleAt,
-      );
-      final int webExitAt = webVideoDart.indexOf(
-        'WindowCaptionChannel.setFullscreen(false)',
-        webToggleAt,
-      );
-      final int webDefaultAt = webVideoDart.indexOf(
-        'defaultEnterNativeFullscreen()',
-        webToggleAt,
-      );
-      expect(webEnterAt, isNonNegative);
-      expect(webExitAt, isNonNegative);
+      expect(leaseRunnerAt, isNonNegative);
       expect(
-        webDefaultAt,
-        greaterThan(webEnterAt),
+        leaseDefaultAt,
+        greaterThan(leaseRunnerAt),
         reason:
             'Windows branch (runner fullscreen) must come before the '
             'media_kit default that the other desktops keep',
       );
-      // Leaving the page while fullscreen must hand the window back: the
-      // runner-owned state does not go away with the route.
+      expect(
+        leaseDart.indexOf('Platform.isWindows', leaseWriteAt),
+        allOf(isNonNegative, lessThan(leaseRunnerAt)),
+      );
+
+      final int enterAt = videoFullscreenDart.indexOf(
+        'Future<void> _enterVideoNativeFullscreen()',
+      );
+      expect(enterAt, isNonNegative);
+      final int enterChromeAt = videoFullscreenDart.indexOf(
+        'FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: true)',
+        enterAt,
+      );
+      final int enterLeaseAt = videoFullscreenDart.indexOf(
+        'WindowFullscreenLease.enter(',
+        enterAt,
+      );
+      expect(enterChromeAt, isNonNegative);
+      expect(
+        enterLeaseAt,
+        greaterThan(enterChromeAt),
+        reason: 'hide the app frame before the native transition',
+      );
+
+      final int exitAt = videoFullscreenDart.indexOf(
+        'Future<void> _exitVideoNativeFullscreen()',
+      );
+      expect(exitAt, isNonNegative);
+      final int exitLeaseAt = videoFullscreenDart.indexOf(
+        'await WindowFullscreenLease.exit()',
+        exitAt,
+      );
+      final int exitChromeAt = videoFullscreenDart.indexOf(
+        'FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false)',
+        exitAt,
+      );
+      expect(exitLeaseAt, isNonNegative);
+      expect(
+        exitChromeAt,
+        greaterThan(exitLeaseAt),
+        reason:
+            'show the app frame only after the runner restored the window '
+            'rect, or the title bar flashes during the exit',
+      );
+
+      // Web video page: the entry BUG-1933 originally missed. One toggle body
+      // serves F / F11 / the button (BUG-2462), and it goes through the same
+      // lease as the video page.
+      final int webToggleAt = webVideoDart.indexOf(
+        'Future<void> _toggleFullscreen()',
+      );
+      expect(webToggleAt, isNonNegative);
+      expect(
+        webVideoDart.indexOf('WindowFullscreenLease.enter()', webToggleAt),
+        isNonNegative,
+      );
+      expect(
+        webVideoDart.indexOf('WindowFullscreenLease.exit()', webToggleAt),
+        isNonNegative,
+      );
+      // Leaving the page while fullscreen must hand the lease back: the
+      // window fullscreen state does not go away with the route.
       final int disposeAt = webVideoDart.indexOf('void dispose()');
       expect(disposeAt, isNonNegative);
       final int disposeExitAt = webVideoDart.indexOf(
-        'WindowCaptionChannel.setFullscreen(false)',
+        'WindowFullscreenLease.exit()',
         disposeAt,
       );
       expect(disposeExitAt, isNonNegative);

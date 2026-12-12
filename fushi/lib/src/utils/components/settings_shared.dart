@@ -706,8 +706,16 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
           // 不可折叠分组的标题一律在组上方（内嵌位置在分段形态下没有「卡内
           // 顶部」可放）。
           if (hasTitle && !collapsible)
-            _Md3SegmentedTitle(title: title, tokens: tokens, theme: theme),
+            _withTitleTrailing(
+              _Md3SegmentedTitle(title: title, tokens: tokens, theme: theme),
+            ),
           group,
+          // 与玻璃 / 单卡形态同一契约：footer 贴在分组下方（此前分段形态漏画，
+          // MD3 下所有调用点的说明文字都不显示）。
+          if (widget.footer case final Widget footer) ...<Widget>[
+            const SizedBox(height: 6),
+            footer,
+          ],
         ],
       ),
     );

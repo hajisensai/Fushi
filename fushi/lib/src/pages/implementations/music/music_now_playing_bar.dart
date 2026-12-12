@@ -34,6 +34,7 @@ import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.da
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/fushi_now_playing_bar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -43,7 +44,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 
 /// 纯函数：两条迷你条谁显示。音乐有活动会话、且（音乐持有媒体会话或有声书没有会话）
 /// 时显示音乐条；有声书条在音乐持有会话时让位。
@@ -231,77 +231,67 @@ void openMusicPlayerPage(BuildContext context) => unawaited(
   ),
 );
 
-/// 窄屏放不下额外动作时的长按 / 右键菜单。
+/// 窄屏播放条「更多」菜单的选项。
+enum _MusicBarMore { quality, queue, signalPath, effects, stop }
+
+/// 窄屏放不下额外动作时的长按 / 右键菜单：动作清单交 [showFushiActionMenu]，右键在指针处
+/// 弹统一右键菜单，长按 / 键盘走面板（容器分流只在那一处）。
 Future<void> _musicBarMoreMenu(
   BuildContext context,
   AppModel appModel,
   MusicSession session,
 ) async {
-  await adaptiveModalSheet<void>(
+  final bool signalPath = session.engine.capabilities.signalPath;
+  final _MusicBarMore? choice = await showFushiActionMenu<_MusicBarMore>(
     context: context,
-    builder: (BuildContext sheet) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (musicItemQualitySelectable(session.engine.current))
-            FushiListTileControl(
-              key: const ValueKey<String>('music_bar_quality'),
-              leading: const FushiIcon(FushiIcons.highQuality),
-              title: Text(t.music_quality_title),
-              subtitle: Text(
-                musicPluginQualityLabel(
-                  appModel.musicHost.musicPluginQualityFor(
-                    session.engine.current!.path,
-                  ),
-                ),
-              ),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                unawaited(showMusicQualitySheet(context, appModel.musicHost));
-              },
-            ),
-          FushiListTileControl(
-            key: const ValueKey<String>('music_bar_menu_queue'),
-            leading: const FushiIcon(FushiIcons.playlist),
-            title: Text(t.music_queue_title),
-            onTap: () {
-              Navigator.of(sheet).pop();
-              unawaited(showMusicQueue(context, session.engine));
-            },
-          ),
-          if (session.engine.capabilities.signalPath)
-            FushiListTileControl(
-              leading: const FushiIcon(FushiIcons.highQuality),
-              title: Text(t.music_signal_path_title),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                unawaited(showMusicSignalPathPanel(context, appModel));
-              },
-            ),
-          // 音效：托管播放的后端（Apple Music 等）拿不到信号，效果器对它无效，不给入口。
-          if (session.engine.capabilities.signalPath)
-            FushiListTileControl(
-              leading: const FushiIcon(FushiIcons.barChart),
-              title: Text(t.music_effects_title),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                unawaited(
-                  showMusicAudioEffectsPanel(context, appModel.musicHost),
-                );
-              },
-            ),
-          FushiListTileControl(
-            leading: const FushiIcon(FushiIcons.stop),
-            title: Text(t.music_stop),
-            onTap: () {
-              Navigator.of(sheet).pop();
-              unawaited(session.stop());
-            },
-          ),
-        ],
+    title: t.music_queue_title,
+    actions: <FushiMenuAction<_MusicBarMore>>[
+      if (musicItemQualitySelectable(session.engine.current))
+        FushiMenuAction<_MusicBarMore>(
+          key: const ValueKey<String>('music_bar_quality'),
+          value: _MusicBarMore.quality,
+          icon: FushiIcons.highQuality,
+          label: t.music_quality_title,
+        ),
+      FushiMenuAction<_MusicBarMore>(
+        key: const ValueKey<String>('music_bar_menu_queue'),
+        value: _MusicBarMore.queue,
+        icon: FushiIcons.playlist,
+        label: t.music_queue_title,
       ),
-    ),
+      if (signalPath)
+        FushiMenuAction<_MusicBarMore>(
+          value: _MusicBarMore.signalPath,
+          icon: FushiIcons.highQuality,
+          label: t.music_signal_path_title,
+        ),
+      // 音效：托管播放的后端（Apple Music 等）拿不到信号，效果器对它无效，不给入口。
+      if (signalPath)
+        FushiMenuAction<_MusicBarMore>(
+          value: _MusicBarMore.effects,
+          icon: FushiIcons.barChart,
+          label: t.music_effects_title,
+        ),
+      FushiMenuAction<_MusicBarMore>(
+        value: _MusicBarMore.stop,
+        icon: FushiIcons.stop,
+        label: t.music_stop,
+      ),
+    ],
   );
+  if (choice == null || !context.mounted) return;
+  switch (choice) {
+    case _MusicBarMore.quality:
+      unawaited(showMusicQualitySheet(context, appModel.musicHost));
+    case _MusicBarMore.queue:
+      unawaited(showMusicQueue(context, session.engine));
+    case _MusicBarMore.signalPath:
+      unawaited(showMusicSignalPathPanel(context, appModel));
+    case _MusicBarMore.effects:
+      unawaited(showMusicAudioEffectsPanel(context, appModel.musicHost));
+    case _MusicBarMore.stop:
+      unawaited(session.stop());
+  }
 }
 
 /// 播放引擎的位置读口（波浪进度条用；播放条与歌词页共用）。

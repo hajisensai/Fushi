@@ -142,15 +142,19 @@ void main() {
     server = started;
   }
 
-  Future<void> pairPhone({bool tls = true, String token = _peerToken}) =>
-      SyncRepository(phoneDb).setFushiClientUrls(<FushiClientUrl>[
-        FushiClientUrl(
-          url: '${tls ? 'https' : 'http'}://127.0.0.1:${server!.port}',
-          fingerprintSha256: tls ? 'aa:bb' : null,
-          deviceName: 'Desk PC',
-          token: token,
-        ),
-      ]);
+  /// 手机是互联 client：互联开着、配了这台 host（跟随登录只在 client 角色下起作用）。
+  Future<void> pairPhone({bool tls = true, String token = _peerToken}) async {
+    final SyncRepository phone = SyncRepository(phoneDb);
+    await phone.setInterconnectEnabled(true);
+    await phone.setFushiClientUrls(<FushiClientUrl>[
+      FushiClientUrl(
+        url: '${tls ? 'https' : 'http'}://127.0.0.1:${server!.port}',
+        fingerprintSha256: tls ? 'aa:bb' : null,
+        deviceName: 'Desk PC',
+        token: token,
+      ),
+    ]);
+  }
 
   /// 互联传输：记下发往 host 的每个请求（断言载荷里没有私钥），https 走信任任意证书的
   /// client（生产是指纹钉扎，钉扎本身另有测试）。
@@ -265,6 +269,19 @@ void main() {
     expect(hostRequests, isEmpty);
   });
 
+  test('互联总开关关着：存着的跟随开关不起作用，一个请求都不发'
+      '（review-interconnect-role-single-source）', () async {
+    await startHost();
+    await pairPhone();
+    await SyncRepository(phoneDb).setInterconnectEnabled(false);
+    expect(
+      await SyncRepository(phoneDb).isLeaderboardFollowPairedLoginEnabled(),
+      isTrue,
+    );
+    expect(await runner().maybeRun(), isNull);
+    expect(hostRequests, isEmpty);
+  });
+
   test('host 开关关掉：403 disabled，手机不落档并退避', () async {
     hostLinkEnabled = false;
     await startHost();
@@ -342,15 +359,18 @@ void main() {
 
   group('原生库加载失败（BUG-5822 ②）', () {
     /// 只开一条已启用的配对记录：注入点在请求发出之前就抛，host 不需要起。
-    Future<void> pairWithoutHost() =>
-        SyncRepository(phoneDb).setFushiClientUrls(<FushiClientUrl>[
-          const FushiClientUrl(
-            url: 'https://127.0.0.1:9',
-            fingerprintSha256: 'aa:bb',
-            deviceName: 'Desk PC',
-            token: _peerToken,
-          ),
-        ]);
+    Future<void> pairWithoutHost() async {
+      final SyncRepository phone = SyncRepository(phoneDb);
+      await phone.setInterconnectEnabled(true);
+      await phone.setFushiClientUrls(<FushiClientUrl>[
+        const FushiClientUrl(
+          url: 'https://127.0.0.1:9',
+          fingerprintSha256: 'aa:bb',
+          deviceName: 'Desk PC',
+          token: _peerToken,
+        ),
+      ]);
+    }
 
     LeaderboardPairedLogin runnerOver(LeaderboardService s) =>
         LeaderboardPairedLogin(

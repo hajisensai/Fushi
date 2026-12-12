@@ -20,6 +20,10 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kFloatingBallSizePref,
         kMiningUntimedAudioModePref,
         kMiningUntimedAudioWindowMsPref,
+        kMusicLyricsAlignPref,
+        kMusicLyricsFontScalePref,
+        kMusicLyricsInactiveLinesPref,
+        kMusicLyricsSyllableHighlightPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -89,6 +93,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart'
     show kVideoDownloadTargetSourceIdPrefKey;
+import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_display_options.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
@@ -4693,16 +4698,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 互联总开关的缓存值（只读；写入与异步读走 `SyncRepository.setInterconnectEnabled` /
-  /// `isInterconnectEnabled`，库写入会同批更新这份缓存）。给要同步判定的地方用，比如
-  /// 「制卡到已配对设备」的生效判据（`mine_to_server_gate.dart`）。
-  bool get interconnectEnabledCached =>
-      prefOf<bool>(SyncRepository.interconnectEnabledPrefKey, false);
-
-  /// 「本机作为互联主机」开关的缓存值（只读，写入走 `SyncRepository.setServerEnabled`）。
-  bool get interconnectServerEnabledCached =>
-      prefOf<bool>(SyncRepository.serverEnabledPrefKey, false);
-
   /// 「制卡到已配对设备」每台主机的「保存到」（按 hostId；没有条目 = 主机默认）。设备本地
   /// （`SyncRepository.deviceLocalPrefKeys`）。值：`{<hostId>: {kind?, profile?, deck?, label?}}`，
   /// `label` 是选的时候拼好的显示名（设置行副标题用，不必为它连主机）。
@@ -5923,6 +5918,65 @@ class PreferencesRepository extends ChangeNotifier
     await setPref(dictStyleRulesPrefKey, raw);
   }
 
+  // ── 词典翻阅：隐藏的键前缀（spec 2026-12-10-mdx-browse-mode D17）──────────
+  //
+  // 按词典名存 `{词典名: [前缀, ...]}`。前缀按原始键的字节前缀、区分大小写匹配，只影响
+  // 翻阅（检索 / 列表 / 分段 / 付録），不影响查词与按键取释义；原样传给
+  // `FushiDicts.headword*` 的 `hiddenKeyPrefixes`。默认全空（不内置任何前缀）。
+
+  /// 全部词典的隐藏前缀（没配的词典不出现）。坏值记诊断后当空表。
+  Map<String, List<String>> get dictBrowseHiddenKeyPrefixes {
+    final String raw = prefOf<String>('dict_browse_hidden_key_prefixes', '');
+    if (raw.isEmpty) return <String, List<String>>{};
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return <String, List<String>>{
+          for (final MapEntry<Object?, Object?> e in decoded.entries)
+            if (e.value is List)
+              '${e.key}': <String>[
+                for (final Object? v in e.value! as List)
+                  if (v is String && v.isNotEmpty) v,
+              ],
+        };
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.dictBrowseHiddenKeyPrefixes.decode',
+        e,
+        stack,
+      );
+    }
+    return <String, List<String>>{};
+  }
+
+  /// [dictionaryName] 的隐藏前缀；没配返回空表。
+  List<String> dictBrowseHiddenKeyPrefixesOf(String dictionaryName) =>
+      dictBrowseHiddenKeyPrefixes[dictionaryName] ?? const <String>[];
+
+  /// 整体写回 [dictionaryName] 的隐藏前缀（去掉空串、去重、保持顺序）；空表删除该词典。
+  Future<void> setDictBrowseHiddenKeyPrefixes(
+    String dictionaryName,
+    List<String> prefixes,
+  ) async {
+    final Map<String, List<String>> map = dictBrowseHiddenKeyPrefixes;
+    final List<String> cleaned = <String>[
+      ...<String>{
+        for (final String p in prefixes)
+          if (p.isNotEmpty) p,
+      },
+    ];
+    if (cleaned.isEmpty) {
+      if (map.remove(dictionaryName) == null) return;
+    } else {
+      map[dictionaryName] = cleaned;
+    }
+    await setPref(
+      'dict_browse_hidden_key_prefixes',
+      map.isEmpty ? '' : jsonEncode(map),
+    );
+  }
+
   // ── audio sources ────────────────────────────────────────────────────
 
   /// 已退役的内置远端音频源 URL。曾经随新装默认写入用户的音频源列表；2026-09-13
@@ -6814,15 +6868,62 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 逐字歌词非当前行轻模糊（[KaraokeLyricsAppearance.blurInactive]）。默认开；关掉后
-  /// 上一句 / 下一句保持清晰（GitHub #3354）。
-  bool get musicLyricsBlurInactive =>
-      getPref('music_lyrics_blur_inactive', defaultValue: true) == true;
+  /// 歌词非当前行清晰 / 模糊 / 隐藏（[KaraokeInactiveLines]，默认模糊）。取代存量布尔
+  /// `music_lyrics_blur_inactive`（GitHub #3354 的「模糊非当前行」开关）：新键没有行时按
+  /// 旧布尔读——旧版关掉模糊的用户升级后仍是「清晰」。旧键名冻结、只读不写：新键一旦
+  /// 写过就以新键为准。
+  KaraokeInactiveLines get musicLyricsInactiveLines {
+    if (containsKey(kMusicLyricsInactiveLinesPref.name)) {
+      return KaraokeInactiveLines.fromPref(get(kMusicLyricsInactiveLinesPref));
+    }
+    return getPref('music_lyrics_blur_inactive', defaultValue: true) == true
+        ? KaraokeInactiveLines.blur
+        : KaraokeInactiveLines.clear;
+  }
 
-  Future<void> setMusicLyricsBlurInactive(bool value) async {
-    await setPref('music_lyrics_blur_inactive', value);
+  Future<void> setMusicLyricsInactiveLines(KaraokeInactiveLines value) async {
+    await set(kMusicLyricsInactiveLinesPref, value.prefValue);
     notifyListeners();
   }
+
+  /// 歌词主行字号倍数（规整进 [kMusicLyricsFontScaleMin]–[kMusicLyricsFontScaleMax]）。
+  double get musicLyricsFontScale =>
+      normalizeMusicLyricsFontScale(get(kMusicLyricsFontScalePref));
+
+  Future<void> setMusicLyricsFontScale(double value) async {
+    await set(kMusicLyricsFontScalePref, normalizeMusicLyricsFontScale(value));
+    notifyListeners();
+  }
+
+  /// 歌词对齐（[KaraokeLyricsAlign]，默认靠左）。
+  KaraokeLyricsAlign get musicLyricsAlign =>
+      KaraokeLyricsAlign.fromPref(get(kMusicLyricsAlignPref));
+
+  Future<void> setMusicLyricsAlign(KaraokeLyricsAlign value) async {
+    await set(kMusicLyricsAlignPref, value.prefValue);
+    notifyListeners();
+  }
+
+  /// 逐字高亮（有逐字时间轴时按字擦色；关 = 整行一起亮）。默认开。
+  bool get musicLyricsSyllableHighlight =>
+      get(kMusicLyricsSyllableHighlightPref);
+
+  Future<void> setMusicLyricsSyllableHighlight(bool value) async {
+    await set(kMusicLyricsSyllableHighlightPref, value);
+    notifyListeners();
+  }
+
+  /// 歌词显示偏好的一份快照：歌词页 / MV 页 / 卡拉 OK 页 / 设置页预览都经
+  /// `KaraokeLyricsAppearance.withDisplay` 消费它，不各自读单项。
+  KaraokeLyricsDisplay get musicLyricsDisplay => KaraokeLyricsDisplay(
+    fontScale: musicLyricsFontScale,
+    align: musicLyricsAlign,
+    inactiveLines: musicLyricsInactiveLines,
+    syllableHighlight: musicLyricsSyllableHighlight,
+    showTranslation: musicLyricsShowTranslation,
+    showRomanization: musicLyricsShowRomanization,
+    showRuby: musicLyricsShowRuby,
+  );
 
   /// 歌词翻译副行（双语 / 单语，[KaraokeLyricsAppearance.showTranslation]）。默认开。
   bool get musicLyricsShowTranslation =>

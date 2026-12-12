@@ -376,7 +376,6 @@ test/native/macos_hidden_test_mode_window_guard_test.dart	1
 test/native/windows_single_instance_guard_static_test.dart	1
 test/onboarding/onboarding_anki_auto_reposition_test.dart	1
 test/onboarding/onboarding_single_exit_guard_test.dart	1
-test/onboarding/recommended_pack_import_merge_guard_test.dart	1
 test/ops/ctl_library_srt_remove_static_test.dart	1
 test/pages/advanced_mining_dialog_zorder_guard_test.dart	1
 test/pages/ai_video_acquire_entry_guard_test.dart	2
@@ -820,7 +819,7 @@ test/sync/remote_mine_dictionary_media_cache_guard_test.dart	2
 test/sync/server_enabled_persist_test.dart	1
 test/sync/server_start_lifecycle_test.dart	1
 test/sync/sync_compare_orphan_test.dart	1
-test/sync/sync_settings_visibility_test.dart	4
+test/sync/sync_settings_visibility_test.dart	3
 test/sync/sync_signin_error_log_guard_test.dart	1
 test/sync/webdav_metadata_in_book_folder_guard_test.dart	2
 test/third_party/media_kit_video_angle_interop_guard_test.dart	2

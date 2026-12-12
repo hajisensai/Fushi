@@ -124,8 +124,9 @@ abstract interface class SrsCollection {
   });
   Future<Set<String>?> instantDueCardIds();
 
-  /// 按 RWKV-Instant 排队的复习卡此刻的 RWKV 回忆率（卡 id → R，打不了分的不在表里）：浏览页的保持率列与统计页的
-  /// 可提取度同一来源。RWKV 用不了（没装配 / 没就绪 / 远程主机不认这个操作）时 null，调用方照旧用 FSRS。
+  /// 按 RWKV-Instant 排队的复习卡此刻的 RWKV 回忆率（卡 id → R，打不了分的不在表里），整表打分。RWKV 用不了（没装配 /
+  /// 没就绪 / 远程主机不认这个操作）时 null，调用方照旧用 FSRS。浏览页不调它（BUG-5999：保持率由浏览内核按需、按
+  /// 钥匙缓存地要，见 `SrsDbStore.browseCommand`）；留着给还在用它取浏览上下文的旧版远程客户端。
   Future<Map<String, double>?> instantRecallNow();
 
   /// 按 RWKV-Instant 排队的复习卡 [cardId] 在 [atMs] 各个时刻（不早于它上次作答，模型状态是作答之后的）的 RWKV

@@ -17,7 +17,6 @@ import 'package:fushi/src/anki/anki_config_controls.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/ankiconnect_addon_installer.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
-import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart'
     show hasAnyNavigationModule;
@@ -26,10 +25,6 @@ import 'package:fushi/src/onboarding/onboarding_steps.dart';
 import 'package:fushi/src/onboarding/onboarding_system_permissions.dart';
 import 'package:fushi/src/onboarding/online_services_onboarding_view.dart';
 import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
-import 'package:fushi/src/onboarding/recommended_pack.dart';
-import 'package:fushi/src/onboarding/recommended_pack_import.dart'
-    show importRecommendedPackFile;
-import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
 import 'package:fushi/src/settings/settings_actions.dart'
     show buildLanguageSelector, buildBrightnessSelector;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -61,7 +56,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     hide FushiSpringCurve;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -76,7 +70,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/official_links.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_anki/fushi_anki.dart'
@@ -176,12 +169,11 @@ const double _kOnboardingTwoColumnMinWidth = 560;
 /// 弹出，之后可从「设置 → 系统」重新打开。
 ///
 /// 步骤序列由纯函数 [onboardingStepSequence] 生成：欢迎（界面语言/主题）→ 功能
-/// 选择（库页模块显隐 + 要配置的能力）→ 资源准备（推荐包 / 自备资源可独立多选）→
+/// 选择（库页模块显隐 + 要配置的能力）→ 资源准备（导入词典 / 有声书 / 发音来源）→
 /// 按勾选出现的配置步骤（含字体）→ 功能操作教程（点击查词 + 平台支持时的全局
 /// 查词 + Anki 真正就绪后的第一张卡片）→ 完成。
-/// 配置步骤只做说明 + 跳转到**既有**配置入口（推荐包走备份导入共享编排
-/// [importRecommendedPackFile]；Anki/备份/互联推各自设置详情页），不复制配置
-/// UI——配置能力的单一真相源仍在各自页面。向导的持久化副作用只有两个：离开功能
+/// 配置步骤只做说明 + 跳转到**既有**配置入口（词典管理、Anki/备份/互联推各自
+/// 设置详情页），不复制配置 UI——配置能力的单一真相源仍在各自页面。向导的持久化副作用只有两个：离开功能
 /// 选择步骤时写 `module_*_enabled` 显隐偏好；完成/跳过时把 `onboarding_completed`
 /// 置回 true。
 ///
@@ -210,8 +202,9 @@ class OnboardingWizardPage extends BasePage {
 class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     with SettingsContextHost<OnboardingWizardPage> {
   /// 已勾选的功能。模块项在 initState 从当前偏好播种（重开向导时反映现状）；
-  /// 能力项默认勾推荐包 + 制卡与复习 + 字体（查词→制卡是本应用的最大公约数，
-  /// 字体是几乎所有人都会碰的一步；备份/互联按需自选）。
+  /// 能力项默认勾 [kOnboardingDefaultCapabilities]：手动补充资源 + 制卡与复习 + 字体
+  /// （词典是查词教程的前提，查词→制卡是本应用的最大公约数，字体是几乎所有人都会碰
+  /// 的一步；备份/互联按需自选）。
   final Set<OnboardingFeature> _selected = Set<OnboardingFeature>.of(
     kOnboardingDefaultCapabilities,
   );
@@ -244,29 +237,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
   final OnboardingTutorialProgress _tutorialProgress =
       OnboardingTutorialProgress();
   bool _completing = false;
-
-  // ── 推荐包下载 ────────────────────────────────────────────────────
-  /// 下载任务的所有权在 [AppModel] 上的 controller 里，本页只是它的一个视图：
-  /// 走下一步、关掉向导都不再取消下载（BUG-2097）。来源同样不给用户选——清单里
-  /// 挂着 GitHub Release 分片、官网 CF 同名分片和 Drive 整包镜像，下载器按实测
-  /// 吞吐自己派活（见 `SourceSpeedLedger`）。
-  RecommendedPackDownloadController get _packController =>
-      appModelNoUpdate.recommendedPackDownloadController;
-
-  /// BUG-2107：本地包「选择文件」的重入守卫。设置页那条导入本来就有
-  /// （`_BackupImportWidget._isImporting`），引导这条漏了 —— 连点两次会撞
-  /// file_picker 的 `already_active`，而异常在 `unawaited(...)` 里静默漂走。
-  ///
-  /// 选文件**不归 controller 管**：controller 持有的是那条跨页存活的下载任务
-  /// （BUG-2097），而选文件是本页当场发起、当场结束的一次交互。
-  bool _packPicking = false;
-
-  /// 选文件路径的可见失败原因（**已组好的整句用户文案**）。
-  ///
-  /// 与下载失败分开存：controller 的 `error` 存的是裸消息、显示时才套
-  /// `onboarding_pack_download_failed` 模板；选文件失败是另一条路径、另一套文案
-  /// （BUG-2107），套那个模板会把「没拿到路径」说成「下载失败」。
-  String? _packPickError;
 
   // 扩展安装引导要「浏览器」模块在本平台存在（[ModuleId.availableOn]）且本平台有
   // 扩展安装引导（[browserExtensionInstallAvailableOn]：桌面与安卓有，iOS 没有）。
@@ -411,20 +381,13 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         ModuleId.cardCreation,
       ),
     );
-    // 重开向导时上次选的是只看媒体：默认勾上的推荐包 / 制卡与复习也一并取消。
+    // 重开向导时上次选的是只看媒体：默认勾上的手动补充资源、制卡与复习也一并取消。
     if (_usagePurpose == OnboardingUsagePurpose.mediaOnly) {
       _replaceSelection(
         onboardingSelectionForPurpose(_usagePurpose, _selected),
       );
     }
-    // 包目录进场收尾（删已导入的残包、搬旧命名的半截文件、按磁盘对齐阶段）。
-    // 下载正在跑时 controller 整体跳过——那些都是在动同一批文件。
-    unawaited(_packController.prepareDiskState());
   }
-
-  // dispose 里**没有**取消下载：BUG-2097 的根因就是这里曾经有一句
-  // `_packCancelToken?.cancel()`，于是走完向导 = 9.5 GB 的下载被静默掐断。
-  // 进度/取消/导入现在都由 [RecommendedPackDownloadController] 持有。
 
   /// 上一次 [_applyModuleSelection] 的在途写入。向导是 fullscreenDialog、完全盖住
   /// HomePage，所以模块开关在向导期间怎么改都不会被看见；**唯独关掉向导的那一刻**
@@ -754,14 +717,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     );
   }
 
-  /// 查词教程用的练习句子：按已安装词典的词头语言挑，没有就按推荐包（日语）/
-  /// 英语兜底。见 [onboardingSampleSentence]。
+  /// 查词教程用的练习句子：按已安装词典的词头语言挑，没有就用英语
+  /// 兜底。见 [onboardingSampleSentence]。
   String get _sampleSentence => onboardingSampleSentence(
     dictionarySourceLanguages: appModel.dictRepo.dictionaries.map(
       (Dictionary dictionary) => dictionary.effectiveSourceLanguage,
-    ),
-    recommendedPackSelected: _selected.contains(
-      OnboardingFeature.recommendedPack,
     ),
   );
 
@@ -771,90 +731,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     return OnboardingSampleSentenceCard(
       sentence: sentence,
       onTap: () => _openStandaloneLookup(query: sentence),
-    );
-  }
-
-  // ── 推荐包 ────────────────────────────────────────────────────────
-
-  /// Download completion uses the controller's common notification. Importing an
-  /// existing archive is an explicit action and must not replay a download toast.
-  Future<void> _downloadPackAndImport() async {
-    if (_packPickError != null) setState(() => _packPickError = null);
-    if (_packController.hasPendingImport) {
-      await _importPackFile(
-        _packController.packFile.path,
-        deleteAfterImport: true,
-      );
-      return;
-    }
-    await _packController.start();
-  }
-
-  /// 选一个已经下载好的包文件（备份 zip）并导入。
-  ///
-  /// BUG-2107：原先是全 app 仅剩的几处裸 `FilePicker.platform.pickFiles()` 之一，而它
-  /// 承载的恰是**体积最大**的文件（推荐包 [kRecommendedPackSizeLabel] = 9.5 GB）。安卓上
-  /// file_picker 会先把整份文件同步复制进 app cache 再返回缓存路径 → 需要约 2 倍包体积的
-  /// 内部存储、几分钟没有任何 UI 反馈；失败时 `path == null` 与「用户取消」同形被静默
-  /// 丢弃，`PlatformException` 又被调用点的 `unawaited(...)` 吞掉 —— 用户看到的就是
-  /// 「点了『导入文件』没有任何提醒」。改走 [pickRealFilePathDetailed]（安卓解析真实路径、
-  /// 零复制；BUG-1667 后其余大文件入口都已统一到它），并把三种结果分开：
-  ///   * 返回 null = 用户取消 → 静默（取消不是失败）；
-  ///   * [PickedFileWithoutPathException] = 平台交回条目却没给路径 → **可见失败**（BUG-446）；
-  ///   * 其它异常 → 可见失败 + 诊断日志。
-  Future<void> _pickPackFileAndImport() async {
-    if (_packPicking || _packController.isDownloading) return;
-    setState(() {
-      _packPicking = true;
-      _packPickError = null;
-    });
-    try {
-      final PickedFilePath? picked = await pickRealFilePathDetailed(
-        context: context,
-        appModel: appModel,
-        allowedExtensions: <String>{'zip'},
-      );
-      // 用户取消：静默返回（不是失败，不写 _packPickError）。
-      if (picked == null) return;
-      if (!mounted) return;
-      // 用户自备的文件不归下载器管，导入后不删。
-      await _importPackFile(picked.path, deleteAfterImport: false);
-    } on PickedFileWithoutPathException catch (e) {
-      ErrorLogService.instance.log(
-        'OnboardingWizard.pickPackFile',
-        'unexpected file selection: count=${e.count}, pathNull=true',
-      );
-      _packPickError = t.onboarding_pack_pick_no_path;
-    } catch (e) {
-      ErrorLogService.instance.log(
-        'OnboardingWizard.pickPackFile',
-        'pack file pick failed: $e',
-      );
-      _packPickError = t.onboarding_pack_pick_failed(message: e.toString());
-    } finally {
-      if (mounted) setState(() => _packPicking = false);
-    }
-  }
-
-  /// Only successful imports enable the follow-up, including user-picked packs.
-  /// Downloaded archives additionally enter the controller's cleanup lifecycle.
-  Future<void> _importPackFile(
-    String path, {
-    required bool deleteAfterImport,
-  }) async {
-    // Restore replaces the root and disposes this State before success fires.
-    final AppModel model = appModelNoUpdate;
-    final RecommendedPackDownloadController controller = _packController;
-    final RecommendedPackTutorialState tutorialState =
-        RecommendedPackTutorialState(model.appDirectory);
-    // 推荐包经 [importRecommendedPackFile] 导入：确认框照弹，但预选合并（不是覆盖）。
-    await importRecommendedPackFile(
-      model,
-      filePath: path,
-      onImportSucceeded: () async {
-        await tutorialState.markImportSucceeded();
-        if (deleteAfterImport) await controller.markImportSucceeded();
-      },
     );
   }
 
@@ -1371,8 +1247,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         return _buildFeaturesStep();
       case OnboardingStepId.permissions:
         return _buildPermissionsStep();
-      case OnboardingStepId.recommendedPack:
-        return _buildPackStep();
       case OnboardingStepId.manualResources:
         return _buildManualResourcesStep();
       case OnboardingStepId.reviewMethod:
@@ -1818,149 +1692,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     );
   }
 
-  /// 推荐包步骤的动作表。只有第一条是主线，其余四条都是「不想下整包」或「学别的
-  /// 语言」时的替代路径——它们由 [OnboardingActionList] 收进「其他方式」。
-  List<OnboardingAction> _packActions(bool hasDownloaded) {
-    // 盘上躺着半截包时这条主动作是「继续下载」而不是「下载 (9.5 GB)」（BUG-2165）：
-    // 旧文案把续传说成从头下，用户会以为前面下的那 3 GB 白费了。
-    final bool isPaused = _packController.isPaused;
-    final String partialLabel = recommendedPackProgressLabel(
-      progress: _packController.progress.value,
-      receivedBytes: _packController.receivedBytes.value,
-    );
-    return <OnboardingAction>[
-      OnboardingAction(
-        icon: isPaused ? FushiIcons.play : FushiIcons.download,
-        label: hasDownloaded
-            ? t.onboarding_step_pack_import_existing_action
-            : isPaused
-            ? '${t.onboarding_pack_download_resume} ($partialLabel)'
-            : '${t.onboarding_step_pack_download_action}'
-                  ' ($kRecommendedPackSizeLabel)',
-        description: hasDownloaded
-            ? t.onboarding_pack_action_import_existing_merge_desc
-            : isPaused
-            ? t.onboarding_pack_paused_desc
-            : t.onboarding_pack_action_download_desc,
-        necessity: OnboardingActionNecessity.recommended,
-        onPressed: () => unawaited(_downloadPackAndImport()),
-      ),
-      OnboardingAction(
-        icon: FushiIcons.folderOpen,
-        label: t.onboarding_step_pack_pick_action,
-        description: t.onboarding_pack_action_pick_desc,
-        necessity: OnboardingActionNecessity.optional,
-        onPressed: () => unawaited(_pickPackFileAndImport()),
-      ),
-      // 浏览器下载不直接甩一条 9.5 GB 的裸直链：官网下载页上有分片直链
-      // （IDM / aria2 能用）、整包镜像和「导入方式选合并」的说明。
-      OnboardingAction(
-        icon: FushiIcons.openInNew,
-        label: t.onboarding_pack_action_website,
-        description: t.onboarding_pack_action_website_desc,
-        necessity: OnboardingActionNecessity.optional,
-        onPressed: () => unawaited(openOfficialDownloadPage()),
-      ),
-      // 学其他语言 / 不想用推荐包：既有词典管理页（推荐词典目录 + 文件导入）
-      // 与音频来源对话框仍是完整入口。
-      OnboardingAction(
-        icon: FushiIcons.books,
-        label: t.onboarding_step_dictionary_action,
-        description: t.onboarding_pack_action_dictionary_desc,
-        necessity: OnboardingActionNecessity.optional,
-        onPressed: () => _pushPage((_) => const DictionaryDialogPage()),
-      ),
-      OnboardingAction(
-        icon: FushiIcons.voice,
-        label: t.manage_audio_sources,
-        description: t.onboarding_pack_action_audio_desc,
-        necessity: OnboardingActionNecessity.optional,
-        onPressed: () =>
-            showAudioSourcesManagerDialog(context: context, appModel: appModel),
-      ),
-    ];
-  }
-
-  Widget _buildPackStep() {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // 整步都跟着 controller 走：下载不再属于本页，走开一步再回来（甚至关掉向导
-    // 再从设置重开）看到的都是同一个任务的真实状态（BUG-2097）。
-    return ListenableBuilder(
-      listenable: Listenable.merge(<Listenable>[
-        _packController.stage,
-        _packController.progress,
-        _packController.receivedBytes,
-        _packController.error,
-      ]),
-      builder: (BuildContext context, _) {
-        final String? downloadError = _packController.error.value;
-        // 两条失败路径、两套文案：下载失败由 controller 存裸消息，此处才套模板；
-        // 选文件失败（BUG-2107）在写入处就已组好整句，直接显示。
-        final String? shownError =
-            _packPickError ??
-            (downloadError == null
-                ? null
-                : t.onboarding_pack_download_failed(message: downloadError));
-        return _OnboardingStepList(
-          children: <Widget>[
-            OnboardingStepHero(
-              icon: FushiIcons.books,
-              title: t.onboarding_step_pack_title,
-              body: t.onboarding_pack_intro,
-            ),
-            SizedBox(height: tokens.spacing.card),
-            if (shownError != null) ...<Widget>[
-              FushiInlineNotice(
-                message: shownError,
-                severity: FushiNoticeSeverity.error,
-              ),
-              SizedBox(height: tokens.spacing.gap),
-            ],
-            if (_packController.isDownloading)
-              FushiCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    FushiLinearProgressIndicator(
-                      value: _packController.progress.value > 0
-                          ? _packController.progress.value
-                          : null,
-                    ),
-                    SizedBox(height: tokens.spacing.gap),
-                    Text(
-                      '${t.onboarding_pack_downloading} · '
-                      '${recommendedPackProgressLabel(progress: _packController.progress.value, receivedBytes: _packController.receivedBytes.value)}',
-                      style: textTheme.bodySmall,
-                    ),
-                    SizedBox(height: tokens.spacing.gap),
-                    // 用户最想知道的一件事：现在能不能走开。能。
-                    Text(
-                      t.onboarding_pack_download_background_hint,
-                      style: textTheme.bodySmall!.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    SizedBox(height: tokens.spacing.gap),
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: FushiOutlinedButton(
-                        onPressed: _packController.requestCancel,
-                        child: Text(t.dialog_cancel),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else
-              OnboardingActionList(
-                actions: _packActions(_packController.hasPendingImport),
-              ),
-          ],
-        );
-      },
-    );
-  }
-
   Widget _buildFinishStep() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<String> modules = <String>[
@@ -2042,8 +1773,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         return FushiIcons.cloud;
       case OnboardingFeature.sync:
         return FushiIcons.sync;
-      case OnboardingFeature.recommendedPack:
-        return FushiIcons.books;
       case OnboardingFeature.manualResources:
         return FushiIcons.widgets;
       case OnboardingFeature.anki:
@@ -2088,8 +1817,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         return t.settings_destination_services;
       case OnboardingFeature.sync:
         return t.settings_destination_sync_backup;
-      case OnboardingFeature.recommendedPack:
-        return t.onboarding_feature_pack;
       case OnboardingFeature.manualResources:
         return t.onboarding_feature_manual_resources;
       case OnboardingFeature.anki:
@@ -2140,8 +1867,6 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
         return t.settings_destination_services_summary;
       case OnboardingFeature.sync:
         return t.sync_summary;
-      case OnboardingFeature.recommendedPack:
-        return t.onboarding_feature_pack_hint;
       case OnboardingFeature.manualResources:
         return t.onboarding_feature_manual_resources_hint;
       case OnboardingFeature.anki:
@@ -2999,7 +2724,7 @@ enum OnboardingActionNecessity {
   /// 不点这一步就走不通（例：还没连上 Anki 时的「测试连接」「安装 Anki」）。
   mustDo,
 
-  /// 多数人应该点（例：推荐包的「下载并导入」）。
+  /// 多数人应该点，但不点也能走下去。
   recommended,
 
   /// 按需，跳过没有副作用（例：「打开词典管理」）。

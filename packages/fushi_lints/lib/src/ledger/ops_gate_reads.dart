@@ -78,24 +78,6 @@ abstract final class OpsGateReads {
       '设置项可见性：哪些 Anki 设置项在本平台出现',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_downloads.dart',
-      module,
-      1,
-      '设置项可见性（哪些设置项此刻在设置页里）',
-    ),
-    Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_music_effects.dart',
-      module,
-      1,
-      '设置项可见性',
-    ),
-    Allowance(
-      'fushi/lib/src/ops/ctl_settings_body_video_providers.dart',
-      module,
-      2,
-      '设置项可见性',
-    ),
-    Allowance(
       'fushi/lib/src/ops/ctl_settings_body_video_providers.dart',
       store,
       1,

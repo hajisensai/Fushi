@@ -78,7 +78,11 @@ List<String> _codeHits(List<String> roots, String needle) {
   final List<String> hits = <String>[];
   for (final SourceFile e in _scannedDartFiles(roots)) {
     final String rel = e.path;
-    final List<String> lines = maskCommentsAndScriptLines(e.text).split('\n');
+    // 掩码后的全文先整篇找一次：绝大多数文件根本不含这个词，不必逐行切。掩码在共享语料上
+    // 按文件缓存（[SourceFile.maskedScriptLines]），七个淘汰词各一条测试只读、只掩一遍。
+    final String code = e.maskedScriptLines;
+    if (!code.contains(needle)) continue;
+    final List<String> lines = code.split('\n');
     for (int i = 0; i < lines.length; i++) {
       if (lines[i].contains(needle)) {
         hits.add('$rel:${i + 1}');

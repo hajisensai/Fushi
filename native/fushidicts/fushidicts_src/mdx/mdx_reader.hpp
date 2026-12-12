@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct MdxEntry {
@@ -21,6 +22,9 @@ struct MdxResult {
 // Everything parse() reports about a dictionary apart from its entries.
 struct MdxMeta {
   std::string title;
+  // 头部 Description 属性（HTML），XML 实体已按 MDict 惯例解开一层（见
+  // mdx_reader::decode_header_entities）。空 = 没有 / 是 MdxBuilder 的占位文本。
+  std::string description;
   std::string encoding;
   int version_major = 0;
   int version_minor = 0;
@@ -38,6 +42,11 @@ struct MddEntry {
 };
 
 namespace mdx_reader {
+// MDX 头部是一段 XML，属性值里的 `&lt; &gt; &amp; &quot; &apos;` 与数字字符引用
+// （`&#NN;` / `&#xHH;`）按 XML 解开**一层**（MDict / GoldenDict 读头部用 XML 解析器，
+// 也只解一层；作者写成 `&amp;lt;` 的就是要显示字面的 `&lt;`）。认不出的 `&…;` 原样保留。
+std::string decode_header_entities(std::string_view value);
+
 // Invoked once per entry, in key order, with ownership of both strings.
 using EntrySink = std::function<void(std::string&& key, std::string&& definition)>;
 

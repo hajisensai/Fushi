@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "Kredi veya kota tükendi",
   "ai_error_rate_limited": "Hız sınırına takıldı, daha sonra tekrar deneyin",
   "ai_error_reasoning_unsupported": "Bu model akıl yürütme ayarını kabul etmiyor. Yapay zeka ayarlarında bu sağlayıcı için Akıl yürütme'yi Kapalı yapın.",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "Ana makine isteği anlamadı. Her iki cihazı da aynı sürüme güncelleyin",
   "ai_error_relay_disabled": "Ana makine, yapay zekasını eşleştirilmiş cihazlarla paylaşmayı kapattı",
   "ai_error_relay_host_not_paired": "Bu ana makine artık bu cihazla eşleştirilmiş değil. Yeniden eşleştirin veya bu sağlayıcıyı kaldırın",

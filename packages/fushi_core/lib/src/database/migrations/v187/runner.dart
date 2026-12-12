@@ -57,7 +57,11 @@
 ///    为空（v187 之前 host 对这类上报一律回 missing、什么都不存）。按表存在性守卫：同一趟阶梯
 ///    里不会有更早的台阶建它们，守卫只为崩溃后重跑幂等。
 ///
-/// 段 1 / 2 / 4 / 6 / 7 / 8 的新列、段 9 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 10. DDL（拍板台 `pr4665-chain`，外部 PR #4666）：`progress_only_manga_series` /
+///    `progress_only_manga_chapters`——互联 host 替配对 client 记住它库里**没有**的在线源
+///    章节式漫画（Mihon / 网页漫画）的每章状态（设计稿同段 9，§7）。纯建表，存量为空，守卫同段 9。
+///
+/// 段 1 / 2 / 4 / 6 / 7 / 8 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -70,7 +74,7 @@ import '../../stored_path_rewrite.dart';
 import 'orphan_paired_srt_rows.dart';
 
 /// 跑 v187（见库文档）。[host] 给段 5 解析根与受管区域（判音频在不在本机）。
-/// [tableExists] 是库的表存在性探测（段 9 重跑幂等）。
+/// [tableExists] 是库的表存在性探测（段 9 / 10 重跑幂等）。
 /// [columnExists] 是库的列存在性探测：同一趟阶梯里更早的台阶按当前表定义建过 / 重建过这张表时已带着新列（如从 v93 以前升上来的库在 v93 用当前表定义建
 /// `web_mine_queue`）。
 Future<void> runV187Upgrade({
@@ -127,10 +131,12 @@ Future<void> runV187Upgrade({
   await db.customStatement(kV187BookFinishStampBackfillSql);
   // 段 5：删有声书漏下的配对行（每个身份一个事务；探盘在事务外）。
   await removeOrphanedPairedSrtRows(db, await host.resolveRoots());
-  // 段 9：互联 host 的 progress-only 记录两表。
+  // 段 9 / 10：互联 host 的 progress-only 记录（书 / 播放位置两表，在线漫画章状态两表）。
   for (final TableInfo<Table, dynamic> table in <TableInfo<Table, dynamic>>[
     db.progressOnlyBooks,
     db.progressOnlyPositions,
+    db.progressOnlyMangaSeries,
+    db.progressOnlyMangaChapters,
   ]) {
     if (!await tableExists(table.actualTableName)) {
       await migrator.createTable(table);

@@ -41,6 +41,7 @@ import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
 
 import '../helpers/video_progress_seed.dart';
+import '../helpers/real_until.dart';
 
 /// 多端库联合视图 §2.2/§2.6：云后端「上传视频文件」推上去的 `__videos__` 资产，经
 /// [CloudRemoteVideoClient] 适配成主网格云视频占位卡（云角标 ☁）+ 点击下载整文件入库。
@@ -146,14 +147,15 @@ void main() {
     ).read(interconnectDownloadManagerProvider);
     await tester.runAsync(() async {
       await tester.tap(trigger);
-      final Stopwatch sw = Stopwatch()..start();
-      while (sw.elapsed < const Duration(seconds: 30)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-        final InterconnectDownloadTask? task = manager.tasks['cloud/vid1'];
-        if (task != null && task.status != InterconnectDownloadStatus.running) {
-          return;
-        }
-      }
+      await untilReal(
+        () {
+          final InterconnectDownloadTask? task = manager.tasks['cloud/vid1'];
+          return task != null &&
+              task.status != InterconnectDownloadStatus.running;
+        },
+        what: '云视频下载任务离开 running',
+        interval: const Duration(milliseconds: 10),
+      );
     });
     await tester.pump();
   }

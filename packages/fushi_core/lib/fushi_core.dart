@@ -39,8 +39,21 @@ export 'src/database/migrations/v183/managed_file_triggers.dart'
         kPickedVideoCopiesArea,
         managedFileBytesTriggerNames;
 export 'src/database/migrations/v183/retired_pref_families.dart';
+export 'src/database/database_swap.dart'
+    show
+        DatabaseHolderEviction,
+        DatabaseSwapBusyException,
+        DatabaseSwapLease,
+        databaseOpenLockPath,
+        kDatabaseOpenLockFileName,
+        kDatabaseSwapStepId,
+        registerDatabaseHolderEviction,
+        runDatabaseSwap;
 export 'src/database/upgrade_lock.dart'
-    show DatabaseUpgradeLock, kDatabaseUpgradeLockSuffix;
+    show
+        DatabaseUpgradeLock,
+        kDatabaseRollbackStepId,
+        kDatabaseUpgradeLockSuffix;
 export 'src/database/migrations/v183/segment.dart';
 export 'src/database/migrations/v183/segments.dart'
     show
@@ -101,6 +114,7 @@ export 'src/storage/stored_path_mapper.dart';
 export 'src/storage/stored_path_shape.dart';
 export 'src/storage/stored_path_values.dart';
 export 'src/storage/write_residue.dart';
+export 'src/utils/backup_retention.dart';
 export 'src/utils/cert_fingerprint.dart';
 export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';

@@ -461,6 +461,10 @@ Future<ManualSyncOutcome> _runWithSyncFeedback({
         if (announceNotConfigured) {
           showSyncMessage(context, t.sync_now_module_disabled);
         }
+      case ManualSyncOutcome.hostServesOnly:
+        if (announceNotConfigured) {
+          showSyncMessage(context, t.sync_server_mode_clients_drive);
+        }
       case ManualSyncOutcome.cancelled:
         // 用户途中关掉了同步模块：说一声停了，已跑完通道的冲突不再弹（同步已关）。
         if (announceCompleted) showSyncMessage(context, t.sync_now_cancelled);

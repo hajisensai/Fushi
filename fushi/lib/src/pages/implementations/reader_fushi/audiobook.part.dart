@@ -155,32 +155,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
       final String bookKey = widget.bookKey;
 
-      // 有声书按单一身份取（v183 I1）：种类看正文绑定，不看「哪张表有行」；语言级绑定
-      // 读同一身份字幕书行的 language（`audiobooks` 表自身没有 language 列），没有时取
-      // 正文书的。
-      final AudiobookSessionRecord? record = await AudiobookRepository(
-        db,
-      ).resolveReaderBook(bookKey);
-      final epubRow = await db.getEpubBook(bookKey);
-
-      // 只剩配对行的 EPUB 有声书 v182 按 srtbook 种类套作品配置（配对行在 uid 命名空间
-      // 驱动会话）；v183 起它与有 audiobooks 行的同一本书同绑定、同命名空间，统一按
-      // audiobook 种类（PR #4798 说明）。
-      final ProfileMediaKind mediaType =
-          mediaTypeOverride ??
-          switch (record?.identity.binding) {
-            null => ProfileMediaKind.epub,
-            StandaloneSrtTextBinding() => ProfileMediaKind.srtbook,
-            BookTextBinding() => ProfileMediaKind.audiobook,
-          };
+      // 媒体类型与内容语言的判据与书架「作品配置」共用一份（[resolveBookProfileContext]）。
+      final ({ProfileMediaKind mediaType, String? languageTag}) bookContext =
+          await resolveBookProfileContext(db, bookKey);
 
       // 反馈 kEFPY4cuKZ：作品级配置只在这本书的会话里生效（会话覆盖层），不切 App 的
       // 激活配置；页面 dispose 时离开会话。
       await profileVm.enterWorkSession(
         owner: this,
         bookUid: bookKey,
-        languageTag: record?.srtBook?.language ?? epubRow?.language,
-        mediaType: mediaType,
+        languageTag: bookContext.languageTag,
+        mediaType: mediaTypeOverride ?? bookContext.mediaType,
       );
     } catch (e, st) {
       debugPrint(

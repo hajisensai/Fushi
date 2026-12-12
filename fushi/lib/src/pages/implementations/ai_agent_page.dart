@@ -11,6 +11,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/models/app_model.dart'
+    show interconnectNetworkCheckServicesProvider;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
@@ -68,6 +71,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show showInterconnectUnreachableNotice;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -428,17 +433,30 @@ Future<RemoteAiAgentSession?> _openFreshRemoteAiAgent(
     case InterconnectCapabilityUnavailable<HostAssistantTarget>(
       :final InterconnectHostFailure failure,
       :final int? statusCode,
+      :final InterconnectHostRef host,
     ):
       client.dispose();
+      if (failure == InterconnectHostFailure.unreachable) {
+        // 连不上：带「检测网络」直达检测页并定位到这台设备（手输地址失效时顺带
+        // 提示换成局域网里找到的新地址）。
+        showInterconnectUnreachableNotice(
+          context,
+          t.ai_agent_remote_unreachable(device: deviceLabel),
+          services: ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(interconnectNetworkCheckServicesProvider),
+          hostUrl: host.anchorUrl,
+        );
+        return null;
+      }
       _showAiAgentMessage(
         context,
-        failure == InterconnectHostFailure.unreachable
-            ? t.ai_agent_remote_unreachable(device: deviceLabel)
-            : interconnectHostFailureLine(
-                failure,
-                device: deviceLabel,
-                statusCode: statusCode,
-              ),
+        interconnectHostFailureLine(
+          failure,
+          device: deviceLabel,
+          statusCode: statusCode,
+        ),
       );
       return null;
   }
@@ -934,6 +952,8 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
     schedulePostFrame((Duration _) {
       if (!mounted) return;
+      // 打开（快捷键呼出 / 浮层展开）就停在最新一条，不是第一条；不做动画。
+      _jumpToLatest();
       if (prompt != null) _send();
       _collectSendReports();
     });
@@ -949,6 +969,12 @@ class _AiAgentConversationState extends State<AiAgentConversation>
     _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// 把对话列表直接摆到末尾（最新一条）；首帧后调用，此时列表已有滚动位置。
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
   }
 
   void _onChanged() {

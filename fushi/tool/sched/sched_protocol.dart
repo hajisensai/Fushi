@@ -399,7 +399,20 @@ const int kSchedProtocol = 1;
 /// measurement past the room as is: 3 Mac-only suites queued "self-mac
 /// 0/9444 MB booked, needs 9984 MB" for over an hour, a memory wait no
 /// stall clock bounds.
-const int kSchedGeneration = 43;
+///
+/// 44 (this branch took 39 before develop reached 43; its behaviour
+/// lands as 44): a job has a priority class (`submit` field `priority`,
+/// sched_model.dart SchedPriority; absent: `normal`). Placement serves
+/// every `gate` job (the merge gate's dist_test runs, local_gate.dart)
+/// before any `normal` one, and a gate job reserves this machine's memory
+/// as soon as memory is what keeps it off here (sched_policy.dart): an
+/// older daemon would queue the gate behind ordinary dev-session jobs
+/// (2026-12-09: 80 min wall for 33 min of batches). Older clients' submits
+/// still parse (no field: normal), so the oldest client served is
+/// unchanged. The class rides the delegate wire too (`submit` field
+/// `priority`, kSchedDelegateProtocol 2), so a gate job a private
+/// daemon's client hands the shared daemon keeps its class there.
+const int kSchedGeneration = 44;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
@@ -413,7 +426,10 @@ const int kSchedGeneration = 43;
 /// test/tools/sched_protocol_test.dart pins the delegate surface per
 /// version. A client whose number differs runs its jobs on this machine
 /// only, saying why, until its branch and the shared daemon agree again.
-const int kSchedDelegateProtocol = 1;
+///
+/// 2: `submit` carries `priority` (generation 44); a shared daemon of
+/// delegate 1 would queue a delegated gate job as normal.
+const int kSchedDelegateProtocol = 2;
 
 /// The hello purpose of a delegating client ([kSchedDelegateProtocol]).
 const String kSchedDelegatePurpose = 'delegate';
@@ -511,6 +527,7 @@ const Map<String, List<String>> kSchedMessageFields = <String, List<String>>{
     'runKey',
     'waitMaxMs',
     'maxRunMs',
+    'priority',
   ],
   'localDone': <String>['id', 'task', 'exitCode', 'ranMs', 'peakMb', 'infra'],
   'more': <String>['id', 'seq', 'units', 'avoid'],
@@ -719,6 +736,7 @@ class SchedSubmitWire {
     required this.runKey,
     required this.waitMax,
     required this.maxRun,
+    this.priority = SchedPriority.normal,
   });
 
   final String id;
@@ -744,6 +762,10 @@ class SchedSubmitWire {
   final String? runKey;
   final Duration? waitMax;
   final Duration? maxRun;
+
+  /// Its class (sched_model.dart SchedPriority); on the wire only when not
+  /// `normal`, which is also what a submit without the field is.
+  final SchedPriority priority;
 
   /// [worktreeRoot] as a checkout identity (sched_model.dart SchedWorktree).
   SchedWorktree? get worktree =>
@@ -772,6 +794,7 @@ class SchedSubmitWire {
     'runKey': runKey,
     'waitMaxMs': waitMax?.inMilliseconds,
     'maxRunMs': maxRun?.inMilliseconds,
+    'priority': priority == SchedPriority.normal ? null : priority.name,
   });
 
   static SchedSubmitWire fromJson(Map<String, Object?> j) => SchedSubmitWire(
@@ -810,7 +833,18 @@ class SchedSubmitWire {
     runKey: j['runKey'] as String?,
     waitMax: _ms(j['waitMaxMs']),
     maxRun: _ms(j['maxRunMs']),
+    priority: schedPriorityFromWire(j['priority']),
   );
+}
+
+/// A `priority` field as sent ([SchedSubmitWire.toJson]): absent is
+/// [SchedPriority.normal]; anything that names no class fails the request
+/// (FormatException) rather than running it as some other class.
+SchedPriority schedPriorityFromWire(Object? v) {
+  if (v == null) return SchedPriority.normal;
+  final SchedPriority? p = v is String ? SchedPriority.parse(v) : null;
+  if (p == null) throw FormatException('unknown priority $v');
+  return p;
 }
 
 /// An optional millisecond field as a duration.

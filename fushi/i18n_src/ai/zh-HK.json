@@ -105,6 +105,7 @@
   "ai_error_quota_exhausted": "餘額或額度不足",
   "ai_error_rate_limited": "被限流，請稍後重試",
   "ai_error_reasoning_unsupported": "這個模型不支援推理檔位。請在 AI 設定裡把這家提供商的「推理」改為「關閉」。",
+  "ai_error_refused": "The model declined to answer this request (its safety system stopped the reply). Rephrase the request or try another model",
   "ai_error_relay_bad_request": "主機看不懂這次請求，請把兩部裝置更新到同一版本",
   "ai_error_relay_disabled": "主機已關閉「允許已配對裝置使用本機 AI」",
   "ai_error_relay_host_not_paired": "這部主機已不在本機的配對列表裡，請重新配對或刪除這個提供商",

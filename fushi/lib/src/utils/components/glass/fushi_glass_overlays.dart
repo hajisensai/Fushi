@@ -1722,6 +1722,16 @@ RenderBox? _menuOverlayBox(BuildContext context) {
   return overlay;
 }
 
+/// 窗口坐标 [globalPosition] 在**菜单路由所在 Overlay** 里的本地坐标（[context] 是
+/// 路由页面里的 context；Overlay 还没排好版时原样返回）。自带菜单路由（不经
+/// [showFushiMenu]）要把右键锚点定位进 Overlay 时只能经它换算，不许在路由外
+/// `Overlay.of` / `Navigator.overlay` 自取盒子算（那是「算坐标的 Overlay 与菜单
+/// 实际压进的不是同一个」的缺陷来源，见 context_menu_unified_guard_test）。
+Offset fushiMenuOverlayLocalPosition(
+  BuildContext context,
+  Offset globalPosition,
+) => _menuOverlayBox(context)?.globalToLocal(globalPosition) ?? globalPosition;
+
 /// 以渲染盒 [box] 为锚的菜单位置：默认整块盒子矩形（菜单在其下方 6px 展开、至少
 /// 与它同宽）；[rect] 给出盒内的一块子矩形（如只取底边 / 右缘）时以它为锚。
 PopupMenuPositionBuilder fushiMenuBoxPosition(
