@@ -763,6 +763,46 @@ fn writes_roll_back_with_the_enclosing_transaction() {
     assert_eq!(r.ingest(&m).unwrap().applied, 1);
 }
 
+/// 另一条连接占着 WAL 写锁时，纯读仍应成功，写命令须在取快照前走 SQLite 的忙处理。
+/// 回调只记录、不等不重试：延迟事务先读再升级会直接报 BUSY，确定性地漏掉这个回调。
+#[test]
+fn media_writes_contend_before_reading_a_snapshot() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let dir = crate::store::sync2::tests::tempdir::new("g4-media-lock");
+    let path = dir.0.join("srs4.db");
+    let conn = schema::open(&path).unwrap();
+    let col = init(&conn, 0xa1, &[]);
+    let t = Truth::new(&conn);
+    let holder = schema::open(&path).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+    conn.busy_handler(Some(|_| {
+        BUSY.store(true, Ordering::SeqCst);
+        false
+    }))
+    .unwrap();
+
+    assert_eq!(
+        known(&t, col, LOC, PLAIN_FOLDER).unwrap(),
+        MediaKnown::default()
+    );
+    assert!(!BUSY.load(Ordering::SeqCst));
+    let err = record(
+        &t,
+        col,
+        LOC,
+        PLAIN_FOLDER,
+        &[(sha(1), MediaState::Present)],
+        false,
+        hlc(1, 0xa1),
+    )
+    .unwrap_err();
+    assert!(BUSY.load(Ordering::SeqCst), "skipped busy handler: {err}");
+    assert!(conn.is_autocommit());
+    holder.execute_batch("ROLLBACK").unwrap();
+}
+
 /// 并发（新代的约定：只有主进程的一个写连接写，查词弹窗等只读，规划 G-1 / D10）：写线程边记观察边收清单，读线程在另一个
 /// 连接上反复读——每次读到的都是某个已提交的快照（数目只增不减、从不报错），写完之后读到全部事实的合并。
 #[test]

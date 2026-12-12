@@ -21,6 +21,9 @@
 //!
 //! # 调用方契约（G8-4 / G8-7 接线时照办）
 //!
+//! - 写入口统一用 [Truth::tx_immediate]。即使只有一个业务写者，读连接碰上 WAL 索引头更新时也可能短暂持有
+//!   写锁（SQLite 的 walIndexReadHdr）。先读再升级写锁会跳过忙处理、直接报 BUSY。外层事务先拿写锁，嵌套调用
+//!   仍用保存点；纯读 [known] 只开读快照。
 //! - 本机时钟由写入器（G7-3a `Native`）持有：[record] 的 HLC 由调用方 tick 出来；[ingest] / [seed_legacy] 返回读进来的
 //!   **不超前**的最大 HLC（`seen.max_hlc`，调用方拿它 `Clock::absorb`）和超前作者集合（`seen.ahead`，调用方打
 //!   `clock_ahead` 告警），口径同协议 3 `observe_remote`。吸收只是让本机 HLC 跟上；正确性不靠它：[record] 记的是读到
@@ -302,7 +305,7 @@ pub fn pending_gens(
     listed: &[u64],
 ) -> Result<Vec<u64>, String> {
     let listed: BTreeSet<u64> = listed.iter().copied().collect();
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         let mut out = Vec::new();
         for g in seen_in(c, col, location, device)? {
@@ -419,7 +422,7 @@ pub fn record(
             return Err("media record: one content hash with two states".into());
         }
     }
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         let mut out = Recorded::default();
         for (sha, state) in want {
@@ -472,7 +475,7 @@ pub fn reserve_gen(
     if location.is_empty() {
         return Err("media: empty location".into());
     }
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         let reserved: Option<i64> = c
             .prepare_cached("SELECT gen FROM media_gen WHERE col = ?1 AND loc = ?2 AND device = ?3")
@@ -525,7 +528,7 @@ pub fn build(
     {
         return Err("media: the signing key is not this device's recorded key".into());
     }
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         // 先用占位代号收集，非空才预留真代号（没东西发不烧代号）。
         let mut m = Manifest::new(binding.collection, device, loc, 0);
@@ -606,7 +609,7 @@ pub fn mark_published(
     location: &str,
     m: &Manifest,
 ) -> Result<usize, String> {
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         let mut n = 0;
         for (folder, sec) in &m.sections {
@@ -740,7 +743,7 @@ pub fn ingest(
         .device_key(col, device)?
         .ok_or(IngestError::UnknownDevice(*device))?;
     let m = opened.verify(&public).map_err(IngestError::Manifest)?;
-    let out = t.tx(|t| {
+    let out = t.tx_immediate(|t| {
         let c = t.conn();
         let mut out = Ingested::default();
         if is_seen(c, col, location, device, gen)? {
@@ -865,7 +868,7 @@ pub fn seed_legacy(
         .map_err(sql)?
         .collect::<Result<_, _>>()
         .map_err(sql)?;
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         for (key, sha, f) in &rows {
             match row(c, col, key, sha)? {
@@ -907,7 +910,7 @@ pub fn forget(t: &Truth<'_>, col: i64, location: &str) -> Result<usize, String> 
     }
     let lo = format!("{location}/");
     let hi = format!("{location}0");
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         let mut doomed: Vec<(String, Vec<u8>)> = Vec::new();
         {
@@ -954,7 +957,7 @@ pub fn forget(t: &Truth<'_>, col: i64, location: &str) -> Result<usize, String> 
 /// 丢掉集合 [col] 在**全部**位置上的「在不在」缓存与进度（并入改绑：集合的位置目录换了，`loc_key` 里没有目录，
 /// 旧目录的事实不能当成新目录的）。与 [forget] 同口径：本机代号预留（`media_gen`）不丢。返回删掉的 `media_at` 行数。
 pub fn forget_all(t: &Truth<'_>, col: i64) -> Result<usize, String> {
-    t.tx(|t| {
+    t.tx_immediate(|t| {
         let c = t.conn();
         let n = c
             .prepare_cached("DELETE FROM media_at WHERE col = ?1")
