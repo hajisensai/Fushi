@@ -7,8 +7,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde_json::Value;
-
 use super::{ref_of, snapshot};
 use crate::registers::{self, StoredEdit};
 use crate::store::gen4::derive::Index;
@@ -40,13 +38,16 @@ pub fn lineages(t: &Truth<'_>, col: i64, cards: &[String]) -> Result<Vec<Vec<Str
             }
             let mut preds: BTreeSet<String> = BTreeSet::new();
             for id in std::mem::take(&mut next) {
-                let (lines, _) = ix.class_lines(EntKind::Card, &ref_of(&id))?;
+                // 只判、只拼 `historyFrom/` 键（[Index::class_lines_picked]）：血统只看这些行。
+                let lines = ix.class_lines_picked(
+                    EntKind::Card,
+                    &ref_of(&id),
+                    &|k: &str| k.starts_with(HISTORY_FROM),
+                    &|k: &str| k.starts_with(HISTORY_FROM),
+                    "",
+                )?;
                 let mut mine = Vec::new();
-                for (json, st) in lines {
-                    let key = serde_json::from_str::<Value>(&json)
-                        .ok()
-                        .and_then(|v| v.get("f").and_then(Value::as_str).map(str::to_owned))
-                        .unwrap_or_default();
+                for (key, json, st) in lines {
                     let Some(p) = key.strip_prefix(HISTORY_FROM) else {
                         continue;
                     };

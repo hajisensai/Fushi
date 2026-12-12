@@ -64,9 +64,10 @@
 //! 笔记一次 `cards_note` 点读 + 会话里卡的一遍线性扫（找这些笔记的旧卡，O(会话卡数)，十万张卡约 1 ms）+ 按 id 重读。
 //! 整份建会话：`notes` / `cards` 各一次顺序扫（同协议 3）。
 //!
-//! 取修改行（`edits_with`，`edited:`、按修改时间排序、全文检索首次都走它）每条笔记一次按类判定（[Index::class_lines]）；
-//! 要合成 `tags` 行时（不限键、或键里有 `tags`）再加每份成员一次 `tag_ix` / `reg_ix` 查询 + 每条标签操作一次日志点读
-//! + 一次按类求标签值（`cmd/mod.rs` `tags_line`）。只要字段键时不拼这一行，不付这份。
+//! 取修改行（`edits_with`，`edited:`、按修改时间排序、全文检索首次都走它）每条笔记一次按类判定（[Index::class_lines]；
+//! 限了键时只判、只拼这些键，`cmd/mod.rs` `edit_rows_where`）；要合成 `tags` 行时（不限键、或键里有 `tags`）再加每份
+//! 成员一次 `tag_ix` / `reg_ix` 查询 + 每条标签操作一次日志点读 + 一次按类求标签值（`cmd/mod.rs` `tags_row`）。只要
+//! 字段键时不拼这一行，不付这份。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -270,13 +271,14 @@ fn edits_with(
     keys: &[String],
     sink: &mut dyn FnMut(&str, &[StoredEdit<'_>]) -> Result<(), String>,
 ) -> Result<(), String> {
-    // 只要字段键时不拼合成 `tags` 行（文件头「代价」）。
-    let tags = keys.is_empty() || keys.iter().any(|k| k == "tags");
+    // 只要几个键时只拼这几个键的行（[super::edit_rows_where]）：别的字段的正文不读，不要 `tags` 时也不拼合成
+    // `tags` 行（文件头「代价」）。
+    let wanted = |f: &str| keys.iter().any(|k| k == f);
+    let filter: Option<&dyn Fn(&str) -> bool> = if keys.is_empty() { None } else { Some(&wanted) };
     for id in notes {
-        let rows = super::edit_rows_with(t, ix, EntKind::Note, &ref_of(id), "", tags)?;
+        let rows = super::edit_rows_where(t, ix, EntKind::Note, &ref_of(id), "", filter)?;
         let stored: Vec<StoredEdit<'_>> = rows
             .iter()
-            .filter(|(f, _, _)| keys.is_empty() || keys.iter().any(|k| k == f))
             .map(|(_, j, s)| (j.as_str(), *s, None))
             .collect();
         if stored.is_empty() {

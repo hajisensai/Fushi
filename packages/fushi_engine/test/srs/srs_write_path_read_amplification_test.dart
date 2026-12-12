@@ -65,7 +65,7 @@ void main() {
   });
 
   group('笔记类型改动的缓存影响面（H5）', () {
-    test('名字 / CSS / 字段说明不重算该类型的笔记；模板 / 词条字段重算，且只重算该类型', () async {
+    test('名字 / CSS / 字段说明 / 模板背面不重算该类型的笔记；模板正面 / 词条字段重算，且只重算该类型', () async {
       final SrsDbStore a = await device('a');
       final String nt = await a.createStockNoteType(
         SrsStockNoteType.basic,
@@ -98,14 +98,25 @@ void main() {
       expect(after.name, '问答 2');
       expect(after.fieldById(v.fields[0].id)!.description, '说明');
 
+      // 新契约（BUG-6041）：笔记缓存行只读缓存签名（`caches.rs` `TypeInfo::cache_signature`）覆盖的东西。背面不进签名
+      // （不影响应有的卡 / 判空），只改背面不重算；正面里的键决定卡是否为空，进签名，改正面才整类重算。
       await a.updateTemplate(
         nt,
         v.templates.single.id,
         back: '${v.templates.single.back}<hr>',
       );
       expect(await tampered(a), <String>{
+        ...mine,
         other,
-      }, reason: '模板定义影响卡片生成：该类型笔记全部重算，别的类型不动');
+      }, reason: '背面不进缓存签名：只改背面不重算');
+      await a.updateTemplate(
+        nt,
+        v.templates.single.id,
+        front: '${v.templates.single.front}{{fld:${v.fields[1].id}}}',
+      );
+      expect(await tampered(a), <String>{
+        other,
+      }, reason: '正面引用了新字段 = 判空口径变了：该类型笔记全部重算，别的类型不动');
 
       expect(v.termFieldId, v.fields[0].id, reason: '问答类型默认以第一个字段为词条');
       expect(
@@ -153,10 +164,19 @@ void main() {
       );
       await tamper(a, <String>[note]);
       // 改创建时的类型：笔记已不属于它，不重算。
-      await a.updateTemplate(src, sv.templates.single.id, back: 'x');
+      // 两处都改正面引用的字段（改变缓存签名；只改背面不会触发重算）。
+      await a.updateTemplate(
+        src,
+        sv.templates.single.id,
+        front: '${sv.templates.single.front}{{fld:${sv.fields[1].id}}}',
+      );
       expect(await tampered(a), <String>{note});
       // 改当前类型：重算。
-      await a.updateTemplate(dst, dv.templates.single.id, back: 'y');
+      await a.updateTemplate(
+        dst,
+        dv.templates.single.id,
+        front: '${dv.templates.single.front}{{fld:${dv.fields[1].id}}}',
+      );
       expect(await tampered(a), isEmpty);
     });
 
