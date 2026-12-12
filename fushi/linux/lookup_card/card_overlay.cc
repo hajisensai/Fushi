@@ -66,6 +66,9 @@ const std::set<std::string>& DeferredHandlers() {
       // review-gal-overlay-mine-fail: same list as the Windows router; Dart
       // answers queueOverwrite from the background-mine ledger.
       "queueOverwrite",   "retryQueuedMine",
+      // BUG-6035: dictionary script source / media bytes for the sandbox
+      // srcdoc (same Dart exit as the image:// / dictmedia:// schemes).
+      "getDictAsset",
   };
   return handlers;
 }

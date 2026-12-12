@@ -70,6 +70,24 @@ async function evalOnServedPage(html, expr) {
   return driver.evalHere(expr);
 }
 
+// 场景 18 的词典媒体（URL → getDictAsset 回包）。PNG 是两张不同颜色的 1×1 图；样式表放在
+// css/ 下，里面的相对 url() 必须按样式表自己的目录解析（../img/bg.png → img/bg.png，
+// fonts/f.woff → css/fonts/f.woff），超单文件上限的 big.png 保留成可解析的绝对 image:// URL。
+const PNG_RED = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+const PNG_BLUE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==';
+const FONT_STUB = 'd09GRgABAAA=';
+const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50%;' +
+  'background:url("../img/bg.png")}\n' +
+  '@font-face{font-family:DictF;src:url(fonts/f.woff?#iefix) format("woff")}\n' +
+  ".big{background-image:url('big.png')}\n";
+const MEDIA_FIXTURE = {
+  'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
+  'image://?dictionary=D&path=img%2Fbg.png': { mime: 'image/png', data: PNG_BLUE },
+  'image://?dictionary=D&path=css%2Ffonts%2Ff.woff': { mime: 'font/woff', data: FONT_STUB },
+  'image://?dictionary=D&path=css%2Fbig.png': { tooLarge: true, size: 9 * 1024 * 1024 },
+  'dictmedia://css%2Fs.css?dictionary=D': { mime: 'text/css', data: Buffer.from(SHEET).toString('base64') },
+};
+
 // parentActive：把父页面的 navigator.userActivation 钉成 isActive = true，模拟「用户刚在
 // 释义里随便点了一下」——这正是沙箱脚本借机伪造动作消息的前提。
 function page(lockReply, dictStyles, parentActive) {
@@ -80,11 +98,18 @@ function page(lockReply, dictStyles, parentActive) {
       callHandler(name, ...args) {
         window.__calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
         if (name === '_fushiLockBridge') return Promise.resolve(${JSON.stringify(lockReply)});
+        // 场景 18（BUG-6035）：getDictAsset 的 url 请求回词典媒体字节（宿主那边是 Dart 的
+        // dictAssetBridgeReply）；不在表里的 URL 回 null。
+        if (name === 'getDictAsset' && args[0] && typeof args[0].url === 'string') {
+          return Promise.resolve(Object.prototype.hasOwnProperty.call(MEDIA, args[0].url)
+            ? MEDIA[args[0].url] : null);
+        }
         if (name === 'getDictAsset') return Promise.resolve('window.__extLoaded = 1;');
         return Promise.resolve(null);
       },
     };
     window.dictionaryStyles = ${JSON.stringify(dictStyles || {})};
+    const MEDIA = ${JSON.stringify(MEDIA_FIXTURE)};
   `;
   const esc = (s) => s.replace(/<\/script/gi, '<\\/script');
   return '<!doctype html><html><head><meta charset="utf-8">' +
@@ -147,7 +172,7 @@ function renderExpr(content, { until, observeMs } = {}) {
       hrefs: [...document.body.querySelectorAll('[href]')].map((el) => el.getAttribute('href')),
       srcs: [...document.body.querySelectorAll('[src]')].map((el) => el.getAttribute('src')),
       frames: frames.map((f) => ({ sandbox: f.getAttribute('sandbox'), csp: f.getAttribute('csp'),
-        height: f.style.height })),
+        height: f.style.height, srcdoc: f.getAttribute('srcdoc') || '' })),
       documentCsp: (document.querySelector('meta[data-fushi-popup-csp]') || {}).content || null,
       calls: window.__calls.map((c) => c.name),
       lookups: window.__calls.filter((c) => c.name === 'onLinkClick').map((c) => c.args[0]),
@@ -754,6 +779,45 @@ try {
     })()`);
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
+    passed++;
+  }
+
+  step('19');
+  // 19. 沙箱 srcdoc 的媒体内联（BUG-6035）：Windows 上隔离进程里的沙箱 frame 启动期发出的
+  //     image:// / dictmedia:// 请求宿主收不到，所以父侧先经 getDictAsset 桥取回字节：
+  //     <img> → data:，<link> → <style>，样式表里的相对 url()（背景图、字体）按样式表自己的
+  //     路径解析后同样内联。srcdoc 里除超单文件上限的那一张外不能再有自定义 scheme 引用；
+  //     沙箱里样式真的生效、图真的画出来（这个 Chrome 不认 image://，不内联就是裂图、没样式）。
+  {
+    const content = '<link rel="stylesheet" href="css/s.css"><img id="a" src="img/a.png">' +
+      '<span class="btn" id="b">\u2315</span><span class="big">x</span>' +
+      '<script>(function () {' +
+      'var img = document.getElementById("a");' +
+      'function done() { var cs = getComputedStyle(document.getElementById("b"));' +
+      'parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "media:" + img.naturalWidth + ":" +' +
+      ' cs.borderTopLeftRadius + ":" + (cs.backgroundImage.indexOf("data:image/png") >= 0 ? "bg" : cs.backgroundImage) }, "*");' +
+      `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*"); }` +
+      'if (img.complete) done(); else { img.onload = done; img.onerror = done; }' +
+      '})();</script>';
+    const r = await driver.evalOnPage(page(LOCKED), renderExpr(content, { until: sandboxDone }));
+    assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
+    const srcdoc = r.frames[0].srcdoc;
+    assert.ok(!srcdoc.includes('dictmedia://'), `no dictmedia:// left in the srcdoc (${srcdoc.slice(0, 400)})`);
+    const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0]);
+    assert.deepEqual(custom, ['image://?dictionary=D&path=css%2Fbig.png'],
+      `only the over-limit file keeps a (resolved) image:// URL (${custom})`);
+    assert.ok(!/<link\b/i.test(srcdoc), 'stylesheet <link> replaced by an inline <style>');
+    assert.ok(srcdoc.includes(`src="data:image/png;base64,${PNG_RED}"`), 'img inlined as a data: URL');
+    assert.ok(srcdoc.includes(`url(&quot;data:image/png;base64,${PNG_BLUE}&quot;)`) ||
+      srcdoc.includes(`url("data:image/png;base64,${PNG_BLUE}")`),
+      'stylesheet ../img/bg.png resolved against css/ and inlined');
+    assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}`),
+      'stylesheet font resolved against css/ (query and fragment dropped) and inlined');
+    assert.equal(r.frames[0].sandbox, 'allow-scripts', 'sandbox stays without allow-same-origin');
+    assert.ok(!/https?:/i.test(r.frames[0].csp), 'sandbox CSP stays without network sources');
+    const probe = r.reports.find((m) => m.includes('media:'));
+    assert.ok(probe && probe.includes('media:1:50%:bg'),
+      `inlined image decodes and the inlined stylesheet applies inside the sandbox (${r.reports})`);
     passed++;
   }
 

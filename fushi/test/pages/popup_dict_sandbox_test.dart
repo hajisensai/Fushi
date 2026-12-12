@@ -15,7 +15,9 @@ import '../helpers/node_runtime.dart';
 ///    释义只进 `sandbox="allow-scripts"` iframe 且只在宿主回专用锁定值后挂载、沙箱发来的
 ///    无用户激活动作被丢、沙箱伪造的外链即便父页面有激活也不放行、词典 CSS 外部引用被剥、
 ///    沙箱里点字从被点的那个字起查（BUG-4753，点在字的右半边不落到下一个字）；深色主题下
-///    沙箱画布透明（像素级，宿主热切换主题后也是）、沙箱报出第一个高度前静态副本留着。
+///    沙箱画布透明（像素级，宿主热切换主题后也是）、沙箱报出第一个高度前静态副本留着；
+///    沙箱 srcdoc 里的图片 / 样式表 / 样式表相对 url() 由父侧经 getDictAsset 内联成 data: /
+///    `<style>`，不再留 image:// / dictmedia:// 引用（BUG-6035）。
 /// ② 源码级 —— 三份 dict-media.js 镜像都不再有主文档执行词典脚本的通路。
 void main() {
   final NodeTestRuntime runtime = NodeTestRuntime.probe(needsChrome: true);
@@ -75,7 +77,7 @@ void main() {
         );
         expect(
           out.toString(),
-          contains('PASS 18 dictionary sandbox scenarios'),
+          contains('PASS 19 dictionary sandbox scenarios'),
         );
       } finally {
         temp.deleteSync(recursive: true);
