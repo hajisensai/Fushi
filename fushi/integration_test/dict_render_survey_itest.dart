@@ -105,7 +105,7 @@ const String _sandboxMediaKickJs =
     'if(i.complete)d();else{i.onload=d;i.onerror=d;}}' +
     '<\/script>';
   var t0 = performance.now();
-  if (typeof fushiDictSandboxInlineMedia === 'function') body = await fushiDictSandboxInlineMedia(body, dict);
+  body = await fushiDictSandboxInlineMedia(body, dict, fushiDictInlineBudget());
   var inlineMs = Math.round(performance.now() - t0);
   var fr = document.createElement('iframe');
   fr.setAttribute('sandbox', 'allow-scripts');
@@ -116,7 +116,7 @@ const String _sandboxMediaKickJs =
   document.body.appendChild(fr);
   window.__fushiSandboxMediaFrame = fr;
   return {css: CSS, img: IMG, inlineMs: inlineMs,
-    inlined: typeof fushiDictSandboxInlineMedia === 'function'};
+    inlined: true};
 })().then(function (r) { window.__fushiSandboxKick = r; },
   function (e) { window.__fushiSandboxKick = {error: String(e)}; }), 1''';
 
