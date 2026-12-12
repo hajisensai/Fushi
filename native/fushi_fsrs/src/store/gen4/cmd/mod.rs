@@ -461,10 +461,6 @@ impl PickedRows {
     pub(super) fn iter(&self) -> std::slice::Iter<'_, (String, String, Option<i64>)> {
         self.0.iter()
     }
-
-    pub(super) fn len(&self) -> usize {
-        self.0.len()
-    }
 }
 
 impl IntoIterator for PickedRows {
