@@ -134,6 +134,19 @@ const String kAutoBackupSrsMediaPrefKey = 'auto_backup_srs_media';
 /// String（缺省空 = 默认还原点目录）：桌面端自定义的自动备份文件夹（绝对路径）。
 const String kAutoBackupFolderPrefKey = 'auto_backup_folder';
 
+/// String（缺省空 = 不复制）：移动端自动备份的用户文件夹句柄（第三期；Android = SAF 树 URI，
+/// iOS = base64 安全作用域书签）。每份定时还原点写好后复制一份进去。
+const String kAutoBackupMirrorFolderPrefKey = 'auto_backup_mirror_folder';
+
+/// String：[kAutoBackupMirrorFolderPrefKey] 那个文件夹的显示名。
+const String kAutoBackupMirrorLabelPrefKey = 'auto_backup_mirror_label';
+
+/// bool（缺省 false）：每份定时还原点再复制一份到已配置的同步后端（云端副本，第三期 D8–D11）。
+const String kAutoBackupCloudPrefKey = 'auto_backup_cloud';
+
+/// bool（缺省 false = 只在 Wi-Fi / 不计流量的网络上传，D10）：云端副本也用移动数据上传。
+const String kAutoBackupCloudMeteredPrefKey = 'auto_backup_cloud_metered';
+
 /// 只登记了名字的存量静态键（默认策略，只减不增；见文件头）。按字母序。
 const Set<String> kKnownPreferenceKeys = <String>{
   // int（ms，默认 250）：高级制卡句子音频起止微调步长（反馈 3_VB7kAeHj），

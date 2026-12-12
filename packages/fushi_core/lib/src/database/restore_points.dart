@@ -83,6 +83,32 @@ const String kRestorePointArchiveFileName = 'backup.zip';
 /// 回滚进度日志（崩溃恢复用）。
 const String kRestorePointRollbackJournalFileName = 'rollback_pending.json';
 
+/// 定时还原点目录里的「谁在写」标记（内容 = 写入设备的 id）：[RestorePointStore.begin] 一开始就写，
+/// 不算还原点的文件。共用文件夹（同步盘）里没有元数据的目录可能是别的设备正在写、或同步还没传完的点；
+/// 只有标记是本机的才当作本机写到一半的残留清掉（[RestorePointStore.cleanIncompleteScheduled]）。
+const String kRestorePointOwnerFileName = '.restore_point_owner';
+
+/// 定时还原点 id 的形状：`<UTC yyyyMMdd-HHmmss-SSS>-<库>-scheduled[-n]`。
+final RegExp _kScheduledIdPattern = RegExp(
+  r'^\d{8}-\d{6}-\d{3}-(fushi|srs)-scheduled(-\d{1,4})?$',
+);
+
+/// [id] 是不是一个合格的定时还原点目录名（用户文件夹 / 云端副本的 id 来自外部：Android 上是提供者给的
+/// 显示名，云端是列目录的结果；取回本机时按它拼路径，`..`、绝对路径之类会逃出存储根）。
+bool isScheduledRestorePointId(String id) =>
+    isPlainRestorePointFileName(id) && _kScheduledIdPattern.hasMatch(id);
+
+/// [name] 是不是目录里的一个普通名字（不空、不是 `.` / `..`、不带路径分隔符、NUL 或 `:`——Windows 上
+/// `名字:流` 是 NTFS 备用数据流，写进去的内容不出现在目录列表里）。
+bool isPlainRestorePointFileName(String name) =>
+    name.isNotEmpty &&
+    name != '.' &&
+    name != '..' &&
+    !name.contains('/') &&
+    !name.contains(r'\') &&
+    !name.contains(':') &&
+    !name.contains('\x00');
+
 /// v183 时期写在主库旁的升级前快照后缀（`fushi.db.pre-v183`）。**冻结**的旧磁盘名：只用来
 /// 认出并收编成还原点（[RestorePointStore.settleBeforeOpen]），新代码不再写它。
 const String kLegacyV183SnapshotSuffix = '.pre-v183';
@@ -220,6 +246,9 @@ class RestorePoint {
     this.excludedCategories,
     this.includesSrsMedia,
     this.fullDatabase,
+    this.deviceId,
+    this.deviceName,
+    this.copiedBackAtMs,
   });
 
   /// 目录名。
@@ -257,6 +286,17 @@ class RestorePoint {
   /// [categories] / [excludedCategories] 只说明哪些**文件树**随包，库里的数据一律都在。
   /// 老的定时点为 null（按类别剥过行）。
   final bool? fullDatabase;
+
+  /// 哪台设备写的（同步 / 设备本地的设备 id）：定时还原点（本机存储、自定义文件夹）与用户文件夹 /
+  /// 云端副本都带。文件夹可能被几台设备共用（同步盘），保留规则只修剪本机写的点；更早的点为 null。
+  final String? deviceId;
+
+  /// [deviceId] 那台设备的显示名（还原点页标「来自另一台设备」用）。
+  final String? deviceName;
+
+  /// 从用户文件夹 / 云端副本取回本机的时刻。取回的点**从不自动修剪**（用户在还原点页自己删）：否则
+  /// 下一次定时备份的保留规则会把刚取回、还没来得及用的旧点删掉。
+  final int? copiedBackAtMs;
 
   DateTime get createdAt =>
       DateTime.fromMillisecondsSinceEpoch(createdAtMs, isUtc: true);
@@ -296,6 +336,9 @@ class RestorePoint {
     if (excludedCategories != null) 'excludedCategories': excludedCategories,
     if (includesSrsMedia != null) 'srsMedia': includesSrsMedia,
     if (fullDatabase != null) 'fullDatabase': fullDatabase,
+    if (deviceId != null) 'deviceId': deviceId,
+    if (deviceName != null) 'deviceName': deviceName,
+    if (copiedBackAtMs != null) 'copiedBackAtMs': copiedBackAtMs,
   };
 
   /// 解析 [directory] 里的元数据；缺字段 / 不认识的种类 / 读不了返回 null（当作不完整）。
@@ -303,7 +346,26 @@ class RestorePoint {
     try {
       final File meta = File(p.join(directory, kRestorePointMetaFileName));
       if (!meta.existsSync()) return null;
-      final Object? raw = jsonDecode(meta.readAsStringSync());
+      return tryParse(
+        meta.readAsStringSync(),
+        id: p.basename(directory),
+        directory: directory,
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// 解析元数据正文 [text]（[tryRead] 与用户文件夹里的副本共用：Android 的 SAF 文件夹没有
+  /// 文件路径，元数据由原生读成文本交回）。[directory] 是这份点的位置（本地路径，或文件夹副本的
+  /// 句柄）。缺字段 / 不认识的种类返回 null。
+  static RestorePoint? tryParse(
+    String text, {
+    required String id,
+    required String directory,
+  }) {
+    try {
+      final Object? raw = jsonDecode(text);
       if (raw is! Map<String, Object?>) return null;
       final RestorePointKind? kind = RestorePointKind.fromWire(raw['kind']);
       final RestorePointDatabase? db = RestorePointDatabase.fromWire(
@@ -325,6 +387,17 @@ class RestorePoint {
       final Object? reason = raw['reason'];
       final Object? srsMedia = raw['srsMedia'];
       final Object? fullDb = raw['fullDatabase'];
+      // 文件名只能是目录里的一个文件（用户文件夹里的副本元数据不完全可信：取回本机时按这些名字
+      // 拼路径，`../` 之类会写到目录外面）。有一个不合格就整份当作不完整。
+      for (final Object? f in files) {
+        final Object? name = f is Map<String, Object?> ? f['name'] : null;
+        if (name is String && !isPlainRestorePointFileName(name)) {
+          return null;
+        }
+      }
+      final Object? device = raw['deviceId'];
+      final Object? deviceName = raw['deviceName'];
+      final Object? copiedBack = raw['copiedBackAtMs'];
       List<String>? strings(Object? v) => v is List<Object?>
           ? <String>[
               for (final Object? e in v)
@@ -332,7 +405,7 @@ class RestorePoint {
             ]
           : null;
       return RestorePoint(
-        id: p.basename(directory),
+        id: id,
         directory: directory,
         kind: kind,
         database: db,
@@ -355,6 +428,11 @@ class RestorePoint {
         excludedCategories: strings(raw['excludedCategories']),
         includesSrsMedia: srsMedia is bool ? srsMedia : null,
         fullDatabase: fullDb is bool ? fullDb : null,
+        deviceId: device is String && device.isNotEmpty ? device : null,
+        deviceName: deviceName is String && deviceName.isNotEmpty
+            ? deviceName
+            : null,
+        copiedBackAtMs: copiedBack is int ? copiedBack : null,
       );
     } on Object {
       return null;
@@ -885,6 +963,7 @@ class RestorePointStore {
     required RestorePointKind kind,
     RestorePointDatabase database = RestorePointDatabase.fushi,
     int? nowMs,
+    String? ownerDeviceId,
   }) {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     Directory(root).createSync(recursive: true);
@@ -892,6 +971,12 @@ class RestorePointStore {
     final String dir = p.join(root, id);
     Directory(dir).createSync();
     _activeDrafts.add(dir);
+    if (ownerDeviceId != null) {
+      // 先落「谁在写」：共用文件夹里另一台设备据此认出这不是它的残留（[cleanIncompleteScheduled]）。
+      File(
+        p.join(dir, kRestorePointOwnerFileName),
+      ).writeAsStringSync(ownerDeviceId, flush: true);
+    }
     return RestorePointDraft._(
       id: id,
       directory: dir,
@@ -912,6 +997,8 @@ class RestorePointStore {
     List<String>? excludedCategories,
     bool? includesSrsMedia,
     bool? fullDatabase,
+    String? deviceId,
+    String? deviceName,
   }) {
     try {
       final List<RestorePointFile> files = _restorePointManifestOf(
@@ -933,6 +1020,8 @@ class RestorePointStore {
         excludedCategories: excludedCategories,
         includesSrsMedia: includesSrsMedia,
         fullDatabase: fullDatabase,
+        deviceId: deviceId,
+        deviceName: deviceName,
       );
       _writeAtomicSync(
         p.join(draft.directory, kRestorePointMetaFileName),
@@ -1012,15 +1101,27 @@ class RestorePointStore {
   /// （刚写好的）与正被还原的点（[hold]）永不删；返回删掉的点。只动 [root] 下的定时还原点，
   /// 顺带清掉 [root] 下写到一半的定时点目录（[cleanIncompleteScheduled]）——自定义文件夹不归
   /// [prune] 管，没有这一步那里的半截 zip 永远不会被清。
+  ///
+  /// **只修剪本机写的点**（[isOwnScheduledPoint]）：取回本机的点（[RestorePoint.copiedBackAtMs]）在哪里都
+  /// 从不自动删；[sharedRoot]（存储根可能被几台设备共用：桌面自定义文件夹）里别的设备写的、没有设备
+  /// 标记的点不占日 / 周 / 月桶、不算进大小上限、从不自动删。私有存储不看设备标记。
   List<RestorePoint> pruneScheduled({
+    required String? deviceId,
+    bool sharedRoot = false,
     String? protectId,
     DateTime? now,
     BackupRetentionPolicy policy = kRestorePointScheduledRetention,
   }) {
-    cleanIncompleteScheduled();
+    cleanIncompleteScheduled(deviceId: deviceId, sharedRoot: sharedRoot);
     final List<RestorePoint> scheduled = <RestorePoint>[
       for (final RestorePoint point in list())
-        if (point.kind == RestorePointKind.scheduled) point,
+        if (point.kind == RestorePointKind.scheduled &&
+            isOwnScheduledPoint(
+              point,
+              deviceId: deviceId,
+              sharedRoot: sharedRoot,
+            ))
+          point,
     ];
     final List<RestorePoint> doomed = planBackupRetention<RestorePoint>(
       scheduled,
@@ -1037,9 +1138,28 @@ class RestorePointStore {
     return doomed;
   }
 
+  /// [point] 算不算本机写的、可以自动修剪的定时还原点：取回本机的副本（[RestorePoint.copiedBackAtMs]）
+  /// 从不算。私有存储（不是 [sharedRoot]）只有本机在写——别的设备的点只能经「取回本机」进来，而那会记下
+  /// copiedBackAtMs——所以其余的都算、不看设备标记：同步设备 id 重新生成过（清数据、换库）时，旧 id
+  /// 写的点照样修剪，不会永远占着空间。共用存储里只算设备标记是 [deviceId] 的（[deviceId] 为 null 时
+  /// 一份都不算；没有标记的可能是别的设备写的，不算）。
+  static bool isOwnScheduledPoint(
+    RestorePoint point, {
+    required String? deviceId,
+    required bool sharedRoot,
+  }) {
+    if (point.copiedBackAtMs != null) return false;
+    if (!sharedRoot) return true;
+    final String? owner = point.deviceId;
+    return owner != null && owner == deviceId;
+  }
+
   /// 删掉 [root] 下写到一半的定时还原点目录（id 带 `-scheduled`、没有元数据、本进程没在写）。
-  /// 返回删掉的目录数。
-  int cleanIncompleteScheduled() {
+  /// [sharedRoot]（共用的自定义文件夹）时只删「谁在写」标记（[kRestorePointOwnerFileName]）是
+  /// [deviceId] 的：没有标记 / 标记是别人的目录可能是别的设备正在写、或同步盘还没传完元数据的点，删了
+  /// 会经同步把那台设备的点也删掉。[deviceId] 为 null（查不出本机 id）时共用存储里一个都不删：不然
+  /// 「没有标记」和「本机 id 为 null」会被当成同一个人，别的设备没写完的点就被删了。返回删掉的目录数。
+  int cleanIncompleteScheduled({String? deviceId, bool sharedRoot = false}) {
     final Directory dir = Directory(root);
     if (!dir.existsSync()) return 0;
     final String marker = '-${RestorePointKind.scheduled.wire}';
@@ -1051,10 +1171,24 @@ class RestorePointStore {
           File(p.join(e.path, kRestorePointMetaFileName)).existsSync()) {
         continue;
       }
+      if (sharedRoot && (deviceId == null || _ownerOf(e.path) != deviceId)) {
+        continue;
+      }
       _deleteDirQuietly(e.path);
       removed++;
     }
     return removed;
+  }
+
+  static String? _ownerOf(String directory) {
+    try {
+      final File f = File(p.join(directory, kRestorePointOwnerFileName));
+      if (!f.existsSync()) return null;
+      final String text = f.readAsStringSync().trim();
+      return text.isEmpty ? null : text;
+    } on Object {
+      return null;
+    }
   }
 
   /// 删掉一个还原点（还原点页「删除」）。

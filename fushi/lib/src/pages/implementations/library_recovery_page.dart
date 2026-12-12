@@ -19,13 +19,18 @@ import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
     show
+        AutoBackupMirrorKind,
         kRestorePointReasonReplace,
         kRestorePointReasonSrsMigration,
         kRestorePointReasonSyncDownload;
+import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
+    show autoBackupErrorText;
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
     show autoBackupSupportsCustomFolder;
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
+import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
+    show MirrorFolderListing, MirroredRestorePoint;
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart'
     show friendlySyncErrorDetail;
@@ -108,6 +113,25 @@ abstract interface class RestorePointsHost {
 
   /// 孤儿书目录恢复；null = 不显示这一节。
   Future<OrphanBookRecovery?> orphanRecovery();
+
+  /// 副本目标 [kind] 的显示名：用户文件夹（第三期，移动端）是文件夹名，云端是同步服务名；没设 / 没开 /
+  /// 平台不支持为 null（不显示那一节）。云端只读本机配置，不联网。
+  Future<String?> mirrorLabel(AutoBackupMirrorKind kind);
+
+  /// [kind] 那个目标里的副本；没设（云端：没登录）返回 null，打不开时抛出。
+  Future<MirrorFolderListing?> listMirrorCopies(AutoBackupMirrorKind kind);
+
+  /// 把 [kind] 那个目标里的副本取回本机还原点存储（之后补回 / 替换 / 导出照常）。
+  Future<void> copyMirrorCopyToDevice(
+    MirroredRestorePoint copy,
+    AutoBackupMirrorKind kind,
+  );
+
+  /// 删掉 [kind] 那个目标里的副本（本机的点不动）。
+  Future<void> deleteMirrorCopy(
+    MirroredRestorePoint copy,
+    AutoBackupMirrorKind kind,
+  );
 }
 
 /// [RestorePointsHost] 的生产实现。
@@ -184,6 +208,63 @@ class AppRestorePointsHost implements RestorePointsHost {
         app.database,
         registrars: libraryRecoveryRegistrars(),
       );
+
+  @override
+  Future<String?> mirrorLabel(AutoBackupMirrorKind kind) async =>
+      switch (kind) {
+        AutoBackupMirrorKind.folder => app.autoBackup.mirrorFolder()?.label,
+        AutoBackupMirrorKind.cloud =>
+          app.autoBackup.settings.cloudCopies
+              ? await app.autoBackup.host.cloudBackendLabel()
+              : null,
+      };
+
+  @override
+  Future<MirrorFolderListing?> listMirrorCopies(AutoBackupMirrorKind kind) =>
+      switch (kind) {
+        AutoBackupMirrorKind.folder => app.autoBackup.listMirrorCopies(),
+        AutoBackupMirrorKind.cloud => app.autoBackup.listCloudCopies(),
+      };
+
+  @override
+  Future<void> copyMirrorCopyToDevice(
+    MirroredRestorePoint copy,
+    AutoBackupMirrorKind kind,
+  ) async {
+    await app.autoBackup.copyMirrorCopyToDevice(copy, kind: kind);
+  }
+
+  @override
+  Future<void> deleteMirrorCopy(
+    MirroredRestorePoint copy,
+    AutoBackupMirrorKind kind,
+  ) => app.autoBackup.deleteMirrorCopy(copy, kind: kind);
+}
+
+/// 副本当作一行还原点（只借用种类 / 内容 / 详情文案；动作另有一套）。
+RestorePointEntry _mirrorCopyEntry(MirroredRestorePoint copy) =>
+    RestorePointEntry(
+      id: copy.id,
+      source: RestorePointEntrySource.store,
+      path: copy.point.directory,
+      createdAt: copy.point.createdAt.toLocal(),
+      sizeBytes: copy.point.totalBytes,
+      point: copy.point,
+      schema: copy.point.fromSchema,
+    );
+
+/// 文件夹 / 云端那一节要列的副本：本机还原点里没有的（本机有的只在本机那行标「文件夹里也有」/
+/// 「云端也有」）。
+@visibleForTesting
+List<MirroredRestorePoint> restorePointFolderOnlyCopies(
+  MirrorFolderListing listing,
+  Iterable<String> localIds,
+) {
+  final Set<String> local = localIds.toSet();
+  return <MirroredRestorePoint>[
+    for (final MirroredRestorePoint c in listing.points)
+      if (!local.contains(c.id)) c,
+  ];
 }
 
 /// 一行还原点的种类文案（纯函数，测试用）。
@@ -312,6 +393,22 @@ List<BackupCategory> restorePointFilesLeftAlone(RestorePointEntry entry) {
 /// 行内展开的确认面板种类。
 enum _PanelKind { fill, replace, delete }
 
+/// 一个副本目标（用户文件夹 / 云端）在页面上的状态。只在 State 的 setState 里改。
+class _CopiesState {
+  /// 显示名；null = 没设 / 没开（不显示那一节）。
+  String? label;
+  MirrorFolderListing? listing;
+  Object? error;
+  bool loading = false;
+
+  void clear() {
+    label = null;
+    listing = null;
+    error = null;
+    loading = false;
+  }
+}
+
 /// 「还原点」页（由「恢复书库」长成，docs/specs/2026-11-25-auto-backup-restore-points.md 第三层）。
 ///
 /// 1. **还原点**：更新前、回滚前、定时、操作前还原点，加上存量的覆盖导入前快照与检查数据库备份
@@ -339,6 +436,16 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
   List<RestorePointEntry> _entries = const <RestorePointEntry>[];
   OrphanBookScan? _scan;
   OrphanBookRecovery? _recovery;
+
+  /// 副本目标（第三期：用户文件夹 / 云端）各自的显示名、列表、打不开的原因、加载中。
+  final Map<AutoBackupMirrorKind, _CopiesState> _copies =
+      <AutoBackupMirrorKind, _CopiesState>{
+        for (final AutoBackupMirrorKind kind in AutoBackupMirrorKind.values)
+          kind: _CopiesState(),
+      };
+
+  /// 展开着删除确认的副本（哪个目标、哪个 id）。
+  ({AutoBackupMirrorKind kind, String id})? _copyDelete;
 
   /// 展开着确认面板的那一行与面板种类（一次只开一个）。
   String? _openId;
@@ -386,6 +493,7 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
           _closePanelState();
         }
       });
+      unawaited(_loadAllCopies());
     } on Exception catch (e, st) {
       ErrorLogService.instance.log('RestorePointsPage.load', e, st);
       if (!mounted) return;
@@ -394,6 +502,127 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
         _loading = false;
       });
     }
+  }
+
+  // ── 副本目标：用户文件夹 / 云端 ──────────────────────────────────
+
+  Future<void> _loadAllCopies() async {
+    await Future.wait(<Future<void>>[
+      for (final AutoBackupMirrorKind kind in AutoBackupMirrorKind.values)
+        _loadCopies(kind),
+    ]);
+  }
+
+  Future<void> _loadCopies(AutoBackupMirrorKind kind) async {
+    final _CopiesState state = _copies[kind]!;
+    String? label;
+    try {
+      label = await _host.mirrorLabel(kind);
+    } catch (e, st) {
+      ErrorLogService.instance.log('RestorePointsPage.copiesLabel', e, st);
+    }
+    if (!mounted) return;
+    if (label == null) {
+      if (state.label != null || state.listing != null || state.error != null) {
+        setState(() {
+          state.clear();
+          if (_copyDelete?.kind == kind) _copyDelete = null;
+        });
+      }
+      return;
+    }
+    setState(() {
+      state.label = label;
+      state.loading = true;
+    });
+    MirrorFolderListing? listing;
+    Object? error;
+    try {
+      listing = await _host.listMirrorCopies(kind);
+    } catch (e, st) {
+      ErrorLogService.instance.log('RestorePointsPage.listCopies', e, st);
+      error = e;
+    }
+    if (!mounted) return;
+    setState(() {
+      state.listing = listing;
+      state.error = error;
+      state.loading = false;
+      final ({AutoBackupMirrorKind kind, String id})? deleting = _copyDelete;
+      if (deleting != null &&
+          deleting.kind == kind &&
+          !(listing?.points.any(
+                (MirroredRestorePoint c) => c.id == deleting.id,
+              ) ??
+              false)) {
+        _copyDelete = null;
+      }
+    });
+  }
+
+  Future<void> _copyToDevice(
+    MirroredRestorePoint copy,
+    AutoBackupMirrorKind kind,
+  ) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _host.copyMirrorCopyToDevice(copy, kind);
+      FushiToast.show(
+        msg: t.restore_points_folder_copy_done,
+        severity: ToastSeverity.success,
+      );
+    } catch (e, st) {
+      ErrorLogService.instance.log('RestorePointsPage.copyToDevice', e, st);
+      final String reason = autoBackupErrorText(e);
+      FushiToast.show(
+        msg: switch (kind) {
+          AutoBackupMirrorKind.folder => t.restore_points_folder_copy_failed(
+            reason: reason,
+          ),
+          AutoBackupMirrorKind.cloud => t.restore_points_cloud_copy_failed(
+            reason: reason,
+          ),
+        },
+        severity: ToastSeverity.error,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _load();
+  }
+
+  void _openCopyDelete(MirroredRestorePoint copy, AutoBackupMirrorKind kind) {
+    setState(() {
+      _closePanelState();
+      _copyDelete = (kind: kind, id: copy.id);
+    });
+    _focusPanelSoon();
+  }
+
+  Future<void> _deleteCopy(
+    MirroredRestorePoint copy,
+    AutoBackupMirrorKind kind,
+  ) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _host.deleteMirrorCopy(copy, kind);
+    } catch (e, st) {
+      ErrorLogService.instance.log('RestorePointsPage.deleteCopy', e, st);
+      FushiToast.show(
+        msg: t.storage_entry_delete_failed(reason: autoBackupErrorText(e)),
+        severity: ToastSeverity.error,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _copyDelete = null;
+        });
+      }
+    }
+    await _loadCopies(kind);
   }
 
   // ── 还原点：行内确认面板 ─────────────────────────────────────────
@@ -417,6 +646,7 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
   void _openPanel(RestorePointEntry entry, _PanelKind kind) {
     setState(() {
       _closePanelState();
+      _copyDelete = null;
       _openId = entry.id;
       _openKind = kind;
       _previewLoading = kind == _PanelKind.fill;
@@ -612,10 +842,15 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
         ),
       };
 
-  static String _entryDetails(RestorePointEntry entry) {
+  static String _entryDetails(
+    RestorePointEntry entry, {
+    bool alsoInFolder = false,
+    bool alsoInCloud = false,
+  }) {
     final String? version = entry.point?.appVersion;
     final int? schema = entry.schema;
     final String contents = restorePointContentsLabel(entry);
+    final String? device = entry.point?.deviceName;
     return <String>[
       '${FushiTimeFormat.dateHourMinute(entry.createdAt)} · '
           '${formatStorageBytes(entry.sizeBytes)}',
@@ -625,6 +860,9 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
         if (schema != null && schema > 0) t.restore_points_schema(n: schema),
       ].join(' · '),
       contents,
+      if (device != null) t.restore_points_folder_from_device(device: device),
+      if (alsoInFolder) t.restore_points_folder_also,
+      if (alsoInCloud) t.restore_points_cloud_also,
       if (!entry.schemaSupported) t.restore_points_too_new,
     ].where((String line) => line.isNotEmpty).join('\n');
   }
@@ -842,8 +1080,14 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
         FushiListItem(
           leading: FushiIcon(_kindIcon(entry)),
           title: Text(restorePointKindLabel(entry)),
-          subtitle: Text(_entryDetails(entry)),
-          subtitleMaxLines: 6,
+          subtitle: Text(
+            _entryDetails(
+              entry,
+              alsoInFolder: _alsoIn(AutoBackupMirrorKind.folder, entry.id),
+              alsoInCloud: _alsoIn(AutoBackupMirrorKind.cloud, entry.id),
+            ),
+          ),
+          subtitleMaxLines: 7,
         ),
         FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.medium),
@@ -871,6 +1115,196 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
       _sectionTitle(context, t.restore_points_title),
       _hint(_entries.isEmpty ? t.restore_points_empty : t.restore_points_hint),
       for (final RestorePointEntry entry in _entries) _entryCard(entry),
+    ];
+  }
+
+  /// 副本行与按钮的键名段：文件夹 `folder`、云端 `cloud`（`restore-point-<段>-<id>` 等）。
+  static String _copiesKey(AutoBackupMirrorKind kind) => switch (kind) {
+    AutoBackupMirrorKind.folder => 'folder',
+    AutoBackupMirrorKind.cloud => 'cloud',
+  };
+
+  /// 本机这一行在副本目标 [kind] 里也有一份。
+  bool _alsoIn(AutoBackupMirrorKind kind, String id) =>
+      _copies[kind]!.listing?.points.any(
+        (MirroredRestorePoint c) => c.id == id,
+      ) ??
+      false;
+
+  Widget _copyCard(MirroredRestorePoint copy, AutoBackupMirrorKind kind) {
+    final RestorePointEntry entry = _mirrorCopyEntry(copy);
+    final String id = copy.id;
+    final String k = _copiesKey(kind);
+    final ({AutoBackupMirrorKind kind, String id})? pending = _copyDelete;
+    final bool deleting =
+        pending != null && pending.kind == kind && pending.id == id;
+    return FushiGroupedList(
+      key: ValueKey<String>('restore-point-$k-$id'),
+      children: <Widget>[
+        FushiListItem(
+          leading: FushiIcon(switch (kind) {
+            AutoBackupMirrorKind.folder => FushiIcons.folder,
+            AutoBackupMirrorKind.cloud => FushiIcons.cloud,
+          }),
+          title: Text(restorePointKindLabel(entry)),
+          subtitle: Text(_entryDetails(entry)),
+          subtitleMaxLines: 7,
+        ),
+        FushiAnimatedSize(
+          duration: fushiMotionDuration(context, FushiMotion.medium),
+          curve: FushiMotion.standard,
+          alignment: AlignmentDirectional.topStart,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: <Widget>[
+                    _pressable(
+                      child: FushiFilledButton.tonalIcon(
+                        key: ValueKey<String>('restore-point-$k-copy-$id'),
+                        onPressed: _busy || !entry.schemaSupported
+                            ? null
+                            : () => unawaited(_copyToDevice(copy, kind)),
+                        icon: const FushiIcon(FushiIcons.download),
+                        label: Text(t.restore_points_folder_action_copy),
+                      ),
+                    ),
+                    _pressable(
+                      child: FushiTextButton.icon(
+                        key: ValueKey<String>('restore-point-$k-delete-$id'),
+                        onPressed: _busy
+                            ? null
+                            : () => _openCopyDelete(copy, kind),
+                        icon: const FushiIcon(FushiIcons.delete),
+                        label: Text(t.restore_points_action_delete),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (deleting)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: FushiInlineNotice(
+                    key: ValueKey<String>('restore-point-$k-panel-$id'),
+                    severity: FushiNoticeSeverity.warning,
+                    title: t.restore_points_action_delete,
+                    message: switch (kind) {
+                      AutoBackupMirrorKind.folder =>
+                        t.restore_points_folder_delete_body,
+                      AutoBackupMirrorKind.cloud =>
+                        t.restore_points_cloud_delete_body,
+                    },
+                    actionsInline: false,
+                    actions: <Widget>[
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _pressable(
+                            child: FushiFilledButton.icon(
+                              key: ValueKey<String>(
+                                'restore-point-$k-confirm-$id',
+                              ),
+                              focusNode: _panelFocus,
+                              onPressed: _busy
+                                  ? null
+                                  : () => unawaited(_deleteCopy(copy, kind)),
+                              icon: const FushiIcon(FushiIcons.delete),
+                              label: Text(t.restore_points_confirm),
+                            ),
+                          ),
+                          _pressable(
+                            child: FushiTextButton(
+                              key: ValueKey<String>(
+                                'restore-point-$k-cancel-$id',
+                              ),
+                              onPressed: _busy
+                                  ? null
+                                  : () => setState(() => _copyDelete = null),
+                              child: Text(t.cancel),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 副本目标那一节（第三期）：用户文件夹（移动端）/ 云端（已配置的同步服务）。本机没有的副本可
+  /// 「复制到本机」/ 删除；打不开时只在这一节说明原因。
+  List<Widget> _copiesSection(BuildContext context, AutoBackupMirrorKind kind) {
+    final _CopiesState state = _copies[kind]!;
+    final String? label = state.label;
+    if (label == null) return const <Widget>[];
+    final MirrorFolderListing? listing = state.listing;
+    final Object? error = state.error;
+    final String k = _copiesKey(kind);
+    final bool cloud = kind == AutoBackupMirrorKind.cloud;
+    final List<MirroredRestorePoint> copies = listing == null
+        ? const <MirroredRestorePoint>[]
+        : restorePointFolderOnlyCopies(
+            listing,
+            _entries.map((RestorePointEntry e) => e.id),
+          );
+    return <Widget>[
+      _sectionTitle(
+        context,
+        cloud
+            ? t.restore_points_cloud_section
+            : t.restore_points_folder_section,
+      ),
+      if (error != null)
+        FushiInlineNotice(
+          key: ValueKey<String>('restore-point-$k-error'),
+          severity: FushiNoticeSeverity.error,
+          message: cloud
+              ? t.restore_points_cloud_failed(
+                  reason: autoBackupErrorText(error),
+                )
+              : t.restore_points_folder_failed(
+                  reason: autoBackupErrorText(error),
+                ),
+        )
+      else if (listing == null && state.loading)
+        const Center(child: FushiCircularProgressIndicator())
+      else if (listing == null && cloud)
+        // 云端副本开着、但同步服务没登录（宿主给不出目标）。
+        FushiInlineNotice(
+          key: const ValueKey<String>('restore-point-cloud-unavailable'),
+          message: t.restore_points_cloud_unavailable,
+        )
+      else if (listing != null) ...<Widget>[
+        _hint(switch ((kind, copies.isEmpty)) {
+          (AutoBackupMirrorKind.folder, true) => t.restore_points_folder_empty,
+          (AutoBackupMirrorKind.folder, false) => t.restore_points_folder_hint(
+            folder: label,
+          ),
+          (AutoBackupMirrorKind.cloud, true) => t.restore_points_cloud_empty,
+          (AutoBackupMirrorKind.cloud, false) => t.restore_points_cloud_hint(
+            service: label,
+          ),
+        }),
+        if (!cloud && listing.notDownloaded > 0)
+          FushiInlineNotice(
+            key: const ValueKey<String>('restore-point-folder-not-downloaded'),
+            message: t.restore_points_folder_not_downloaded(
+              n: listing.notDownloaded,
+            ),
+          ),
+        for (final MirroredRestorePoint copy in copies) _copyCard(copy, kind),
+      ],
     ];
   }
 
@@ -998,6 +1432,12 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
     final List<Widget> orphans = _orphanSection(context);
     final List<Widget> sections = <Widget>[
       ..._restorePointSection(context),
+      for (final AutoBackupMirrorKind kind in AutoBackupMirrorKind.values)
+        if (_copiesSection(context, kind) case final List<Widget> copies
+            when copies.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          ...copies,
+        ],
       if (orphans.isNotEmpty) ...<Widget>[
         const SizedBox(height: 8),
         ...orphans,

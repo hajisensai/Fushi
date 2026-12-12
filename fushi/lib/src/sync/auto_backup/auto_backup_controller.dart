@@ -11,6 +11,11 @@
 ///   下次启动认出来记成「被打断」。
 /// - **操作前还原点**：[AutoBackupController.createPreOperationPoint]（主库 `VACUUM INTO` + 复习库
 ///   内核快照），在覆盖本机数据的操作之前由调用方显式调用。
+/// - **用户文件夹（第三期，移动端）**：定时还原点照旧写进本机存储；设了用户文件夹
+///   （[AutoBackupSettings.mirrorFolder]）时，写好的点再复制一份进去（[BackupFolderMirror]），文件夹里
+///   本机写的副本按同一套保留规则修剪（[planMirrorRetention]，别的设备的副本不动）。复制失败不算
+///   备份失败：单独记在 [AutoBackupStatus.mirror]、提示一次。没复制上的（被打断、换了文件夹）在下次
+///   检查时补上；明确失败过的等下一个到期时段或「立即备份」再试，不每次回前台都重试。
 /// - **调度**：[AutoBackupController.start] 在首页就绪后挂一个空闲任务查一次、桌面端每
 ///   [kAutoBackupDesktopCheckInterval] 查一次；[AutoBackupController.onResumed] 回前台查一次。
 library;
@@ -25,6 +30,8 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_status.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart';
+import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -61,6 +68,28 @@ abstract interface class AutoBackupHost {
   /// 平台支不支持自定义文件夹（第二期只有桌面端）。
   bool get supportsCustomFolder;
 
+  /// 移动端的用户文件夹（第三期：Android SAF / iOS 书签）；不支持的平台 [BackupFolderPlatform.supported]
+  /// 为 false。
+  BackupFolderPlatform get mirrorPlatform;
+
+  /// 这台设备的 id 与显示名（写进文件夹副本：保留规则只修剪本机写的副本）。
+  Future<({String id, String name})> deviceIdentity();
+
+  /// 系统重建了文件夹授权（iOS 书签过期）：存回设置。
+  Future<void> saveMirrorFolder(AutoBackupMirrorFolder folder);
+
+  /// 云端副本的目标（D8–D9）：已配置、在支持名单里（Google Drive / 互联 / Dropbox / WebDAV / FTP /
+  /// SFTP）的同步后端，登录好之后返回。**没有支持的后端**返回 null（设置页另有提示）；配置了但登录失效 /
+  /// 连不上时抛 [BackupMirrorException]（`cloud_auth` / `cloud_unreachable` …，原文不往外传）。不看
+  /// [AutoBackupSettings.cloudCopies]。
+  Future<AutoBackupMirrorTarget?> cloudTarget();
+
+  /// 云端副本会用的同步服务名（设置页显示），不登录、不联网；没有支持的后端返回 null。
+  Future<String?> cloudBackendLabel();
+
+  /// 当前网络是不是不计流量（Wi-Fi / 以太网 / 桌面）；云端副本缺省只在这时上传（D10）。
+  Future<bool> networkUnmetered();
+
   /// 与手动导出同一份构造的备份服务。
   BackupService createBackupService();
 
@@ -96,6 +125,9 @@ abstract interface class AutoBackupHost {
   /// 定时备份失败：提示用户一次（状态页的告警行另外常驻）。[reason] 是状态里的错误
   /// （认识的错误码见 `auto_backup_status.dart`，文案用 `autoBackupErrorText`）。
   void notifyFailure(String reason);
+
+  /// 定时还原点写好了，复制进用户文件夹 / 云端（[kind]）失败：提示用户一次（设置页另有常驻告警行）。
+  void notifyMirrorFailure(AutoBackupMirrorKind kind, String reason);
 
   /// 操作前还原点没拍成、操作照常继续（[takePreOperationRestorePoint]）：提示用户一次。
   void notifyPreOperationFailure(String reason);
@@ -154,6 +186,14 @@ enum AutoBackupOutcome {
 
 /// 自定义文件夹不在（外接盘没插、网络盘没挂上）：不在本机盘上替它建一个同名目录，按失败记
 /// （[kAutoBackupErrorFolderUnavailable]）。
+/// 文件夹操作时已有备份在跑（自动 / 手动导出、还原），这次不做。
+class AutoBackupBusyException implements Exception {
+  const AutoBackupBusyException();
+
+  @override
+  String toString() => 'a backup is already running';
+}
+
 class AutoBackupFolderUnavailableException implements Exception {
   const AutoBackupFolderUnavailableException(this.folder);
 
@@ -162,6 +202,46 @@ class AutoBackupFolderUnavailableException implements Exception {
   @override
   String toString() => 'backup folder unavailable: $folder';
 }
+
+/// 副本目标的种类：用户文件夹（移动端）/ 云端（已配置的同步后端）。各有一份复制状态
+/// （[AutoBackupStatus.mirror] / [AutoBackupStatus.cloud]），互不阻塞。
+enum AutoBackupMirrorKind { folder, cloud }
+
+/// 一个副本目标：怎么打开、状态里用哪个键、按什么规则修剪。
+class AutoBackupMirrorTarget {
+  const AutoBackupMirrorTarget({
+    required this.kind,
+    required this.key,
+    required this.label,
+    required this.open,
+    this.policy = kRestorePointScheduledRetention,
+  });
+
+  final AutoBackupMirrorKind kind;
+
+  /// 状态文件里认目标用的短键（不含句柄 / 凭据：文件夹是句柄的 sha1 前缀，云端是后端类型 + 账号身份的
+  /// 哈希，`cloudBackupTargetKey`）。
+  final String key;
+
+  /// 给用户看的名字（文件夹名 / 同步服务名）。
+  final String label;
+
+  /// 打开目标；用完 [BackupFolderSession.close]。不可用时抛 [BackupFolderUnavailableException] /
+  /// [BackupMirrorException]。
+  final Future<BackupFolderSession> Function() open;
+
+  /// 这个目标里本机副本的保留规则（云端更少，D11）。
+  final BackupRetentionPolicy policy;
+}
+
+/// 副本失败写进状态的错误码：已知原因给码（界面本地化），本机文件读写失败给原文（只有本机路径）。
+String autoBackupMirrorErrorCode(Object error) => switch (error) {
+  BackupFolderUnavailableException() => kAutoBackupErrorFolderUnavailable,
+  BackupMirrorException(:final String code) => code,
+  // 本机 / iOS 文件夹路径上的读写失败：原文带路径，不上界面。
+  FileSystemException() => kBackupMirrorErrorFailed,
+  _ => kBackupMirrorErrorFailed,
+};
 
 /// 自动备份控制器：AppModel 持有一个，设置页 / 还原点页 / 控制通道都经它。
 class AutoBackupController {
@@ -209,6 +289,12 @@ class AutoBackupController {
           if (point.kind == RestorePointKind.scheduled) point,
       ];
 
+  /// 实际生效的用户文件夹（平台不支持 / 没设为 null）。
+  AutoBackupMirrorFolder? mirrorFolder([AutoBackupSettings? settings]) =>
+      (settings ?? host.readSettings()).effectiveMirrorFolder(
+        supportsMirrorFolder: host.mirrorPlatform.supported,
+      );
+
   /// 首页就绪后调用：先认出上次写到一半就被打断的运行，再等这一帧画完、挂一个空闲优先级的
   /// 任务查一次；桌面端起周期检查。幂等。
   void start() {
@@ -233,7 +319,15 @@ class AutoBackupController {
     if (current.runningSinceMs == null || _running) return false;
     _writeStatus(current.interrupted());
     try {
-      scheduledStore().cleanIncompleteScheduled();
+      // 共用的自定义文件夹里只清本机标记的半截目录：这里还拿不到设备 id（异步），先只清私有存储；
+      // 共用文件夹里本机的残留由下一次修剪（[RestorePointStore.pruneScheduled]）按标记清掉。
+      final AutoBackupSettings settings = host.readSettings();
+      if (settings.effectiveFolder(
+            supportsCustomFolder: host.supportsCustomFolder,
+          ) ==
+          null) {
+        scheduledStore(settings).cleanIncompleteScheduled();
+      }
     } on Object catch (e) {
       debugPrint('AutoBackup: cleaning the interrupted point failed: $e');
     }
@@ -272,9 +366,22 @@ class AutoBackupController {
       lastSatisfied: _status.value.lastSatisfied,
       lastInterrupted: _status.value.lastInterrupted,
     )) {
+      await _catchUpMirror(settings);
       return AutoBackupOutcome.notDue;
     }
     return _run(settings, force: false);
+  }
+
+  /// 没到期时补复制：最新的定时还原点还不在某个副本目标里（复制被打断、刚选了 / 换了目标），且对这个目标
+  /// 没有明确失败过（失败过的等下一个到期时段或「立即备份」，不每次回前台都重试、都提示）。不提示。
+  Future<void> _catchUpMirror(AutoBackupSettings settings) async {
+    final String? id = _status.value.lastSuccessPointId;
+    if (id == null || _running || !host.databaseAvailable) return;
+    final RestorePoint? point = RestorePoint.tryRead(
+      p.join(scheduledStore(settings).root, id),
+    );
+    if (point == null) return;
+    await _mirrorEverywhere(settings, point, notify: false, catchUp: true);
   }
 
   /// 「立即备份」：不看到期、也不因没变化跳过，直接建一个定时还原点。
@@ -295,6 +402,9 @@ class AutoBackupController {
     final Object? lock = host.beginBackupExport();
     if (lock == null) return AutoBackupOutcome.busy;
     _running = true;
+    // 写好的（或没变化时最新的）那份：放锁之后再复制到用户文件夹 / 云端（复制不拿导出锁）。
+    RestorePoint? toMirror;
+    final AutoBackupOutcome outcome;
     try {
       final RestorePointStore store = scheduledStore(settings);
       final String? folder = settings.effectiveFolder(
@@ -311,14 +421,21 @@ class AutoBackupController {
           fingerprint == _status.value.fingerprint &&
           _lastSuccessPointExists(store)) {
         _writeStatus(_status.value.skipped(atMs: startedMs));
-        return AutoBackupOutcome.skippedNoChanges;
+        // 数据没变，但最新那份可能还没进某个副本目标（上次复制失败 / 换了目标）：这一期补上。
+        final String? id = _status.value.lastSuccessPointId;
+        if (id != null) toMirror = RestorePoint.tryRead(p.join(store.root, id));
+        outcome = AutoBackupOutcome.skippedNoChanges;
+      } else {
+        final ({AutoBackupOutcome outcome, RestorePoint? point}) created =
+            await _createScheduledPoint(
+              settings,
+              store,
+              fingerprint: fingerprint,
+              startedMs: startedMs,
+            );
+        toMirror = created.point;
+        outcome = created.outcome;
       }
-      return await _createScheduledPoint(
-        settings,
-        store,
-        fingerprint: fingerprint,
-        startedMs: startedMs,
-      );
     } catch (e, st) {
       // 文件夹不在 / 指纹本身失败（极少见）：同样按失败记、提示一次。
       debugPrint('AutoBackup: run failed: $e\n$st');
@@ -337,6 +454,10 @@ class AutoBackupController {
       _running = false;
       host.endBackupExport(lock);
     }
+    if (toMirror != null) {
+      await _mirrorEverywhere(settings, toMirror, notify: true, catchUp: false);
+    }
+    return outcome;
   }
 
   bool _lastSuccessPointExists(RestorePointStore store) {
@@ -345,7 +466,8 @@ class AutoBackupController {
     return RestorePoint.tryRead(p.join(store.root, id)) != null;
   }
 
-  Future<AutoBackupOutcome> _createScheduledPoint(
+  Future<({AutoBackupOutcome outcome, RestorePoint? point})>
+  _createScheduledPoint(
     AutoBackupSettings settings,
     RestorePointStore store, {
     required String fingerprint,
@@ -360,12 +482,29 @@ class AutoBackupController {
     final Set<BackupCategory> unavailable = <BackupCategory>{
       if (host.srsUnavailableReason() != null) BackupCategory.srs,
     };
+    // 写入设备：保留规则只修剪本机写的点（共用的自定义文件夹、取回本机的副本不动）。查不出来就不标，
+    // 这份点在共用文件夹里就当作别人的、不会被自动删（安全的方向）。
+    ({String id, String name})? device;
+    try {
+      device = await host.deviceIdentity();
+    } on Object catch (e) {
+      debugPrint('AutoBackup: device identity unavailable: $e');
+    }
+    final bool sharedRoot =
+        settings.effectiveFolder(
+          supportsCustomFolder: host.supportsCustomFolder,
+        ) !=
+        null;
     RestorePointDraft? draft;
     autoBackupProgress.value = const AutoBackupProgress();
     // 「开始」标记：写到一半进程没了，下次启动据此认出来（[recoverInterruptedRun]）。
     _writeStatus(_status.value.started(atMs: startedMs));
     try {
-      draft = store.begin(kind: RestorePointKind.scheduled, nowMs: startedMs);
+      draft = store.begin(
+        kind: RestorePointKind.scheduled,
+        nowMs: startedMs,
+        ownerDeviceId: device?.id,
+      );
       final BackupMeta meta = await host.createBackupService().createBackup(
         p.join(draft.directory, kRestorePointArchiveFileName),
         categories: files,
@@ -397,9 +536,16 @@ class AutoBackupController {
         ],
         includesSrsMedia: settings.includeSrsMedia,
         fullDatabase: true,
+        deviceId: device?.id,
+        deviceName: device?.name,
       );
       draft = null;
-      store.pruneScheduled(protectId: point.id, now: _clock());
+      store.pruneScheduled(
+        deviceId: device?.id,
+        sharedRoot: sharedRoot,
+        protectId: point.id,
+        now: _clock(),
+      );
       _writeStatus(
         _status.value.succeeded(
           atMs: startedMs,
@@ -411,7 +557,7 @@ class AutoBackupController {
           ],
         ),
       );
-      return AutoBackupOutcome.created;
+      return (outcome: AutoBackupOutcome.created, point: point);
     } catch (e, st) {
       debugPrint('AutoBackup: scheduled backup failed: $e\n$st');
       if (draft != null) store.discard(draft);
@@ -422,9 +568,378 @@ class AutoBackupController {
         ),
       );
       host.notifyFailure('$e');
-      return AutoBackupOutcome.failed;
+      return (outcome: AutoBackupOutcome.failed, point: null);
     } finally {
       autoBackupProgress.value = null;
+    }
+  }
+
+  // ── 副本：用户文件夹 / 云端（第三期） ──────────────────────────────────────────
+
+  /// 这次要复制到的目标：用户文件夹（设了的话）+ 云端（开着且有可用的同步后端）。云端开着、后端也配置了，
+  /// 却登录不上 / 连不上时 `cloudError` 是错误码（不是静默地不复制：调用方记进 [AutoBackupStatus.cloud]）。
+  Future<({List<AutoBackupMirrorTarget> targets, String? cloudError})>
+  _resolveTargets(AutoBackupSettings settings) async {
+    final AutoBackupMirrorFolder? folder = mirrorFolder(settings);
+    AutoBackupMirrorTarget? cloud;
+    String? cloudError;
+    if (settings.cloudCopies) {
+      try {
+        cloud = await _cloudTarget();
+      } on BackupMirrorException catch (e) {
+        cloudError = e.code;
+      }
+    }
+    return (
+      targets: <AutoBackupMirrorTarget>[
+        if (folder != null) _folderTarget(folder),
+        ?cloud,
+      ],
+      cloudError: cloudError,
+    );
+  }
+
+  /// [AutoBackupHost.cloudTarget]，宿主漏掉没归类的错误也归成错误码：原文可能带服务器地址 / 响应正文，
+  /// 只把类型名写进调试日志（不进状态、不进错误日志）。
+  Future<AutoBackupMirrorTarget?> _cloudTarget() async {
+    try {
+      return await host.cloudTarget();
+    } on BackupMirrorException {
+      rethrow;
+    } on Object catch (e) {
+      debugPrint(
+        'AutoBackup: resolving the cloud target failed: ${e.runtimeType}',
+      );
+      throw const BackupMirrorException(kBackupMirrorErrorCloudFailed);
+    }
+  }
+
+  /// 云端副本开着、后端配置了，却解析不出目标（[error]：登录失效 / 连不上）：记进云端状态；定时 / 立即
+  /// 备份那一次（[notify]）提示一次。没到期的补复制不提示，同一个错误已经记着就不重写状态文件。
+  void _recordCloudUnavailable(String error, {required bool notify}) {
+    final AutoBackupMirrorStatus current = _status.value.cloud;
+    if (!notify && current.error == error) return;
+    _writeMirrorStatus(
+      AutoBackupMirrorKind.cloud,
+      current.unavailable(error: error, atMs: _clock().millisecondsSinceEpoch),
+    );
+    if (notify) host.notifyMirrorFailure(AutoBackupMirrorKind.cloud, error);
+  }
+
+  AutoBackupMirrorTarget _folderTarget(AutoBackupMirrorFolder folder) =>
+      AutoBackupMirrorTarget(
+        kind: AutoBackupMirrorKind.folder,
+        key: folder.key,
+        label: folder.label,
+        open: () async {
+          final BackupFolderSession session = await host.mirrorPlatform.open(
+            folder,
+          );
+          // iOS 书签过期、系统在访问窗口里重建了一份：存回设置（列表 / 取回 / 删除也一样）。
+          final AutoBackupMirrorFolder? refreshed = session.refreshedFolder;
+          if (refreshed != null) {
+            try {
+              await host.saveMirrorFolder(refreshed);
+            } on Object catch (e) {
+              debugPrint(
+                'AutoBackup: saving the refreshed bookmark failed: $e',
+              );
+            }
+          }
+          return session;
+        },
+      );
+
+  /// 某个目标的复制状态。
+  AutoBackupMirrorStatus mirrorStatusOf(AutoBackupMirrorKind kind) =>
+      switch (kind) {
+        AutoBackupMirrorKind.folder => _status.value.mirror,
+        AutoBackupMirrorKind.cloud => _status.value.cloud,
+      };
+
+  void _writeMirrorStatus(
+    AutoBackupMirrorKind kind,
+    AutoBackupMirrorStatus next,
+  ) => _writeStatus(switch (kind) {
+    AutoBackupMirrorKind.folder => _status.value.withMirror(next),
+    AutoBackupMirrorKind.cloud => _status.value.withCloud(next),
+  });
+
+  /// 正在复制 / 取回 / 删除副本的目标（每个目标同时只有一个操作；与导出锁无关：复制读的是已经写好、
+  /// 不会再变的本机点）。
+  final Set<AutoBackupMirrorKind> _mirroring = <AutoBackupMirrorKind>{};
+
+  /// 有没有副本操作在跑（任何目标）。
+  bool get mirroring => _mirroring.isNotEmpty;
+
+  /// 把本机定时还原点 [point] 复制到每个目标。**不拿导出锁**：提供者 / 网络卡住时，还原、替换、手动导出
+  /// 照常能用；本机那份在复制期间 [RestorePointStore.hold] 钉住（修剪删不到它）。[catchUp]：没到期时
+  /// 的补复制，明确失败过的目标跳过。云端缺省只在不计流量的网络上传（D10），不满足就等下次检查。
+  ///
+  /// 每个目标在判定「没人在用」之后、第一个 await（查网络）之前就占住（[_mirroring]），复制完在 finally
+  /// 里放开：两次补复制（回前台 + 桌面定时检查）不会同时往同一个目标写同一份。
+  Future<void> _mirrorEverywhere(
+    AutoBackupSettings settings,
+    RestorePoint point, {
+    required bool notify,
+    required bool catchUp,
+  }) async {
+    final void Function() release = RestorePointStore.hold(point.directory);
+    try {
+      final ({List<AutoBackupMirrorTarget> targets, String? cloudError})
+      resolved = await _resolveTargets(settings);
+      final String? cloudError = resolved.cloudError;
+      if (cloudError != null) {
+        _recordCloudUnavailable(cloudError, notify: notify);
+      }
+      for (final AutoBackupMirrorTarget target in resolved.targets) {
+        final AutoBackupMirrorKind kind = target.kind;
+        if (_mirroring.contains(kind)) continue;
+        final AutoBackupMirrorStatus status = mirrorStatusOf(kind);
+        if (status.holds(target.key, point.id)) continue;
+        if (catchUp &&
+            status.failedFor(target.key) &&
+            status.pendingId == null) {
+          continue;
+        }
+        _mirroring.add(kind);
+        try {
+          if (kind == AutoBackupMirrorKind.cloud &&
+              !settings.cloudAllowMetered &&
+              !await host.networkUnmetered()) {
+            continue;
+          }
+          await _mirrorPoint(target, point, notify: notify);
+        } finally {
+          _mirroring.remove(kind);
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+
+  /// 把 [point] 复制进 [target]，再修剪那里本机写的旧副本。失败只记进这个目标的状态（[notify] 时提示一次），
+  /// 从不抛出：本机那份已经写好了。调用方已经占住了这个目标（[_mirroring]）。
+  ///
+  /// - 先清这个目标里本机留下的半截副本（被打断的 [AutoBackupMirrorStatus.pendingId]、上次失败后删不掉的
+  ///   [AutoBackupMirrorStatus.leftovers]）：只删列表里**确定没有元数据**的——完整的（被杀在修剪途中、
+  ///   元数据已经写好的那份）不删，这次读不出元数据的（[MirrorFolderListing.unreadable]：读失败、iCloud
+  ///   占位、云端这一步出错）也不删、留到下次再判；而且只在同一个目标里（换了目标的旧记录不碰）。
+  /// - 上传途中失败：尽量删掉这份没写完的 `<id>/`（不然它没有元数据，列表、保留规则、还原点页都看不见它，
+  ///   一直占着 SD 卡 / 云端空间）；删不掉就记进 leftovers，下次再清。
+  /// - 修剪逐份尽力：删不掉的记进 [AutoBackupMirrorStatus.pruneError]，这一份照样算复制成功、不提示。
+  Future<void> _mirrorPoint(
+    AutoBackupMirrorTarget target,
+    RestorePoint point, {
+    required bool notify,
+  }) async {
+    final AutoBackupMirrorKind kind = target.kind;
+    final Set<String> cleanup = <String>{
+      ...mirrorStatusOf(kind).cleanupFor(target.key),
+    }..remove(point.id);
+    final Set<String> leftovers = <String>{...cleanup};
+    _writeMirrorStatus(
+      kind,
+      mirrorStatusOf(kind).started(folderKey: target.key, id: point.id),
+    );
+    BackupFolderSession? session;
+    BackupFolderMirror? mirror;
+    bool uploading = false;
+    try {
+      session = await target.open();
+      mirror = session.mirror;
+      final ({String id, String name}) device = await host.deviceIdentity();
+      final MirrorFolderListing listing = await mirror.list();
+      final Set<String> complete = <String>{
+        for (final MirroredRestorePoint c in listing.points) c.id,
+      };
+      for (final String id in cleanup) {
+        if (complete.contains(id)) {
+          leftovers.remove(id);
+          continue;
+        }
+        // 目录在、元数据这次没读出来：可能是完整的，留在 leftovers 里下次再判。
+        if (listing.unreadable.contains(id)) continue;
+        try {
+          await mirror.delete(id);
+          leftovers.remove(id);
+        } on Object catch (e) {
+          debugPrint(
+            'AutoBackup: removing the half-written copy $id failed: $e',
+          );
+        }
+      }
+      final List<MirroredRestorePoint> copies = <MirroredRestorePoint>[
+        ...listing.points,
+      ];
+      if (!complete.contains(point.id)) {
+        final String meta = mirrorMetaText(
+          point,
+          deviceId: device.id,
+          deviceName: device.name,
+        );
+        uploading = true;
+        await mirror.upload(point, metaText: meta);
+        uploading = false;
+        // 刚复制的那份也参与保留：它占住自己的桶，同桶里更旧的本机副本才会被修剪。
+        final RestorePoint? uploaded = RestorePoint.tryParse(
+          meta,
+          id: point.id,
+          directory: point.id,
+        );
+        if (uploaded != null) {
+          copies.add(MirroredRestorePoint(point: uploaded, metaText: meta));
+        }
+      }
+      final List<MirroredRestorePoint> doomed = planMirrorRetention(
+        copies,
+        deviceId: device.id,
+        now: _clock(),
+        protectId: point.id,
+        policy: target.policy,
+      );
+      final List<String> pruneFailures = <String>[];
+      for (final MirroredRestorePoint copy in doomed) {
+        try {
+          await mirror.delete(copy.id);
+        } on Object catch (e) {
+          debugPrint('AutoBackup: pruning the copy ${copy.id} failed: $e');
+          pruneFailures.add(copy.id);
+        }
+      }
+      _writeMirrorStatus(
+        kind,
+        mirrorStatusOf(kind).succeeded(
+          folderKey: target.key,
+          id: point.id,
+          atMs: _clock().millisecondsSinceEpoch,
+          leftovers: leftovers.toList()..sort(),
+          pruneError: pruneFailures.isEmpty ? null : pruneFailures.join(','),
+        ),
+      );
+    } catch (e, st) {
+      debugPrint(
+        'AutoBackup: copying ${point.id} (${kind.name}) failed: $e\n$st',
+      );
+      if (uploading && mirror != null) {
+        try {
+          await mirror.delete(point.id);
+        } on Object catch (cleanupError) {
+          debugPrint(
+            'AutoBackup: removing the failed copy ${point.id} failed: '
+            '$cleanupError',
+          );
+          leftovers.add(point.id);
+        }
+      }
+      final String error = autoBackupMirrorErrorCode(e);
+      _writeMirrorStatus(
+        kind,
+        mirrorStatusOf(kind).failed(
+          folderKey: target.key,
+          error: error,
+          atMs: _clock().millisecondsSinceEpoch,
+          leftovers: leftovers.toList()..sort(),
+        ),
+      );
+      if (notify) host.notifyMirrorFailure(kind, error);
+    } finally {
+      await _closeQuietly(session);
+    }
+  }
+
+  /// 关掉副本目标（iOS 停止访问书签等）。关不掉只记调试日志：不让它盖掉操作本身的结果 / 错误，也不让
+  /// 「正在用」的标记卡住。
+  static Future<void> _closeQuietly(BackupFolderSession? session) async {
+    try {
+      await session?.close();
+    } on Object catch (e) {
+      debugPrint('AutoBackup: closing the copy target failed: $e');
+    }
+  }
+
+  /// 用户文件夹里的副本（还原点页）；没设文件夹返回 null。打不开时抛
+  /// [BackupFolderUnavailableException]。
+  Future<MirrorFolderListing?> listMirrorCopies() async {
+    final AutoBackupMirrorFolder? folder = mirrorFolder();
+    if (folder == null) return null;
+    return _listTarget(_folderTarget(folder));
+  }
+
+  /// 云端的副本（还原点页）；云端副本没开 / 没有支持的同步后端返回 null。登录不上 / 连不上时抛
+  /// [BackupMirrorException]（错误码，不带后端原文）。
+  Future<MirrorFolderListing?> listCloudCopies() async {
+    if (!host.readSettings().cloudCopies) return null;
+    final AutoBackupMirrorTarget? target = await _cloudTarget();
+    if (target == null) return null;
+    return _listTarget(target);
+  }
+
+  Future<MirrorFolderListing> _listTarget(AutoBackupMirrorTarget target) async {
+    final BackupFolderSession session = await target.open();
+    try {
+      return await session.mirror.list();
+    } finally {
+      await _closeQuietly(session);
+    }
+  }
+
+  /// 把副本 [copy]（来自 [kind] 那个目标）取回本机还原点存储（之后补回 / 替换 / 导出照常）。同一个目标上
+  /// 已有操作在跑时抛 [AutoBackupBusyException]。不拿导出锁（卡住的提供者不该挡住还原 / 导出）：取回先
+  /// 写进存储外的临时目录，整个改名进来，存储里看不到半截的点。
+  Future<RestorePoint> copyMirrorCopyToDevice(
+    MirroredRestorePoint copy, {
+    AutoBackupMirrorKind kind = AutoBackupMirrorKind.folder,
+  }) => _withTarget<RestorePoint>(
+    kind,
+    (BackupFolderMirror mirror) => copyMirroredPointToStore(
+      mirror,
+      copy,
+      defaultStore,
+      nowMs: _clock().millisecondsSinceEpoch,
+    ),
+  );
+
+  /// 删掉 [kind] 那个目标里的副本 [copy]（本机的点不动）。
+  Future<void> deleteMirrorCopy(
+    MirroredRestorePoint copy, {
+    AutoBackupMirrorKind kind = AutoBackupMirrorKind.folder,
+  }) => _withTarget<void>(
+    kind,
+    (BackupFolderMirror mirror) => mirror.delete(copy.id),
+  );
+
+  Future<T> _withTarget<T>(
+    AutoBackupMirrorKind kind,
+    Future<T> Function(BackupFolderMirror mirror) action,
+  ) async {
+    final AutoBackupMirrorFolder? folder = mirrorFolder();
+    final AutoBackupMirrorTarget? target = switch (kind) {
+      AutoBackupMirrorKind.folder =>
+        folder == null ? null : _folderTarget(folder),
+      AutoBackupMirrorKind.cloud => await _cloudTarget(),
+    };
+    if (target == null) {
+      throw switch (kind) {
+        AutoBackupMirrorKind.folder => const BackupFolderUnavailableException(
+          'no folder set',
+        ),
+        // 云端：没有支持的同步后端 / 没登录。
+        AutoBackupMirrorKind.cloud => const BackupMirrorException(
+          kBackupMirrorErrorCloudAuth,
+        ),
+      };
+    }
+    if (_mirroring.contains(kind)) throw const AutoBackupBusyException();
+    _mirroring.add(kind);
+    BackupFolderSession? session;
+    try {
+      session = await target.open();
+      return await action(session.mirror);
+    } finally {
+      await _closeQuietly(session);
+      _mirroring.remove(kind);
     }
   }
 

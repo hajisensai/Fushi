@@ -413,6 +413,7 @@ void main() {
         'fushi.db.restore-src',
         'fushi.db.restore-local',
         'fushi.db.restore-point-src',
+        '.restore_point_download',
         'fushi.db.restore-probe',
         'fushi.db.merge-src.probe',
         'srs.db.restore-new',

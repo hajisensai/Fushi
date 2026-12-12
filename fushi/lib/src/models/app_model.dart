@@ -286,6 +286,21 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
+import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
+    show
+        AutoBackupMirrorFolder,
+        BackupMirrorException,
+        backupDeviceKey,
+        kBackupMirrorErrorCloudAuth,
+        kBackupMirrorErrorCloudUnreachable;
+import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
+import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
+import 'package:fushi/src/sync/sync_resource_locks.dart'
+    show syncChannelResource, syncResourceLocks;
+import 'package:fushi/src/sync/sync_transient_error.dart'
+    show retryTransientSync;
+import 'package:fushi_engine/sync/interconnect_device_name.dart'
+    show resolveInterconnectDeviceName;
 import 'package:fushi/src/sync/auto_backup/backup_activity_gate.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart'
     show RestorePointActionsHost;
@@ -7571,4 +7586,198 @@ class _AppAutoBackupHost implements AutoBackupHost {
     msg: t.restore_points_pre_operation_failed(reason: reason),
     severity: ToastSeverity.warning,
   );
+
+  @override
+  late final BackupFolderPlatform mirrorPlatform =
+      currentBackupFolderPlatform();
+
+  /// 写进还原点 / 副本元数据的是设备键（同步设备 id 的 sha1 前缀），不是原始 id：副本在共用文件夹 /
+  /// 云端，原始 id 不必露出去。
+  @override
+  Future<({String id, String name})> deviceIdentity() async => (
+    id: backupDeviceKey(
+      await SyncRepository(_app.database).getOrCreateDeviceId(),
+    ),
+    name: await resolveInterconnectDeviceName(_app.platformServices.deviceInfo),
+  );
+
+  @override
+  Future<void> saveMirrorFolder(AutoBackupMirrorFolder folder) =>
+      writeAutoBackupSettings(
+        _app.prefsRepo.setPrefs,
+        _app.autoBackup.settings.copyWith(mirrorFolder: () => folder),
+      );
+
+  @override
+  void notifyMirrorFailure(AutoBackupMirrorKind kind, String reason) =>
+      FushiToast.show(
+        msg: switch (kind) {
+          AutoBackupMirrorKind.folder => t.auto_backup_mirror_failed(
+            reason: autoBackupErrorText(reason),
+          ),
+          AutoBackupMirrorKind.cloud => t.auto_backup_cloud_failed(
+            reason: autoBackupErrorText(reason),
+          ),
+        },
+        severity: ToastSeverity.warning,
+      );
+
+  /// 云端副本支持的后端（D9）：OneDrive 不在内。
+  static const Set<SyncBackendType> _cloudBackupBackends = <SyncBackendType>{
+    SyncBackendType.googleDrive,
+    SyncBackendType.fushiServer,
+    SyncBackendType.dropbox,
+    SyncBackendType.webDav,
+    SyncBackendType.ftp,
+    SyncBackendType.sftp,
+  };
+
+  static String _cloudBackendLabel(SyncBackendType type) => switch (type) {
+    SyncBackendType.googleDrive => t.sync_backend_google_drive,
+    SyncBackendType.fushiServer => t.sync_backend_fushi_server,
+    SyncBackendType.webDav => t.sync_backend_webdav,
+    SyncBackendType.oneDrive => t.sync_backend_onedrive,
+    SyncBackendType.dropbox => t.sync_backend_dropbox,
+    SyncBackendType.ftp => t.sync_backend_ftp,
+    SyncBackendType.sftp => t.sync_backend_sftp,
+  };
+
+  /// 后端异常 → 云端副本错误码。先按类型认鉴权 / 连不上，其余看消息里的限流 / 空间字样
+  /// （[classifyCloudBackupErrorText]：限流算连不上、只有空间满了才算配额），消息本身不往外传（可能带服务器
+  /// 地址 / 响应正文）。
+  static String _classifyCloudError(Object error) {
+    if (error is SyncAuthError) return kBackupMirrorErrorCloudAuth;
+    if (error is SyncPeerUnreachableError ||
+        error is SocketException ||
+        error is TimeoutException ||
+        error is HttpException) {
+      return kBackupMirrorErrorCloudUnreachable;
+    }
+    return classifyCloudBackupErrorText('$error');
+  }
+
+  /// 云端副本目标键里的账号 / 服务器身份（[cloudBackupTargetKey] 只存它的哈希）：Google Drive / Dropbox 是
+  /// 登录账号的邮箱，WebDAV 是地址 + 用户名，FTP / SFTP 是主机 + 端口 + 用户名，互联是主机的证书指纹（没有
+  /// 就用地址）。查不出来返回 null（键只用后端类型）。
+  static Future<String?> _cloudAccountIdentity(
+    SyncChannel channel,
+    SyncRepository repo,
+  ) async {
+    String? join(List<String?> parts) {
+      final String? head = parts.first?.trim();
+      if (head == null || head.isEmpty) return null;
+      return parts.map((String? e) => e?.trim() ?? '').join('|');
+    }
+
+    try {
+      switch (channel.type) {
+        case SyncBackendType.webDav:
+          return join(<String?>[
+            await repo.getWebDavUrl(),
+            await repo.getWebDavUsername(),
+          ]);
+        case SyncBackendType.ftp:
+          return join(<String?>[
+            await repo.getFtpHost(),
+            '${await repo.getFtpPort()}',
+            await repo.getFtpUsername(),
+          ]);
+        case SyncBackendType.sftp:
+          return join(<String?>[
+            await repo.getSftpHost(),
+            '${await repo.getSftpPort()}',
+            await repo.getSftpUsername(),
+          ]);
+        case SyncBackendType.fushiServer:
+          final String? url = await repo.getFushiClientUrl();
+          if (url == null || url.isEmpty) return null;
+          return await repo.getFushiClientFingerprint(url) ?? url;
+        case SyncBackendType.googleDrive:
+        case SyncBackendType.dropbox:
+        case SyncBackendType.oneDrive:
+          return await channel.backend.currentEmail;
+      }
+    } on Object catch (e) {
+      debugPrint(
+        'AutoBackup: cloud account identity unavailable: ${e.runtimeType}',
+      );
+      return null;
+    }
+  }
+
+  /// 云端副本用的通道：已开的同步通道里（云在前、互联在后）第一条支持的。
+  Future<SyncChannel?> _cloudBackupChannel(SyncRepository repo) async {
+    for (final SyncChannel c in await enabledSyncChannelBackends(repo)) {
+      if (_cloudBackupBackends.contains(c.type)) return c;
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> cloudBackendLabel() async {
+    final SyncChannel? channel = await _cloudBackupChannel(
+      SyncRepository(_app.database),
+    );
+    return channel == null ? null : _cloudBackendLabel(channel.type);
+  }
+
+  /// 没有支持的后端返回 null；配置了但登录不上 / 连不上抛 [BackupMirrorException]（错误码按
+  /// [_classifyCloudError]，原文只把类型名写进调试日志）。
+  @override
+  Future<AutoBackupMirrorTarget?> cloudTarget() async {
+    final SyncRepository repo = SyncRepository(_app.database);
+    final SyncChannel? channel = await _cloudBackupChannel(repo);
+    if (channel == null) return null;
+    final SyncBackend backend = channel.backend;
+    // 后端是带可变状态（令牌、folder-id 缓存）的进程级单例：每一次调用都和同步一样独占这条通道。
+    final Set<String> resources = <String>{
+      syncChannelResource(syncChannelScopeOf(backend)),
+    };
+    final bool signedIn;
+    try {
+      signedIn = await syncResourceLocks.withResources<bool>(
+        resources,
+        () => backend.restoreAuth(repo),
+      );
+    } on Object catch (e) {
+      final String code = _classifyCloudError(e);
+      debugPrint('AutoBackup: cloud sign-in failed: ${e.runtimeType} -> $code');
+      throw BackupMirrorException(code);
+    }
+    if (!signedIn) {
+      throw const BackupMirrorException(kBackupMirrorErrorCloudAuth);
+    }
+    final String key = cloudBackupTargetKey(
+      channel.type.name,
+      await _cloudAccountIdentity(channel, repo),
+    );
+    final ({String id, String name}) device = await deviceIdentity();
+    Future<T> guard<T>(Future<T> Function() body, {required bool idempotent}) =>
+        syncResourceLocks.withResources<T>(
+          resources,
+          () => idempotent ? retryTransientSync<T>(body) : body(),
+        );
+    return AutoBackupMirrorTarget(
+      kind: AutoBackupMirrorKind.cloud,
+      key: key,
+      label: _cloudBackendLabel(channel.type),
+      policy: kCloudBackupRetention,
+      open: () async => BackupFolderSession(
+        mirror: SyncAssetStoreBackupMirror(
+          store: backend,
+          namespace: () async {
+            // FTP / SFTP / WebDAV 的 ensureNamespace 不建同步根，先确保它在。
+            await backend.findOrCreateRootFolder();
+            return backend.ensureNamespace(kCloudBackupNamespace);
+          },
+          deviceFolder: device.id,
+          guard: guard,
+          classify: _classifyCloudError,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Future<bool> networkUnmetered() => currentNetworkUnmetered();
 }

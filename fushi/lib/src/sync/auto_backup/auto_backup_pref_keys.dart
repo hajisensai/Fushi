@@ -12,8 +12,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kAutoBackupCategoriesPrefKey,
+        kAutoBackupCloudMeteredPrefKey,
+        kAutoBackupCloudPrefKey,
         kAutoBackupFolderPrefKey,
         kAutoBackupIntervalPrefKey,
+        kAutoBackupMirrorFolderPrefKey,
+        kAutoBackupMirrorLabelPrefKey,
         kAutoBackupSrsMediaPrefKey,
         kAutoBackupTimePrefKey;
 
@@ -57,11 +61,47 @@ const PrefKey<String> kAutoBackupFolderPref = PrefKey<String>(
   kind: PrefKind.setting,
 );
 
+/// 移动端用户文件夹的授权句柄（Android SAF 树 URI / iOS 安全作用域书签）；'' = 没设。只在这台设备有效。
+const PrefKey<String> kAutoBackupMirrorFolderPref = PrefKey<String>(
+  kAutoBackupMirrorFolderPrefKey,
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
+/// [kAutoBackupMirrorFolderPref] 那个文件夹的显示名；'' = 用句柄本身。
+const PrefKey<String> kAutoBackupMirrorLabelPref = PrefKey<String>(
+  kAutoBackupMirrorLabelPrefKey,
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
+/// 每份定时备份也复制到已配置的同步服务（缺省关）。
+const PrefKey<bool> kAutoBackupCloudPref = PrefKey<bool>(
+  kAutoBackupCloudPrefKey,
+  defaultValue: false,
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
+/// 云端副本也用计流量的网络上传（缺省关 = 只在不计流量的网络上传）。
+const PrefKey<bool> kAutoBackupCloudMeteredPref = PrefKey<bool>(
+  kAutoBackupCloudMeteredPrefKey,
+  defaultValue: false,
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
 /// 全部自动备份偏好键（登记用）。
 const List<PrefKeyDef> kAutoBackupPrefKeys = <PrefKeyDef>[
   kAutoBackupCategoriesPref,
+  kAutoBackupCloudMeteredPref,
+  kAutoBackupCloudPref,
   kAutoBackupFolderPref,
   kAutoBackupIntervalPref,
+  kAutoBackupMirrorFolderPref,
+  kAutoBackupMirrorLabelPref,
   kAutoBackupSrsMediaPref,
   kAutoBackupTimePref,
 ];

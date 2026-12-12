@@ -12,6 +12,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:fushi_core/fushi_core.dart' show PrefKey;
 import 'package:fushi/src/sync/auto_backup/auto_backup_pref_keys.dart';
+import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
+    show AutoBackupMirrorFolder;
 import 'package:fushi/src/sync/backup_service.dart'
     show BackupCategory, kBackupFileCategories;
 
@@ -54,6 +56,9 @@ class AutoBackupSettings {
     this.categories = kAutoBackupDefaultCategories,
     this.includeSrsMedia = false,
     this.customFolder,
+    this.mirrorFolder,
+    this.cloudCopies = false,
+    this.cloudAllowMetered = false,
   });
 
   final AutoBackupInterval interval;
@@ -67,15 +72,29 @@ class AutoBackupSettings {
   /// 带不带复习媒体（卡片图片 / 音频，D2，缺省不带）。复习笔记与记录恒在。
   final bool includeSrsMedia;
 
-  /// 桌面端自定义文件夹（绝对路径）；null = 默认还原点目录。移动端第三期才接（SAF / Files），
-  /// 读到也不用（见 [effectiveFolder]）。
+  /// 桌面端自定义文件夹（绝对路径）；null = 默认还原点目录。只有桌面端用（见 [effectiveFolder]）。
   final String? customFolder;
+
+  /// 移动端的用户文件夹（第三期，Android SAF 树 / iOS 书签）：定时还原点照旧写进本机存储，写好后
+  /// 复制一份进这里。null = 不复制。只有支持的平台用（见 [effectiveMirrorFolder]）。
+  final AutoBackupMirrorFolder? mirrorFolder;
+
+  /// 每份定时还原点再复制一份到已配置的同步后端（云端副本，D8–D11）。
+  final bool cloudCopies;
+
+  /// 云端副本也用移动数据 / 计流量的网络上传（缺省只在 Wi-Fi，D10）。
+  final bool cloudAllowMetered;
 
   bool get enabled => interval != AutoBackupInterval.off;
 
   /// 实际生效的自定义文件夹：只有支持自定义文件夹的平台（[supportsCustomFolder]）才用。
   String? effectiveFolder({required bool supportsCustomFolder}) =>
       supportsCustomFolder ? customFolder : null;
+
+  /// 实际生效的用户文件夹：只有支持的平台（[supportsMirrorFolder]）才用。
+  AutoBackupMirrorFolder? effectiveMirrorFolder({
+    required bool supportsMirrorFolder,
+  }) => supportsMirrorFolder ? mirrorFolder : null;
 
   /// 内容签名：内容设置变了，指纹就不同，不会因「数据没变」跳过。`full` 标记整库格式：
   /// 从按类别剥行的老格式升上来后第一次照常备份。
@@ -92,6 +111,9 @@ class AutoBackupSettings {
     Set<BackupCategory>? categories,
     bool? includeSrsMedia,
     String? Function()? customFolder,
+    AutoBackupMirrorFolder? Function()? mirrorFolder,
+    bool? cloudCopies,
+    bool? cloudAllowMetered,
   }) => AutoBackupSettings(
     interval: interval ?? this.interval,
     preferredMinuteOfDay: preferredMinuteOfDay != null
@@ -100,6 +122,9 @@ class AutoBackupSettings {
     categories: categories ?? this.categories,
     includeSrsMedia: includeSrsMedia ?? this.includeSrsMedia,
     customFolder: customFolder != null ? customFolder() : this.customFolder,
+    mirrorFolder: mirrorFolder != null ? mirrorFolder() : this.mirrorFolder,
+    cloudCopies: cloudCopies ?? this.cloudCopies,
+    cloudAllowMetered: cloudAllowMetered ?? this.cloudAllowMetered,
   );
 
   @override
@@ -108,7 +133,10 @@ class AutoBackupSettings {
       other.interval == interval &&
       other.preferredMinuteOfDay == preferredMinuteOfDay &&
       other.contentSignature == contentSignature &&
-      other.customFolder == customFolder;
+      other.customFolder == customFolder &&
+      other.mirrorFolder == mirrorFolder &&
+      other.cloudCopies == cloudCopies &&
+      other.cloudAllowMetered == cloudAllowMetered;
 
   @override
   int get hashCode => Object.hash(
@@ -116,6 +144,9 @@ class AutoBackupSettings {
     preferredMinuteOfDay,
     contentSignature,
     customFolder,
+    mirrorFolder,
+    cloudCopies,
+    cloudAllowMetered,
   );
 }
 
@@ -131,12 +162,22 @@ typedef AutoBackupPrefRead = T Function<T>(PrefKey<T> key);
 AutoBackupSettings readAutoBackupSettings(AutoBackupPrefRead read) {
   final int time = read(kAutoBackupTimePref);
   final String folder = read(kAutoBackupFolderPref);
+  final String mirror = read(kAutoBackupMirrorFolderPref);
+  final String mirrorLabel = read(kAutoBackupMirrorLabelPref);
   return AutoBackupSettings(
     interval: AutoBackupInterval.fromName(read(kAutoBackupIntervalPref)),
     preferredMinuteOfDay: time >= 0 && time < 24 * 60 ? time : null,
     categories: decodeAutoBackupCategories(read(kAutoBackupCategoriesPref)),
     includeSrsMedia: read(kAutoBackupSrsMediaPref),
     customFolder: folder.trim().isNotEmpty ? folder : null,
+    mirrorFolder: mirror.isNotEmpty
+        ? AutoBackupMirrorFolder(
+            handle: mirror,
+            label: mirrorLabel.isNotEmpty ? mirrorLabel : mirror,
+          )
+        : null,
+    cloudCopies: read(kAutoBackupCloudPref),
+    cloudAllowMetered: read(kAutoBackupCloudMeteredPref),
   );
 }
 
@@ -154,6 +195,10 @@ Future<void> writeAutoBackupSettings(
   ]),
   kAutoBackupSrsMediaPref.name: settings.includeSrsMedia,
   kAutoBackupFolderPref.name: settings.customFolder ?? '',
+  kAutoBackupMirrorFolderPref.name: settings.mirrorFolder?.handle ?? '',
+  kAutoBackupMirrorLabelPref.name: settings.mirrorFolder?.label ?? '',
+  kAutoBackupCloudPref.name: settings.cloudCopies,
+  kAutoBackupCloudMeteredPref.name: settings.cloudAllowMetered,
 });
 
 /// 偏好里存的类别清单 → 文件树集合。只认 [kBackupFileCategories]：老版本存下的数据类别

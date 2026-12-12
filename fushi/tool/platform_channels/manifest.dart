@@ -298,6 +298,35 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     androidEngines: _mainEngine,
   ),
   ChannelSpec(
+    'backupFolder',
+    'app.fushi.reader/backup_folder',
+    doc:
+        '自动备份的用户文件夹（SAF 树 + 持久授权，原生 `BackupFolderChannel.java`；Dart 门面\n'
+        '`sync/auto_backup/backup_folder_platform.dart`）。iOS 的用户文件夹走安全书签，不经本通道。',
+    platforms: _android,
+    androidEngines: _mainEngine,
+    methods: <ChannelMethod>[
+      ChannelMethod('pick'),
+      ChannelMethod('release'),
+      ChannelMethod('check'),
+      ChannelMethod('list'),
+      ChannelMethod('upload'),
+      ChannelMethod('download'),
+      ChannelMethod('delete'),
+    ],
+  ),
+  ChannelSpec(
+    'networkStatus',
+    'app.fushi.reader/network_status',
+    doc:
+        '当前默认网络是否不计流量（自动备份的云端副本只在不计流量的网络上传）。Android\n'
+        '`NetworkStatusChannel.java`（`isActiveNetworkMetered`），iOS `FushiNetworkStatus`\n'
+        '（`NWPath` 的 `isExpensive` / `isConstrained`）。',
+    platforms: <ChannelPlatform>[ChannelPlatform.android, ChannelPlatform.ios],
+    androidEngines: _mainEngine,
+    methods: <ChannelMethod>[ChannelMethod('isUnmetered')],
+  ),
+  ChannelSpec(
     'migration',
     'app.fushi.reader/migration',
     doc: 'Hibiki→Fushi 跨包名迁移（探测/拉起新包、卸载引导、注销系统入口）。',

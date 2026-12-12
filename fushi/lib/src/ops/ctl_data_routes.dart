@@ -180,6 +180,12 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
             0,
             (int sum, RestorePoint point) => sum + point.totalBytes,
           ),
+          // 副本（用户文件夹 / 云端）的复制状态：目标只是短键（不含句柄 / 凭据）。
+          'cloudCopies': settings.cloudCopies,
+          if (status.mirror.toJson().isNotEmpty)
+            'folderCopy': status.mirror.toJson(),
+          if (status.cloud.toJson().isNotEmpty)
+            'cloudCopy': status.cloud.toJson(),
         };
       },
     ),

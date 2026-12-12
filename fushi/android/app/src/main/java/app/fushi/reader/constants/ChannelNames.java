@@ -78,6 +78,19 @@ public final class ChannelNames {
     public static final String SAF = "app.fushi.reader/saf";
 
     /**
+     * 自动备份的用户文件夹（SAF 树 + 持久授权，原生 BackupFolderChannel.java；Dart 门面
+     * sync/auto_backup/backup_folder_platform.dart）。iOS 的用户文件夹走安全书签，不经本通道。
+     */
+    public static final String BACKUP_FOLDER = "app.fushi.reader/backup_folder";
+
+    /**
+     * 当前默认网络是否不计流量（自动备份的云端副本只在不计流量的网络上传）。Android
+     * NetworkStatusChannel.java（isActiveNetworkMetered），iOS FushiNetworkStatus
+     * （NWPath 的 isExpensive / isConstrained）。
+     */
+    public static final String NETWORK_STATUS = "app.fushi.reader/network_status";
+
+    /**
      * Hibiki→Fushi 跨包名迁移（探测/拉起新包、卸载引导、注销系统入口）。
      */
     public static final String MIGRATION = "app.fushi.reader/migration";
@@ -245,5 +258,23 @@ public final class ChannelNames {
     public static final class LookupImeMethods {
         private LookupImeMethods() {}
         public static final String PERSIST_LANGUAGE = "persistLanguage";
+    }
+
+    /** {@code app.fushi.reader/backup_folder} 在 Android 上的方法名。 */
+    public static final class BackupFolderMethods {
+        private BackupFolderMethods() {}
+        public static final String PICK = "pick";
+        public static final String RELEASE = "release";
+        public static final String CHECK = "check";
+        public static final String LIST = "list";
+        public static final String UPLOAD = "upload";
+        public static final String DOWNLOAD = "download";
+        public static final String DELETE = "delete";
+    }
+
+    /** {@code app.fushi.reader/network_status} 在 Android 上的方法名。 */
+    public static final class NetworkStatusMethods {
+        private NetworkStatusMethods() {}
+        public static final String IS_UNMETERED = "isUnmetered";
     }
 }

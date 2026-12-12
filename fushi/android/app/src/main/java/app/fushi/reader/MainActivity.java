@@ -456,6 +456,8 @@ public class MainActivity extends AudioServiceActivity
         super.onActivityResult(requestCode, resultCode, data);
         // 上锁作品的系统验证（API 24–28 的确认锁屏页）。
         if (DeviceOwnerAuthChannel.onActivityResult(requestCode, resultCode)) return;
+        // 自动备份的用户文件夹（SAF 树 + 持久授权）。
+        if (BackupFolderChannel.onActivityResult(requestCode, resultCode, data)) return;
         if (requestCode == SAF_PICK_DIR_REQUEST) {
             if (pendingSafResult == null) return;
             final MethodChannel.Result safResult = pendingSafResult;
@@ -863,6 +865,21 @@ public class MainActivity extends AudioServiceActivity
                 result.notImplemented();
             }
         };
+    }
+
+    @NonNull
+    @Override
+    public FushiEngineChannels.BackupFolderMethodHandler backupFolderHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        // 自动备份的用户文件夹（SAF 树 + 持久授权）；选择结果经 onActivityResult 转回。
+        return BackupFolderChannel.handler(this);
+    }
+
+    @NonNull
+    @Override
+    public FushiEngineChannels.NetworkStatusMethodHandler networkStatusHandler(
+            @NonNull FlutterEngine flutterEngine, @NonNull MethodChannel channel) {
+        return NetworkStatusChannel.handler(getApplicationContext());
     }
 
     @NonNull

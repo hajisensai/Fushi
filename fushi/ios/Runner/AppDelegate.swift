@@ -254,6 +254,8 @@ final class FushiRemotePush {
     FushiSystemTts.register(binaryMessenger: binaryMessenger)
     // 系统默认网络变化 → 互联 P2P 隧道重新探测路径（FushiNetworkChange.swift）。
     FushiNetworkChange.register(binaryMessenger: binaryMessenger)
+    // 当前网络是否不计流量 → 自动备份云端副本「只在 Wi-Fi 上传」（FushiNetworkChange.swift）。
+    FushiNetworkStatus.register(binaryMessenger: binaryMessenger)
     // 复制图片到剪贴板（视频截图 / 阅读器内联图）。与 macOS 同一份实现，
     // 方法名与入参逐字对齐 Windows 那份 CF_DIB 实现。
     FushiClipboardImage.register(binaryMessenger: binaryMessenger)
