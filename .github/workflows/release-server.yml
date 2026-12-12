@@ -660,6 +660,12 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
+      # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
+      # （BUG-6044，.github/actions/ensure-unzip 写明清理条件）。
+      - uses: ./.github/actions/ensure-unzip
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ success() }}
         env:
