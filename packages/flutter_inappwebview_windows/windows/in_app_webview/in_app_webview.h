@@ -23,6 +23,7 @@
 #include "../types/web_history.h"
 #include "../webview_environment/webview_environment.h"
 #include "in_app_webview_settings.h"
+#include "main_frame_request_tracker.h"
 #include "user_content_controller.h"
 #include "webview_channel_delegate.h"
 
@@ -260,6 +261,11 @@ namespace flutter_inappwebview_plugin
     int32_t primaryTouchPointerId_ = -1;
 
     std::map<UINT64, std::shared_ptr<NavigationAction>> navigationActions_ = {};
+    // BUG-6139: main-frame navigations still waiting for their document request,
+    // so WebResourceRequested can tell the main frame's document from an iframe's
+    // (WebView2 reports both as ResourceContext DOCUMENT). Fed by NavigationStarting
+    // / NavigationCompleted; read by every WebResourceRequest built from the event.
+    MainFrameRequestTracker mainFrameRequests_;
     // 已被 shouldInterceptRequest 注入 2xx 响应的主框架 document URL（去 fragment）。
     // 用于 NavigationCompleted 纠正 fushi.local 这类自定义拦截域的 DNS 假失败。
     std::set<std::string> mainFrameInjectedOkUrls_ = {};

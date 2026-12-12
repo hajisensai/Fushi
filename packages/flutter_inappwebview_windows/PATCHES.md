@@ -350,3 +350,32 @@ request); elsewhere it answers `true` (the plugin does not load the URL in the o
 Order does not matter: if the answer arrives first, `true` runs nothing and the
 decline then completes the entry; if the decline arrives first, the entry is
 gone and the answer is a no-op.
+
+## Real main-frame flag and resource type for `WebResourceRequested` (BUG-6139, 2026-12-12)
+
+Upstream builds every `WebResourceRequested` request with
+`isForMainFrame = true` (`types/web_resource_request.cpp`), so on Windows
+every sub-resource and iframe document claimed to be the main frame, and no
+resource type reached Dart.
+
+- `windows/in_app_webview/main_frame_request_tracker.h` (header-only, no COM):
+  WebView2 cannot say which frame a request is for (`ResourceContext` is
+  `DOCUMENT` for main-frame and iframe documents alike; `RequestedSourceKind`
+  `DOCUMENT` covers "main page including dedicated workers and iframes"). The
+  tracker records main-frame navigations from `NavigationStarting` (main frame
+  only, re-raised per redirect) and drops them on `NavigationCompleted`; a
+  `DOCUMENT` request is the main frame's document when it matches a pending
+  navigation's URL (fragment ignored), and consumes it. A `Sec-Fetch-Dest`
+  header, when present, wins. Test:
+  `windows/test/main_frame_request_tracker_test.cpp`
+  (`tool/run_webview_main_frame_request_test.ps1`).
+- `types/web_resource_request.{h,cpp}`: the only constructor from
+  `ICoreWebView2WebResourceRequest` takes the `ResourceContext` and the
+  tracker. It fills `isForMainFrame`, `isRedirect` / `hasGesture` (main-frame
+  document only; null otherwise, WebView2 does not report them per request)
+  and a Fushi-only `resourceContext` map key.
+- `in_app_webview.cpp`: feeds the tracker; `rememberMainFrameInjectedOk` uses
+  the real main-frame flag instead of `ResourceContext == DOCUMENT`.
+- Dart: `WindowsWebResourceRequest` (subclass of `WebResourceRequest` with
+  `resourceContext`, enum `WindowsWebResourceContext`) is what the controller
+  decodes every native request map into.
