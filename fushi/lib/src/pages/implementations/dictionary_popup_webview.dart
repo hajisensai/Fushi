@@ -419,6 +419,86 @@ typedef OpenAdvancedMiningCallback =
       WordAudioRequest wordAudio,
     );
 
+/// 词典翻阅阅读区的「整条阅读」呈现（spec `docs/specs/2026-12-10-mdx-browse-mode.md`
+/// §6.1）：同一套 popup.html / popup.js，只是不画词头卡片头与词典折叠、该词典强制展开、
+/// 正文链接交原始 href（[DictionaryPopupWebView.onEntryLink]），竖排时整屏高、横向翻页。
+@immutable
+class DictionaryArticlePresentation {
+  const DictionaryArticlePresentation({
+    required this.dictionary,
+    this.vertical = false,
+    this.scale = 1.0,
+    this.emptyLabel = '',
+  });
+
+  /// 阅读区这一本的真名。
+  final String dictionary;
+
+  /// 竖排整屏、右→左（spec §6.3）。
+  final bool vertical;
+
+  /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号）。
+  final double scale;
+
+  /// 这条词条的记录全被判空收起时（BUG-6046 同一判据）阅读区显示的一行提示。
+  final String emptyLabel;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'dictionary': dictionary,
+    'vertical': vertical,
+    'scale': scale,
+    'emptyLabel': emptyLabel,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is DictionaryArticlePresentation &&
+      other.dictionary == dictionary &&
+      other.vertical == vertical &&
+      other.scale == scale &&
+      other.emptyLabel == emptyLabel;
+
+  @override
+  int get hashCode => Object.hash(dictionary, vertical, scale, emptyLabel);
+}
+
+/// 查词结果里通往翻阅的桥（spec §7.2）：哪些词典可翻阅、按钮上的字。只有查词页结果区
+/// 给；弹窗、扩展不给，popup.js 就什么都不画。
+@immutable
+class DictionaryBrowseBridge {
+  const DictionaryBrowseBridge({
+    required this.dictionaries,
+    required this.displayNames,
+    required this.openLabel,
+    required this.openShortLabel,
+    required this.alsoHereLabel,
+    required this.moreLabel,
+  });
+
+  /// 可翻阅（索引就绪）的词典真名。
+  final List<String> dictionaries;
+  final Map<String, String> displayNames;
+
+  /// 含 `{name}` 占位。
+  final String openLabel;
+  final String openShortLabel;
+  final String alsoHereLabel;
+
+  /// 含 `{count}` 占位。
+  final String moreLabel;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'dicts': dictionaries,
+    'displayNames': displayNames,
+    'labels': <String, String>{
+      'open': openLabel,
+      'openShort': openShortLabel,
+      'alsoHere': alsoHereLabel,
+      'more': moreLabel,
+    },
+  };
+}
+
 /// 查词弹窗 / 结果区 WebView 里「选中了一段文本要查」的回调。
 ///
 /// [rubySpans]：被点文本上来源自带的振假名（释义里的 ruby，`textSelected` 第 3 参），
@@ -478,7 +558,29 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
     this.resourceSource,
     this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
     this.layerOnScreen = true,
+    this.article,
+    this.onEntryLink,
+    this.onArticleSwipe,
+    this.browseBridge,
+    this.onOpenInBrowse,
   });
+
+  /// 非 null = 词典翻阅阅读区的整条阅读呈现（见 [DictionaryArticlePresentation]）。
+  final DictionaryArticlePresentation? article;
+
+  /// 整条阅读里点了正文链接：原始 href、可见文字（退路）与链接的局部矩形。
+  final void Function(String href, String text, Rect localRect)? onEntryLink;
+
+  /// 横排整条阅读里的左右滑（页面里认的，见 popup.js `__fushiArticleSwipe`）：1 = 往后读
+  /// （左滑），-1 = 往回。WebView 在手势竞技场里声明了水平拖（TODO-896 框选要用），外层的
+  /// 手势检测器拿不到，窄屏词条页的翻条只能经这里。
+  final ValueChanged<int>? onArticleSwipe;
+
+  /// 查词结果里的「在 X 中翻阅」/「本词典还有」桥；null = 不画。
+  final DictionaryBrowseBridge? browseBridge;
+
+  /// 桥上点了：（词典真名, 键）。
+  final void Function(String dictionary, String key)? onOpenInBrowse;
 
   final DictionarySearchResult result;
 
@@ -871,6 +973,8 @@ class DictionaryPopupWebViewState
     _lastSentInAppExtrasKey = null;
     _lastThemeVarsJs = null;
     _entriesPayload = null;
+    _lastSentArticle = null;
+    _lastSentBridgeJson = null;
   }
 
   // The plugin creates separate Dart wrappers for onWebViewCreated and load
@@ -2319,6 +2423,35 @@ JSON.stringify((function(){
     if (oldWidget.visibleViewportHeight != widget.visibleViewportHeight) {
       _setVisibleViewportHeightJs(widget.visibleViewportHeight);
     }
+    // 整条阅读：竖排变了，沙箱文档按它生成，整条重渲染；只改字号就只改 CSS 变量。
+    final DictionaryArticlePresentation? article = widget.article;
+    if (article != null &&
+        article != _lastSentArticle &&
+        _lastSentArticle != null) {
+      if (article.vertical != _lastSentArticle!.vertical ||
+          article.dictionary != _lastSentArticle!.dictionary) {
+        _pushResults();
+      } else if (_controller != null && _ready) {
+        _lastSentArticle = article;
+        _controller!.evaluateJavascript(
+          source:
+              'window.__fushiSetArticle && '
+              'window.__fushiSetArticle(${jsonEncode(article.toJson())});',
+        );
+      }
+    }
+    if (oldWidget.browseBridge != widget.browseBridge &&
+        jsonEncode(widget.browseBridge?.toJson()) != _lastSentBridgeJson &&
+        _controller != null &&
+        _ready) {
+      final String bridgeJson = jsonEncode(widget.browseBridge?.toJson());
+      _lastSentBridgeJson = bridgeJson;
+      _controller!.evaluateJavascript(
+        source:
+            'window.__fushiSetBrowseBridge && '
+            'window.__fushiSetBrowseBridge($bridgeJson);',
+      );
+    }
     if (oldWidget.layerOnScreen != widget.layerOnScreen) _syncOnStage();
     if (oldWidget.shortcutRouting != widget.shortcutRouting) {
       _syncOwnRegistration();
@@ -2421,6 +2554,44 @@ JSON.stringify((function(){
         .popupInstantScroll;
     await _controller!.evaluateJavascript(
       source: ReaderCaretScripts.instantScrollInvocation(enabled),
+    );
+  }
+
+  /// 最近一次推送的整条阅读呈现（竖排变了要整条重渲染，字号变了只改 CSS 变量）。
+  DictionaryArticlePresentation? _lastSentArticle;
+
+  /// 最近一次下发的翻阅桥 JSON（变了才重发：重发会清掉已推的候选）。null = 本文档
+  /// 还没发过。
+  String? _lastSentBridgeJson;
+
+  /// 翻阅桥：查词结果渲染之后单独检索出的「本词典还有」候选（键 = 词头 + `\u0000` +
+  /// 词典真名，值 = `{rows: [键…], more: N}`）。
+  void setBrowseCandidates(Map<String, Object?> candidates) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiSetBrowseCandidates && '
+          'window.__fushiSetBrowseCandidates(${jsonEncode(candidates)});',
+    );
+  }
+
+  /// 整条阅读：滚到正文里的锚点（`entry://X#id`）。
+  void scrollArticleToAnchor(String id) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiArticleScrollTo && '
+          'window.__fushiArticleScrollTo(${jsonEncode(id)});',
+    );
+  }
+
+  /// 整条阅读：翻一页（[forward] 往后读；竖排是向左）。
+  void articlePage({required bool forward}) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiArticlePage && '
+          'window.__fushiArticlePage(${forward ? 1 : -1});',
     );
   }
 
@@ -2587,12 +2758,28 @@ JSON.stringify((function(){
       ${widget.onScrolledUnderChanged != null ? _scrolledUnderJs : ""}
       ${widget.forwardScrollToHost ? kWebViewHostScrollReportJs : ""}
     ''';
+    // 词典翻阅的整条阅读：每次推送都重设（静态段重发会改回 expandedDictionaryNames，
+    // 这里随后补上；沙箱文档按它生成，必须在 renderPopup 之前）。
+    final DictionaryArticlePresentation? article = widget.article;
+    final String articleJs = article == null
+        ? ''
+        : 'window.__fushiSetArticle && '
+              'window.__fushiSetArticle(${jsonEncode(article.toJson())});';
+    _lastSentArticle = article;
+    final String bridgeJson = jsonEncode(widget.browseBridge?.toJson());
+    final String bridgeJs = bridgeJson == _lastSentBridgeJson
+        ? ''
+        : 'window.__fushiSetBrowseBridge && '
+              'window.__fushiSetBrowseBridge($bridgeJson);';
+    _lastSentBridgeJson = bridgeJson;
     _controller!.evaluateJavascript(
       source:
           '''
       $staticSettingsJs
       $remoteStylesJs
       $inAppExtrasJs
+      $articleJs
+      $bridgeJs
       $entriesJs
       ${ReaderCaretScripts.instantScrollInvocation(popupInstantScroll)};
       window.__fushiRenderToken = $renderToken;
@@ -3525,6 +3712,14 @@ JSON.stringify((function(){
                 _lastRenderedResult = _lastPushedResult;
                 _lastRenderedPending = _lastPushedPending;
                 _lastRenderedSession = _lastPushedSession;
+                // 翻阅桥：渲染（含尾批）每落一次就幂等地补上可翻阅词典的按钮。
+                if (widget.browseBridge != null) {
+                  controller.evaluateJavascript(
+                    source:
+                        'window.__fushiDecorateBrowseBridges && '
+                        'window.__fushiDecorateBrowseBridges();',
+                  );
+                }
                 widget.onRendered?.call();
                 // TODO-1152：全高填充宿主（in-app 查词结果区）渲染完成后补一次表面
                 // 重绘 nudge，逼 Windows WebView2/WGC 捕获完整视口，消除下半屏黑。
@@ -4154,6 +4349,85 @@ JSON.stringify((function(){
                     widget.onLinkClick?.call(text, localRect);
                   }
                 }
+                return null;
+              },
+            );
+          },
+        );
+
+        // 词典翻阅整条阅读：正文链接的原始 href（spec §6.2，路由在宿主）。
+        controller.addJavaScriptHandler(
+          handlerName: 'onEntryLink',
+          callback: (args) {
+            return _guardJsBridge<Object?>(
+              'DictPopupWebview.onEntryLink',
+              null,
+              ErrorLogService.instance,
+              () {
+                if (args.isEmpty) return null;
+                final String href = '${args[0] ?? ''}';
+                final String text = args.length > 1 ? '${args[1] ?? ''}' : '';
+                Rect localRect = Rect.zero;
+                if (args.length > 2 && args[2] is Map) {
+                  final Map<Object?, Object?> r = args[2] as Map;
+                  localRect = Rect.fromLTWH(
+                    (r['x'] as num?)?.toDouble() ?? 0,
+                    (r['y'] as num?)?.toDouble() ?? 0,
+                    (r['width'] as num?)?.toDouble() ?? 1,
+                    (r['height'] as num?)?.toDouble() ?? 1,
+                  );
+                }
+                if (href.isNotEmpty) {
+                  widget.onEntryLink?.call(href, text, localRect);
+                }
+                return null;
+              },
+            );
+          },
+        );
+
+        // 词典翻阅整条阅读：横排时页面里认出的左右滑（窄屏词条页翻条）。
+        controller.addJavaScriptHandler(
+          handlerName: 'onArticleSwipe',
+          callback: (args) {
+            return _guardJsBridge<Object?>(
+              'DictPopupWebview.onArticleSwipe',
+              null,
+              ErrorLogService.instance,
+              () {
+                final DictionaryArticlePresentation? article = widget.article;
+                if (args.isEmpty || article == null || article.vertical) {
+                  return null;
+                }
+                final num? dir = args[0] is num ? args[0] as num : null;
+                if (dir == null || dir == 0) return null;
+                widget.onArticleSwipe?.call(dir > 0 ? 1 : -1);
+                return null;
+              },
+            );
+          },
+        );
+
+        // 查词结果里「在 X 中翻阅」/「本词典还有」的候选（spec §7.2）。
+        controller.addJavaScriptHandler(
+          handlerName: 'openInBrowse',
+          callback: (args) {
+            return _guardJsBridge<Object?>(
+              'DictPopupWebview.openInBrowse',
+              null,
+              ErrorLogService.instance,
+              () {
+                if (args.length < 2) return null;
+                final String dictionary = '${args[0] ?? ''}';
+                final String key = '${args[1] ?? ''}';
+                // 只认宿主推过去的可翻阅词典：页面脚本不能拿任意词典名驱动翻阅。
+                final DictionaryBrowseBridge? bridge = widget.browseBridge;
+                if (bridge == null ||
+                    !bridge.dictionaries.contains(dictionary) ||
+                    key.isEmpty) {
+                  return null;
+                }
+                widget.onOpenInBrowse?.call(dictionary, key);
                 return null;
               },
             );

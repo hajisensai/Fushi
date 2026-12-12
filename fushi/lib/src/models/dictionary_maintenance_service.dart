@@ -80,6 +80,13 @@ class DictionaryMaintenanceService {
   /// 本进程是否已经跑过一轮 [_ensureHeadwordIndexes]。
   bool _headwordIndexesEnsured = false;
 
+  /// 后台补建翻阅键表（[_ensureHeadwordIndexes]）每跑完一轮 +1：停在词典翻阅页上的用户
+  /// 不用离开再进，「索引建立中」的词典就地变成可翻阅。静态：只有一个维护服务实例，
+  /// 翻阅页不该为了监听它去构造整套服务。
+  static final ValueNotifier<int> headwordIndexesRevision = ValueNotifier<int>(
+    0,
+  );
+
   /// 本进程是否已经跑过启动期那一轮 [_upgradeDictionaryFormats]。
   bool _dictFormatUpgradeStarted = false;
 
@@ -255,6 +262,8 @@ class DictionaryMaintenanceService {
       }
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.headwordIndex', e, stack);
+    } finally {
+      headwordIndexesRevision.value++;
     }
   }
 
@@ -526,6 +535,10 @@ class DictionaryMaintenanceService {
       // rebuilding the engine. This must precede directory removal so native
       // mmap views are released first (BUG-171 / BUG-1756).
       await _dictRepo.clearDictionaryMetadata();
+      await _prefs.forgetDictBrowseDictionaries(<String>[
+        for (final ({String name, int order, bool hidden}) r in released)
+          r.name,
+      ]);
       // 同 [deleteDictionary]：被删的本机词典遮住的目录行——host 上已没有的忘掉，
       // 还在的接手本机行的位置与开关。
       await _dictRepo.releaseCatalogRowsOf(released);
@@ -587,6 +600,9 @@ class DictionaryMaintenanceService {
       // ERROR_USER_MAPPED_FILE → catch 弹「删除失败」，而 cache 移除与引擎重载
       // 全在抛出点之后、永不执行。用户看到的就是「提示删除失败，重启后词典却没了」。
       await _dictRepo.deleteDictionaryMeta(dictionary.name);
+      // 词典翻阅里按词典名存的设置（隐藏前缀、竖排）随词典一起删：不然同名重新导入的
+      // 词典会凭空继承旧设置。
+      await _prefs.forgetDictBrowseDictionaries(<String>[dictionary.name]);
       // 本机那本遮住的同名目录行（各 host，含不查词的）：host 上也已经没有的忘掉，
       // 否则删完冒出一条开着开关、只能「忘掉」的「服务器上已没有」残行；host 上还在
       // 的留着（这本词典就此只在服务器上），并接手本机行的位置与开关——遮住期间它们

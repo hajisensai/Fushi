@@ -712,6 +712,24 @@ try {
     assert.ok(r.vertical, `vertical body must be reported as vertical (${JSON.stringify(r)})`);
     assert.equal(r.height, `${r.expected}px`,
       `vertical frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    // 判据只数渲染出来的文字：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（大辞林每条都有
+    // 一段约 45 KB 的共享脚本），短词条的竖排正文相对 textContent 只占一点点，不能因此判成横排。
+    const shortVertical = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      'きくあき【菊秋】菊月。きくづき。</div><script>/*' + 'x'.repeat(40000) + '*/</script>';
+    const rs = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(shortVertical)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => !f.hasAttribute('data-vertical'));) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const f = document.querySelector('iframe');
+      return { height: f.style.height, vertical: f.hasAttribute('data-vertical') };
+    })()`);
+    assert.ok(rs.vertical,
+      `a short vertical entry next to a large inline script is still vertical (${JSON.stringify(rs)})`);
     passed++;
   }
 
@@ -754,6 +772,90 @@ try {
     })()`);
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
+    // 收起后的两处竞态（BUG-6049）：
+    //  a) 收起后 frame 不渲染，innerText 退化为 textContent 把 <script> 源码算成文字——占位记录
+    //     不能在「收起 / 显示」之间来回翻转：一旦收起，之后 1.5 s 内一直收着；
+    //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。
+    const flip = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const items = ['<div data-stub="1"><script>0;</script></div>',
+        '<div id="later"></div><script>setTimeout(function(){document.getElementById("later").textContent="later text";},1500);</script>',
+        '<p>real text</p>'];
+      const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      const lis = () => [...document.querySelectorAll('ol > li')];
+      const hidden = (i) => lis()[i].style.display === 'none';
+      const t0 = Date.now();
+      for (const deadline = t0 + 8000; Date.now() < deadline && !(hidden(0) && hidden(1));) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const laterHiddenAt = hidden(1) ? Date.now() - t0 : -1;
+      let reshown = 0;
+      for (const until = Date.now() + 1500; Date.now() < until;) {
+        if (!hidden(0)) reshown++;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      for (const deadline = Date.now() + 6000; Date.now() < deadline && hidden(1);) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { stubHidden: hidden(0), reshown, laterHiddenAt, laterShown: !hidden(1) };
+    })()`);
+    assert.ok(flip.laterHiddenAt >= 0 && flip.laterHiddenAt < 1500,
+      `precondition: the late record collapses before its script fills it (${JSON.stringify(flip)})`);
+    assert.equal(flip.reshown, 0,
+      `a collapsed placeholder record stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
+    assert.ok(flip.stubHidden, `placeholder record ends collapsed (${JSON.stringify(flip)})`);
+    assert.ok(flip.laterShown,
+      `content filled in after the record collapsed brings it back (${JSON.stringify(flip)})`);
+    passed++;
+  }
+
+  step('20');
+  // 20.（19 是 #5130 的内联媒体场景）词典翻阅整条阅读里同一判据（BUG-6046 / D18）：一条词条的记录全是占位（只有脚本、
+  //     跑完也没产出）时不留空白，放一行宿主下发的提示；有一条真内容时占位照常收起、
+  //     不出提示；退出整条阅读时提示撤掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const container = document.createElement('div');
+      container.id = 'entries-container';
+      document.body.appendChild(container);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: false, scale: 1, emptyLabel: 'NOTHING' });
+      const stub = '<div data-stub="1"><script>0;</script></div>';
+      const render = (items) => {
+        container.replaceChildren();
+        const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+        container.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      };
+      const waitHidden = async (n) => {
+        for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+          document.querySelectorAll('[data-fushi-empty-record]').length < n;) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      };
+      render([stub, stub]);
+      await ${SETTLE};
+      await waitHidden(2);
+      const notice = document.getElementById('fushi-article-empty');
+      const allStub = { notice: notice ? notice.textContent : null };
+      render([stub, '<p>real text</p>']);
+      await ${SETTLE};
+      await waitHidden(1);
+      const mixed = { notice: !!document.getElementById('fushi-article-empty'),
+        hidden: [...document.querySelectorAll('ol > li')].map((li) => li.style.display === 'none') };
+      render([stub]);
+      await ${SETTLE};
+      await waitHidden(1);
+      const single = !!document.getElementById('fushi-article-empty');
+      window.__fushiSetArticle(null);
+      const off = !!document.getElementById('fushi-article-empty');
+      return { allStub, mixed, single, off };
+    })()`);
+    assert.equal(r.allStub.notice, 'NOTHING', `all-placeholder entry shows the notice (${JSON.stringify(r)})`);
+    assert.deepEqual(r.mixed, { notice: false, hidden: [true, false] },
+      `a real record hides the placeholder and no notice (${JSON.stringify(r)})`);
+    assert.equal(r.single, true, `a single placeholder record also gets the notice (${JSON.stringify(r)})`);
+    assert.equal(r.off, false, `leaving article mode removes the notice (${JSON.stringify(r)})`);
     passed++;
   }
 
