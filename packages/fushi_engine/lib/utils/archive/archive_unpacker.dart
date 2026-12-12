@@ -34,19 +34,29 @@ typedef ArchiveProcessRunner =
     });
 
 /// [ArchiveProcessRunner] 的缺省实现：没有 [stdin] 时就是 [Process.run]；有就起进程、把它
-/// 写进标准输入再关掉，输出与 [Process.run] 一样按系统编码解码。
+/// 写进标准输入再关掉。命令行带 `-sccUTF-8` 时（7-Zip）按 UTF-8 解码输出，其余按系统编码。
 Future<ProcessResult> runArchiveProcess(
   String executable,
   List<String> arguments, {
   String? stdin,
 }) async {
-  if (stdin == null) return Process.run(executable, arguments);
+  final Encoding outputEncoding = arguments.contains('-sccUTF-8')
+      ? const Utf8Codec(allowMalformed: true)
+      : systemEncoding;
+  if (stdin == null) {
+    return Process.run(
+      executable,
+      arguments,
+      stdoutEncoding: outputEncoding,
+      stderrEncoding: outputEncoding,
+    );
+  }
   final Process process = await Process.start(executable, arguments);
   final Future<String> out = process.stdout
-      .transform(systemEncoding.decoder)
+      .transform(outputEncoding.decoder)
       .join();
   final Future<String> err = process.stderr
-      .transform(systemEncoding.decoder)
+      .transform(outputEncoding.decoder)
       .join();
   try {
     process.stdin.add(utf8.encode(stdin));
@@ -474,6 +484,16 @@ class ArchiveUnpacker {
     caseSensitive: false,
   );
 
+  /// 7-Zip 23.00 才加入 `-smemx` 内存上限开关；更早版本（如 22.01 / p7zip）遇此开关
+  /// 会在命令行解析期退 7 并报 `Unknown switch: -smemx2g`。按可执行路径记住不支持的
+  /// 旧版 7-Zip，避免后续调用重复探测。
+  static final RegExp _unknownMemLimitSwitch = RegExp(
+    r'unknown switch[\s\S]*?-smemx',
+    caseSensitive: false,
+  );
+
+  final Set<String> _sevenZipNoMemLimit = <String>{};
+
   Future<ArchiveUnpackResult> _extractWithCli(
     String archivePath,
     String fingerprint, {
@@ -510,20 +530,38 @@ class ArchiveUnpacker {
           maxTotalBytes: maxTotalBytes,
           maxEntries: maxEntries,
         );
-        final ProcessResult result = await _runProcess(sevenZip, <String>[
+        List<String> buildExtractArgs({required bool withMemLimit}) => <String>[
           'x',
           '-y',
           '-aoa',
           ..._passwordArgs(password),
           '-sccUTF-8',
           '-ssc-',
-          '-smemx2g',
+          if (withMemLimit) '-smemx2g',
           '-o${staging.path}',
           for (final String e in includeExtensions) '-ir!*$e',
           // 之后一律按文件名解析：`-` 开头的包名不会被当成开关。
           '--',
           archivePath,
-        ], stdin: _passwordStdin(password));
+        ];
+        final bool tryMemLimit = !_sevenZipNoMemLimit.contains(sevenZip);
+        ProcessResult result = await _runProcess(
+          sevenZip,
+          buildExtractArgs(withMemLimit: tryMemLimit),
+          stdin: _passwordStdin(password),
+        );
+        if (tryMemLimit &&
+            result.exitCode == 7 &&
+            _unknownMemLimitSwitch.hasMatch(
+              '${result.stdout}\n${result.stderr}',
+            )) {
+          _sevenZipNoMemLimit.add(sevenZip);
+          result = await _runProcess(
+            sevenZip,
+            buildExtractArgs(withMemLimit: false),
+            stdin: _passwordStdin(password),
+          );
+        }
         if (result.exitCode != 0) {
           if (_wrongPassword.hasMatch('${result.stdout}\n${result.stderr}')) {
             throw const _NeedsPassword();
@@ -623,7 +661,22 @@ final class _CliListing {
     return _CliListing(entries, encrypted: encrypted);
   }
 
-  /// 解压前校验：路径安全、无符号链接、（过滤后的）声明总量不超上限。
+  /// 7-Zip `l -slt` 对 RAR5 会为每个普通条目输出空行 `Symbolic Link = `、
+  /// `Hard Link = `、`Copy Link = `、`Alternate Stream = -`，不能用 `containsKey` 判。
+  static bool _isUnsafeEntry(Map<String, String> fields, String path) {
+    if (sanitizeArchiveEntryPath(path) == null) return true;
+    if ((fields['Symbolic Link'] ?? '').trim().isNotEmpty) return true;
+    if (fields['Alternate Stream']?.trim() == '+') return true;
+    for (final String key in const <String>['Hard Link', 'Copy Link']) {
+      final String target = (fields[key] ?? '').trim();
+      if (target.isNotEmpty && sanitizeArchiveEntryPath(target) == null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 解压前校验：路径安全、无符号链接与 NTFS 备用流、（过滤后的）声明总量不超上限。
   void validate(
     String archivePath, {
     required Set<String> includeExtensions,
@@ -634,8 +687,7 @@ final class _CliListing {
     int count = 0;
     for (final Map<String, String> fields in entries) {
       final String path = fields['Path']!;
-      if (sanitizeArchiveEntryPath(path) == null ||
-          fields.containsKey('Symbolic Link')) {
+      if (_isUnsafeEntry(fields, path)) {
         throw ArchiveUnpackException(
           ArchiveUnpackFailure.unsafeEntry,
           archivePath,
