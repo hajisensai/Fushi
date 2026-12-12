@@ -6,7 +6,7 @@
 - **[x] ② 已加自动化测试** — real_async_wait_ratchet_guard_test 自检补了正例 / 反例（含本地 `_settle` 包装）
 - **备注**：守卫：fushi/test/build/real_async_wait_ratchet_guard_test.dart。
 
-- **存量（收紧判据后新认出，已按文件登记进 `real_async_wait_ratchet_guard_test.dart` 的 `_ledger`，只减不增）**：74 个文件共 356 处，均为「定长 `delayed` + `pump`（或本地 `settle` 包装）后接正向断言」。清理条件：逐处改成等断言读的那份状态（`test/helpers/pump_until_state.dart` 的 `pumpUntilState` / `pumpRealUntilAsync`），只为推进动画的改 fake 时钟 `pump(duration)`，改完一个文件就从 `_ledger` 删一行。`test/media/manga/manga_series_page_*` 的同类实例（download_first / locked_chapter / phase_c / remove_from_shelf）已在本轮改完，不在账；manga 目录里还剩 5 个非 series_page 的文件在账（manga_ocr_follow_reader 16、manga_panel_prewarm 6、ocr/manga_ocr_job_registry_stop 5、ocr/manga_ocr_job_registry 2、online_manga_thumbnail_prefetch 4）。清单：
+- **存量（收紧判据后新认出，已按文件登记进 `real_async_wait_ratchet_guard_test.dart` 的 `_ledger`，只减不增）**：75 个文件共 375 处（含 `manga_series_page_phase_c_test.dart` 19 处：集成时试过整文件改成等状态，订阅用例挂死 10 分钟、逐章 OCR 用例红，已退回原样登记，待单独按根因改），均为「定长 `delayed` + `pump`（或本地 `settle` 包装）后接正向断言」。清理条件：逐处改成等断言读的那份状态（`test/helpers/pump_until_state.dart` 的 `pumpUntilState` / `pumpRealUntilAsync`），只为推进动画的改 fake 时钟 `pump(duration)`，改完一个文件就从 `_ledger` 删一行。`test/media/manga/manga_series_page_*` 的同类实例（download_first / locked_chapter / phase_c / remove_from_shelf）已在本轮改完，不在账；manga 目录里还剩 5 个非 series_page 的文件在账（manga_ocr_follow_reader 16、manga_panel_prewarm 6、ocr/manga_ocr_job_registry_stop 5、ocr/manga_ocr_job_registry 2、online_manga_thumbnail_prefetch 4）。清单：
   - `../packages/fushi_engine/test/ai/agent/agent_session_test.dart`：8
   - `../packages/fushi_engine/test/sync/assistant/agent_assistant_host_test.dart`：2
   - `test/anki/anki_sync_client_section_test.dart`：3

@@ -2,12 +2,13 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 String _read(String path) => File(path).readAsStringSync();
 
-/// Source without `//` comments, so prose that names an API does not count as
+/// Source with comments masked, so prose that names an API does not count as
 /// calling it.
-String _code(String source) =>
-    source.replaceAll(RegExp(r'//[^\n]*'), '');
+String _code(String source) => maskComments(source);
 
 const String _sourceKindsFilter =
     'AddWebResourceRequestedFilterWithRequestSourceKinds(';

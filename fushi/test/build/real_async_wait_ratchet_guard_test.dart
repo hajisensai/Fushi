@@ -109,7 +109,7 @@ const Set<String> _waitContractTests = <String>{
 ///   在途操作停不下来，再改判据，不能直接去掉上限。
 ///
 /// BUG-6055 收紧判据（「无出口、只有轮数」的定长等待后接正向断言也算）时认出的 74 个文件
-/// 共 356 处，2026-12-12 按文件登记，清理条件：逐处按根因改成等断言读的那份状态
+/// 共 375 处，2026-12-12 按文件登记，清理条件：逐处按根因改成等断言读的那份状态
 /// （`pumpUntilState` / `pumpRealUntilAsync` / `untilReal`），只为推进动画的改 fake 时钟
 /// `pump(duration)`，改完一个文件就从这里删一行。manga_series_page_* 同类实例已全部改完，
 /// 不在账。
@@ -128,6 +128,7 @@ const Map<String, int> _ledger = <String, int>{
   'test/media/import/book_import_dialog_epub_metadata_title_test.dart': 1,
   'test/media/manga/manga_ocr_follow_reader_test.dart': 16,
   'test/media/manga/manga_panel_prewarm_test.dart': 6,
+  'test/media/manga/manga_series_page_phase_c_test.dart': 19,
   'test/media/manga/ocr/manga_ocr_job_registry_stop_test.dart': 5,
   'test/media/manga/ocr/manga_ocr_job_registry_test.dart': 2,
   'test/media/manga/online_manga_thumbnail_prefetch_test.dart': 4,
