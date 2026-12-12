@@ -1019,6 +1019,27 @@ void append_utf8(std::string& out, const std::u32string& text) {
 
 }  // namespace
 
+std::string mdx_strip_key(std::string_view key, bool case_sensitive) { return mdx_key_form(key, true, case_sensitive); }
+
+std::string mdx_key_form(std::string_view key, bool strip, bool case_sensitive) {
+  std::string valid;
+  if (!utf8::is_valid(key.begin(), key.end())) {
+    utf8::replace_invalid(key.begin(), key.end(), std::back_inserter(valid), 0xFFFD);
+    key = valid;
+  }
+  std::string out;
+  out.reserve(key.size());
+  for (auto it = key.begin(); it != key.end();) {
+    char32_t c = utf8::next(it, key.end());
+    // MDict 只删 ASCII 里非字母数字的字符（空白、标点、符号、控制字符）；全角 / CJK
+    // 标点照留。实测 86 本 StripKey MDX 的键序与此逐对一致（见 util/mdx_key_compare.hpp）。
+    if (strip && c < 0x80 && !((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z'))) continue;
+    if (!case_sensitive) c = static_cast<char32_t>(utf8proc_tolower(static_cast<utf8proc_int32_t>(c)));
+    utf8::append(c, std::back_inserter(out));
+  }
+  return out;
+}
+
 std::string headword_fold(std::string_view key, bool* fell_back) {
   if (fell_back) *fell_back = false;
   // ASCII 快路：NFKC / 去变音 / 假名对 ASCII 都是恒等，只剩大小写与删 Z* / P*（类别
