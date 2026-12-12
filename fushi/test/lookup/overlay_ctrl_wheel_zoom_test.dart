@@ -15,6 +15,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 
 /// 与 DictionaryPopupWebViewState 的 _popupZoomFontMin/_popupZoomFontMax 同源。
 const double _min = 8.0;
@@ -54,7 +55,7 @@ void main() {
       bool rerendered = false;
       final bool handled = maybeHandleOverlayZoomFontStep(
         model: null,
-        handler: 'tapOutside',
+        handler: PopupBridge.tapOutside,
         message: const <String, Object?>{
           'args': <Object?>[1],
         },
@@ -68,7 +69,7 @@ void main() {
       bool rerendered = false;
       final bool handled = maybeHandleOverlayZoomFontStep(
         model: null,
-        handler: 'popupZoomFontStep',
+        handler: PopupBridge.popupZoomFontStep,
         message: const <String, Object?>{
           'args': <Object?>[1],
         },

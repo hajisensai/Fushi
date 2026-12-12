@@ -77,9 +77,11 @@
   window.fushiIsEntryQueued = function (fields) {
     return queuedExpressions.has(expressionOf(fields));
   };
+  if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.nested;
   window.flutter_inappwebview = {
     callHandler(name, ...args) {
       if (typeof name !== 'string') return Promise.reject(new TypeError('Invalid bridge handler'));
+      if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.nested[name] !== true) return Promise.resolve(null);
       if (!parentPort) return Promise.reject(new Error('Dictionary bridge is not connected'));
       // popupRendered 双发（首词条 / 终高）：把「尾批仍在途」一并告诉宿主，宿主据此按最终
       // 可能的高度选边、显示即锁边，不再先落词下方再翻上去（nested-popup-host.js place）。

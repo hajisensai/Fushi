@@ -38,6 +38,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show linuxSessionIsX11;
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -2401,14 +2402,16 @@ class GlobalLookupController {
   }
 
   void _onJsMessage(Map<String, Object?> message) {
+    // 顶层窗口还会发 overlaySize 等自身消息；只有 popup.html 的桥用清单解码。
     final Object? handler = message['handler'];
+    final PopupBridge? bridge = PopupBridge.fromWire(handler);
     // BUG-1833 — galFrameDirty 可随滚动/异步 hydration 达到每秒几十次；glog 当前是
     // writeAsStringSync + flush:true，把每个浏览器帧都变成 UI isolate 的同步磁盘刷写。
     // dirty 只是调度信号，成功本身没有诊断价值；失败/呈现状态仍由 present 日志覆盖。
     if (handler != 'galFrameDirty' &&
-        handler != 'popupRendered' &&
-        handler != 'favoriteCheck' &&
-        handler != 'duplicateCheck') {
+        bridge != PopupBridge.popupRendered &&
+        bridge != PopupBridge.favoriteCheck &&
+        bridge != PopupBridge.duplicateCheck) {
       final ({int chars, String? term}) payload = _jsPayloadDiagnostics(
         message['args'],
       );
@@ -2417,7 +2420,7 @@ class GlobalLookupController {
         'payloadChars=${payload.chars}',
       );
     }
-    if (handler == 'popupEntriesFetchFailed') {
+    if (bridge == PopupBridge.popupEntriesFetchFailed) {
       // 与 in-app 同一回退：**这个**应用外宿主取不回词条（拦截没接住 / 跨源被拒），
       // 此后它一律字面量投递，并按当前栈重渲——等着取回的卡片仍被显示门挡着。另一个
       // 宿主不受影响（各自一份 store）。
@@ -2532,7 +2535,7 @@ class GlobalLookupController {
     // iframe 是 shell 的 100%，z 只压缩它内部的布局视口再画回来，视觉上始终铺满。
     if (maybeHandleOverlayZoomFontStep(
       model: _appModel,
-      handler: handler,
+      handler: bridge,
       message: message,
       onFontSizeChanged: () => unawaited(_renderStack()),
     )) {
@@ -2540,16 +2543,16 @@ class GlobalLookupController {
     }
     // BUG-1127 / BUG-1210 — 浮窗 iframe realm 回报自动发音 `audio.play()` 真实
     // 结果（args = [token, ok, reason?]）。处理收口进共享 [OverlayAutoRead]。
-    if (_autoRead.maybeHandleWordAudioPlayed(handler, message)) {
+    if (_autoRead.maybeHandleWordAudioPlayed(bridge, message)) {
       return;
     }
-    if (handler == 'tapOutside' || handler == 'dismiss') {
+    if (bridge == PopupBridge.tapOutside || handler == 'dismiss') {
       // TODO-867 P3c C3 — a tapOutside stamped with the source layer's frame id
       // (by the host shim) means "tap inside layer L outside its glossary" ->
       // close L's children (point a layer -> close the cards above it). Without
       // a frame id (or when L is the root) fall back to hiding the whole overlay.
       final String? frameId = message['__frameId'] as String?;
-      if (handler == 'tapOutside' && frameId != null) {
+      if (bridge == PopupBridge.tapOutside && frameId != null) {
         final int layerIndex = _layerIndexForFrameId(frameId);
         if (layerIndex >= 0) {
           _nestedLookupGeneration++;
@@ -2608,11 +2611,11 @@ class GlobalLookupController {
     // Flutter 对话框（失焦即自关，见 overlay_bridge_handlers.dart 文件头），所以把词条
     // 身份 + 抓到的上下文交给主窗出口，主窗查完同一段文字后打开完整的高级制卡对话框。
     // 不是 deferred 桥：popup.js 不等回包（原生层已即时回 null）。
-    if (handler == 'openAdvancedMining') {
+    if (bridge == PopupBridge.openAdvancedMining) {
       _handOffAdvancedMining(message);
       return;
     }
-    if (handler == 'topPullReleased') {
+    if (bridge == PopupBridge.topPullReleased) {
       final Object? args = message['args'];
       if (popupTopPullDismissAllowed(
         pointerKind: args is List && args.isNotEmpty ? args.first : null,
@@ -2625,7 +2628,7 @@ class GlobalLookupController {
     }
     // BUG-2770：覆盖窗横滑关闭（kPopupTouchSideSwipeReleaseJs 只认单指触摸）。
     // 与应用内正文横滑同口径：触摸半边开关 + swipeDismissThreshold(灵敏度)。
-    if (handler == 'sideSwipeReleased') {
+    if (bridge == PopupBridge.sideSwipeReleased) {
       final Object? args = message['args'];
       final ReaderFushiSource source = ReaderFushiSource.instance;
       if (popupSideSwipeDismissAllowed(
@@ -2639,14 +2642,10 @@ class GlobalLookupController {
       }
       return;
     }
-    // 九根 DEFERRED 桥（音频 ×3 / 收藏 ×2 / 制卡 ×2 / 覆写 ×2）统一走共享
-    // 权威 handler（spec 2026-07-10 抽取到 overlay_bridge_handlers.dart，与
-    // 常驻剪贴板面板共用同一实现——红线：两个表面绝不复制、绝不漂移）。
-    // 历史语义与决策记录（TODO-1188/1225：为何 deferred、minedCardAction 为何
-    // 保持即时 null 降级）随实现一并搬到该文件。
+    // 由共享处理器回复原生层等候的异步请求，保留当前查词的路由和制卡上下文。
     if (maybeHandleOverlayDeferredBridge(
       model: _appModel,
-      handler: handler,
+      handler: bridge,
       message: message,
       resolveBridge: GlobalLookupChannel.resolveBridge,
       // UIA 捕获的前台句即句子上下文：制卡 `{sentence}` 用它兜底（JS 不发
@@ -2720,7 +2719,7 @@ class GlobalLookupController {
     }
     // popup.js still emits popupRendered/contentHeight; ignored — overlaySize
     // (which carries the DPR the bare window needs) is the sizing source.
-    if (handler == 'popupRendered' || handler == 'contentHeight') {
+    if (bridge == PopupBridge.popupRendered || handler == 'contentHeight') {
       return;
     }
     // Nested lookup: two popup.js triggers, IDENTICAL arg shape (args[0] =
@@ -2735,14 +2734,15 @@ class GlobalLookupController {
     //     a body tap was silently dropped and "clicking plain text never opens a
     //     lookup" (TODO-893 v2 symptom 1). Both share one dispatch — no special
     //     case.
-    if (handler == 'onLinkClick' || handler == 'textSelected') {
+    if (bridge == PopupBridge.onLinkClick ||
+        bridge == PopupBridge.textSelected) {
       _dispatchNestedLookup(message);
       return;
     }
     // 拍板 design-clipboard-overlay-whole：根卡源文本条上点了第 args[0] 个字（字素簇
     // 下标）。与应用内查词页点源文本条同义——Yomitan 式扫描：条上整段不动，根卡结果
     // 原地换成从该字起查的结果，高亮跟着挪；不压嵌套子卡。
-    if (handler == 'sourceStripLookup') {
+    if (bridge == PopupBridge.sourceStripLookup) {
       _dispatchSourceStripLookup(message);
       return;
     }
@@ -2750,7 +2750,7 @@ class GlobalLookupController {
     // 「pixivで読む」, MDX raw-HTML anchors, …) to `openLink` after
     // preventDefault. Only the in-app popup registered it; here the message was
     // dropped, so external links in the overlay / galgame card did nothing.
-    if (handler == 'openLink') {
+    if (bridge == PopupBridge.openLink) {
       final Object? args = message['args'];
       if (args is List && args.isNotEmpty && args.first != null) {
         unawaited(openDictionaryExternalLink(args.first.toString()));

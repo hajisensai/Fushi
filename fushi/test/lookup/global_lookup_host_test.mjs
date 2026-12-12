@@ -3083,6 +3083,35 @@ function flushTimers() {
     'BUG-1833: a changed revision installs its new static payload');
 }
 
+// The same physical iframe can display identical entries for a main-window
+// handoff and then an overlay with delegated mining. Only renderJs changes.
+// The second card must see its own capabilities without reinstalling fonts.
+{
+  const { host } = freshHost();
+  const rendered = [];
+  const win = {renderPopup() {
+    rendered.push(this.__fushiBridgeCaps.openAdvancedMining);
+  }};
+  for (const available of [true, false]) {
+    evalLog = [];
+    host.renderStack({
+      popups: [revisionDescriptor(
+        'caps-root', -1, 42, '/* same entries */',
+        'window.__fushiBridgeCaps={openAdvancedMining:' + available +
+          '};window.renderPopup();',
+        available ? '/* shared head */' : undefined,
+        available ? '/* shared tail */' : undefined,
+      )],
+    });
+    const injections = evalLog.filter((e) =>
+      e.frameId === 'caps-root' && e.code.includes('window.renderPopup()'));
+    assert.strictEqual(injections.length, 1);
+    assert.strictEqual(injections[0].code.includes('shared head'), available);
+    runInNewContext(injections[0].code, {window: win});
+  }
+  assert.deepStrictEqual(rendered, [true, false]);
+}
+
 // P1b (BUG-1833) — imported font bytes are materialised once as a same-origin
 // Blob resource. Root, nested, and reloaded iframe realms eval only the compact
 // blob: URL while every @font-face semantic besides src stays unchanged.

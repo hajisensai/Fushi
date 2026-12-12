@@ -42,7 +42,9 @@ void main() {
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
       // popupRendered → onRendered → 条件触发 nudge。
-      final int renderedCallIdx = src.indexOf('widget.onRendered?.call();');
+      final int renderedCallIdx = src.indexOf(
+        'widget.host.layout?.onRendered?.call();',
+      );
       expect(renderedCallIdx, greaterThanOrEqualTo(0));
       final int nudgeCallIdx = src.indexOf(
         'if (widget.nudgeSurfaceOnRender) _nudgeSurfaceRepaint();',

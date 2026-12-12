@@ -20,6 +20,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -379,7 +380,7 @@ void main() {
       int rerenders = 0;
       final bool handled = maybeHandleOverlayZoomFontStep(
         model: null,
-        handler: 'popupZoomFontStep',
+        handler: PopupBridge.popupZoomFontStep,
         message: const <String, Object?>{
           'handler': 'popupZoomFontStep',
           'args': <Object?>[1],

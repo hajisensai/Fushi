@@ -66,7 +66,7 @@ void main() {
     test('the overlay controller gates sideSwipeReleased on the shared '
         'threshold and touch preference', () {
       final String src = read('lib/src/lookup/global_lookup_controller.dart');
-      final int start = src.indexOf("handler == 'sideSwipeReleased'");
+      final int start = src.indexOf('bridge == PopupBridge.sideSwipeReleased');
       expect(start, isNonNegative);
       final String body = src.substring(start, start + 700);
       expect(body, contains('popupSideSwipeDismissAllowed('));

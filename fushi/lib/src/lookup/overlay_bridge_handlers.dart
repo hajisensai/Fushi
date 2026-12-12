@@ -1,9 +1,5 @@
-// spec 2026-07-10 — the DEFERRED overlay bridge handlers, extracted VERBATIM
-// from GlobalLookupController (TODO-617/1188/1225 lineage) so the persistent
-// clipboard panel (the second bare-WebView2 window) resolves the same
-// natively-deferred popup.js bridges (audio ×2, favorite ×2, mine ×2,
-// overwrite ×2) through the same authority — never a copy (spec red line: the
-// two surfaces must not drift).
+// 桌面全局查词浮窗与嵌入式查词卡的 popup.js 宿主。即时通知由窗口控制器
+// 接收；原生层需要等待 Dart 结果的请求统一在这里处理。
 //
 // Every handler ALWAYS resolves (even on error / no model) so an awaiting
 // popup.js button never freezes; replies are pushed through the caller's
@@ -27,6 +23,7 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
@@ -53,6 +50,77 @@ typedef OverlayMiningHandler =
       required Map<String, String> fields,
       int? updateNoteId,
     });
+
+/// 每张浮窗卡片的能力。Windows、macOS、Linux 的原生路由负责区分即时回执
+/// 和等 Dart 回包的请求，后者由 [maybeHandleOverlayDeferredBridge] 实现。
+/// 与 JS 的按钮偏好（例如关闭制卡模块）分开：这里回答宿主有没有这条调用路径。
+final class OverlayPopupBridgeHost implements PopupBridgeHost {
+  const OverlayPopupBridgeHost({
+    required this.advancedMiningHandoff,
+    required this.sourceStrip,
+    required this.crossAppAudio,
+  });
+
+  final bool advancedMiningHandoff;
+  final bool sourceStrip;
+  final bool crossAppAudio;
+
+  @override
+  bool supports(PopupBridge bridge) => switch (bridge) {
+    // 同一个 iframe 会被不同来源的卡复用，不能缓存上张卡的能力。
+    PopupBridge.openAdvancedMining => advancedMiningHandoff,
+    PopupBridge.sourceStripLookup => sourceStrip,
+    PopupBridge.crossAppAudioAvailable ||
+    PopupBridge.crossAppAudioPreview => crossAppAudio,
+    // 消息在控制器或 iframe 宿主中消费，不等 Dart 回包。
+    PopupBridge.popupRendered ||
+    PopupBridge.popupEntriesFetchFailed ||
+    PopupBridge.wordAudioPlayed ||
+    PopupBridge.popupZoomFontStep ||
+    PopupBridge.tapOutside ||
+    PopupBridge.topPullReleased ||
+    PopupBridge.sideSwipeReleased ||
+    PopupBridge.mineFailureUnseen ||
+    PopupBridge.onLinkClick ||
+    PopupBridge.textSelected ||
+    PopupBridge.openLink => true,
+    // 必须与各平台的原生 deferred 路由和 Dart 分发一致，见 overlay_popup_bridge_host_test。
+    PopupBridge.resolveWordAudio ||
+    PopupBridge.queryLocalAudio ||
+    PopupBridge.listWordAudioSources ||
+    PopupBridge.favoriteEntry ||
+    PopupBridge.favoriteCheck ||
+    PopupBridge.mineEntry ||
+    PopupBridge.duplicateCheck ||
+    PopupBridge.srsTermStatus ||
+    PopupBridge.srsTermStatusBatch ||
+    PopupBridge.srsOpenCard ||
+    PopupBridge.findMinedMatches ||
+    PopupBridge.openMinedNote ||
+    PopupBridge.openInAnki ||
+    PopupBridge.overwriteTargetNoteId ||
+    PopupBridge.queueOverwrite ||
+    PopupBridge.retryQueuedMine ||
+    PopupBridge.updateEntry => true,
+    // 裸窗口的已制卡面板由 popup.js 自绘，不走主窗的 minedCardAction。
+    PopupBridge.minedCardAction ||
+    PopupBridge.getDictAsset ||
+    PopupBridge.reportJsError ||
+    PopupBridge.hostInputToken ||
+    PopupBridge.popupZoomFont ||
+    PopupBridge.scrolledToBottom ||
+    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostScroll ||
+    PopupBridge.popupSelectionChanged ||
+    PopupBridge.popupContentResized ||
+    PopupBridge.appendSentence ||
+    PopupBridge.setSentenceContext ||
+    PopupBridge.clearSentenceDraft ||
+    PopupBridge.openSentenceContextModal ||
+    PopupBridge.sentenceContextPreview ||
+    PopupBridge.playWordAudioNative => false,
+  };
+}
 
 /// Dispatches [handler] if it is one of the natively-DEFERRED bridges.
 /// Returns true when handled (the caller's _onJsMessage returns immediately);
@@ -81,7 +149,7 @@ typedef OverlayMiningHandler =
 /// 编辑框的出口（桌面借主窗弹）。null = 宿主给不出编辑框，照常制卡。
 bool maybeHandleOverlayDeferredBridge({
   required AppModel? model,
-  required Object? handler,
+  required PopupBridge? handler,
   required Map<String, Object?> message,
   required OverlayBridgeResolver resolveBridge,
   String sentenceContext = '',
@@ -91,33 +159,32 @@ bool maybeHandleOverlayDeferredBridge({
   PreMineSentenceEditor? preMineSentenceEditor,
   VoidCallback? onMineAccepted,
 }) {
+  if (handler == null) return false;
   switch (handler) {
     // playWordAudio 桥已删：popup.js 三端统一自己用 HTML5 <audio> 播放解析好的
     // URL（bridge-shim.js 同步删除，native deferred 名单同步删除）。旧分支若被调
     // 只会失败——resolveWordAudio 返回的 data: URL 进 playAudioRef 会被分类成
     // 本地文件路径。
-    case 'resolveWordAudio':
-    case 'queryLocalAudio':
-      unawaited(
-        _handleAudioBridge(model, handler! as String, message, resolveBridge),
-      );
+    case PopupBridge.resolveWordAudio:
+    case PopupBridge.queryLocalAudio:
+      unawaited(_handleAudioBridge(model, handler, message, resolveBridge));
       return true;
-    case 'listWordAudioSources':
+    case PopupBridge.listWordAudioSources:
       unawaited(_handleAudioListBridge(model, message, resolveBridge));
       return true;
-    case 'favoriteEntry':
-    case 'favoriteCheck':
+    case PopupBridge.favoriteEntry:
+    case PopupBridge.favoriteCheck:
       unawaited(
         _handleFavoriteBridge(
           model,
-          handler! as String,
+          handler,
           message,
           resolveBridge,
           sentenceContext,
         ),
       );
       return true;
-    case 'mineEntry':
+    case PopupBridge.mineEntry:
       unawaited(
         _handleMineBridge(
           model,
@@ -135,51 +202,51 @@ bool maybeHandleOverlayDeferredBridge({
     // BUG-3652 续：popup.js 收到失败回包时发起制卡的按钮已被换掉（同一窗口里换了词 /
     // 嵌套卡复用），原因无处可画，交回宿主 toast。不是 deferred 桥（native 已即时回
     // null），这里只消费。
-    case 'mineFailureUnseen':
+    case PopupBridge.mineFailureUnseen:
       final Object? args = message['args'];
       MineFailureNotice.reportUnseen(
         args is List && args.isNotEmpty ? args.first : null,
       );
       return true;
-    case 'duplicateCheck':
+    case PopupBridge.duplicateCheck:
       unawaited(_handleDuplicateBridge(model, message, resolveBridge));
       return true;
     // Fushi 复习词状态 / 打开卡片（popup.js createSrsStatusBadge）。复习模块关着时
     // SrsAppHost.current 为 null：注入的 __fushiSrsEnabled=false 已让 JS 不发这两根桥，
     // 这里照样秒回 null / false，绝不让按钮挂起。
-    case 'srsTermStatus':
+    case PopupBridge.srsTermStatus:
       unawaited(_handleSrsTermStatusBridge(message, resolveBridge));
       return true;
-    case 'srsTermStatusBatch':
+    case PopupBridge.srsTermStatusBatch:
       unawaited(_handleSrsTermStatusBatchBridge(message, resolveBridge));
       return true;
-    case 'srsOpenCard':
+    case PopupBridge.srsOpenCard:
       unawaited(_handleSrsOpenCardBridge(message, resolveBridge));
       return true;
     // BUG-1064 —— app 外「卡已存在」操作面板的两根数据桥。面板本身画在 popup.js
     // 自己的 WebView 里（app 外没有 Flutter 层可以呈现对话框，见文件尾注），Dart
     // 只提供数据与「在 Anki 中打开」这一个副作用；覆写/新增复用既有
     // updateEntry / mineEntry 两根桥，不另开写路径。
-    case 'findMinedMatches':
+    case PopupBridge.findMinedMatches:
       unawaited(_handleFindMinedMatchesBridge(model, message, resolveBridge));
       return true;
-    case 'openMinedNote':
+    case PopupBridge.openMinedNote:
       unawaited(_handleOpenMinedNoteBridge(model, message, resolveBridge));
       return true;
     // BUG-2051 —— ↗「在 Anki 中打开这个词的卡」。app 内外走同一个仓库方法，
     // 判据与画 ✓ 的查重同源；app 外此前只能走 popup.js 的页内面板（先 findMinedMatches
     // 反查再 openMinedNote），那条反查按字段名查，跨笔记类型的卡永远查不到。
-    case 'openInAnki':
+    case PopupBridge.openInAnki:
       unawaited(_handleOpenInAnkiBridge(model, message, resolveBridge));
       return true;
-    case 'overwriteTargetNoteId':
+    case PopupBridge.overwriteTargetNoteId:
       unawaited(_handleOverwriteTargetBridge(model, message, resolveBridge));
       return true;
     // 跨应用语音缓存 · 制卡前试听 + 调起止（拍板 design-cross-app-audio-trim-ui）：
     // popup.js 的「调整句子音频」面板画在这张查词卡自己的 WebView 里（不抢游戏前台
     // 焦点），这两根桥只给数据——有没有录到声音、波形 + 默认区间 + 试听 WAV。用户拖出的
     // 起止随 mineEntry / updateEntry 字段里的覆盖项回来，没有新的写路径。
-    case 'crossAppAudioAvailable':
+    case PopupBridge.crossAppAudioAvailable:
       unawaited(
         _resolveBridgeValue(
           message,
@@ -189,7 +256,7 @@ bool maybeHandleOverlayDeferredBridge({
         ),
       );
       return true;
-    case 'crossAppAudioPreview':
+    case PopupBridge.crossAppAudioPreview:
       unawaited(
         _resolveBridgeValue(
           message,
@@ -203,7 +270,7 @@ bool maybeHandleOverlayDeferredBridge({
     // 不 defer 它、即时回 null，popup.js 读成「还在写入」——写卡早已失败也这么说，永远
     // 撤不掉。现在照后台写卡台账如实回答（还在写 / 已落地 / 已失败 + 原因），恒回非 null
     // （与 app 内 queueOverwrite 同契约，BUG-1918）。
-    case 'queueOverwrite':
+    case PopupBridge.queueOverwrite:
       final int? queueOverwriteId = _bridgeIdOf(message);
       if (queueOverwriteId != null) {
         unawaited(
@@ -217,7 +284,7 @@ bool maybeHandleOverlayDeferredBridge({
     // review-gal-overlay-mine-fail：后台写卡失败、宿主说还能重写的那颗按钮再点 +。
     // 用台账里同一个一次性入口（与主窗 toast 的「重试」共用）拿原样画面与句音重写，
     // 回 {accepted}：false = 入口已失效（toast 上已点过 / 被挤出），popup.js 就地说明。
-    case 'retryQueuedMine':
+    case PopupBridge.retryQueuedMine:
       final int? retryBridgeId = _bridgeIdOf(message);
       final bool accepted = retryQueuedMineBridgeReply(message['args']);
       if (retryBridgeId != null) {
@@ -226,7 +293,7 @@ bool maybeHandleOverlayDeferredBridge({
         );
       }
       return true;
-    case 'updateEntry':
+    case PopupBridge.updateEntry:
       unawaited(
         _handleUpdateBridge(
           model,
@@ -259,11 +326,11 @@ bool maybeHandleOverlayDeferredBridge({
 /// / bbox / window region 沿现有链路自然更新，不需要任何 zoom 感知的几何补偿。
 bool maybeHandleOverlayZoomFontStep({
   required AppModel? model,
-  required Object? handler,
+  required PopupBridge? handler,
   required Map<String, Object?> message,
   required void Function() onFontSizeChanged,
 }) {
-  if (handler != 'popupZoomFontStep') {
+  if (handler != PopupBridge.popupZoomFontStep) {
     return false;
   }
   if (model == null) {
@@ -353,7 +420,7 @@ Map<Object?, Object?> _firstMapArg(Map<String, Object?> message) {
 /// the awaiting ♪ button never freezes.
 Future<void> _handleAudioBridge(
   AppModel? model,
-  String handler,
+  PopupBridge handler,
   Map<String, Object?> message,
   OverlayBridgeResolver resolveBridge,
 ) async {
@@ -383,7 +450,7 @@ Future<void> _handleAudioBridge(
     reply = null;
   }
   if (id != null) {
-    glog('audio: $handler -> reply=$reply (id=$id)');
+    glog('audio: ${handler.wireName} -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
   }
 }
@@ -420,7 +487,7 @@ Future<void> _handleAudioListBridge(
 /// [DictionaryPageMixin.onFavoriteEntry]/[onFavoriteCheck].
 Future<void> _handleFavoriteBridge(
   AppModel? model,
-  String handler,
+  PopupBridge handler,
   Map<String, Object?> message,
   OverlayBridgeResolver resolveBridge,
   String sentenceContext,
@@ -434,7 +501,7 @@ Future<void> _handleFavoriteBridge(
     if (model != null && expression.isNotEmpty) {
       reply = await _toggleOrCheckFavorite(
         model,
-        toggle: handler == 'favoriteEntry',
+        toggle: handler == PopupBridge.favoriteEntry,
         expression: expression,
         reading: reading,
         glossary: data['glossary']?.toString() ?? '',
@@ -446,7 +513,7 @@ Future<void> _handleFavoriteBridge(
     reply = false;
   }
   if (id != null) {
-    glog('favorite: $handler -> reply=$reply (id=$id)');
+    glog('favorite: ${handler.wireName} -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
   }
 }

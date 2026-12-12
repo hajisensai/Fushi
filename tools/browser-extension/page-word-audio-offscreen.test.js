@@ -17,7 +17,7 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 async function settle() { for (let i = 0; i < 20; i++) await flush(); }
 
 const SERVER_AUDIO = 'http://127.0.0.1:19633/api/lookup/audio/file?id=abc';
-const POPUP_EXPORT = 'window.__fushiPlayWordAudioUrl = playWordAudio;';
+const { popupAudioSource } = require('./scripts/popup-source-fixture.js');
 
 function fakeAudioClass(log, { failUrls = [] } = {}) {
   function FakeAudio(url) {
@@ -51,22 +51,19 @@ function loadPageRealm({ bg, windowInit = {} }) {
     },
     storage: { onChanged: { addListener() {} } },
   };
-  const windowObj = Object.assign({}, windowInit);
+  const windowObj = Object.assign({ __fushiPopupRoutes: require('./scripts/popup-bridge-fixture.js')() }, windowInit);
   const ctx = { window: windowObj, chrome, Audio: fakeAudioClass(log) };
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8'), ctx,
     { filename: 'bridge-shim.js' });
-  const popupSrc = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
-  const start = popupSrc.indexOf('function playWordAudio(');
-  const end = popupSrc.indexOf(POPUP_EXPORT);
-  assert.ok(start >= 0 && end > start, 'vendor/popup.js 必须含 playWordAudio 及其导出');
-  vm.runInContext(popupSrc.slice(start, end + POPUP_EXPORT.length), ctx, { filename: 'popup.js' });
+  vm.runInContext(popupAudioSource, ctx, { filename: 'popup.js' });
   return { play: windowObj.__fushiPlayWordAudioUrl, sent, log, window: windowObj };
 }
 
 test('页面层：bridge-shim 打开宿主播放开关', () => {
   const { window: w } = loadPageRealm({ bg: () => ({ ok: true }) });
   assert.equal(w.__fushiWordAudioViaHost, true);
+  assert.equal(w.__fushiBridgeCaps.playWordAudioNative, true);
 });
 
 test('页面层：扩展能播时交 background/offscreen，页面里绝不构造 <audio>（不吃页面 CSP）', async () => {

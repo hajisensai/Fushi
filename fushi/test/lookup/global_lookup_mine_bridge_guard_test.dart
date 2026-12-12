@@ -37,7 +37,7 @@ void main() {
       '_onJsMessage routes mineEntry / duplicateCheck to deferred handlers',
       () {
         expect(
-          src.contains("case 'mineEntry':"),
+          src.contains('case PopupBridge.mineEntry:'),
           isTrue,
           reason: '_onJsMessage 必须有制卡分支（过去根本没有 → ➕ 按钮永挂）',
         );
@@ -47,7 +47,7 @@ void main() {
           reason: '制卡走独立 deferred 处理器',
         );
         expect(
-          src.contains("case 'duplicateCheck':"),
+          src.contains('case PopupBridge.duplicateCheck:'),
           isTrue,
           reason: '_onJsMessage 必须有查重分支（否则 ➕→✓ 永不切换）',
         );

@@ -312,7 +312,7 @@ void main() {
             'entries payload, not a separate code path.',
       );
 
-      final int pushStart = source.indexOf('void _pushResults()');
+      final int pushStart = source.indexOf('void _pushResults(');
       expect(pushStart, greaterThanOrEqualTo(0));
       final String pushBody = source.substring(pushStart);
 

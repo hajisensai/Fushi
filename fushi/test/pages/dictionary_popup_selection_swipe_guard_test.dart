@@ -137,7 +137,7 @@ void main() {
         src,
         contains('evaluateJavascript(source: _selectionChangeReportJs)'),
       );
-      final int handler = src.indexOf("handlerName: 'popupSelectionChanged'");
+      final int handler = src.indexOf('PopupBridge.popupSelectionChanged => (');
       expect(handler, isNonNegative);
       expect(
         src.substring(handler, handler + 600),

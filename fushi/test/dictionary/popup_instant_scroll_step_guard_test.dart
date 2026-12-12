@@ -126,18 +126,12 @@ void main() {
         ),
       );
       // BUG-717 ③：静态段有 memo，改设置必须让缓存失效，否则拖完滑杆弹窗不跟。
-      expect(
-        dart,
-        contains(
-          'cached.popupInstantScrollWheelStep == prefs.popupInstantScrollWheelStep &&',
-        ),
-      );
-      expect(
-        dart,
-        contains(
-          'cached.popupInstantScrollTouchStep == prefs.popupInstantScrollTouchStep &&',
-        ),
-      );
+      final String key = RegExp(
+        r'memoKey\s*=\s*<Object>\[([^\]]+)\]',
+      ).firstMatch(dart)!.group(1)!;
+      expect(key, contains('prefs.popupInstantScrollWheelStep,'));
+      expect(key, contains('prefs.popupInstantScrollTouchStep,'));
+      expect(dart, contains('listEquals(cached.key, memoKey)'));
     });
 
     test('扩展 theme 通道下发滚轮步长，content.js / side-panel.js 设同名全局', () {

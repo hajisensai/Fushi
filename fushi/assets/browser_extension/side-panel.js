@@ -836,8 +836,10 @@
 
   // popup.js 与 app 内 WebView 共用。Side Panel 自己承接嵌套查词、发音与查重；只有制卡
   // 需要把字段和精确字幕时间窗发给当前视频页，词典 UI 从不回到宿主网页。
+  if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.side;
   window.flutter_inappwebview = {
     callHandler: function (name) {
+      if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.side[name] !== true) return Promise.resolve(null);
       var args = Array.prototype.slice.call(arguments, 1);
       if (name === 'textSelected' || name === 'popupRendered') return Promise.resolve(null);
       if (name === 'onLinkClick') {
@@ -1798,7 +1800,7 @@
     return notice;
   }
   // 结果文件名里的集号（反馈 auJaOKXl3W：超长番名把「- 01」挤出可视区，用户分不清哪条是哪集）。
-  // 认 ` - 01`、`[01]`、`E01` / `EP01` / `S01E01`、`第1話/集/话`、`#01`；返回 {episode, index}
+  // 认 - 01、[01]、E01 / EP01 / S01E01、第1話/集/话、#01；返回 {episode, index}
   // （index = 集号标记在原串里的起点，供中段省略保住它及其后的 [WebRip 1080p] 等关键信息）。
   function findSubsEpisode(name) {
     var text = String(name == null ? '' : name);

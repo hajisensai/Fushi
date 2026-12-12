@@ -83,16 +83,9 @@ test('resolveWordAudio: background 抛错 (无 responder 抛) → 返回 null（
 // 89294bf4b (land PR#278) 起 playWordAudio 桥已从 bridge-shim 删除：播放收敛进
 // vendor/popup.js 的 playWordAudio（三端同一 HTML5 <audio> 路径，导出为
 // window.__fushiPlayWordAudioUrl）。以下用源码切片在受控 vm 里断言新契约。
-const POPUP_EXPORT = 'window.__fushiPlayWordAudioUrl = playWordAudio;';
+const { popupAudioSource } = require('./scripts/popup-source-fixture.js');
 
 function loadPopupPlayer(windowInit = {}) {
-  const popupSrc = fs.readFileSync(
-    path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
-  const start = popupSrc.indexOf('function playWordAudio(');
-  const end = popupSrc.indexOf(POPUP_EXPORT);
-  assert.ok(start >= 0 && end > start,
-    'vendor/popup.js 必须含 playWordAudio 及其 __fushiPlayWordAudioUrl 导出');
-  const slice = popupSrc.slice(start, end + POPUP_EXPORT.length);
   const played = [];
   const paused = [];
   function FakeAudio(url) {
@@ -108,7 +101,7 @@ function loadPopupPlayer(windowInit = {}) {
   const windowObj = Object.assign({}, windowInit);
   const ctx = { window: windowObj, Audio: FakeAudio };
   vm.createContext(ctx);
-  vm.runInContext(slice, ctx);
+  vm.runInContext(popupAudioSource, ctx);
   return { play: windowObj.__fushiPlayWordAudioUrl, played, paused, window: windowObj };
 }
 
