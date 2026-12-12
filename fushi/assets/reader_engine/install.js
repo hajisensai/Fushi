@@ -582,7 +582,7 @@ install: function(C) {
       }
     }
   }
-  // BUG-117 / BUG-5635：链接点击拦截（只转发 trusted 点击，经网关事件 onInternalLink）。
+  // BUG-117 / BUG-6140：链接点击拦截（只转发 trusted 点击，经网关事件 onInternalLink）。
   M.link_interceptor(C, K);
   document.addEventListener('touchstart', function(e) {
     var t = e.touches[0];

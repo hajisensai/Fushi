@@ -9,7 +9,7 @@ import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import '../helpers/node_runtime.dart';
 import '../helpers/reader_engine_sources.dart';
 
-/// BUG-5635：EPUB 正文里的脚本 / `<meta refresh>` 不经真实点按就拉起外部浏览器 / 拨号，也能直接
+/// BUG-6140：EPUB 正文里的脚本 / `<meta refresh>` 不经真实点按就拉起外部浏览器 / 拨号，也能直接
 /// `callHandler` / `fushiBridge.emit` 伪造翻页、按键、右键等输入。
 ///
 /// * 导航判据（`shouldOverrideUrlLoading`）：子框架导航从不交系统也不带换章；外链从不在正文里

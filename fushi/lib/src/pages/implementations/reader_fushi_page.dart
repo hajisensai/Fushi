@@ -1501,7 +1501,7 @@ class ReaderFushiPage extends BaseSourcePage {
   /// 60 s tick 就能在 `study_segments` 里读到字数。
   static Future<void> Function()? debugFlushReadingStats;
 
-  /// 集成测试替身（BUG-5635）：非 null 时书内外链交给它、不真拉起外部应用，itest 用它
+  /// 集成测试替身（BUG-6140）：非 null 时书内外链交给它、不真拉起外部应用，itest 用它
   /// 断言「只有带用户激活的点击才交系统打开」。只由集成测试设置，用完置回 null。
   @visibleForTesting
   static Future<void> Function(Uri uri)? debugLaunchExternalUrl;
@@ -2128,7 +2128,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     capability: _readerBridge,
   );
 
-  /// 正文 WebView 的秘密 handler 能力（BUG-5635）：输入类事件只按
+  /// 正文 WebView 的秘密 handler 能力（BUG-6140）：输入类事件只按
   /// [WebViewBridgeCapability.handlerName] 注册，网关脚本由 `initialUserScripts` 在文档起始装
   /// （[readerCapabilityScript]）。本页 State 一份：渲染进程死后换 key 重建 WebView 时沿用同一
   /// 秘密，handler 随新控制器重注册。

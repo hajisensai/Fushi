@@ -27,7 +27,7 @@ typedef ReaderJsEvaluate = Future<void> Function(String source);
 ///   算）由 router 对**发出它的那个 WebView** 求值 `__fushiHoverLookupSettled(seq)`，
 ///   正文与歌词共用这一份（JS 侧的悬停循环同样只有 `selection.js` 一份）。
 ///
-/// * 能力（BUG-5635）：带 [capability] 的表面（正文：不可信的书内脚本与引擎同处一个 realm），
+/// * 能力（BUG-6140）：带 [capability] 的表面（正文：不可信的书内脚本与引擎同处一个 realm），
 ///   登记为 [ReaderJsEventOrigin.pageInput] / `pageActivation` 的事件只以
 ///   [WebViewBridgeCapability.handlerName] 的秘密名字注册，JS 侧经文档起始闭包的网关转发
 ///   （[readerBodyEventBridgeScript]）；书内脚本直调公开名什么也不发生。

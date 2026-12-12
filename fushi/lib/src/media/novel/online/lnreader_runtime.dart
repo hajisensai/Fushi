@@ -24,7 +24,7 @@ class LnReaderPluginException implements Exception {
 /// 宿主页的内容安全策略：除脚本（inline + eval）外一律 `none`。
 ///
 /// `default-src` 只管抓取类请求；表单提交与 `<base>` 不归它管，所以 `form-action` /
-/// `base-uri` 单独封死（BUG-5636：插件 `form.submit()` 能把 POST 直接打到本机地址，绕过取数桥的
+/// `base-uri` 单独封死（BUG-6141：插件 `form.submit()` 能把 POST 直接打到本机地址，绕过取数桥的
 /// 本机地址拦截）。顶层导航 CSP 管不了（`navigate-to` 没有浏览器实现），由
 /// [lnReaderHostNavigationPolicy] 在宿主页加载完后一律取消。
 const String lnReaderHostCsp =
@@ -41,7 +41,7 @@ const String lnReaderHostHtml =
 const WebViewEscapePermission lnReaderEscapePermission =
     WebViewEscapePermission.never;
 
-/// 宿主 WebView 的导航判据（BUG-5636）：宿主页（`initialData`）加载完之前放行（那就是它自己），
+/// 宿主 WebView 的导航判据（BUG-6141）：宿主页（`initialData`）加载完之前放行（那就是它自己），
 /// 之后的一切导航——插件 `location = …` / `form.submit()` / iframe——按 [lnReaderEscapePermission]
 /// 判，一律取消：插件网络只许经取数桥，也不许把宿主页换成一份没有 CSP、却仍挂着桥的文档。
 ///
@@ -275,7 +275,7 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
         // 宿主页不加载任何外部资源；插件网络全部经桥。
         blockNetworkImage: true,
         disableContextMenu: true,
-        // BUG-5636：导航不归 CSP 管，交 shouldOverrideUrlLoading 取消。
+        // BUG-6141：导航不归 CSP 管，交 shouldOverrideUrlLoading 取消。
         useShouldOverrideUrlLoading: true,
       ),
       shouldOverrideUrlLoading:

@@ -1,4 +1,4 @@
-// BUG-5635: runs the production reader capability core (document-start script), the production
+// BUG-6140: runs the production reader capability core (document-start script), the production
 // body event bridge (`fushiBridge`, gated events routed to the gate) and the production link
 // interceptor module (assets/reader_engine/link_interceptor.js) in real headless Chrome, and drives
 // them with trusted CDP input and with the things an EPUB script can do on its own.

@@ -1,4 +1,4 @@
-## BUG-5636 · LNReader 插件经表单提交 / 顶层导航绕过取数桥的本机地址拦截
+## BUG-6141 · LNReader 插件经表单提交 / 顶层导航绕过取数桥的本机地址拦截
 - **报告**：2026-11-29（不可信内容 WebView 审查）
 - **真实性**：✅ 真 bug。LNReader 插件是任意第三方 JS，跑在无头 WebView 的宿主页里；网络本应只经取数桥（代理装配 + 本机地址拦截）。根因（修复前行号）：
   - `fushi/lib/src/media/novel/online/lnreader_runtime.dart:23-24` CSP 只有 `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'`：`default-src` 只管抓取类请求，表单提交（`form-action`）与 `<base>`（`base-uri`）不回落到它——插件 `form.submit()` 能把 POST 直接打到 `http://127.0.0.1:…`（真实 Chrome 跑手复现：旧 CSP 下本机服务收到 POST）；

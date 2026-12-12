@@ -4,7 +4,7 @@
 // 捕获阶段拦下每个 <a href> 点击的默认导航（javascript: 除外），a.href 是浏览器解析好的
 // 绝对地址；选词 / 点按手势本来就跳过 <a>（selectText 直接返回），两者不冲突。
 //
-// BUG-5635：EPUB 正文是不可信内容，书内脚本 a.click() / dispatchEvent 合成的点击也会走到
+// BUG-6140：EPUB 正文是不可信内容，书内脚本 a.click() / dispatchEvent 合成的点击也会走到
 // 这里。只有 trusted 点击才转发；转发经 fushiBridge.emit，onInternalLink 是网关事件
 // （ReaderJsEvent.specs 登记 WebViewBridgeGate.activation）：文档起始的能力闭包核过一次
 // 用户激活才用秘密名字交宿主，每次激活只放行一次。宿主收到即视为带用户激活的请求

@@ -132,7 +132,7 @@ class _AnkiFieldValueViewState extends State<AnkiFieldValueView> {
                   ? NavigationActionPolicy.ALLOW
                   : NavigationActionPolicy.CANCEL;
             },
-            // 字段 HTML 来自导入的牌组（不可信）： 不可信内容不开新窗口（BUG-5635 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+            // 字段 HTML 来自导入的牌组（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
             onCreateWindow:
                 (
                   InAppWebViewController controller,

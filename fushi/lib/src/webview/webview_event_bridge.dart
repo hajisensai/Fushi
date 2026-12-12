@@ -32,7 +32,7 @@ import 'dart:convert';
 /// 连发、歌词补装请求都靠这个回执）。发出即忘的调用方不挂处理：发送口自己先挂一个只记
 /// `console.warn` 的处理，宿主通道的失败不会变成页面里未处理的拒绝，也不被静默吞掉。
 ///
-/// [gatedEvents] / [gateGlobal]（BUG-5635）：这些事件不直调 `callHandler`，而是交文档起始能力
+/// [gatedEvents] / [gateGlobal]（BUG-6140）：这些事件不直调 `callHandler`，而是交文档起始能力
 /// 闭包的网关入口 `window.<gateGlobal>(名字, 位置参数表)`（`WebViewBridgeCapability`），由它核
 /// 真实用户输入后按秘密名字转发——宿主只以秘密名字注册它们，页面脚本直调公开名什么也不发生。
 /// 网关入口不在（闭包没在这份文档里装：书外页面 / 单测夹具）时照旧直调公开名：宿主不注册

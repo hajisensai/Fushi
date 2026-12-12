@@ -120,7 +120,7 @@ class ReaderCaretScripts {
   static String activateInvocation() => 'window.fushiCaret.activate()';
 
   /// The hyperlink [activateInvocation] would follow at the caret, as an
-  /// absolute URL, or null (BUG-5635: the reader follows caret links in Dart).
+  /// absolute URL, or null (BUG-6140: the reader follows caret links in Dart).
   static String linkHrefInvocation() => 'window.fushiCaret.linkHref()';
 
   /// Long-press at the caret. Used by gamepad hold-A for actions that are not

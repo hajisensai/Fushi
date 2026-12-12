@@ -1,4 +1,4 @@
-// BUG-5636: loads the LNReader host page (production CSP from the payload) in real headless
+// BUG-6141: loads the LNReader host page (production CSP from the payload) in real headless
 // Chrome and runs what a plugin could do to reach a loopback service without the fetch
 // bridge. A second loopback server stands in for the local service and records every request.
 // Payload on stdin: { html, csp, oldCsp } (production host page and its CSP; the pre-fix CSP).
@@ -6,7 +6,7 @@
 // Checks:
 //  * production CSP: form.submit() (also via <base>), fetch, XHR, sendBeacon, WebSocket,
 //    EventSource, image, iframe, worker -> the service sees nothing;
-//  * old CSP (before BUG-5636): form.submit() does reach the service (the check is not hollow);
+//  * old CSP (before BUG-6141): form.submit() does reach the service (the check is not hollow);
 //  * top-level `location = ...` is not stoppable by CSP at all (no navigate-to), which is why
 //    the runtime cancels navigations in shouldOverrideUrlLoading.
 //

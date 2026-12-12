@@ -348,7 +348,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       sharedCookiesEnabled: !_tab.incognito,
       incognito: _tab.incognito,
       supportMultipleWindows: true,
-      // BUG-5637：iOS / macOS 不上报手势，交 WebKit 自己的弹窗拦截（[webBrowserNewWindowVerdict]
+      // BUG-6142：iOS / macOS 不上报手势，交 WebKit 自己的弹窗拦截（[webBrowserNewWindowVerdict]
       // 把那两端的新窗口算作已确认手势的前提）。
       javaScriptCanOpenWindowsAutomatically:
           webViewJavaScriptCanOpenWindowsAutomatically(_platform),
@@ -790,7 +790,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         : WebBrowserSiteSettings(
             _prefs,
           ).decision(origin, WebBrowserSitePermission.popups);
-    // BUG-5637：没记住时只开用户手势发起的新窗口（弹窗拦截）。不开时经
+    // BUG-6142：没记住时只开用户手势发起的新窗口（弹窗拦截）。不开时经
     // [declineWebViewNewWindow] 应答（BUG-5963：false 在 Android 以外会把地址载进当前标签页）。
     switch (webBrowserNewWindowVerdict(
       decision: decision,

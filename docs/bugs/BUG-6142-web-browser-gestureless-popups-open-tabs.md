@@ -1,4 +1,4 @@
-## BUG-5637 · app 内浏览器：没有手势的 `window.open` 照开新标签；「阻止」弹窗在 iOS / macOS / Windows / Linux 上反而把当前页换走
+## BUG-6142 · app 内浏览器：没有手势的 `window.open` 照开新标签；「阻止」弹窗在 iOS / macOS / Windows / Linux 上反而把当前页换走
 - **报告**：2026-11-29（不可信内容 WebView 审查）
 - **真实性**：✅ 真 bug。根因（修复前行号）：
   - `fushi/lib/src/web_browser/tab_view/web_browser_tab_view.dart:772-789` `_onCreateWindow` 只在站点「弹出式窗口」被记成阻止时才拦；`fushi/lib/src/web_browser/data/web_browser_site_settings.dart:86` 没记住时返回 `ask`，这里当允许——页面不经用户操作 `window.open(...)` 就开出新标签（广告 / 跳转弹窗）；`:343` `javaScriptCanOpenWindowsAutomatically: true` 让各端 WebView 自带的弹窗拦截也关着。

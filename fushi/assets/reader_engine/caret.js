@@ -1027,7 +1027,7 @@ window.fushiCaret = {
     return this.lookup() ? 'lookup' : 'none';
   },
 
-  // BUG-5635: the link activate() would follow, as an absolute URL (null when
+  // BUG-6140: the link activate() would follow, as an absolute URL (null when
   // activate() would do something else). The reader follows caret links in Dart:
   // its link interceptor only forwards trusted clicks, and activate()'s
   // link.click() is synthetic, so caret links must not go through the page.

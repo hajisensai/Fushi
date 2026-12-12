@@ -9,7 +9,7 @@ import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 
 import '../../helpers/node_runtime.dart';
 
-/// BUG-5636：LNReader 插件绕过取数桥的本机地址拦截。
+/// BUG-6141：LNReader 插件绕过取数桥的本机地址拦截。
 ///
 /// * 真实 Chrome 载入生产宿主页（生产 CSP）跑插件能做的每一种出网：表单提交（含 `<base>`）、
 ///   fetch / XHR / beacon / WebSocket / EventSource / 图片 / iframe / worker，本机「服务」一个请求

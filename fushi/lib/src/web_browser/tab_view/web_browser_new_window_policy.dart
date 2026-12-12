@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi/src/webview/webview_escape_policy.dart';
 
-/// 网站设置里「弹出式窗口」一档对应的离开条件（BUG-5637）。与设计系统无关。
+/// 网站设置里「弹出式窗口」一档对应的离开条件（BUG-6142）。与设计系统无关。
 ///
 /// * 阻止 → [WebViewEscapePermission.never]；
 /// * 允许 → [WebViewEscapePermission.always]（含没有手势的 `window.open`，与 Chrome 的站点例外

@@ -1155,7 +1155,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
               ],
             ),
       initialUserScripts: UnmodifiableListView<UserScript>(<UserScript>[
-        // BUG-5635：能力闭包必须最先跑（抓好原语、在 window 捕获阶段最先听到输入），只经
+        // BUG-6140：能力闭包必须最先跑（抓好原语、在 window 捕获阶段最先听到输入），只经
         // 用户脚本下发——写进章节 HTML 的话书内脚本 fetch(location.href) 就能读回秘密。
         UserScript(
           source: readerCapabilityScript(
@@ -1303,7 +1303,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         // Windows fork, so link clicks are intercepted in JS on every platform
         // (onInternalLink, a gated pageActivation event); this callback handles
         // the navigations that are not link clicks.
-        // BUG-5635：书内脚本 / <meta refresh> / location= 发起的导航都会到这里。能不能交系统
+        // BUG-6140：书内脚本 / <meta refresh> / location= 发起的导航都会到这里。能不能交系统
         // 只由平台上报的手势判（_handleInternalLinkUrl → webViewMayEscape）；子框架导航既不
         // 拉起外部应用也不带阅读器换章；外链换章途中也不在正文里加载。
         final WebUri? requestUrl = action.request.url;
@@ -1330,7 +1330,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         }
         return NavigationActionPolicy.CANCEL;
       },
-      // BUG-5635：书内脚本 window.open / target=_blank 不开新窗口（不开窗的应答只经
+      // BUG-6140：书内脚本 window.open / target=_blank 不开新窗口（不开窗的应答只经
       // [declineWebViewNewWindow]，BUG-5963）。真实点击的链接由链接拦截经网关处理。
       onCreateWindow:
           (InAppWebViewController controller, CreateWindowAction action) =>
@@ -1792,7 +1792,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // preventDefaults <a> clicks and forwards the browser-resolved absolute
       // href here, so link navigation works on every platform — including the
       // Windows fork, whose shouldOverrideUrlLoading never fires for clicks.
-      // BUG-5635: onInternalLink is a pageActivation event — it only reaches the
+      // BUG-6140: onInternalLink is a pageActivation event — it only reaches the
       // host through the capability gate after a trusted user activation.
       case ReaderInternalLink():
         return _handleInternalLinkUrl(
@@ -1862,7 +1862,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-1442：反解析的 scope **不在这里硬编码**，而是由
       // [resolveSpreadKeyBridgeAction] 走阅读器分派计划（[ShortcutSurface.reader]）。
       case ReaderSpreadKey():
-        // BUG-5635：键桥只装在 spread 文档里；章节文档（书内脚本所在）发来的 onSpreadKey
+        // BUG-6140：键桥只装在 spread 文档里；章节文档（书内脚本所在）发来的 onSpreadKey
         // 一律不认——它能直达任意快捷键动作。
         if (_lyrics.mode || !_spreadDocumentLoaded) return null;
         final InputBinding? binding = InputBinding.deserialize(event.token);

@@ -4,7 +4,7 @@ import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_new_window_policy.dart';
 import 'package:fushi/src/webview/webview_escape_policy.dart';
 
-/// BUG-5637：app 内浏览器把没有手势的 `window.open` 当成用户开新标签（默认「没记住」被当允许）；
+/// BUG-6142：app 内浏览器把没有手势的 `window.open` 当成用户开新标签（默认「没记住」被当允许）；
 /// 「阻止」在 iOS / macOS / Windows / Linux 上答 false，插件缺省行为是在当前视图打开那个地址。
 /// 判据收进 `webview_escape_policy.dart`（单一实现），浏览器标签页与网页视频播放页共用
 /// [webBrowserNewWindowVerdict]；接线由 `webview_escape_policy_guard_test.dart` 守。

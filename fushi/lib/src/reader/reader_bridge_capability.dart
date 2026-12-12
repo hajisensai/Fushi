@@ -1,4 +1,4 @@
-/// 阅读器正文 WebView 里书内脚本碰不到的宿主能力（BUG-5635）。与设计系统无关。
+/// 阅读器正文 WebView 里书内脚本碰不到的宿主能力（BUG-6140）。与设计系统无关。
 ///
 /// EPUB 正文是不可信内容：书里的 `<script>` / `<meta http-equiv=refresh>` 与阅读器引擎同处一个
 /// realm，`window.flutter_inappwebview.callHandler` 与 `fushiBridge.emit` 对谁都开放。这里集中

@@ -466,7 +466,7 @@ sealed class ReaderJsEvent {
       specs.where((ReaderJsEventSpec s) => s.surfaces.contains(surface));
 }
 
-/// 一种事件在 JS 侧由什么触发（BUG-5635）。每条登记都必须写明，新增事件因此要先回答
+/// 一种事件在 JS 侧由什么触发（BUG-6140）。每条登记都必须写明，新增事件因此要先回答
 /// 「书内脚本能不能伪造它」。
 ///
 /// 正文是不可信内容：EPUB 自带的脚本与阅读器引擎同处一个 realm，`fushiBridge.emit` /

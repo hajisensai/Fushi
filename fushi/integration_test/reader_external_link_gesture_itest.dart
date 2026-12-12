@@ -1,4 +1,4 @@
-// BUG-5635 真 app 取证：书内外链只有带用户激活的点击才交系统打开。
+// BUG-6140 真 app 取证：书内外链只有带用户激活的点击才交系统打开。
 //
 // 真 Fushi、真 WebView2、真阅读器（合成 EPUB，生产导入路径），外链交给
 // [ReaderFushiPage.debugLaunchExternalUrl] 记账、不真拉起浏览器。先由页面脚本试四种

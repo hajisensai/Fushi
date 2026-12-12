@@ -68,7 +68,7 @@ class HeadlessWebNovelPageFetcher implements WebNovelPageFetcher {
         javaScriptEnabled: true,
         sharedCookiesEnabled: true,
       ),
-      // 无头抓取任意站点页面（不可信）： 不可信内容不开新窗口（BUG-5635 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+      // 无头抓取任意站点页面（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
       onCreateWindow:
           (InAppWebViewController controller, CreateWindowAction a) =>
               declineWebViewNewWindow(controller, a),

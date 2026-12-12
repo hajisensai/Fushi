@@ -1,5 +1,5 @@
 // tests-for-changes: fushi/lib/**
-// 外部 PR #4689（BUG-5635 / 5636 / 5637）：EPUB 阅读器、LNReader 插件运行时、app 内浏览器各自判
+// 外部 PR #4689（BUG-6140 / 5636 / 5637）：EPUB 阅读器、LNReader 插件运行时、app 内浏览器各自判
 // 「这次请求有没有用户操作撑腰」，口径不一；第四处 WebView 照抄其中一份或干脆不判。判据已收进
 // `lib/src/webview/webview_escape_policy.dart`（单一实现）。本守卫盘点 `fushi/lib` 里每个
 // WebView：

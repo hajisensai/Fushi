@@ -1,4 +1,4 @@
-## BUG-5635 · EPUB 正文不经真实点按就拉起外部浏览器 / 拨号：`<meta refresh>`、`location=`、`a.click()`、直接 `callHandler('onInternalLink', …)`
+## BUG-6140 · EPUB 正文不经真实点按就拉起外部浏览器 / 拨号：`<meta refresh>`、`location=`、`a.click()`、直接 `callHandler('onInternalLink', …)`
 - **报告**：2026-11-29（不可信内容 WebView 审查）
 - **真实性**：✅ 真 bug。EPUB 正文是不可信内容，书内 `<script>` / `<meta http-equiv=refresh>` 与阅读器脚本同处一个 realm。根因（修复前行号）：
   - `fushi/lib/src/pages/implementations/reader_fushi/webview.part.dart:3249-3263` `shouldOverrideUrlLoading` 不看 `hasGesture` / `isForMainFrame`，一律 `_handleInternalLinkUrl(url)`；`_isNavigatingToChapter` 期间（`:3251`）对任何 URL（含外站）都 `ALLOW`；

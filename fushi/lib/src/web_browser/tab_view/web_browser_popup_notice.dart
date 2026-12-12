@@ -8,7 +8,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 
-/// 「已拦截弹出式窗口」提示（BUG-5637）：默认档下被弹窗拦截拦下的新窗口提示一次，并给
+/// 「已拦截弹出式窗口」提示（BUG-6142）：默认档下被弹窗拦截拦下的新窗口提示一次，并给
 /// 「允许并打开」——把该站弹窗设为允许，再用这次点按（真实的用户操作）打开被拦的地址。
 ///
 /// app 内浏览器标签页与网页视频播放页共用。提示条是 [FushiSnackBar]（MD3 / 玻璃两套都由它

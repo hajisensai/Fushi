@@ -12,7 +12,7 @@ void main() {
   // 导航（每个平台一致，不依赖平台特定回调）。WebView/JS 真行为真机不可单测，这里用
   // 源码扫描守卫锁住关键接线，防止静默回归。
   final String readerSource = readReaderPageSource();
-  // 链接拦截在引擎模块 link_interceptor.js 里（BUG-5635：只转发 trusted 点击）。
+  // 链接拦截在引擎模块 link_interceptor.js 里（BUG-6140：只转发 trusted 点击）。
   final String interceptor = readerEngineFile('link_interceptor');
 
   test(
@@ -36,7 +36,7 @@ void main() {
         reason: '引擎必须装链接拦截模块',
       );
 
-      // 顺序：先阻止原生导航，再丢掉合成点击（BUG-5635），最后才转发给 Dart。
+      // 顺序：先阻止原生导航，再丢掉合成点击（BUG-6140），最后才转发给 Dart。
       final int preventIdx = interceptor.indexOf('e.preventDefault()');
       final int trustedIdx = interceptor.indexOf(
         'if (e.isTrusted !== true) return;',
@@ -99,10 +99,10 @@ void main() {
       expect(anchorIdx, isNonNegative);
       // 内链分支必须在外链兜底之前。
       expect(anchorIdx, lessThan(externalIdx), reason: '内链导航必须先于外链兜底');
-      // BUG-5635：交系统之前只经单一判据（webview_escape_policy.dart）。
+      // BUG-6140：交系统之前只经单一判据（webview_escape_policy.dart）。
       final int policyIdx = fn.indexOf('webViewMayEscape(');
       expect(policyIdx, isNonNegative, reason: '拉起外部应用前必须经 webViewMayEscape');
-      expect(policyIdx, lessThan(externalIdx));
+      expect(policyIdx, lessThan(fn.indexOf('await _openExternalUrl(url)')));
 
       // BUG-2385：三分支本身搬进了 _jumpToChapterAnchor（目录点击与内链共用同一个
       // 落地口）。同章带锚 → 原地跳；异章带锚 → 重载并跳；无锚 → 普通跳章。

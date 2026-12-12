@@ -4237,7 +4237,7 @@ JSON.stringify((function(){
           },
         );
       },
-      // 词典内容来自导入的词典（不可信）： 不可信内容不开新窗口（BUG-5635 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
+      // 词典内容来自导入的词典（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
       onCreateWindow:
           (InAppWebViewController controller, CreateWindowAction action) =>
               declineWebViewNewWindow(controller, action),

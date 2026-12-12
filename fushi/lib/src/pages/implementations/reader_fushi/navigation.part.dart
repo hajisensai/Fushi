@@ -689,7 +689,7 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   // external schemes go to the OS handler; an unresolved fushi.local link stays
   // put (never pops a blank OS browser — see _openExternalUrl / BUG-097).
   //
-  // BUG-5635: [activation] is the user-activation evidence behind the request —
+  // BUG-6140: [activation] is the user-activation evidence behind the request —
   // [WebViewActivation.verified] for a trusted link click that passed the
   // capability gate (onInternalLink is a pageActivation event) or a host-received
   // caret / gamepad activation; for navigations, what the platform reported
