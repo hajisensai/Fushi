@@ -10,6 +10,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../helpers/source_guard.dart';
 
 void main() {
@@ -21,22 +23,14 @@ void main() {
   final String entitlements = File(
     'ios/Runner/Runner.entitlements',
   ).readAsStringSync().replaceAll('\r\n', '\n');
-  final String workflow = File(
-    '../.github/workflows/release-desktop.yml',
-  ).readAsStringSync().replaceAll('\r\n', '\n');
-
-  /// TestFlight 签名那一步（装描述文件 → 写 xcconfig）的脚本体。
+  final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'ios');
   String signingStep() {
-    final int start = workflow.indexOf(
-      '- name: Install provisioning profile and signing xcconfig',
+    const String name = 'Install provisioning profile and signing xcconfig';
+    expect(
+      steps.stepIndex(name),
+      lessThan(steps.stepIndex('Build signed iOS App Store IPA')),
     );
-    final int end = workflow.indexOf(
-      '- name: Build signed iOS App Store IPA',
-      start,
-    );
-    expect(start, isNonNegative);
-    expect(end, greaterThan(start));
-    return workflow.substring(start, end);
+    return steps.stepRun(name);
   }
 
   List<String> entitlementKeys() => RegExp(r'<key>([^<]+)</key>')

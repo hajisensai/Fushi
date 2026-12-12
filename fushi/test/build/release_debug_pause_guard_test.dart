@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 「暂停调试版自动发布」开关（仓库变量 `FUSHI_PAUSE_DEBUG_RELEASE`）的不变式。
 ///
 /// 用途：测试版放出去试用期间，debug 通道不再出包——develop 上的 push 和手动
@@ -60,7 +62,14 @@ void main() {
       '.github/workflows/release.yml',
       '.github/workflows/release-desktop.yml',
     ]) {
-      final String yaml = _repoFile(path).readAsStringSync();
+      final String file = path.split('/').last;
+      final String yaml = <String>[
+        _repoFile(path).readAsStringSync(),
+        for (final String job
+            in (workflowYaml(file)['jobs'] as YamlMap).keys.cast<String>())
+          workflowJob(file, job).span.text,
+        ...allWorkflowSteps(file).map((YamlMap s) => s.span.text),
+      ].join('\n');
       expect(
         _count(yaml, _varRef),
         _count(yaml, _pauseExpr),
@@ -72,10 +81,13 @@ void main() {
   });
 
   test('release.yml 的 push 只解析成 debug 通道（停 push = 只停 debug）', () {
-    final String yaml = _repoFile(
-      '.github/workflows/release.yml',
-    ).readAsStringSync();
-    final int at = yaml.indexOf('          push)\n');
+    final String yaml =
+        workflowSteps('release.yml', 'build').singleWhere(
+              (YamlMap step) =>
+                  step['id'] == 'channel' && step.containsKey('run'),
+            )['run']
+            as String;
+    final int at = yaml.indexOf(RegExp(r'^\s*push\)$', multiLine: true));
     expect(at, greaterThan(0), reason: 'channel 解析里找不到 push) 分支');
     final String branch = yaml.substring(at, yaml.indexOf(';;', at));
     expect(

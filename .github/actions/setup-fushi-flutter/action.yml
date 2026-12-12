@@ -1,0 +1,35 @@
+name: Set up Fushi Flutter
+description: Install the SDK selected by fushi/.fvmrc in the checked-out source.
+inputs:
+  cache:
+    description: Cache the SDK (disabled on runners that cache only pub packages).
+    default: 'true'
+  pub-cache:
+    description: Cache pub packages.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Read fushi/.fvmrc
+      id: pin
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+      run: |
+        set -euo pipefail
+        node -e '
+          const fs = require("node:fs");
+          const { flutter } = JSON.parse(fs.readFileSync("fushi/.fvmrc", "utf8"));
+          if (typeof flutter !== "string" || !/^\d+\.\d+\.\d+$/.test(flutter)) {
+            throw new Error("Expected a pinned Flutter version in fushi/.fvmrc");
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, "version=" + flutter + "\n");
+        '
+    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        flutter-version: ${{ steps.pin.outputs.version }}
+        cache: ${{ inputs.cache }}
+        pub-cache: ${{ inputs.pub-cache }}

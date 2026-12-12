@@ -1,0 +1,6 @@
+# Host tools only. Each CI job adds the targets it builds.
+# native/fushi_anki_sync has its own upstream pin.
+[toolchain]
+channel = "1.95.0"
+profile = "minimal"
+components = ["rustfmt"]

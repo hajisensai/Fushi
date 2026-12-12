@@ -29,6 +29,10 @@ on:
   pull_request:
     branches: ['main', 'develop']
     paths:
+      - 'fushi/.fvmrc'
+      - '.github/actions/setup-fushi-flutter/**'
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'packages/fushi_server/**'
       - 'packages/fushi_engine/**'
       # 硬依赖的 Rust 计算内核：服务端 / 引擎测试要真库。
@@ -54,13 +58,16 @@ on:
       - 'tools/browser-extension/scripts/sync-mirrors.mjs'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/actions/host-test-libs/**'
-      - '.github/actions/native-store-names/names.sh'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
       - 'native/crates.json'
       - 'tool/native_crates.py'
   push:
     branches: ['develop']
     paths:
+      - 'fushi/.fvmrc'
+      - '.github/actions/setup-fushi-flutter/**'
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'packages/fushi_server/**'
       - 'packages/fushi_engine/**'
       # 硬依赖的 Rust 计算内核：服务端 / 引擎测试要真库。
@@ -86,7 +93,6 @@ on:
       - 'tools/browser-extension/scripts/sync-mirrors.mjs'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/actions/host-test-libs/**'
-      - '.github/actions/native-store-names/names.sh'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
       - 'native/crates.json'
       - 'tool/native_crates.py'
@@ -105,11 +111,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: checkout
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
-        with:
-          flutter-version: '3.50.0'
-          cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache

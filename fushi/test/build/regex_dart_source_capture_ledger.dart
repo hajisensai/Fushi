@@ -67,7 +67,7 @@ const Map<String, int> regexDartSourceCaptureLedger = <String, int>{
   // 写入同一对象（下标赋值 / 带实参调用）算来源后追到（#4830 第六审）
   'test/build/patched_pub_test.dart': 2,
   // 回调形参由树外代码喂入（树外形参按类型判，#4830 判据收紧后重定基线）
-  'test/build/patched_pub_workflow_order_guard_test.dart': 2,
+  'test/build/patched_pub_workflow_order_guard_test.dart': 1,
   'test/build/pubspec_lock_parsing_guard_test.dart': 2,
   'test/build/resize_before_first_frame_engine_guard_test.dart': 1,
   'test/build/srs_gen4_source_guard_test.dart': 4,

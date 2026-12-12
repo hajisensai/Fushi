@@ -194,6 +194,8 @@ class HelpersTest(unittest.TestCase):
             {"status": "ahead", "files": [{"filename": "fushi/assets/transforms/x.json"}]}))
         self.assertTrue(debug_change_is_relevant(
             {"status": "ahead", "files": [{"filename": "docs/a.md"}] * 300}))
+        self.assertTrue(debug_change_is_relevant(
+            {"status": "ahead", "files": [{"filename": "fushi/.fvmrc"}]}))
         self.assertFalse(debug_change_is_relevant(
             {"status": "ahead", "files": [{"filename": "fushi/lib/x.dart"}]}))
 

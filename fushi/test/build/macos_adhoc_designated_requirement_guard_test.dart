@@ -1,6 +1,6 @@
-import 'dart:io';
-
 import 'package:test/test.dart';
+
+import '../helpers/workflow_yaml.dart';
 
 import '../../tool/test_flow/ci_workflows.dart';
 
@@ -8,22 +8,18 @@ import '../../tool/test_flow/ci_workflows.dart';
 /// 授权因此每次更新都失效——全局查词要重新授权。发布工作流必须在所有 bundle 改动
 /// 之后、只在非 Developer ID 路径上给外层 app 钉按 bundle id 判定的指定要求。
 void main() {
-  final String workflow = File(
-    '../.github/workflows/release-desktop.yml',
-  ).readAsStringSync();
+  final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'macos');
   const String stepName =
-      '- name: Pin stable designated requirement for ad-hoc macOS app';
+      'Pin stable designated requirement for ad-hoc macOS app';
 
   test('ad-hoc macOS 包钉了按 bundle id 判定的指定要求', () {
-    expect(workflow, contains(stepName));
-    final String step = workflow.substring(
-      workflow.indexOf(stepName),
-      workflow.indexOf('- name: Import Developer ID certificate'),
+    final String step = steps.stepRun(stepName);
+    expect(
+      steps.stepIndex(stepName),
+      lessThan(steps.stepIndex('Import Developer ID certificate')),
     );
     expect(
-      ciConditionSelection(
-        RegExp(r'^\s+if: (.*)$', multiLine: true).firstMatch(step)?.group(1),
-      ),
+      ciConditionSelection(steps.namedStep(stepName)['if'] as String?),
       contains("steps.signing.outputs.macos_signed != 'true'"),
     );
     expect(
@@ -41,9 +37,11 @@ void main() {
   });
 
   test('钉指定要求排在最后一次 ad-hoc 整包重签之后', () {
-    final int pin = workflow.indexOf(stepName);
-    final int lastDeepResign = workflow.lastIndexOf(
-      r'codesign --force --deep --sign - --timestamp=none "$app_dir"',
+    final int pin = steps.stepIndex(stepName);
+    final int lastDeepResign = steps.lastIndexWhere(
+      (YamlMap step) => (step['run'] as String? ?? '').contains(
+        r'codesign --force --deep --sign - --timestamp=none "$app_dir"',
+      ),
     );
     expect(lastDeepResign, greaterThan(0));
     expect(

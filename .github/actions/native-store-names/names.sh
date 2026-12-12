@@ -47,14 +47,10 @@ platform="${1:?usage: names.sh [--inputs] <windows|macos|ios|linux|android|flatp
 # --inputs: tree_hash runs inside $(...), so it writes its paths to fd 3 (this script's stdout).
 exec 3>&1
 
-# fushi_p2p Rust toolchain. Every `Set up Rust (fushi_p2p...)` step takes
-# `toolchain: ${{ steps.native_store.outputs.p2p_rust }}`, so bumping it here both
-# changes what is built and invalidates every p2p name at once.
-P2P_RUST=1.95.0
-# cargo-ndk used to cross-build fushi_p2p for Android (release.yml reads it from here).
-CARGO_NDK=4.1.2
-
 cd "$(git rev-parse --show-toplevel)"
+
+# Fold the installer's exact pins into the names and expose them to the build.
+source .github/actions/setup-fushi-rust/pins.sh
 
 sanitize() { printf '%s' "$1" | tr -c '0-9A-Za-z._-' '-'; }
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }

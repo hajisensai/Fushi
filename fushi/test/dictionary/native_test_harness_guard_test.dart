@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// TODO-578 fast (source-scan) gate of the native fushidicts test layer.
 ///
 /// The deep gate is the native ctest suite itself (only runnable where a C++23
@@ -109,7 +111,7 @@ void main() {
 
     // 不许有人以为 Linux app 构建还在跑这套 ctest。
     expect(
-      read('../.github/workflows/build-multiplatform.yml'),
+      allWorkflowSteps('build-multiplatform.yml').map((YamlMap s) => s['name']),
       isNot(contains('Run fushidicts native tests (ctest)')),
     );
   });
@@ -119,11 +121,10 @@ void main() {
     () {
       // The deep native gate is additive: it must NOT remove or replace the
       // pre-existing macOS create/destroy ctypes smoke in the macos job.
-      final String workflow = read(
-        '../.github/workflows/build-multiplatform.yml',
-      );
-
-      expect(workflow, contains('Verify macOS fushidicts dylib bundle'));
+      final String workflow = workflowSteps(
+        'build-multiplatform.yml',
+        'macos',
+      ).stepRun('Verify macOS fushidicts dylib bundle');
       expect(workflow, contains('ctypes.CDLL'));
       expect(workflow, contains('fushidicts_create'));
       expect(workflow, contains('fushidicts_destroy'));

@@ -46,6 +46,7 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/ci_step_independence.dart';
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
+import '../helpers/workflow_yaml.dart' show YamlMap, actionYaml;
 
 /// 棘轮快照：凭自己一句声明就走出检查规则的步骤（诊断、report、sign、read）逐条登记。
 /// 新增一条 = 在这里加一行，评审看得见；删掉的也要从这里删（快照与实际必须完全一致）。
@@ -95,7 +96,8 @@ const Map<String, bool> kTokenFreeActionSnapshot = <String, bool>{
 
 void main() {
   final String repo = Directory.current.parent.path;
-  final Map<String, CiWorkflow> workflows = readCiWorkflows(repo);
+  final Map<String, String> sources = readCiWorkflowSources(repo);
+  final Map<String, CiWorkflow> workflows = resolveCiWorkflows(sources);
   final Map<String, CiJob> actions = readCiCompositeActions(repo);
 
   int checksOf(CiJob job) => job.sequence
@@ -125,8 +127,9 @@ void main() {
     String? action,
     String? actionText,
   }) {
-    final Map<String, CiWorkflow> wfs = Map<String, CiWorkflow>.of(workflows);
-    if (file != null) wfs[file] = parseCiWorkflow(file, text!);
+    final Map<String, CiWorkflow> wfs = file == null
+        ? workflows
+        : resolveCiWorkflows(<String, String>{...sources, file: text!});
     final Map<String, CiJob> acts = Map<String, CiJob>.of(actions);
     if (action != null) {
       acts[action] = parseCiCompositeAction(action, actionText!);
@@ -181,7 +184,14 @@ void main() {
       expect(effects[CiEffect.store], greaterThanOrEqualTo(12));
       expect(effects[CiEffect.deploy], greaterThanOrEqualTo(5));
       expect(effects[CiEffect.notify], greaterThanOrEqualTo(4));
-      // 第一步之后的步骤全部显式表态（规则 1 的真实覆盖面，约 900 步）。
+      // 规则 1 在每个 job 和每个 composite 内分别从第二步开始检查。
+      // 复用构建按入口计算，composite 内的步骤按定义只计一次，不随调用次数放大。
+      for (final CiJob action in actions.values) {
+        for (final CiStep s in action.sequence.skip(1)) {
+          steps++;
+          if (ciStatusOf(s.condition) != CiStatus.implicit) explicit++;
+        }
+      }
       expect(steps, greaterThanOrEqualTo(800));
       expect(explicit, steps);
       expect(
@@ -190,6 +200,10 @@ void main() {
           'host-test-libs',
           'native-artifact-store',
           'fetch-vendored-binaries',
+          'setup-fushi-native',
+          'android-native-libs',
+          'build-mihon-windows',
+          'build-mihon-macos',
         ]),
       );
     });
@@ -203,30 +217,67 @@ void main() {
           reason: '「${s.name}」：composite 里的 success() 只看 composite 自己的前序步骤',
         );
       }
+      // A durable fetch inside a composite must pass all three outputs
+      // through the action boundary to the caller that owns the cache save.
+      Iterable<Map<String, String>> durableOutputs(CiStep step) sync* {
+        final String? uses = step.uses;
+        if (uses == null || !uses.startsWith('./.github/actions/')) return;
+        if (uses == './.github/actions/fetch-vendored-binaries') {
+          if (step.inputs['durable'] == 'true') {
+            yield const <String, String>{
+              'name': 'store-name',
+              'path': 'store-path',
+              'hit': 'store-hit',
+            };
+          }
+          return;
+        }
+        final CiJob action = actions[uses.split('/').last]!;
+        for (final CiStep inner in action.sequence) {
+          for (final Map<String, String> outputs in durableOutputs(inner)) {
+            final YamlMap exposed = actionYaml(uses)['outputs'] as YamlMap;
+            yield outputs.map((String key, String output) {
+              final String ref = '\${{ steps.${inner.id}.outputs.$output }}';
+              final String name = exposed.keys.cast<String>().singleWhere(
+                (String k) => exposed[k]['value'] == ref,
+                orElse: () => fail('$uses 必须透传 $ref'),
+              );
+              return MapEntry<String, String>(key, name);
+            });
+          }
+        }
+      }
+
       int durable = 0;
       for (final CiWorkflow w in workflows.values) {
         for (final CiJob j in w.jobs) {
           for (final CiStep s in j.sequence) {
-            if (s.uses != './.github/actions/fetch-vendored-binaries' ||
-                s.inputs['durable'] != 'true') {
-              continue;
+            for (final Map<String, String> output in durableOutputs(s)) {
+              durable++;
+              final Iterable<CiStep> saves = j.sequence.where(
+                (CiStep x) =>
+                    x.inputs['name'] ==
+                    '\${{ steps.${s.id}.outputs.${output["name"]} }}',
+              );
+              expect(
+                saves,
+                hasLength(1),
+                reason: '${w.file}/${j.id} ${s.name}',
+              );
+              expect(
+                saves.single.inputs['path'],
+                '\${{ steps.${s.id}.outputs.${output["path"]} }}',
+              );
+              expect(ciDeclaredEffectOf(saves.single), CiEffect.cache);
+              expect(
+                ciConditionConjuncts(saves.single.condition!),
+                containsAll(<String>[
+                  '!cancelled()',
+                  "steps.${s.id}.outcome == 'success'",
+                  "steps.${s.id}.outputs.${output['hit']} == 'false'",
+                ]),
+              );
             }
-            durable++;
-            final Iterable<CiStep> saves = j.sequence.where(
-              (CiStep x) =>
-                  x.inputs['name'] ==
-                  '\${{ steps.${s.id}.outputs.store-name }}',
-            );
-            expect(saves, hasLength(1), reason: '${w.file}/${j.id} ${s.name}');
-            expect(ciDeclaredEffectOf(saves.single), CiEffect.cache);
-            expect(
-              ciConditionConjuncts(saves.single.condition!),
-              containsAll(<String>[
-                '!cancelled()',
-                "steps.${s.id}.outcome == 'success'",
-                "steps.${s.id}.outputs.store-hit == 'false'",
-              ]),
-            );
           }
         }
       }
@@ -421,9 +472,9 @@ void main() {
       red(
         'M5',
         violationsWith(
-          file: 'release-desktop.yml',
+          file: '_build-windows.yml',
           text: mutate(
-            'release-desktop.yml',
+            '_build-windows.yml',
             '      - name: Verify installed payload is signed\n',
             '      - name: Verify installed payload is signed\n'
                 '        continue-on-error: true\n',
@@ -435,9 +486,9 @@ void main() {
       red(
         'M5b',
         violationsWith(
-          file: 'release-desktop.yml',
+          file: '_build-windows.yml',
           text: mutate(
-            'release-desktop.yml',
+            '_build-windows.yml',
             '          FUSHI_CI_ROLE: diagnostic\n',
             '',
           ),
@@ -466,13 +517,13 @@ void main() {
       red(
         'M6b',
         violationsWith(
-          file: 'main.yml',
+          file: '_build-android.yml',
           text: mutate(
-            'main.yml',
-            '      id: i18n\n'
-                "      if: \${{ !cancelled() && steps.pubget.outcome == 'success' }}\n",
-            '      id: i18n\n'
-                "      if: \${{ success() && steps.pubget.outcome == 'success' }}\n",
+            '_build-android.yml',
+            '        id: i18n\n'
+                "        if: \${{ !cancelled() && steps.pubget.outcome == 'success' }}\n",
+            '        id: i18n\n'
+                "        if: \${{ success() && steps.pubget.outcome == 'success' }}\n",
           ),
         ),
         contains('一起跳过'),
@@ -480,11 +531,11 @@ void main() {
       red(
         'M7',
         violationsWith(
-          file: 'build-multiplatform.yml',
+          file: '_build-windows.yml',
           text: mutate(
-            'build-multiplatform.yml',
-            "        if: \${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}\n",
-            "        if: \${{ success() && steps.mihon_runtime_store.outputs.hit != 'true' }}\n",
+            '_build-windows.yml',
+            "        id: native_build\n        if: \${{ !cancelled() && steps.p2p_store.outcome == 'success' }}\n",
+            "        id: native_build\n        if: \${{ success() && steps.p2p_store.outcome == 'success' }}\n",
           ),
         ),
         contains('一起跳过'),
@@ -492,25 +543,25 @@ void main() {
     });
 
     test('M8：交给发布 job 的上传排到检查前面', () {
-      final String text = real('release.yml');
+      final String text = real('_build-android.yml');
       final int at = text.indexOf(
-        '    - name: Upload APK artifacts to workflow run\n',
+        '      - name: Upload APK artifacts to workflow run\n',
       );
       expect(at, greaterThan(0));
       // 这一步到下一步（或下一个 job）为止。
       final List<String> rest = text.substring(at).split('\n');
       int n = 1;
       while (n < rest.length &&
-          (rest[n].startsWith('      ') || rest[n].trim().isEmpty)) {
+          (rest[n].startsWith('        ') || rest[n].trim().isEmpty)) {
         n++;
       }
       final String upload = '${rest.take(n).join('\n')}\n';
-      const String anchor = '    - name: Verify release APK signing schemes';
+      const String anchor = '      - name: Verify release APK signing schemes';
       expect(text, contains(anchor));
       red(
         'M8',
         violationsWith(
-          file: 'release.yml',
+          file: '_build-android.yml',
           text: text
               .replaceFirst(upload, '')
               .replaceFirst(anchor, '$upload$anchor'),
@@ -629,9 +680,9 @@ void main() {
       red(
         'N4',
         violationsWith(
-          file: 'release-desktop.yml',
+          file: '_build-windows.yml',
           text: mutate(
-            'release-desktop.yml',
+            '_build-windows.yml',
             '      - name: Verify installed payload is signed\n',
             '      - name: Verify installed payload is signed\n'
                 '        continue-on-error: \${{ true }}\n',
@@ -643,13 +694,14 @@ void main() {
 
     test('N5：把检查改声明成诊断（棘轮红）', () {
       final String text = mutate(
-        'release-desktop.yml',
-        "      - name: Verify installed payload is signed\n        if: \${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' }}\n        shell: pwsh\n        env:\n          FUSHI_CI_EFFECT: none\n",
-        "      - name: Verify installed payload is signed\n        if: \${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' }}\n        continue-on-error: true\n        shell: pwsh\n        env:\n          FUSHI_CI_ROLE: diagnostic\n          FUSHI_CI_EFFECT: none\n",
+        '_build-windows.yml',
+        "      - name: Verify installed payload is signed\n        if: \${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}\n        shell: pwsh\n        env:\n          FUSHI_CI_EFFECT: none\n",
+        "      - name: Verify installed payload is signed\n        if: \${{ !cancelled() && steps.installer.outcome == 'success' && steps.signcheck.outputs.have == 'true' && inputs.mode == 'release' }}\n        continue-on-error: true\n        shell: pwsh\n        env:\n          FUSHI_CI_ROLE: diagnostic\n          FUSHI_CI_EFFECT: none\n",
       );
-      final Map<String, CiWorkflow> wfs = Map<String, CiWorkflow>.of(
-        workflows,
-      )..['release-desktop.yml'] = parseCiWorkflow('release-desktop.yml', text);
+      final Map<String, CiWorkflow> wfs = resolveCiWorkflows(<String, String>{
+        ...sources,
+        '_build-windows.yml': text,
+      });
       expect(
         ciDeclaredRoleInventory(wfs, actions).difference(kDeclaredRoleSnapshot),
         <String>{
@@ -692,9 +744,9 @@ void main() {
       red(
         'N8',
         violationsWith(
-          file: 'release.yml',
+          file: '_build-android.yml',
           text: mutate(
-            'release.yml',
+            '_build-android.yml',
             "if: \${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' &&",
             "if: \${{ success() && steps.torrent_build.outcome == 'success' && steps.torrent_verify.outcome == 'success' &&",
           ),
@@ -731,34 +783,32 @@ void main() {
     });
 
     // 第四轮复审（N11 / N12 / N14）与 nit 的反例。
-    const String pulse = '    - name: Debug pulse (build failed)\n';
-    const String persist =
-        '        # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。\n'
-        '        persist-credentials: false\n';
+    const String pulse = '      - name: Debug pulse (build failed)\n';
+    const String persist = '          persist-credentials: false\n';
 
     test('N11：checkout 持久化的 token + git push 声明 none', () {
       const String push =
-          '    - name: Push rolling tag\n'
-          r'      if: ${{ always() }}'
-          '\n      env:\n        FUSHI_CI_EFFECT: none\n'
-          '      run: git push -f origin HEAD:refs/tags/debug\n';
+          '      - name: Push rolling tag\n'
+          r'        if: ${{ always() }}'
+          '\n        env:\n          FUSHI_CI_EFFECT: none\n'
+          '        run: git push -f origin HEAD:refs/tags/debug\n';
       // 复审原样：build 的 checkout 已不留 token，这一步推不上去（没有凭据），不是漏洞。
       expect(
         violationsWith(
-          file: 'release.yml',
-          text: mutate('release.yml', pulse, '$push$pulse'),
+          file: '_build-android.yml',
+          text: mutate('_build-android.yml', pulse, '$push$pulse'),
         ),
         isEmpty,
       );
       // checkout 一旦又留下 token（去掉 persist-credentials: false），它就持有凭据。
       final String persisted = mutate(
-        'release.yml',
+        '_build-android.yml',
         pulse,
         '$push$pulse',
       ).replaceFirst(persist, '');
       red(
         'N11',
-        violationsWith(file: 'release.yml', text: persisted),
+        violationsWith(file: '_build-android.yml', text: persisted),
         allOf(
           contains('「Push rolling tag」持有能写的凭据'),
           contains('persist-credentials: false'),
@@ -770,16 +820,16 @@ void main() {
       red(
         'N12',
         violationsWith(
-          file: 'release.yml',
+          file: '_build-android.yml',
           text: mutate(
-            'release.yml',
+            '_build-android.yml',
             pulse,
-            '    - name: Make release\n'
-                r'      if: ${{ always() }}'
-                '\n      env:\n        FUSHI_CI_EFFECT: none\n'
-                '      uses: actions/github-script@v7\n'
-                '      with:\n'
-                "        script: github.rest.repos.createRelease({owner:'o',repo:'r',tag_name:'x'})\n"
+            '      - name: Make release\n'
+                r'        if: ${{ always() }}'
+                '\n        env:\n          FUSHI_CI_EFFECT: none\n'
+                '        uses: actions/github-script@v7\n'
+                '        with:\n'
+                "          script: github.rest.repos.createRelease({owner:'o',repo:'r',tag_name:'x'})\n"
                 '$pulse',
           ),
         ),
@@ -825,9 +875,8 @@ void main() {
           file: 'release-desktop.yml',
           text: mutate(
             'release-desktop.yml',
-            '      # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。\n'
-                '      contents: read\n',
-            '      contents: write\n',
+            '      contents: read\n      actions: read\n    uses: ./.github/workflows/_build-macos.yml\n',
+            '      contents: write\n      actions: read\n    uses: ./.github/workflows/_build-macos.yml\n',
           ),
         ),
         contains('权限降到只读'),
@@ -854,11 +903,11 @@ void main() {
       red(
         'nit-cache',
         violationsWith(
-          file: 'release.yml',
+          file: '_build-android.yml',
           text: mutate(
-            'release.yml',
-            '        # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。\n'
-                '        FUSHI_CI_CACHE_PRODUCER: torrent_build\n',
+            '_build-android.yml',
+            '          # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。\n'
+                '          FUSHI_CI_CACHE_PRODUCER: torrent_build\n',
             '',
           ),
         ),
@@ -872,20 +921,20 @@ void main() {
         red(
           'N16',
           violationsWith(
-            file: 'release.yml',
+            file: '_build-android.yml',
             text: mutate(
-              'release.yml',
+              '_build-android.yml',
               pulse,
-              '    - name: Export token\n'
-                  r'      if: ${{ success() }}'
-                  '\n      env:\n        FUSHI_CI_EFFECT: store\n'
-                  r'        T: ${{ github.token }}'
+              '      - name: Export token\n'
+                  r'        if: ${{ success() }}'
+                  '\n        env:\n          FUSHI_CI_EFFECT: store\n'
+                  r'          T: ${{ github.token }}'
                   '\n'
-                  r'      run: echo "GH_TOKEN=$T" >> "$GITHUB_ENV"'
-                  '\n    - name: Ship\n'
-                  r'      if: ${{ always() }}'
-                  '\n      env:\n        FUSHI_CI_EFFECT: none\n'
-                  '      run: gh release upload debug x.apk --clobber\n'
+                  r'        run: echo "GH_TOKEN=$T" >> "$GITHUB_ENV"'
+                  '\n      - name: Ship\n'
+                  r'        if: ${{ always() }}'
+                  '\n        env:\n          FUSHI_CI_EFFECT: none\n'
+                  '        run: gh release upload debug x.apk --clobber\n'
                   '$pulse',
             ),
           ),
@@ -896,19 +945,19 @@ void main() {
 
     test('N17：checkout 留 token 时，emulator-runner 的脚本 git push 声明 none', () {
       final String text = mutate(
-        'release.yml',
+        '_build-android.yml',
         pulse,
-        '    - name: Emu\n'
-            r'      if: ${{ always() }}'
-            '\n      env:\n        FUSHI_CI_EFFECT: none\n'
-            '      uses: reactivecircus/android-emulator-runner@v2\n'
-            '      with:\n'
-            '        script: git push -f origin HEAD:refs/tags/debug\n'
+        '      - name: Emu\n'
+            r'        if: ${{ always() }}'
+            '\n        env:\n          FUSHI_CI_EFFECT: none\n'
+            '        uses: reactivecircus/android-emulator-runner@v2\n'
+            '        with:\n'
+            '          script: git push -f origin HEAD:refs/tags/debug\n'
             '$pulse',
       ).replaceFirst(persist, '');
       red(
         'N17',
-        violationsWith(file: 'release.yml', text: text),
+        violationsWith(file: '_build-android.yml', text: text),
         allOf(contains('「Emu」持有能写的凭据'), contains('persist-credentials: false')),
       );
     });
@@ -957,15 +1006,15 @@ void main() {
         red(
           'nit-secrets $expr',
           violationsWith(
-            file: 'release.yml',
+            file: '_build-android.yml',
             text: mutate(
-              'release.yml',
+              '_build-android.yml',
               pulse,
-              '    - name: Dump config\n'
-                  r'      if: ${{ success() }}'
-                  '\n      env:\n        FUSHI_CI_EFFECT: none\n'
-                  '        ALL: $expr\n'
-                  '      run: ./tool/x.sh\n'
+              '      - name: Dump config\n'
+                  r'        if: ${{ success() }}'
+                  '\n        env:\n          FUSHI_CI_EFFECT: none\n'
+                  '          ALL: $expr\n'
+                  '        run: ./tool/x.sh\n'
                   '$pulse',
             ),
           ),
@@ -1038,7 +1087,7 @@ void main() {
     test('按步骤名认检查：检查动词开头、「… and run / verify」、检查词；准备动词开头的不算', () {
       for (final String name in <String>[
         'Run dart analyze',
-        'Verify fushi_p2p is in the Windows bundle',
+        'Verify native libraries in the Windows bundle',
         'Check rustfmt',
         'Analyze fushi_server',
         'Validate unified release policy',

@@ -39,6 +39,10 @@ on:
   push:
     branches: ['develop']
     paths:
+      - 'fushi/.fvmrc'
+      - '.github/actions/setup-fushi-flutter/**'
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/fushi_torrent/**'
       - 'native/fushi_p2p/**'
       - 'native/fushi_anki_sync/**'
@@ -98,7 +102,7 @@ jobs:
           echo "changed files:"; cat "$files"
           infra='^\.github/(actions/native-artifact-store/|actions/native-store-names/|workflows/native-cache-warm\.yml$)'
           anki='^(native/fushi_anki_sync/|\.github/actions/setup-fushi-anki-sync/)'
-          linux_only='^(native/fushi_torrent/|native/fushi_p2p/|\.github/scripts/verify_torrent_abi\.sh$)'
+          linux_only='^(rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/setup-fushi-(rust|flutter)/|native/fushi_torrent/|native/fushi_p2p/|\.github/scripts/verify_torrent_abi\.sh$)'
           touched() { [ "$all" = true ] || grep -Eq "$1" "$files"; }
           if touched "$infra|$anki|$linux_only"; then linux=true; else linux=false; fi
           if touched "$infra|$anki"; then macos=true; else macos=false; fi
@@ -167,12 +171,9 @@ jobs:
             ninja-build cmake pkg-config \
             gcc-14 g++-14 libstdc++-14-dev
       # FFI 真调用测试（与 PR 门同一套）要 Dart；只在真要构建 torrent / p2p 时装。
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: ./.github/actions/setup-fushi-flutter
         id: flutter
         if: ${{ success() && (steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true') }}
-        with:
-          flutter-version: '3.50.0'
-          cache: true
 
       # ---- 静态 torrent bridge（vcpkg）。两层 vcpkg 缓存的 key 与 build-multiplatform.yml
       # linux-server job 逐字一致（那边持久库 miss 时——即 PR 改了 native/fushi_torrent——还靠它们）。

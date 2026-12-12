@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart' show ciConditionConjuncts;
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：原生产物持久库（`.github/actions/native-artifact-store`）的名字只有一种算法，
 /// 且 PR 门读的每一份件在可信 ref（develop）上都有生产方。
 ///
@@ -18,8 +21,8 @@ import 'package:test/test.dart';
 ///   restore 的每个（平台, 件）都必须由 release-desktop.yml 或 native-cache-warm.yml
 ///   在**同一种 runner、同样的 CC/CXX** 下 save。
 ///
-/// 按行解析（同 workflow_job_timeout_guard_test.dart，不引入 package:yaml）：`jobs:`
-/// 下两格缩进是 job，六格缩进的 `- ` 是 step。
+/// 从入口按 mode 选中实际执行的步骤。复合动作内部的 restore 须将命中结果
+/// 按原样导出到调用步骤，外层 save 才能使用同一条 key 对应的命中判定。
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
   final File namesScript = File(
@@ -34,7 +37,12 @@ void main() {
     for (final File f in workflowsDir.listSync().whereType<File>()) {
       if (!f.path.endsWith('.yml') && !f.path.endsWith('.yaml')) continue;
       final String name = f.uri.pathSegments.last;
-      jobsByWorkflow[name] = _parseJobs(name, f.readAsStringSync());
+      if (isBuildWorkflow(name)) continue;
+      jobsByWorkflow[name] = <_Job>[
+        for (final String id
+            in (workflowYaml(name)['jobs'] as YamlMap).keys.cast<String>())
+          _Job(name, id),
+      ];
     }
   }
   final List<_Job> allJobs = jobsByWorkflow.values
@@ -54,7 +62,7 @@ void main() {
     expect(
       steps,
       greaterThanOrEqualTo(30),
-      reason: '只扫到 $steps 个 native-artifact-store 步骤；按行解析失效了？',
+      reason: '只扫到 $steps 个 native-artifact-store 步骤；入口或复合动作解析失效了？',
     );
     for (final String wf in <String>[
       'build-multiplatform.yml',
@@ -92,8 +100,8 @@ void main() {
   test('每个用持久库的 job 都由 native-store-names action 算名字（不内联）', () {
     final List<String> offenders = <String>[];
     for (final _Job job in storeJobs) {
-      final List<_Step> resolvers = job.steps
-          .where((_Step s) => s.id == 'native_store')
+      final List<YamlMap> resolvers = job.steps
+          .where((YamlMap s) => s['id'] == 'native_store')
           .toList();
       if (resolvers.length != 1) {
         offenders.add(
@@ -101,9 +109,8 @@ void main() {
         );
         continue;
       }
-      final _Step r = resolvers.single;
-      if (!r.text.contains('uses: ./.github/actions/native-store-names') ||
-          job.platform == null) {
+      final YamlMap r = resolvers.single;
+      if (r['uses'] != _resolver || job.platform == null) {
         offenders.add(
           '${job.where}：native_store 步骤没有 uses '
           './.github/actions/native-store-names + platform',
@@ -112,9 +119,8 @@ void main() {
     }
     // 任何地方都不许再有别的「native_store」式内联计算。
     for (final _Job job in allJobs) {
-      for (final _Step s in job.steps) {
-        if (s.id == 'native_store' &&
-            !s.text.contains('uses: ./.github/actions/native-store-names')) {
+      for (final YamlMap s in job.steps) {
+        if (s['id'] == 'native_store' && s['uses'] != _resolver) {
           offenders.add('${job.where}：内联计算的 native_store 步骤');
         }
       }
@@ -144,10 +150,10 @@ void main() {
         }
       }
     }
-    final String action = namesAction.readAsStringSync();
+    final YamlMap outputs = actionYaml(_resolver)['outputs'] as YamlMap;
     for (final String key in _allKeys(storeJobs)) {
-      if (!RegExp('^  $key:\\s*\$', multiLine: true).hasMatch(action)) {
-        offenders.add('action.yml 没声明输出 `$key`');
+      if (outputs[key]?['value'] != '\${{ steps.names.outputs.$key }}') {
+        offenders.add('action.yml 没有转发 names 步骤的输出 `$key`');
       }
     }
     expect(offenders, isEmpty, reason: offenders.join('\n'));
@@ -171,15 +177,18 @@ void main() {
     );
   });
 
-  test('fushi_p2p 的 Rust 钉版只在 names.sh 一处（进名字的哈希）', () {
+  test('持久库构建取与名字哈希同源的 Rust 版本', () {
     final List<String> offenders = <String>[];
     for (final _Job job in storeJobs) {
-      for (final _Step s in job.steps) {
-        if (!s.text.contains('uses: dtolnay/rust-toolchain')) continue;
-        if (!s.text.contains(
-          r'toolchain: ${{ steps.native_store.outputs.p2p_rust }}',
+      for (final YamlMap s in job.steps) {
+        if (!(s['uses'] as String? ?? '').startsWith(
+          'dtolnay/rust-toolchain@',
         )) {
-          offenders.add('${job.where}：${s.firstLine}');
+          continue;
+        }
+        if (s['with']?['toolchain'] !=
+            r'${{ steps.native_store.outputs.p2p_rust }}') {
+          offenders.add('${job.where}：${s['name']}');
         }
       }
     }
@@ -201,10 +210,10 @@ void main() {
         final String? key = s.key;
         if (key == null) continue;
         if (s.mode == 'restore') {
-          if (s.step.id == null) {
+          if (s.step['id'] == null) {
             offenders.add('${job.where}：restore `$key` 没有 id，save 无从判断命中');
           } else {
-            restoreIdByKey[key] = s.step.id!;
+            restoreIdByKey[key] = s.step['id'] as String;
           }
         } else if (s.mode == 'save') {
           final String? rid = restoreIdByKey[key];
@@ -212,7 +221,9 @@ void main() {
             offenders.add('${job.where}：save `$key` 之前没有同 key 的 restore');
             continue;
           }
-          if (!s.step.text.contains("steps.$rid.outputs.hit != 'true'")) {
+          if (!ciConditionConjuncts(
+            s.step['if'] as String? ?? '',
+          ).contains("steps.$rid.outputs.hit != 'true'")) {
             offenders.add(
               '${job.where}：save `$key` 没挂 '
               "`if: steps.$rid.outputs.hit != 'true'`",
@@ -287,6 +298,8 @@ void main() {
       'native/fushi_p2p/**',
       'native/fushi_anki_sync/**',
       '.github/actions/setup-fushi-anki-sync/**',
+      '.github/actions/setup-fushi-rust/**',
+      'rust-toolchain.toml',
       '.github/actions/native-artifact-store/**',
       '.github/actions/native-store-names/**',
     ]) {
@@ -310,173 +323,129 @@ Set<String> _allKeys(List<_Job> jobs) => <String>{
   'p2p_rust',
 };
 
-final RegExp _jobHeader = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
-// 步骤列表项可能是四格（release.yml）也可能是六格（其余 workflow）起头；只认六格时
-// release.yml 的持久库步骤整个看不见，守卫对它形同虚设（2026-09-30 实测）。
-final RegExp _stepStart = RegExp(r'^( {4}| {6})- ');
-final RegExp _vendoredStoreName = RegExp(
-  r'name: \$\{\{ steps\.[a-z0-9_]+\.outputs\.store-name \}\}',
-);
-
-final RegExp _storeName = RegExp(
-  r'^\$\{\{ steps\.native_store\.outputs\.([a-z0-9_]+) \}\}$',
-);
-
-List<_Job> _parseJobs(String workflow, String yaml) {
-  final List<String> lines = yaml.replaceAll('\r\n', '\n').split('\n');
-  final int jobsAt = lines.indexOf('jobs:');
-  if (jobsAt == -1) return <_Job>[];
-  final List<_Job> jobs = <_Job>[];
-  _Job? job;
-  List<String>? step;
-  int stepIndent = 6;
-  void closeStep() {
-    final _Job? j = job;
-    final List<String>? s = step;
-    if (j != null && s != null) j.steps.add(_Step(s));
-    step = null;
-  }
-
-  for (int i = jobsAt + 1; i < lines.length; i++) {
-    final String line = lines[i];
-    if (line.isNotEmpty && !line.startsWith(' ') && !line.startsWith('#')) {
-      break;
-    }
-    final RegExpMatch? m = _jobHeader.firstMatch(line);
-    if (m != null) {
-      closeStep();
-      job = _Job(workflow, m.group(1)!);
-      jobs.add(job);
-      continue;
-    }
-    final _Job? current = job;
-    if (current == null) continue;
-    final RegExpMatch? stepMatch = _stepStart.firstMatch(line);
-    if (stepMatch != null) {
-      closeStep();
-      stepIndent = stepMatch.group(1)!.length;
-      step = <String>[line];
-      continue;
-    }
-    if (step != null) {
-      // step 体比列表项多缩进两格及以上（或空行 / 注释）；回到 job 级就收尾。
-      if (line.startsWith(' ' * (stepIndent + 2)) || line.trim().isEmpty) {
-        step!.add(line);
-        continue;
-      }
-      if (line.trimLeft().startsWith('#')) continue;
-      closeStep();
-    }
-    current.jobLines.add(line);
-  }
-  closeStep();
-  return jobs;
-}
+const String _resolver = './.github/actions/native-store-names';
+const String _store = './.github/actions/native-artifact-store';
+const String _vendored = './.github/actions/fetch-vendored-binaries';
 
 class _Job {
   _Job(this.workflow, this.name);
 
   final String workflow;
   final String name;
-  final List<String> jobLines = <String>[];
-  final List<_Step> steps = <_Step>[];
+  late final YamlMap job = workflowJob(workflow, name);
+  late final String? profile =
+      workflowYaml(workflow)['jobs'][name]['with']?['mode'] as String?;
+  late final List<YamlMap> steps = workflowDirectSteps(workflow, name);
+  late final List<_StoreStep> storeSteps = _readStoreSteps().toList();
 
   String get where => '$workflow#$name';
+  Object? get runsOn => job['runs-on'];
 
-  String? get runsOn {
-    for (final String l in jobLines) {
-      final RegExpMatch? m = RegExp(r'^    runs-on:\s*(.+)$').firstMatch(l);
-      if (m != null) return m.group(1)!.trim();
-    }
-    return null;
-  }
-
-  /// job 级 env 里的 CC / CXX（它们进了名字的哈希，生产方与消费方必须一致）。
-  String get compilerEnv {
-    final List<String> vars = <String>[];
-    bool inEnv = false;
-    for (final String l in jobLines) {
-      if (l == '    env:') {
-        inEnv = true;
-        continue;
-      }
-      if (inEnv) {
-        final RegExpMatch? m = RegExp(
-          r'^      (CC|CXX):\s*(.+)$',
-        ).firstMatch(l);
-        if (m != null) vars.add('${m.group(1)}=${m.group(2)!.trim()}');
-        if (l.startsWith('    ') && !l.startsWith('      ')) inEnv = false;
-      }
-    }
-    vars.sort();
-    return vars.join(' ');
-  }
+  /// 两个变量都参与名字哈希，缺省值也要相同。
+  (Object?, Object?) get compilerEnv => (job['env']?['CC'], job['env']?['CXX']);
 
   String? get platform {
-    for (final _Step s in steps) {
-      if (s.id != 'native_store') continue;
-      final RegExpMatch? m = RegExp(
-        r'^\s+platform:\s*(\w+)\s*$',
-        multiLine: true,
-      ).firstMatch(s.text);
-      return m?.group(1);
+    for (final YamlMap step in steps) {
+      if (step['id'] == 'native_store') {
+        return step['with']?['platform'] as String?;
+      }
     }
     return null;
   }
 
-  /// 原生产物的持久库步骤。vendored 二进制的入库步骤不在此列：它的名字由
-  /// fetch-vendored-binaries 按 manifest 摘要算（`steps.<取件步>.outputs.store-name`），
-  /// 那个 action 就是它的唯一来源（vendored_binaries_manifest_guard_test 守着）。
-  List<_StoreStep> get storeSteps => <_StoreStep>[
-    for (final _Step s in steps)
-      if (s.text.contains('uses: ./.github/actions/native-artifact-store') &&
-          !_vendoredStoreName.hasMatch(s.text))
-        _StoreStep(s),
-  ];
-}
-
-class _Step {
-  _Step(this.lines);
-
-  final List<String> lines;
-
-  String get text => lines.join('\n');
-
-  String get firstLine => lines.first.trim();
-
-  String? get id {
-    for (final String l in lines) {
-      final RegExpMatch? m = RegExp(
-        r'^\s+(?:- )?id:\s*(\S+)\s*$',
-      ).firstMatch(l);
-      if (m != null) return m.group(1);
+  Iterable<_StoreStep> _readStoreSteps() sync* {
+    // vendored 的名字来自 manifest（vendored_binaries_manifest_guard_test）。
+    // 只认本作用域真实的 fetch 步骤或从它转发的输出，不按后缀一概放行。
+    final Set<String> vendoredNames = <String>{};
+    for (final YamlMap step in steps) {
+      final String uses = step['uses'] as String? ?? '';
+      if (!uses.startsWith('./.github/actions/')) continue;
+      final String? id = step['id'] as String?;
+      if (uses == _vendored) {
+        if (id != null) {
+          vendoredNames.add('\${{ steps.$id.outputs.store-name }}');
+        }
+      } else if (uses == _store) {
+        final String key = step['with']?['name'] as String? ?? '';
+        if (!vendoredNames.contains(key)) {
+          yield _StoreStep(
+            step,
+            key,
+            step['with']?['mode'] as String?,
+            profile,
+          );
+        }
+      } else {
+        final YamlMap action = actionYaml(uses);
+        for (final YamlMap inner in actionDirectSteps(
+          uses,
+          step['with']?['mode'] as String?,
+        )) {
+          if (inner['uses'] == _vendored &&
+              id != null &&
+              action['outputs']?['kit-name']?['value'] ==
+                  '\${{ steps.${inner['id']}.outputs.store-name }}') {
+            vendoredNames.add('\${{ steps.$id.outputs.kit-name }}');
+          }
+          if (inner['uses'] != _store) continue;
+          // restore 在动作内、save 在 job 内。步骤 id 只在自己的作用域可见。
+          if (inner['with']?['mode'] != 'restore' ||
+              inner['with']?['name'] != r'${{ inputs.store-name }}' ||
+              inner['id'] == null ||
+              action['outputs']?['hit']?['value'] !=
+                  '\${{ steps.${inner['id']}.outputs.hit }}') {
+            throw StateError(
+              '$where：$uses 必须原样传入 store-name 并导出 restore 的 hit',
+            );
+          }
+          yield _StoreStep(
+            step,
+            step['with']?['store-name'] as String? ?? '',
+            'restore',
+            profile,
+          );
+        }
+      }
     }
-    return null;
   }
 }
 
 class _StoreStep {
-  _StoreStep(this.step);
+  _StoreStep(this.step, this.rawName, this.mode, this.profile);
 
-  final _Step step;
+  final YamlMap step;
+  final String rawName;
+  final String? mode;
 
-  /// `with:` 下的 `name:`。step 自己的名字在首行 `- name:` 上，所以跳过首行；缩进随
-  /// workflow 不同（release.yml 八格、其余十格），不按固定缩进认。
-  String get rawName {
-    for (final String l in step.lines.skip(1)) {
-      final RegExpMatch? m = RegExp(r'^\s+name:\s*(.+)$').firstMatch(l);
-      if (m != null) return m.group(1)!.trim();
+  final String? profile;
+
+  // 只接受同一件的 release / debug 两个真实输出。按入口求值，避免把
+  // PR 的 debug restore 与 release save 误配成同一个生产者。
+  String? get key {
+    const String prefix = 'steps.native_store.outputs.';
+    const String branch = "inputs.mode == 'release' && ";
+    if (!rawName.startsWith(r'${{ ') || !rawName.endsWith(' }}')) return null;
+    final String expr = rawName.substring(4, rawName.length - 3);
+    String? output(String value) {
+      if (!value.startsWith(prefix)) return null;
+      final String key = value.substring(prefix.length);
+      return RegExp(r'^[a-z0-9_]+$').hasMatch(key) ? key : null;
     }
-    return '<no name>';
-  }
 
-  String? get key => _storeName.firstMatch(rawName)?.group(1);
-
-  String? get mode {
-    for (final String l in step.lines) {
-      final RegExpMatch? m = RegExp(r'^\s+mode:\s*(\w+)\s*$').firstMatch(l);
-      if (m != null) return m.group(1);
+    if (!expr.startsWith(branch)) return output(expr);
+    final List<String> choices = expr.substring(branch.length).split(' || ');
+    if (choices.length != 2) return null;
+    final String? release = output(choices.first);
+    final String? debug = output(choices.last);
+    if (release == null ||
+        !release.endsWith('_release') ||
+        debug != release.replaceFirst(RegExp(r'_release$'), '_debug')) {
+      return null;
     }
-    return null;
+    return switch (profile) {
+      'release' => release,
+      'pr' => debug,
+      _ => null,
+    };
   }
 }

@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/native_registry.dart';
 import '../helpers/source_guard.dart';
+import '../helpers/workflow_yaml.dart';
 
 /// 守卫：原生库登记表 `native/crates.json` 是「有哪些原生库、各平台要不要、缺了怎么办」的唯一来源，
 /// 所有接线都与它一致。取代了以前逐 crate 复制、逐条钉接线点的 fushi_{compute,corpus,music,rwkv}
@@ -21,12 +22,12 @@ import '../helpers/source_guard.dart';
 ///   阶段（`fushi/ios/check_native_libs.sh`）、`tool/native_libs.ps1`、`tool/bootstrap.sh`、dist worker、
 ///   原生产物库命名（names.sh）、Linux app 出包核对（`tool/linux/build_bundle.sh`）、无头服务端 bundle
 ///   （`packages/fushi_server/tool/build_linux_bundle.sh`）、Android gradle（jniLibs 与缺库检查）、CI 的
-///   Android 备库 action（`.github/actions/android-native-libs`）与主机测试库 action
-///   （`.github/actions/host-test-libs`）。缺库语义（always / release / optional）
+///   桌面备库动作（setup-fushi-native）、Android 备库动作（android-native-libs）与主机测试库动作
+///   （host-test-libs）。缺库语义（always / release / optional）
 ///   的定义只有一处（`tool/native_crates.py` 的 `REQUIRED_MODES`），「哪个库必需」只写在登记表里：带 Dart
 ///   绑定包的 Rust 库没有 Dart 回退，只能是 always（登记表加载期校验），Debug 构建缺库同样失败。
 /// - **还在手写、由这里逐项对照登记表**：iOS 伞形 crate 的依赖段与 `extern crate`、CI workflow 的构建
-///   与出包核对、构建桌面 app 的 job 备库（跑测试的 job 与 Android 构建已经只用上面两个 action）。
+///   与出包核对（按照调用入口分别验证 PR 和发布模式）。
 /// - **手写接线整体只减不增**：`native/crates_wiring_baseline.json`（逐 crate 复制的脚本 / action / workflow
 ///   的清单、点名两个以上原生库的文件及其点名集合、verify_abi.sh 调用点数）由 `tool/native_crates.py check`
 ///   与实际扫描逐项比对，多一个就红。新增 crate 不能再抄一份 CI 块 / 构建脚本，只能先把那一处改成读登记表。
@@ -75,6 +76,15 @@ void main() {
         f.readAsStringSync().replaceAll('\r\n', '\n'),
       ),
   };
+
+  final Map<String, Map<String, NativeWorkflowJob>> entries =
+      <String, Map<String, NativeWorkflowJob>>{
+        for (final String file in workflows.keys)
+          if (!isBuildWorkflow(file)) file: nativeWorkflowJobs(file),
+      };
+  final Iterable<NativeWorkflowJob> allJobs = entries.values.expand(
+    (Map<String, NativeWorkflowJob> jobs) => jobs.values,
+  );
 
   test('登记表的规模哨兵', () {
     expect(crates.length, greaterThanOrEqualTo(10));
@@ -176,6 +186,7 @@ void main() {
       'fushi/ios/check_native_libs.sh',
       'native/fushi_native_libs.cmake',
       '.github/actions/android-native-libs/action.yml',
+      '.github/actions/setup-fushi-native/action.yml',
       'fushi/android/app/build.gradle',
     ]) {
       test(rel, () {
@@ -577,23 +588,21 @@ void main() {
   });
 
   test('crate 外的 #[path] 源码都列进登记表 external_sources（BUG-4988）', () {
-    final RegExp pathAttr = RegExp(r'#\[path\s*=\s*"([^"]+)"\s*\]');
+    final RegExp pathAttr = RegExp(r'#\[path\s*=\s*"[^"]+"\s*\]');
     final List<String> missing = <String>[];
     int externalSeen = 0;
     for (final _Crate c in crates.where((_Crate c) => c.language == 'rust')) {
       final Directory crateDir = Directory(p.join(repo, 'native', c.name));
       final Directory src = Directory(p.join(crateDir.path, 'src'));
       if (!src.existsSync()) continue;
-      for (final File rs
-          in src
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.rs'))) {
-        for (final RegExpMatch m in pathAttr.allMatches(
+      for (final File rs in src.listSync(recursive: true).whereType<File>()) {
+        if (!rs.path.endsWith('.rs')) continue;
+        for (final RegExpMatch match in pathAttr.allMatches(
           rs.readAsStringSync(),
         )) {
+          final String attribute = match[0]!;
           final String target = p.normalize(
-            p.join(p.dirname(rs.path), m.group(1)!),
+            p.join(p.dirname(rs.path), attribute.split('"')[1]),
           );
           if (p.isWithin(crateDir.path, target)) continue;
           externalSeen++;
@@ -788,49 +797,77 @@ void main() {
       r'|comprehensive-test\.sh --platform=android'
       r'|gradlew\S*\s+(?:\S+\s+)*:app:(?:assemble|bundle)',
     );
-    bool provides(String job, _Crate c, String platform) {
-      if (platform == 'android') {
-        return job.contains('uses: ./.github/actions/android-native-libs\n') ||
-            job.contains('native/${c.name}/${c.build['android']}');
-      }
-      return job.contains('native/${c.name}/${c.build[platform]}');
+    bool buildsAndroid(YamlMap step) {
+      final String command =
+          (step['run'] ?? step['with']?['script'] ?? '') as String;
+      return androidBuild.hasMatch(maskHashComments(command));
     }
 
     final Set<String> seen = <String>{};
-    for (final MapEntry<String, String> wf in workflows.entries) {
-      for (final MapEntry<String, String> job in workflowJobs(
-        wf.value,
-      ).entries) {
-        final Set<String> platforms = <String>{
-          ...nativeAppBuildPlatforms(
-            job.value,
-          ).intersection(<String>{'windows', 'macos'}),
-          if (androidBuild.hasMatch(job.value)) 'android',
-        };
-        for (final String platform in platforms) {
-          final String id = '${wf.key}/${job.key}：$platform';
-          seen.add(id);
-          test(id, () {
-            final List<String> missing = <String>[
-              for (final _Crate c in onPlatform(platform))
-                if (c.language == 'rust' &&
-                    c.platform(platform)!.required == 'always' &&
-                    (platform == 'android' ||
-                        c.platform(platform)!.bundledBy == 'app') &&
-                    !provides(job.value, c, platform))
-                  c.name,
-            ];
+    for (final NativeWorkflowJob job in allJobs) {
+      final Set<String> platforms = <String>{
+        ...nativeAppBuildPlatforms(
+          job.runs,
+        ).intersection(<String>{'windows', 'macos'}),
+        if (job.steps.any(buildsAndroid)) 'android',
+      };
+      for (final String platform in platforms) {
+        final String id = '${job.file}/${job.id}：$platform';
+        seen.add(id);
+        test(id, () {
+          final bool android = platform == 'android';
+          final YamlMap setup = job
+              .uses(android ? 'android-native-libs' : 'setup-fushi-native')
+              .single;
+          if (android) {
+            final Set<String> abis = (setup['with']['abis'] as String)
+                .split(RegExp(r'\s+'))
+                .toSet();
+            expect(abis, switch (job.file) {
+              'release.yml' => <String>{'armeabi-v7a', 'arm64-v8a', 'x86_64'},
+              'main.yml' => <String>{'arm64-v8a'},
+              'build-multiplatform.yml' => <String>{'x86_64'},
+              _ => isNotEmpty,
+            }, reason: id);
+          } else {
+            expect(setup['with']['platform'], platform, reason: id);
             expect(
-              missing,
-              isEmpty,
-              reason:
-                  '$id 构建 app，但没备登记表里 $platform 上必需的 $missing：'
-                  '构建会在缺库检查上失败。Android 用 '
-                  '`uses: ./.github/actions/android-native-libs`（读登记表），'
-                  '桌面跑 native/<crate>/<登记表 build.$platform>。',
+              setup['with']['p2p-hit'],
+              r'${{ steps.p2p_store.outputs.hit }}',
+              reason: id,
             );
+          }
+          final int firstBuild = job.steps.indexWhere((YamlMap step) {
+            final String run = maskHashComments(step['run'] as String? ?? '');
+            return android
+                ? buildsAndroid(step)
+                : nativeAppBuildPlatforms(run).contains(platform);
           });
-        }
+          expect(
+            job.steps.indexOf(setup),
+            lessThan(firstBuild),
+            reason: '$id 必须先备库再构建应用',
+          );
+          final Set<String> built = job.registryBuilds(repo);
+          final List<String> missing = <String>[
+            for (final _Crate c in onPlatform(platform))
+              if (c.language == 'rust' &&
+                  c.platform(platform)!.required == 'always' &&
+                  (platform == 'android' ||
+                      c.platform(platform)!.bundledBy == 'app') &&
+                  !built.contains(c.name))
+                c.name,
+          ];
+          expect(
+            missing,
+            isEmpty,
+            reason:
+                '$id 构建 app，但没备登记表里 $platform 上必需的 $missing：'
+                '构建会在缺库检查上失败。Android 用 '
+                '`uses: ./.github/actions/android-native-libs`（读登记表），'
+                '桌面用 setup-fushi-native 按 --host-build $platform 备库。',
+          );
+        });
       }
     }
     test('规模哨兵：找到了各条构建 app 的 job', () {
@@ -847,77 +884,161 @@ void main() {
         ]),
       );
     });
-    test('android-native-libs 的清单取自登记表，缺产物即失败', () {
-      final String action = maskHashComments(
-        read('.github/actions/android-native-libs/action.yml'),
-      );
-      expect(
-        action,
-        contains(
-          r'crates="$(python3 tool/native_crates.py list --android-local)"',
-        ),
-      );
-      expect(
-        action,
-        contains(
-          r'bash "native/$crate/$script" "$ANDROID_NDK_LATEST_HOME" "${need[@]}"',
-        ),
-      );
-      expect(action, contains('Missing Android library'));
-      expect(
-        action,
-        contains(r'bash "native/$crate/verify_abi.sh" "$so" "$nm_bin"'),
-      );
-    });
+    for (final String name in <String>[
+      'setup-fushi-native',
+      'android-native-libs',
+    ]) {
+      test('$name 按登记表备发布库，缺产物或 ABI 核对失败必须报错', () {
+        final List<YamlMap> steps = actionDirectSteps(
+          './.github/actions/$name',
+          null,
+        );
+        final YamlMap rust = steps.singleWhere(
+          (YamlMap step) =>
+              step['uses'] == './.github/actions/setup-fushi-rust',
+        );
+        final YamlMap build = steps.singleWhere(
+          (YamlMap step) =>
+              (step['run'] as String? ?? '').contains('build-env'),
+        );
+        expect(steps.indexOf(rust), lessThan(steps.indexOf(build)));
+        expect(
+          build['env']['RUSTUP_TOOLCHAIN'],
+          '\${{ steps.${rust['id']}.outputs.toolchain }}',
+        );
+        final String run = maskHashComments(build['run'] as String);
+        expect(run, contains(r'build-env "$crate" --release'));
+        expect(run, isNot(contains('--with-id-audit-variant')));
+        expect(run, contains(r'exit "$failed"'));
+        if (name == 'android-native-libs') {
+          expect(build['env']['ANDROID_ABIS'], r'${{ inputs.abis }}');
+          expect(
+            run,
+            matches(
+              RegExp(
+                r'fi\s+for abi in \$ANDROID_ABIS; do\s+so="native/\$crate/prebuilt/android/\$abi/\$artifact"',
+              ),
+            ),
+            reason: '已恢复与现编的库都必须逐 ABI 核对',
+          );
+          for (final String command in <String>[
+            r'crates="$(python3 tool/native_crates.py list --android-local)"',
+            r'get "$crate" build.android',
+            r'env $settings bash "native/$crate/$script" "$ANDROID_NDK_LATEST_HOME" "${need[@]}"',
+            'Missing Android library',
+            r'arm64-v8a) want=AArch64',
+            r'armeabi-v7a) want=ARM',
+            r'x86_64) want=X86-64',
+            r'readelf -h "$so"',
+            r'[[ "$machine" != *"$want"* ]]',
+            r'if ! bash "native/$crate/verify_abi.sh" "$so" "$nm_bin"; then',
+          ]) {
+            expect(run, contains(command));
+          }
+        } else {
+          final YamlMap plan = steps.singleWhere(
+            (YamlMap step) => step['id'] == 'plan',
+          );
+          expect(plan['env']['PLATFORM'], r'${{ inputs.platform }}');
+          expect(
+            maskHashComments(plan['run'] as String),
+            contains(r'list --host-build "$PLATFORM"'),
+          );
+          expect(build['env']['CRATES'], r'${{ steps.plan.outputs.crates }}');
+          expect(build['env']['PLATFORM'], r'${{ inputs.platform }}');
+          expect(build['env']['P2P_HIT'], r'${{ inputs.p2p-hit }}');
+          for (final String command in <String>[
+            r'for crate in $CRATES',
+            r'get "$crate" "build.$PLATFORM"',
+            r'host-local-libs "$PLATFORM" "$crate"',
+            r'windows) cmd=(powershell -NoProfile -ExecutionPolicy Bypass -File "native/$crate/$script")',
+            r'macos) cmd=(bash "native/$crate/$script")',
+            r'env $settings "${cmd[@]}"',
+            r'if [ ! -s "$plain" ]',
+            r'bash "native/$crate/verify_abi.sh" "$plain" nm',
+            r'echo "${prefix}_LIB=$path" >> "$GITHUB_ENV"',
+          ]) {
+            expect(run, contains(command));
+          }
+        }
+      });
+    }
   });
 
-  group('CI：出包的 workflow 编每个 always 库并核对它在包里', () {
-    final Map<String, String> wf = <String, String>{
-      for (final String name in <String>[
-        'build-multiplatform.yml',
-        'release-desktop.yml',
-        'release.yml',
-        'release-server.yml',
-      ])
-        name: workflows[name]!,
-    };
-    for (final _Crate c in crates.where((_Crate c) => c.language == 'rust')) {
-      final _Platform? win = c.platform('windows');
-      final _Platform? mac = c.platform('macos');
-      final _Platform? android = c.platform('android');
-      final _Platform? ios = c.platform('ios');
-      if (win?.required == 'always' && win?.bundledBy == 'app') {
-        test('${c.name}：Windows', () {
-          for (final String name in <String>[
-            'build-multiplatform.yml',
-            'release-desktop.yml',
-          ]) {
-            expect(
-              wf[name],
-              contains('native/${c.name}/build_windows_dll.ps1'),
-              reason: name,
-            );
-            expect(
-              wf[name],
-              contains('\\${win!.artifact}'),
-              reason: '$name 没核对包里的 ${win.artifact}',
-            );
-          }
-        });
+  group('CI：核对包里的每个 always 库及其符号', () {
+    const List<String> desktop = <String>[
+      'build-multiplatform.yml',
+      'release-desktop.yml',
+    ];
+    test('Windows：PR 与发布包都检查登记表中的桌面 DLL', () {
+      for (final String name in desktop) {
+        final String run = maskHashComments(
+          entries[name]!['windows']!.steps.stepRun(
+            'Verify native libraries in the Windows bundle',
+          ),
+        );
+        for (final String command in <String>[
+          r'fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION',
+          r'python tool/native_crates.py list --host-build windows',
+          r'$crates.Count -eq 0',
+          r'foreach ($crate in $crates)',
+          r'get $crate platforms.windows.artifact',
+          r'$dll = Join-Path $bundle $artifact',
+          r'Test-Path -LiteralPath $dll -PathType Leaf',
+          r'$missing += $dll',
+          r'if ($missing.Count -gt 0) { throw',
+        ]) {
+          expect(run, contains(command), reason: name);
+        }
       }
+    });
+    test('Android：所有含 Flutter 的 ABI 都有登记表中的每个必需库（含源码构建的库）', () {
+      final List<String> required = nativeCrates(repo, <String>[
+        'list',
+        '--platform',
+        'android',
+        '--required',
+        'always',
+      ]);
+      expect(required.toSet(), <String>{
+        for (final _Crate c in onPlatform('android'))
+          if (c.platform('android')!.required == 'always') c.name,
+      });
+      expect(required, contains('fushi_aacs'));
+      final YamlMap check = entries['release.yml']!['build']!.steps.namedStep(
+        'Verify native libraries in every APK ABI',
+      );
+      expect(check['working-directory'], 'fushi');
+      final String run = maskHashComments(check['run'] as String);
+      for (final String command in <String>[
+        r'apks=(build/release-artifacts/fushi-*.apk)',
+        r'if [ "${#apks[@]}" -eq 0 ]; then',
+        r'python3 ../tool/native_crates.py list --platform android --required always',
+        r'test -n "$crates"',
+        r'for crate in $crates; do',
+        r'get "$crate" platforms.android.artifact',
+        r'artifacts+=("$artifact")',
+        r'for apk in "${apks[@]}"; do',
+        r'listing="$(unzip -Z1 "$apk")"',
+        r'libflutter\.so$',
+        r'if [ -z "$abis" ]; then',
+        r'for abi in $abis; do',
+        r'for artifact in "${artifacts[@]}"; do',
+        r'if ! grep -Fqx "lib/$abi/$artifact" <<< "$listing"; then',
+        'failed=1',
+        r'exit "$failed"',
+      ]) {
+        expect(run, contains(command));
+      }
+    });
+    for (final _Crate c in crates.where((_Crate c) => c.language == 'rust')) {
+      final _Platform? mac = c.platform('macos');
+      final _Platform? ios = c.platform('ios');
       if (mac?.required == 'always' && mac?.bundledBy == 'app') {
         test('${c.name}：macOS', () {
-          for (final String name in <String>[
-            'build-multiplatform.yml',
-            'release-desktop.yml',
-          ]) {
+          for (final String name in desktop) {
             expect(
-              wf[name],
-              contains('native/${c.name}/build_macos_dylib.sh'),
-              reason: name,
-            );
-            expect(
-              wf[name],
+              entries[name]!['macos']!.runs,
               contains('Contents/Frameworks/${mac!.artifact}'),
               reason: name,
             );
@@ -925,32 +1046,29 @@ void main() {
         });
       }
       if (mac?.bundledBy == 'app' && c.dartPackage != null) {
-        // 出包后对 .app 里的那份做导出符号核对：PR 门核对 "$bin"，发布核对 "$runner"。
         test('${c.name}：macOS 包里那份的导出符号核对', () {
-          final String call =
-              'native/${RegExp.escape(c.name)}/verify_abi\\.sh"?(?: --no-plugin)? ';
-          expect(
-            RegExp(
-              '$call"\\\$bin" nm',
-            ).hasMatch(wf['build-multiplatform.yml']!),
-            isTrue,
-            reason:
-                'build-multiplatform.yml 没对包里的 ${mac!.artifact} 跑 verify_abi.sh',
+          final RegExp verify = RegExp(
+            'native/${RegExp.escape(c.name)}'
+            r'/verify_abi\.sh(?: --no-plugin)? "\$dylib" nm',
           );
-          expect(
-            RegExp('$call"\\\$runner" nm').hasMatch(wf['release-desktop.yml']!),
-            isTrue,
-            reason: 'release-desktop.yml 没对包里的 ${mac.artifact} 跑 verify_abi.sh',
-          );
-        });
-      }
-      if (android != null && android.required == 'always') {
-        test('${c.name}：Android', () {
-          expect(
-            wf['release.yml'],
-            contains('native/${c.name}/build_android_so.sh'),
-          );
-          expect(wf['release.yml'], contains('lib/\$abi/${android.artifact}'));
+          for (final String name in desktop) {
+            final NativeWorkflowJob job = entries[name]!['macos']!;
+            final String assignment =
+                r'dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/'
+                '${mac!.artifact}"';
+            expect(
+              job.steps.any((YamlMap step) {
+                final String run = maskHashComments(
+                  step['run'] as String? ?? '',
+                );
+                final int path = run.indexOf(assignment);
+                return path >= 0 &&
+                    verify.hasMatch(run.substring(path + assignment.length));
+              }),
+              isTrue,
+              reason: '$name 没对包里的 ${mac.artifact} 跑 verify_abi.sh',
+            );
+          }
         });
       }
       if (ios?.via != null && c.dartPackage != null) {
@@ -958,7 +1076,7 @@ void main() {
           expect(
             RegExp(
               'native/${c.name}/verify_abi\\.sh(?: --no-plugin)? fushi/build/ios/iphoneos/Runner\\.app/Runner nm',
-            ).hasMatch(wf['release-desktop.yml']!),
+            ).hasMatch(entries['release-desktop.yml']!['ios']!.runs),
             isTrue,
             reason: 'release-desktop.yml 没核对 iOS Runner 里 ${c.name} 的符号',
           );
@@ -971,9 +1089,9 @@ void main() {
     // 服务端随包的原生库是登记表的 `server` 列（app 的子集）。bundle 脚本读登记表；
     // workflow 里逐 crate 的步骤还是手写，这里按登记表对照。
     final String linuxServer =
-        workflowJobs(workflows['build-multiplatform.yml']!)['linux-server'] ??
-        '';
-    final String releaseServer = workflows['release-server.yml']!;
+        entries['build-multiplatform.yml']!['linux-server']!.references;
+    final Map<String, NativeWorkflowJob> releaseServer =
+        entries['release-server.yml']!;
     test('前置：找到 linux-server job', () => expect(linuxServer, isNotEmpty));
     for (final _Crate c in serverLibs) {
       final _Platform linux = c.platform('linux')!;
@@ -993,18 +1111,18 @@ void main() {
       if (c.language != 'rust') continue;
       test('${c.name}：release-server.yml 的 Linux / Windows 包都编它并带上', () {
         expect(
-          releaseServer,
+          releaseServer['linux']!.runs,
           contains(
             'packages/fushi_server/tool/build_linux_bundle.sh rust ${c.name}',
           ),
         );
         final _Platform win = c.platform('windows')!;
         expect(
-          releaseServer,
+          releaseServer['windows']!.runs,
           contains('native/${c.name}/build_windows_dll.ps1'),
         );
         expect(
-          releaseServer,
+          releaseServer['windows']!.runs,
           contains(
             'Copy-Item native/${c.name}/prebuilt/windows-x64/${win.artifact} \$lib -Force',
           ),
@@ -1085,93 +1203,81 @@ void main() {
     final RegExp testCommand = RegExp(
       r'flutter_test_failures\.dart|\bflutter test\b',
     );
-    final RegExp useAction = RegExp(
-      r'uses: \./\.github/actions/host-test-libs\n'
-      r'(?:[ \t]+with:\n((?:[ \t]+[a-z-]+:[^\n]*\n)+))?',
-    );
-    Map<String, String> inputsOf(RegExpMatch use) => <String, String>{
-      for (final RegExpMatch m in RegExp(
-        r"^[ \t]+([a-z-]+):[ \t]*'?([^'\n]*?)'?[ \t]*$",
-        multiLine: true,
-      ).allMatches(use.group(1) ?? ''))
-        m.group(1)!: m.group(2)!,
-    };
-    bool pointsAt(String job, _Crate c) =>
-        RegExp('\\b${c.envPrefix}_LIB\\b').hasMatch(job);
+    bool pointsAt(NativeWorkflowJob job, _Crate c) =>
+        RegExp('\\b${c.envPrefix}_LIB\\b').hasMatch(job.references);
 
     final Set<String> seen = <String>{};
-    for (final MapEntry<String, String> wf in workflows.entries) {
-      final Map<String, String> jobs = workflowJobs(wf.value);
-      for (final MapEntry<String, String> job in jobs.entries) {
-        if (!testCommand.hasMatch(job.value)) continue;
-        final String id = '${wf.key}/${job.key}';
-        seen.add(id);
-        final List<RegExpMatch> uses = useAction.allMatches(job.value).toList();
-        if (_bundledLibTestJobs.contains(id)) {
-          test('$id：测随包产物，<CRATE>_LIB 指向 bundle 里的库', () {
-            expect(uses, isEmpty, reason: '$id 测的是随包的库，不该再另编一份测试库');
-            expect(
-              <String>[
-                for (final _Crate c in hostTest)
-                  if (c.server && !pointsAt(job.value, c)) c.name,
-              ],
-              isEmpty,
-              reason: '$id 没把这些服务端主机测试库的 <CRATE>_LIB 指向随包产物',
-            );
-          });
-          continue;
-        }
-        test(id, () {
-          expect(
-            uses,
-            hasLength(1),
-            reason:
-                '$id 跑 flutter test，必须正好用一次 '
-                '`uses: ./.github/actions/host-test-libs`（读登记表备库并导出 <CRATE>_LIB）',
-          );
-          expect(
-            uses.single.start,
-            lessThan(testCommand.firstMatch(job.value)!.start),
-            reason: '$id：库必须在第一条测试命令之前备好',
-          );
-          final Map<String, String> inputs = inputsOf(uses.single);
-          expect(
-            inputs['server'] == 'true',
-            _serverTestJobs.contains(id),
-            reason: "$id：只有只测无头服务端的 job 带 server: 'true'",
-          );
+    for (final NativeWorkflowJob job in allJobs) {
+      final int firstTest = job.steps.indexWhere(
+        (YamlMap step) => testCommand.hasMatch(
+          maskHashComments(step['run'] as String? ?? ''),
+        ),
+      );
+      if (firstTest < 0) continue;
+      final String id = '${job.file}/${job.id}';
+      seen.add(id);
+      final List<YamlMap> uses = job.uses('host-test-libs').toList();
+      if (_bundledLibTestJobs.contains(id)) {
+        test('$id：测随包产物，<CRATE>_LIB 指向 bundle 里的库', () {
+          expect(uses, isEmpty, reason: '$id 测的是随包的库，不该再另编一份测试库');
           expect(
             <String>[
               for (final _Crate c in hostTest)
-                if (pointsAt(job.value, c)) c.name,
+                if (c.server && !pointsAt(job, c)) c.name,
             ],
             isEmpty,
-            reason: '$id 手写了 <CRATE>_LIB：环境变量由 host-test-libs 读登记表导出，job 里不再写',
-          );
-          final String? artifact = inputs['from-artifact'];
-          if (artifact == null) return;
-          // 只下载的 job：同一条 workflow 里得有一个用同一个 action、同样的 server 取值上传这份
-          // artifact 的 job，并且排在本 job 的 needs 里（否则下载到的是空的 / 别的库集合）。
-          final List<String> producers = <String>[
-            for (final MapEntry<String, String> other in jobs.entries)
-              for (final RegExpMatch use in useAction.allMatches(other.value))
-                if (inputsOf(use)['upload-artifact'] == artifact &&
-                    (inputsOf(use)['server'] == 'true') ==
-                        (inputs['server'] == 'true'))
-                  other.key,
-          ];
-          expect(producers, hasLength(1), reason: '$id 下载 $artifact');
-          final RegExpMatch? needs = RegExp(
-            r'^    needs:[ \t]*\[([^\]\n]*)\]',
-            multiLine: true,
-          ).firstMatch(job.value);
-          expect(
-            (needs?.group(1) ?? '').split(',').map((String s) => s.trim()),
-            contains(producers.single),
-            reason: '$id 下载 $artifact，needs 里却没有上传它的 ${producers.single}',
+            reason: '$id 没把这些服务端主机测试库的 <CRATE>_LIB 指向随包产物',
           );
         });
+        continue;
       }
+      test(id, () {
+        expect(
+          uses,
+          hasLength(1),
+          reason:
+              '$id 跑 flutter test，必须正好用一次 '
+              '`uses: ./.github/actions/host-test-libs`（读登记表备库并导出 <CRATE>_LIB）',
+        );
+        expect(
+          job.steps.indexOf(uses.single),
+          lessThan(firstTest),
+          reason: '$id：库必须在第一条测试命令之前备好',
+        );
+        final Map<Object?, Object?> inputs =
+            uses.single['with'] as YamlMap? ?? const <Object?, Object?>{};
+        expect(
+          inputs['server'] == 'true',
+          _serverTestJobs.contains(id),
+          reason: "$id：只有只测无头服务端的 job 带 server: 'true'",
+        );
+        expect(
+          <String>[
+            for (final _Crate c in hostTest)
+              if (pointsAt(job, c)) c.name,
+          ],
+          isEmpty,
+          reason: '$id 手写了 <CRATE>_LIB：环境变量由 host-test-libs 读登记表导出，job 里不再写',
+        );
+        final String? artifact = inputs['from-artifact'] as String?;
+        if (artifact == null) return;
+        // 只下载的 job：同一条 workflow 里得有一个用同一个 action、同样的 server 取值上传这份
+        // artifact 的 job，并且排在本 job 的 needs 里（否则下载到的是空的 / 别的库集合）。
+        final List<String> producers = <String>[
+          for (final NativeWorkflowJob other in entries[job.file]!.values)
+            for (final YamlMap use in other.uses('host-test-libs'))
+              if (use['with']?['upload-artifact'] == artifact &&
+                  (use['with']?['server'] == 'true') ==
+                      (inputs['server'] == 'true'))
+                other.id,
+        ];
+        expect(producers, hasLength(1), reason: '$id 下载 $artifact');
+        expect(
+          job.caller['needs'] as YamlList,
+          contains(producers.single),
+          reason: '$id 下载 $artifact，needs 里却没有上传它的 ${producers.single}',
+        );
+      });
     }
     test('规模哨兵：找到了各条跑测试的 job，点名的 job 都还在', () {
       expect(
@@ -1193,25 +1299,21 @@ void main() {
       // 通道），id_audit 的 crate 还多一份带审计的。同一个 job 之后再打桌面包 / 服务端 bundle，就会把
       // 测试 feature 带进发布产物（verify_abi.sh 会拦，但那是事后）。出包的 job 走各自的发布构建步骤。
       int users = 0;
-      for (final MapEntry<String, String> wf in workflows.entries) {
-        for (final MapEntry<String, String> job in workflowJobs(
-          wf.value,
-        ).entries) {
-          if (!useAction.hasMatch(job.value)) continue;
-          users++;
-          final String id = '${wf.key}/${job.key}';
-          expect(nativeAppBuildPlatforms(job.value), isEmpty, reason: id);
-          expect(
-            job.value,
-            isNot(contains('build_linux_bundle.sh')),
-            reason: id,
-          );
-          expect(
-            wf.key,
-            isNot(anyOf('release-desktop.yml', 'release-server.yml')),
-            reason: id,
-          );
-        }
+      for (final NativeWorkflowJob job in allJobs) {
+        if (job.uses('host-test-libs').isEmpty) continue;
+        users++;
+        final String id = '${job.file}/${job.id}';
+        expect(nativeAppBuildPlatforms(job.runs), isEmpty, reason: id);
+        expect(
+          job.references,
+          isNot(contains('build_linux_bundle.sh')),
+          reason: id,
+        );
+        expect(
+          job.file,
+          isNot(anyOf('release-desktop.yml', 'release-server.yml')),
+          reason: id,
+        );
       }
       expect(users, greaterThanOrEqualTo(8));
     });
@@ -1260,31 +1362,24 @@ void main() {
       );
     });
     test('产物级核对在备库之后、导出环境变量之前，生产者与消费者 job 都跑', () {
-      // 核对步骤没有 if：自己编的 job 核对刚编出的库，from-artifact 的 job 核对下载到的库。
-      final List<String> steps = read(
-        '.github/actions/host-test-libs/action.yml',
-      ).split(RegExp(r'\n    - name: '));
-      int indexOf(String name) =>
-          steps.indexWhere((String s) => s.startsWith(name));
-      final int build = indexOf('Build the host test libraries');
-      final int fetch = indexOf('Fetch the host test libraries');
-      final int verify = indexOf(
+      final List<YamlMap> steps = actionDirectSteps(
+        './.github/actions/host-test-libs',
+        null,
+      );
+      final int build = steps.stepIndex('Build the host test libraries');
+      final int fetch = steps.stepIndex('Fetch the host test libraries');
+      final int verify = steps.stepIndex(
         'Verify the test features of the host test libraries',
       );
-      final int export = indexOf('Point the tests at the libraries');
+      final int export = steps.stepIndex('Point the tests at the libraries');
       expect(build, greaterThan(0));
       expect(fetch, greaterThan(build));
       expect(verify, greaterThan(fetch));
       expect(export, greaterThan(verify));
-      // 条件只写先后依赖（备库那一步成功），不按 job 种类（inputs.*）挑：两种 job 都跑。
-      final RegExpMatch? verifyIf = RegExp(
-        r'^\s+if:\s*(.+)$',
-        multiLine: true,
-      ).firstMatch(maskHashComments(steps[verify]));
-      expect(verifyIf, isNotNull, reason: '核对步骤要点名它核对的库从哪来');
-      expect(verifyIf!.group(1), isNot(contains('inputs.')));
+      final String verifyIf = steps[verify]['if'] as String;
+      expect(verifyIf, isNot(contains('inputs.')));
       expect(
-        verifyIf.group(1),
+        verifyIf,
         allOf(
           contains("steps.build.outcome == 'success'"),
           contains("steps.fetch.outcome == 'success'"),
@@ -1399,32 +1494,29 @@ void main() {
     // 逐 crate 的 setup-fushi-<crate> 只留给出桌面 / 服务端发布包的 job 与 crate 自己的 native-*-gate；
     // 在已经按登记表备库的 job 里再用它，就是同一个库的第二条备库路径（两边的构建参数、导出的环境
     // 变量各管各的，后跑的那条悄悄赢）。
-    final RegExp registryAction = RegExp(
-      r'uses: \./\.github/actions/(host-test-libs|android-native-libs)\n',
-    );
-    final RegExp setupAction = RegExp(
-      r'uses: \./\.github/actions/(setup-fushi-[a-z0-9-]+)\n',
-    );
     int registryJobs = 0;
     final Set<String> used = <String>{};
-    for (final MapEntry<String, String> wf in workflows.entries) {
-      for (final RegExpMatch m in setupAction.allMatches(wf.value)) {
-        used.add(m.group(1)!);
+    for (final NativeWorkflowJob job in allJobs) {
+      final Set<String> setup = <String>{
+        for (final String uses
+            in job.steps
+                .map((YamlMap step) => step['uses'])
+                .whereType<String>())
+          if (uses.startsWith('./.github/actions/setup-fushi-'))
+            p.posix.basename(uses),
+      };
+      used.addAll(setup);
+      if (job.uses('host-test-libs').isEmpty &&
+          job.uses('android-native-libs').isEmpty) {
+        continue;
       }
-      for (final MapEntry<String, String> job in workflowJobs(
-        wf.value,
-      ).entries) {
-        if (!registryAction.hasMatch(job.value)) continue;
-        registryJobs++;
-        expect(
-          <String>[
-            for (final RegExpMatch m in setupAction.allMatches(job.value))
-              m.group(1)!,
-          ],
-          isEmpty,
-          reason: '${wf.key}/${job.key} 已经按登记表备库，不再用逐 crate 的 setup action',
-        );
-      }
+      registryJobs++;
+      // SDK 安装与逐 crate 备库是两类操作。新增 setup 动作默认不能与按登记表备库并用。
+      expect(
+        setup.difference(<String>{'setup-fushi-flutter', 'setup-fushi-rust'}),
+        isEmpty,
+        reason: '${job.file}/${job.id} 已经按登记表备库，不再用逐 crate 的 setup action',
+      );
     }
     expect(registryJobs, greaterThanOrEqualTo(10));
     // 没有任何 workflow 在用的 setup action 不留着（留着就会被当成可用的备库路径接回去）。
@@ -1460,14 +1552,17 @@ void main() {
       );
     });
     int filtered = 0;
-    for (final MapEntry<String, String> wf in workflows.entries) {
-      if (!readsNativeRegistry(wf.value, readers)) continue;
-      final List<List<String>> filters = workflowPathFilters(wf.value);
+    for (final String file in entries.keys) {
+      final String references = entries[file]!.values
+          .map((NativeWorkflowJob job) => job.references)
+          .join('\n');
+      if (!readsNativeRegistry(references, readers)) continue;
+      final List<List<String>> filters = workflowPathFilters(file);
       if (filters.isEmpty) continue;
       filtered++;
-      test(wf.key, () {
+      test(file, () {
         final Set<String> cmakeBuilds = nativeAppBuildPlatforms(
-          wf.value,
+          references,
         ).intersection(<String>{'windows', 'linux'});
         for (final List<String> filter in filters) {
           for (final String input in <String>[
@@ -1478,7 +1573,7 @@ void main() {
               githubPathFilterMatches(filter, input),
               isTrue,
               reason:
-                  '${wf.key} 读原生库登记表，但它的 paths 过滤不放行 $input：'
+                  '$file 读原生库登记表，但它的 paths 过滤不放行 $input：'
                   "加一行 - '$input'。",
             );
           }
@@ -1531,7 +1626,9 @@ void main() {
             ))
               pathFilterProbe(repo, rel),
         ];
-        final List<List<String>> filters = workflowPathFilters(gate);
+        final List<List<String>> filters = workflowPathFilters(
+          p.basename(gateRel),
+        );
         expect(filters, isNotEmpty, reason: '$gateRel 没有 paths 过滤');
         final List<String> missing = <String>[
           for (final List<String> filter in filters)

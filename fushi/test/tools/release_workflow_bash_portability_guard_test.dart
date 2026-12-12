@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 从当前 cwd 向上找含 .github/workflows/release-desktop.yml 的仓库根。
 Directory _repoRoot() {
   var dir = Directory.current;
@@ -50,7 +52,7 @@ void main() {
 
   test('release-desktop.yml 不得使用 bash4+ only 的 mapfile/readarray', () {
     expect(workflow.existsSync(), isTrue, reason: '缺 ${workflow.path}');
-    final content = workflow.readAsStringSync();
+    final content = workflowRuns('release-desktop.yml');
     final hits = _bashOnlyBuiltinRe
         .allMatches(content)
         .map((m) => m.group(0))
@@ -71,7 +73,7 @@ void main() {
     expect(workflow.existsSync(), isTrue, reason: '缺 ${workflow.path}');
     // 逐行剥掉 `#` 起的注释，只扫真正会执行的脚本正文。
     final hits = <String>[];
-    for (final rawLine in workflow.readAsLinesSync()) {
+    for (final rawLine in workflowRuns('release-desktop.yml').split('\n')) {
       final hashIdx = rawLine.indexOf('#');
       final code = hashIdx >= 0 ? rawLine.substring(0, hashIdx) : rawLine;
       if (_terminalTestEmitRe.hasMatch(code)) {
@@ -104,7 +106,7 @@ void main() {
     test('${wf.uri.pathSegments.last} 的 PLATFORM_ASSETS 重赋值前必须先判空（防 macOS '
         'bash 3.2 空数组 set -u 崩）', () {
       expect(wf.existsSync(), isTrue, reason: '缺 ${wf.path}');
-      final content = wf.readAsStringSync();
+      final content = workflowRuns(wf.uri.pathSegments.last);
       final reassigns = reassignRe.allMatches(content).toList();
       // 有 per-platform 过滤才需要守卫；无则跳过（不强制存在，避免过度耦合）。
       if (reassigns.isEmpty) return;

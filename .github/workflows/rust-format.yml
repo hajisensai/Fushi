@@ -16,6 +16,8 @@ on:
   pull_request:
     branches: ['main', 'develop']
     paths:
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/**.rs'
       - 'native/**Cargo.toml'
       - 'rustfmt.toml'
@@ -24,6 +26,8 @@ on:
   push:
     branches: ['develop']
     paths:
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/**.rs'
       - 'native/**Cargo.toml'
       - 'rustfmt.toml'
@@ -43,14 +47,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # Same toolchain pin as the native-*-gate workflows (Rust 1.95.0), so the
-      # gate and local `cargo fmt` agree on rustfmt's output.
+      # rustfmt is a component of the root rust-toolchain.toml.
       - name: Set up Rust (rustfmt only)
         if: ${{ success() }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: '1.95.0'
-          components: rustfmt
+        uses: ./.github/actions/setup-fushi-rust
       - name: Check rustfmt
         if: ${{ success() }}
         shell: bash
