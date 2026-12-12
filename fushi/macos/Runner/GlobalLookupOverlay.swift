@@ -223,6 +223,10 @@ final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
     case "gif": return "image/gif"
     case "webp": return "image/webp"
     case "svg": return "image/svg+xml"
+    // BUG-6052: sandboxed dictionary scripts load their own .js / .css from
+    // the hierarchical image://dict/<dict>/<path> resource root.
+    case "js", "mjs": return "text/javascript"
+    case "css": return "text/css"
     default: return "application/octet-stream"
     }
   }

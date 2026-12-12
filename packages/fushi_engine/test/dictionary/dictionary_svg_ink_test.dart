@@ -210,6 +210,42 @@ void main() {
       expect(identical(r.finish(css), css), isTrue);
     });
 
+    // BUG-6052：层级化资源根 image://dict/<词典>/<路径>。词典脚本以自己的 src 为基址
+    // 用相对路径加载同包资源，解析结果必须仍是同一本词典、同一棵资源树。
+    test('image://dict/<词典>/<路径>：层级化资源根，相对引用留在同一本词典', () {
+      final Uri script = Uri.parse(
+        'image://dict/${Uri.encodeComponent('ジーニアス 6/EJ')}/monokakido-search.js',
+      );
+      final DictionaryMediaRequest? r = parseDictionaryMediaUrl(script);
+      expect(r, isNotNull);
+      expect(r!.dictionary, 'ジーニアス 6/EJ');
+      expect(r.path, 'monokakido-search.js');
+      expect(r.isStylesheet, isFalse);
+      expect(r.contentType, 'application/javascript');
+
+      final DictionaryMediaRequest? shard = parseDictionaryMediaUrl(
+        script.resolve('monokakido-search/rows-3.js'),
+      );
+      expect(shard!.dictionary, 'ジーニアス 6/EJ');
+      expect(shard.path, 'monokakido-search/rows-3.js');
+
+      final DictionaryMediaRequest? up = parseDictionaryMediaUrl(
+        script.resolve('monokakido-search/search.js').resolve('../style.css'),
+      );
+      expect(up!.dictionary, 'ジーニアス 6/EJ');
+      expect(up.path, 'style.css');
+      expect(up.contentType, 'text/css');
+    });
+
+    test('image://dict/ 缺路径 / 越级 → null', () {
+      expect(parseDictionaryMediaUrl(Uri.parse('image://dict/D')), isNull);
+      expect(parseDictionaryMediaUrl(Uri.parse('image://dict/D/')), isNull);
+      expect(
+        parseDictionaryMediaUrl(Uri.parse('image://dict/D/a/%2E%2E/%2E%2E/x')),
+        isNull,
+      );
+    });
+
     test('缺字段 / 别的 scheme → null', () {
       expect(parseDictionaryMediaUrl(Uri.parse('image://?path=a.png')), isNull);
       expect(parseDictionaryMediaUrl(Uri.parse('http://x/a.png')), isNull);

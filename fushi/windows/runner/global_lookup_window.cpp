@@ -388,6 +388,10 @@ std::wstring MediaContentTypeHeader(const std::string& url) {
   if (ext == "gif") return L"Content-Type: image/gif";
   if (ext == "webp") return L"Content-Type: image/webp";
   if (ext == "svg") return L"Content-Type: image/svg+xml";
+  // BUG-6052: dictionary scripts in the sandbox load their own .js (and
+  // relative .css) from the hierarchical image://dict/<dict>/<path> root.
+  if (ext == "js" || ext == "mjs") return L"Content-Type: text/javascript";
+  if (ext == "css") return L"Content-Type: text/css";
   return L"Content-Type: application/octet-stream";
 }
 

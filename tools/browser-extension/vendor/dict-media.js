@@ -64,8 +64,47 @@ function rewriteDictionaryMediaPath(rawPath, dictName) {
     return `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(normalized)}${dictMediaInkQuery(normalized)}`;
 }
 
-function rewriteDictLinks(html, dictName) {
+/* BUG-6052：导入时被内联进 styles.css 的样式表（MDX 旁的散 css，弹窗给它加了作用域），
+   原生导入在 styles.css 第一行写 `/* fushi-inlined-stylesheets: ["style.css"] *\/`（名字按
+   normalizeDictMediaPath 规范化、JSON 里的 `/` 写成 `\/`）。这些样式已经生效，媒体库里也
+   没有它们，释义里指向它们的 <link> 再去取只会 404——改写链接时直接丢掉。没有标记（导入
+   未内联任何样式表）就什么都不跳过。 */
+const DICT_INLINED_STYLESHEETS_RE = /^\/\* fushi-inlined-stylesheets: (\[.*?\]) \*\//;
+const __dictInlinedStylesheetsCache = new Map();
+
+function dictInlinedStylesheets(css) {
+    const text = typeof css === 'string' ? css : '';
+    const cached = __dictInlinedStylesheetsCache.get(text);
+    if (cached) return cached;
+    const names = new Set();
+    const match = DICT_INLINED_STYLESHEETS_RE.exec(text);
+    if (match) {
+        try {
+            const list = JSON.parse(match[1]);
+            if (Array.isArray(list)) {
+                for (const name of list) {
+                    if (typeof name === 'string') names.add(normalizeDictMediaPath(name).toLowerCase());
+                }
+            }
+        } catch (_) { /* 标记坏了就当没有，照旧取 */ }
+    }
+    if (__dictInlinedStylesheetsCache.size >= 64) __dictInlinedStylesheetsCache.clear();
+    __dictInlinedStylesheetsCache.set(text, names);
+    return names;
+}
+
+// [href] 指向的样式表是否已经内联进了 [dictName] 的 styles.css（[css] 缺省取 window.dictionaryStyles）。
+function dictStylesheetIsInlined(href, dictName, css) {
+    const sheet = css !== undefined ? css
+        : (typeof window !== 'undefined' && window.dictionaryStyles ? window.dictionaryStyles[dictName] : '');
+    const names = dictInlinedStylesheets(sheet);
+    if (!names.size) return false;
+    return names.has(normalizeDictMediaPath(`${href}`.replace(/[?#][\s\S]*$/, '')).toLowerCase());
+}
+
+function rewriteDictLinks(html, dictName, dictCss) {
     return html.replace(/<link[^>]*href=['"]([^'"]+)['"][^>]*>/gi, (match, href) => {
+        if (dictStylesheetIsInlined(href, dictName, dictCss)) return '';
         const normalized = normalizeDictMediaPath(href);
         // BUG-1718：真实浏览器同样没有 dictmedia:// scheme handler，词条 HTML 里指向词典包内
         // 样式表的 <link> 在扩展里是死链（app 内由 WebView 自定义 scheme 解析）。与 <img> 同款
@@ -104,6 +143,10 @@ function rewriteDictLinksInTree(root, dictName) {
     const viaServer = !!(media && media.base && media.token);
     root.querySelectorAll('link[href]').forEach((link) => {
         const href = link.getAttribute('href');
+        if (dictStylesheetIsInlined(href, dictName)) {
+            link.remove();
+            return;
+        }
         const replacement = link.ownerDocument.createElement('link');
         if (viaServer) {
             replacement.setAttribute('data-fushi-media-dict', encodeURIComponent(dictName));

@@ -77,6 +77,9 @@ class DictionaryMaintenanceService {
   /// 本进程是否已经跑过一轮 [_migrateDictionaryRedirectFlags]。
   bool _redirectFlagsMigrated = false;
 
+  /// 本进程是否已经跑过一轮 [_ensureInlinedStylesheetMarkers]。
+  bool _inlinedStylesheetsEnsured = false;
+
   /// 本进程是否已经跑过一轮 [_ensureHeadwordIndexes]。
   bool _headwordIndexesEnsured = false;
 
@@ -90,9 +93,9 @@ class DictionaryMaintenanceService {
   final ValueNotifier<int> dictFormatUpgradePending = ValueNotifier<int>(0);
 
   /// 启动期（首帧之后）的词典维护：先检查存量词典的磁盘格式（有待升级的问用户），再
-  /// 补写 redirect 标记，最后补建翻阅键表。串行：三者都逐本读词典，并发只会互相抢
-  /// IO；升级在前，后两步读到的就是升级后的记录文件。只挂在主进程 init 路径上（查词
-  /// 弹窗进程不跑）。
+  /// 补写 redirect 标记、补写 styles.css 的「已内联样式表」标记，最后补建翻阅键表。串行：
+  /// 都逐本读词典，并发只会互相抢 IO；升级在前，后几步读到的就是升级后的记录文件。只挂在
+  /// 主进程 init 路径上（查词弹窗进程不跑）。
   Future<void> runStartupMaintenance() async {
     await WidgetsBinding.instance.endOfFrame;
     if (!_dictFormatUpgradeStarted) {
@@ -100,6 +103,7 @@ class DictionaryMaintenanceService {
       await _upgradeDictionaryFormats(fromUser: false);
     }
     await _migrateDictionaryRedirectFlags();
+    await _ensureInlinedStylesheetMarkers();
     await _ensureHeadwordIndexes();
   }
 
@@ -217,6 +221,43 @@ class DictionaryMaintenanceService {
       }
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.redirectFlagMigration', e, stack);
+    }
+  }
+
+  /// 给存量 MDX 类词典的 `styles.css` 补写第一行的「已内联样式表」标记
+  /// （[FushiDicts.ensureInlinedStylesheetMarkers]）。弹窗据此跳过释义里指向已内联样式表的
+  /// `<link>`，不再去媒体库取一个不存在的文件（404）。
+  ///
+  /// 新导入的词典由导入端写好，这里只补之前导入的。没有 styles.css / 已有标记的原生侧只
+  /// 读一个文件就返回，非简单词典（Yomitan 等）报不适用、不动，第二次启动起基本零成本。
+  /// 标记在下一次装载词典时生效（本轮不重载引擎）。串行化与推迟规则同
+  /// [_migrateDictionaryRedirectFlags]；本轮推迟的下次启动再补。失败只记日志——没补上的
+  /// 词典弹窗照旧去取、照旧 404，渲染不受影响。
+  Future<void> _ensureInlinedStylesheetMarkers() async {
+    if (_inlinedStylesheetsEnsured) return;
+    _inlinedStylesheetsEnsured = true;
+    try {
+      final List<String> dirs = <String>[
+        for (final Dictionary d in _dictRepo.dictionaries)
+          if (d.type == DictionaryType.term)
+            path.join(_resourceDirectory.path, d.name),
+      ];
+      if (dirs.isEmpty) return;
+      final InlinedStylesheetsReport report =
+          await FushiDicts.ensureInlinedStylesheetMarkers(dirs);
+      final List<String> failed = <String>[
+        for (final String dir in report.failed)
+          // 途中被删掉的目录失败是正常的，不记。
+          if (await Directory(dir).exists()) path.basename(dir),
+      ];
+      if (failed.isNotEmpty) {
+        ErrorLogService.instance.log(
+          'AppModel.inlinedStylesheets',
+          'styles.css 已内联样式表标记补写失败: ${failed.join(', ')}',
+        );
+      }
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('AppModel.inlinedStylesheets', e, stack);
     }
   }
 

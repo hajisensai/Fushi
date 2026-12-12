@@ -276,8 +276,11 @@ const char* MediaContentType(const std::string& scheme,
     return "text/css";
   }
   const std::string ext = LowerExtension(path);
+  // BUG-6052: .js / .css come from the hierarchical image://dict/<dict>/<path>
+  // resource root that sandboxed dictionary scripts load from.
   if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" ||
-      ext == "webp" || ext == "svg") {
+      ext == "webp" || ext == "svg" || ext == "js" || ext == "mjs" ||
+      ext == "css") {
     return AssetContentType(ext);
   }
   return "application/octet-stream";

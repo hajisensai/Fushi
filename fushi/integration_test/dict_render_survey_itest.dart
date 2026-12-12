@@ -177,9 +177,22 @@ const String _probeJs = r'''JSON.stringify((function () {
       .replace(/<[^>]+>/g, '').replace(/&[a-z#0-9]+;/gi, ' ').trim();
     f.textLength += t.length;
     if (t.length < 3) f.emptyFrames += 1;
+    // 每个沙箱 frame 的实际高度与阅读高度标记（BUG-6052：按视口排版的检索面板不该塌到几十 px）。
+    if (!f.sizes) f.sizes = [];
+    if (f.sizes.length < 8) f.sizes.push(fr.style.height + (fr.hasAttribute('data-viewport') ? ' viewport' : '') +
+      (fr.hasAttribute('data-vertical') ? ' vertical' : ''));
   });
+  // 沙箱经桥取的词典脚本（BUG-6052）：取到几份、哪些回了 null。
+  var assets = {fetched: 0, missing: []};
+  try {
+    __dictAssetCache.forEach(function (v, k) {
+      assets.fetched += 1;
+      if (v === null && assets.missing.length < 10) assets.missing.push(k.slice(0, 160));
+    });
+  } catch (e) { assets.error = String(e); }
   return {
     frame: f,
+    dictAssets: assets,
     textLength: text.trim().length,
     textHead: text.trim().slice(0, 400),
     height: c ? c.scrollHeight : 0,
@@ -433,8 +446,18 @@ Future<void> _surveyLookups(
       if (raw is String && raw.isNotEmpty) {
         probe = jsonDecode(raw) as Map<String, dynamic>;
       }
+      // 沙箱 frame 挂上后要等它报出第一个高度（0px = 还没报，静态副本还在）：带脚本的
+      // 词条冷启动时取脚本、建索引要几秒（BUG-6052 的物書堂检索壳）。
+      final List<dynamic> sizes =
+          ((probe['frame'] as Map<String, dynamic>?)?['sizes']
+              as List<dynamic>?) ??
+          const <dynamic>[];
+      final bool framesPending = sizes.any(
+        (dynamic s) => '$s'.startsWith('0px'),
+      );
       if ((probe['textLength'] as num? ?? 0) > 0 &&
-          (probe['height'] as num? ?? 0) > 0) {
+          (probe['height'] as num? ?? 0) > 0 &&
+          !framesPending) {
         break;
       }
     }

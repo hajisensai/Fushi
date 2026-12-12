@@ -50,6 +50,8 @@ const baseTextSrc = extract("linkVisibleBaseText");
 // BUG-5522：页内跳转判定（#id / entry://#id）与滚动同为 handler 的真实依赖，一起注入。
 const fragmentSrc = extract("dictFragmentOf");
 const scrollSrc = extract("scrollPopupToElementOffset");
+// BUG-6052：entry://<键> / bword://<键> 的解析，handler 的真实依赖。
+const entryTargetSrc = extract("dictEntryLinkTarget");
 
 /**
  * 在 jsdom 页面里注入真实 handleGlossaryAnchorClick + 真实 dict-media.js + 桩，
@@ -68,6 +70,7 @@ function clickAnchor(anchorHtml) {
     externalCalls: [],
     playCalls: [],
   };
+  win.__scrolled = [];
   // 桩：记录被调情况。
   win.openExternalLink = (url) => results.externalCalls.push(url);
   win.playWordAudio = (url) => {
@@ -81,7 +84,10 @@ function clickAnchor(anchorHtml) {
   };
   // 把真实函数装进这个 window 作用域（它引用 openExternalLink /
   // rewriteDictionaryMediaPath / playWordAudio / window.flutter_inappwebview 这些全局）。
-  win.eval(`${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
+  win.eval(`${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
+  results.scrolled = [];
+  // jsdom 不做布局：记下滚到了哪个元素，证明走的是页内跳转。
+  win.eval(`scrollPopupToElementOffset = function (el) { window.__scrolled.push(el.id || el.getAttribute('name')); };`);
 
   const anchor = win.document.querySelector("a[href]");
   assert.ok(anchor, "测试 fixture 缺少 <a href>");
@@ -91,21 +97,59 @@ function clickAnchor(anchorHtml) {
     },
   };
   win.__handleGlossaryAnchorClick(fakeEvent, anchor);
+  results.scrolled = win.__scrolled.slice();
   return results;
 }
 
-test("BUG-767 类义语交叉引用：阻止默认导航 + 用干净词头触发 onLinkClick 重查", () => {
-  // 真实样本：href 带读音、振假名在锚外兄弟 span。
+test("BUG-767 类义语交叉引用：阻止默认导航 + 按 entry:// 的键触发 onLinkClick 重查", () => {
+  // 真实样本（T4jiJuk.mdx）：振假名在锚外兄弟 span。
   const r = clickAnchor(
     `<a href="entry://一栄一辱（いちえい-いちじょく）">一栄一辱</a>` +
       `<span style="font-size:50%;">いちえい<br/>いちじょく</span>`,
   );
   // 根因守卫：必须 preventDefault，否则结果框架被导走→白屏。
   assert.equal(r.prevented, true, "未 preventDefault——默认导航会把结果框架导走导致白屏");
-  // 重查守卫：用干净词头（textContent），不是 href 里带读音的 entry:// 目标。
+  // BUG-6052（用户拍板）：entry://<键> 指名的是记录的键，按键回查（MDict / GoldenDict 语义）。
   assert.equal(r.linkCalls.length, 1, "应触发且仅触发一次 onLinkClick 重查");
-  assert.equal(r.linkCalls[0][0], "一栄一辱", "查询词应为干净词头 textContent");
+  assert.equal(r.linkCalls[0][0], "一栄一辱（いちえい-いちじょく）", "查询词应为 entry:// 里的键");
   assert.equal(r.externalCalls.length, 0, "内部引用不应当作外链打开");
+});
+
+// BUG-6052：MDX 链接指名的是键，不是可见文字。物書堂转换版检索结果 / 语义索引的真实形态：
+// 可见文字是词头（run / 菖蒲），键是 `run (40872)` / `あやめ【菖蒲】`。按可见文字回查会落回
+// 同名占位壳，点了等于没点。
+test("BUG-6052 entry://<键>：按解码后的键回查，不按可见文字", () => {
+  const r = clickAnchor(
+    `<div data-dictionary="G6"><a href="entry://run%20%2840872%29">run</a></div>`,
+  );
+  assert.equal(r.prevented, true);
+  assert.deepEqual(r.linkCalls.map((c) => c[0]), ["run (40872)"]);
+});
+
+test("BUG-6052 bword://<键>（GoldenDict 惯例）同样按键回查", () => {
+  const r = clickAnchor(
+    `<a href="bword://${encodeURIComponent("あやめ【菖蒲】")}">菖蒲</a>`,
+  );
+  assert.deepEqual(r.linkCalls.map((c) => c[0]), ["あやめ【菖蒲】"]);
+});
+
+test("BUG-6052 entry://<键>#<锚>：锚在被点的这块释义里 → 页内跳转，不回查", () => {
+  const r = clickAnchor(
+    `<div data-dictionary="G6"><span id="mk113-40872-D003">走る</span>` +
+      `<a href="entry://run%20%2840872%29#mk113-40872-D003">Ⅰ 走る</a></div>`,
+  );
+  assert.equal(r.prevented, true);
+  assert.deepEqual(r.scrolled, ["mk113-40872-D003"]);
+  assert.equal(r.linkCalls.length, 0, "页内跳转不应回查");
+});
+
+test("BUG-6052 entry://<键>#<锚>：锚不在本块 → 按键回查", () => {
+  const r = clickAnchor(
+    `<div data-dictionary="G6"><a href="entry://run%20%2840872%29#mk113-40872-D003">run</a></div>` +
+      `<div data-dictionary="other"><span id="mk113-40872-D003"></span></div>`,
+  );
+  assert.deepEqual(r.scrolled, []);
+  assert.deepEqual(r.linkCalls.map((c) => c[0]), ["run (40872)"]);
 });
 
 test("BUG-2456 带振假名的交叉引用：查询词只取基字，不混入 rt 读音", () => {
@@ -113,7 +157,7 @@ test("BUG-2456 带振假名的交叉引用：查询词只取基字，不混入 r
   // 裸 textContent = 「足あしが棒ぼうになる」→ Dart 前缀扫描只能命中首字「足」→ 汉字卡，
   // 用户症状「惯用句开头是汉字就进不去、被重定向到那个汉字」。
   const r = clickAnchor(
-    `<a href="entry://足が棒になる（あしがぼうになる）">` +
+    `<a href="足が棒になる_1">` +
       `<ruby>足<rt>あし</rt></ruby>が<ruby>棒<rt>ぼう</rt></ruby>になる</a>`,
   );
   assert.equal(r.prevented, true);
@@ -126,7 +170,7 @@ test("BUG-2456 postProcessRuby 之后的 DOM：.ruby-reserve 孪生体与 .ruby-
   // .ruby-rt，另克隆一份读音 .ruby-reserve 插在基字**前面**。裸 textContent 此时是
   // 「あし足あしが…」——连首字都不是汉字了，前缀扫描落到「あし」。
   const r = clickAnchor(
-    `<a href="entry://足が棒になる">` +
+    `<a href="足が棒になる_1">` +
       `<ruby><span class="ruby-unit"><span class="ruby-reserve" aria-hidden="true">あし</span>足` +
       `<span class="ruby-rt"><rt>あし</rt></span></span></ruby>が` +
       `<ruby><span class="ruby-unit"><span class="ruby-reserve" aria-hidden="true">ぼう</span>棒` +
@@ -138,7 +182,7 @@ test("BUG-2456 postProcessRuby 之后的 DOM：.ruby-reserve 孪生体与 .ruby-
 
 test("BUG-2456 <rp> 括号回退与内部空白：不进查询词，词间空格折叠为单个", () => {
   const r = clickAnchor(
-    `<a href="entry://x"><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby>字\n  <span>  熟語 </span></a>`,
+    `<a href="x_1"><ruby>漢<rp>(</rp><rt>かん</rt><rp>)</rp></ruby>字\n  <span>  熟語 </span></a>`,
   );
   assert.equal(r.linkCalls.length, 1);
   assert.equal(r.linkCalls[0][0], "漢字 熟語");

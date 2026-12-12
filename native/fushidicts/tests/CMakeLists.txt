@@ -353,6 +353,20 @@ add_fushi_test(simple_dict_css_test simple_dict_css_test.cpp
 # the fallback, and a ../ href must not escape the dictionary directory.
 add_fushi_test(mdx_linked_css_name_test mdx_linked_css_name_test.cpp
     "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+# styles.css 第一行的「已内联样式表」标记：导入写出被内联的 <link> 名字，弹窗据此跳过
+# 这些 <link>（散 css 不在媒体库，去取只会 404）；存量词典由 ensure 补写（排除媒体库
+# 里有的名字），非简单词典不动。C ABI fushidicts_ensure_inlined_stylesheets 经真实导出
+# 符号调，所以编进 fushidicts_ffi.cpp。
+add_executable(mdx_inlined_stylesheets_marker_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/mdx_inlined_stylesheets_marker_test.cpp"
+    "${FUSHI_ROOT}/fushidicts_ffi.cpp")
+target_link_libraries(mdx_inlined_stylesheets_marker_test PRIVATE fushidicts libzstd_static Threads::Threads)
+target_include_directories(mdx_inlined_stylesheets_marker_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+if(MSVC)
+  target_compile_options(mdx_inlined_stylesheets_marker_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME mdx_inlined_stylesheets_marker_test COMMAND mdx_inlined_stylesheets_marker_test)
 # A headword may own several records: @@@LINK= resolves to all of them, and the
 # <link> stylesheet scan skips leading records that carry no <link> (moopoint
 # Monokakido MDX: search stubs ahead of the real article under the same key).
