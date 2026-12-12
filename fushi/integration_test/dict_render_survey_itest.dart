@@ -71,6 +71,74 @@ const String _mediaKickJs = r'''JSON.stringify((function () {
 const String _mediaReadJs =
     r'''JSON.stringify(window.__fushiSurveyImg || {})''';
 
+/// 沙箱 frame 里能不能拿到词典媒体（BUG-6035）。释义沙箱是不透明源、读不到 DOM，
+/// 这里照生产沙箱的样子（`sandbox="allow-scripts"` + 同一份 DICT_SANDBOX_CSP）另挂一个
+/// 探针 frame，标记里写这本词典的第一份样式表与第一张图（Dart 从原始释义 HTML 里取路径，
+/// 用 dict-media.js 同一套改写成 dictmedia:// / image://），**经生产的
+/// fushiDictSandboxInlineMedia**（有就用，与 mountDictScriptSandbox 同一条路）处理后作
+/// srcdoc。frame 文档解析期（startup）就出结果：样式表是 <link> 时等 load / error，已内联
+/// 成 <style> 记 `ok inline`；图等 load / error。修复撤掉时这一步就是原 URL，Windows 上
+/// 启动期请求到不了宿主 → error。
+const String _sandboxMediaKickJs =
+    r'''window.__fushiSandboxKick = null, (async function () {
+  var A = window.__fushiSandboxProbeArgs || {};
+  var dict = A.dict, cssPath = A.css, imgPath = A.img;
+  if (!dict || (!cssPath && !imgPath)) return {css: null, img: null};
+  var CSS = cssPath ? 'dictmedia://' + encodeURIComponent(normalizeDictMediaPath(cssPath)) +
+    '?dictionary=' + encodeURIComponent(dict) : null;
+  var IMG = imgPath ? rewriteDictionaryMediaPath(imgPath, dict) : null;
+  window.__fushiSandboxMedia = {};
+  if (!window.__fushiSandboxMediaListen) {
+    window.__fushiSandboxMediaListen = true;
+    window.addEventListener('message', function (e) {
+      if (e.data && e.data.__fushiSandboxMedia) window.__fushiSandboxMedia[e.data.k] = e.data.r;
+    });
+  }
+  var body = (CSS ? '<link rel="stylesheet" id="pcss" href="' + CSS.replace(/"/g, '&quot;') + '">' : '') +
+    (IMG ? '<img id="pimg" src="' + IMG.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">' : '') +
+    '<script>function rep(k,r){parent.postMessage({__fushiSandboxMedia:1,k:k,r:r},"*");}' +
+    'var l=document.getElementById("pcss");' +
+    'if(l){l.onload=function(){rep("startup-css","ok");};l.onerror=function(){rep("startup-css","error");};}' +
+    'else if(document.querySelector("style")){rep("startup-css","ok inline "+document.querySelector("style").textContent.length+"ch");}' +
+    'var i=document.getElementById("pimg");' +
+    'if(i){var d=function(){rep("startup-img",i.naturalWidth?"ok "+i.naturalWidth+"x"+i.naturalHeight+(/^data:/.test(i.src)?" inline":""):"error");};' +
+    'if(i.complete)d();else{i.onload=d;i.onerror=d;}}' +
+    '<\/script>';
+  var t0 = performance.now();
+  if (typeof fushiDictSandboxInlineMedia === 'function') body = await fushiDictSandboxInlineMedia(body, dict);
+  var inlineMs = Math.round(performance.now() - t0);
+  var fr = document.createElement('iframe');
+  fr.setAttribute('sandbox', 'allow-scripts');
+  fr.setAttribute('csp', DICT_SANDBOX_CSP);
+  fr.style.cssText = 'position:fixed;left:-9999px;top:0;width:50px;height:50px;';
+  fr.srcdoc = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' +
+    DICT_SANDBOX_CSP + '"></head><body>' + body + '</body></html>';
+  document.body.appendChild(fr);
+  window.__fushiSandboxMediaFrame = fr;
+  return {css: CSS, img: IMG, inlineMs: inlineMs,
+    inlined: typeof fushiDictSandboxInlineMedia === 'function'};
+})().then(function (r) { window.__fushiSandboxKick = r; },
+  function (e) { window.__fushiSandboxKick = {error: String(e)}; }), 1''';
+
+const String _sandboxMediaReadJs = r'''JSON.stringify((function () {
+  var r = {kick: window.__fushiSandboxKick || null, result: window.__fushiSandboxMedia || {}};
+  if (window.__fushiSandboxMediaFrame) window.__fushiSandboxMediaFrame.remove();
+  return r;
+})())''';
+
+/// 结果区真实沙箱 frame 是否都已换下静态副本（报出第一个高度即撤，= 词条首屏画出来）；同时数 srcdoc 里还剩
+/// 几处 image:// / dictmedia:// 引用。
+const String _sandboxReadyJs = r'''JSON.stringify((function () {
+  var frames = Array.prototype.slice.call(document.querySelectorAll('iframe.dict-script-sandbox'));
+  var refs = 0;
+  frames.forEach(function (fr) {
+    refs += ((fr.getAttribute('srcdoc') || '').match(/(?:image|dictmedia):\/\//gi) || []).length;
+  });
+  return {frames: frames.length,
+    ready: frames.length > 0 && frames.every(function (fr) { return fr.previousSibling === null; }),
+    customRefs: refs};
+})())''';
+
 /// 结果区渲染完成后在页面里跑的体检脚本，返回 JSON 字符串。
 const String _probeJs = r'''JSON.stringify((function () {
   var c = document.getElementById('entries-container');
@@ -327,6 +395,21 @@ Future<void> _surveyLookups(
     final DictionaryPopupWebView widget =
         tester.widget(popup.first) as DictionaryPopupWebView;
     final DictionaryPopupWebViewState state = tester.state(popup.first);
+    // 首屏耗时（BUG-6035 前后对比）：从发起查词到结果区每个词典沙箱 frame 都换下静态副本（报出第一个
+    // 高度。20 ms 一轮，含一次 debugEval 往返。
+    Map<String, dynamic> sandboxReady = <String, dynamic>{};
+    int? sandboxReadyMs;
+    for (int i = 0; i < 750; i++) {
+      final Object? raw = await state.debugEval(_sandboxReadyJs);
+      if (raw is String && raw.isNotEmpty) {
+        sandboxReady = jsonDecode(raw) as Map<String, dynamic>;
+        if (sandboxReady['ready'] == true) {
+          sandboxReadyMs = clock.elapsedMilliseconds;
+          break;
+        }
+      }
+      await tester.pump(const Duration(milliseconds: 20));
+    }
     // 每条释义：词头、是否只是 Monokakido 的 JS 搜索占位壳、正文长度。
     final List<Map<String, dynamic>> entrySummary = widget.result.entries
         .take(30)
@@ -400,6 +483,51 @@ Future<void> _surveyLookups(
       media['error'] = '$e';
     }
 
+    // 沙箱 frame 内部的媒体加载（BUG-6035）：Windows 上曾经宿主能载、沙箱全裂。
+    try {
+      String? firstRef(RegExp re) {
+        for (final e in widget.result.entries) {
+          final RegExpMatch? m = re.firstMatch(e.meaning);
+          if (m != null) return m.group(1);
+        }
+        return null;
+      }
+
+      final String probeArgs = jsonEncode(<String, Object?>{
+        'dict': widget.result.entries.isEmpty
+            ? null
+            : widget.result.entries.first.dictionaryName,
+        'css': firstRef(
+          RegExp(
+            r'''<link\b[^>]*\bhref=["']([^"']+)["']''',
+            caseSensitive: false,
+          ),
+        ),
+        'img': firstRef(
+          RegExp(
+            r'''<img\b[^>]*\bsrc=["'](?![a-z][a-z0-9+.-]*:|//)([^"']+)["']''',
+            caseSensitive: false,
+          ),
+        ),
+      });
+      await state.debugEval('window.__fushiSandboxProbeArgs = $probeArgs; 1');
+      final Object? kick = await state.debugEval(_sandboxMediaKickJs);
+      final Map<String, dynamic> sandbox = <String, dynamic>{
+        'probeArgs': jsonDecode(probeArgs),
+        'kicked': kick,
+      };
+      for (int i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      final Object? read = await state.debugEval(_sandboxMediaReadJs);
+      sandbox['result'] = read is String && read.isNotEmpty
+          ? jsonDecode(read)
+          : read;
+      media['sandbox'] = sandbox;
+    } catch (e) {
+      media['sandboxError'] = '$e';
+    }
+
     final String shotName =
         '${id.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')}__$w.png';
     String? shotPath;
@@ -423,6 +551,8 @@ Future<void> _surveyLookups(
       'screenshot': shotPath,
       'probe': probe,
       'media': media,
+      'sandboxReadyMs': sandboxReadyMs,
+      'sandboxReady': sandboxReady,
     });
   }
 }

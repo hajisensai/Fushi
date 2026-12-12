@@ -5261,7 +5261,13 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
     }
     fushiLockBridge().then(async (locked) => {
         if (!locked) return;
-        const body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName), dictName);
+        let body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName), dictName);
+        // BUG-6035：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
+        // （app 的 dict-media.js 走 getDictAsset 桥）。Windows 上隔离进程里的沙箱 frame 启动期
+        // 发出的 image:// / dictmedia:// 请求宿主收不到。
+        if (typeof fushiDictSandboxInlineMedia === 'function') {
+            body = await fushiDictSandboxInlineMedia(body, dictName);
+        }
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
