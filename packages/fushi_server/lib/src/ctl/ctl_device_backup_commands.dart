@@ -10,7 +10,7 @@ library;
 
 import 'package:fushi_server/src/ctl/admin_client.dart' show adminPathSegment;
 import 'package:fushi_server/src/ctl/ctl_srs_commands.dart' show CtlSrsRequest;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart' show tr;
 
 const String _root = '/api/admin/device-backups';
 

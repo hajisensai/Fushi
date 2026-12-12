@@ -191,11 +191,11 @@ class ServerPaths extends EnginePaths {
   /// 与 app 当 host 时相同：就是 support 根本身。
   Directory get syncData => support;
 
-  /// 互联 WebDAV 下的同步根 `<syncData>/sync-data/fushi-data`：`FushiSyncServer` 的数据目录
-  /// （[HostSubsystemArea.interconnectSyncData]）下的 [kSyncRootFolderName]。设备备份收件箱
+  /// 互联 WebDAV 下的同步根 `<support>/sync-data/fushi-data`：`FushiSyncServer` 的数据目录
+  /// （[EngineStorageArea.interconnectSyncData]）下的 [kSyncRootFolderName]。设备备份收件箱
   /// （`DeviceBackupInbox`）就在它下面。
   String get interconnectSyncRoot => p.join(
-    hostArea(HostSubsystemArea.interconnectSyncData).path,
+    area(EngineStorageArea.interconnectSyncData).path,
     kSyncRootFolderName,
   );
 

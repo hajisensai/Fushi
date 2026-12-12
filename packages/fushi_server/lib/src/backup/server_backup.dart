@@ -344,6 +344,7 @@ List<File> serverBackupWalkFiles(Directory dir) {
   }
   return out;
 }
+
 /// documents 根下即便 `includeDocuments: false` 也随包的状态目录（v182 时它们在 support 根里，
 /// 一直随包；搬到与 app 相同的布局后不能因此掉出「只留设置与状态」的备份）：词典、手动添加的
 /// .torrent、下载数据根（续传目录与远程任务租约；其中的下载落盘根 [ServerPaths.downloads]

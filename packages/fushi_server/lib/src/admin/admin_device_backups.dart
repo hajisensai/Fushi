@@ -67,7 +67,11 @@ class AdminDeviceBackups {
   /// 把设备备份端点登记进 admin 路由表（声明见 admin_endpoints.dart）。
   void register(AdminRouteTable t) {
     t
-      ..json(AdminEndpoints.deviceBackups, AdminBody.none, (CtlCall c) => _list())
+      ..json(
+        AdminEndpoints.deviceBackups,
+        AdminBody.none,
+        (CtlCall c) => _list(),
+      )
       ..raw(AdminEndpoints.deviceBackupDownload, (
         shelf.Request request,
         Map<String, String> params,

@@ -384,19 +384,13 @@ void main() {
       );
       expect(
         File(
-          p.join(
-            previous.path,
-            'support/sync-data/fushi-data/progress.json',
-          ),
+          p.join(previous.path, 'support/sync-data/fushi-data/progress.json'),
         ).readAsStringSync(),
         'v2',
       );
       expect(
         Directory(
-          p.join(
-            previous.path,
-            'support/sync-data/fushi-data/__backups__',
-          ),
+          p.join(previous.path, 'support/sync-data/fushi-data/__backups__'),
         ).existsSync(),
         isFalse,
       );

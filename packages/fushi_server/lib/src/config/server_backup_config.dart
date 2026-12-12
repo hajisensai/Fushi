@@ -12,7 +12,7 @@
 /// 没写这一段 = 默认值（每日 04:00、不带 documents、5 GB）：自动备份默认开（D14）。
 library;
 
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart' show tr;
 
 /// 自动备份间隔（名字与 app `AutoBackupInterval` 一致）。
 enum ServerBackupInterval {
