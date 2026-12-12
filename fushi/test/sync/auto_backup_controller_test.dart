@@ -17,6 +17,8 @@ import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea, StorageAreaPath;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
@@ -416,9 +418,17 @@ void main() {
     expect(await controller.checkNow(), AutoBackupOutcome.skippedNoChanges);
   });
 
-  test('勾了本地音频：库目录下的 local_audio_*.db 变了让下一次不跳过；没变照样跳过', () async {
-    final File audio = File(p.join(dbDir, 'local_audio_1.db'))
-      ..writeAsBytesSync(Uint8List(16));
+  test('勾了本地音频：本地音频库目录里的 local_audio_*.db 变了让下一次不跳过；没变照样跳过', () async {
+    // v183 布局：本地音频库在 `<support>/local_audio/`（EngineStorageArea.localAudioLibraries）。
+    final File audio =
+        File(
+            p.join(
+              EngineStorageArea.localAudioLibraries.pathUnder(dbDir),
+              'local_audio_1.db',
+            ),
+          )
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(Uint8List(16));
     host.settings = host.settings.copyWith(
       categories: <BackupCategory>{BackupCategory.localAudio},
     );

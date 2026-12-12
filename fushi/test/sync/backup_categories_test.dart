@@ -149,7 +149,13 @@ void main() {
       final String dbDir = p.join(src.path, 'db');
       final String covers = p.join(src.path, 'game_covers');
       await writeFile(p.join(covers, 'g1.png'), 'COVER');
-      await writeFile(p.join(dbDir, 'local_audio_1.db'), 'LOCALAUDIO');
+      await writeFile(
+        p.join(
+          EngineStorageArea.localAudioLibraries.pathUnder(dbDir),
+          'local_audio_1.db',
+        ),
+        'LOCALAUDIO',
+      );
       await writeFile(p.join(dbDir, 'srs_media', 'p1', 'a.mp3'), 'SRSMEDIA');
       // 树根由存储根登记派生（buildFullSource 已按 src / db 登记）：游戏封面在 documents/game_covers。
       final BackupService service = built.service;
