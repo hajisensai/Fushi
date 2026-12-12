@@ -44,7 +44,8 @@ final class _ScriptedPasswords implements ArchivePasswordProvider {
   Future<String?> remembered(String fingerprint) async => saved[fingerprint];
 }
 
-void main() {
+Future<void> main() async {
+  final String? realSevenZip = await SevenZipLocator().find();
   late Directory tmp;
 
   setUp(() => tmp = Directory.systemTemp.createTempSync('archive_unpacker_'));
@@ -481,7 +482,7 @@ void main() {
       expectNoStagingLeft();
     });
 
-    test('旧版 7-Zip 不支持 -smemx2g（exit 7）时自动去掉该开关并记住', () async {
+    test('解包恒带 -smemx2g（不再按失败去掉开关）', () async {
       final List<List<String>> extractArgs = <List<String>>[];
       const String plainListing =
           'Path = book.rar\nType = Rar5\n\n----------\n'
@@ -489,20 +490,12 @@ void main() {
           'Alternate Stream = -\nEncrypted = -\n'
           'Symbolic Link = \nHard Link = \nCopy Link = \n';
       final ArchiveUnpacker unpacker = ArchiveUnpacker(
-        sevenZipOverride: 'old-7z',
+        sevenZipOverride: 'new-7z',
         runProcess: (String exe, List<String> args, {String? stdin}) async {
           if (args.first == 'l') {
             return ProcessResult(1, 0, plainListing, '');
           }
           extractArgs.add(args);
-          if (args.contains('-smemx2g')) {
-            return ProcessResult(
-              1,
-              7,
-              '',
-              'Command Line Error:\nUnknown switch:\n-smemx2g\n',
-            );
-          }
           final String outDir = args
               .firstWhere((String a) => a.startsWith('-o'))
               .substring(2);
@@ -512,57 +505,184 @@ void main() {
           return ProcessResult(1, 0, '', '');
         },
       );
-
-      final String out1 = p.join(tmp.path, 'out1');
-      final ArchiveUnpackResult r1 = await unpacker.extract(
+      final ArchiveUnpackResult r = await unpacker.extract(
         rar.path,
-        intoDir: out1,
+        intoDir: p.join(tmp.path, 'out1'),
       );
-      expect(r1.files, 1);
-      expect(File(p.join(out1, 'pages', '001.png')).existsSync(), isTrue);
-
-      final String out2 = p.join(tmp.path, 'out2');
-      final ArchiveUnpackResult r2 = await unpacker.extract(
-        rar.path,
-        intoDir: out2,
-      );
-      expect(r2.files, 1);
-      expect(extractArgs, hasLength(3));
-      expect(extractArgs[0], contains('-smemx2g'));
-      expect(extractArgs[1], isNot(contains('-smemx2g')));
-      expect(extractArgs[2], isNot(contains('-smemx2g')));
+      expect(r.files, 1);
+      expect(extractArgs, hasLength(1));
+      expect(extractArgs.single, contains('-smemx2g'));
       expectNoStagingLeft();
     });
 
-    test('真实 7-Zip 解包 RAR5（含非 ASCII 路径与真实空 Symbolic Link 输出）', () async {
-      final String? sevenZip = await SevenZipLocator().find();
-      if (sevenZip == null) return;
-      final File realRar = File(p.join(tmp.path, 'real_rar5.rar'))
-        ..writeAsBytesSync(
-          _buildMinimalRar5('测试游戏/主程序.txt', utf8.encode('hello rar5')),
-        );
+    test('7-Zip 版本过旧（22.01）→ 候选被跳过，解包给出「版本过旧」而非 toolMissing', () async {
+      final List<String> calls = <String>[];
       final ArchiveUnpacker unpacker = ArchiveUnpacker(
-        sevenZipOverride: sevenZip,
+        runProcess: (String exe, List<String> args, {String? stdin}) async {
+          calls.add('$exe ${args.join(' ')}'.trim());
+          if (exe == 'where' || exe == 'which') {
+            return ProcessResult(1, 0, '/fake/${args.single}\n', '');
+          }
+          if (args.isEmpty) {
+            return ProcessResult(
+              1,
+              0,
+              '\n7-Zip [64] 22.01 : Copyright (c) 1999-2022 Igor Pavlov\n',
+              '',
+            );
+          }
+          fail('过旧的 7-Zip 不应被用来列目录 / 解包：$exe $args');
+        },
       );
-      final List<String>? names = await unpacker.listEntryNamesWithCli(
-        realRar.path,
+      await expectLater(
+        unpacker.extract(rar.path, intoDir: p.join(tmp.path, 'out_old')),
+        throwsA(
+          isA<ArchiveUnpackException>()
+              .having(
+                (ArchiveUnpackException e) => e.failure,
+                'failure',
+                ArchiveUnpackFailure.unsupported,
+              )
+              .having(
+                (ArchiveUnpackException e) => e.detail,
+                'detail',
+                allOf(contains('版本过旧'), contains('22.01')),
+              ),
+        ),
       );
-      expect(names, isNotNull);
-      expect(names!.single.replaceAll('\\', '/'), '测试游戏/主程序.txt');
-
-      final String out = p.join(tmp.path, 'real_out');
-      final ArchiveUnpackResult result = await unpacker.extract(
-        realRar.path,
-        intoDir: out,
-      );
-      expect(result.encrypted, isFalse);
-      expect(result.files, 1);
-      expect(
-        File(p.join(out, '测试游戏', '主程序.txt')).readAsStringSync(),
-        'hello rar5',
-      );
-      expectNoStagingLeft();
+      expect(unpacker.sevenZipLocator.rejectedVersion, '22.01');
     });
+
+    test(
+      '真实 7-Zip 解包 RAR5（含非 ASCII 路径与真实空 Symbolic Link 输出）',
+      skip: realSevenZip == null
+          ? '本机没有 ≥${kMinSevenZipVersion} 的 7-Zip'
+          : false,
+      () async {
+        final String sevenZip = realSevenZip!;
+        final File realRar = File(p.join(tmp.path, 'real_rar5.rar'))
+          ..writeAsBytesSync(
+            _buildMinimalRar5('测试游戏/主程序.txt', utf8.encode('hello rar5')),
+          );
+        final ArchiveUnpacker unpacker = ArchiveUnpacker(
+          sevenZipOverride: sevenZip,
+        );
+        final List<String>? names = await unpacker.listEntryNamesWithCli(
+          realRar.path,
+        );
+        expect(names, isNotNull);
+        expect(names!.single.replaceAll('\\', '/'), '测试游戏/主程序.txt');
+
+        final String out = p.join(tmp.path, 'real_out');
+        final ArchiveUnpackResult result = await unpacker.extract(
+          realRar.path,
+          intoDir: out,
+        );
+        expect(result.encrypted, isFalse);
+        expect(result.files, 1);
+        expect(
+          File(p.join(out, '测试游戏', '主程序.txt')).readAsStringSync(),
+          'hello rar5',
+        );
+        expectNoStagingLeft();
+      },
+    );
+  });
+
+  group('SevenZipLocator 版本门', () {
+    SevenZipLocator locatorWith(Map<String, String> bannerByExe) =>
+        SevenZipLocator(
+          runProcess: (String exe, List<String> args, {String? stdin}) async {
+            if (exe == 'where' || exe == 'which') {
+              final String name = args.single;
+              return bannerByExe.containsKey('/fake/$name')
+                  ? ProcessResult(1, 0, '/fake/$name\n', '')
+                  : ProcessResult(1, 1, '', '');
+            }
+            return ProcessResult(1, 0, bannerByExe[exe] ?? '', '');
+          },
+        );
+
+    test('banner 解析：各发行形态', () {
+      expect(
+        SevenZipVersion.parseBanner('7-Zip 24.08 (x64) : Copyright'),
+        isA<SevenZipVersion>().having(
+          (SevenZipVersion v) => '$v',
+          'v',
+          '24.08',
+        ),
+      );
+      expect(
+        '${SevenZipVersion.parseBanner('7-Zip (z) 23.01 (x64)')}',
+        '23.01',
+      );
+      expect(
+        '${SevenZipVersion.parseBanner('7-Zip [64] 16.02 : Copyright')}',
+        '16.02',
+      );
+      expect(SevenZipVersion.parseBanner('not a banner'), isNull);
+    });
+
+    test('最低版本是 24.03：23.01 / 24.01 过旧，24.03 起放行', () {
+      expect(
+        SevenZipVersion(23, 1).compareTo(kMinSevenZipVersion),
+        lessThan(0),
+      );
+      expect(
+        SevenZipVersion(24, 1).compareTo(kMinSevenZipVersion),
+        lessThan(0),
+      );
+      expect(SevenZipVersion(24, 3).compareTo(kMinSevenZipVersion), 0);
+      expect(
+        SevenZipVersion(26, 2).compareTo(kMinSevenZipVersion),
+        greaterThan(0),
+      );
+    });
+
+    test('旧版跳过、新版通过；旧版排在前面时落到后面的新版', () async {
+      final SevenZipLocator locator = locatorWith(<String, String>{
+        '/fake/7z': '7-Zip 22.01 (x64)',
+        '/fake/7za': '7-Zip (a) 24.08 (x64)',
+      });
+      expect(await locator.find(), '/fake/7za');
+    });
+
+    test('全部过旧 → find 为 null 并记下被拒版本', () async {
+      final SevenZipLocator locator = locatorWith(<String, String>{
+        '/fake/7z': '7-Zip 23.01 (x64)',
+      });
+      expect(await locator.find(), isNull);
+      expect(locator.rejectedVersion, '23.01');
+    });
+
+    test('新版 → 通过且无被拒版本', () async {
+      final SevenZipLocator locator = locatorWith(<String, String>{
+        '/fake/7z': '7-Zip 24.03 (x64)',
+      });
+      expect(await locator.find(), '/fake/7z');
+      expect(locator.rejectedVersion, isNull);
+    });
+  });
+
+  test('runArchiveProcess 按调用方声明的编码解码输出（不依赖真实 7-Zip）', () async {
+    final String script = p.join(tmp.path, 'emit_utf8.dart');
+    File(script).writeAsStringSync(
+      "import 'dart:io';\n"
+      'void main() => stdout.add(<int>[0xE6, 0xB5, 0x8B, 0xE8, 0xAF, 0x95]);\n',
+    );
+    final ProcessResult utf8Result = await runSevenZipProcess(
+      Platform.resolvedExecutable,
+      <String>[script],
+    );
+    expect(utf8Result.exitCode, 0);
+    expect(utf8Result.stdout, '测试');
+    final ProcessResult viaStdin = await runArchiveProcess(
+      Platform.resolvedExecutable,
+      <String>[script],
+      stdin: '',
+      outputEncoding: const Utf8Codec(allowMalformed: true),
+    );
+    expect(viaStdin.stdout, '测试');
   });
 
   test('不认识的格式 → unsupported', () async {

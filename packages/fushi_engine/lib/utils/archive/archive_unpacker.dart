@@ -34,15 +34,14 @@ typedef ArchiveProcessRunner =
     });
 
 /// [ArchiveProcessRunner] 的缺省实现：没有 [stdin] 时就是 [Process.run]；有就起进程、把它
-/// 写进标准输入再关掉。命令行带 `-sccUTF-8` 时（7-Zip）按 UTF-8 解码输出，其余按系统编码。
+/// 写进标准输入再关掉。输出按 [outputEncoding] 解码（缺省系统编码）；输出编码由调用方
+/// 明确声明，7-Zip 调用走 [runSevenZipProcess]（UTF-8），不从命令行参数猜。
 Future<ProcessResult> runArchiveProcess(
   String executable,
   List<String> arguments, {
   String? stdin,
+  Encoding outputEncoding = systemEncoding,
 }) async {
-  final Encoding outputEncoding = arguments.contains('-sccUTF-8')
-      ? const Utf8Codec(allowMalformed: true)
-      : systemEncoding;
   if (stdin == null) {
     return Process.run(
       executable,
@@ -68,6 +67,18 @@ Future<ProcessResult> runArchiveProcess(
   return ProcessResult(process.pid, exitCode, await out, await err);
 }
 
+/// 7-Zip 命令行（带 `-sccUTF-8`）的缺省 runner：输出按 UTF-8 解码。
+Future<ProcessResult> runSevenZipProcess(
+  String executable,
+  List<String> arguments, {
+  String? stdin,
+}) => runArchiveProcess(
+  executable,
+  arguments,
+  stdin: stdin,
+  outputEncoding: const Utf8Codec(allowMalformed: true),
+);
+
 /// 探测（缺省：后台 isolate 里 [ffcArchiveProbeSync]）。
 typedef ArchiveProbeFn = Future<FfcArchiveInfo> Function(String archivePath);
 
@@ -87,6 +98,11 @@ const Set<String> kRarArchiveExtensions = <String>{'.rar', '.cbr'};
 
 /// 7-Zip 命令行定位：构造注入 > `FUSHI_7ZA` 环境变量 > 主程序旁 `7za/7z.exe`（构建期随包）
 /// > 旧版随包 `7za.exe` > PATH 上的 `7z` / `7za`。结果按实例缓存。
+///
+/// 自动找到的候选（环境变量 / 随包 / PATH）都要过版本门：[kMinSevenZipVersion] 之前的 7-Zip
+/// 不认识 `-smemx` 内存上限开关，而我们对不可信压缩包恒带 `-smemx2g`，所以过旧的候选直接
+/// 跳过（不退而求其次去掉开关）。全部过旧时 [find] 返回 null、[rejectedVersion] 给出
+/// 被拒的版本说明。构造注入的 `sevenZipOverride` 是调用方明确的选择，不探测版本。
 class SevenZipLocator {
   SevenZipLocator({ArchiveProcessRunner? runProcess, String? sevenZipOverride})
     : _runProcess = runProcess ?? runArchiveProcess,
@@ -97,6 +113,11 @@ class SevenZipLocator {
 
   /// 已定位的路径缓存（空串 = 已找过且没有）。
   String? _cache;
+
+  /// 找到了 7-Zip 但全部低于 [kMinSevenZipVersion] 时，最新被拒候选的版本说明
+  /// （如 `22.01`；banner 解析不出版本为 `未知`）；没有被拒的候选为 null。
+  String? get rejectedVersion => _rejectedVersion;
+  String? _rejectedVersion;
 
   Future<String?> find() async {
     final String? override = _override;
@@ -110,7 +131,9 @@ class SevenZipLocator {
 
   Future<String?> _probe() async {
     final String? env = Platform.environment['FUSHI_7ZA'];
-    if (env != null && env.isNotEmpty && File(env).existsSync()) return env;
+    if (env != null && env.isNotEmpty && File(env).existsSync()) {
+      if (await _accept(env)) return env;
+    }
     final String exeDir = File(Platform.resolvedExecutable).parent.path;
     for (final String candidate in <String>[
       p.join(exeDir, '7za', '7z.exe'),
@@ -118,7 +141,9 @@ class SevenZipLocator {
       p.join(exeDir, '7z.exe'),
       p.join(exeDir, '7za.exe'),
     ]) {
-      if (File(candidate).existsSync()) return candidate;
+      if (File(candidate).existsSync() && await _accept(candidate)) {
+        return candidate;
+      }
     }
     for (final String name in <String>['7z', '7za']) {
       try {
@@ -132,7 +157,7 @@ class SevenZipLocator {
               .split('\n')
               .first
               .trim();
-          if (path.isNotEmpty) return path;
+          if (path.isNotEmpty && await _accept(path)) return path;
         }
       } catch (_) {
         // where / which 本身不存在：继续下一个候选。
@@ -140,7 +165,62 @@ class SevenZipLocator {
     }
     return null;
   }
+
+  /// 候选通过版本门返回 true；过旧 / 认不出版本记入 [rejectedVersion] 并返回 false。
+  Future<bool> _accept(String sevenZip) async {
+    final SevenZipVersion? version = await _versionOf(sevenZip);
+    if (version != null && version.compareTo(kMinSevenZipVersion) >= 0) {
+      return true;
+    }
+    _rejectedVersion = version?.toString() ?? '未知';
+    return false;
+  }
+
+  /// 无参运行 7-Zip 取 banner 解析版本；起不来或认不出返回 null。
+  Future<SevenZipVersion?> _versionOf(String sevenZip) async {
+    try {
+      final ProcessResult result = await _runProcess(
+        sevenZip,
+        const <String>[],
+      );
+      return SevenZipVersion.parseBanner('${result.stdout}\n${result.stderr}');
+    } catch (_) {
+      return null;
+    }
+  }
 }
+
+/// 7-Zip 版本号（主.次）。
+final class SevenZipVersion implements Comparable<SevenZipVersion> {
+  const SevenZipVersion(this.major, this.minor);
+
+  final int major;
+  final int minor;
+
+  /// 解析无参运行的 banner：`7-Zip 24.08 (x64)`、`7-Zip (a) 23.01 (x86)`、
+  /// `7-Zip (z) 24.09 (x64)`、p7zip 的 `7-Zip [64] 16.02 : ...`。
+  static SevenZipVersion? parseBanner(String banner) {
+    final RegExpMatch? m = _banner.firstMatch(banner);
+    if (m == null) return null;
+    return SevenZipVersion(int.parse(m.group(1)!), int.parse(m.group(2)!));
+  }
+
+  static final RegExp _banner = RegExp(
+    r'7-Zip(?:\s*\([a-z]\)|\s*\[\d+\])?\s+(\d+)\.(\d+)',
+    caseSensitive: false,
+  );
+
+  @override
+  int compareTo(SevenZipVersion other) =>
+      major != other.major ? major - other.major : minor - other.minor;
+
+  @override
+  String toString() => '$major.${minor.toString().padLeft(2, '0')}';
+}
+
+/// 支持 `-smemx{size}g`（RAR 解包内存上限）的最低 7-Zip 版本：官方 history.txt 记载
+/// 24.03（2024-03-23）才加入该开关；23.01 / 24.01 都不认识。
+const SevenZipVersion kMinSevenZipVersion = SevenZipVersion(24, 3);
 
 /// [ArchiveUnpacker.extract] 的结果。
 final class ArchiveUnpackResult {
@@ -175,7 +255,7 @@ class ArchiveUnpacker {
     ArchiveNativeExtractFn? nativeExtract,
     bool? passwordViaStdin,
   }) : _passwords = passwords,
-       _runProcess = runProcess ?? runArchiveProcess,
+       _runProcess = runProcess ?? runSevenZipProcess,
        _passwordViaStdin = passwordViaStdin ?? Platform.isWindows,
        _locator =
            sevenZipLocator ??
@@ -484,16 +564,6 @@ class ArchiveUnpacker {
     caseSensitive: false,
   );
 
-  /// 7-Zip 23.00 才加入 `-smemx` 内存上限开关；更早版本（如 22.01 / p7zip）遇此开关
-  /// 会在命令行解析期退 7 并报 `Unknown switch: -smemx2g`。按可执行路径记住不支持的
-  /// 旧版 7-Zip，避免后续调用重复探测。
-  static final RegExp _unknownMemLimitSwitch = RegExp(
-    r'unknown switch[\s\S]*?-smemx',
-    caseSensitive: false,
-  );
-
-  final Set<String> _sevenZipNoMemLimit = <String>{};
-
   Future<ArchiveUnpackResult> _extractWithCli(
     String archivePath,
     String fingerprint, {
@@ -504,6 +574,14 @@ class ArchiveUnpacker {
   }) async {
     final String? sevenZip = await _locator.find();
     if (sevenZip == null) {
+      final String? tooOld = _locator.rejectedVersion;
+      if (tooOld != null) {
+        throw ArchiveUnpackException(
+          ArchiveUnpackFailure.unsupported,
+          archivePath,
+          '7-Zip 版本过旧（找到 $tooOld，需 ≥ $kMinSevenZipVersion）',
+        );
+      }
       throw ArchiveUnpackException(
         ArchiveUnpackFailure.toolMissing,
         archivePath,
@@ -530,38 +608,22 @@ class ArchiveUnpacker {
           maxTotalBytes: maxTotalBytes,
           maxEntries: maxEntries,
         );
-        List<String> buildExtractArgs({required bool withMemLimit}) => <String>[
+        final ProcessResult result = await _runProcess(sevenZip, <String>[
           'x',
           '-y',
           '-aoa',
           ..._passwordArgs(password),
           '-sccUTF-8',
           '-ssc-',
-          if (withMemLimit) '-smemx2g',
+          // 对不可信压缩包恒带内存上限，与 fushi_compute/archive.rs 的 2 GiB 一致；
+          // 不支持该开关的旧版 7-Zip 由 SevenZipLocator 的版本门挡在外面。
+          '-smemx2g',
           '-o${staging.path}',
           for (final String e in includeExtensions) '-ir!*$e',
           // 之后一律按文件名解析：`-` 开头的包名不会被当成开关。
           '--',
           archivePath,
-        ];
-        final bool tryMemLimit = !_sevenZipNoMemLimit.contains(sevenZip);
-        ProcessResult result = await _runProcess(
-          sevenZip,
-          buildExtractArgs(withMemLimit: tryMemLimit),
-          stdin: _passwordStdin(password),
-        );
-        if (tryMemLimit &&
-            result.exitCode == 7 &&
-            _unknownMemLimitSwitch.hasMatch(
-              '${result.stdout}\n${result.stderr}',
-            )) {
-          _sevenZipNoMemLimit.add(sevenZip);
-          result = await _runProcess(
-            sevenZip,
-            buildExtractArgs(withMemLimit: false),
-            stdin: _passwordStdin(password),
-          );
-        }
+        ], stdin: _passwordStdin(password));
         if (result.exitCode != 0) {
           if (_wrongPassword.hasMatch('${result.stdout}\n${result.stderr}')) {
             throw const _NeedsPassword();
