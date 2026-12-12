@@ -1,6 +1,83 @@
 ## BUG-6055 · real_async_wait_ratchet_guard 漏掉 runAsync 里的 Future.delayed + tester.pump()
 - **报告**：2026-12-12（post-merge 汇总，集成 PR #5136 合并后登记）
-- **真实性**：✅ 真缺口（#5136 集成期间 fushi/test/media/manga/manga_series_page_download_first_test.dart「点未下载的章」按 10×50 ms 墙钟预算等开读，只在慢节点红，守卫没认出）。根因：fushi/test/helpers/real_wait_scan.dart 的 roundCappedRealWaits（:37）把 tester.runAsync 内的等待当作「已让出真实时钟」，没把「循环体 = runAsync(Future.delayed) + tester.pump()、条件按轮数封顶」识别成轮数预算的真实时钟等待。修法：扫描器认这一形状；个例修法已在分支 fix/manga-series-page-wallclock-wait（dbd989a193，改等开读 / 入队真的发生）。测试：守卫自检里补该形状的正反例。
+- **真实性**：✅ 真缺口（#5136 集成期间 fushi/test/media/manga/manga_series_page_download_first_test.dart「点未下载的章」按 10×50 ms 墙钟预算等开读，只在慢节点红，守卫没认出）。根因（2026-12-12 复核更正）：不是扫描器把 `tester.runAsync` 当成「已让出真实时钟」——`real_wait_scan.dart` 的 `_realClockWaits` 明确含 `runAsync` / `delayed`，`for (i < 10) { delayed; pump }` 的循环体会被认成真实时钟等待。漏在 `_isBudgetCapped`（real_wait_scan.dart:378 起）：它要求 `terms.length >= 2 || _breaksOnCondition(body).isNotEmpty`，而 `i < 10` 只有一项、没有出口，返回 false。这是守卫有意的豁免（real_async_wait_ratchet_guard_test.dart 头注释「给它一段时间、断言某事没发生不在其列」），但豁免没有区分后面接的是「没发生」断言还是正向断言；#5149 修的那几处正是「定长等 + 正向断言」。本地函数包一层（`_settle(tester)`）同样漏。
+- **修法**：`_isRoundsOnly` 认出「无出口、只有轮数、体里有真实时钟等待」的循环（以及体里含这种循环的本地函数的调用语句），后面紧跟的断言（`_positiveExpectFollows`，中间只隔 pump / delayed / 局部变量声明）是正向的就判命中，紧跟 `isEmpty` / `isNull` / `isFalse` / `findsNothing` / `hasLength(0)` / `equals(0|false|null|[])`（`isNot` 取反）这类「没发生」匹配器才豁免。守卫自检补了正例（循环 / 本地 `_settle` 包装后接 `hasLength(1)` / `isNotNull` / `isNot(isEmpty)`）与反例（接 `isEmpty` / `isNull` / `hasLength(0)` / `findsNothing`、接动作、fake 时钟 pump）。个例修法在 #5149（fix/manga-series-page-wallclock-wait）；同类实例按类收拾：test/media/manga 下 locked_chapter / phase_c 的 `_settle`、remove_from_shelf 的定长循环全部改成等断言读的那份状态（共用 `test/helpers/pump_until_state.dart`），只为推进动画的改 fake 时钟 `pump(duration)`，真要「观察一段时间没发生」的留 `_quietWindow` 且后面只接「没发生」断言。
 - **[ ] ① 未修复** — 根因修法见备注
 - **[ ] ② 未加自动化测试** — 见备注
 - **备注**：守卫：fushi/test/build/real_async_wait_ratchet_guard_test.dart。
+
+- **存量（收紧判据后新认出，已按文件登记进 `real_async_wait_ratchet_guard_test.dart` 的 `_ledger`，只减不增）**：74 个文件共 356 处，均为「定长 `delayed` + `pump`（或本地 `settle` 包装）后接正向断言」。清理条件：逐处改成等断言读的那份状态（`test/helpers/pump_until_state.dart` 的 `pumpUntilState` / `pumpRealUntilAsync`），只为推进动画的改 fake 时钟 `pump(duration)`，改完一个文件就从 `_ledger` 删一行。`test/media/manga/manga_series_page_*` 的同类实例（download_first / locked_chapter / phase_c / remove_from_shelf）已在本轮改完，不在账；manga 目录里还剩 5 个非 series_page 的文件在账（manga_ocr_follow_reader 16、manga_panel_prewarm 6、ocr/manga_ocr_job_registry_stop 5、ocr/manga_ocr_job_registry 2、online_manga_thumbnail_prefetch 4）。清单：
+  - `../packages/fushi_engine/test/ai/agent/agent_session_test.dart`：8
+  - `../packages/fushi_engine/test/sync/assistant/agent_assistant_host_test.dart`：2
+  - `test/anki/anki_sync_client_section_test.dart`：3
+  - `test/asr_host/asr_model_downloads_test.dart`：7
+  - `test/corpus/library_corpus_service_test.dart`：2
+  - `test/feedback/feedback_reply_background_test.dart`：2
+  - `test/leaderboard_ui/leaderboard_ui_test.dart`：30
+  - `test/media/audiobook/audiobook_play_request_coalesce_test.dart`：6
+  - `test/media/drag_drop/plugin_package_drop_test.dart`：2
+  - `test/media/import/book_import_dialog_epub_metadata_title_test.dart`：1
+  - `test/media/manga/manga_ocr_follow_reader_test.dart`：16
+  - `test/media/manga/manga_panel_prewarm_test.dart`：6
+  - `test/media/manga/ocr/manga_ocr_job_registry_stop_test.dart`：5
+  - `test/media/manga/ocr/manga_ocr_job_registry_test.dart`：2
+  - `test/media/manga/online_manga_thumbnail_prefetch_test.dart`：4
+  - `test/media/music/analysis/music_audio_analysis_service_test.dart`：2
+  - `test/media/music/apple_music/apple_music_output_backend_test.dart`：2
+  - `test/media/music/apple_music/apple_music_station_test.dart`：16
+  - `test/media/music/lyrics/music_lyrics_live_test.dart`：5
+  - `test/media/music/music_player_engine_failover_test.dart`：6
+  - `test/media/music/music_queue_feed_test.dart`：3
+  - `test/media/tags/tag_picker_sheet_test.dart`：7
+  - `test/media/tracking/book_tracking_dialog_scrollbar_test.dart`：1
+  - `test/media/tracking/media_tracking_settings_sync_sites_test.dart`：1
+  - `test/media/tracking/tracking_failed_send_test.dart`：1
+  - `test/media/tracking/tracking_page_f5_test.dart`：18
+  - `test/media/tracking/tracking_page_test.dart`：33
+  - `test/media/tracking/tracking_series_link_ui_test.dart`：13
+  - `test/media/video/embedded_subtitle_disk_queue_test.dart`：5
+  - `test/media/video/embedded_text_bridge_test.dart`：4
+  - `test/media/video/online/anime_source_detail_page_test.dart`：1
+  - `test/media/video/smart_subtitle_mask_test.dart`：1
+  - `test/mining/advanced_mining/advanced_mining_controller_test.dart`：1
+  - `test/mining/gal_hook_session_controller_test.dart`：2
+  - `test/models/dictionary_format_upgrade_test.dart`：3
+  - `test/ocr/manga_ocr_cancel_waits_exit_test.dart`：2
+  - `test/pages/home_srs_panel_test.dart`：12
+  - `test/pages/home_video_persisted_remote_list_test.dart`：6
+  - `test/pages/illustrations_viewer_unread_blur_test.dart`：3
+  - `test/pages/jimaku_search_identity_test.dart`：1
+  - `test/pages/kavita_book_series_page_test.dart`：4
+  - `test/pages/manga_fushi_page_test.dart`：6
+  - `test/pages/media_server/media_server_continue_card_test.dart`：2
+  - `test/pages/media_server/media_server_library_card_test.dart`：3
+  - `test/pages/media_server/media_server_settings_entry_test.dart`：1
+  - `test/pages/media_source_row_busy_scope_test.dart`：1
+  - `test/pages/music/music_continue_listening_test.dart`：2
+  - `test/pages/music/music_hidden_tracks_masthead_test.dart`：1
+  - `test/pages/music/music_server_album_library_test.dart`：5
+  - `test/pages/music/music_sources_pages_test.dart`：16
+  - `test/pages/music_audio_effects_page_test.dart`：10
+  - `test/pages/music_library_page_test.dart`：2
+  - `test/pages/music_lyrics_page_test.dart`：8
+  - `test/pages/reader_remote_audiobook_update_test.dart`：1
+  - `test/pages/reader_remote_download_followups_test.dart`：5
+  - `test/pages/reader_remote_sources_coexist_test.dart`：1
+  - `test/pages/subtitle_search_panel_reliability_test.dart`：2
+  - `test/pages/video_lookup_favorite_mirror_test.dart`：1
+  - `test/presence/discord_presence_controller_test.dart`：9
+  - `test/settings/settings_fold_services_manga_test.dart`：1
+  - `test/srs/srs_conflicts_duplicates_test.dart`：1
+  - `test/srs/srs_conflicts_held_delete_test.dart`：2
+  - `test/srs/srs_conflicts_pending_adopt_test.dart`：1
+  - `test/srs/srs_deck_list_first_sync_test.dart`：1
+  - `test/srs/srs_history_page_test.dart`：1
+  - `test/sync/book_series_sync_order_test.dart`：1
+  - `test/sync/host_manifest_body_test.dart`：4
+  - `test/sync/manga_ocr_host_cancel_waits_exit_test.dart`：7
+  - `test/sync/remote_video_watched_label_stale_test.dart`：3
+  - `test/sync/sync_resource_locks_test.dart`：1
+  - `test/tools/sched_daemon_test.dart`：2
+  - `test/utils/animated_avif_image_test.dart`：2
+  - `test/utils/misc/desktop_audio_playback_native_play_future_test.dart`：3
+  - `test/widgets/cover_remount_cache_test.dart`：1

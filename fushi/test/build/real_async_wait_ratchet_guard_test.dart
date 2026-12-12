@@ -79,6 +79,13 @@ import '../helpers/real_wait_scan.dart';
 // （`while (sw.elapsed < d) { await ...; }`，定时观察一段时间），判据第 1 条与墙钟预算的
 // 「不止这一项」都不满足，不会被认出；想表达「没发生」就写成这两种形态之一，不加条件出口。
 //
+// 例外的边界（BUG-6055）：只有轮数、无出口的定长等待（含包成本地函数 `_settle(tester)` 再调用的），**后面紧跟正向断言**
+// （`for (i < 10) { delayed; pump }` 后接 `expect(opened, hasLength(1))`）不豁免，照轮数预算
+// 计入——那是「定长等一会儿、再断言某事发生了」，满载时等不到就伪红，要改成等断言读的那份
+// 状态（`untilRealAsync` / `pumpRealUntilAsync`）；只推进动画的改 fake 时钟 `pump(duration)`。
+// 紧跟 `isEmpty` / `isNull` / `isFalse` / `findsNothing` / `hasLength(0)` 这类「没发生」
+// 匹配器的才豁免。
+//
 // 扫描范围：`fushi/test`，加上 `packages/*/test`（纯 Dart 包，2026-12-11 起，
 // test-wallclock-poll-budget：self-linux 上 fushi_engine 的 RWKV / irodori 用例按
 // 「500×2ms」轮询伪红）。包里没有 Flutter，等待一律用各包 `test/support/poll_until.dart`
@@ -100,8 +107,89 @@ const Set<String> _waitContractTests = <String>{
 ///   改成无上限后 `srs_browse_page_test`「多选 → 批量暂停 → 撤销」挂满 10 分钟——有页面在
 ///   收尾后仍一直排着帧，那些用例实际靠 400 轮上限静默收场。要先逐个查清是哪段动画 / 哪个
 ///   在途操作停不下来，再改判据，不能直接去掉上限。
+///
+/// BUG-6055 收紧判据（「无出口、只有轮数」的定长等待后接正向断言也算）时认出的 74 个文件
+/// 共 356 处，2026-12-12 按文件登记，清理条件：逐处按根因改成等断言读的那份状态
+/// （`pumpUntilState` / `pumpRealUntilAsync` / `untilReal`），只为推进动画的改 fake 时钟
+/// `pump(duration)`，改完一个文件就从这里删一行。manga_series_page_* 同类实例已全部改完，
+/// 不在账。
 const Map<String, int> _ledger = <String, int>{
   'test/srs/srs_test_support.dart': 1,
+  '../packages/fushi_engine/test/ai/agent/agent_session_test.dart': 8,
+  '../packages/fushi_engine/test/sync/assistant/agent_assistant_host_test.dart':
+      2,
+  'test/anki/anki_sync_client_section_test.dart': 3,
+  'test/asr_host/asr_model_downloads_test.dart': 7,
+  'test/corpus/library_corpus_service_test.dart': 2,
+  'test/feedback/feedback_reply_background_test.dart': 2,
+  'test/leaderboard_ui/leaderboard_ui_test.dart': 30,
+  'test/media/audiobook/audiobook_play_request_coalesce_test.dart': 6,
+  'test/media/drag_drop/plugin_package_drop_test.dart': 2,
+  'test/media/import/book_import_dialog_epub_metadata_title_test.dart': 1,
+  'test/media/manga/manga_ocr_follow_reader_test.dart': 16,
+  'test/media/manga/manga_panel_prewarm_test.dart': 6,
+  'test/media/manga/ocr/manga_ocr_job_registry_stop_test.dart': 5,
+  'test/media/manga/ocr/manga_ocr_job_registry_test.dart': 2,
+  'test/media/manga/online_manga_thumbnail_prefetch_test.dart': 4,
+  'test/media/music/analysis/music_audio_analysis_service_test.dart': 2,
+  'test/media/music/apple_music/apple_music_output_backend_test.dart': 2,
+  'test/media/music/apple_music/apple_music_station_test.dart': 16,
+  'test/media/music/lyrics/music_lyrics_live_test.dart': 5,
+  'test/media/music/music_player_engine_failover_test.dart': 6,
+  'test/media/music/music_queue_feed_test.dart': 3,
+  'test/media/tags/tag_picker_sheet_test.dart': 7,
+  'test/media/tracking/book_tracking_dialog_scrollbar_test.dart': 1,
+  'test/media/tracking/media_tracking_settings_sync_sites_test.dart': 1,
+  'test/media/tracking/tracking_failed_send_test.dart': 1,
+  'test/media/tracking/tracking_page_f5_test.dart': 18,
+  'test/media/tracking/tracking_page_test.dart': 33,
+  'test/media/tracking/tracking_series_link_ui_test.dart': 13,
+  'test/media/video/embedded_subtitle_disk_queue_test.dart': 5,
+  'test/media/video/embedded_text_bridge_test.dart': 4,
+  'test/media/video/online/anime_source_detail_page_test.dart': 1,
+  'test/media/video/smart_subtitle_mask_test.dart': 1,
+  'test/mining/advanced_mining/advanced_mining_controller_test.dart': 1,
+  'test/mining/gal_hook_session_controller_test.dart': 2,
+  'test/models/dictionary_format_upgrade_test.dart': 3,
+  'test/ocr/manga_ocr_cancel_waits_exit_test.dart': 2,
+  'test/pages/home_srs_panel_test.dart': 12,
+  'test/pages/home_video_persisted_remote_list_test.dart': 6,
+  'test/pages/illustrations_viewer_unread_blur_test.dart': 3,
+  'test/pages/jimaku_search_identity_test.dart': 1,
+  'test/pages/kavita_book_series_page_test.dart': 4,
+  'test/pages/manga_fushi_page_test.dart': 6,
+  'test/pages/media_server/media_server_continue_card_test.dart': 2,
+  'test/pages/media_server/media_server_library_card_test.dart': 3,
+  'test/pages/media_server/media_server_settings_entry_test.dart': 1,
+  'test/pages/media_source_row_busy_scope_test.dart': 1,
+  'test/pages/music/music_continue_listening_test.dart': 2,
+  'test/pages/music/music_hidden_tracks_masthead_test.dart': 1,
+  'test/pages/music/music_server_album_library_test.dart': 5,
+  'test/pages/music/music_sources_pages_test.dart': 16,
+  'test/pages/music_audio_effects_page_test.dart': 10,
+  'test/pages/music_library_page_test.dart': 2,
+  'test/pages/music_lyrics_page_test.dart': 8,
+  'test/pages/reader_remote_audiobook_update_test.dart': 1,
+  'test/pages/reader_remote_download_followups_test.dart': 5,
+  'test/pages/reader_remote_sources_coexist_test.dart': 1,
+  'test/pages/subtitle_search_panel_reliability_test.dart': 2,
+  'test/pages/video_lookup_favorite_mirror_test.dart': 1,
+  'test/presence/discord_presence_controller_test.dart': 9,
+  'test/settings/settings_fold_services_manga_test.dart': 1,
+  'test/srs/srs_conflicts_duplicates_test.dart': 1,
+  'test/srs/srs_conflicts_held_delete_test.dart': 2,
+  'test/srs/srs_conflicts_pending_adopt_test.dart': 1,
+  'test/srs/srs_deck_list_first_sync_test.dart': 1,
+  'test/srs/srs_history_page_test.dart': 1,
+  'test/sync/book_series_sync_order_test.dart': 1,
+  'test/sync/host_manifest_body_test.dart': 4,
+  'test/sync/manga_ocr_host_cancel_waits_exit_test.dart': 7,
+  'test/sync/remote_video_watched_label_stale_test.dart': 3,
+  'test/sync/sync_resource_locks_test.dart': 1,
+  'test/tools/sched_daemon_test.dart': 2,
+  'test/utils/animated_avif_image_test.dart': 2,
+  'test/utils/misc/desktop_audio_playback_native_play_future_test.dart': 3,
+  'test/widgets/cover_remount_cache_test.dart': 1,
 };
 
 void main() {
@@ -316,6 +404,86 @@ void group1(bool Function() done) {
       158,
       163,
       176,
+    ]);
+  });
+
+  test('判据自检：只有轮数的定长等待，后接正向断言判命中，后接「没发生」断言不判', () {
+    const String src = '''
+Future<void> positive(dynamic tester, List<int> opened) async {
+  await tester.runAsync(() async {
+    for (int i = 0; i < 10; i++) { // HIT
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await tester.pump();
+    }
+  });
+  expect(opened, hasLength(1));
+}
+Future<void> positiveOutside(dynamic tester, dynamic job) async {
+  for (int i = 0; i < 10; i++) { // HIT
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  final dynamic j = job;
+  expect(j, isNotNull);
+}
+Future<void> notNegative(dynamic tester, List<int> opened) async {
+  for (int i = 0; i < 10; i++) { // HIT
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(opened, isNot(isEmpty));
+}
+Future<void> negative(dynamic tester, List<int> opened, dynamic job) async {
+  for (int i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(opened, isEmpty);
+  for (int i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(job, isNull);
+  for (int i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(opened, hasLength(0));
+  for (int i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  expect(find.text('x'), findsNothing);
+}
+Future<void> noAssertion(dynamic tester) async {
+  for (int i = 0; i < 10; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
+  await tester.tap(1);
+}
+Future<void> _settle(dynamic tester) async {
+  for (int i = 0; i < 10; i++) {
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await tester.pump();
+  }
+}
+Future<void> viaHelper(dynamic tester, List<int> opened) async {
+  await _settle(tester); // HIT
+  expect(opened, hasLength(1));
+}
+Future<void> viaHelperNegative(dynamic tester, List<int> opened) async {
+  await _settle(tester);
+  expect(opened, isEmpty);
+}
+Future<void> viaHelperThenAction(dynamic tester) async {
+  await _settle(tester);
+  await tester.tap(1);
+}
+Future<void> fakeClock(dynamic tester, List<int> opened) async {
+  for (int i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  expect(opened, hasLength(1));
+}
+''';
+    final List<String> lines = src.split('\n');
+    expect(roundCappedRealWaits(src), <int>[
+      for (int i = 0; i < lines.length; i++)
+        if (lines[i].contains('// HIT')) i + 1,
     ]);
   });
 

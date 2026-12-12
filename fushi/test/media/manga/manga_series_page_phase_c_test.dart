@@ -43,6 +43,7 @@ import 'package:path/path.dart' as p;
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/memory_prefs.dart';
+import '../../helpers/pump_until_state.dart';
 import '../../helpers/real_until.dart';
 
 /// 作品页阶段 C（设计稿 2026-09-12 §1.3 / §2.3 / §5）：「下载全部」、「完成后自动
@@ -314,7 +315,7 @@ Future<void> _writeDownloadedChapter(
 }
 
 /// 每轮还推 50ms fake 时钟：横幅等控件由 fake zone 里的计时器 / 动画推出来，只 `pump()`
-/// 不推时钟就永远等不到（旧写法靠 3 秒上限静默收场、再由 [_settle] 推出来）。
+/// 不推时钟就永远等不到（旧写法靠 3 秒上限静默收场、再由定长等待推出来）。
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
   () async {
     if (finder.evaluate().isNotEmpty) return true;
@@ -325,8 +326,29 @@ Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
   interval: const Duration(milliseconds: 20),
 );
 
-/// 等异步回调落地 + 推进动画时钟（弹出菜单的开合动画不推 duration 不会结束）。
-Future<void> _settle(WidgetTester tester) async {
+/// 等 [done] 成立（点击之后的入队 / 落库 / 上屏走真异步）：等的是随后断言读的那份状态，
+/// 不按轮数或墙钟预算等（BUG-6055）；每轮推 50ms fake 时钟，让弹出菜单 / 横幅的动画走完。
+Future<void> _until(
+  WidgetTester tester,
+  Future<bool> Function() done,
+  String what,
+) => pumpUntilState(
+  tester,
+  done,
+  what: what,
+  step: const Duration(milliseconds: 50),
+);
+
+/// 只为推进动画（弹出菜单 / 弹窗 / 多选条的开合）：全在 fake 时钟里，推 fake 时钟即可，
+/// 不用真实时间。
+Future<void> _animate(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
+/// 「给它一段时间、断言某事没发生」的观察窗口：只用在后面紧跟 `isEmpty` / `findsNothing`
+/// 这类「没发生」断言的地方（等「发生了」的一律用 [_until]，不许用它）。
+Future<void> _quietWindow(WidgetTester tester) async {
   for (int i = 0; i < 10; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 50));
@@ -399,7 +421,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_download_all')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async => (await db.listMangaDownloadJobs()).length >= 2,
+        '下载全部入队',
+      );
     });
 
     List<MangaDownloadJobRow> jobs = await db.listMangaDownloadJobs();
@@ -421,10 +447,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_download_all')),
       );
-      await _settle(tester);
+      await _quietWindow(tester);
     });
     jobs = await db.listMangaDownloadJobs();
-    expect(jobs, hasLength(2), reason: '已排队的章不重复入队');
+    expect(jobs.skip(2), isEmpty, reason: '已排队的章不重复入队');
+    expect(jobs, hasLength(2));
   });
 
   testWidgets('自动识别 chip：写穿偏好表，随后入队的章 autoOcr=true', (
@@ -443,11 +470,17 @@ void main() {
       expect(appModel.prefsRepo.mangaDownloadAutoOcr, isFalse);
 
       await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_auto_ocr_chip')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            appModel.prefsRepo.mangaDownloadAutoOcr &&
+            await db.getPref('manga_download_auto_ocr') != null,
+        '自动识别 chip 写穿偏好',
+      );
     });
 
     expect(appModel.prefsRepo.mangaDownloadAutoOcr, isTrue);
@@ -459,9 +492,19 @@ void main() {
     // 直读，#1659 撤回设计稿 2026-09-12 §1.1），不再入队。
     await tester.runAsync(() async {
       await tester.tap(_chapterMenu('Chapter 1'));
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(find.text(t.manga_chapter_download_action));
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            await db.findMangaDownloadJob(
+              kind: MangaDownloadJobKind.chapter,
+              bookKey: bookKey,
+              chapterKey: '/chapter/1',
+            ) !=
+            null,
+        '单章下载入队',
+      );
     });
     final MangaDownloadJobRow? job = await db.findMangaDownloadJob(
       kind: MangaDownloadJobKind.chapter,
@@ -494,23 +537,23 @@ void main() {
 
       // 未下载章：菜单里没有「识别本章」。
       await tester.tap(_chapterMenu('Chapter 2'));
-      await _settle(tester);
+      await _animate(tester);
       expect(
         find.byKey(const ValueKey<String>('manga_chapter_ocr')),
         findsNothing,
       );
       // 关掉菜单。
       await tester.tapAt(const Offset(5, 5));
-      await _settle(tester);
+      await _animate(tester);
 
       await tester.tap(_chapterMenu('Chapter 1'));
-      await _settle(tester);
+      await _animate(tester);
       expect(
         find.byKey(const ValueKey<String>('manga_chapter_ocr')),
         findsOneWidget,
       );
       await tester.tap(find.byKey(const ValueKey<String>('manga_chapter_ocr')));
-      await _settle(tester);
+      await _until(tester, () async => registry.records.isNotEmpty, '识别本章入队');
     });
 
     expect(registry.records, hasLength(1));
@@ -552,11 +595,35 @@ void main() {
       );
 
       await tester.tap(_chapterMenu('Chapter 1'));
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(find.byKey(const ValueKey<String>('manga_chapter_ocr')));
-      await _settle(tester);
+      await _until(tester, () async => registry.records.isNotEmpty, '识别任务入队');
       events.add(MangaOcrBackgroundEvent.progress(pagesDone: 1, pagesTotal: 3));
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            find
+                .byKey(const ValueKey<String>('manga_series_ocr_banner'))
+                .evaluate()
+                .isNotEmpty &&
+            find
+                .text(
+                  t.manga_series_ocr_running(
+                    chapter: 'Chapter 1',
+                    done: '1',
+                    total: '3',
+                  ),
+                )
+                .evaluate()
+                .isNotEmpty &&
+            find
+                .textContaining(
+                  t.manga_chapter_ocr_status_running(done: '1', total: '3'),
+                )
+                .evaluate()
+                .isNotEmpty,
+        '识别进度上屏',
+      );
     });
 
     expect(
@@ -581,7 +648,16 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_ocr_cancel')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            find
+                .byKey(const ValueKey<String>('manga_series_ocr_banner'))
+                .evaluate()
+                .isEmpty &&
+            registry.running(registry.records.single.bookKey) == null,
+        '取消识别后横幅消失',
+      );
     });
     expect(
       find.byKey(const ValueKey<String>('manga_series_ocr_banner')),
@@ -610,18 +686,33 @@ void main() {
         tester,
         find.byKey(const ValueKey<String>('manga_chapter_download_downloaded')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            find
+                .byKey(
+                  const ValueKey<String>('manga_chapter_download_downloaded'),
+                )
+                .evaluate()
+                .length ==
+            2,
+        '两章已下载状态上屏',
+      );
       expect(
         find.byKey(const ValueKey<String>('manga_chapter_download_downloaded')),
         findsNWidgets(2),
       );
 
       await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_ocr_all_downloaded')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async => registry.records.isNotEmpty,
+        '识别全部已下载入队',
+      );
     });
 
     expect(registry.records, hasLength(1), reason: '已识别过的章跳过');
@@ -656,19 +747,28 @@ void main() {
       expect(find.byIcon(FushiIcons.bookmarkAdd), findsOneWidget);
       // 没订阅时「⋯」里没有「新章自动下载」。
       await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      await _animate(tester);
       expect(
         find.byKey(const ValueKey<String>('manga_series_auto_download')),
         findsNothing,
       );
       // 点遮罩关菜单。
       await tester.tapAt(const Offset(4, 4));
-      await _settle(tester);
+      await _animate(tester);
 
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_subscribe')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await persisted()).subscribed &&
+            find
+                .byIcon(FushiIcons.filled(FushiIcons.bookmark))
+                .evaluate()
+                .isNotEmpty,
+        '订阅落库',
+      );
     });
 
     OnlineMangaLibraryEntry entry = await persisted();
@@ -678,11 +778,15 @@ void main() {
 
     await tester.runAsync(() async {
       await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_auto_download')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async => !(await persisted()).autoDownload,
+        '关自动下载落库',
+      );
     });
     entry = await persisted();
     expect(entry.subscribed, isTrue);
@@ -692,7 +796,13 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_subscribe')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            !(await persisted()).subscribed &&
+            find.byIcon(FushiIcons.bookmarkAdd).evaluate().isNotEmpty,
+        '关订阅落库',
+      );
     });
     entry = await persisted();
     expect(entry.subscribed, isFalse);
@@ -700,7 +810,7 @@ void main() {
     expect(find.byIcon(FushiIcons.bookmarkAdd), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(find.byKey(_moreKey));
-      await _settle(tester);
+      await _animate(tester);
     });
     expect(
       find.byKey(const ValueKey<String>('manga_series_auto_download')),
@@ -734,7 +844,8 @@ void main() {
         tester,
         find.byKey(const ValueKey<String>('manga_chapter_ocr_done')),
       );
-      await _settle(tester);
+      // 读屏标签随语义树在下一帧才落地。
+      await _animate(tester);
     });
 
     final Finder done = find.byKey(
@@ -780,7 +891,6 @@ void main() {
         _harness(appModel, row.bookKey, registry: registry),
       );
       await _pumpUntil(tester, find.text('Chapter 1'));
-      await _settle(tester);
     });
     expect(
       find.byKey(const ValueKey<String>('manga_chapter_selection_bar')),
@@ -791,9 +901,9 @@ void main() {
     await tester.longPress(find.text('Chapter 1'));
     await tester.pump();
     await tester.runAsync(() async {
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(find.text('Chapter 2'));
-      await _settle(tester);
+      await _animate(tester);
     });
     expect(
       find.byKey(const ValueKey<String>('manga_chapter_selection_bar')),
@@ -811,7 +921,19 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_read')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await db.getMangaChapterStates(row.uid)).values
+                    .where((MangaChapterStateRow s) => s.readAt != null)
+                    .length >=
+                2 &&
+            find
+                .byKey(const ValueKey<String>('manga_chapter_selection_bar'))
+                .evaluate()
+                .isEmpty,
+        '批量标已读落库并退出多选',
+      );
     });
     Map<String, MangaChapterStateRow> states = await db.getMangaChapterStates(
       row.uid,
@@ -832,18 +954,29 @@ void main() {
     await tester.longPress(find.text('Chapter 2'));
     await tester.pump();
     await tester.runAsync(() async {
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_all')),
       );
-      await _settle(tester);
+      await _animate(tester);
     });
     expect(find.text(t.manga_chapter_selection_count(n: 3)), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_unread')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await db.getMangaChapterStates(
+              row.uid,
+            )).values.every((MangaChapterStateRow s) => s.readAt == null) &&
+            find
+                .byKey(const ValueKey<String>('manga_chapter_selection_bar'))
+                .evaluate()
+                .isEmpty,
+        '批量标未读落库并退出多选',
+      );
     });
     states = await db.getMangaChapterStates(row.uid);
     expect(
@@ -870,7 +1003,6 @@ void main() {
         tester,
         find.byKey(const ValueKey<String>('manga_chapter_download_downloaded')),
       );
-      await _settle(tester);
     });
 
     // 只选未下载的第 3 话：没有可识别的章，不排任务、留在多选态。
@@ -878,11 +1010,11 @@ void main() {
     await tester.longPress(find.text('Chapter 3'));
     await tester.pump();
     await tester.runAsync(() async {
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_ocr')),
       );
-      await _settle(tester);
+      await _quietWindow(tester);
     });
     expect(registry.records, isEmpty);
     expect(
@@ -894,11 +1026,20 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_all')),
       );
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_ocr')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            registry.records.length >= 2 &&
+            find
+                .byKey(const ValueKey<String>('manga_chapter_selection_bar'))
+                .evaluate()
+                .isEmpty,
+        '批量识别入队',
+      );
     });
     expect(
       registry.records
@@ -937,18 +1078,17 @@ void main() {
         tester,
         find.byKey(const ValueKey<String>('manga_chapter_download_downloaded')),
       );
-      await _settle(tester);
     });
 
     // 只选已下载的第 1 话：没有可下的，不排、留在多选态。
     await tester.longPress(find.text('Chapter 1'));
     await tester.pump();
     await tester.runAsync(() async {
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_download')),
       );
-      await _settle(tester);
+      await _quietWindow(tester);
     });
     expect(await db.listMangaDownloadJobs(), isEmpty);
     expect(
@@ -960,11 +1100,20 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_all')),
       );
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_chapter_selection_download')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await db.listMangaDownloadJobs()).length >= 2 &&
+            find
+                .byKey(const ValueKey<String>('manga_chapter_selection_bar'))
+                .evaluate()
+                .isEmpty,
+        '下载所选入队',
+      );
     });
     final List<MangaDownloadJobRow> jobs = await db.listMangaDownloadJobs();
     expect(jobs.map((MangaDownloadJobRow j) => j.chapterKey).toList(), <String>[
@@ -993,7 +1142,7 @@ void main() {
       bookKey = row.bookKey;
       await tester.pumpWidget(_harness(appModel, bookKey, registry: registry));
       await _pumpUntil(tester, find.text('Chapter 1'));
-      await _settle(tester);
+      await _quietWindow(tester);
     });
     expect(
       find.byKey(const ValueKey<String>('manga_series_download_banner')),
@@ -1009,7 +1158,10 @@ void main() {
         tester,
         find.byKey(const ValueKey<String>('manga_series_download_banner')),
       );
-      await _settle(tester);
+      await _pumpUntil(
+        tester,
+        find.text(t.manga_series_download_queued_count(count: 3)),
+      );
     });
     expect(
       find.text(t.manga_series_download_queued_count(count: 3)),
@@ -1025,7 +1177,34 @@ void main() {
         tester,
         find.text(t.manga_series_download_paused_count(count: 3)),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await db.listMangaDownloadJobs()).every(
+              (MangaDownloadJobRow j) =>
+                  j.status == MangaDownloadJobStatus.paused,
+            ) &&
+            find
+                .byKey(
+                  const ValueKey<String>('manga_series_download_pause_all'),
+                )
+                .evaluate()
+                .isEmpty &&
+            find
+                .text(t.manga_series_download_paused_count(count: 3))
+                .evaluate()
+                .isNotEmpty &&
+            find
+                    .byKey(
+                      const ValueKey<String>(
+                        'media-detail-item-download-paused',
+                      ),
+                    )
+                    .evaluate()
+                    .length ==
+                3,
+        '暂停全部落库并上屏',
+      );
     });
     for (final MangaDownloadJobRow job in await db.listMangaDownloadJobs()) {
       expect(job.status, MangaDownloadJobStatus.paused);
@@ -1052,7 +1231,19 @@ void main() {
         tester,
         find.text(t.manga_series_download_queued_count(count: 3)),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await db.listMangaDownloadJobs()).every(
+              (MangaDownloadJobRow j) =>
+                  j.status == MangaDownloadJobStatus.queued,
+            ) &&
+            find
+                .text(t.manga_series_download_queued_count(count: 3))
+                .evaluate()
+                .isNotEmpty,
+        '继续全部落库并上屏',
+      );
     });
     for (final MangaDownloadJobRow job in await db.listMangaDownloadJobs()) {
       expect(job.status, MangaDownloadJobStatus.queued);
@@ -1062,7 +1253,11 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_download_open_tasks')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async => externalBrowseRequest.value != null,
+        '跳转下载中心请求发出',
+      );
     });
     final BrowseNavigationRequest? request = externalBrowseRequest.value;
     expect(request?.tab, BrowseTab.downloads);
@@ -1079,16 +1274,25 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_download_cancel_all')),
       );
-      await _settle(tester);
+      await _animate(tester);
       await tester.tap(find.byType(FushiDialogAction).last);
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            (await db.listMangaDownloadJobs()).every(
+              (MangaDownloadJobRow j) =>
+                  j.status == MangaDownloadJobStatus.cancelled,
+            ) &&
+            find
+                .byKey(const ValueKey<String>('manga_series_download_banner'))
+                .evaluate()
+                .isEmpty,
+        '取消全部落库、横幅消失',
+      );
     });
     for (final MangaDownloadJobRow job in await db.listMangaDownloadJobs()) {
       expect(job.status, MangaDownloadJobStatus.cancelled);
     }
-    await tester.runAsync(() async {
-      await _settle(tester);
-    });
     expect(
       find.byKey(const ValueKey<String>('manga_series_download_banner')),
       findsNothing,
@@ -1132,7 +1336,6 @@ void main() {
         tester,
         find.text(t.manga_series_download_queued_count(count: 3)),
       );
-      await _settle(tester);
       expect(
         find.text(t.manga_series_download_queued_count(count: 3)),
         findsOneWidget,
@@ -1157,7 +1360,13 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('manga_series_download_pause_all')),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async => (await db.listMangaDownloadJobs()).every(
+          (MangaDownloadJobRow j) => j.status == MangaDownloadJobStatus.paused,
+        ),
+        '暂停全部落库',
+      );
 
       // 旧一轮这时才落地。刷新是串行合并的（CoalescedRefresh）：暂停全部请求的
       // 那一轮排在旧一轮之后补跑，最终必须停在暂停态。
@@ -1166,7 +1375,21 @@ void main() {
         tester,
         find.text(t.manga_series_download_paused_count(count: 3)),
       );
-      await _settle(tester);
+      await _until(
+        tester,
+        () async =>
+            find
+                .text(t.manga_series_download_paused_count(count: 3))
+                .evaluate()
+                .isNotEmpty &&
+            find
+                .byKey(
+                  const ValueKey<String>('manga_series_download_pause_all'),
+                )
+                .evaluate()
+                .isEmpty,
+        '暂停态上屏',
+      );
     });
 
     expect(

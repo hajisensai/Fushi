@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
 import 'package:fushi/src/media/manga/library/manga_series_page.dart';
@@ -26,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
+import '../../helpers/pump_until_state.dart';
 import '../../helpers/real_until.dart';
 
 /// 作品页点章（设计稿 2026-09-12 §5 + 2026-09-26 补记：撤回「先下载再读」）：
@@ -218,21 +220,6 @@ Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
   interval: const Duration(milliseconds: 20),
 );
 
-/// 在 runAsync 里边 pump 边等 [done] 成立（点章之后开读 / 入队走真异步）。不按轮数或
-/// 墙钟预算等：满载的节点上 10×50 ms 内还没走完，被测行为并没错；时限只有测试超时。
-Future<void> _pumpUntilState(
-  WidgetTester tester,
-  Future<bool> Function() done, {
-  required String what,
-}) => untilRealAsync(
-  () async {
-    await tester.pump();
-    return done();
-  },
-  what: what,
-  interval: const Duration(milliseconds: 20),
-);
-
 void main() {
   late Directory root;
   late FushiDatabase db;
@@ -280,7 +267,7 @@ void main() {
       );
 
       await tester.tap(find.text('Chapter 1'));
-      await _pumpUntilState(
+      await pumpUntilState(
         tester,
         () async => appModel.opened.isNotEmpty,
         what: '点章后开读',
@@ -321,7 +308,7 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.text(t.manga_chapter_locked_download_anyway));
-      await _pumpUntilState(
+      await pumpUntilState(
         tester,
         () async =>
             await db.findMangaDownloadJob(
@@ -331,6 +318,19 @@ void main() {
             ) !=
             null,
         what: '锁章选下载后入队',
+      );
+      // 入队只是点章处理的一半：回归若去掉 `return`，开读发生在入队之后。等整个点章处理
+      // 结束（`_busy` 复位，「继续阅读」按钮重新可点）再断言 opened，才抓得到。
+      await pumpUntilState(
+        tester,
+        () async =>
+            tester
+                .widget<FushiFilledButton>(
+                  find.byKey(const ValueKey<String>('manga_series_continue')),
+                )
+                .onPressed !=
+            null,
+        what: '点章处理结束（_busy 复位）',
       );
     });
 
@@ -369,7 +369,7 @@ void main() {
       );
 
       await tester.tap(find.text('Chapter 1'));
-      await _pumpUntilState(
+      await pumpUntilState(
         tester,
         () async => appModel.opened.isNotEmpty,
         what: '点章后开读',
@@ -409,9 +409,14 @@ void main() {
         }
       }
 
+      // 先等首轮读任务表真的发生，再给在途的初始刷新一段落地的时间，之后的次数才是基线。
+      await pumpUntilState(
+        tester,
+        () async => downloads.jobsForBookCalls > 0,
+        what: '作品页首轮读任务表',
+      );
       await settle();
       final int baseline = downloads.jobsForBookCalls;
-      expect(baseline, greaterThan(0));
 
       final MangaDownloadJobRow otherJob = await downloads.enqueueChapter(
         entry: _otherEntry(),
