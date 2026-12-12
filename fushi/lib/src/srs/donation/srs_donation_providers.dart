@@ -99,6 +99,17 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
       donorId: id.donorId,
       donorKey: id.donorKey,
       status: remote,
+      currentExclusions: () async {
+        final SrsDbStore? store = await ref.read(srsStoreProvider.future);
+        if (store == null ||
+            srsDonationIdentity(store.profileUid).donorId != id.donorId) {
+          throw const FormatException('Donation profile changed');
+        }
+        return srsDonationExclusionsDigest(
+          store,
+          ref.read(srsDonationPrefsProvider).contentExcludedDecks,
+        );
+      },
       // 待补传的内容文件是用户当时同意后导出的；之后关掉了的不再传。服务端这时已确认捐过，
       // 所以「还没选过」不算同意（已捐赠者要明确选包含）。
       contentAllowed: srsDonationIncludesContent(

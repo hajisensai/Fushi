@@ -123,6 +123,18 @@ impl Stub {
             && super::op::purge_unseen_by(&self.op, purge_id)
     }
 
+    /// v2 目标取自作者签过的信封，重切者不能把其它种类的操作声明为查词。
+    pub fn covered_by_lookup_purge(&self, purge: &Op4) -> bool {
+        use super::op::{Body4, covers_lookup, purge_targets_v2, purge_unseen_by};
+        let Some(target) = purge_targets_v2(&self.op) else {
+            return false;
+        };
+        self.purge == purge.id
+            && covers_lookup(purge, &target)
+            && purge_unseen_by(&self.op, &purge.id)
+            && matches!(purge.body(), Ok(Body4::LookupPurge(targets)) if targets.contains(&target))
+    }
+
     /// 独立编码（本机存 `relay_stubs` 用）：`信封 | bytes(空) | 载荷哈希[32] | 清除目标 | purge device[16] | purge seq uv`。
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::new();
@@ -471,7 +483,8 @@ fn check(head: &[u8], header: &NativeHeader, items: &[RecutItem]) -> Result<[u8;
                 {
                     return Err("recut: a stub of an op no native log carries".into());
                 }
-                if s.targets.is_empty() {
+                // v1 目标为空的查词仍有 v2 目标。必须能从已签名信封重算，不接受其它空目标。
+                if s.targets.is_empty() && super::op::purge_targets_v2(&s.op).is_none() {
                     return Err("recut: a stub no purge can reach".into());
                 }
                 if s.purge == s.op.id {

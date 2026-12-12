@@ -297,6 +297,7 @@ impl<'t, 'c> Session<'t, 'c> {
                 self.changed.insert(note(EntKind::Note, n));
             }
             Body::Purge { kind, entity } => {
+                super::lookups::purge_linked(self, *kind, entity, now)?;
                 self.changed.insert(note(*kind, entity));
                 self.purged.insert(note(*kind, entity));
             }
@@ -311,7 +312,7 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 落一条只有协议 4 才有的本机操作（眼下只有查词 `Lookup`，`cmd/lookups.rs`）：它没有协议 3 的拼法，不经
     /// [Session::land] 的归一与转换；引用由调用方按规范 ID 给。别的种类报错（它们各有 [Session::land] 一路）。
     pub(super) fn land_native(&mut self, body: Body4, now: i64) -> Result<OpId, String> {
-        if !matches!(body, Body4::Lookup(_)) {
+        if !matches!(body, Body4::Lookup(_) | Body4::LookupPurge(_)) {
             return Err(format!(
                 "gen4 write: kind {} is not a protocol 4 only body",
                 body.kind()
@@ -1350,6 +1351,9 @@ pub fn import_drafts(
 pub fn purge(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
     let now = now_of(req)?;
     let kind = req["kind"].as_str().ok_or("purge: missing kind")?;
+    if kind == "lookup" {
+        return super::lookups::purge(t, col, req, now);
+    }
     let entities = req
         .get("entities")
         .and_then(Value::as_array)

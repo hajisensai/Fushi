@@ -74,7 +74,7 @@
 //!   `srs_review` / `other`。`at` 是弹窗打开时刻（毫秒），`dwell` 是停留毫秒数（原值），`card` 是这次弹窗里制的卡。
 //! - 两张码表**冻结**（下标就是线格式）：以后新增的来源 / 词键来源一律写 255 + 文本、不进表——进表就会让旧读者遇到
 //!   不认识的下标而整条解不开，新读者又会按「表内文本不许拼写」拒绝旧写法，两边都不行。
-//! - 清除不碰它（[purge_targets_v1] 冻结为空：它不属于任何实体）；删 profile 时随集合一起丢（`store/gen4/discard.rs`）。
+//! - [purge_targets_v1] 冻结为空。种类 17、格式 5 的 [Body4::LookupPurge] 按 [purge_targets_v2] 清除。
 //! - 只出现在原生日志：承袭日志由协议 3 的日志转译而来，转译从不产生它（heritage.rs 拒，同 14 / 15）。
 //! - 旧读者（不认识 16 的协议 4 版本）按「不认识的种类」原样保存、原样转发、不应用；升级之后派生层从真相里补上
 //!   （`store/gen4/cache.rs` 的就地升级 `LookupFill`）。所以不抬 `minReader`。
@@ -113,6 +113,26 @@ pub const KIND_JOIN: u16 = 14;
 pub const KIND_SALTS: u16 = 15;
 /// 一次查词（文件头「查词」）。只出现在原生日志。
 pub const KIND_LOOKUP: u16 = 16;
+/// v2 清除：只点名查词操作号。旧读者不认识这个种类，按未知操作原样保存、转发。
+pub const KIND_LOOKUP_PURGE: u16 = 17;
+pub const LOOKUP_PURGE_FMT: u16 = 5;
+pub const LOOKUP_PURGE_MAX: usize = 1024;
+
+/// v2 在 v1 之外给 Lookup 增加一个由已签名信封唯一决定的目标。
+/// 两代都签过 kind/device/seq，故旧段和剔除槽也可重算它，不改动 v1 的任何摘要字节。
+/// 不在清除操作或剔除槽里留下词、时刻、候选和关联卡。
+pub fn purge_targets_v2(op: &Op4) -> Option<OpId> {
+    (op.kind == KIND_LOOKUP && op.fmt >= BODY_FMT).then_some(op.id)
+}
+
+/// 清除只能点名写入者已经见过的操作，不能预订未来的操作号。
+pub fn covers_lookup(purge: &Op4, target: &OpId) -> bool {
+    if purge.id.device == target.device {
+        target.seq < purge.id.seq
+    } else {
+        purge.deps.contains(target)
+    }
+}
 
 /// [Lookup4::key_src] 的码表（下标即线格式，冻结：文件头「查词」）。
 pub const LOOKUP_KEY_SRCS: [&str; 2] = ["jmdict", "local"];
@@ -239,7 +259,11 @@ impl Op4 {
             hlc,
             deps,
             kind: body.kind(),
-            fmt: BODY_FMT,
+            fmt: if matches!(body, Body4::LookupPurge(_)) {
+                LOOKUP_PURGE_FMT
+            } else {
+                BODY_FMT
+            },
             payload: body.encode().into(),
         }
     }
@@ -573,6 +597,8 @@ pub enum Body4 {
     },
     /// 一次查词（文件头「查词」）。
     Lookup(Lookup4),
+    /// n uv | (device[16] | seq uv) × n，非空、严格升序，至多 LOOKUP_PURGE_MAX 项。
+    LookupPurge(BTreeSet<OpId>),
     /// 本版本不认识的种类（含退役的 12）：原样保存、原样转发、不应用。
     Unknown,
 }
@@ -615,6 +641,7 @@ impl Body4 {
             Body4::Join(_) => KIND_JOIN,
             Body4::Salts { .. } => KIND_SALTS,
             Body4::Lookup(_) => KIND_LOOKUP,
+            Body4::LookupPurge(_) => KIND_LOOKUP_PURGE,
             Body4::Unknown => u16::MAX,
         }
     }
@@ -685,6 +712,13 @@ impl Body4 {
             }
             Body4::Salts { salts } => write_salts(&mut w, salts.len(), salts.iter()),
             Body4::Lookup(l) => write_lookup(&mut w, l),
+            Body4::LookupPurge(targets) => {
+                w.uv(targets.len() as u64);
+                for dot in targets {
+                    dot.device.write(&mut w);
+                    w.uv(dot.seq);
+                }
+            }
             Body4::Unknown => {}
         }
         w.into_vec()
@@ -764,6 +798,27 @@ impl Body4 {
                 }
             }
             KIND_LOOKUP => Body4::Lookup(read_lookup(r, exact)?),
+            KIND_LOOKUP_PURGE if fmt >= LOOKUP_PURGE_FMT => {
+                let count = uv_min(r)?;
+                if count == 0 || count > LOOKUP_PURGE_MAX as u64 {
+                    return Err(DecodeError("lookup purge count"));
+                }
+                let mut targets = BTreeSet::new();
+                for _ in 0..count {
+                    let dot = OpId {
+                        device: Id::read(r)?,
+                        seq: uv_min(r)?,
+                    };
+                    if dot.seq == 0 || targets.last().is_some_and(|last| *last >= dot) {
+                        return Err(DecodeError("lookup purge target order"));
+                    }
+                    targets.insert(dot);
+                }
+                if fmt == LOOKUP_PURGE_FMT && !r.is_empty() {
+                    return Err(DecodeError("lookup purge trailing bytes"));
+                }
+                Body4::LookupPurge(targets)
+            }
             _ => return Ok(Body4::Unknown),
         };
         if exact && !r.is_empty() {
@@ -1530,6 +1585,34 @@ pub(crate) mod tests {
                 ..sample_lookup()
             }),
         ]
+    }
+
+    #[test]
+    fn lookup_purge_v2_golden_and_envelope_targets() {
+        let lookup = op_of(id(1), 7, &Body4::Lookup(sample_lookup()));
+        assert_eq!(purge_targets_v2(&lookup), Some(lookup.id));
+        assert!(purge_targets_v1(&lookup).is_empty());
+        let body = Body4::LookupPurge(BTreeSet::from([lookup.id]));
+        let marker = Op4::of(lookup.id, lookup.hlc, lookup.deps.clone(), &body);
+        assert_eq!((marker.kind, marker.fmt), (17, 5));
+        assert_eq!(
+            marker.payload.as_ref(),
+            [&[1u8][..], &id(1).0, &[7]].concat()
+        );
+        assert_eq!(marker.body().unwrap(), body);
+        assert_eq!(purge_targets_v2(&marker), None);
+        assert_eq!(
+            Body4::decode(17, 4, &marker.payload).unwrap(),
+            Body4::Unknown
+        );
+        for malformed in [
+            vec![0],
+            vec![1],
+            [marker.payload.as_ref(), &[0]].concat(),
+            [&[2][..], &marker.payload[1..], &marker.payload[1..]].concat(),
+        ] {
+            assert!(Body4::decode(17, 5, &malformed).is_err());
+        }
     }
 
     #[test]

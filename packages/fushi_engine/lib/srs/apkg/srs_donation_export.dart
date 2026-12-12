@@ -100,7 +100,11 @@ class SrsDonationCounts {
     required this.reviewCount,
     required this.cardCount,
     required this.firstReviewAt,
+    this.exclusionsDigest = '',
   });
+
+  /// 仅在本机用于核对密文是否仍符合排除名单。不进入捐赠文件或上传头。
+  final String exclusionsDigest;
 
   /// 捐赠文件里的 revlog 条数。
   final int reviewCount;
@@ -116,7 +120,10 @@ class SrsDonationCounts {
 typedef SrsDonationPreview = SrsDonationCounts;
 
 /// 数据集里的数量：revlog 条数、出现在 revlog 里的卡数、最早复习（revlog id 即复习时刻，撞号 +1 ms 不影响最早那条）。
-SrsDonationCounts srsDonationCountsOf(AnkiDataset d) {
+SrsDonationCounts srsDonationCountsOf(
+  AnkiDataset d, {
+  String exclusionsDigest = '',
+}) {
   int? first;
   final Set<int> cards = <int>{};
   for (final AnkiRevlogEntry r in d.revlogs) {
@@ -125,6 +132,7 @@ SrsDonationCounts srsDonationCountsOf(AnkiDataset d) {
     if (f == null || r.id < f) first = r.id;
   }
   return SrsDonationCounts(
+    exclusionsDigest: exclusionsDigest,
     reviewCount: d.revlogs.length,
     cardCount: cards.length,
     firstReviewAt: switch (first) {
@@ -133,6 +141,19 @@ SrsDonationCounts srsDonationCountsOf(AnkiDataset d) {
     },
   );
 }
+
+/// 未排除任何卡时兼容旧的待补传文件名。有排除时只保存排序后 ID 集的摘要。
+String _exclusionsDigest(Iterable<String> ids) => ids.isEmpty
+    ? ''
+    : sha256.convert(utf8.encode(jsonEncode(ids.toList()..sort()))).toString();
+
+/// 已加密的内容文件不能原地修改。名单改变后作废旧密文，下一次捐赠重新导出。
+Future<String> srsDonationExclusionsDigest(
+  SrsDbStore store,
+  List<String> excludedDeckIds,
+) async => _exclusionsDigest(
+  (await srsDonationExclusions(store, excludedDeckIds)).notes.keys,
+);
 
 /// 捐赠身份：`donorId` = sha256("fushi-srs-donation-id:" + uid) 前 32 位十六进制，
 /// `donorKey` = sha256("fushi-srs-donation-key:" + uid) 全 64 位（上传 / 查询 / 撤回的 Bearer 凭据）。
@@ -237,11 +258,14 @@ Future<SrsDonationCounts> exportSrsDonationFile({
       exportedAtMs: exportedAtMs,
     ),
   );
+  String exclusionsDigest = '';
   if (content != null) {
     final Uint8List plain = await buildSrsDonationContent(
       store: store,
       export: export,
       excludedDeckIds: content.excludedDeckIds,
+      onExcludedCards: (Iterable<String> ids) =>
+          exclusionsDigest = _exclusionsDigest(ids),
       appVersion: appVersion,
       exportedAtMs: exportedAtMs,
     );
@@ -250,7 +274,10 @@ Future<SrsDonationCounts> exportSrsDonationFile({
       FfiFsrsEngine.ageEncrypt(content.recipient, plain),
     );
   }
-  return srsDonationCountsOf(export.dataset);
+  return srsDonationCountsOf(
+    export.dataset,
+    exclusionsDigest: exclusionsDigest,
+  );
 }
 
 Future<void> _writeAtomically(File file, Uint8List bytes) async {

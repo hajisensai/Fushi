@@ -84,6 +84,10 @@ Future<SrsDonationStatus> runSrsDonation({
       file: file,
       extras: extras,
       content: contentFile,
+      currentExclusions: () => srsDonationExclusionsDigest(
+        store,
+        content?.excludedDeckIds ?? const <String>[],
+      ),
       counts: counts,
       appVersion: appVersion,
       onProgress: onProgress,
@@ -109,6 +113,7 @@ Future<SrsDonationStatus> uploadSrsDonationFiles({
   required File extras,
   File? content,
   required SrsDonationCounts counts,
+  required Future<String> Function() currentExclusions,
   required String appVersion,
   SrsDonationProgress? onProgress,
   Future<Directory> Function()? pendingRoot,
@@ -132,12 +137,23 @@ Future<SrsDonationStatus> uploadSrsDonationFiles({
     (_PendingKind.content, content),
   ]) {
     if (f == null) continue;
+    if (kind == _PendingKind.content &&
+        !await _matchesExclusions(currentExclusions, counts.exclusionsDigest)) {
+      continue;
+    }
     try {
       status = await kind.upload(client, donorId, donorKey, f, at);
     } on SrsDonationHttpException catch (e, stack) {
       ErrorLogService.instance.log('runSrsDonation.${kind.name}', e, stack);
       if (!_dropPending(e.statusCode)) {
-        await _keepPending(pending, donorId, kind, f, at);
+        await _keepPending(
+          pending,
+          donorId,
+          kind,
+          f,
+          at,
+          kind == _PendingKind.content ? counts.exclusionsDigest : '',
+        );
       }
     }
   }
@@ -192,20 +208,23 @@ Future<SrsDonationStatus> retrySrsDonationPendingUploads({
   required String donorKey,
   required SrsDonationStatus status,
   required bool contentAllowed,
+  required Future<String> Function() currentExclusions,
   Future<Directory> Function()? pendingRoot,
 }) async {
   SrsDonationStatus current = status;
   try {
     final Directory pending = await (pendingRoot ?? srsDonationPendingRoot)();
     for (final _PendingKind kind in _PendingKind.values) {
-      final (File, int)? kept = _findPending(pending, donorId, kind);
+      final (File, int, String)? kept = _findPending(pending, donorId, kind);
       if (kept == null) continue;
-      final (File file, int forUpdatedAt) = kept;
+      final (File file, int forUpdatedAt, String digest) = kept;
       final DateTime? at = current.donation?.updatedAt;
       if ((kind == _PendingKind.content && !contentAllowed) ||
           !kind.missingOn(current) ||
           at == null ||
-          at.millisecondsSinceEpoch != forUpdatedAt) {
+          at.millisecondsSinceEpoch != forUpdatedAt ||
+          (kind == _PendingKind.content &&
+              !await _matchesExclusions(currentExclusions, digest))) {
         await _discardPending(pending, donorId, kind: kind);
         continue;
       }
@@ -272,11 +291,28 @@ bool _dropPending(int? statusCode) =>
     statusCode == HttpStatus.requestEntityTooLarge ||
     statusCode == HttpStatus.unsupportedMediaType;
 
-/// 待补传文件名：`<donorId>-<对齐的 .revlog 的 updatedAt 毫秒>.<后缀>`。
-String _pendingName(String donorId, _PendingKind kind, int forUpdatedAt) =>
-    '$donorId-$forUpdatedAt.${kind.suffix}';
+/// 读库失败也不能冒险发送一份可能已不合规的密文。
+Future<bool> _matchesExclusions(
+  Future<String> Function() read,
+  String digest,
+) async {
+  try {
+    return await read() == digest;
+  } on Exception catch (e, stack) {
+    ErrorLogService.instance.log('SrsDonation.exclusions', e, stack);
+    return false;
+  }
+}
 
-(File, int)? _findPending(
+/// 待补传文件名：`<donorId>-<updatedAt 毫秒>[.<排除名单摘要>].<后缀>`。
+String _pendingName(
+  String donorId,
+  _PendingKind kind,
+  int forUpdatedAt,
+  String digest,
+) => '$donorId-$forUpdatedAt${digest.isEmpty ? '' : '.$digest'}.${kind.suffix}';
+
+(File, int, String)? _findPending(
   Directory pending,
   String donorId,
   _PendingKind kind,
@@ -284,12 +320,12 @@ String _pendingName(String donorId, _PendingKind kind, int forUpdatedAt) =>
   if (!pending.existsSync()) return null;
   final RegExp re = RegExp(
     '^${RegExp.escape(donorId)}-(\\d{1,15})\\.'
-    '${RegExp.escape(kind.suffix)}\$',
+    '(?:([a-f0-9]{64})\\.)?${RegExp.escape(kind.suffix)}\$',
   );
   for (final FileSystemEntity e in pending.listSync()) {
     if (e is! File) continue;
     final RegExpMatch? m = re.firstMatch(e.uri.pathSegments.last);
-    if (m != null) return (e, int.parse(m.group(1)!));
+    if (m != null) return (e, int.parse(m.group(1)!), m.group(2) ?? '');
   }
   return null;
 }
@@ -322,12 +358,13 @@ Future<void> _keepPending(
   _PendingKind kind,
   File file,
   DateTime forUpdatedAt,
+  String digest,
 ) async {
   try {
     await pending.create(recursive: true);
     await file.copy(
       '${pending.path}${Platform.pathSeparator}'
-      '${_pendingName(donorId, kind, forUpdatedAt.millisecondsSinceEpoch)}',
+      '${_pendingName(donorId, kind, forUpdatedAt.millisecondsSinceEpoch, digest)}',
     );
   } on FileSystemException catch (e, stack) {
     // 留不住就算了：这次捐赠只少了这份文件，下次捐赠会重新带上。

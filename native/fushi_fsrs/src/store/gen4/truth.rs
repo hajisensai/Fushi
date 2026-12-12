@@ -3207,6 +3207,29 @@ impl<'c> Truth<'c> {
     /// 判「已清除」用的是同一组条件（`weigh.rs`「彻底清除」），所以本机执行清除时（`Index::execute_purges` 之后）总找得到。
     fn purge_covering(&self, col: i64, op: &Op4) -> Result<Option<OpId>, String> {
         let mut best: Option<OpId> = None;
+        if let Some(dot) = crate::gen4::op::purge_targets_v2(op) {
+            if let Some(key) = self.key_of(col, &dot)? {
+                let mut stmt = self
+                    .conn
+                    .prepare_cached(
+                        "SELECT k FROM purge_ix WHERE col=?1 AND ekind=?2 AND ent=?3 AND state=1",
+                    )
+                    .map_err(sql)?;
+                let rows = stmt
+                    .query_map(
+                        params![col, super::derive::LOOKUP_TARGET, key.to_string()],
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .map_err(sql)?;
+                for row in rows {
+                    let id = self.id_of_key(row.map_err(sql)?)?;
+                    if purge_unseen_by(op, &id) && best.is_none_or(|p| id < p) {
+                        best = Some(id);
+                    }
+                }
+            }
+            return Ok(best);
+        }
         for (kind, key) in purge_targets_v1(op) {
             let ks: Vec<i64> = {
                 let mut stmt = self

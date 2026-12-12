@@ -1377,9 +1377,11 @@ pub(crate) mod tests {
             Body4::DeckAlias { from, to } => v3::Body::DeckAlias { from, to },
             Body4::LegacyUnknown { json } => v3::Body::LegacyUnknown { json },
             Body4::Dedup { pairs } => v3::Body::Dedup { pairs },
-            Body4::Join(_) | Body4::Salts { .. } | Body4::Lookup(_) | Body4::Unknown => {
-                v3::Body::Unknown
-            }
+            Body4::Join(_)
+            | Body4::Salts { .. }
+            | Body4::Lookup(_)
+            | Body4::LookupPurge(_)
+            | Body4::Unknown => v3::Body::Unknown,
         }
     }
 

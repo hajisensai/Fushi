@@ -71,6 +71,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
+enum _LookupPurgeScope { word, window, all }
+
 /// 复习运行时还没装好时（模块关着 / 正在打开）摘要行听的空集合。
 final ValueListenable<Set<String>> _noPeersNotJoined =
     ValueNotifier<Set<String>>(const <String>{});
@@ -307,6 +309,96 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
   }
 
   // ---------------------------------------------------------------- 时间线
+
+  Future<void> _purgeLookups() => _run('purgeLookups', () async {
+    final SrsDbStore? store = await readSrsStore(ref);
+    if (!mounted || store == null) return;
+    final _LookupPurgeScope? scope =
+        await showFushiChoiceDialog<_LookupPurgeScope>(
+          context: context,
+          title: t.srs_lookup_purge_title,
+          icon: FushiIcons.delete,
+          options: <FushiChoiceOption<_LookupPurgeScope>>[
+            FushiChoiceOption<_LookupPurgeScope>(
+              value: _LookupPurgeScope.word,
+              label: t.srs_lookup_purge_headword,
+            ),
+            FushiChoiceOption<_LookupPurgeScope>(
+              value: _LookupPurgeScope.window,
+              label: t.srs_lookup_purge_window,
+            ),
+            FushiChoiceOption<_LookupPurgeScope>(
+              value: _LookupPurgeScope.all,
+              label: t.srs_lookup_purge_all,
+            ),
+          ],
+        );
+    if (!mounted || scope == null) return;
+    final String selection;
+    final Future<int> Function() clear;
+    switch (scope) {
+      case _LookupPurgeScope.word:
+        final String? word = await showFushiTextInputDialog(
+          context: context,
+          title: t.srs_lookup_purge_headword,
+        );
+        if (!mounted || word == null || word.trim().isEmpty) return;
+        selection = '${t.srs_lookup_purge_headword} · $word';
+        clear = () => store.purgeLookupWord(word);
+      case _LookupPurgeScope.window:
+        final DateTime today = DateTime.now();
+        final DateTime? first = await showFushiDatePicker(
+          context: context,
+          initialDate: today,
+          firstDate: DateTime(1970),
+          lastDate: today,
+          helpText: t.srs_lookup_purge_start,
+        );
+        if (!mounted || first == null) return;
+        final DateTime? last = await showFushiDatePicker(
+          context: context,
+          initialDate: today,
+          firstDate: first,
+          lastDate: today,
+          helpText: t.srs_lookup_purge_end,
+        );
+        if (!mounted || last == null) return;
+        final MaterialLocalizations dates = MaterialLocalizations.of(context);
+        selection =
+            '${dates.formatMediumDate(first)} – ${dates.formatMediumDate(last)}';
+        clear = () => store.purgeLookupWindow(
+          fromMs: DateTime(
+            first.year,
+            first.month,
+            first.day,
+          ).millisecondsSinceEpoch,
+          toMs: DateTime(
+            last.year,
+            last.month,
+            last.day + 1,
+          ).millisecondsSinceEpoch,
+        );
+      case _LookupPurgeScope.all:
+        selection = t.srs_lookup_purge_all;
+        clear = store.purgeAllLookups;
+    }
+    final bool ok = await showFushiConfirmDialog(
+      context: context,
+      title: t.srs_lookup_purge_title,
+      message: '$selection\n\n${t.srs_lookup_purge_confirm}',
+      confirmLabel: t.srs_lookup_purge_title,
+      cancelLabel: t.cancel,
+      icon: FushiIcons.delete,
+      destructive: true,
+    );
+    if (!ok || !mounted || !identical(store, await readSrsStore(ref))) return;
+    if (!mounted) return;
+    final int count = await clear();
+    FushiToast.show(
+      msg: t.srs_lookup_purge_done(n: count),
+      severity: ToastSeverity.success,
+    );
+  }, failure: srsActionFailedText);
 
   Future<void> _pickMoment() async {
     final DateTime now = DateTime.now();
@@ -1183,6 +1275,17 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
             showIcon: true,
             onTap: () {
               if (!_busy) srsRunLogged('SrsHistory.pickMoment', _pickMoment);
+            },
+          ),
+          AdaptiveSettingsNavigationRow(
+            key: const ValueKey<String>('srs_lookup_purge'),
+            title: t.srs_lookup_purge_title,
+            icon: FushiIcons.delete,
+            showIcon: true,
+            onTap: () {
+              if (!_busy) {
+                srsRunLogged('SrsHistory.purgeLookups', _purgeLookups);
+              }
             },
           ),
         ],

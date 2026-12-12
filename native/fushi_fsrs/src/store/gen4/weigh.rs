@@ -513,6 +513,9 @@ impl<'t, 'c> Index<'t, 'c> {
                     .execute(params![self.col, ekind, ent, k, want])
                     .map_err(sql)?;
             }
+            if ekind == super::derive::LOOKUP_TARGET {
+                continue;
+            }
             known.insert((ekind, ent.clone()));
             if want == R_LIVE {
                 eff.entry((ekind, ent)).or_default().push(id);
@@ -657,6 +660,25 @@ impl<'t, 'c> Index<'t, 'c> {
         for k in ks {
             out.push(self.t.id_of_key(k)?);
         }
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(
+                "SELECT DISTINCT ent FROM purge_ix WHERE col=?1 AND ekind=?2 AND state=1",
+            )
+            .map_err(sql)?;
+        let targets = stmt
+            .query_map(params![self.col, super::derive::LOOKUP_TARGET], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(sql)?;
+        for target in targets {
+            let key = target
+                .map_err(sql)?
+                .parse::<i64>()
+                .map_err(|e| e.to_string())?;
+            out.push(self.t.id_of_key(key)?);
+        }
         out.sort();
         Ok(out)
     }
@@ -671,6 +693,20 @@ impl<'t, 'c> Index<'t, 'c> {
             };
             self.remove(&e)?;
             self.t.advance_purge(self.col, id)?;
+            if e.op().and_then(crate::gen4::op::purge_targets_v2).is_some() {
+                if let Some(key) = self.t.key_of(self.col, id)? {
+                    self.t
+                        .conn()
+                        .prepare_cached("DELETE FROM purge_ix WHERE col=?1 AND ekind=?2 AND ent=?3")
+                        .map_err(sql)?
+                        .execute(params![
+                            self.col,
+                            super::derive::LOOKUP_TARGET,
+                            key.to_string()
+                        ])
+                        .map_err(sql)?;
+                }
+            }
         }
         if !due.is_empty() {
             self.settle()?;
@@ -695,7 +731,9 @@ impl<'t, 'c> Index<'t, 'c> {
         let mut out = Vec::new();
         for row in rows {
             let (kind, ent) = row.map_err(sql)?;
-            out.push((ent_kind(kind)?, ent));
+            if kind != super::derive::LOOKUP_TARGET {
+                out.push((ent_kind(kind)?, ent));
+            }
         }
         Ok(out)
     }

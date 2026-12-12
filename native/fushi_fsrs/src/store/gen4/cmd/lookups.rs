@@ -30,9 +30,11 @@ use super::super::derive::Ref;
 use super::super::schema::sql;
 use super::super::truth::Truth;
 use super::snapshot;
-use super::writes::write;
+use super::writes::{Session, write};
 use crate::gen4::op::{Body4, LOOKUP_KEY_SRCS, LOOKUP_MAX_CANDIDATES, LOOKUP_SOURCES, Lookup4};
 use crate::sync2::id::Key;
+use crate::sync2::op::EntKind;
+use std::collections::BTreeSet;
 
 /// `lookup_read` 一页默认多少条。
 pub const DEFAULT_LIMIT: u64 = 1000;
@@ -314,3 +316,105 @@ fn page(
 /// 本模块执行的语句（查询计划测试用同一份）。
 #[cfg(test)]
 pub(crate) const STATEMENTS: [&str; 4] = [EXISTS_SQL, WINDOW_SQL, WORD_SQL, HEADWORD_SQL];
+
+/// 清除对象是这次确认时库里能看到的操作号。线上的标记不携带查询词或时间范围。
+fn clear(s: &mut Session<'_, '_>, keys: BTreeSet<i64>, now: i64) -> Result<usize, String> {
+    let n = keys.len();
+    let mut dots = BTreeSet::new();
+    for k in keys {
+        s.t.check_cancelled()?;
+        dots.insert(s.t.id_of_key(k)?);
+        if dots.len() == crate::gen4::op::LOOKUP_PURGE_MAX {
+            s.land_native(Body4::LookupPurge(std::mem::take(&mut dots)), now)?;
+        }
+    }
+    if !dots.is_empty() {
+        s.land_native(Body4::LookupPurge(dots), now)?;
+    }
+    Ok(n)
+}
+
+/// "purge" 的查词分支，范围必须显式给出。词头匹配也包含未选候选，整条清除。
+pub(super) fn purge(t: &Truth<'_>, col: i64, req: &Value, now: i64) -> Result<Value, String> {
+    let (from, to, word) = match req["scope"].as_str() {
+        Some("all") => (None, None, None),
+        Some("word") => {
+            let word = req["headword"]
+                .as_str()
+                .filter(|x| !x.trim().is_empty())
+                .ok_or("purge: missing headword")?;
+            (None, None, Some(word))
+        }
+        Some("window") => {
+            let from = req["from"].as_i64().ok_or("purge: missing from")?;
+            let to = req["to"].as_i64().ok_or("purge: missing to")?;
+            if from >= to {
+                return Err("purge: invalid window".to_owned());
+            }
+            (Some(from), Some(to), None)
+        }
+        _ => return Err("purge: missing lookup scope".to_owned()),
+    };
+    write(t, col, |s| {
+        let keys = {
+            let mut stmt = t
+                .conn()
+                .prepare_cached(
+                    "SELECT k FROM lookup_ix WHERE col=?1 AND at>=?2 AND (?3 IS NULL OR at<?3)
+                 AND (?4 IS NULL OR hw=?4 OR EXISTS
+                   (SELECT 1 FROM json_each(cands) WHERE json_extract(value,'$[0]')=?4))",
+                )
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map(params![col, from.unwrap_or(i64::MIN), to, word], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .map_err(sql)?;
+            rows.collect::<Result<BTreeSet<_>, _>>().map_err(sql)?
+        };
+        Ok(json!({"clearedLookups":clear(s,keys,now)?}))
+    })
+}
+
+/// 清卡与清笔记同一写事务，在卡片缓存被删前读出关联。把当时命中的操作号带到其它副本，
+/// 对端无需依赖自己的卡片缓存或别名表。即使同词也不连带删除未关联的查词。
+pub(super) fn purge_linked(
+    s: &mut Session<'_, '_>,
+    kind: EntKind,
+    entity: &Key,
+    now: i64,
+) -> Result<(), String> {
+    let cards = match kind {
+        EntKind::Card => vec![Ref::of(entity)],
+        EntKind::Note => {
+            let mut stmt =
+                s.t.conn()
+                    .prepare_cached("SELECT id FROM cards WHERE col=?1 AND note_id=?2")
+                    .map_err(sql)?;
+            let rows = stmt
+                .query_map(params![s.col, Ref::of(entity)], |r| r.get::<_, Ref>(0))
+                .map_err(sql)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(sql)?
+        }
+        _ => return Ok(()),
+    };
+    let mut keys = BTreeSet::new();
+    {
+        let mut stmt =
+            s.t.conn()
+                .prepare_cached("SELECT k FROM lookup_ix WHERE col=?1 AND card=?2")
+                .map_err(sql)?;
+        for card in &cards {
+            for member in s.ix().class_of(card)? {
+                let rows = stmt
+                    .query_map(params![s.col, member], |r| r.get::<_, i64>(0))
+                    .map_err(sql)?;
+                for row in rows {
+                    keys.insert(row.map_err(sql)?);
+                }
+            }
+        }
+    }
+    clear(s, keys, now)?;
+    Ok(())
+}

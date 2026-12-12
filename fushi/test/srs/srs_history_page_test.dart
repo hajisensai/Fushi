@@ -242,6 +242,7 @@ void main() {
         'srs_timeline_checkpoint',
         'srs_timeline_export',
         'srs_timeline_import',
+        'srs_lookup_purge',
       ]) {
         expect(
           find.byKey(ValueKey<String>(key)),

@@ -5,7 +5,7 @@
 //! - 每条笔记当前的标签列表；
 //! - 每张卡的日志 ID 集合；
 //! - 每个实体的定义（身份记录的胜者）；
-//! - 每个媒体名活着的绑定。
+//! - 每个媒体名活着的绑定；每个查词事件名下仍在库里的操作号。
 //!
 //! 内容身份 = 操作号（设备 ID + seq）：同一个 dot 的多份迁移副本只有代表那一条是活着的，而代表是操作集合的函数
 //! （操作号最小的）。已清除、被扣住、作者不可信的写入不在任何一项里，所以摘要不随「已清除的操作落没落成空洞」变。
@@ -21,7 +21,7 @@
 //! 重算记下的实体。重建时不要这份逐行开销——[Index::rebuild_all] 先摘掉触发器、最后装回，再把全部实体算一遍；
 //! 两条路算一个实体用的是同一个函数。
 //!
-//! 摘要串：`<根>@6:<版本向量哈希>`，本机扣着不可信设备的删除 / 清除时再接 `~<扣住集合的指纹>`（协议 3
+//! 摘要串：`<根>@7:<版本向量哈希>`，本机扣着不可信设备的删除 / 清除时再接 `~<扣住集合的指纹>`（协议 3
 //! `trust.rs::digest_vv_tag` 同义：只有 `@` 之后逐字相同的两台设备才比根）。
 
 use rusqlite::{Connection, params};
@@ -34,14 +34,15 @@ use crate::sync2::op::EntKind;
 /// 桶数（与协议 3 相同）。
 pub const BUCKETS: usize = 4096;
 /// 摘要串里版本向量部分的前缀：协议 3 是 `5:`，换了覆盖内容所以换号——两代的摘要永远不会被拿来比。
-pub const VV_PREFIX: &str = "6:";
+pub const VV_PREFIX: &str = "7:";
 /// `dg_ix.ekind`：媒体名（不是实体种类）。
 pub const MEDIA: i64 = 100;
 
 const ROOT_DOMAIN: &[u8] = b"fushi-srs-digest-v3";
 
 /// 标脏的触发器。`log_ix.win` / `ent_ix` 之外的列变化不改摘要覆盖的内容，所以只盯要紧的列。
-const TRIGGERS: [(&str, &str, &str, &str); 5] = [
+const TRIGGERS: [(&str, &str, &str, &str); 6] = [
+    ("lookup", "lookup_ix", "101, {r}.id", ""),
     ("reg", "reg_ix", "{r}.ekind, {r}.ent", "UPDATE OF state"),
     ("tag", "tag_ix", "3, {r}.note", "UPDATE OF state"),
     ("log", "log_ix", "4, {r}.card", ""),
@@ -129,6 +130,18 @@ impl Index<'_, '_> {
             sum = sum.wrapping_add(x);
             n += 1;
         };
+        if ekind == super::derive::LOOKUP_TARGET {
+            let mut stmt = conn
+                .prepare_cached("SELECT k FROM lookup_ix WHERE col=?1 AND id=?2")
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map(params![self.col, ent], |r| r.get::<_, i64>(0))
+                .map_err(sql)?;
+            for row in rows {
+                add(item(b'q', &[&self.op_bytes(row.map_err(sql)?)?]));
+            }
+            return Ok((sum, n));
+        }
         if ekind == MEDIA {
             let Ref::Text(name) = ent else {
                 return Ok((0, 0));
@@ -253,6 +266,7 @@ impl Index<'_, '_> {
             "SELECT DISTINCT col, 4, card FROM log_ix WHERE col = ?1",
             "SELECT DISTINCT col, kind, id FROM ent_ix WHERE col = ?1",
             "SELECT DISTINCT col, 100, name FROM media_ix WHERE col = ?1",
+            "SELECT DISTINCT col, 101, id FROM lookup_ix WHERE col = ?1",
         ] {
             conn.execute(
                 &format!("INSERT OR IGNORE INTO dg_dirty (col, ekind, ent) {q}"),
@@ -429,7 +443,7 @@ mod tests {
     #[test]
     fn the_digest_is_a_function_of_the_op_set_not_of_arrival_order() {
         let base = run(&A_THEN_B, false, |_, _, _| {});
-        assert!(base.contains("@6:"), "{base}");
+        assert!(base.contains("@7:"), "{base}");
         assert!(!base.contains('~'));
         assert_eq!(base, run(&A_THEN_B, true, |_, _, _| {}));
         assert_eq!(base, run(&MIXED, true, |_, _, _| {}));

@@ -92,6 +92,9 @@ pub const R_CONFLICT: i64 = 3;
 pub const SEQ_BASE: i64 = 1 << 40;
 
 /// 一台设备主键区间里的查词操作（[Index::fill_lookups]；`ops` 的主键区间扫描，只读 `kind` 列，不解操作体）。
+/// purge_ix 中按查词操作号排队的临时目标。ent 是对应本库操作键的十进制文本，
+/// 仅在有原文待清除时存在，落成空洞就摘掉，故常态不重扫历史清除操作。
+pub(super) const LOOKUP_TARGET: i64 = 101;
 pub(crate) const LOOKUP_OPS_SQL: &str = "SELECT k FROM ops WHERE k BETWEEN ?1 AND ?2 AND kind = ?3";
 
 /// 一条日志操作第一次进 `log_ix` 时给它落库序（`log_seq` 主键上的 MAX：min/max 优化，SeekLE 一步，不随集合大小涨）。
@@ -744,6 +747,11 @@ impl<'t, 'c> Index<'t, 'c> {
                 }
             }
             Body4::Lookup(l) => self.lookup_row(k, l, add)?,
+            Body4::LookupPurge(targets) => {
+                if let Some(op) = e.op() {
+                    self.lookup_purge_rows(k, op, targets, add)?;
+                }
+            }
             _ => {}
         }
         let salts = salts_of(&body);
@@ -771,7 +779,53 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
-    /// 查词事件的投影行（`lookup_ix`，`cmd/lookups.rs`）。一条操作一行，不参与任何判定（不是实体、清除不碰、不进语义
+    fn lookup_purge_rows(
+        &self,
+        k: i64,
+        marker: &crate::gen4::op::Op4,
+        targets: &BTreeSet<OpId>,
+        add: bool,
+    ) -> Result<(), String> {
+        use crate::gen4::op::{covers_lookup, purge_targets_v2, purge_unseen_by};
+        for dot in targets {
+            if !covers_lookup(marker, dot) {
+                continue;
+            }
+            let Some(key) = self.t.key_of(self.col, dot)? else {
+                continue;
+            };
+            if !add {
+                self.t
+                    .conn()
+                    .prepare_cached(
+                        "DELETE FROM purge_ix WHERE col=?1 AND ekind=?2 AND ent=?3 AND k=?4",
+                    )
+                    .map_err(sql)?
+                    .execute(params![self.col, LOOKUP_TARGET, key.to_string(), k])
+                    .map_err(sql)?;
+                continue;
+            }
+            // 无论操作来自同步还是导入，都只接受目标作者已签过的查词，不能挖日志、修改或未来记录。
+            let Some(entry) = self.t.entry_by_key(key)? else {
+                continue;
+            };
+            let Some(op) = entry.op() else { continue };
+            if purge_targets_v2(op) != Some(*dot) || !purge_unseen_by(op, &marker.id) {
+                continue;
+            }
+            self.t
+                .conn()
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO purge_ix (col,ekind,ent,k,state) VALUES (?1,?2,?3,?4,1)",
+                )
+                .map_err(sql)?
+                .execute(params![self.col, LOOKUP_TARGET, key.to_string(), k])
+                .map_err(sql)?;
+        }
+        Ok(())
+    }
+
+    /// 查词事件的投影行（`lookup_ix`，`cmd/lookups.rs`）。一条操作一行，按操作号清除（见语义
     /// 摘要），所以逐条维护与重建是同一个函数：进来就插、拿走就删。
     fn lookup_row(&mut self, k: i64, l: &Lookup4, add: bool) -> Result<(), String> {
         let conn = self.t.conn();
@@ -835,6 +889,22 @@ impl<'t, 'c> Index<'t, 'c> {
                 .map_err(sql)?
                 .collect::<Result<_, _>>()
                 .map_err(sql)?;
+            let markers = t
+                .conn()
+                .prepare_cached(LOOKUP_OPS_SQL)
+                .map_err(sql)?
+                .query_map(
+                    params![lo, hi, i64::from(crate::gen4::op::KIND_LOOKUP_PURGE)],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map_err(sql)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(sql)?;
+            for k in markers {
+                if let Some(entry) = t.entry_by_key(k)? {
+                    self.touch(&entry, true)?;
+                }
+            }
             for k in keys {
                 t.check_cancelled()?;
                 let Some(e) = t.entry_by_key(k)? else {

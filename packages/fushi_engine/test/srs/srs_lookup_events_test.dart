@@ -116,6 +116,25 @@ void main() {
     expect(await other.lookupEventsBetween(), all);
   });
 
+  test('彻底清除：空条件拒绝，词头、时间窗和全库分别生效', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final SrsDbStore s = await _open(storage);
+    await s.recordLookup(_event(1, 1000));
+    await s.recordLookup(_event(2, 2000, headword: '猫', reading: 'ねこ'));
+    await s.recordLookup(_event(3, 3000, headword: '犬', reading: 'いぬ'));
+    expect(() => s.purgeLookupWord('  '), throwsArgumentError);
+    expect(
+      () => s.purgeLookupWindow(fromMs: 10, toMs: 10),
+      throwsArgumentError,
+    );
+    expect(await s.purgeLookupWord('鯨'), 1);
+    expect(await s.purgeLookupWindow(fromMs: 2000, toMs: 3000), 1);
+    expect((await s.lookupEventsAll().toList()).single.headword, '犬');
+    expect(await s.purgeAllLookups(), 1);
+    expect(await s.purgeAllLookups(), 0);
+    expect(await (await _open(storage)).lookupEventsBetween(), isEmpty);
+  });
+
   test('全量流式读跨多页不重不漏，同一时刻按事件 ID 排', () async {
     final SrsStorage storage = await openTestSrsStorage();
     final SrsDbStore s = await _open(storage);

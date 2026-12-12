@@ -75,7 +75,7 @@ use rusqlite::Connection;
 /// 两边的表合起来才是终态，另起新号，不复用任何一边进过构建的号）。
 /// BUG-5525 起 `40028`（缓存层派生表 `rwkv_last` 与卡行删除时连带删它的触发器 `cards_gone_rwkv_last`，`cache.rs`
 /// `DDL`）：第一次给已有用户的新代库升号，只加对象，走 [ADDITIVE_FROM] 的就地升级。
-/// 查词事件起 `40029`（派生表 `lookup_ix` 与它的两个索引 `lookup_id` / `lookup_word`，种类 16 `Lookup` 的投影，
+/// 查词事件起 `40029`（派生表 `lookup_ix` 与它的三个索引 `lookup_id` / `lookup_word` / `lookup_card`，种类 16 `Lookup` 的投影，
 /// `derive.rs` `touch`、`cmd/lookups.rs`；docs/specs/2026-12-11-srs-rwkv-content-lookup.md「实现契约 A」）：只加对象，
 /// 就地升级；存量真相里旧版本原样存着的种类 16 由缓存层的就地升级 `LookupFill` 补进来（`cache.rs`）。
 /// 整批推送前每个改表的 PR 各自用分到的号。
@@ -88,7 +88,7 @@ pub const SCHEMA: i64 = 40_029;
 /// 「旧号形状的库开一次 = 新建库的形状」。升级后的库旧版本打不开（[check_kind] 的「比本版本新」）。
 ///
 /// - 40027 → 40028：`rwkv_last` + `cards_gone_rwkv_last`（BUG-5525）。
-/// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word`（查词事件）。
+/// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word` + `lookup_card`（查词事件）。
 pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028];
 
 /// 新代的号段从这里起：`schema` 小于它的都不是新代库（协议 3 的 1～29 与封存值 39999）。
@@ -560,6 +560,7 @@ CREATE TABLE IF NOT EXISTS lookup_ix (
   PRIMARY KEY (col, at, id, k)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS lookup_id ON lookup_ix (col, id);
+CREATE INDEX IF NOT EXISTS lookup_card ON lookup_ix (col, card) WHERE card IS NOT NULL;
 CREATE INDEX IF NOT EXISTS lookup_word ON lookup_ix (col, hw, rd, at, id);
 CREATE TABLE IF NOT EXISTS dg_ix (
   col INTEGER NOT NULL,
@@ -693,7 +694,7 @@ pub(crate) fn check_ready(conn: &Connection) -> Result<(), String> {
 /// 平均剩下的行数；`WITHOUT ROWID` 表的主键那一行 `idx` = 表名。量级取样本库，数字只表达形状、不随数据更新：计划因此
 /// 是 schema 的函数，不因某台设备数据多少而变（`tests::lookups_with_a_key_never_walk_the_whole_collection` 钉住）。
 /// 对这个文件跑 `ANALYZE` / `PRAGMA optimize` 会把它们换成随数据变的统计——下次打开时 [install] 会写回来。
-const PLANNER_STATS: [(&str, &str, &str); 48] = [
+const PLANNER_STATS: [(&str, &str, &str); 49] = [
     ("alias_ix", "alias_canon", "1000000 1000000 2 1"),
     ("alias_ix", "alias_canon_any", "1000000 2"),
     ("alias_ix", "alias_ix", "1000000 1000000 1"),
@@ -722,6 +723,7 @@ const PLANNER_STATS: [(&str, &str, &str); 48] = [
     ("log_ix", "log_ix", "1000000 1000000 20 1 1"),
     ("log_seq", "log_seq", "1000000 1000000 1"),
     ("log_seq", "log_seq_k", "1000000 1000000 1"),
+    ("lookup_ix", "lookup_card", "20000 20000 2"),
     ("lookup_ix", "lookup_id", "200000 200000 1"),
     ("lookup_ix", "lookup_ix", "200000 200000 2 1 1"),
     ("lookup_ix", "lookup_word", "200000 200000 20 15 1 1"),

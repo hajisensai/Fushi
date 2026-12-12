@@ -84,15 +84,21 @@
 - **线格式**：`id` 键 | 掩码 | `at` | 词头 | 读音 | `key_src` 码 | `source` 码 | [`dwell_ms`] | [`card`] | [候选 n + (词头, 读音)×n]；
   码表冻结只加不改：`key_src` = `jmdict` / `local`，`source` = `reader` / `video` / `galgame` / `global` / `srs_review` / `other`；
   将来的新值写成 255 + 文本（老版本读成原文，Dart 读成 `other` / `local`）。默认值（停留 0、无卡、无候选）不写；候选最多 256 个。
-- **投影**：派生表 `lookup_ix`（按集合 `col`，主键 `(col, at, id, k)`，索引 `lookup_id (col, id)`、`lookup_word (col, hw, rd, at, id)`），
+- **投影**：派生表 `lookup_ix`（按集合 `col`，主键 `(col, at, id, k)`，索引 `lookup_id (col, id)`、`lookup_word (col, hw, rd, at, id)`、`lookup_card (col, card)`），
   schema `40029`（从 40027 / 40028 只加对象、就地升级）。
 - **命令**（`store/gen4/cmd/lookups.rs`，经 `ffsrs_store_sync2` 分派，登记在 `op_catalog.rs`）：
   - `lookup_record {event}`：改投影的本机写（进写锁、回包带本机状态行、同步发出去）；同一个事件 ID 在集合里只记一次（回 `recorded: false`）；
     卡 ID 落库时归一。只读副本（查词弹窗辅助进程）上被拒，记录要交给主进程。
   - `lookup_read {from?, to?, headword?, reading?, after?, limit?}`：读快照、不进写锁；按 `(at, 事件 ID)` 升序（各设备同序），
     `limit` 默认 1000、上限 10000，回包 `{events, next}`，`next` 是不透明游标，原样放进下一页的 `after`，null = 读完。卡 ID 按读的这一刻归一。
-- **清除**：删 profile（`profile_purge`）连同真相里的查词操作与投影一起删。**实体级彻底清除（`purge`）不覆盖查词**：清除目标表
-  `purge_targets_v1` 是段签名的一部分、冻结，查词操作没有清除目标；要删查词就删 profile。
+- **清除**（拍板 `design-lookup-purge`）沿用 `purge` 本机写命令。`kind=lookup` 要显式选择范围，`scope=word` 按词头精确匹配，候选命中也清整条；
+  `scope=window` 按毫秒半开区间 [from, to) 清，UI 按本地自然日含首尾两天；`scope=all` 清当前复习库全部。入口在「同步与历史」。
+  清卡和清笔记时在同一写事务里查出关联卡（含已知别名）并连带清查词。只清当前库已收到的记录，其他设备还没同步过来的记录、此后新查的词、备份及既有捐赠不在范围内。
+- **操作与证明**。`purge_targets_v1` 仍按原规则参与作者签名。`purge_targets_v2` 从已签名的种类 16 信封直接取操作号（作者、序号），
+  所以原段和转发剔除槽都能验证，不改任何旧签名。新增原生种类 17 `LookupPurge`（fmt 5），载荷为数量及严格升序的 1 到 1024 个操作号，
+  不带查询文本或卡 ID。目标必须是清除者已经见过的查词操作。旧读者按未知种类保存和转发，实际执行与重切件校验需新读者。
+  受信前与常规清除一起扣住。执行后原操作落成空洞，同时清理投影、转发副本、数据库和 WAL 残留。语义摘要按查词事件 ID 与活动操作号计入，
+  版本向量标签升为 `7:`。删 profile 时随集合删除。
 - **Dart 绑定**（`packages/fushi_engine/lib/srs/srs_lookup_events.dart` 值类型，`SrsDbStore` 上的方法；远程 `SrsCollection` 不需要）：
   `Future<bool> recordLookup(SrsLookupEvent)`、`Future<List<SrsLookupEvent>> lookupEventsBetween({int? fromMs, int? toMs})`、
   `Future<List<SrsLookupEvent>> lookupEventsForWord(String headword, {String? reading, int? fromMs, int? toMs})`、

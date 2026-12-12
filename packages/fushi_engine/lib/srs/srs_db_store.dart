@@ -1664,6 +1664,39 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Iterable<String> ids,
   ) => _entityEditsMany(kind, ids);
 
+  /// 逐卡排除随复习库的 Edit 记录同步。按键整块合并，读不出时让导出失败，
+  /// 不降级成空名单。未复习的卡也要查，才能从查词记录里排除它们的词。
+  Future<Map<String, String>> donationExcludedCardNotes() async {
+    final SrsColumns cards = await cardColumnsWhere(const <String>[
+      'id',
+      'note_id',
+    ], const <String, Object?>{});
+    final SrsStringColumn id = cards.strings('id');
+    final SrsStringColumn note = cards.strings('note_id');
+    final Map<String, Object?> values = await _keyValues(
+      SrsEntityKind.card,
+      id.toList(),
+      SrsFieldKeys.donationExcluded,
+    );
+    return <String, String>{
+      for (int i = 0; i < cards.rows; i++)
+        if (values[id[i]] == true) id[i]: note[i],
+    };
+  }
+
+  /// 只清掉用户刚确认的名单，等待确认期间其它设备新增的排除不受影响。
+  Future<void> clearDonationExclusions(Iterable<String> ids) async {
+    await editFieldsBatch(<SrsFieldChange>[
+      for (final String id in ids)
+        SrsFieldChange(
+          SrsEntityKind.card,
+          id,
+          SrsFieldKeys.donationExcluded,
+          false,
+        ),
+    ]);
+  }
+
   /// 一组笔记**一个字段键**（如 [SrsFieldKeys.noteSource]）的生效值：只读这个键的修改记录、只把它们交给
   /// 字段寄存器内核（一块一次 FFI 调用），不物化整条笔记。没有这个键的记录（或笔记不存在）的 ID 不出现在
   /// 结果里。
@@ -2793,6 +2826,43 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       'srs lookup_record',
       r['recorded'],
       (Object? v) => v! as bool,
+    );
+  }
+
+  /// 彻底清除这次写事务已看到的查词（含候选中命中词头的整条事件）。
+  /// 清全库与按条件清除分开，防止用户取消输入或漏传筛选条件时扩大清除范围。
+  Future<int> purgeLookupWord(String headword) {
+    if (headword.trim().isEmpty) {
+      throw ArgumentError.value(headword, 'headword');
+    }
+    return _purgeLookups(<String, Object?>{
+      'scope': 'word',
+      'headword': headword,
+    });
+  }
+
+  /// 按查词开始时刻清除，左闭右开。
+  Future<int> purgeLookupWindow({required int fromMs, required int toMs}) {
+    if (fromMs >= toMs) throw ArgumentError.value(toMs, 'toMs');
+    return _purgeLookups(<String, Object?>{
+      'scope': 'window',
+      'from': fromMs,
+      'to': toMs,
+    });
+  }
+
+  Future<int> purgeAllLookups() =>
+      _purgeLookups(const <String, Object?>{'scope': 'all'});
+
+  Future<int> _purgeLookups(Map<String, Object?> query) async {
+    final Map<String, Object?> reply = await _sync2Write(
+      SrsKernelOp.purge,
+      <String, Object?>{'kind': 'lookup', ...query},
+    );
+    return parseContract(
+      'srs purge lookup',
+      reply['clearedLookups'],
+      (Object? v) => v! as int,
     );
   }
 
