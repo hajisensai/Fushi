@@ -1089,7 +1089,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
 /// 内联插值，无法独立断言「键格式不漂移」。本机查词与远端请求方的弹窗缓存共用这一份。
 ///
 /// [scanLength]：本次查词交给引擎的扫描窗口（[FushiDicts.scanLength]，反馈
-/// ezCjUoU2QM）。同一个查询串在不同窗口下最长匹配不同，键必须带它；出厂值时后缀为空，
+/// ezCjUoU2QM）。同一个查询串在不同窗口下最长匹配不同，键必须带它；窗口 16 时后缀为空，
 /// 键与此前逐字相同（[scanLengthCacheSuffix]）。
 String buildSearchCacheKey({
   required String term,

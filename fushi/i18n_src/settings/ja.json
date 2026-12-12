@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "辞書検索中はオーディオブック / 動画を一時停止し、ポップアップを閉じると再開します",
   "settings_lookup_popup_summary": "サイズ、位置、スクロール、閉じ方",
   "settings_lookup_popup_title": "辞書検索ポップアップ",
-  "settings_lookup_scan_length_hint": "辞書検索と単語分割で、カーソル位置から最長候補として試す文字数（8〜32、デフォルト 16）。大きいほど長いフレーズに一致しますが、検索ごとに遅くなります。",
+  "settings_lookup_scan_length_hint": "辞書検索と単語分割で、カーソル位置から最長候補として試す文字数（8〜32、デフォルト 32）。大きいほど長いフレーズに一致しますが、検索ごとに遅くなります。",
   "settings_lookup_scan_length_title": "スキャン範囲の長さ",
   "settings_lookup_section_audio": "発音と再生",
   "settings_lookup_section_dictionaries": "辞書",

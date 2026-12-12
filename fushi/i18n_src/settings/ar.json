@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "إيقاف الكتب الصوتية / الفيديوهات مؤقتًا أثناء البحث واستئنافها عند إغلاق النافذة المنبثقة",
   "settings_lookup_popup_summary": "الحجم والموضع والتمرير والإغلاق",
   "settings_lookup_popup_title": "نافذة البحث المنبثقة",
-  "settings_lookup_scan_length_hint": "عدد الأحرف من المؤشر التي يجرّبها البحث وتقسيم الكلمات كأطول مرشّح (8–32، الافتراضي 16). القيم الأكبر تطابق عبارات أطول لكنها تجعل كل بحث أبطأ.",
+  "settings_lookup_scan_length_hint": "عدد الأحرف من المؤشر التي يجرّبها البحث وتقسيم الكلمات كأطول مرشّح (8–32، الافتراضي 32). القيم الأكبر تطابق عبارات أطول لكنها تجعل كل بحث أبطأ.",
   "settings_lookup_scan_length_title": "طول نافذة المسح",
   "settings_lookup_section_audio": "النطق والتشغيل",
   "settings_lookup_section_dictionaries": "القواميس",

@@ -909,8 +909,14 @@ abstract final class FushiDicts {
   // scan_length）。查词、匹配长度、分词、语料词元全读同一个值；后台 isolate 不读
   // [scanLengthReader]（它是 isolate 局部的），由提交方在本 isolate 上取好值带过去。
 
-  /// 出厂值，也是此前写死的常量。
-  static const int defaultScanLength = 16;
+  /// 出厂值。原为 16（Yomitan 默认），2026-12-12 改 32：英语短语首词点击回测里
+  /// 16 码点截断了 21% 的多词词条（"looked forward to" 17 码点），32 降到 0.8%。
+  static const int defaultScanLength = 32;
+
+  /// 不带窗口后缀的缓存键 / 语料指纹对应的窗口。旧键当初在窗口 16（当时的出厂值）
+  /// 下省略后缀，必须钉在 16、不随 [defaultScanLength] 变：否则出厂值改动后，16 下
+  /// 建的旧语料指纹 / 缓存会被当成新窗口的结果复用。
+  static const int unsuffixedCacheScanLength = 16;
 
   /// 下限：再短会把常见长词（片假名外来语、复合词接活用）切断，省下的开销也有限。
   static const int minScanLength = 8;

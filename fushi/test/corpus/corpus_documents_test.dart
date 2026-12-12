@@ -76,9 +76,17 @@ void main() {
     expect(
       corpusNormalizerSignature(
         dictionaries: dicts,
-        scanLength: FushiDicts.defaultScanLength,
+        scanLength: FushiDicts.unsuffixedCacheScanLength,
       ),
       legacy,
+    );
+    // 出厂值（32）不再是旧指纹：16 下建的语料在新出厂值下必须失效重建。
+    expect(
+      corpusNormalizerSignature(
+        dictionaries: dicts,
+        scanLength: FushiDicts.defaultScanLength,
+      ),
+      isNot(legacy),
     );
     final String s24 = corpusNormalizerSignature(
       dictionaries: dicts,

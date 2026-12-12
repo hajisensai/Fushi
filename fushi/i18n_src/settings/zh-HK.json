@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "查詞時暫停有聲書 / 影片，關掉彈出視窗後繼續",
   "settings_lookup_popup_summary": "尺寸、位置、捲動與關閉方式",
   "settings_lookup_popup_title": "查詞彈出視窗",
-  "settings_lookup_scan_length_hint": "查詞和分詞從游標處最多取幾個字作為最長候選（8–32，預設 16）。調大能配對更長的詞組，但每次查詞會更慢。",
+  "settings_lookup_scan_length_hint": "查詞和分詞從游標處最多取幾個字作為最長候選（8–32，預設 32）。調大能配對更長的詞組，但每次查詞會更慢。",
   "settings_lookup_scan_length_title": "掃描窗口長度",
   "settings_lookup_section_audio": "發音與播放",
   "settings_lookup_section_dictionaries": "詞典",

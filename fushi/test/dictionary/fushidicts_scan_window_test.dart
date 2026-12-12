@@ -17,11 +17,13 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// 「查词请求与结果缓存键用同一个值」。真原生库上的端到端（长词头只在窗口够长时命中，
 /// 查词 / 匹配长度 / 分词同口径）在 packages/fushi_dictionary/test/background_tokenize_native_test.dart。
 void main() {
-  const int window = FushiDicts.defaultScanLength + 1;
+  // 窗口截取机制与出厂值无关：钉一个 16 码点的窗口来测（出厂值 32 在下方单独断言）。
+  const int scan = 16;
+  const int window = scan + 1;
 
-  test('窗口是前 defaultScanLength + 1 个码点', () {
+  test('窗口是前 scanLength + 1 个码点', () {
     const String text = 'もらうためには何をすればいいのかしらと思った';
-    final String w = FushiDicts.scanWindowOf(text);
+    final String w = FushiDicts.scanWindowOf(text, scanLength: scan);
     expect(w.runes.length, window);
     expect(text.startsWith(w), isTrue);
   });
@@ -33,7 +35,7 @@ void main() {
 
   test('增补平面字按一个码点计，不在代理对中间截断', () {
     final String text = '𠮷' * 40;
-    final String w = FushiDicts.scanWindowOf(text);
+    final String w = FushiDicts.scanWindowOf(text, scanLength: scan);
     expect(w.runes.length, window);
     expect(w, '𠮷' * window);
   });
@@ -42,13 +44,13 @@ void main() {
     const String head = 'もらうためには何をすればいいの';
     expect(head.runes.length, 15);
     expect(
-      FushiDicts.scanWindowOf('$headかbz'),
-      isNot(FushiDicts.scanWindowOf('$headかcz')),
+      FushiDicts.scanWindowOf('$headかbz', scanLength: scan),
+      isNot(FushiDicts.scanWindowOf('$headかcz', scanLength: scan)),
     );
     // 第 18 个码点起引擎看不到。
     expect(
-      FushiDicts.scanWindowOf('$headかaxyz'),
-      FushiDicts.scanWindowOf('$headかa123'),
+      FushiDicts.scanWindowOf('$headかaxyz', scanLength: scan),
+      FushiDicts.scanWindowOf('$headかa123', scanLength: scan),
     );
   });
 
@@ -64,7 +66,9 @@ void main() {
     });
 
     test('没装配的宿主读出厂值；装配后读偏好并夹到合法区间', () {
-      expect(FushiDicts.defaultScanLength, 16);
+      expect(FushiDicts.defaultScanLength, 32);
+      // 不带后缀的旧键 / 旧语料指纹钉在 16，不随出厂值走。
+      expect(FushiDicts.unsuffixedCacheScanLength, 16);
       expect(
         FushiDicts.defaultScanLength,
         inInclusiveRange(FushiDicts.minScanLength, FushiDicts.maxScanLength),
@@ -119,10 +123,15 @@ void main() {
           ),
         ),
       );
+      // 出厂窗口（32）下第 21、22 个码点仍在窗口内，差异进键。
       expect(
         buildFfiLookupCacheKey(term: '$headいう', maxResults: 5),
-        buildFfiLookupCacheKey(term: '$headいえ', maxResults: 5),
-        reason: '出厂窗口只到第 17 个码点',
+        isNot(buildFfiLookupCacheKey(term: '$headいえ', maxResults: 5)),
+      );
+      expect(
+        buildFfiLookupCacheKey(term: '$headいう', maxResults: 5, scanLength: 16),
+        buildFfiLookupCacheKey(term: '$headいえ', maxResults: 5, scanLength: 16),
+        reason: '16 码点窗口只到第 17 个码点',
       );
     });
   });

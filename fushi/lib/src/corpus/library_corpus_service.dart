@@ -82,7 +82,8 @@ String corpusNormalizerSignature({
       d.path,
       d.modifiedMs,
     ],
-    if (scanLength != FushiDicts.defaultScanLength) 'scan:$scanLength',
+    // 钉在 16 而非出厂值：出厂值改了，16 下建的旧语料必须失效重建。
+    if (scanLength != FushiDicts.unsuffixedCacheScanLength) 'scan:$scanLength',
   ]);
 }
 

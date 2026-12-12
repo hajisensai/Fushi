@@ -117,7 +117,7 @@ void main() {
           term: '図書館',
           maxTerms: 8,
           maxResults: 32,
-          scanLength: FushiDicts.defaultScanLength,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
         ),
         '3:図書館/8/32',
       );
@@ -146,7 +146,7 @@ void main() {
             term: '図書館',
             maxTerms: 8,
             maxResults: 8,
-            scanLength: FushiDicts.defaultScanLength,
+            scanLength: FushiDicts.unsuffixedCacheScanLength,
           ),
         ),
       );
@@ -158,7 +158,7 @@ void main() {
           term: '\u{2000B}',
           maxTerms: 1,
           maxResults: 1,
-          scanLength: FushiDicts.defaultScanLength,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
         ),
         '2:\u{2000B}/1/1',
       );
@@ -170,7 +170,7 @@ void main() {
           term: '',
           maxTerms: 0,
           maxResults: 0,
-          scanLength: FushiDicts.defaultScanLength,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
         ),
         '0:/0/0',
       );
@@ -182,7 +182,7 @@ void main() {
           term: 'a/b:c',
           maxTerms: 5,
           maxResults: 100,
-          scanLength: FushiDicts.defaultScanLength,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
         ),
         '5:a/b:c/5/100',
       );
@@ -203,7 +203,7 @@ void main() {
             term: term,
             maxTerms: 8,
             maxResults: 32,
-            scanLength: FushiDicts.defaultScanLength,
+            scanLength: FushiDicts.unsuffixedCacheScanLength,
           ),
           legacyKey(term, 8, 32),
           reason: 'cacheKey drift busts the cache',
@@ -547,7 +547,7 @@ void main() {
           term: '这个',
           maxTerms: 8,
           maxResults: 8,
-          scanLength: FushiDicts.defaultScanLength,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
         ),
         '2:这个/8/8',
       );
@@ -556,16 +556,24 @@ void main() {
           term: '这个',
           maxTerms: 8,
           maxResults: 8,
-          scanLength: FushiDicts.defaultScanLength,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
           chineseSimpToTrad: true,
         ),
         '2:这个/8/8/zh',
       );
-      expect(buildFfiLookupCacheKey(term: '这个', maxResults: 8), '2:这个/8');
       expect(
         buildFfiLookupCacheKey(
           term: '这个',
           maxResults: 8,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
+        ),
+        '2:这个/8',
+      );
+      expect(
+        buildFfiLookupCacheKey(
+          term: '这个',
+          maxResults: 8,
+          scanLength: FushiDicts.unsuffixedCacheScanLength,
           chineseSimpToTrad: true,
         ),
         '2:这个/8/zh',
