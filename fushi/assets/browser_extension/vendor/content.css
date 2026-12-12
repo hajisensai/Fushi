@@ -437,18 +437,35 @@
     max-width: 100cqw;
 }
 
-/* 行距沿用各 section 自己的 margin-top（频率→音调那条 BUG-178 的 8px 照旧生效，
-   音调高低线不压频率 chip），列本身不另加 gap；只把列首的上边距收掉。 */
+/* 元数据是**一条横排、可换行的 chip 行**，不是竖排的列（用户 2026-12-12 群反馈：频率
+   chip 与词形标签叠成两层、左缘还对不齐，单枚标签的词条又是居中的一枚，「整体协调性
+   极差」）。频率 / 音调 / 词形 / 变形四类 section 是这一行里的 flex 项，间距只由本行的
+   gap 决定——各 section 自带的 margin-top（为旧的竖排列与词头下方的独立行写的）在行内
+   一律归零，否则同一行的 chip 会按各自 margin 上下错开。行距 8：音调高低线
+   （.pronunciation-mora-line, top:-2px）换行后不压上一行的 chip（BUG-177 的同一个约束）。 */
 .entry-header-meta {
     flex: 1 1 14em;
     min-width: 0;
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 6px;
 }
 
-.entry-header-meta > :first-child {
+.entry-header-meta > .entry-tags,
+.entry-header-meta > .category-section,
+.entry-header-meta > .frequency-section + .pitch-section,
+.entry-header-meta .tag-row {
     margin-top: 0;
+}
+
+/* 有注音的词头盒顶上压着 0.66em 的注音预留（.expression padding-top），左簇
+   align-items:center 对的是整个盒心，比大字那一行的中线高出半个预留——元数据行于是
+   浮在字的上半截。给元数据行补同样高的 padding-top，居中后正好落回大字行的中线
+   （与 M3E 按钮组的对齐口径一致）。叠放到词头下方（.meta-stacked）时不需要。
+   词头字号逐主题不同：基础层 26px，M3E / Apple 层各自覆盖本条。 */
+.entry-header:not(.no-ruby):not(.meta-stacked) > .entry-header-main > .entry-header-meta {
+    padding-top: calc(26px * 0.66);
 }
 
 /* 用户 10-23：元数据列换到词头下方时铺满整行（含按钮组下方），不再只占左簇那一截。
@@ -1157,12 +1174,6 @@
 .entry-tags {
     margin-top: -4px;
     -webkit-user-select: none;
-}
-
-/* 词形标签收进词头元数据列（用户 10-23）时跟在频率 / 音调后面：不再往上拽贴词头，
-   与列内其它 section 同一行距（2px，tag-row 自带 3px）。列首照旧由 :first-child 归零。 */
-.entry-header-meta > .entry-tags:not(:first-child) {
-    margin-top: 2px;
 }
 
 .tag-row {
@@ -3247,25 +3258,30 @@
 }
 
 /* 折叠箭头：纯 CSS 描边 chevron（零字体依赖，同 TODO-1337 的边框三角），收起指右、
-   展开指下。只旋转、布局盒恒为 8×8（BUG-2049：换朝向不许换盒子），spring 转动。 */
+   展开指下。只旋转、布局盒恒为 8×8（BUG-2049：换朝向不许换盒子），spring 转动。
+   光学居中（用户 2026-12-12 群反馈「释义右上角的收起按钮没对齐」）：描边只在盒子的右、
+   下两条边，转 ±45° 后墨迹整个落在盒心的一侧——展开态 ∨ 比盒心低 4√2/2 ≈ 2.83px、
+   收起态 › 比盒心偏右同样多，于是箭头比词典名那一行低半截、离卡片右缘又比词典名离左缘
+   远。transform 里先平移回这 2.83px（平移不参与布局，盒子仍恒为 8×8），margin-right 2
+   让展开态墨迹右端与卡片内边距对齐（与左侧词典名的 16px 对称）。Apple 层同法。 */
 :where(#entries-container).fushi-m3e .glossary-group > summary::before {
     order: 1;
     flex: 0 0 auto;
     box-sizing: border-box;
     width: 8px;
     height: 8px;
-    margin: 0 4px 0 0;
+    margin: 0 2px 0 0;
     border-top: 0;
     border-left: 0;
     border-right: 2px solid currentColor;
     border-bottom: 2px solid currentColor;
     opacity: 0.8;
-    transform: rotate(-45deg);
+    transform: translate(-2.83px, 0) rotate(-45deg);
     transition: transform var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial);
 }
 
 :where(#entries-container).fushi-m3e .glossary-group[open] > summary::before {
-    transform: rotate(45deg);
+    transform: translate(0, -2.83px) rotate(45deg);
 }
 
 /* 展开 / 收起即时完成（用户 10-09 确认砍掉展开动画）：曾用 ::details-content 高度
@@ -3339,10 +3355,6 @@
 /* 无注音词头没有 0.66em 预留，大字行的中线在 0.6em 处。 */
 :where(#entries-container).fushi-m3e .entry-header.no-ruby .header-buttons {
     margin-top: max(0px, calc(var(--fushi-m3e-headword-size) * 0.6 - var(--fushi-m3e-action-size) / 2));
-}
-
-:where(#entries-container).fushi-m3e .entry-header-meta > :first-child {
-    margin-top: 0;
 }
 
 /* BUG-3308（反馈 #qFuEIpcwsC「点制卡按钮按钮后面出现直角方块」）：会做按压形变的圆形
@@ -3440,10 +3452,6 @@
     margin-top: 8px;
 }
 
-:where(#entries-container).fushi-m3e .entry-header-meta > .entry-tags:not(:first-child) {
-    margin-top: 8px;
-}
-
 :where(#entries-container).fushi-m3e .tag-row {
     gap: 8px;
     margin-top: 0;
@@ -3458,6 +3466,22 @@
 :where(#entries-container).fushi-m3e .category-section,
 :where(#entries-container).fushi-m3e .frequency-section + .pitch-section {
     margin-top: 8px;
+}
+
+/* 词头元数据行（见基础层 .entry-header-meta）：chip 间距 8，行内各 section 的 margin-top
+   归零。与上面几条同特异度，靠排在其后生效。 */
+:where(#entries-container).fushi-m3e .entry-header-meta {
+    gap: 8px;
+}
+
+:where(#entries-container).fushi-m3e .entry-header-meta > .entry-tags,
+:where(#entries-container).fushi-m3e .entry-header-meta > .category-section,
+:where(#entries-container).fushi-m3e .entry-header-meta > .frequency-section + .pitch-section {
+    margin-top: 0;
+}
+
+:where(#entries-container).fushi-m3e .entry-header:not(.no-ruby):not(.meta-stacked) > .entry-header-main > .entry-header-meta {
+    padding-top: calc(var(--fushi-m3e-headword-size) * 0.66);
 }
 
 :where(#entries-container).fushi-m3e .glossary-section {
@@ -4096,12 +4120,12 @@
     color: var(--fa-tertiary-label);
     opacity: 1;
     vertical-align: baseline;
-    transform: rotate(-45deg);
+    transform: translate(-2.83px, 0) rotate(-45deg);
     transition: transform 0.3s var(--fa-ease);
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .glossary-group[open] > summary::before {
-    transform: rotate(45deg);
+    transform: translate(0, -2.83px) rotate(45deg);
 }
 
 /* ── 词头：Large Title 字重 ── */
@@ -4130,8 +4154,7 @@
 }
 
 /* ── 元数据行（词形 / 变形 / 频率 / 音调）：22 高小圆角块，行内 6、行间 6 ── */
-:where(#entries-container).fushi-apple:not(.eink) .entry-tags,
-:where(#entries-container).fushi-apple:not(.eink) .entry-header-meta > .entry-tags:not(:first-child) {
+:where(#entries-container).fushi-apple:not(.eink) .entry-tags {
     margin-top: 6px;
 }
 
@@ -4146,6 +4169,22 @@
 :where(#entries-container).fushi-apple:not(.eink) .category-section,
 :where(#entries-container).fushi-apple:not(.eink) .frequency-section + .pitch-section {
     margin-top: 6px;
+}
+
+/* 词头元数据行（见基础层 .entry-header-meta）：chip 间距 6，行间 8（音调高低线留空），
+   行内各 section 的 margin-top 归零。与上面几条同特异度，靠排在其后生效。 */
+:where(#entries-container).fushi-apple:not(.eink) .entry-header-meta {
+    gap: 8px 6px;
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .entry-header-meta > .entry-tags,
+:where(#entries-container).fushi-apple:not(.eink) .entry-header-meta > .category-section,
+:where(#entries-container).fushi-apple:not(.eink) .entry-header-meta > .frequency-section + .pitch-section {
+    margin-top: 0;
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .entry-header:not(.no-ruby):not(.meta-stacked) > .entry-header-main > .entry-header-meta {
+    padding-top: calc(clamp(26px, 7vw, 32px) * 0.66);
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .glossary-section {

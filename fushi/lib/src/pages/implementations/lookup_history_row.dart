@@ -54,6 +54,64 @@ class LookupHistoryRowData {
   double get hue => fushiPosterHue(term);
 }
 
+/// 查词历史行尾的「词典字形 + 命中词典数」：M3E 胶囊与 Apple 纯文字两种行共用的
+/// 纯排版件（只管字形与数字怎么对齐，不画任何系统控件外观，与设计系统无关——
+/// 颜色、字号由各自的行传入）。
+///
+/// 用户 2026-12-12 群反馈「查词历史里的图标和数字没对齐」：
+/// - 数字按**两位数**的等宽（tabularFigures）占位、左对齐：一列行里字形图标落在同一条
+///   竖线上，不再随 7 / 14 的位数左右错开（行尾整体右对齐，旧写法下个位数的行图标
+///   往右缩进一个数字宽）；三位数照常撑宽。
+/// - 数字行高收成 1.0、上下等分 leading：字形是与字号同高的方盒，数字行盒与它等高，
+///   两者在 Row 里共用一条中线，不再因正文默认行高把数字压低。
+class LookupHistoryCountLabel extends StatelessWidget {
+  const LookupHistoryCountLabel({
+    super.key,
+    required this.count,
+    required this.iconSize,
+    required this.color,
+    required this.style,
+  });
+
+  final int count;
+  final double iconSize;
+  final Color color;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle digits = style.copyWith(
+      color: color,
+      height: 1,
+      leadingDistribution: TextLeadingDistribution.even,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIcon(FushiIcons.dictionary, size: iconSize, color: color),
+        const SizedBox(width: 3),
+        Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: <Widget>[
+            // 两位数宽的隐形占位：只撑宽度，不进语义树、不参与查找。
+            ExcludeSemantics(
+              child: Visibility(
+                visible: false,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: Text('00', style: digits),
+              ),
+            ),
+            Text('$count', style: digits),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 /// 色条尺寸（设计稿查词页 `.hrow .dot`：8×28、圆角 4）。
 const double _kStripWidth = 8;
 const double _kStripHeight = 28;
@@ -249,19 +307,13 @@ class _LookupHistoryCollageRowState extends State<LookupHistoryCollageRow> {
         height: 20,
         padding: const EdgeInsets.symmetric(horizontal: 7),
         decoration: ShapeDecoration(shape: const StadiumBorder(), color: fill),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(FushiIcons.dictionary, size: 12, color: fg),
-            const SizedBox(width: 3),
-            Text(
-              '${widget.dictionaryCount}',
-              style: tt.labelSmall?.copyWith(
-                color: fg,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
+        child: LookupHistoryCountLabel(
+          count: widget.dictionaryCount,
+          iconSize: 12,
+          color: fg,
+          style: (tt.labelSmall ?? const TextStyle(fontSize: 11)).copyWith(
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );

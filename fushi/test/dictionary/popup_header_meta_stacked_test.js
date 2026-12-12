@@ -1,7 +1,8 @@
 // 用户 10-23：词头元数据列（频率 / 音调 / 词形标签）换到词头下方时要铺满整行。
 // 本文件真执行 popup.js 里提取出的 `updateEntryHeaderMetaLayout`，用假尺寸驱动
 // 「挂不挂 .meta-stacked」的判据：
-//   * 词头 + 按钮组放得下、再加 14em 元数据列放不下 → 挂（元数据列独占下一行整宽）；
+//   * 词头 + 按钮组放得下、再加元数据行（一行整宽，至少 14em）放不下 → 挂（元数据行独占
+//     下一行整宽）；
 //   * 三者放得进一行 → 不挂（元数据列贴词头右侧）；
 //   * 词头 + 按钮组本身放不下 → 不挂（按钮组整组换行，BUG-3320 的既有布局）；
 //   * 弹窗拖宽后摘掉，判据不依赖类名本身（不会来回振荡）；
@@ -104,6 +105,32 @@ assert.strictEqual(stacked(narrow), true, '再拖窄应重新挂上');
 const tooNarrow = buildHeader({ row: 300, headword: 168, buttons: 176 });
 context.update(tooNarrow);
 assert.strictEqual(stacked(tooNarrow), false, '按钮组都要换行时不拆左簇');
+
+// 用户 2026-12-12 群反馈：长词头旁边只要留得出 14em 就贴右侧，三四枚 chip（频率 / 词形 /
+// 变形）被折成两三层竖着叠。判据改看元数据行排成一行的整宽（各 section 宽 + 行内 gap）：
+// 一行放不下就整行换到词头下方。宽弹窗 900：词头 420 + 12 + 按钮 176 = 608，再加 12 +
+// 14em(224) = 844 放得下（旧判据不挂），但三枚 chip 120 + 200 + 90 + 2×8 = 426 放不下。
+{
+  const wide = buildHeader({ row: 900, headword: 420, buttons: 176 });
+  const meta = wide.children[0].children[1];
+  meta.style = { columnGap: '8px', fontSize: '16px' };
+  meta.append(
+    new FakeEl('category-section', { offsetWidth: 120 }),
+    new FakeEl('entry-tags', { offsetWidth: 200 }),
+    new FakeEl('entry-tags', { offsetWidth: 90 }),
+    // display:none 的 section（宽 0）不计入、也不占 gap。
+    new FakeEl('entry-tags', { offsetWidth: 0 }),
+  );
+  context.update(wide);
+  assert.strictEqual(stacked(wide), true, '元数据行一行放不下时应整行换到词头下方');
+  // 拖宽到一行放得下：608 + 12 + 426 = 1046。
+  wide.clientWidth = 1046;
+  context.update(wide);
+  assert.strictEqual(stacked(wide), false, '一行放得下时贴词头右侧');
+  wide.clientWidth = 1045;
+  context.update(wide);
+  assert.strictEqual(stacked(wide), true, '差 1px 也整行换下去，不折成两层');
+}
 
 // 没有元数据列：什么也不做。
 const noMeta = buildHeader({ row: 360, headword: 168, buttons: 176 });

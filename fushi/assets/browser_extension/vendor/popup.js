@@ -8576,20 +8576,21 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
     const exprTags = createExpressionTagsSection(entry);
 
     const deinflection = createDeinflectionSection(entry);
-    if (deinflection) {
-        entryDiv.appendChild(deinflection);
-    }
 
-    // 频率 / 音调 / 词形标签进词头右侧的元数据列（见 createEntryHeader 的
-    // .entry-header-main）。词形标签（用户 10-23）原本在元数据列下方独占一整行，
-    // 跟在音调后面收进同一列，元数据列铺满整行时与其它 chip 共用宽度。
+    // 频率 / 音调 / 词形标签 / 变形链全部进词头旁的**同一条**元数据行（见 createEntryHeader
+    // 的 .entry-header-main 与 popup.css .entry-header-meta）。用户 2026-12-12 群反馈「整体
+    // 协调性极差」：元数据曾是竖排的列（频率一行、词形标签一行，左缘还差几 px），变形链
+    // （`descend on → descend on sb/sth`、redirect）却在词头下方另起一整行——同一页里
+    // 有的词条标签叠两层在右、有的单枚居中、有的掉在词头下面。现在所有 chip 按固定顺序
+    // （频率 → 音调 → 词形 → 变形）横排、可换行，放不下时整行换到词头下方（.meta-stacked）。
     const freqSection = createFrequencySection(entry.frequencies);
     const pitchSection = createPitchSection(entry.pitches, entry.reading);
-    if (freqSection || pitchSection || exprTags) {
+    if (freqSection || pitchSection || exprTags || deinflection) {
         const meta = el('div', { className: 'entry-header-meta' });
         if (freqSection) meta.appendChild(freqSection);
         if (pitchSection) meta.appendChild(pitchSection);
         if (exprTags) meta.appendChild(exprTags);
+        if (deinflection) meta.appendChild(deinflection);
         const headerMain = entryDiv.querySelector('.entry-header-main');
         (headerMain || entryDiv).appendChild(meta);
         if (headerMain) observeEntryHeaderMetaLayout(headerMain.parentNode);
@@ -8625,8 +8626,8 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
 // 共用词头那一行——按钮组下方那一截宽度被白白让掉，窄弹窗里元数据列只剩一百多 px，
 // 频率 chip 一枚一行、音调来源药丸与读音也各占一行，右侧整片空白。纯 CSS 拿不到
 // 「元数据列换行了没有」这个由内容宽度决定的状态，这里量一次：
-//   · 词头 + 元数据列（14em 下限，与 .entry-header-meta 的 flex-basis 一致）+ 按钮组
-//     放得进一行 → 维持原布局（元数据列贴词头右侧）；
+//   · 词头 + 元数据行（排成一行的整宽，至少 14em——与 .entry-header-meta 的 flex-basis
+//     一致）+ 按钮组放得进一行 → 维持原布局（元数据行贴词头右侧）；
 //   · 词头 + 按钮组放得下、元数据列放不下 → 挂 .meta-stacked：左簇 display:contents，
 //     元数据列独占词头行下方的整行宽（含按钮组下方）；
 //   · 词头 + 按钮组本身放不下 → 维持原布局（按钮组整组换行，见 BUG-3320）。
@@ -8676,12 +8677,29 @@ function measureEntryHeaderMetaStacked(header) {
     const headerGap = parseFloat(getComputedStyle(header).columnGap) || 0;
     const mainGap = parseFloat(getComputedStyle(main).columnGap) || 0;
     const metaMin = 14 * (parseFloat(getComputedStyle(meta).fontSize) || 16);
+    // 元数据行排成**一行**要多宽：各 section 的宽之和 + 行内 gap。section 是换行 flex
+    // 行里的项，宽度就是它自己的 max-content（只有单项比容器还宽时才被封顶——那时
+    // 总和本来就放不下），与元数据行此刻折没折行、挂没挂类无关，不会来回振荡。
+    // 用户 2026-12-12 群反馈：只留 14em 就肯贴在词头右侧，长词头旁边的频率 / 词形 /
+    // 变形 chip 被折成两三层竖着叠，「上下排布、整体协调性极差」。现在一行放不下就整行
+    // 换到词头下方，词头右侧要么是完整的一行，要么没有。
+    const metaColumnGap = parseFloat(getComputedStyle(meta).columnGap) || 0;
+    let metaRow = 0;
+    let metaItems = 0;
+    const metaKids = meta.children || [];
+    for (let i = 0; i < metaKids.length; i++) {
+        const w = metaKids[i].offsetWidth || 0;
+        if (w <= 0) continue;
+        metaRow += w;
+        metaItems++;
+    }
+    if (metaItems > 1) metaRow += metaColumnGap * (metaItems - 1);
     // 滚动容器的 scrollWidth 是词头完整单行宽：被压缩、被 100cqw 封顶、挂不挂类都一样。
     const headwordWidth = headword.scrollWidth;
     const buttonsWidth = buttons.offsetWidth;
     const headwordRow = headwordWidth + headerGap + buttonsWidth;
     return headwordRow <= rowWidth
-        && headwordRow + mainGap + metaMin > rowWidth;
+        && headwordRow + mainGap + Math.max(metaMin, metaRow) > rowWidth;
 }
 
 // 一批 header：先全部量（零写入，至多一次回流），再统一写类（只写真变了的）。

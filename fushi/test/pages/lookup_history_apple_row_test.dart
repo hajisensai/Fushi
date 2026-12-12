@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_ui/material_ui.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/shortcut_scope.dart';
@@ -314,5 +315,52 @@ void main() {
     ).readAsStringSync();
     expect(row, isNot(contains('Radius.circular(')));
     expect(row, isNot(contains('borderRadius:')));
+  });
+
+  // 用户 2026-12-12 群反馈「查词历史里的图标和数字没对齐」：行尾计数整体右对齐，
+  // 旧写法下个位数的行字形图标比两位数的行往右缩进一个数字宽，一列图标参差不齐。
+  // 数字按两位数等宽占位后，7 与 14 两行的图标左缘落在同一条竖线上；数字行高收成 1，
+  // 与同高的字形图标共用一条中线。
+  testWidgets('计数字形在 7 / 14 两行左缘对齐，数字与图标同中线', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 400);
+    addTearDown(tester.view.reset);
+    const TextStyle style = TextStyle(fontSize: 13);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: const <Widget>[
+              LookupHistoryCountLabel(
+                key: ValueKey<String>('c7'),
+                count: 7,
+                iconSize: 13,
+                color: Colors.black,
+                style: style,
+              ),
+              LookupHistoryCountLabel(
+                key: ValueKey<String>('c14'),
+                count: 14,
+                iconSize: 13,
+                color: Colors.black,
+                style: style,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    Rect iconRect(String key) => tester.getRect(
+      find.descendant(
+        of: find.byKey(ValueKey<String>(key)),
+        matching: find.byType(FushiIcon),
+      ),
+    );
+    expect(iconRect('c7').left, iconRect('c14').left);
+    final Rect digits = tester.getRect(find.text('14'));
+    expect(digits.height, 13);
+    expect(digits.center.dy, iconRect('c14').center.dy);
+    expect(tester.takeException(), isNull);
   });
 }
