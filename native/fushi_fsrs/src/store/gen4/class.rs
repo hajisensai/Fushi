@@ -151,6 +151,26 @@ pub(super) struct Canon<'a> {
 /// 按类拼好的一行（[Index::class_lines_keyed]）：(规范键, 行 JSON, 服务器时刻)。
 pub(super) type ClassLine = (String, String, Option<i64>);
 
+/// 限键读（[Index::class_lines_picked]）的结果：只含选中键上的行，行的上下文（`ctx.cloud`）也只列出的行的 dot，所以它**只能
+/// 逐键喂寄存器求值**（每个键的值、胜负、冲突，选中键之间的「与删除并发」），不能用来答整个实体才答得了的问题（笔记的
+/// 待裁决：删除见没见过别的键上的内容修改）。故意不是 `Vec<ClassLine>`：整类读（[Index::class_lines_keyed]）才返回
+/// 那个类型，拿限键结果去算整实体判定的写法在编译期就过不去，不靠注释约束。只开放逐行读取，不开放转成整类读结果。
+pub(super) struct PickedLines(Vec<ClassLine>);
+
+impl PickedLines {
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, ClassLine> {
+        self.0.iter()
+    }
+}
+
+impl IntoIterator for PickedLines {
+    type Item = ClassLine;
+    type IntoIter = std::vec::IntoIter<ClassLine>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 /// [Index::class_lines_by] 要哪些寄存器的行。
 pub(super) enum Pick<'a> {
     /// 全部寄存器活着的写入（缓存层、读命令的 `edits`）。
@@ -758,9 +778,10 @@ impl<'t, 'c> Index<'t, 'c> {
         pre: &dyn Fn(&str) -> bool,
         keys: &dyn Fn(&str) -> bool,
         profile: &str,
-    ) -> Result<(Vec<ClassLine>, i64), String> {
+    ) -> Result<PickedLines, String> {
         let pick = Pick::Keys { pre, tracks: keys };
-        self.class_lines_by(kind, canon, &pick, true, profile)
+        let (lines, _) = self.class_lines_by(kind, canon, &pick, true, profile)?;
+        Ok(PickedLines(lines))
     }
 
     /// 同步冲突（`cmd/reads.rs` 的 `conflict_edits`）要的：别名类 [canon] 里 [tracks] 圈定的规范键上**可能有值不同的
@@ -3734,14 +3755,16 @@ mod tests {
                         ));
                         filters.push(("everything".to_owned(), Box::new(|_| true)));
                         for (name, keep) in &filters {
-                            let got = edit_rows_where(
+                            let got: Rows = edit_rows_where(
                                 t,
                                 &mut ix,
                                 EntKind::Note,
                                 &r(id),
                                 "",
                                 Some(keep.as_ref()),
-                            )?;
+                            )?
+                            .into_iter()
+                            .collect();
                             let want: Rows =
                                 full.iter().filter(|(f, _, _)| keep(f)).cloned().collect();
                             assert!(got.iter().all(|(f, _, _)| keep(f)), "{name}");
@@ -3830,14 +3853,16 @@ mod tests {
                 assert_eq!(cost::get(&cost::VALUE_READS) - before, 3);
                 assert_eq!(full.len(), 4, "three fields and the tags row");
                 let before = cost::get(&cost::VALUE_READS);
-                let one = edit_rows_where(
+                let one: Vec<_> = edit_rows_where(
                     t,
                     &mut ix,
                     EntKind::Note,
                     &n,
                     "",
                     Some(&|f: &str| f == fields[1]),
-                )?;
+                )?
+                .into_iter()
+                .collect();
                 assert_eq!(cost::get(&cost::VALUE_READS) - before, 1);
                 assert_eq!(one.len(), 1);
                 assert_eq!(one[0].0, fields[1]);

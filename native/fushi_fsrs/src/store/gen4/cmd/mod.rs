@@ -449,7 +449,30 @@ pub(super) fn edit_rows(
     c: &Ref,
     profile: &str,
 ) -> Result<Vec<(String, String, Option<i64>)>, String> {
-    edit_rows_where(t, ix, kind, c, profile, None)
+    Ok(edit_rows_where(t, ix, kind, c, profile, None)?.0)
+}
+
+/// 限键读（[edit_rows_where]）的结果行：(修改键, 行 JSON, 服务器时刻)。与 [PickedLines] 同理：`keys` 给了时不带旧戳的
+/// 写入的 `ctx.cloud` 只列出的行的 dot，只能逐键喂寄存器求值，不能算整实体的判定（笔记的待裁决）；不是 [edit_rows] 的
+/// `Vec`，误当整类读用在编译期就过不去。`keys` 为 `None` 时内容与 [edit_rows] 相同，类型仍是它。
+pub(super) struct PickedRows(Vec<(String, String, Option<i64>)>);
+
+impl PickedRows {
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, (String, String, Option<i64>)> {
+        self.0.iter()
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl IntoIterator for PickedRows {
+    type Item = (String, String, Option<i64>);
+    type IntoIter = std::vec::IntoIter<(String, String, Option<i64>)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
 }
 
 /// [edit_rows]；[keys] 给了 = 只要（规范）修改键过它的行：别的键不判、不读操作体、不拼行（[Index::class_lines_picked]），
@@ -465,10 +488,13 @@ pub(super) fn edit_rows_where(
     c: &Ref,
     profile: &str,
     keys: Option<&dyn Fn(&str) -> bool>,
-) -> Result<Vec<(String, String, Option<i64>)>, String> {
-    let (lines, _) = match keys {
-        None => ix.class_lines_keyed(kind, c, profile)?,
-        Some(keys) => ix.class_lines_picked(kind, c, &|_| true, keys, profile)?,
+) -> Result<PickedRows, String> {
+    let lines: Vec<(String, String, Option<i64>)> = match keys {
+        None => ix.class_lines_keyed(kind, c, profile)?.0,
+        Some(keys) => ix
+            .class_lines_picked(kind, c, &|_| true, keys, profile)?
+            .into_iter()
+            .collect(),
     };
     let mut rows: Vec<(String, String, Option<i64>)> = Vec::with_capacity(lines.len() + 1);
     for (f, json, st) in lines {
@@ -481,7 +507,7 @@ pub(super) fn edit_rows_where(
         rows.extend(tags_edit_row(t, ix, c, profile)?);
     }
     rows.sort();
-    Ok(rows)
+    Ok(PickedRows(rows))
 }
 
 /// [edit_rows] 里笔记的那一行合成 `tags`（[tags_row]，没碰过标签的笔记没有）：只要这一行的调用方（`writes.rs`

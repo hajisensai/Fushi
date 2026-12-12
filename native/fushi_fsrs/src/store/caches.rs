@@ -3124,4 +3124,171 @@ mod tests {
         run(&d, &cfg, Dirty::of_projection(&r));
         assert_eq!(sorts(&d), pairs(&[(N1, "0001")]));
     }
+
+    /// 缓存签名的守卫（BUG-6041 审查）：签名正确性靠「[super::TypeInfo::cache_signature] 覆盖了 note_row / expected_cards /
+    /// note_keys 从类型读的全部东西」。这里不看签名怎么写的，只看结果：任取两个类型 A、B，签名某一部分相同，对任意
+    /// 笔记，那一部分对应的列必须逐项相同。以后 note_row 等对类型已有字段的读法变了而签名没同步，就会在这里红。
+    mod signature_guard {
+        use proptest::prelude::*;
+
+        use crate::card_cache::CardFront;
+        use crate::store::caches::{NoteInfo, TypeInfo, expected_cards, note_keys, note_row};
+
+        const NOTE: &str = "0193a1b2-0000-7000-8000-000000000001";
+        const FIELD_IDS: [&str; 3] = ["f1", "f2", "f3"];
+        const NAMES: [&str; 3] = ["A", "B", "Deck"];
+        /// 含：按名字取字段、特殊字段、条件段、否定条件段、语法错误、纯文本（判空时被略去）。
+        const FRONTS: [&str; 7] = [
+            "{{A}}",
+            "{{B}}",
+            "{{#A}}{{B}}{{/A}}",
+            "{{^B}}{{A}}{{/B}}",
+            "{{Deck}}",
+            "text only",
+            "{{#A}}",
+        ];
+        const VALUES: [&str; 4] = ["", "a", "{{c1::x}} {{c2::y}}", "{{c3::z}}"];
+
+        /// 笔记类型里缓存行读的各组成部分，分开存放，方便只重抽其中几组做出「一部分相同」的对。
+        #[derive(Clone, Debug)]
+        struct Spec {
+            /// 每个字段的名字下标（字段 ID 取 `FIELD_IDS` 前几个）。
+            names: Vec<usize>,
+            /// 每个模板的正面下标。
+            fronts: Vec<usize>,
+            term: Option<usize>,
+            reading: Option<usize>,
+            freq: Option<usize>,
+            sort: Option<usize>,
+            cloze: bool,
+            deleted: bool,
+        }
+
+        fn spec() -> impl Strategy<Value = Spec> {
+            (
+                proptest::collection::vec(0..NAMES.len(), 1..=3),
+                proptest::collection::vec(0..FRONTS.len(), 1..=2),
+                // 下标 3 = 一个类型里不存在的字段 ID。
+                proptest::option::of(0usize..4),
+                proptest::option::of(0usize..4),
+                proptest::option::of(0usize..4),
+                proptest::option::of(0usize..4),
+                any::<bool>(),
+                any::<bool>(),
+            )
+                .prop_map(
+                    |(names, fronts, term, reading, freq, sort, cloze, deleted)| Spec {
+                        names,
+                        fronts,
+                        term,
+                        reading,
+                        freq,
+                        sort,
+                        cloze,
+                        deleted,
+                    },
+                )
+        }
+
+        /// B = A 的拷贝，按 `take[i]` 把第 i 组换成 `fresh` 的（一半以上的组与 A 相同，签名才常常有一部分相同）。
+        fn mix(a: &Spec, fresh: &Spec, take: [bool; 8]) -> Spec {
+            Spec {
+                names: if take[0] {
+                    fresh.names.clone()
+                } else {
+                    a.names.clone()
+                },
+                fronts: if take[1] {
+                    fresh.fronts.clone()
+                } else {
+                    a.fronts.clone()
+                },
+                term: if take[2] { fresh.term } else { a.term },
+                reading: if take[3] { fresh.reading } else { a.reading },
+                freq: if take[4] { fresh.freq } else { a.freq },
+                sort: if take[5] { fresh.sort } else { a.sort },
+                cloze: if take[6] { fresh.cloze } else { a.cloze },
+                deleted: if take[7] { fresh.deleted } else { a.deleted },
+            }
+        }
+
+        fn build(s: &Spec) -> TypeInfo {
+            let id = |i: usize| {
+                FIELD_IDS
+                    .get(i)
+                    .map_or_else(|| "gone".to_owned(), |f| (*f).to_owned())
+            };
+            TypeInfo {
+                cloze: s.cloze,
+                fields: s
+                    .names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (FIELD_IDS[i].to_owned(), NAMES[*n].to_owned()))
+                    .collect(),
+                templates: s
+                    .fronts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| {
+                        (
+                            format!("t{i}"),
+                            i as i64,
+                            CardFront::parse(FRONTS[*f], &|_| None),
+                        )
+                    })
+                    .collect(),
+                term_field: s.term.map(id),
+                reading_field: s.reading.map(id),
+                freq_field: s.freq.map(id),
+                sort_field: s.sort.map(id),
+                deleted: s.deleted,
+            }
+        }
+
+        fn note_of(values: &[usize; 3]) -> NoteInfo {
+            NoteInfo::of(
+                NOTE,
+                &serde_json::json!({
+                    "nt": "nt", "g": NOTE, "ca": 1,
+                    "f": FIELD_IDS.iter().zip(values).map(|(f, v)| serde_json::json!([f, VALUES[*v]])).collect::<Vec<_>>(),
+                }),
+            )
+        }
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(2000))]
+
+            #[test]
+            fn equal_signature_part_means_equal_columns(
+                a in spec(),
+                fresh in spec(),
+                take in any::<[bool; 8]>(),
+                notes in proptest::collection::vec(any::<[usize; 3]>().prop_map(|v| v.map(|x| x % VALUES.len())), 1..6),
+            ) {
+                let b = mix(&a, &fresh, take);
+                let (ta, tb) = (build(&a), build(&b));
+                let (sa, sb) = (ta.cache_signature(), tb.cache_signature());
+                for v in &notes {
+                    let n = note_of(v);
+                    if sa.note == sb.note {
+                        prop_assert_eq!(
+                            note_keys(&n.fields, Some(&ta)),
+                            note_keys(&n.fields, Some(&tb)),
+                            "笔记部分签名相同，note_keys 必须相同：{:?} / {:?}", a, b
+                        );
+                    }
+                    if sa.cards == sb.cards {
+                        prop_assert_eq!(
+                            expected_cards(&n, &ta),
+                            expected_cards(&n, &tb),
+                            "卡部分签名相同，应有的卡必须相同：{:?} / {:?}", a, b
+                        );
+                        let (ra, rb) = (note_row(&n, Some(&ta)).unwrap(), note_row(&n, Some(&tb)).unwrap());
+                        prop_assert_eq!((ra.gone, ra.freq), (rb.gone, rb.freq), "{:?} / {:?}", a, b);
+                    }
+                }
+            }
+        }
+    }
 }

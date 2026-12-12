@@ -1786,7 +1786,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     continue;
                 }
                 // 身份记录没了 / 不成形的笔记上一次收尾已经删了它的行（这一批才变的在 [skip] 里），这里不读身份记录。
-                let (lines, _) = self.class_lines_picked(EntKind::Note, &n, &pre, &tracks, "")?;
+                let lines = self.class_lines_picked(EntKind::Note, &n, &pre, &tracks, "")?;
                 let stored: Vec<StoredEdit<'_>> = lines
                     .iter()
                     .map(|(_, j, s)| (j.as_str(), *s, None))

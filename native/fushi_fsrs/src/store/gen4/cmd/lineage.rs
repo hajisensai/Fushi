@@ -39,7 +39,7 @@ pub fn lineages(t: &Truth<'_>, col: i64, cards: &[String]) -> Result<Vec<Vec<Str
             let mut preds: BTreeSet<String> = BTreeSet::new();
             for id in std::mem::take(&mut next) {
                 // 只判、只拼 `historyFrom/` 键（[Index::class_lines_picked]）：血统只看这些行。
-                let (lines, _) = ix.class_lines_picked(
+                let lines = ix.class_lines_picked(
                     EntKind::Card,
                     &ref_of(&id),
                     &|k: &str| k.starts_with(HISTORY_FROM),
