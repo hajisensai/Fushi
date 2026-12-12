@@ -101,7 +101,7 @@ void main() {
         );
     final String a = await add(store, '雪', 'ゆき');
     await add(store, '雪', 'せつ');
-    // 合并建议只认两台设备并发制的同词笔记（BUG-6051）：另一条在另一台设备上离线建。
+    // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
     final String b = await srsOnPeerDevice(
       store,
       (SrsDbStore peer) => add(peer, '雪', 'ゆき'),

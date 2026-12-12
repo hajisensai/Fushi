@@ -466,7 +466,7 @@ const int kDictAssetMediaMaxBytes = 2 * 1024 * 1024;
 ///
 ///  - `{dictionary, path}`：词典自带脚本的源码（只放行 `.js`），回文本；沙箱 srcdoc 内联
 ///    外链 `<script src>` 用。
-///  - `{url, maxBytes}`（BUG-6035）：一条词典媒体 URL（`image://` / `dictmedia://`），回
+///  - `{url, maxBytes}`（BUG-6132）：一条词典媒体 URL（`image://` / `dictmedia://`），回
 ///    `{mime, data}`（data 为 base64）。字节与 WebView 拦截同一个出口
 ///    （[_dictionaryMediaResponse] / [_remoteDictionaryMediaResponse]，含 SVG `ink` 着色），
 ///    沙箱宿主据此把图片 / 样式表 / 样式表里的字体内联进 srcdoc——隔离进程里的沙箱

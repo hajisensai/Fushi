@@ -1,4 +1,4 @@
-## BUG-6049 · MDX 空记录收起后来回翻转 / 脚本晚填内容无法恢复显示
+## BUG-6133 · MDX 空记录收起后来回翻转 / 脚本晚填内容无法恢复显示
 - **报告**：2026-12-11（词典翻阅第 4 批（#5140）的 itest 和 sandbox harness 中发现：BUG-6046 的 harness 场景 18 在 develop 上时红时绿）
 - **真实性**：✅ 真 bug。两处根因都在 `fushi/assets/popup/popup.js` 的 `DICT_SANDBOX_HELPER_JS`，都只在记录被父页面收起（`display: none`）之后出现：
   1. **来回翻转**：被收起的记录，frame 文档不再渲染，`isEmpty()` 里的 `body.innerText` 退化成 `textContent`，把 `<script>` 源码算成文字。于是沙箱回报「不空」→ 记录重新显示 → 重新渲染后又量成空 → 再收起……如此往复，最后停在哪一态取决于时序。实测父页面收到的 `height` 消息里 `empty` 在 true / false 之间交替十几次，最终常停在显示（空白的「1.」又出现）。

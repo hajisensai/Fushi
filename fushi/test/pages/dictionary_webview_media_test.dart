@@ -86,7 +86,7 @@ void main() {
     });
   });
 
-  // BUG-6035：沙箱 srcdoc 内联媒体走 getDictAsset 的 url 请求，字节与 WebView 拦截同一个出口。
+  // BUG-6132：沙箱 srcdoc 内联媒体走 getDictAsset 的 url 请求，字节与 WebView 拦截同一个出口。
   group('dictAssetBridgeReply', () {
     const String monoSvg =
         '<svg xmlns="http://www.w3.org/2000/svg"><path fill="#000" d="M0 0h1v1z"/></svg>';

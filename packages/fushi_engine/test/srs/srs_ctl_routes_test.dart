@@ -357,7 +357,7 @@ void main() {
     test('conflicts 列出重复建议；merge 写的是点名的那份并通知；dismiss 之后建议消失', () async {
       final String keep = await _addNote(env.ja, '雪');
       final String rainA = await _addNote(env.ja, '雨');
-      // 合并建议只认两台设备并发制的同词笔记（BUG-6051）：另一条在另一台设备上离线建。
+      // 合并建议只认两台设备并发制的同词笔记（BUG-6135）：另一条在另一台设备上离线建。
       final (String other, String rainB) = await srsOnPeerDevice(
         env.ja,
         (SrsDbStore peer) async =>

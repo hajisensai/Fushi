@@ -64,7 +64,7 @@ function rewriteDictionaryMediaPath(rawPath, dictName) {
     return `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(normalized)}${dictMediaInkQuery(normalized)}`;
 }
 
-/* BUG-6052：导入时被内联进 styles.css 的样式表（MDX 旁的散 css，弹窗给它加了作用域），
+/* BUG-6136：导入时被内联进 styles.css 的样式表（MDX 旁的散 css，弹窗给它加了作用域），
    原生导入在 styles.css 第一行写 `/* fushi-inlined-stylesheets: ["style.css"] *\/`（名字按
    normalizeDictMediaPath 规范化、JSON 里的 `/` 写成 `\/`）。这些样式已经生效，媒体库里也
    没有它们，释义里指向它们的 <link> 再去取只会 404——改写链接时直接丢掉。没有标记（导入

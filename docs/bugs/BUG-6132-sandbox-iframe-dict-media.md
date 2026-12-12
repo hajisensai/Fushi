@@ -1,4 +1,4 @@
-## BUG-6035 · Windows 查词：带脚本词条的沙箱 iframe 里词典图片 / 样式表全部加载失败
+## BUG-6132 · Windows 查词：带脚本词条的沙箱 iframe 里词典图片 / 样式表全部加载失败
 - **报告**：2026-12-10（用户：词典渲染巡检 dict-fix-1，NHKACCENT.J「音声」png 图标、G6.EJ「Audio」svg 图标在 Windows 上全是裂图）
 - **真实性**：✅ 真 bug。带脚本的词条挂在 `<iframe sandbox="allow-scripts" srcdoc>`（`fushi/assets/popup/popup.js` `mountDictScriptSandbox`），Chromium 的 IsolateSandboxedIframes（默认开）把它放进独立渲染进程。根因是两处 WebView2 都用旧接口 `AddWebResourceRequestedFilter` 订阅拦截（`packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp` 原 1216 行、`fushi/windows/runner/global_lookup_window.cpp` 原 3547 行）：它对进程外 iframe 发出的请求一律不触发 `WebResourceRequested`，`image://` / `dictmedia://` 没人供字节，全部失败。实测（Runtime 158.0.4370.x，SDK 1.0.2792.45；`dict_render_survey_itest` 在探针 iframe 内经 postMessage 回报，原生侧在拦截器入口记文件日志，URL 带一次性参数绕开缓存）：
   - 旧接口：沙箱 frame 里的图片 / 样式表，在文档解析期、0.8 s、2 s 后发起都失败，原生拦截器 0 次触发（media-diag-9）；

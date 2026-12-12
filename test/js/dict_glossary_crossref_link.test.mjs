@@ -50,7 +50,7 @@ const baseTextSrc = extract("linkVisibleBaseText");
 // BUG-5522：页内跳转判定（#id / entry://#id）与滚动同为 handler 的真实依赖，一起注入。
 const fragmentSrc = extract("dictFragmentOf");
 const scrollSrc = extract("scrollPopupToElementOffset");
-// BUG-6052：entry://<键> / bword://<键> 的解析，handler 的真实依赖。
+// BUG-6136：entry://<键> / bword://<键> 的解析，handler 的真实依赖。
 const entryTargetSrc = extract("dictEntryLinkTarget");
 
 /**
@@ -109,16 +109,16 @@ test("BUG-767 类义语交叉引用：阻止默认导航 + 按 entry:// 的键�
   );
   // 根因守卫：必须 preventDefault，否则结果框架被导走→白屏。
   assert.equal(r.prevented, true, "未 preventDefault——默认导航会把结果框架导走导致白屏");
-  // BUG-6052（用户拍板）：entry://<键> 指名的是记录的键，按键回查（MDict / GoldenDict 语义）。
+  // BUG-6136（用户拍板）：entry://<键> 指名的是记录的键，按键回查（MDict / GoldenDict 语义）。
   assert.equal(r.linkCalls.length, 1, "应触发且仅触发一次 onLinkClick 重查");
   assert.equal(r.linkCalls[0][0], "一栄一辱（いちえい-いちじょく）", "查询词应为 entry:// 里的键");
   assert.equal(r.externalCalls.length, 0, "内部引用不应当作外链打开");
 });
 
-// BUG-6052：MDX 链接指名的是键，不是可见文字。物書堂转换版检索结果 / 语义索引的真实形态：
+// BUG-6136：MDX 链接指名的是键，不是可见文字。物書堂转换版检索结果 / 语义索引的真实形态：
 // 可见文字是词头（run / 菖蒲），键是 `run (40872)` / `あやめ【菖蒲】`。按可见文字回查会落回
 // 同名占位壳，点了等于没点。
-test("BUG-6052 entry://<键>：按解码后的键回查，不按可见文字", () => {
+test("BUG-6136 entry://<键>：按解码后的键回查，不按可见文字", () => {
   const r = clickAnchor(
     `<div data-dictionary="G6"><a href="entry://run%20%2840872%29">run</a></div>`,
   );
@@ -126,14 +126,14 @@ test("BUG-6052 entry://<键>：按解码后的键回查，不按可见文字", (
   assert.deepEqual(r.linkCalls.map((c) => c[0]), ["run (40872)"]);
 });
 
-test("BUG-6052 bword://<键>（GoldenDict 惯例）同样按键回查", () => {
+test("BUG-6136 bword://<键>（GoldenDict 惯例）同样按键回查", () => {
   const r = clickAnchor(
     `<a href="bword://${encodeURIComponent("あやめ【菖蒲】")}">菖蒲</a>`,
   );
   assert.deepEqual(r.linkCalls.map((c) => c[0]), ["あやめ【菖蒲】"]);
 });
 
-test("BUG-6052 entry://<键>#<锚>：锚在被点的这块释义里 → 页内跳转，不回查", () => {
+test("BUG-6136 entry://<键>#<锚>：锚在被点的这块释义里 → 页内跳转，不回查", () => {
   const r = clickAnchor(
     `<div data-dictionary="G6"><span id="mk113-40872-D003">走る</span>` +
       `<a href="entry://run%20%2840872%29#mk113-40872-D003">Ⅰ 走る</a></div>`,
@@ -143,7 +143,7 @@ test("BUG-6052 entry://<键>#<锚>：锚在被点的这块释义里 → 页内�
   assert.equal(r.linkCalls.length, 0, "页内跳转不应回查");
 });
 
-test("BUG-6052 entry://<键>#<锚>：锚不在本块 → 按键回查", () => {
+test("BUG-6136 entry://<键>#<锚>：锚不在本块 → 按键回查", () => {
   const r = clickAnchor(
     `<div data-dictionary="G6"><a href="entry://run%20%2840872%29#mk113-40872-D003">run</a></div>` +
       `<div data-dictionary="other"><span id="mk113-40872-D003"></span></div>`,

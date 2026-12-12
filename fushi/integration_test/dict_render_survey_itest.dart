@@ -71,7 +71,7 @@ const String _mediaKickJs = r'''JSON.stringify((function () {
 const String _mediaReadJs =
     r'''JSON.stringify(window.__fushiSurveyImg || {})''';
 
-/// 沙箱 frame 里能不能拿到词典媒体（BUG-6035）。释义沙箱是不透明源、读不到 DOM，
+/// 沙箱 frame 里能不能拿到词典媒体（BUG-6132）。释义沙箱是不透明源、读不到 DOM，
 /// 这里照生产沙箱的样子（`sandbox="allow-scripts"` + 同一份 DICT_SANDBOX_CSP）另挂一个
 /// 探针 frame，标记里写这本词典的第一份样式表与第一张图（Dart 从原始释义 HTML 里取路径，
 /// 用 dict-media.js 同一套改写成 dictmedia:// / image://），**经生产的
@@ -177,12 +177,12 @@ const String _probeJs = r'''JSON.stringify((function () {
       .replace(/<[^>]+>/g, '').replace(/&[a-z#0-9]+;/gi, ' ').trim();
     f.textLength += t.length;
     if (t.length < 3) f.emptyFrames += 1;
-    // 每个沙箱 frame 的实际高度与阅读高度标记（BUG-6052：按视口排版的检索面板不该塌到几十 px）。
+    // 每个沙箱 frame 的实际高度与阅读高度标记（BUG-6136：按视口排版的检索面板不该塌到几十 px）。
     if (!f.sizes) f.sizes = [];
     if (f.sizes.length < 8) f.sizes.push(fr.style.height + (fr.hasAttribute('data-viewport') ? ' viewport' : '') +
       (fr.hasAttribute('data-vertical') ? ' vertical' : ''));
   });
-  // 沙箱经桥取的词典脚本（BUG-6052）：取到几份、哪些回了 null。
+  // 沙箱经桥取的词典脚本（BUG-6136）：取到几份、哪些回了 null。
   var assets = {fetched: 0, missing: []};
   try {
     __dictAssetCache.forEach(function (v, k) {
@@ -408,7 +408,7 @@ Future<void> _surveyLookups(
     final DictionaryPopupWebView widget =
         tester.widget(popup.first) as DictionaryPopupWebView;
     final DictionaryPopupWebViewState state = tester.state(popup.first);
-    // 首屏耗时（BUG-6035 前后对比）：从发起查词到结果区每个词典沙箱 frame 都换下静态副本（报出第一个
+    // 首屏耗时（BUG-6132 前后对比）：从发起查词到结果区每个词典沙箱 frame 都换下静态副本（报出第一个
     // 高度。20 ms 一轮，含一次 debugEval 往返。
     Map<String, dynamic> sandboxReady = <String, dynamic>{};
     int? sandboxReadyMs;
@@ -447,7 +447,7 @@ Future<void> _surveyLookups(
         probe = jsonDecode(raw) as Map<String, dynamic>;
       }
       // 沙箱 frame 挂上后要等它报出第一个高度（0px = 还没报，静态副本还在）：带脚本的
-      // 词条冷启动时取脚本、建索引要几秒（BUG-6052 的物書堂检索壳）。
+      // 词条冷启动时取脚本、建索引要几秒（BUG-6136 的物書堂检索壳）。
       final List<dynamic> sizes =
           ((probe['frame'] as Map<String, dynamic>?)?['sizes']
               as List<dynamic>?) ??
@@ -506,7 +506,7 @@ Future<void> _surveyLookups(
       media['error'] = '$e';
     }
 
-    // 沙箱 frame 内部的媒体加载（BUG-6035）：Windows 上曾经宿主能载、沙箱全裂。
+    // 沙箱 frame 内部的媒体加载（BUG-6132）：Windows 上曾经宿主能载、沙箱全裂。
     try {
       String? firstRef(RegExp re) {
         for (final e in widget.result.entries) {

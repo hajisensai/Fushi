@@ -388,7 +388,7 @@ std::wstring MediaContentTypeHeader(const std::string& url) {
   if (ext == "gif") return L"Content-Type: image/gif";
   if (ext == "webp") return L"Content-Type: image/webp";
   if (ext == "svg") return L"Content-Type: image/svg+xml";
-  // BUG-6052: dictionary scripts in the sandbox load their own .js (and
+  // BUG-6136: dictionary scripts in the sandbox load their own .js (and
   // relative .css) from the hierarchical image://dict/<dict>/<path> root.
   if (ext == "js" || ext == "mjs") return L"Content-Type: text/javascript";
   if (ext == "css") return L"Content-Type: text/css";
@@ -3523,7 +3523,7 @@ void GlobalLookupWindow::ConfigureWebView() {
                   body.find("\"srsTermStatus\"") != std::string::npos ||
                   body.find("\"srsOpenCard\"") != std::string::npos ||
                   body.find("\"srsTermStatusBatch\"") != std::string::npos ||
-                  // BUG-6035 -- dictionary script source / dictionary media
+                  // BUG-6132 -- dictionary script source / dictionary media
                   // bytes (mime + base64) for inlining into the sandboxed
                   // dictionary iframe's srcdoc: an isolated sandbox frame's
                   // startup-time image:// / dictmedia:// requests never reach
@@ -3556,7 +3556,7 @@ void GlobalLookupWindow::ConfigureWebView() {
   // Intercept image:// and dictmedia:// and route the bytes from the main
   // Dart engine (the in-app InAppWebView handles both schemes).
   //
-  // BUG-6035: same filter as the in-app fork (in_app_webview.cpp). The legacy
+  // BUG-6132: same filter as the in-app fork (in_app_webview.cpp). The legacy
   // AddWebResourceRequestedFilter never matches requests from out-of-process
   // iframes, and the popup's sandboxed srcdoc iframes are isolated into their
   // own renderer process, so their dictionary media never reached this handler.
@@ -3568,7 +3568,7 @@ void GlobalLookupWindow::ConfigureWebView() {
   } else {
     NativeGlog("[webview2][warn] ICoreWebView2_22 unavailable: sandboxed "
                "dictionary iframes cannot load image:// / dictmedia:// "
-               "(BUG-6035)");
+               "(BUG-6132)");
     webview_->AddWebResourceRequestedFilter(
         L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
   }

@@ -1,4 +1,4 @@
-## BUG-6053 · 有声书导出片段视频缺振假名
+## BUG-6137 · 有声书导出片段视频缺振假名
 - **报告**：2026-12-11（用户：阅读器竖排选区「花巻桔梗です」→「导出片段视频」，画面没有振假名）
 - **真实性**：✅ 真 bug。画面文本不是取阅读器正文，而是逐句取 `AudioCue.text`（对齐用的听写稿，没有 ruby、标点也常与原书不同）：`fushi/lib/src/media/audiobook/audiobook_clip_export.dart` `clipCueSpansWithDelay`（修前 :219）只带 `text/startMs/endMs`；竖排 HTML 渲染 `audiobook_clip_webview_render.dart` `buildAudiobookClipVerticalHtml`（修前 :28）把整句 `_escapeHtml` 成纯文本；横排走 Flutter 离屏栅格化（`audiobook_clip_text_render.dart`），Flutter 文本根本排不了 ruby。导出链从数据到渲染都没有读音这一维。
   同类问题一并处理：①选区跨两个音频文件时 `miningSentenceCueSpan` 静默只留第一个文件的 cue（后半段声音丢了）；②有原生选区但多句计划解析失败时回落「当前句」，导出「选了几句、只有一句声音」；③cue 之间没被认领的正文、超出 cue 的选区首尾字不进画面。都违背「选区的字和音频至少都要包含」。

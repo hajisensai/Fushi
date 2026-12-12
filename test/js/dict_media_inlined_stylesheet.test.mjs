@@ -1,4 +1,4 @@
-// BUG-6052 行为测试：导入时已内联进 styles.css 的样式表，释义里的 <link> 不再去取。
+// BUG-6136 行为测试：导入时已内联进 styles.css 的样式表，释义里的 <link> 不再去取。
 //
 // MDX 导入把 `<link href="style.css">` 指向的、.mdx 旁的散 css 内联进作用域化的 styles.css，
 // 媒体库里没有它；弹窗却把每个 <link> 改写成 dictmedia:// 去取 → 每次查词一条 404（moopoint

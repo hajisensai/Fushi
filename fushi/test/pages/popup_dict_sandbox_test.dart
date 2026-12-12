@@ -17,7 +17,7 @@ import '../helpers/node_runtime.dart';
 ///    沙箱里点字从被点的那个字起查（BUG-4753，点在字的右半边不落到下一个字）；深色主题下
 ///    沙箱画布透明（像素级，宿主热切换主题后也是）、沙箱报出第一个高度前静态副本留着；
 ///    沙箱 srcdoc 里的图片 / 样式表 / 样式表相对 url() 由父侧经 getDictAsset 内联成 data: /
-///    `<style>`，不再留 image:// / dictmedia:// 引用（BUG-6035）。
+///    `<style>`，不再留 image:// / dictmedia:// 引用（BUG-6132）。
 /// ② 源码级 —— 三份 dict-media.js 镜像都不再有主文档执行词典脚本的通路。
 void main() {
   final NodeTestRuntime runtime = NodeTestRuntime.probe(needsChrome: true);

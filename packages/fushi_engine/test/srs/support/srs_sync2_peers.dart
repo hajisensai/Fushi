@@ -39,7 +39,7 @@ Future<SrsSync2Report> srsSyncOnce(SrsDbStore s, SrsLocationStore location) =>
 /// 内容），然后两边同步并互相确认信任，[build] 建的笔记就作为与 [store] 上已有笔记**并发创建**的笔记出现在 [store] 上。返回
 /// [build] 的结果。
 ///
-/// 重复笔记的合并建议（`duplicateNoteGroups`）只认并发创建的同键笔记（BUG-6051）：同一台设备上先后建的两条
+/// 重复笔记的合并建议（`duplicateNoteGroups`）只认并发创建的同键笔记（BUG-6135）：同一台设备上先后建的两条
 /// 同词笔记不算，要造一组建议就得这样从两台设备各建一条。
 Future<T> srsOnPeerDevice<T>(
   SrsDbStore store,

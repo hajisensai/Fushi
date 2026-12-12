@@ -98,7 +98,7 @@ function page(lockReply, dictStyles, parentActive) {
       callHandler(name, ...args) {
         window.__calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
         if (name === '_fushiLockBridge') return Promise.resolve(${JSON.stringify(lockReply)});
-        // 场景 18（BUG-6035）：getDictAsset 的 url 请求回词典媒体字节（宿主那边是 Dart 的
+        // 场景 18（BUG-6132）：getDictAsset 的 url 请求回词典媒体字节（宿主那边是 Dart 的
         // dictAssetBridgeReply）；不在表里的 URL 回 null。
         if (name === 'getDictAsset' && args[0] && typeof args[0].url === 'string') {
           return Promise.resolve(Object.prototype.hasOwnProperty.call(MEDIA, args[0].url)
@@ -280,9 +280,9 @@ try {
       'embedder csp attribute constrains the frame after navigation too');
     assert.ok(r.calls.includes('_fushiLockBridge'), 'page asked the host to lock the bridge');
     // 外链脚本的源码由父页面经桥取回内联；原位留不执行的占位元素，带词典资源根下的真实 src
-    // （BUG-6052：脚本执行时 document.currentScript 指向它）。
+    // （BUG-6136：脚本执行时 document.currentScript 指向它）。
     assert.ok(r.calls.includes('getDictAsset'), 'external script is fetched by the parent');
-    // 媒体内联（BUG-6035）会把正文过一遍 DOM 再序列化，布尔属性写成 attr=""；两种写法是同一个元素。
+    // 媒体内联（BUG-6132）会把正文过一遍 DOM 再序列化，布尔属性写成 attr=""；两种写法是同一个元素。
     assert.ok(/<script type="text\/x-fushi-dict-script" src="image:\/\/dict\/D\/ext\.js"><\/script><script data-fushi-dict-script(="")?>window\.__extLoaded = 1;<\/script>/
       .test(r.frames[0].srcdoc),
       `placeholder with the real src, then the inlined source (${r.frames[0].srcdoc.slice(-300)})`);
@@ -807,7 +807,7 @@ try {
     })()`);
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
-    // 收起后的两处竞态（BUG-6049）：
+    // 收起后的两处竞态（BUG-6133）：
     //  a) 收起后 frame 不渲染，innerText 退化为 textContent 把 <script> 源码算成文字——占位记录
     //     不能在「收起 / 显示」之间来回翻转：一旦收起，之后 1.5 s 内一直收着；
     //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。
@@ -846,7 +846,7 @@ try {
   }
 
   step('19');
-  // 19. 沙箱 srcdoc 的媒体内联（BUG-6035）：Windows 上隔离进程里的沙箱 frame 启动期发出的
+  // 19. 沙箱 srcdoc 的媒体内联（BUG-6132）：Windows 上隔离进程里的沙箱 frame 启动期发出的
   //     image:// / dictmedia:// 请求宿主收不到，所以父侧先经 getDictAsset 桥取回字节：
   //     <img> → data:，<link> → <style>，样式表里的相对 url()（背景图、字体）按样式表自己的
   //     路径解析后同样内联。srcdoc 里除超单文件上限的那一张外不能再有自定义 scheme 引用；
@@ -866,7 +866,7 @@ try {
     assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
     const srcdoc = r.frames[0].srcdoc;
     assert.ok(!srcdoc.includes('dictmedia://'), `no dictmedia:// left in the srcdoc (${srcdoc.slice(0, 400)})`);
-    // 资源根（BUG-6052）本身不是媒体请求：<base href="image://dict/<词典>/"> 与辅助脚本里的
+    // 资源根（BUG-6136）本身不是媒体请求：<base href="image://dict/<词典>/"> 与辅助脚本里的
     // 资源根前缀常量 image://dict/ 不算，其余自定义 scheme 引用一个都不能剩。
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
@@ -888,7 +888,7 @@ try {
   }
 
   step('20');
-  // 20. 按视口排版的内容（BUG-6052）：物書堂转换版检索占位壳的结果面板把列表放进自己的纵向
+  // 20. 按视口排版的内容（BUG-6136）：物書堂转换版检索占位壳的结果面板把列表放进自己的纵向
   //     滚动容器，高度 = 视口高度 - 自身位置（visualViewport / innerHeight）。frame 按内容撑高时
   //     视口就是内容本身，列表被压到最小 64px。与竖排同一解法：固定阅读高度、frame 自己滚。
   {
@@ -922,7 +922,7 @@ try {
   }
 
   step('21');
-  // 21. 词典资源根（BUG-6052）：沙箱文档带 <base href="image://dict/<词典>/">，词典脚本运行时拼的
+  // 21. 词典资源根（BUG-6136）：沙箱文档带 <base href="image://dict/<词典>/">，词典脚本运行时拼的
   //     相对地址解析到同一本词典；CSP 放行 image: 脚本。此前脚本被内联、没有基址：
   //     document.baseURI 是 about:srcdoc，以自身 src 为基址的脚本第一行 new URL('') 就抛错。
   {
@@ -943,7 +943,7 @@ try {
   }
 
   step('22');
-  // 22. 沙箱里的 entry://<键>（BUG-6052）：父页面按链接里的键回查，不按可见文字。物書堂转换版检索
+  // 22. 沙箱里的 entry://<键>（BUG-6136）：父页面按链接里的键回查，不按可见文字。物書堂转换版检索
   //     结果行是 <a href="entry://run%20%2840872%29">run</a>，按文字回查又落回同名占位壳。
   {
     const content = `<div></div><script>
@@ -957,7 +957,7 @@ try {
   }
 
   step('23');
-  // 23. 词典脚本以自己的 src 为基址再载入同包脚本（BUG-6052，物書堂转换版检索壳的做法）：
+  // 23. 词典脚本以自己的 src 为基址再载入同包脚本（BUG-6136，物書堂转换版检索壳的做法）：
   //     初始脚本读到真实的 currentScript.src；运行时插入的 <script src=相对地址> 由父页面按 frame
   //     所属词典经桥取回、在沙箱里执行（currentScript 指向该元素），再派发 load；越出资源根的
   //     请求不给字节、派发 error。修复前：内联脚本 currentScript.src 为空串，new URL('') 抛错。

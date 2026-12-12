@@ -114,7 +114,7 @@ function renderLink(href) {
   const gloss = mkEl('div');
   gloss.classList.add('glossary-content');
   const a = mkEl('a');
-  // 相对路径链接（不指名键）才按可见文字查；entry://<键> 按键查（BUG-6052），见
+  // 相对路径链接（不指名键）才按可见文字查；entry://<键> 按键查（BUG-6136），见
   // test/js/dict_glossary_crossref_link.test.mjs。
   a.setAttribute('href', '足が棒になる_1');
   const r1 = mkEl('ruby'); r1.append('足'); const t1 = mkEl('rt'); t1.append('あし'); r1.appendChild(t1);

@@ -1213,7 +1213,7 @@ namespace flutter_inappwebview_plugin
       }
     ).Get(), &permissionRequestedToken_));
 
-    // BUG-6035: the legacy AddWebResourceRequestedFilter is never matched by
+    // BUG-6132: the legacy AddWebResourceRequestedFilter is never matched by
     // requests from a frame Chromium puts in another renderer process -- the
     // dictionary popup's `<iframe sandbox="allow-scripts" srcdoc>` is moved into
     // one by IsolateSandboxedIframes -- so none of its image:// / dictmedia://
@@ -1226,7 +1226,7 @@ namespace flutter_inappwebview_plugin
     // webview2_sandboxed_iframe_media_guard_test).
     // Known gap (Runtime 158, measured): requests a freshly created isolated frame
     // issues while it is still starting up (e.g. a <link> in its <head>) are not
-    // raised under either filter; later ones are. See BUG-6035.
+    // raised under either filter; later ones are. See BUG-6132.
     {
       wil::com_ptr<ICoreWebView2_22> webView22;
       if (SUCCEEDED(webView->QueryInterface(IID_PPV_ARGS(&webView22)))) {
@@ -1235,7 +1235,7 @@ namespace flutter_inappwebview_plugin
       }
       else {
         debugLog("ICoreWebView2_22 unavailable: WebResourceRequested will not see "
-          "requests from out-of-process iframes (BUG-6035)", true);
+          "requests from out-of-process iframes (BUG-6132)", true);
         failedLog(webView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL));
       }
     }

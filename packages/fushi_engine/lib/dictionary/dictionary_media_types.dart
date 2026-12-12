@@ -106,7 +106,7 @@ class DictionaryMediaRequest {
       isStylesheet ? bytes : inkDictionaryMedia(bytes, path, ink);
 }
 
-/// 词典资源根的 host：`image://dict/<编码后的词典名>/<相对路径>`（BUG-6052）。
+/// 词典资源根的 host：`image://dict/<编码后的词典名>/<相对路径>`（BUG-6136）。
 ///
 /// 与 `?dictionary=&path=` 扁平形不同，这是**层级化**的 URL：词典名与路径都在 path
 /// 里，相对引用（`new URL('sub/x.js', 本脚本 src)`、`../style.css`、沙箱文档的

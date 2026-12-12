@@ -50,7 +50,7 @@ function rewriteDictionaryMediaPath(rawPath, dictName) {
     return `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(normalized)}${dictMediaInkQuery(normalized)}`;
 }
 
-/* BUG-6052：词典资源根的层级化 URL `image://dict/<词典名>/<相对路径>`（解析见 fushi_engine
+/* BUG-6136：词典资源根的层级化 URL `image://dict/<词典名>/<相对路径>`（解析见 fushi_engine
    parseDictionaryMediaUrl / kDictionaryResourceHost）。沙箱文档以它为 <base href>，词典脚本的
    src 也指向它：脚本拿到真实的 document.currentScript.src，再用相对路径加载同包资源（MDX 阅读器
    的通行做法，GoldenDict 是 bres://<词典>/）时仍落在同一本词典里。扁平的
@@ -70,7 +70,7 @@ function dictResourceUrl(rawPath, dictName) {
     return dictResourceBaseUrl(dictName) + normalized.split('/').map(encodeURIComponent).join('/');
 }
 
-/* BUG-6052：导入时被内联进 styles.css 的样式表（MDX 旁的散 css，弹窗给它加了作用域），
+/* BUG-6136：导入时被内联进 styles.css 的样式表（MDX 旁的散 css，弹窗给它加了作用域），
    原生导入在 styles.css 第一行写 `/* fushi-inlined-stylesheets: ["style.css"] *\/`（名字按
    normalizeDictMediaPath 规范化、JSON 里的 `/` 写成 `\/`）。这些样式已经生效，媒体库里也
    没有它们，释义里指向它们的 <link> 再去取只会 404——改写链接时直接丢掉。没有标记（导入
@@ -348,7 +348,7 @@ async function fetchDictAsset(dictName, path) {
 }
 
 /* ---------------------------------------------------------------------------
-   沙箱 srcdoc 的媒体内联（BUG-6035）。
+   沙箱 srcdoc 的媒体内联（BUG-6132）。
 
    Windows 上 sandbox="allow-scripts"（无 allow-same-origin）的 frame 跑在独立渲染进程里，
    这个进程**启动期**发出的 image:// / dictmedia:// 请求到不了宿主的 WebResourceRequested

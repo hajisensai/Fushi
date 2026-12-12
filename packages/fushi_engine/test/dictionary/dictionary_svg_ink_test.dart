@@ -210,7 +210,7 @@ void main() {
       expect(identical(r.finish(css), css), isTrue);
     });
 
-    // BUG-6052：层级化资源根 image://dict/<词典>/<路径>。词典脚本以自己的 src 为基址
+    // BUG-6136：层级化资源根 image://dict/<词典>/<路径>。词典脚本以自己的 src 为基址
     // 用相对路径加载同包资源，解析结果必须仍是同一本词典、同一棵资源树。
     test('image://dict/<词典>/<路径>：层级化资源根，相对引用留在同一本词典', () {
       final Uri script = Uri.parse(

@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-6055：查词弹窗英文词头（at first glance/sight）的 g / y / p / q 下行部被裁。
+/// BUG-6138：查词弹窗英文词头（at first glance/sight）的 g / y / p / q 下行部被裁。
 ///
 /// `.expression-scroll` 为长词头横向滚动必须是滚动容器（裁切边界 = padding box），
 /// M3E 词头 line-height 1.2 的行盒底只比基线低约 0.16em，下行部墨迹落在盒外被裁。

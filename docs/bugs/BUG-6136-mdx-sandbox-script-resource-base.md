@@ -1,4 +1,4 @@
-## BUG-6052 · MDX 沙箱里的词典脚本没有资源基址：物書堂转换版查词占位壳跑不起来，卡片全空
+## BUG-6136 · MDX 沙箱里的词典脚本没有资源基址：物書堂转换版查词占位壳跑不起来，卡片全空
 - **报告**：2026-12-12（用户：moopoint 物書堂 MDX 查词出空卡——ジーニアス英和 第6版 `run` / `running` / `up` / `colour` / `by the way`，大辞林 `あし` / `菖蒲` / `蜻蛉` / `Ag` / `する`）
 - **真实性**：✅ 真 bug，不是数据问题。
   - **词典数据**：这些键下只有一条占位壳 `<div data-mk-search-query="run"><script src="monokakido-search.js"></script></div>`，正文在 `run (40872)`、`あやめ【菖蒲】`、`あし【足・脚】` 这类键下。`monokakido-search.js`（`G6.EJ.2.mdd`）开头即 `new URL(document.currentScript.src)`，以它为基址用动态 `<script src>` 依次载入同一 MDD 里的 `monokakido-search/{search,manifest,matcher,style}.js` 与 `rows-N.js` 分片（每片调 `monokakidoSearch.put(...)`，按 `document.currentScript.src` 认领），在壳里渲染一个按词典自带索引的检索面板（Word / Idiom / … 分栏，默认「前方一致」），结果行是 `<a href="entry://run%20%2840872%29">run</a>`。GoldenDict-ng / MDict / DictTango / BlueDict 都能跑（脚本里有各自的适配分支）。机制只依赖 MDX 阅读器的通行能力：执行释义脚本、脚本有真实的 `src`、相对路径解析到本词典的资源根（MDD）、`entry://<键>` 按键打开记录。

@@ -248,7 +248,7 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     getComputedStyle: () => ({ color: 'red', fontSize: '16px', fontFamily: 'serif' }),
     dictHtmlFragment: () => staticNode,
     dictSandboxHtml: (html) => `${html}`,
-    // BUG-6052：app 内沙箱文档的 <base href>（真实实现在 app 的 dict-media.js）。
+    // BUG-6136：app 内沙箱文档的 <base href>（真实实现在 app 的 dict-media.js）。
     dictResourceBaseUrl: (dict) => `image://dict/${encodeURIComponent(dict)}/`,
     fetchDictAsset: async () => null,
     normalizeDictMediaPath: (p) => p,
@@ -260,7 +260,7 @@ function popupWorld({ chrome, lockReply = null } = {}) {
   };
   vm.createContext(ctx);
   vm.runInContext(POPUP.slice(start, end), ctx);
-  // 沙箱 link 消息按 entry://<键> 回查（BUG-6052）：真实解析函数在 popup.js 主文档链接那段。
+  // 沙箱 link 消息按 entry://<键> 回查（BUG-6136）：真实解析函数在 popup.js 主文档链接那段。
   vm.runInContext(POPUP.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/)[0], ctx);
   return { ctx, calls, posted, channels, wrapper, staticNode,
     mount(html) { vm.runInContext('mountDictScriptSandbox', ctx)(wrapper, html, 'NLT'); } };
@@ -341,7 +341,7 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   assert.equal(frame.tag, 'iframe');
   assert.equal(frame.attrs.sandbox, 'allow-scripts');
   assert.match(frame.srcdoc, /<script>draw\(\)<\/script>/);
-  // BUG-6052：沙箱文档以词典资源根为基址；脚本字节一律经父页面取，CSP 不放行按 URL 加载脚本。
+  // BUG-6136：沙箱文档以词典资源根为基址；脚本字节一律经父页面取，CSP 不放行按 URL 加载脚本。
   assert.ok(frame.srcdoc.includes('<base href="image://dict/NLT/">'), frame.srcdoc.slice(0, 400));
   assert.doesNotMatch(frame.attrs.csp, /script-src [^;]*image:/);
   assert.equal(frame.style.cssText, FRAME_STYLE);
@@ -366,7 +366,7 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   send({ value: 150, vertical: false });
   assert.equal(frame.hasAttribute('data-vertical'), false);
   assert.equal(frame.style.height, '150px');
-  // 按视口排版的内容（BUG-6052）：同样给固定阅读高度并打标记。
+  // 按视口排版的内容（BUG-6136）：同样给固定阅读高度并打标记。
   send({ value: 139, viewport: true });
   assert.equal(frame.hasAttribute('data-viewport'), true);
   assert.equal(frame.style.height, '480px');

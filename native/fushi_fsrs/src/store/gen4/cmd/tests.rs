@@ -650,7 +650,7 @@ fn cache_backed_queries_match_protocol_3() {
     );
 }
 
-/// `dup_groups` 只交回并发创建的同键笔记（BUG-6051）：同一台设备一批里建的两条同词笔记（按义项拆卡的词库导入）、
+/// `dup_groups` 只交回并发创建的同键笔记（BUG-6135）：同一台设备一批里建的两条同词笔记（按义项拆卡的词库导入）、
 /// 另一台同步见过它们之后又建的同词笔记，都有因果先后、不建议合并；两台设备离线各建一条才是同步冲突。
 #[test]
 fn dup_groups_only_offer_notes_created_concurrently() {

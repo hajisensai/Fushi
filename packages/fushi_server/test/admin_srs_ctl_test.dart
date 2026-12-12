@@ -178,7 +178,7 @@ void main() {
   );
 
   /// 另一台设备离线制了 [expression]，再与服务端的 [uid] 同步：同步后服务端上就有一条与本机已有同词笔记**并发创建**
-  /// 的笔记。合并建议只认这种（BUG-6051），同一台设备上先后建的同词笔记不算。返回那条笔记的 ID。
+  /// 的笔记。合并建议只认这种（BUG-6135），同一台设备上先后建的同词笔记不算。返回那条笔记的 ID。
   Future<String> addNoteOnPeer(String uid, String expression) async {
     final SrsStorage st = await SrsStorage.open(
       directory: (await Directory(

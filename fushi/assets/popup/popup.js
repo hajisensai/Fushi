@@ -1892,7 +1892,7 @@ function enableDefinitionImagePreview(node, imageUrl, alt) {
 // server (http://127.0.0.1:<random port>), so tapping such a link on a card
 // navigated to a dead localhost page. Inside the popup these clicks are
 // intercepted and re-looked-up (handleGlossaryAnchorClick, BUG-767: by the
-// entry:// key, BUG-6052, else by the visible headword); a card has no
+// entry:// key, BUG-6136, else by the visible headword); a card has no
 // interceptor, so bake the same semantic into the exported bytes: internal
 // cross references become fushi://lookup?word=<key or visible text> deep links (Android :popup dict window /
 // Windows single-instance handoff open them as a lookup), real external
@@ -1910,7 +1910,7 @@ function rewriteExportedGlossaryAnchors(root) {
         if (/^https?:\/\//i.test(href) || href.startsWith('#')) {
             return;
         }
-        // entry://<键> / bword://<键> 按键深链（BUG-6052，与 handleGlossaryAnchorClick 同一口径）；
+        // entry://<键> / bword://<键> 按键深链（BUG-6136，与 handleGlossaryAnchorClick 同一口径）；
         // 其余内部链接的词头只取基字：textContent 会把 <rt> 振假名拼进去（「歯が立たない」→
         // 「歯はが立たたない」，BUG-2456）。
         const target = dictEntryLinkTarget(href);
@@ -4445,7 +4445,7 @@ function dictHtmlFragment(html, dictName) {
 // 允许脚本）：脚本与内联事件就是要保留的东西，只去掉能逃出沙箱语义或嵌入外部文档的
 // 元素，并切断外部网络引用（iframe 自己的 CSP 再兜一层）。
 //
-// [linkScripts]（app 内，BUG-6052）：外链 <script src> 改写成词典资源根下的真实地址
+// [linkScripts]（app 内，BUG-6136）：外链 <script src> 改写成词典资源根下的真实地址
 // （dictResourceUrl）。源码仍由父页面取回内联（__dictSandboxInlineScripts），这个地址留在
 // 占位元素上当脚本的 document.currentScript.src：此前内联后 src 是空串，以自己位置为基址加载
 // 同包资源的词典脚本（物書堂转换版检索壳第一行 `new URL(document.currentScript.src)`）直接
@@ -4557,11 +4557,11 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     message.__fushiDictSandbox = 1;
     try { parent.postMessage(message, '*'); } catch (e) {}
   }
-  // 词典脚本与同包资源（BUG-6052）。MDX 阅读器的通行约定：释义脚本有真实的 src，脚本以
+  // 词典脚本与同包资源（BUG-6136）。MDX 阅读器的通行约定：释义脚本有真实的 src，脚本以
   // document.currentScript.src 为基址再加载同一本词典里的资源（物書堂转换版检索壳：
   // new URL(document.currentScript.src)，再动态 <script src> 载入索引分片，分片按
   // currentScript.src 认领）。沙箱 frame 自己按 URL 取不到词典资源：Chromium 把它放进独立
-  // 进程，WebView2 的拦截器收不到它的请求（BUG-6035），各平台 WebView 也不一致。所以
+  // 进程，WebView2 的拦截器收不到它的请求（BUG-6132），各平台 WebView 也不一致。所以
   // 脚本字节一律由父页面经桥取（getDictAsset），这里负责让脚本看到的语义与「按 src 加载」一致：
   //   · 初始脚本（父页面内联进 srcdoc，__dictSandboxInlineScripts）：原位留一个不执行的占位
   //     <script type=DICT_SCRIPT_TYPE src=资源地址>，紧跟带 data-fushi-dict-script 的内联
@@ -4686,7 +4686,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 滚动（vertical-rl 文档初始就停在右端，正好是开头）。判据：竖排元素承载了一半以上的文字。
   function isVertical() {
     var body = document.body;
-    // 只数渲染出来的文字（renderableText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6050），
+    // 只数渲染出来的文字（renderableText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
     // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
     var total = body ? renderableText(body).length : 0;
     if (!total) return false;
@@ -4712,7 +4712,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (!body) return true;
     if (body.scrollHeight > 1) return false;
     // 这一条已被父页面收起时 frame 不渲染，innerText 退化成 textContent——会把 <script> 源码
-    // 当成文字，记录于是「不空」→ 重新显示 → 又量成空，来回翻转（BUG-6049）。不渲染时只数
+    // 当成文字，记录于是「不空」→ 重新显示 → 又量成空，来回翻转（BUG-6133）。不渲染时只数
     // 脚本 / 样式之外的文字节点。
     var rendered = document.documentElement.getClientRects().length > 0;
     if (/\\S/.test(rendered ? (body.innerText || '') : renderableText(body))) return false;
@@ -4733,7 +4733,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     return out;
   }
   var lastEmpty = null;
-  // 按视口排版的内容（BUG-6052，物書堂转换版检索占位壳的结果面板：列表高度取
+  // 按视口排版的内容（BUG-6136，物書堂转换版检索占位壳的结果面板：列表高度取
   // visualViewport.height 减去自身位置）：内容把主体放进**自己的**纵向滚动容器、按视口
   // 定它的高。frame 按内容撑高时视口就是内容本身，两者互相收缩，滚动容器被压到最小
   // （64px）。与竖排同一个解法：父页面给固定阅读高度，frame 自己纵向滚动。判据（与竖排
@@ -4787,7 +4787,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     try { new ResizeObserver(reportHeight).observe(document.documentElement); }
     catch (e) { setInterval(reportHeight, 500); }
     // 已被收起的记录 frame 不渲染，ResizeObserver 不再触发；脚本晚填进内容时靠 DOM 变化重判，
-    // 记录才能重新显示出来（BUG-6049）。只在当前判为空时重判。
+    // 记录才能重新显示出来（BUG-6133）。只在当前判为空时重判。
     try {
       new MutationObserver(function () { if (lastEmpty) reportHeight(); })
         .observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
@@ -5017,7 +5017,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       try { return decodeURIComponent(match[1]); } catch (e) { return match[1]; }
     }
     // entry://<键>#<锚>：锚在本条释义里就是页内跳转（词条自己的语义索引链接常这样写）；
-    // 不在就交给父页面按键回查（BUG-6052）。
+    // 不在就交给父页面按键回查（BUG-6136）。
     match = /^entry:\\/\\/[^#]+#(.+)$/i.exec(href);
     if (!match) return null;
     var id;
@@ -5155,7 +5155,7 @@ function __dictSandboxHandleMessage(frame, data) {
         if (Number.isFinite(height)) {
             // 竖排释义不跟内容高度（见 DICT_SANDBOX_HELPER_JS 的 isVertical）：给固定阅读高度，
             // 内容在 frame 里横向滚动。
-            // 按视口排版的内容（data.viewport，BUG-6052）同理：高度跟内容走会互相收缩。
+            // 按视口排版的内容（data.viewport，BUG-6136）同理：高度跟内容走会互相收缩。
             const vertical = data.vertical === true;
             const viewport = data.viewport === true;
             const target = vertical || viewport ? __dictSandboxVerticalHeight() : height;
@@ -5233,7 +5233,7 @@ function __dictSandboxHandleMessage(frame, data) {
         return;
     }
     if (isDangerousDictUrl(href)) return;
-    // entry://<键>（MDict）/ bword://<键>：按链接里的键回查，不按可见文字（BUG-6052）。
+    // entry://<键>（MDict）/ bword://<键>：按链接里的键回查，不按可见文字（BUG-6136）。
     const target = dictEntryLinkTarget(href);
     const query = (target ? target.key : `${data.text || ''}`.trim()).slice(0, 128);
     if (!query) return;
@@ -5246,7 +5246,7 @@ function escapeHtmlAttribute(value) {
 }
 
 // 沙箱里出现的词典资源地址（dictResourceUrl 生成、或词典脚本以它为基址拼出的）→ 本词典
-// 媒体库里的路径（BUG-6052）。只认这本词典资源根下的地址：别的词典、../ 越出资源根的一律 null。
+// 媒体库里的路径（BUG-6136）。只认这本词典资源根下的地址：别的词典、../ 越出资源根的一律 null。
 function __dictSandboxResourcePath(url, dictName) {
     const value = `${url || ''}`;
     if (!/^image:\/\/dict\//i.test(value) || typeof dictResourceBaseUrl !== 'function') return null;
@@ -5276,7 +5276,7 @@ async function __dictSandboxServeAsset(frame, data, dictName) {
 }
 
 // 外链 <script src> 的源码由父页面经桥取回、内联进 srcdoc，原位留一个不执行的占位
-// <script type="text/x-fushi-dict-script" src=原地址>（BUG-6052）：源码执行时
+// <script type="text/x-fushi-dict-script" src=原地址>（BUG-6136）：源码执行时
 // document.currentScript 指向占位元素，脚本读得到自己的真实 src（见 DICT_SANDBOX_HELPER_JS）。
 // app 内地址已由 dictSandboxHtml 改写到词典资源根下；浏览器扩展的沙箱页没有这个资源根，
 // 运行时再按 src 取同包资源的脚本在扩展里仍跑不起来（登记的平台限制）。
@@ -5364,7 +5364,7 @@ function __dictSandboxMatchMediaShim(theme) {
         'return v.toLowerCase()===t?"(min-width:0px)":"(min-width:1000000px)";}));};})();</script>';
 }
 
-// [resourceBase]：词典资源根（dictResourceBaseUrl，BUG-6052），写成 <base href>，词典脚本运行时
+// [resourceBase]：词典资源根（dictResourceBaseUrl，BUG-6136），写成 <base href>，词典脚本运行时
 // 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
 // 这个资源根，传 null。
 function __dictSandboxDocument(bodyHtml, dictName, host, resourceBase = null) {
@@ -5489,7 +5489,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
     fushiLockBridge().then(async (locked) => {
         if (!locked) return;
         let body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName, true), dictName);
-        // BUG-6035：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
+        // BUG-6132：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
         // （app 的 dict-media.js 走 getDictAsset 桥）。Windows 上隔离进程里的沙箱 frame 启动期
         // 发出的 image:// / dictmedia:// 请求宿主收不到。
         if (typeof fushiDictSandboxInlineMedia === 'function') {
@@ -12163,7 +12163,7 @@ function handleGlossaryAnchorClick(event, anchor) {
         return;
     }
     // MDX 的 entry://<键>（与 GoldenDict 的 bword://<键>）指名的是记录的键：按键回查
-    // （BUG-6052；GoldenDict 把它当成对这个词的查询）。键带锚、而锚就在被点的这一块
+    // （BUG-6136；GoldenDict 把它当成对这个词的查询）。键带锚、而锚就在被点的这一块
     // 释义里时是页内跳转（词条自己的语义索引链接 `entry://本条#D001`）。
     const target = dictEntryLinkTarget(href);
     if (target && target.fragment) {

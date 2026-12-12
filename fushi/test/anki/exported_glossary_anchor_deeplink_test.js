@@ -7,7 +7,7 @@
 // 可见词头重查；卡片上没有拦截器，只能把同一语义烤进导出字节。
 //
 // 判据（rewriteExportedGlossaryAnchors，popup.js）：
-//   - entry://<键> / bword://<键> → fushi://lookup?word=<encodeURIComponent(键)>（BUG-6052：
+//   - entry://<键> / bword://<键> → fushi://lookup?word=<encodeURIComponent(键)>（BUG-6136：
 //     MDX 链接指名的是记录的键，与弹窗内 handleGlossaryAnchorClick 同一口径）
 //   - 相对路径 → fushi://lookup?word=<encodeURIComponent(基字文本)>
 //     基字文本 = linkVisibleBaseText(anchor)：剔掉 rt / rp / .ruby-rt / .ruby-reserve，
@@ -125,7 +125,7 @@ function makeRoot(anchors) {
   );
 }
 
-// 场景 C2（BUG-6052）：entry://<键> 按键深链，不按可见文字（键与可见词头不同的真实形态：
+// 场景 C2（BUG-6136）：entry://<键> 按键深链，不按可见文字（键与可见词头不同的真实形态：
 // 物書堂转换版的 `run (40872)`、大辞林的 `あやめ【菖蒲】`）。
 {
   const a = makeAnchor(`entry://${encodeURIComponent('あやめ【菖蒲】')}#mk80-1`, '菖蒲');
@@ -165,7 +165,7 @@ function makeRoot(anchors) {
   assert.strictEqual(a.hasHref(), false, 'internal anchors without visible text must lose their href');
 }
 
-// 场景 G2（BUG-6052）：entry://<键> 自己就带查询目标，图标链接也照样深链。
+// 场景 G2（BUG-6136）：entry://<键> 自己就带查询目标，图标链接也照样深链。
 {
   const a = makeAnchor('entry://belong', '  ');
   rewriteExportedGlossaryAnchors(makeRoot([a]));

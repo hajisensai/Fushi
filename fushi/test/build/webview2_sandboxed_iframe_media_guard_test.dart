@@ -24,7 +24,7 @@ void _expectSourceKindsFilter(String code, String where) {
         '$where must add its WebResourceRequested filter with request source '
         'kinds: the legacy filter never matches requests from out-of-process '
         'iframes, which is where the sandboxed dictionary iframes run '
-        '(BUG-6035)',
+        '(BUG-6132)',
   );
   expect(
     RegExp(
@@ -66,7 +66,7 @@ void _expectSourceKindsFilter(String code, String where) {
   }
 }
 
-/// BUG-6035 源码接线守卫：承载查词弹窗的两个 WebView2 都必须用带请求来源类型的过滤器
+/// BUG-6132 源码接线守卫：承载查词弹窗的两个 WebView2 都必须用带请求来源类型的过滤器
 /// 订阅 WebResourceRequested，并保留沙箱 iframe 的进程隔离。
 ///
 /// 根因：带脚本的词典条目挂在 `<iframe sandbox="allow-scripts" srcdoc>` 里，Chromium 的
@@ -104,7 +104,7 @@ void main() {
         isNot(contains('IsolateSandboxedIframes')),
         reason:
             'process isolation of the dictionary sandbox stays on '
-            '(BUG-6035 decision); fix media routing, not isolation',
+            '(BUG-6132 decision); fix media routing, not isolation',
       );
     }
   });

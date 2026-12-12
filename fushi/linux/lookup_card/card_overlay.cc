@@ -66,7 +66,7 @@ const std::set<std::string>& DeferredHandlers() {
       // review-gal-overlay-mine-fail: same list as the Windows router; Dart
       // answers queueOverwrite from the background-mine ledger.
       "queueOverwrite",   "retryQueuedMine",
-      // BUG-6035: dictionary script source / media bytes for the sandbox
+      // BUG-6132: dictionary script source / media bytes for the sandbox
       // srcdoc (same Dart exit as the image:// / dictmedia:// schemes).
       "getDictAsset",
   };
@@ -276,7 +276,7 @@ const char* MediaContentType(const std::string& scheme,
     return "text/css";
   }
   const std::string ext = LowerExtension(path);
-  // BUG-6052: .js / .css come from the hierarchical image://dict/<dict>/<path>
+  // BUG-6136: .js / .css come from the hierarchical image://dict/<dict>/<path>
   // resource root that sandboxed dictionary scripts load from.
   if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" ||
       ext == "webp" || ext == "svg" || ext == "js" || ext == "mjs" ||

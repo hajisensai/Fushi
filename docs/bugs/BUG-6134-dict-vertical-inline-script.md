@@ -1,4 +1,4 @@
-## BUG-6050 · 竖排判据被 body 内联脚本稀释：短竖排词条（大辞林）仍挤成矮带
+## BUG-6134 · 竖排判据被 body 内联脚本稀释：短竖排词条（大辞林）仍挤成矮带
 - **报告**：2026-12-11（词典翻阅 #5140 的 Windows itest：develop 已含 BUG-6045，但大辞林「きく あき」仍渲染成 107 px 高的一条，每列只放一两个字）
 - **真实性**：✅ 真 bug。根因在 `fushi/assets/popup/popup.js` `DICT_SANDBOX_HELPER_JS` 的 `isVertical()`：
   - 判据是「竖排元素承载了一半以上的文字」，分子、分母都用 `textContent`，会把 `<script>` / `<style>` 源码也算进去。
