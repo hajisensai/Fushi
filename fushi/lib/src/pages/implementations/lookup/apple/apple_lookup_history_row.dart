@@ -9,7 +9,6 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 查词历史 Apple 行（iOS 27「词典」/ 聚焦搜索结果、macOS 27 侧栏搜索结果列表口径）。
@@ -112,23 +111,12 @@ class _AppleLookupHistoryRowState extends State<AppleLookupHistoryRow> {
     final Widget count = Semantics(
       label: t.lookup_history_dictionary_count(count: data.dictionaryCount),
       excludeSemantics: true,
-      child: Row(
+      child: LookupHistoryCountLabel(
         key: const ValueKey<String>('lookup_history_apple_count'),
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          FushiIcon(
-            FushiIcons.dictionary,
-            size: subtitleStyle.fontSize,
-            color: apple.secondaryLabel,
-          ),
-          const SizedBox(width: 3),
-          Text(
-            '${data.dictionaryCount}',
-            style: subtitleStyle.copyWith(
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
-          ),
-        ],
+        count: data.dictionaryCount,
+        iconSize: subtitleStyle.fontSize ?? 13,
+        color: apple.secondaryLabel,
+        style: subtitleStyle,
       ),
     );
 
