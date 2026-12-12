@@ -1,6 +1,6 @@
 ## BUG-5825 · Invert bottom-bar skip buttons swaps the arrow icons, not just the actions (#4543)
 - **报告**：2026-11-27（GitHub issue #4543，Android 3.4.0-debug，竖排日文 + 有声书）
 - **真实性**：✅ 行为与报告一致；属于设计取舍问题，改动方向待维护者拍板（见备注）。根因：「反转底栏前进后退按钮」（`invertSkip`，TODO-830）把两颗跳转键的**图标 + tooltip + 动作**整条记录互换——`fushi/lib/src/media/audiobook/audiobook_play_bar.dart` 旧版 `AudiobookPlayBar.build` 的 `leftKey = invertSkip ? forwardKey : backwardKey`，以及 `AudiobookMiniPlayer` 两个分支各自一份的 `_key(forward: widget.invertSkip)`（同一逻辑写了两遍）。开关打开后屏幕上是 ⏭ ▶ ⏮：竖排从右往左读，用户要的是「指向左的键 = 下一句」，箭头跟着换就和阅读方向反了。
-- **[ ] ① 未修复** — 改法（待 PR 合入后勾选）：两颗键收成一个实现 `_audiobookSkipKeys`（`audiobook_play_bar.dart:493`），播放条与迷你条（MD3 + Apple 分支）共用；图标钉在屏幕位置（左 ⏮/⏪、右 ⏭/⏩），`invertSkip` 只换动作与 tooltip（读屏标签随动作）。按句跳与按 N 秒跳一视同仁；与「反转底栏方向」（`reversed`）仍正交。
-- **[ ] ② 未加自动化测试** — `fushi/test/media/audiobook/audiobook_skip_invert_icons_test.dart`（播放条 / 迷你条 × MD3 / Apple × 按句 / 10 秒 × 开 / 关 共 16 例：图标、tooltip、实际动作）；`audiobook_play_bar_reverse_test.dart` 的 invertSkip:true 用例改成新契约。
-- **备注**：改变已有开关的可见行为（现有用户打开后会看到箭头不再互换），PR 里给维护者 a/b/c 选项。同一 issue 的第二条评论（按钮布局里能单独摆 上一句 / 播放 / 下一句，但播放条在场时 `_isDuplicatedByAudiobookPlayBar` 把这三颗当重复项滤掉、改由播放条固定三联键显示，单独位置不生效）只作提议，未改。设备复测待补（Android 竖排书 + 有声书）。
+- **[x] ① 已修复**（拍板选 a：只换功能，箭头图标固定）— 两颗键收成一个实现 `_audiobookSkipKeys`（`audiobook_play_bar.dart:475`），播放条与迷你条（MD3 + Apple 分支）共用；图标钉在屏幕位置（左 ⏮/⏪、右 ⏭/⏩），`invertSkip` 只换动作与 tooltip（读屏标签随动作）。按句跳与按 N 秒跳一视同仁；与「反转底栏方向」（`reversed`）仍正交。
+- **[x] ② 已加自动化测试** — `fushi/test/media/audiobook/audiobook_skip_invert_icons_test.dart`（播放条 / 迷你条 × MD3 / Apple × 按句 / 10 秒 × 开 / 关 共 16 例：图标、tooltip、实际动作）；`audiobook_play_bar_reverse_test.dart` 的 invertSkip:true 用例改成新契约。
+- **备注**：改变已有开关的可见行为（现有用户打开后会看到箭头不再互换），维护者已拍板选 a。同一 issue 的第二条评论（按钮布局里能单独摆 上一句 / 播放 / 下一句，但播放条在场时 `_isDuplicatedByAudiobookPlayBar` 把这三颗当重复项滤掉、改由播放条固定三联键显示，单独位置不生效）只作提议，未改。设备复测待补（Android 竖排书 + 有声书）。
