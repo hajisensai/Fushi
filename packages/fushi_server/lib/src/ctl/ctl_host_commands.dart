@@ -1,63 +1,346 @@
-/// `ctl` 里经 admin 代理（`/api/admin/host/*`）调用互联接口的动作。
-///
-/// 互联的库 / 刮削 / 进度 / 任务接口原本只对已配对 peer 开放；admin API 以 host
-/// 身份进程内代调（见 admin_api.dart `_hostProxy`），这里把常用的几组包成命令，
-/// 其余用 `ctl host <METHOD> <path>` 直调。路径一律是互联路径去掉 `/api/` 前缀。
-library;
+part of 'ctl_commands.dart';
 
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
+/// 互联路径去掉 /api/ 前缀后，通过 admin 代理或直连 host 调用。
+const String kHostProxy = '$_api/host';
 
-import 'package:args/args.dart';
-import 'package:fushi_engine/asr/asr_host_job_runner.dart'
-    show asrAudioProfileForJob;
-import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart'
-    show VideoSubtitleJobParams, kVideoSubtitleJobKind;
-import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/ctl/admin_client.dart';
-import 'package:fushi_cli/cli_output.dart';
+const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
+  CtlCommandGroup(
+    name: 'books',
+    summary: '互联图书',
+    summaryEn: 'Host books',
+    defaultCommand: 'ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'ls',
+        summary: '列出图书',
+        summaryEn: 'List books',
+        usage: '[--grep s]',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/books'),
+        write: _renderHostRows,
+      ),
+      CtlCommandSpec(
+        name: 'progress',
+        summary: '读取或写入阅读进度',
+        summaryEn: 'Read or update reading progress',
+        usage: "<bookKey> [--set '<json>']",
+        build: _bookProgress,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'videos',
+    summary: '互联视频',
+    summaryEn: 'Host videos',
+    defaultCommand: 'ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'ls',
+        summary: '列出视频',
+        summaryEn: 'List videos',
+        usage: '[--grep s]',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/videos'),
+        write: _renderHostRows,
+      ),
+      CtlCommandSpec(
+        name: 'rm',
+        summary: '移除视频',
+        summaryEn: 'Remove a video',
+        usage: '<id>',
+        build: _videoRemove,
+      ),
+      CtlCommandSpec(
+        name: 'position',
+        summary: '读取或写入播放位置',
+        summaryEn: 'Read or set video position',
+        usage: "<id> [--set '<json>']",
+        build: _videoPosition,
+      ),
+      CtlCommandSpec(
+        name: 'playback',
+        summary: '读取或写入播放设置',
+        summaryEn: 'Read or set playback settings',
+        usage: "<id> [--set '<json>']",
+        build: _videoPlayback,
+      ),
+      CtlCommandSpec(
+        name: 'subtitle clear',
+        summary: '清除字幕',
+        summaryEn: 'Clear subtitles',
+        usage: '<id> [--which primary|secondary|all] [--all-sidecars]',
+        build: _videoClear,
+      ),
+      CtlCommandSpec(
+        name: 'subtitle backfill',
+        summary: '补全字幕',
+        summaryEn: 'Backfill subtitles',
+        usage: '<id> [--lang ja]',
+        build: _videoBackfill,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'audiobooks',
+    summary: '互联有声书',
+    summaryEn: 'Host audiobooks',
+    defaultCommand: 'ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'ls',
+        summary: '列出有声书',
+        summaryEn: 'List audiobooks',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/audiobooks'),
+        write: _renderHostRows,
+      ),
+      CtlCommandSpec(
+        name: 'position',
+        summary: '读取或写入播放位置',
+        summaryEn: 'Read or set audiobook position',
+        usage: "<key> [--set '<json>']",
+        build: _audioPosition,
+      ),
+      CtlCommandSpec(
+        name: 'delay',
+        summary: '读取或写入延迟',
+        summaryEn: 'Read or set audiobook delay',
+        usage: "<key> [--set '<json>']",
+        build: _audioDelay,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'manga',
+    summary: '互联漫画',
+    summaryEn: 'Host manga',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'manifest',
+        summary: '读取漫画清单',
+        summaryEn: 'Read the manga manifest',
+        usage: '<bookKey>',
+        build: _mangaManifest,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'dict',
+    summary: '互联词典',
+    summaryEn: 'Host dictionaries',
+    defaultCommand: 'ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'ls',
+        summary: '列出词典',
+        summaryEn: 'List dictionaries',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/dictionaries'),
+        write: _renderHostRows,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'metadata',
+    summary: '互联元数据',
+    summaryEn: 'Host metadata',
+    defaultCommand: 'ls',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'ls',
+        summary: '查看元数据',
+        summaryEn: 'Show metadata',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/metadata'),
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'scrape',
+    summary: '刮削',
+    summaryEn: 'Scraping',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'search',
+        summary: '搜索候选，合集用 --collection <名> --collection-type <类型> 代替 bookUid',
+        summaryEn:
+            'Search candidates, replacing bookUid with --collection <name> --collection-type <type> for collections',
+        usage: '<bookUid> -q <词>',
+        usageEn: '<bookUid> -q <term>',
+        build: _search,
+        write: _renderCandidates,
+      ),
+      CtlCommandSpec(
+        name: 'identify',
+        summary: '确认作品身份',
+        summaryEn: 'Identify a work',
+        usage:
+            '<bookUid> --provider anidb|mal|tmdb --external-id <id> [--media-kind tv|movie] [--episode-group g]',
+        build: _identify,
+      ),
+      CtlCommandSpec(
+        name: 'episode-groups',
+        summary: '列出分集排序',
+        summaryEn: 'List episode groups',
+        usage: '<bookUid>',
+        build: _episodeGroups,
+      ),
+      CtlCommandSpec(
+        name: 'episode-group',
+        summary: '指定分集排序',
+        summaryEn: 'Set the episode group',
+        usage: '<bookUid> --episode-group <g>',
+        build: _episodeGroup,
+      ),
+      CtlCommandSpec(
+        name: 'pending',
+        summary: '列出待确认作品',
+        summaryEn: 'List pending works',
+        fixed: CtlRequestSpec.get('$_api/scrape/pending'),
+        write: _renderWorks,
+      ),
+      CtlCommandSpec(
+        name: 'sweep',
+        summary: '补刮从未识别的作品',
+        summaryEn: 'Scrape previously unidentified works',
+        fixed: CtlRequestSpec.post('$_api/scrape/sweep'),
+      ),
+      CtlCommandSpec(
+        name: 'ai-identify',
+        summary: '用 AI 识别待确认作品',
+        summaryEn: 'Use AI to identify a pending work',
+        usage: '<pending id>',
+        build: _aiIdentify,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'activity',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: '',
+        summary: '查看活动',
+        summaryEn: 'Show activity',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/activity'),
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'collections',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: '',
+        summary: '查看合集',
+        summaryEn: 'Show collections',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/collections'),
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'tags',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: '',
+        summary: '查看标签',
+        summaryEn: 'Show tags',
+        fixed: CtlRequestSpec.get('$kHostProxy/library/tags'),
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'tombstones',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: '',
+        summary: '查看删除记录',
+        summaryEn: 'Show tombstones',
+        fixed: CtlRequestSpec.get('$kHostProxy/tombstones'),
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'assistant',
+    summary: '助手会话',
+    summaryEn: 'Assistant sessions',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: 'start',
+        summary: '启动会话',
+        summaryEn: 'Start a session',
+        usage: '--feature <f> [--locale <locale>]',
+        build: _assistantStart,
+      ),
+      CtlCommandSpec(
+        name: 'show',
+        summary: '查看会话',
+        summaryEn: 'Show a session',
+        usage: '<id> [--after n] [--wait]',
+        build: _assistantShow,
+      ),
+      CtlCommandSpec(
+        name: 'act',
+        summary: '执行动作',
+        summaryEn: 'Act on a session',
+        usage: "<id> '<json>'",
+        build: _assistantAct,
+      ),
+      CtlCommandSpec(
+        name: 'stop',
+        summary: '结束会话',
+        summaryEn: 'Stop a session',
+        usage: '<id>',
+        build: _assistantStop,
+      ),
+    ],
+  ),
+  CtlCommandGroup(
+    name: 'host',
+    commands: <CtlCommandSpec>[
+      CtlCommandSpec(
+        name: '',
+        summary: '直调任意互联接口',
+        summaryEn: 'Call an interconnect endpoint directly',
+        usage: "<GET|POST|PUT|DELETE> <互联路径，如 library/books> ['<json>']",
+        usageEn:
+            "<GET|POST|PUT|DELETE> <interconnect path, e.g. library/books> ['<json>']",
+        build: _host,
+      ),
+    ],
+  ),
+];
 
-/// admin 代理前缀。
-const String kHostProxy = '/api/admin/host';
-
-/// 一个经代理的单请求动作。
-class CtlHostRequest {
-  const CtlHostRequest(
-    this.method,
-    this.path, {
-    this.body,
-    this.query,
-    this.listKey,
-  });
-
-  final String method;
-
-  /// 已含 [kHostProxy] 前缀的完整 admin 路径。
-  final String path;
-  final Object? body;
-  final Map<String, String>? query;
-
-  /// 响应是列表（或 `{listKey: [...]}`）时用于一行一条渲染；null 表示按通用规则输出。
-  final String? listKey;
-}
-
-/// 本文件负责的顶层动作名（`ctl_commands.dart` 据此转交）。
-const Set<String> kCtlHostActions = <String>{
-  'host',
-  'books',
-  'videos',
-  'audiobooks',
-  'manga',
-  'dict',
-  'metadata',
-  'scrape',
-  'activity',
-  'collections',
-  'tags',
-  'tombstones',
-  'assistant',
-};
+const List<CtlCommandSpec> _hostJobs = <CtlCommandSpec>[
+  CtlCommandSpec(
+    name: 'submit asr',
+    summary: '提交语音识别任务',
+    summaryEn: 'Submit a speech recognition job',
+    usage:
+        '<音频> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt] [--wait]',
+    usageEn:
+        '<audio> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt] [--wait]',
+    run: _submitAsr,
+  ),
+  CtlCommandSpec(
+    name: 'submit video_subtitle',
+    summary: '提交视频字幕任务',
+    summaryEn: 'Submit a video subtitle job',
+    usage:
+        '[<视频>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o 产物] [--wait]',
+    usageEn:
+        '[<video>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window] [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o output] [--wait]',
+    run: _submitVideoSubtitleJob,
+  ),
+  CtlCommandSpec(
+    name: 'get',
+    summary: '查看互联任务状态',
+    summaryEn: 'Show a host job',
+    usage: '<id>',
+    run: _getJob,
+  ),
+  CtlCommandSpec(
+    name: 'result',
+    summary: '读取任务产物',
+    summaryEn: 'Read a job result',
+    usage: '<id> [产物名] [-o 文件]',
+    usageEn: '<id> [output name] [-o file]',
+    run: _jobResult,
+  ),
+];
 
 /// 往 `ctl` 参数表里补本文件用到的选项。
 void addCtlHostOptions(ArgParser parser) {
@@ -263,513 +546,192 @@ void addCtlHostOptions(ArgParser parser) {
     );
 }
 
-/// 用法说明片段。
-String get kCtlHostUsage => tr(
-  '''
-  ── 经互联接口（admin 代理）──
-  books [ls] | progress <bookKey> [--set '<json>']
-  videos [ls] [--grep s] | rm <id> | position|playback <id> [--set '<json>']
-         | subtitle clear <id> [--which primary|secondary|all] [--all-sidecars]
-         | subtitle backfill <id> [--lang ja]
-  audiobooks [ls] | position|delay <key> [--set '<json>']
-  manga manifest <bookKey>
-  dict [ls]
-  metadata [ls]
-  scrape search <bookUid> -q <词> | identify <bookUid> --provider anidb|mal|tmdb --external-id <id>
-         [--media-kind tv|movie] [--episode-group g] | episode-groups <bookUid>
-         | episode-group <bookUid> --episode-group <g>      （合集作品用 --collection 名 --collection-type 类型）
-         | pending | sweep（补刮从未识别的作品） | ai-identify <pending id>
-  activity | collections | tags | tombstones
-  jobs submit asr <音频> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt] [--wait] | get <id> | result <id> [产物名] [-o 文件]
-       submit video_subtitle [<视频>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window]
-              [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o 产物] [--wait]
-  assistant start --feature <f> | show <id> [--after n] [--wait] | act <id> '<json>' | stop <id>
-  host <GET|POST|PUT|DELETE> <互联路径，如 library/books> ['<json>']   直调任意互联接口''',
-  '''
-  -- Via the interconnect API (admin proxy) --
-  books [ls] | progress <bookKey> [--set '<json>']
-  videos [ls] [--grep s] | rm <id> | position|playback <id> [--set '<json>']
-         | subtitle clear <id> [--which primary|secondary|all] [--all-sidecars]
-         | subtitle backfill <id> [--lang ja]
-  audiobooks [ls] | position|delay <key> [--set '<json>']
-  manga manifest <bookKey>
-  dict [ls]
-  metadata [ls]
-  scrape search <bookUid> -q <term> | identify <bookUid> --provider anidb|mal|tmdb --external-id <id>
-         [--media-kind tv|movie] [--episode-group g] | episode-groups <bookUid>
-         | episode-group <bookUid> --episode-group <g>      (for collection works use --collection <name> --collection-type <type>)
-         | pending | sweep (scrape works that were never identified) | ai-identify <pending id>
-  activity | collections | tags | tombstones
-  jobs submit asr <audio> [-l ja] [--profile cleanSpeech|mixedAudio] [-o x.srt] [--wait] | get <id> | result <id> [output name] [-o file]
-       submit video_subtitle [<video>] [--video-id id [--episode n | --disc-title t] [--audio-track n] | --collection-id n] [--no-ai] [--segmenter auto|moss|window]
-              [--moss-backend auto|cuda|vulkan|cpu] [--suffix ja] [--regen-glossary] [--title T] [-o output] [--wait]
-  assistant start --feature <f> | show <id> [--after n] [--wait] | act <id> '<json>' | stop <id>
-  host <GET|POST|PUT|DELETE> <interconnect path, e.g. library/books> ['<json>']   Call any interconnect endpoint directly''',
+void _renderHostRows(Object? response, StringSink out) => response is List
+    ? _renderRows(response, out)
+    : _renderGeneric(response, out);
+void _renderCandidates(Object? data, StringSink out) =>
+    _renderList('candidates', data, out);
+void _renderWorks(Object? data, StringSink out) =>
+    _renderList('works', data, out);
+
+CtlRequestSpec _readOrWrite(
+  CtlCommandContext ctx,
+  String collection,
+  String field,
+) {
+  final String path = '$kHostProxy/library/$collection/${_segment(ctx)}/$field';
+  final String? set = ctx.args['set'] as String?;
+  return set == null
+      ? CtlRequestSpec.get(path)
+      : CtlRequestSpec.put(path, body: _jsonObject(set));
+}
+
+CtlRequestSpec _bookProgress(CtlCommandContext ctx) =>
+    _readOrWrite(ctx, 'books', 'progress');
+CtlRequestSpec _videoPosition(CtlCommandContext ctx) =>
+    _readOrWrite(ctx, 'videos', 'position');
+CtlRequestSpec _videoPlayback(CtlCommandContext ctx) =>
+    _readOrWrite(ctx, 'videos', 'playback');
+CtlRequestSpec _audioPosition(CtlCommandContext ctx) =>
+    _readOrWrite(ctx, 'audiobooks', 'position');
+CtlRequestSpec _audioDelay(CtlCommandContext ctx) =>
+    _readOrWrite(ctx, 'audiobooks', 'delay');
+CtlRequestSpec _videoRemove(CtlCommandContext ctx) =>
+    CtlRequestSpec.delete('$kHostProxy/library/videos/${_segment(ctx)}');
+CtlRequestSpec _videoClear(CtlCommandContext ctx) {
+  final String which = ctx.args['which'] as String;
+  if (!const <String>{'primary', 'secondary', 'all'}.contains(which)) {
+    throw CtlUsageError(tr('无效的 --which', 'Invalid --which'));
+  }
+  return CtlRequestSpec.delete(
+    '$kHostProxy/library/videos/${_segment(ctx)}/subtitle',
+    query: <String, String>{
+      'which': which,
+      if (ctx.flag('all-sidecars')) 'sidecars': 'all',
+    },
+  );
+}
+
+CtlRequestSpec _videoBackfill(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$kHostProxy/library/videos/${_segment(ctx)}/subtitle/backfill',
+  body: <String, Object?>{'language': ?ctx.option('lang')},
+);
+CtlRequestSpec _mangaManifest(CtlCommandContext ctx) =>
+    CtlRequestSpec.get('$kHostProxy/library/manga/${_segment(ctx)}/manifest');
+
+String _requiredOption(CtlCommandContext ctx, String key) {
+  final String? value = ctx.option(key);
+  if (value == null) throw CtlUsageError(tr('缺少 --$key', 'Missing --$key'));
+  return value;
+}
+
+Map<String, Object?> _workKey(CtlCommandContext ctx) {
+  final String? collection = ctx.args['collection'] as String?;
+  if (collection != null) {
+    return <String, Object?>{
+      'collection': <String, Object?>{
+        'name': collection,
+        'collectionType': _requiredOption(ctx, 'collection-type'),
+      },
+    };
+  }
+  return <String, Object?>{'bookUid': ctx.positional(0, 'bookUid')};
+}
+
+CtlRequestSpec _search(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$kHostProxy/library/metadata/candidates',
+  body: <String, Object?>{
+    'key': _workKey(ctx),
+    'query': _requiredOption(ctx, 'query'),
+  },
+);
+CtlRequestSpec _identify(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$kHostProxy/library/metadata/scrape',
+  body: <String, Object?>{
+    'key': _workKey(ctx),
+    'lookup': <String, Object?>{
+      'provider': _requiredOption(ctx, 'provider'),
+      'externalId': _requiredOption(ctx, 'external-id'),
+      // 与 downloads add 共用选项，刮削动画缺省按 tv。
+      'mediaKind': ctx.args.wasParsed('media-kind')
+          ? ctx.args['media-kind']
+          : 'tv',
+      'episodeGroupId': ?ctx.args['episode-group'],
+    },
+  },
+);
+CtlRequestSpec _episodeGroups(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$kHostProxy/library/metadata/episode-groups',
+  body: <String, Object?>{'key': _workKey(ctx)},
+);
+CtlRequestSpec _episodeGroup(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$kHostProxy/library/metadata/episode-group',
+  body: <String, Object?>{
+    'key': _workKey(ctx),
+    'episodeGroupId': _requiredOption(ctx, 'episode-group'),
+  },
+);
+CtlRequestSpec _aiIdentify(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$_api/scrape/ai-identify',
+  body: <String, Object?>{'id': ctx.positional(0, 'pending id')},
 );
 
-/// 把一个代理动作翻成请求；用法不对写 [err] 返回 null。
-CtlHostRequest? parseCtlHostAction(
-  List<String> rest,
-  ArgResults command,
-  StringSink err,
-) {
-  final String action = rest.first;
-  final String sub = rest.length > 1 ? rest[1] : '';
-  final List<String> args = rest.length > 2
-      ? rest.sublist(2)
-      : const <String>[];
-  String? arg(int i) => i < args.length ? args[i] : null;
-  String seg(String v) => Uri.encodeComponent(v);
+const String _sessions = '$kHostProxy/assistant/sessions';
+CtlRequestSpec _assistantStart(CtlCommandContext ctx) => CtlRequestSpec.post(
+  _sessions,
+  body: <String, Object?>{
+    'feature': _requiredOption(ctx, 'feature'),
+    'locale': ctx.args['locale'],
+  },
+);
+CtlRequestSpec _assistantShow(CtlCommandContext ctx) => CtlRequestSpec.get(
+  '$_sessions/${_segment(ctx)}',
+  query: <String, String>{
+    'after': ?(ctx.args['after'] as String?),
+    if (ctx.flag('wait')) 'wait': '1',
+  },
+);
+CtlRequestSpec _assistantAct(CtlCommandContext ctx) => CtlRequestSpec.post(
+  '$_sessions/${_segment(ctx)}/actions',
+  body: _jsonObject(ctx.positional(1, 'json')),
+);
+CtlRequestSpec _assistantStop(CtlCommandContext ctx) =>
+    CtlRequestSpec.delete('$_sessions/${_segment(ctx)}');
 
-  CtlHostRequest? usage(String text) {
-    err.writeln(
-      tr('用法: fushi_server ctl $text', 'Usage: fushi_server ctl $text'),
-    );
-    return null;
-  }
-
-  /// `--set` 给了 → PUT 该 JSON；没给 → GET。
-  CtlHostRequest? readOrWrite(String path) {
-    final String? set = command['set'] as String?;
-    if (set == null) return CtlHostRequest('GET', '$kHostProxy/$path');
-    final Object? body = _jsonObject(set, err);
-    return body == null
-        ? null
-        : CtlHostRequest('PUT', '$kHostProxy/$path', body: body);
-  }
-
-  switch (action) {
-    case 'books':
-      switch (sub) {
-        case '' || 'ls':
-          return const CtlHostRequest(
-            'GET',
-            '$kHostProxy/library/books',
-            listKey: '',
-          );
-        case 'progress' when arg(0) != null:
-          return readOrWrite('library/books/${seg(arg(0)!)}/progress');
-      }
-      return usage("books [ls] | books progress <bookKey> [--set '<json>']");
-
-    case 'videos':
-      switch (sub) {
-        case '' || 'ls':
-          return const CtlHostRequest(
-            'GET',
-            '$kHostProxy/library/videos',
-            listKey: '',
-          );
-        case 'rm' when arg(0) != null:
-          return CtlHostRequest(
-            'DELETE',
-            '$kHostProxy/library/videos/${seg(arg(0)!)}',
-          );
-        case 'position' || 'playback' when arg(0) != null:
-          return readOrWrite('library/videos/${seg(arg(0)!)}/$sub');
-        case 'subtitle' when arg(0) == 'clear' && arg(1) != null:
-          final String which = command['which'] as String;
-          if (!const <String>{'primary', 'secondary', 'all'}.contains(which)) {
-            return usage(
-              'videos subtitle clear <id> [--which primary|secondary|all] [--all-sidecars]',
-            );
-          }
-          return CtlHostRequest(
-            'DELETE',
-            '$kHostProxy/library/videos/${seg(arg(1)!)}/subtitle',
-            query: <String, String>{
-              'which': which,
-              if (command['all-sidecars'] as bool) 'sidecars': 'all',
-            },
-          );
-        case 'subtitle' when arg(0) == 'backfill' && arg(1) != null:
-          final String? lang = command['lang'] as String?;
-          return CtlHostRequest(
-            'POST',
-            '$kHostProxy/library/videos/${seg(arg(1)!)}/subtitle/backfill',
-            body: <String, Object?>{
-              if (lang != null && lang.trim().isNotEmpty)
-                'language': lang.trim(),
-            },
-          );
-      }
-      return usage(
-        "videos [ls] [--grep s] | videos rm <id> | videos position|playback <id> [--set '<json>'] | "
-        'videos subtitle clear <id> [--which primary|secondary|all] [--all-sidecars] | '
-        'videos subtitle backfill <id> [--lang ja]',
-      );
-
-    case 'audiobooks':
-      switch (sub) {
-        case '' || 'ls':
-          return const CtlHostRequest(
-            'GET',
-            '$kHostProxy/library/audiobooks',
-            listKey: '',
-          );
-        case 'position' || 'delay' when arg(0) != null:
-          return readOrWrite('library/audiobooks/${seg(arg(0)!)}/$sub');
-      }
-      return usage(
-        "audiobooks [ls] | audiobooks position|delay <key> [--set '<json>']",
-      );
-
-    case 'manga':
-      if (sub == 'manifest' && arg(0) != null) {
-        return CtlHostRequest(
-          'GET',
-          '$kHostProxy/library/manga/${seg(arg(0)!)}/manifest',
-        );
-      }
-      return usage('manga manifest <bookKey>');
-
-    case 'dict':
-      if (sub == '' || sub == 'ls') {
-        return const CtlHostRequest(
-          'GET',
-          '$kHostProxy/library/dictionaries',
-          listKey: '',
-        );
-      }
-      return usage('dict [ls]');
-
-    case 'metadata':
-      if (sub == '' || sub == 'ls') {
-        return const CtlHostRequest('GET', '$kHostProxy/library/metadata');
-      }
-      return usage('metadata [ls]');
-
-    case 'activity' || 'collections' || 'tags' || 'tombstones':
-      return CtlHostRequest(
-        'GET',
-        action == 'tombstones'
-            ? '$kHostProxy/tombstones'
-            : '$kHostProxy/library/$action',
-      );
-
-    case 'scrape':
-      if (sub == 'pending') {
-        return const CtlHostRequest(
-          'GET',
-          '/api/admin/scrape/pending',
-          listKey: 'works',
-        );
-      }
-      if (sub == 'sweep') {
-        return const CtlHostRequest('POST', '/api/admin/scrape/sweep');
-      }
-      if (sub == 'ai-identify') {
-        if (arg(0) == null) {
-          return usage(
-            tr(
-              'scrape ai-identify <待确认作品 id（scrape pending 的第一列）>',
-              'scrape ai-identify <pending work id (first column of scrape pending)>',
-            ),
-          );
-        }
-        return CtlHostRequest(
-          'POST',
-          '/api/admin/scrape/ai-identify',
-          body: <String, Object?>{'id': arg(0)},
-        );
-      }
-      final Map<String, Object?>? key = _workKey(arg(0), command);
-      switch (sub) {
-        case 'search' when key != null:
-          final String? query = command['query'] as String?;
-          if (query == null || query.trim().isEmpty) {
-            return usage(
-              tr(
-                'scrape search <bookUid> -q <搜索词>',
-                'scrape search <bookUid> -q <search term>',
-              ),
-            );
-          }
-          return CtlHostRequest(
-            'POST',
-            '$kHostProxy/library/metadata/candidates',
-            body: <String, Object?>{'key': key, 'query': query.trim()},
-            listKey: 'candidates',
-          );
-        case 'identify' when key != null:
-          final String? provider = command['provider'] as String?;
-          final String? externalId = command['external-id'] as String?;
-          // `--media-kind` 与 downloads add 共用（那边缺省 movie）；刮削动画缺省按 tv。
-          final String mediaKind = command.wasParsed('media-kind')
-              ? command['media-kind'] as String
-              : 'tv';
-          if (provider == null ||
-              externalId == null ||
-              !const <String>{'tv', 'movie'}.contains(mediaKind)) {
-            return usage(
-              'scrape identify <bookUid> --provider anidb|mal|tmdb --external-id <id> [--media-kind tv|movie]',
-            );
-          }
-          return CtlHostRequest(
-            'POST',
-            '$kHostProxy/library/metadata/scrape',
-            body: <String, Object?>{
-              'key': key,
-              'lookup': <String, Object?>{
-                'provider': provider,
-                'externalId': externalId,
-                'mediaKind': mediaKind,
-                if (command['episode-group'] != null)
-                  'episodeGroupId': command['episode-group'] as String,
-              },
-            },
-          );
-        case 'episode-groups' when key != null:
-          return CtlHostRequest(
-            'POST',
-            '$kHostProxy/library/metadata/episode-groups',
-            body: <String, Object?>{'key': key},
-          );
-        case 'episode-group'
-            when key != null && command['episode-group'] != null:
-          return CtlHostRequest(
-            'POST',
-            '$kHostProxy/library/metadata/episode-group',
-            body: <String, Object?>{
-              'key': key,
-              'episodeGroupId': command['episode-group'] as String,
-            },
-          );
-      }
-      return usage(
-        tr(
-          'scrape pending | scrape search <bookUid> -q <词> | scrape identify <bookUid> --provider p --external-id id '
-              '| scrape episode-groups <bookUid> | scrape episode-group <bookUid> --episode-group g',
-          'scrape pending | scrape search <bookUid> -q <term> | scrape identify <bookUid> --provider p --external-id id '
-              '| scrape episode-groups <bookUid> | scrape episode-group <bookUid> --episode-group g',
-        ),
-      );
-
-    case 'assistant':
-      switch (sub) {
-        case 'start':
-          final String? feature = command['feature'] as String?;
-          if (feature == null || feature.trim().isEmpty) {
-            return usage(
-              tr(
-                'assistant start --feature <功能名>',
-                'assistant start --feature <feature name>',
-              ),
-            );
-          }
-          return CtlHostRequest(
-            'POST',
-            '$kHostProxy/assistant/sessions',
-            body: <String, Object?>{
-              'feature': feature.trim(),
-              'locale': command['locale'] as String,
-            },
-          );
-        case 'show' when arg(0) != null:
-          return CtlHostRequest(
-            'GET',
-            '$kHostProxy/assistant/sessions/${seg(arg(0)!)}',
-            query: <String, String>{
-              if (command['after'] != null) 'after': command['after'] as String,
-              if (command['wait'] as bool) 'wait': '1',
-            },
-          );
-        case 'act' when arg(0) != null && arg(1) != null:
-          final Object? body = _jsonObject(arg(1)!, err);
-          return body == null
-              ? null
-              : CtlHostRequest(
-                  'POST',
-                  '$kHostProxy/assistant/sessions/${seg(arg(0)!)}/actions',
-                  body: body,
-                );
-        case 'stop' when arg(0) != null:
-          return CtlHostRequest(
-            'DELETE',
-            '$kHostProxy/assistant/sessions/${seg(arg(0)!)}',
-          );
-      }
-      return usage(
-        "assistant start --feature f | show <id> [--after n] [--wait] | act <id> '<json>' | stop <id>",
-      );
-
-    case 'host':
-      final String method = sub.toUpperCase();
-      final String? raw = arg(0);
-      if (!const <String>{'GET', 'POST', 'PUT', 'DELETE'}.contains(method) ||
-          raw == null) {
-        return usage(
-          tr(
-            "host <GET|POST|PUT|DELETE> <互联路径> ['<json>']",
-            "host <GET|POST|PUT|DELETE> <interconnect path> ['<json>']",
-          ),
-        );
-      }
-      final Uri parsed = Uri.parse(raw.replaceFirst(RegExp(r'^/?(api/)?'), ''));
-      Object? body;
-      if (arg(1) != null) {
-        body = _jsonObject(arg(1)!, err);
-        if (body == null) return null;
-      }
-      return CtlHostRequest(
-        method,
-        '$kHostProxy/${parsed.path}',
-        body: body,
-        query: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
-      );
-  }
-  return usage(kCtlHostUsage);
+Future<ExitCode> _getJob(
+  CtlCommandContext ctx,
+  CtlTransport client,
+  CommandIo io,
+) async {
+  final Object? result = await client.call(
+    'GET',
+    '$kHostProxy/jobs/${_segment(ctx)}',
+  );
+  io.writeJson(result);
+  return kExitOk;
 }
 
-/// `jobs submit|get|result`：互联通用任务协议（host_job_routes.dart），多请求。
-///
-/// 返回 null 表示不是本函数负责的 jobs 子动作（`jobs ls|rm` 走 admin 自己的接口）。
-Future<ExitCode>? runCtlJobsAction(
-  AdminClient client,
-  ArgResults command, {
-  required CommandIo io,
-  required ExitCode Function(AdminApiException ex) exitCodeFor,
-  Duration pollInterval = const Duration(seconds: 2),
-}) {
-  final List<String> rest = command.rest;
-  final String sub = rest.length > 1 ? rest[1] : '';
-  final List<String> args = rest.length > 2
-      ? rest.sublist(2)
-      : const <String>[];
-  switch (sub) {
-    case 'submit':
-      return _submitJob(
-        client,
-        command,
-        args,
-        io: io,
-        exitCodeFor: exitCodeFor,
-        poll: pollInterval,
-      );
-    case 'get' when args.isNotEmpty:
-      return _guard(io, exitCodeFor, () async {
-        final Object? r = await client.get(
-          '$kHostProxy/jobs/${Uri.encodeComponent(args.first)}',
-        );
-        io.writeJson(r);
-        return kExitOk;
-      });
-    case 'result' when args.isNotEmpty:
-      return _guard(io, exitCodeFor, () async {
-        final String name = args.length > 1
-            ? '/${Uri.encodeComponent(args[1])}'
-            : '';
-        final Object? r = await client.get(
-          '$kHostProxy/jobs/${Uri.encodeComponent(args.first)}/result$name',
-        );
-        return _writeResult(r, command['out'] as String?, io);
-      });
-  }
-  return null;
+Future<ExitCode> _jobResult(
+  CtlCommandContext ctx,
+  CtlTransport client,
+  CommandIo io,
+) async {
+  final String name = ctx.rest.length > 1 ? '/${_segment(ctx, 1)}' : '';
+  final Object? result = await client.call(
+    'GET',
+    '$kHostProxy/jobs/${_segment(ctx)}/result$name',
+  );
+  return _writeResult(result, ctx.args['out'] as String?, io);
 }
 
-Future<ExitCode> _submitJob(
-  AdminClient client,
-  ArgResults command,
-  List<String> args, {
-  required CommandIo io,
-  required ExitCode Function(AdminApiException ex) exitCodeFor,
-  required Duration poll,
-}) async {
-  if (args.isNotEmpty && args.first == kVideoSubtitleJobKind) {
-    return _submitVideoSubtitleJob(
-      client,
-      command,
-      args.sublist(1),
-      io: io,
-      exitCodeFor: exitCodeFor,
-      poll: poll,
-    );
-  }
-  if (args.length < 2 || args.first != 'asr') {
-    io.err.writeln(
-      tr(
-        '用法: fushi_server ctl jobs submit asr <音频> [-l ja] [-o x.srt] [--wait]',
-        'Usage: fushi_server ctl jobs submit asr <audio> [-l ja] [-o x.srt] [--wait]',
-      ),
-    );
-    return io.fail(
-      kExitUsage,
-      tr(
-        '      fushi_server ctl jobs submit video_subtitle [<视频>] [--video-id id | --collection-id n] [--no-ai] …',
-        '      fushi_server ctl jobs submit video_subtitle [<video>] [--video-id id | --collection-id n] [--no-ai] …',
-      ),
-    );
-  }
-  final File audio = File(args[1]);
+Future<ExitCode> _submitAsr(
+  CtlCommandContext ctx,
+  CtlTransport client,
+  CommandIo io,
+) async {
+  final File audio = File(ctx.positional(0, 'audio'));
   if (!audio.existsSync()) {
     return io.fail(
       kExitNoInput,
       tr('找不到文件: ${audio.path}', 'File not found: ${audio.path}'),
     );
   }
-  return _guard(io, exitCodeFor, () async {
-    final Object? created = await client.post(
-      '$kHostProxy/jobs',
-      body: <String, Object?>{
-        'kind': 'asr',
-        'params': <String, Object?>{
-          'language': command['language'] as String,
-          'input': 'audio',
-          // 上传后的输入名固定是 `audio`（无扩展名），服务端按扩展名判不出视频，
-          // 所以素材档位在这边按本地文件名定好再带过去。
-          'audioProfile': asrAudioProfileForJob(
-            explicit: command['profile'] as String?,
-            path: audio.path,
-          ).name,
-        },
-      },
-    );
-    final String? id = created is Map ? created['jobId']?.toString() : null;
-    if (id == null) {
-      throw AdminApiException(
-        1,
-        tr(
-          '服务端没返回 jobId: $created',
-          'The server did not return a jobId: $created',
-        ),
-      );
-    }
-    final String base = '$kHostProxy/jobs/${Uri.encodeComponent(id)}';
-    io.err.writeln(
-      tr('任务 $id：上传 ${audio.path}…', 'Job $id: uploading ${audio.path}…'),
-    );
-    await client.sendFile('PUT', '$base/input/audio', file: audio);
-    await client.post('$base/start');
-    final bool wait = command['wait'] as bool || command['out'] != null;
-    if (!wait) {
-      io.out.writeln(id);
-      return kExitOk;
-    }
-    while (true) {
-      final Object? job = await client.get(base);
-      final String state = job is Map ? '${job['state']}' : '?';
-      final Object? progress = job is Map ? job['progress'] : null;
-      io.err.write(
-        '\r$id  $state  ${progress is num ? '${(progress * 100).toStringAsFixed(1)}%' : ''}   ',
-      );
-      if (state == 'done') {
-        io.err.writeln();
-        final Object? result = await client.get('$base/result');
-        return _writeResult(result, command['out'] as String?, io);
-      }
-      if (state == 'error' || state == 'cancelled') {
-        return io.fail(
-          kExitFailure,
-          tr(
-            '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
-            '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
-          ),
-        );
-      }
-      await Future<void>.delayed(poll);
-    }
-  });
+  // 上传后的输入名固定为 audio，服务端不能从扩展名识别素材档位。
+  return _submitJob(
+    client as AdminClient,
+    ctx,
+    io,
+    kind: 'asr',
+    file: audio,
+    params: <String, Object?>{
+      'language': ctx.args['language'],
+      'input': 'audio',
+      'audioProfile': asrAudioProfileForJob(
+        explicit: ctx.args['profile'] as String?,
+        path: audio.path,
+      ).name,
+    },
+  );
 }
 
 /// `jobs submit video_subtitle`：参数映射到 `VideoSubtitleJobParams`（host 端同一份
@@ -777,13 +739,12 @@ Future<ExitCode> _submitJob(
 /// （输入名保留原文件名：管线缓存按文件名 + 字节数认，重提交才能续上）；否则按
 /// `--video-id` / `--collection-id` 处理 host 库里的视频。
 Future<ExitCode> _submitVideoSubtitleJob(
-  AdminClient client,
-  ArgResults command,
-  List<String> args, {
-  required CommandIo io,
-  required ExitCode Function(AdminApiException ex) exitCodeFor,
-  required Duration poll,
-}) async {
+  CtlCommandContext ctx,
+  CtlTransport client,
+  CommandIo io,
+) async {
+  final List<String> args = ctx.rest;
+  final ArgResults command = ctx.args;
   final File? video = args.isEmpty ? null : File(args.first);
   if (video != null && !video.existsSync()) {
     return io.fail(
@@ -809,11 +770,10 @@ Future<ExitCode> _submitVideoSubtitleJob(
   if (video == null &&
       command['video-id'] == null &&
       command['collection-id'] == null) {
-    return io.fail(
-      kExitUsage,
+    throw CtlUsageError(
       tr(
-        '用法: fushi_server ctl jobs submit video_subtitle <视频> | --video-id <id> | --collection-id <n> …',
-        'Usage: fushi_server ctl jobs submit video_subtitle <video> | --video-id <id> | --collection-id <n> …',
+        '请指定视频文件、--video-id 或 --collection-id',
+        'Specify a video file, --video-id or --collection-id',
       ),
     );
   }
@@ -822,63 +782,82 @@ Future<ExitCode> _submitVideoSubtitleJob(
   } on FormatException catch (e) {
     return io.fail(kExitUsage, e.message);
   }
-  return _guard(io, exitCodeFor, () async {
-    final Object? created = await client.post(
-      '$kHostProxy/jobs',
-      body: <String, Object?>{'kind': kVideoSubtitleJobKind, 'params': params},
+  return _submitJob(
+    client as AdminClient,
+    ctx,
+    io,
+    kind: kVideoSubtitleJobKind,
+    file: video,
+    params: params,
+  );
+}
+
+/// 提交 → 可选上传 → 启动 → 可选等待及提取产物，两种任务共用同一套状态处理。
+Future<ExitCode> _submitJob(
+  AdminClient client,
+  CtlCommandContext ctx,
+  CommandIo io, {
+  required String kind,
+  required File? file,
+  required Map<String, Object?> params,
+}) async {
+  final ArgResults command = ctx.args;
+  final Object? created = await client.post(
+    '$kHostProxy/jobs',
+    body: <String, Object?>{'kind': kind, 'params': params},
+  );
+  final String? id = created is Map ? created['jobId']?.toString() : null;
+  if (id == null) {
+    throw AdminApiException(
+      1,
+      tr(
+        '服务端没返回 jobId: $created',
+        'The server did not return a jobId: $created',
+      ),
     );
-    final String? id = created is Map ? created['jobId']?.toString() : null;
-    if (id == null) {
-      throw AdminApiException(
-        1,
+  }
+  final String base = '$kHostProxy/jobs/${Uri.encodeComponent(id)}';
+  if (file != null) {
+    io.err.writeln(
+      tr('任务 $id：上传 ${file.path}…', 'Job $id: uploading ${file.path}…'),
+    );
+    await client.sendFile(
+      'PUT',
+      '$base/input/${Uri.encodeComponent(params['input'] as String)}',
+      file: file,
+    );
+  }
+
+  await client.post('$base/start');
+  final bool wait = command['wait'] as bool || command['out'] != null;
+  if (!wait) {
+    io.out.writeln(id);
+    return kExitOk;
+  }
+  while (true) {
+    final Object? job = await client.get(base);
+    final String state = job is Map ? '${job['state']}' : '?';
+    final Object? progress = job is Map ? job['progress'] : null;
+    final Object? message = job is Map ? job['message'] : null;
+    io.err.write(
+      '\r$id  $state  ${progress is num ? '${(progress * 100).toStringAsFixed(1)}%' : ''}  ${message ?? ''}   ',
+    );
+    if (state == 'done') {
+      io.err.writeln();
+      final Object? result = await client.get('$base/result');
+      return _writeResult(result, command['out'] as String?, io);
+    }
+    if (state == 'error' || state == 'cancelled') {
+      return io.fail(
+        kExitFailure,
         tr(
-          '服务端没返回 jobId: $created',
-          'The server did not return a jobId: $created',
+          '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
+          '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
         ),
       );
     }
-    final String base = '$kHostProxy/jobs/${Uri.encodeComponent(id)}';
-    if (video != null) {
-      io.err.writeln(
-        tr('任务 $id：上传 ${video.path}…', 'Job $id: uploading ${video.path}…'),
-      );
-      await client.sendFile(
-        'PUT',
-        '$base/input/${Uri.encodeComponent(p.basename(video.path))}',
-        file: video,
-      );
-    }
-    await client.post('$base/start');
-    final bool wait = command['wait'] as bool || command['out'] != null;
-    if (!wait) {
-      io.out.writeln(id);
-      return kExitOk;
-    }
-    while (true) {
-      final Object? job = await client.get(base);
-      final String state = job is Map ? '${job['state']}' : '?';
-      final Object? progress = job is Map ? job['progress'] : null;
-      final Object? message = job is Map ? job['message'] : null;
-      io.err.write(
-        '\r$id  $state  ${progress is num ? '${(progress * 100).toStringAsFixed(1)}%' : ''}  ${message ?? ''}   ',
-      );
-      if (state == 'done') {
-        io.err.writeln();
-        final Object? result = await client.get('$base/result');
-        return _writeResult(result, command['out'] as String?, io);
-      }
-      if (state == 'error' || state == 'cancelled') {
-        return io.fail(
-          kExitFailure,
-          tr(
-            '\n任务 $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
-            '\nJob $state: ${job is Map ? job['error'] ?? job['message'] ?? '' : ''}',
-          ),
-        );
-      }
-      await Future<void>.delayed(poll);
-    }
-  });
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
 }
 
 /// 任务结果：文本原样；结构化结果是机器可读输出，走统一的 JSON 渲染（写文件时同一份文本）。
@@ -896,47 +875,4 @@ ExitCode _writeResult(Object? result, String? outPath, CommandIo io) {
     io.out.writeln(tr('已写入 $outPath', 'Written to $outPath'));
   }
   return kExitOk;
-}
-
-Future<ExitCode> _guard(
-  CommandIo io,
-  ExitCode Function(AdminApiException ex) exitCodeFor,
-  Future<ExitCode> Function() body,
-) async {
-  try {
-    return await body();
-  } on AdminApiException catch (ex) {
-    return io.fail(exitCodeFor(ex), tr('\n失败: $ex', '\nFailed: $ex'));
-  }
-}
-
-/// 作品定位：位置参数是 bookUid；或 `--collection 名 --collection-type 类型` 指合集作品。
-Map<String, Object?>? _workKey(String? bookUid, ArgResults command) {
-  final String? collection = command['collection'] as String?;
-  if (collection != null) {
-    // 服务端的作品键要求 name 与 collectionType 同时给出（VideoMetadataWorkKey.fromJson）。
-    final String? type = command['collection-type'] as String?;
-    if (type == null) return null;
-    return <String, Object?>{
-      'collection': <String, Object?>{
-        'name': collection,
-        'collectionType': type,
-      },
-    };
-  }
-  if (bookUid == null || bookUid.isEmpty) return null;
-  return <String, Object?>{'bookUid': bookUid};
-}
-
-Object? _jsonObject(String text, StringSink err) {
-  try {
-    final Object? decoded = jsonDecode(text);
-    if (decoded is Map) return decoded;
-    err.writeln(tr('要求 JSON 对象: $text', 'Expected a JSON object: $text'));
-  } on FormatException catch (e) {
-    err.writeln(
-      tr('JSON 解析失败: ${e.message}', 'Failed to parse JSON: ${e.message}'),
-    );
-  }
-  return null;
 }

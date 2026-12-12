@@ -3,6 +3,15 @@
 Fushi 桌面客户端（Windows / macOS / Linux）的命令行。它不自己读写数据库，而是经
 **本机控制通道**驱动正在运行的 Fushi app；app 没开时自动拉起并等它初始化完成。
 
+桌面命令和 `fushi_server ctl` 共用编译期命令表与分发器。查看帮助无需启动应用或连接
+服务器。服务端保留中英文帮助和 `--srs-profile`，离线开库命令仍由服务端入口处理。
+
+维护命令时，在对应命令组声明动词、参数、别名和帮助。复习命令的共用部分在
+[`srs_commands.dart`](lib/src/commands/srs_commands.dart)。传输细节留在
+[`CtlTransport`](lib/src/ctl_transport.dart) 的桌面、管理端和互联实现中。
+[`CliOutcome`](lib/src/ctl_dispatch.dart) 统一将用法错误、无法连接、暂不可用或冲突、
+未授权映射为退出码 64、69、75、77。
+
 ```
 fushi_cli status            # app 是否在运行（不拉起；未运行退出码 69）
 fushi_cli start             # 确保 app 在运行并就绪

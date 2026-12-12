@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_cli/src/commands/srs_commands.dart';
 import 'package:test/test.dart';
 
 CtlCommandSpec _spec(String command) =>
@@ -19,6 +19,58 @@ String _render(String command, Object? data) => _spec(command).render!(data);
 Matcher _usageError() => throwsA(isA<CtlUsageError>());
 
 void main() {
+  test('两端共用同一条 SRS 命令声明，服务端帮助覆盖双语且不引入桌面专属写入', () {
+    final CtlCommandGroup app = srsCommandGroups.single;
+    for (final CtlCommandSpec spec in serverSrsDataCommands) {
+      expect(spec.summaryEn, isNotEmpty, reason: spec.name);
+      if (spec.name == 'retained delete') {
+        expect(
+          spec.localizedRender,
+          same(app.find('retained-delete')!.localizedRender),
+        );
+      } else {
+        expect(spec, same(app.find(spec.name)), reason: spec.name);
+      }
+    }
+    final Set<String> server = serverSrsDataCommands
+        .map((CtlCommandSpec spec) => spec.name)
+        .toSet();
+    expect(server, isNot(contains('import-mined')));
+    expect(server, isNot(contains('retained-delete')));
+    expect(
+      app.commands
+          .map((CtlCommandSpec spec) => spec.name)
+          .toSet()
+          .difference(server),
+      <String>{'retained-delete', 'import-mined'},
+    );
+  });
+
+  test('服务端英语渲染保留 RWKV 与损坏副本提示，不改变桌面中文', () {
+    final String previous = outputLanguage;
+    addTearDown(() {
+      outputLanguage = previous;
+    });
+    outputLanguage = 'en';
+    final Map<String, Object?> cards = <String, Object?>{
+      'mode': 'cards',
+      'total': 1,
+      'items': <Object?>[
+        <String, Object?>{'cardId': 'c1', 'byRecall': true, 'dueNow': true},
+      ],
+    };
+    expect(_spec('notes').serverRender!(cards), contains('RWKV·due now'));
+    expect(_render('notes', cards), contains('RWKV·此刻到期'));
+    expect(
+      _spec('retained').serverRender!(<String, Object?>{'copy': 'unreadable'}),
+      contains('damaged'),
+    );
+    expect(
+      _render('conflict-keep', <String, Object?>{'alreadyResolved': true}),
+      contains('本次没有改动'),
+    );
+  });
+
   test('srs 组在总表里只注册一次，命令不重名、都有 summary 与 render', () {
     expect(
       kCtlCommandGroups.where((CtlCommandGroup g) => g.name == 'srs'),

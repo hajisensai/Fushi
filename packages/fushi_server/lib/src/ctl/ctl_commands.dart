@@ -1,57 +1,70 @@
-/// `fushi_server ctl`：经 admin API 操作**正在运行**的 `fushi_server serve`。
-///
-/// 与其它子命令的分工：`scan` / `status` / `pair` 等是离线命令，直接开数据库，
-/// 适合服务没跑的时候；`ctl` 只发 HTTP，不碰数据库、不起 host，适合服务在跑、
-/// 想从脚本 / 另一台机器上改它的时候（扫描进度、下载队列、订阅、模型下载
-/// 这些状态只活在运行中的进程里，离线命令看不到）。
-///
-/// ```
-/// fushi_server ctl status
-/// fushi_server ctl logs
-/// fushi_server ctl pairing [ls] | pairing link | pairing revoke <peerId> | pairing owner <peerId> on|off
-/// fushi_server ctl libraries [ls] | libraries add <path> [--kind video|book|manga|audiobook] [--id x]
-///                                 | libraries rm <id> [--purge]
-/// fushi_server ctl scan [--prune | --no-prune]
-/// fushi_server ctl tasks [ls] | tasks get <taskId>
-/// fushi_server ctl jobs [ls] | jobs rm <id>
-/// fushi_server ctl downloads [ls] | downloads add <magnet> --title t [--media-kind movie|tv]
-///                                 | downloads cancel|retry|rm <id>
-/// fushi_server ctl subscriptions [ls] | subscriptions add '<json>' | subscriptions check [id]
-///                                     | subscriptions enable|disable|rm <id>
-/// fushi_server ctl models [ls] | models pull <ja|en|…|ocr|ocr:key>
-/// fushi_server ctl settings [get] | settings set '<json>'
-/// fushi_server ctl resource-indexers [get] | resource-indexers set '<json>'
-/// fushi_server ctl anki [status] | anki sync|refresh|run|retry | anki landing on|off
-///                     | anki login --user u [--endpoint e] [--accept-ankiweb]（密码读 stdin）
-///                     | anki logout [--discard-unsynced] | anki config '<json>'
-/// fushi_server ctl profiles [ls] | profiles share|rm <id>
-/// fushi_server ctl progress-only [ls] | progress-only rm <book|audiobook|video|manga_chapters> <key> --yes
-/// fushi_server ctl p2p
-/// fushi_server ctl raw <GET|POST|PUT|DELETE> </api/admin/...> ['<json>']
-/// ```
-///
-/// 公共选项：`--url` / `--token` / `--fingerprint` 覆盖配置推出的地址与凭据，
-/// `--json` 原样输出服务端 JSON（脚本用）。
-///
-/// 互联模式：`--interconnect <url> --password <host token>`（或环境变量
-/// `FUSHI_HOST_URL` / `FUSHI_HOST_PASSWORD`）直连一台**互联 host**——正在运行的
-/// Fushi app（设置 → 互联 → 本机作为 host）或 fushi_server 的互联端口——而不是
-/// fushi_server 的 admin 面。下载 / 视频 / 书 / 刮削等经互联接口的动作照常可用，
-/// 只有 fushi_server 才有的 admin 动作（status / libraries / models / anki…）报用法错误。
+/// 运行中的服务端只走 admin API 或互联 host。离线命令另由 cli.dart 开库。
+/// 选项保留原来的单层解析（可放在动词前后），命令匹配、帮助和执行共用 fushi_cli。
 library;
 
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/asr/asr_host_job_runner.dart'
+    show asrAudioProfileForJob;
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_host_job_runner.dart'
+    show VideoSubtitleJobParams, kVideoSubtitleJobKind;
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
-import 'package:fushi_server/src/ctl/ctl_host_commands.dart';
-import 'package:fushi_server/src/ctl/ctl_srs_commands.dart';
-import 'package:fushi_cli/cli_output.dart';
+import 'package:path/path.dart' as p;
+
+part 'ctl_admin_commands.dart';
+part 'ctl_host_commands.dart';
+
+/// 服务端编译时命令表，无需配置、凭据或在线服务即可打印帮助。
+const List<CtlCommandGroup> kServerCtlGroups = <CtlCommandGroup>[
+  ..._adminCommands,
+  ..._hostCommands,
+];
+
+const String _api = '/api/admin';
+
+String get kCtlUsage => [
+  'fushi_server ctl <action> [args] [--url u] [--token t] [--fingerprint fp] [--json]',
+  'fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --password <host token>',
+  tr(
+    '  直连互联 host 也可用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD。仅信任指定地址的自签证书，给 --fingerprint 时按指纹钉扎。',
+    '  For a direct connection use FUSHI_HOST_URL / FUSHI_HOST_PASSWORD. Trust a self-signed certificate only at this address, or pin it with --fingerprint.',
+  ),
+  '',
+  for (final CtlCommandGroup group in kServerCtlGroups) ...<String>[
+    if (group.commands.length > 1)
+      '\n${group.name} — ${group.localizedSummary}',
+    ctlCommandList(<CtlCommandGroup>[group]),
+  ],
+].join('\n');
+
+String _groupUsage(CtlCommandGroup group) => [
+  'fushi_server ctl ${group.name} — ${group.localizedSummary}',
+  ctlCommandList(<CtlCommandGroup>[group]),
+].join('\n');
+
+/// --help 是成功路径。原有 srs help 与其它用法提示一样返回 64。
+ExitCode? _showHelp(ArgResults command, CommandIo io) {
+  final List<String> rest = command.rest;
+  final bool help = command['help'] as bool;
+  if (!help && (rest.length < 2 || rest[1] != 'help')) return null;
+  final CtlCommandGroup? group = rest.isEmpty
+      ? null
+      : findCtlGroup(kServerCtlGroups, rest.first);
+  if (!help) {
+    if (group == null || group.find('') != null) return null;
+    return io.fail(kExitUsage, _groupUsage(group));
+  }
+  io.out.writeln(group == null ? kCtlUsage : _groupUsage(group));
+  return kExitOk;
+}
 
 /// `ctl` 子命令的参数表；所有动作的选项平铺在这一层（动词在 rest 里）。
 ArgParser buildCtlParser() {
@@ -63,6 +76,7 @@ ArgParser buildCtlParser() {
 }
 
 ArgParser _buildBaseCtlParser() => ArgParser()
+  ..addFlag('help', abbr: 'h', negatable: false)
   ..addOption(
     'url',
     help: tr(
@@ -196,138 +210,6 @@ ArgParser _buildBaseCtlParser() => ArgParser()
     ),
   );
 
-/// 短别名 → 规范动作名。
-const Map<String, String> _aliases = <String, String>{
-  'pair': 'pairing',
-  'lib': 'libraries',
-  'dl': 'downloads',
-  'sub': 'subscriptions',
-  'indexers': 'resource-indexers',
-  'profile': 'profiles',
-  'backups': 'backup',
-  'config': 'settings',
-};
-
-/// `ctl` 的用法说明。
-String get kCtlUsage => tr(
-  '''
-fushi_server ctl <action> [args] [--url u] [--token t] [--fingerprint fp] [--json]
-fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --password <host token>
-    （直连运行中的 Fushi app 的互联 host；也可用 FUSHI_HOST_URL / FUSHI_HOST_PASSWORD。
-     https 自签证书只对这一个显式地址放行，给 --fingerprint 则按指纹钉扎）
-
-  status                                   运行状态
-  logs [-f|--follow]                       最近日志（-f 持续跟随）
-  pairing [ls] | revoke <peerId>           已配对设备 / 待确认 PIN
-  pairing link                             出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
-  pairing owner <peerId> on|off            标记 / 取消「我的设备」（可跟随本机排行榜账户自动登录）
-  libraries [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-  libraries contents [ls] | contents rm book|video <id>
-                                           服务端提供给配对设备的全部内容（设备推送 / 扫描根 / 代下载）；
-                                           只有设备推送的能删，其它已配对设备下次同步也会删除
-  scan [--prune|--no-prune]                触发一次库扫描（后台进行，回 taskId）
-  tasks [ls] | get <taskId>                后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态；重启后清空
-  jobs [ls] | rm <id>                      通用任务（ASR 等）
-  downloads [ls] | cancel|retry|rm <id> | subtitles <id>
-  downloads add --title t (<magnet> | --magnet m | --torrent <路径|URL>) [--select <正则>]... [--index n]...
-                [--year y] [--provider anidb|mal|tmdb --external-id id] [--media-kind movie|tv]
-                [--subtitle-policy none|bestEffort|required]
-  downloads add --torrent <路径|URL> --list-files     列出 .torrent 文件（下标 / 大小 / 路径）
-  subscriptions [ls] | add '<json>' | check [id] | enable|disable|rm <id>
-  models [ls] | pull <语言 tag|ocr|ocr:key>
-  settings [get] | set '<json>'
-  settings subtitle-key opensubtitles|subdl|jimaku [clear]
-                                           存 / 清在线字幕来源的 key（key 从 stdin 或
-                                           FUSHI_<来源>_API_KEY 读，不进 argv；不回显）
-  settings subtitle-source opensubtitles|subdl|jimaku on|off
-  resource-indexers [get] | set '<json>'
-  anki [status] | sync | refresh | run | retry | landing on|off | config '<json>'
-       login --user u [--endpoint e] [--accept-ankiweb]   密码从 stdin 或 FUSHI_ANKI_PASSWORD 读
-       logout [--discard-unsynced]
-  srs [status] | profiles                  复习库：状态 / 同步目录里能选的 profile
-  srs decks | notes [搜索] | note <id> | stats | conflicts [--srs-profile <uid>]
-                                           复习库内容；冲突处理 / 重复合并 / 批量改笔记见 `srs help`
-  srs add|remove|default <uid> | off       提供哪几份 profile（off = 全部不提供）
-  srs sync [<uid>] | ankiconnect on|off    立即同步 / AnkiConnect 监听（默认关）
-  srs config '<json>'                      其余配置（rolloverHour、miningTarget、miningDecks、profileNames、rwkvModel、ankiConnect…）
-  srs devices [<uid>]                      还没信任的复习同步设备（扣着的删除 / 彻底清除）
-  srs trust|reject <设备 ID> [<uid>]       信任（扣着的立即生效）/ 拒绝（继续扣着）一台设备
-  srs migration [status] | start | cancel  复习库换代（协议 3 → 新代）：状态与处置说明 / 开始或重跑 / 叫停
-  srs retained [status] | delete --yes     旧版本保留副本：状态 / 立即删除（不可撤销）
-  profiles [ls] | share|rm <id>
-  progress-only [ls] | rm <book|audiobook|video|manga_chapters> <key> --yes
-                                           替已配对设备记着的、本机库里没有的条目的进度：
-                                           列出 / 删除一条（还留着它的设备下次同步会重建）
-  backup [ls] | create [--no-documents] | rm <name>
-                                           整机备份（落 <data>/backups/；下载走
-                                           GET /api/admin/backups/<name>）
-  p2p                                      P2P 隧道状态
-  upload <文件…> --lib <id> [--path <目录>] 分块断点续传到库根（传完记得 scan）
-  raw <METHOD> </api/admin/...> ['<json>'] 直接调任意 admin 接口
-$kCtlHostUsage
-
-  别名：pair=pairing lib=libraries dl=downloads sub=subscriptions
-        indexers=resource-indexers profile=profiles config=settings''',
-  '''
-fushi_server ctl <action> [args] [--url u] [--token t] [--fingerprint fp] [--json]
-fushi_server ctl <action> [args] --interconnect https://127.0.0.1:38765 --password <host token>
-    (connect directly to the interconnect host of a running Fushi app; FUSHI_HOST_URL / FUSHI_HOST_PASSWORD also work.
-     A self-signed https certificate is trusted only for this one explicit address; with --fingerprint it is pinned by fingerprint)
-
-  status                                   Run status
-  logs [-f|--follow]                       Recent logs (-f keeps following)
-  pairing [ls] | revoke <peerId>           Paired devices / pending PINs
-  pairing link                             Issue a one-time pairing link (peer: `fushi_cli peer pair <link> --yes`)
-  pairing owner <peerId> on|off            Mark / unmark "my device" (may follow the local leaderboard account for auto sign-in)
-  libraries [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-  libraries contents [ls] | contents rm book|video <id>
-                                           Everything the server serves to paired devices (sent from a device / library roots / downloads);
-                                           only items sent from a device can be deleted, and paired devices delete them too on their next sync
-  scan [--prune|--no-prune]                Trigger a library scan (runs in the background, returns a taskId)
-  tasks [ls] | get <taskId>                State of background actions (scan / sweep / AI identify / model pull); cleared on restart
-  jobs [ls] | rm <id>                      Generic jobs (ASR etc.)
-  downloads [ls] | cancel|retry|rm <id> | subtitles <id>
-  downloads add --title t (<magnet> | --magnet m | --torrent <path|URL>) [--select <regex>]... [--index n]...
-                [--year y] [--provider anidb|mal|tmdb --external-id id] [--media-kind movie|tv]
-                [--subtitle-policy none|bestEffort|required]
-  downloads add --torrent <path|URL> --list-files     List .torrent files (index / size / path)
-  subscriptions [ls] | add '<json>' | check [id] | enable|disable|rm <id>
-  models [ls] | pull <language tag|ocr|ocr:key>
-  settings [get] | set '<json>'
-  settings subtitle-key opensubtitles|subdl|jimaku [clear]
-                                           Store / clear an online subtitle source key (read from
-                                           stdin or FUSHI_<SOURCE>_API_KEY, never argv; not echoed)
-  settings subtitle-source opensubtitles|subdl|jimaku on|off
-  resource-indexers [get] | set '<json>'
-  anki [status] | sync | refresh | run | retry | landing on|off | config '<json>'
-       login --user u [--endpoint e] [--accept-ankiweb]   Password is read from stdin or FUSHI_ANKI_PASSWORD
-       logout [--discard-unsynced]
-  srs [status] | profiles                  Review library: status / profiles selectable in the sync directory
-  srs decks | notes [search] | note <id> | stats | conflicts [--srs-profile <uid>]
-                                           Review library contents; see `srs help` for conflicts / duplicate merge / batch edits
-  srs add|remove|default <uid> | off       Which profiles to provide (off = provide none)
-  srs sync [<uid>] | ankiconnect on|off    Sync now / AnkiConnect listener (off by default)
-  srs config '<json>'                      Other settings (rolloverHour, miningTarget, miningDecks, profileNames, rwkvModel, ankiConnect...)
-  srs devices [<uid>]                      Review sync devices not trusted yet (their held deletes / purges)
-  srs trust|reject <device id> [<uid>]     Trust (held changes apply now) / reject (keep holding) a device
-  srs migration [status] | start | cancel  Review library upgrade (protocol 3 -> current): state and advice / start or rerun / stop
-  srs retained [status] | delete --yes     Old-version retained copy: state / delete now (cannot be undone)
-  profiles [ls] | share|rm <id>
-  progress-only [ls] | rm <book|audiobook|video|manga_chapters> <key> --yes
-                                           Progress kept for paired devices' items this server's library
-                                           lacks: list / delete one (a device that still has it recreates it)
-  backup [ls] | create [--no-documents] | rm <name>
-                                           Whole-machine backup (stored in <data>/backups/; download via
-                                           GET /api/admin/backups/<name>)
-  p2p                                      P2P tunnel status
-  upload <files...> --lib <id> [--path <dir>] Chunked resumable upload to a library root (remember to scan afterwards)
-  raw <METHOD> </api/admin/...> ['<json>'] Call any admin endpoint directly
-$kCtlHostUsage
-
-  Aliases: pair=pairing lib=libraries dl=downloads sub=subscriptions
-           indexers=resource-indexers profile=profiles config=settings''',
-);
-
 /// 读配置、建客户端、执行一条 `ctl` 动作。退出码见 [runCtlAction]。
 ///
 /// [io] 是这次调用的输出端（`cli.dart` 分发处按命令链建的那一个）。
@@ -337,6 +219,8 @@ Future<ExitCode> runCtl(
   required CommandIo io,
   Map<String, String>? environment,
 }) async {
+  final ExitCode? help = _showHelp(command, io);
+  if (help != null) return help;
   final String? url = command['url'] as String?;
   final Map<String, String> env = environment ?? Platform.environment;
   // 显式 --url 是 admin 模式，压过环境变量里的 FUSHI_HOST_URL。
@@ -449,76 +333,66 @@ Future<ExitCode> runCtlAction(
 }) async {
   // ctl 动作自己的入口（测试与 [runCtl] 都从这里进）：输出端照样从命令本身定 json 位。
   final CommandIo io = CommandIo.forCommand(command, out: out, err: err);
+  final ExitCode? help = _showHelp(command, io);
+  if (help != null) return help;
   final List<String> rest = command.rest;
   if (rest.isEmpty) return io.fail(kExitUsage, kCtlUsage);
-  // 多请求的动作单独走，不进「一个动作 = 一个请求」的表。
-  if (rest.first == 'upload') {
-    return _upload(client, command, io: io, chunkBytes: uploadChunkBytes);
-  }
-  if (rest.first == 'jobs') {
-    final Future<ExitCode>? jobs = runCtlJobsAction(
-      client,
-      command,
-      io: io,
-      exitCodeFor: _exitCodeFor,
+  final CtlCommandGroup? group = findCtlGroup(kServerCtlGroups, rest.first);
+  if (group == null) {
+    final String error = tr(
+      '未知动作 "${rest.first}"',
+      'Unknown action "${rest.first}"',
     );
-    if (jobs != null) return jobs;
+    return io.fail(kExitUsage, '$error\n\n$kCtlUsage');
   }
-  if ((_aliases[rest.first] ?? rest.first) == 'downloads' &&
-      rest.length > 1 &&
-      rest[1] == 'add') {
-    return runCtlDownloadAdd(
-      client,
-      command,
-      io: io,
-      exitCodeFor: _exitCodeFor,
-      fetch: fetchTorrent,
-    );
-  }
-  if (rest.first == 'logs' && command['follow'] as bool) {
-    return _followLogs(
-      client,
-      io: io,
-      interval: followInterval,
-      keepGoing: keepFollowing ?? () => true,
-    );
-  }
-  // 解析失败的原因先收进 [why]，再经统一的失败出口（`--json` 时 stdout 也有一份）。
-  final StringBuffer why = StringBuffer();
-  final _CtlRequest? request = kCtlHostActions.contains(rest.first)
-      ? _fromHost(parseCtlHostAction(rest, command, why))
-      : _parseAction(rest, command, why, readSecret ?? _readSecretDefault);
-  if (request == null) return io.fail(kExitUsage, '$why'.trimRight());
-  if (why.isNotEmpty) io.err.write(why);
-  final Object? response;
-  try {
-    response = await client.send(
-      request.method,
-      request.path,
-      body: request.body,
-      query: request.query,
-    );
-  } on AdminApiException catch (ex) {
-    return io.fail(
-      _exitCodeFor(ex),
-      tr(
-        '${request.method} ${request.path} 失败: $ex',
-        '${request.method} ${request.path} failed: $ex',
-      ),
-      extra: <String, Object?>{if (ex.body != null) 'response': ex.body},
-    );
-  }
+  final resolved = group.resolve(rest.sublist(1));
+  if (resolved == null) return io.fail(kExitUsage, _groupUsage(group));
   final String? grep = command['grep'] as String?;
-  final Object? shown = grep == null || grep.trim().isEmpty
-      ? response
-      : grepRows(response, grep);
-  if (io.json) {
-    io.writeJson(shown);
-  } else {
-    request.render(shown, io.out);
-  }
-  if (response is Map && response['ok'] == false) return kExitFailure;
-  return kExitOk;
+  final CtlCommandSpec spec = resolved.spec;
+  final String usage = [
+    group.name,
+    spec.name,
+    spec.localizedUsage,
+  ].where((String word) => word.isNotEmpty).join(' ');
+  return runCtlCommand(
+    spec: spec,
+    context: _ServerContext(
+      command,
+      rest: resolved.rest,
+      err: io.err,
+      readSecret: readSecret ?? _readSecretDefault,
+      uploadChunkBytes: uploadChunkBytes,
+      followInterval: followInterval,
+      keepFollowing: keepFollowing ?? () => true,
+      fetchTorrent: fetchTorrent,
+    ),
+    io: io,
+    connect: () async => client,
+    usage: tr('用法: fushi_server ctl $usage', 'Usage: fushi_server ctl $usage'),
+    filter: grep == null || grep.trim().isEmpty
+        ? null
+        : (Object? data) => grepRows(data, grep),
+    defaultWrite: _renderGeneric,
+  );
+}
+
+/// 多阶段命令的运行参数按调用传入，命令表本身没有可变状态。
+class _ServerContext extends CtlCommandContext {
+  _ServerContext(
+    super.args, {
+    required super.rest,
+    required super.err,
+    required super.readSecret,
+    required this.uploadChunkBytes,
+    required this.followInterval,
+    required this.keepFollowing,
+    required this.fetchTorrent,
+  }) : super(server: true);
+
+  final int uploadChunkBytes;
+  final Duration followInterval;
+  final bool Function() keepFollowing;
+  final CtlTorrentFetcher? fetchTorrent;
 }
 
 /// `--grep`：列表响应（顶层数组）里只留 title / id / 文件名 / 路径包含 [needle] 的条目
@@ -546,62 +420,22 @@ Object? grepRows(Object? response, String needle) {
   return response.where(hit).toList();
 }
 
-_CtlRequest? _fromHost(CtlHostRequest? r) {
-  if (r == null) return null;
-  final String? key = r.listKey;
-  return _CtlRequest(
-    r.method,
-    r.path,
-    body: r.body,
-    query: r.query == null || r.query!.isEmpty ? null : r.query,
-    render: key == null
-        ? null
-        : key.isEmpty
-        ? (Object? response, StringSink out) => response is List
-              ? _renderRows(response, out)
-              : _renderGeneric(response, out)
-        : _listRenderer(key),
-  );
-}
-
-_CtlRequest? _fromSrs(CtlSrsRequest? r) => r == null
-    ? null
-    : _CtlRequest(
-        r.method,
-        r.path,
-        body: r.body,
-        query: r.query == null || r.query!.isEmpty ? null : r.query,
-        render: r.render,
-      );
-
-ExitCode _exitCodeFor(AdminApiException ex) => switch (ex.status) {
-  kCtlUsageErrorStatus => kExitUsage,
-  0 => kExitUnavailable,
-  401 => kExitNoPerm,
-  409 => kExitConflict,
-  _ => kExitFailure,
-};
-
 /// 与 WebUI 同一块大小（web_ui.dart 的 `CHUNK`）。
 const int kCtlUploadChunkBytes = 8 * 1024 * 1024;
 
 /// `ctl upload`：按 README「上传协议」分块 PUT，先 GET 已收字节数实现断点续传。
 Future<ExitCode> _upload(
-  AdminClient client,
-  ArgResults command, {
-  required CommandIo io,
-  required int chunkBytes,
-}) async {
-  final List<String> files = command.rest.sublist(1);
+  CtlCommandContext ctx,
+  CtlTransport transport,
+  CommandIo io,
+) async {
+  final AdminClient client = transport as AdminClient;
+  final int chunkBytes = (ctx as _ServerContext).uploadChunkBytes;
+  final ArgResults command = ctx.args;
+  final List<String> files = ctx.rest;
   final String? library = command['lib'] as String?;
   if (files.isEmpty || library == null || library.trim().isEmpty) {
-    return io.fail(
-      kExitUsage,
-      tr(
-        '用法: fushi_server ctl upload <文件…> --lib <库根 id> [--path <目录>]',
-        'Usage: fushi_server ctl upload <files…> --lib <library root id> [--path <directory>]',
-      ),
-    );
+    throw CtlUsageError(tr('请指定文件和 --lib', 'Specify files and --lib'));
   }
   final String dir = ((command['path'] as String?) ?? '').replaceAll(
     RegExp(r'^/+|/+$'),
@@ -692,7 +526,7 @@ Future<ExitCode> _upload(
       }
     } on AdminApiException catch (ex) {
       return io.fail(
-        _exitCodeFor(ex),
+        CliOutcome.exitCodeFor(ex),
         tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'),
       );
     }
@@ -705,19 +539,19 @@ Future<ExitCode> _upload(
 
 /// `ctl logs -f`：轮询 `/logs`，只打印新出现的行。
 Future<ExitCode> _followLogs(
-  AdminClient client, {
-  required CommandIo io,
-  required Duration interval,
-  required bool Function() keepGoing,
-}) async {
+  CtlCommandContext ctx,
+  CtlTransport transport,
+  CommandIo io,
+) async {
+  final _ServerContext options = ctx as _ServerContext;
   List<String> previous = const <String>[];
   while (true) {
     final Object? response;
     try {
-      response = await client.get('$_api/logs');
+      response = await transport.call('GET', '$_api/logs');
     } on AdminApiException catch (ex) {
       return io.fail(
-        _exitCodeFor(ex),
+        CliOutcome.exitCodeFor(ex),
         tr('GET $_api/logs 失败: $ex', 'GET $_api/logs failed: $ex'),
       );
     }
@@ -729,8 +563,8 @@ Future<ExitCode> _followLogs(
       io.out.writeln(line);
     }
     previous = current;
-    if (!keepGoing()) return kExitOk;
-    await Future<void>.delayed(interval);
+    if (!options.keepFollowing()) return kExitOk;
+    await Future<void>.delayed(options.followInterval);
   }
 }
 
@@ -753,556 +587,6 @@ List<String> newLogLines(List<String> previous, List<String> current) {
   return current;
 }
 
-typedef _Render = void Function(Object? response, StringSink out);
-
-class _CtlRequest {
-  const _CtlRequest(
-    this.method,
-    this.path, {
-    this.body,
-    this.query,
-    _Render? render,
-  }) : render = render ?? _renderGeneric;
-
-  final String method;
-  final String path;
-  final Object? body;
-  final Map<String, String>? query;
-  final _Render render;
-}
-
-const String _api = '/api/admin';
-
-/// `ctl settings subtitle-key <来源>` 读 key 的环境变量（与服务端同名）。
-const Map<String, String> _kCtlSubtitleKeyEnv = <String, String>{
-  'opensubtitles': 'FUSHI_OPENSUBTITLES_API_KEY',
-  'subdl': 'FUSHI_SUBDL_API_KEY',
-  'jimaku': 'FUSHI_JIMAKU_API_KEY',
-};
-
-/// 把动词 + 参数翻成一个请求；用法不对时写 [err] 并返回 null。
-_CtlRequest? _parseAction(
-  List<String> rest,
-  ArgResults command,
-  StringSink err,
-  String? Function(String envName) readSecret,
-) {
-  final String action = _aliases[rest.first] ?? rest.first;
-  final String sub = rest.length > 1 ? rest[1] : '';
-  final List<String> args = rest.length > 2
-      ? rest.sublist(2)
-      : const <String>[];
-
-  _CtlRequest? usage(String text) {
-    err.writeln(
-      tr('用法: fushi_server ctl $text', 'Usage: fushi_server ctl $text'),
-    );
-    return null;
-  }
-
-  String? arg(int i) => i < args.length ? args[i] : null;
-
-  switch (action) {
-    case 'status':
-      return const _CtlRequest('GET', '$_api/status', render: _renderStatus);
-    case 'logs':
-      return const _CtlRequest('GET', '$_api/logs', render: _renderLogs);
-    case 'p2p':
-      return const _CtlRequest('GET', '$_api/p2p');
-
-    case 'pairing':
-      switch (sub) {
-        case '' || 'ls':
-          return const _CtlRequest(
-            'GET',
-            '$_api/pairing',
-            render: _renderPairing,
-          );
-        case 'link':
-          return const _CtlRequest(
-            'POST',
-            '$_api/pairing/link',
-            render: _renderPairLink,
-          );
-        case 'revoke' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/pairing/peers/${adminPathSegment(arg(0)!)}',
-          );
-        case 'owner' when arg(0) != null && (arg(1) == 'on' || arg(1) == 'off'):
-          return _CtlRequest(
-            'PUT',
-            '$_api/pairing/peers/${adminPathSegment(arg(0)!)}/owner',
-            body: <String, Object?>{'owner': arg(1) == 'on'},
-          );
-      }
-      return usage(
-        'pairing [ls] | pairing link | pairing revoke <peerId> | '
-        'pairing owner <peerId> on|off',
-      );
-
-    case 'libraries':
-      switch (sub) {
-        case '' || 'ls':
-          return _list('GET', '$_api/libraries', 'libraries');
-        case 'add' when arg(0) != null:
-          return _CtlRequest(
-            'POST',
-            '$_api/libraries',
-            body: <String, Object?>{
-              'path': arg(0),
-              'kind': command['kind'] as String,
-              if (command['id'] != null) 'id': command['id'] as String,
-            },
-            render: _listRenderer('libraries'),
-          );
-        case 'rm' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/libraries/${adminPathSegment(arg(0)!)}',
-            query: command['purge'] as bool
-                ? const <String, String>{'purge': 'true'}
-                : null,
-            render: _listRenderer('libraries'),
-          );
-        // 服务端对配对设备提供的全部条目（设备推送 / 扫描根 / 代下载），WebUI「库 → 内容」同一份。
-        case 'contents' when arg(0) == null || arg(0) == 'ls':
-          return _list('GET', '$_api/library/contents', 'items');
-        case 'contents'
-            when arg(0) == 'rm' &&
-                (arg(1) == 'book' || arg(1) == 'video') &&
-                arg(2) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/library/contents/${arg(1)}s/${adminPathSegment(arg(2)!)}',
-          );
-      }
-      return usage(
-        'libraries [ls] | libraries add <path> [--kind video|book|manga|audiobook] [--id x] | libraries rm <id> [--purge] | libraries contents [ls] | libraries contents rm book|video <id>',
-      );
-
-    case 'scan':
-      return _CtlRequest(
-        'POST',
-        '$_api/scan',
-        body: <String, Object?>{
-          if (command.wasParsed('prune')) 'prune': command['prune'] as bool,
-        },
-      );
-
-    case 'tasks':
-      switch (sub) {
-        case '' || 'ls':
-          return _list('GET', '$_api/tasks', 'tasks');
-        case 'get' when arg(0) != null:
-          return _CtlRequest('GET', '$_api/tasks/${adminPathSegment(arg(0)!)}');
-      }
-      return usage('tasks [ls] | tasks get <taskId>');
-
-    case 'jobs':
-      switch (sub) {
-        case '' || 'ls':
-          return _list('GET', '$_api/jobs', 'jobs');
-        case 'rm' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/jobs/${adminPathSegment(arg(0)!)}',
-          );
-      }
-      return usage('jobs [ls] | jobs rm <id>');
-
-    case 'downloads':
-      switch (sub) {
-        case '' || 'ls':
-          return _list('GET', '$_api/downloads', 'jobs');
-        case 'subtitles' when arg(0) != null:
-          return _CtlRequest(
-            'GET',
-            '$_api/downloads/${adminPathSegment(arg(0)!)}/subtitles',
-            render: _renderJobSubtitles,
-          );
-        case 'cancel' || 'retry' when arg(0) != null:
-          return _CtlRequest(
-            'POST',
-            '$_api/downloads/${adminPathSegment(arg(0)!)}/$sub',
-          );
-        case 'rm' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/downloads/${adminPathSegment(arg(0)!)}',
-          );
-      }
-      return usage(
-        'downloads [ls] | downloads add … | downloads cancel|retry|rm|subtitles <id>',
-      );
-
-    case 'subscriptions':
-      switch (sub) {
-        case '' || 'ls':
-          return _list('GET', '$_api/subscriptions', 'subscriptions');
-        case 'add' when arg(0) != null:
-          final Object? body = _jsonArg(arg(0)!, err);
-          return body == null
-              ? null
-              : _CtlRequest('POST', '$_api/subscriptions', body: body);
-        case 'check':
-          return _CtlRequest(
-            'POST',
-            arg(0) == null
-                ? '$_api/subscriptions/check'
-                : '$_api/subscriptions/${adminPathSegment(arg(0)!)}/check',
-          );
-        case 'enable' || 'disable' when arg(0) != null:
-          return _CtlRequest(
-            'POST',
-            '$_api/subscriptions/${adminPathSegment(arg(0)!)}/enable',
-            body: <String, Object?>{'enabled': sub == 'enable'},
-          );
-        case 'rm' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/subscriptions/${adminPathSegment(arg(0)!)}',
-          );
-      }
-      return usage(
-        "subscriptions [ls] | subscriptions add '<json>' | subscriptions check [id] | "
-        'subscriptions enable|disable|rm <id>',
-      );
-
-    case 'models':
-      switch (sub) {
-        case '' || 'ls':
-          return const _CtlRequest(
-            'GET',
-            '$_api/models',
-            render: _renderModels,
-          );
-        case 'pull' when arg(0) != null:
-          return _CtlRequest(
-            'POST',
-            '$_api/models/pull',
-            body: <String, Object?>{'model': arg(0)},
-          );
-      }
-      return usage(
-        tr(
-          'models [ls] | models pull <语言 tag|ocr|ocr:key>',
-          'models [ls] | models pull <language tag|ocr|ocr:key>',
-        ),
-      );
-
-    case 'settings' || 'resource-indexers':
-      switch (sub) {
-        case '' || 'get':
-          return _CtlRequest('GET', '$_api/$action');
-        case 'set' when arg(0) != null:
-          final Object? body = _jsonArg(arg(0)!, err);
-          return body == null
-              ? null
-              : _CtlRequest('PUT', '$_api/$action', body: body);
-        // 字幕来源的 key 不走 argv（会进 shell 历史 / 进程列表）：从 stdin 或同名环境变量读。
-        case 'subtitle-key'
-            when action == 'settings' &&
-                _kCtlSubtitleKeyEnv.containsKey(arg(0)) &&
-                (arg(1) == null || arg(1) == 'clear'):
-          final String id = arg(0)!;
-          final Map<String, Object?> change;
-          if (arg(1) == 'clear') {
-            change = <String, Object?>{'clearApiKey': true};
-          } else {
-            final String key = (readSecret(_kCtlSubtitleKeyEnv[id]!) ?? '')
-                .trim();
-            if (key.isEmpty) {
-              err.writeln(
-                tr(
-                  '没有读到 key：经 stdin 传入，或设置 ${_kCtlSubtitleKeyEnv[id]}',
-                  'No key read: pipe it through stdin, or set ${_kCtlSubtitleKeyEnv[id]}',
-                ),
-              );
-              return null;
-            }
-            change = <String, Object?>{'apiKey': key};
-          }
-          return _CtlRequest(
-            'PUT',
-            '$_api/settings',
-            body: <String, Object?>{
-              'subtitleProviders': <String, Object?>{id: change},
-            },
-            render: _renderSubtitleProviders,
-          );
-        case 'subtitle-source'
-            when action == 'settings' &&
-                _kCtlSubtitleKeyEnv.containsKey(arg(0)) &&
-                (arg(1) == 'on' || arg(1) == 'off'):
-          return _CtlRequest(
-            'PUT',
-            '$_api/settings',
-            body: <String, Object?>{
-              'subtitleProviders': <String, Object?>{
-                arg(0)!: <String, Object?>{'enabled': arg(1) == 'on'},
-              },
-            },
-            render: _renderSubtitleProviders,
-          );
-      }
-      return usage(
-        action == 'settings'
-            ? "settings [get] | settings set '<json>' | "
-                  'settings subtitle-key opensubtitles|subdl|jimaku [clear] | '
-                  'settings subtitle-source opensubtitles|subdl|jimaku on|off'
-            : "$action [get] | $action set '<json>'",
-      );
-
-    case 'anki':
-      switch (sub) {
-        case '' || 'status':
-          return const _CtlRequest('GET', '$_api/anki');
-        case 'sync' || 'refresh' || 'run' || 'retry':
-          return _CtlRequest('POST', '$_api/anki/$sub');
-        case 'landing' when arg(0) == 'on' || arg(0) == 'off':
-          return _CtlRequest(
-            'POST',
-            '$_api/anki/landing',
-            body: <String, Object?>{'enabled': arg(0) == 'on'},
-          );
-        case 'config' when arg(0) != null:
-          final Object? body = _jsonArg(arg(0)!, err);
-          return body == null
-              ? null
-              : _CtlRequest('PUT', '$_api/anki/settings', body: body);
-        case 'logout':
-          return _CtlRequest(
-            'POST',
-            '$_api/anki/logout',
-            body: <String, Object?>{
-              'discardUnsynced': command['discard-unsynced'] as bool,
-            },
-          );
-        case 'login':
-          final String? user = command['user'] as String?;
-          if (user == null || user.trim().isEmpty) {
-            return usage(
-              tr(
-                'anki login --user <用户名> [--endpoint <url>] [--accept-ankiweb]',
-                'anki login --user <user name> [--endpoint <url>] [--accept-ankiweb]',
-              ),
-            );
-          }
-          final String? password = readSecret('FUSHI_ANKI_PASSWORD');
-          if (password == null || password.isEmpty) {
-            err.writeln(
-              tr(
-                '没有读到密码：经 stdin 传入，或设置 FUSHI_ANKI_PASSWORD',
-                'Could not read the password: pass it via stdin, or set FUSHI_ANKI_PASSWORD',
-              ),
-            );
-            return null;
-          }
-          return _CtlRequest(
-            'POST',
-            '$_api/anki/login',
-            body: <String, Object?>{
-              'username': user.trim(),
-              'password': password,
-              if (command['endpoint'] != null)
-                'endpoint': command['endpoint'] as String,
-              if (command['accept-ankiweb'] as bool) 'acceptAnkiWeb': true,
-            },
-          );
-      }
-      return usage(
-        'anki [status] | anki sync|refresh|run|retry | anki landing on|off | '
-        "anki config '<json>' | anki login --user u | anki logout [--discard-unsynced]",
-      );
-
-    case 'srs':
-      // 复习库内容（牌组 / 笔记 / 统计 / 冲突 / 批量改笔记）：见 ctl_srs_commands.dart。
-      if (kCtlSrsDataActions.contains(sub)) {
-        return _fromSrs(parseCtlSrsDataAction(sub, args, command, err));
-      }
-      Map<String, Object?>? uidBody(String key) {
-        final String? uid = arg(0);
-        return uid == null
-            ? null
-            : <String, Object?>{
-                key: key == 'defaultProfile' ? uid : <String>[uid],
-              };
-      }
-      switch (sub) {
-        case '' || 'status':
-          return const _CtlRequest('GET', '$_api/srs');
-        case 'profiles':
-          return _list('GET', '$_api/srs/profiles', 'profiles');
-        case 'add' || 'remove' || 'default' when arg(0) != null:
-          return _CtlRequest(
-            'PUT',
-            '$_api/srs',
-            body: uidBody(switch (sub) {
-              'add' => 'addProfiles',
-              'remove' => 'removeProfiles',
-              _ => 'defaultProfile',
-            }),
-          );
-        case 'off':
-          return const _CtlRequest(
-            'PUT',
-            '$_api/srs',
-            body: <String, Object?>{'profiles': <String>[]},
-          );
-        case 'sync':
-          return _CtlRequest(
-            'POST',
-            '$_api/srs/sync',
-            body: <String, Object?>{'profile': ?arg(0)},
-          );
-        case 'ankiconnect' when arg(0) == 'on' || arg(0) == 'off':
-          return _CtlRequest(
-            'PUT',
-            '$_api/srs',
-            body: <String, Object?>{
-              'ankiConnect': <String, Object?>{'enabled': arg(0) == 'on'},
-            },
-          );
-        case 'config' when arg(0) != null:
-          final Object? body = _jsonArg(arg(0)!, err);
-          return body == null
-              ? null
-              : _CtlRequest('PUT', '$_api/srs', body: body);
-        case 'devices':
-          return _CtlRequest(
-            'GET',
-            '$_api/srs/devices',
-            query: arg(0) == null ? null : <String, String>{'profile': arg(0)!},
-            render: _renderSrsDevices,
-          );
-        case 'migration' when arg(0) == null || arg(0) == 'status':
-          return const _CtlRequest(
-            'GET',
-            '$_api/srs/migration',
-            render: _renderSrsMigration,
-          );
-        case 'migration' when arg(0) == 'start' || arg(0) == 'cancel':
-          return _CtlRequest(
-            'POST',
-            '$_api/srs/migration/${arg(0)}',
-            render: _renderSrsMigration,
-          );
-        case 'trust' || 'reject' when arg(0) != null:
-          return _CtlRequest(
-            'POST',
-            '$_api/srs/devices/trust',
-            body: <String, Object?>{
-              'device': arg(0),
-              'trust': sub == 'trust',
-              'profile': ?arg(1),
-            },
-            render: _renderSrsDevices,
-          );
-      }
-      return usage(
-        'srs [status] | srs profiles | srs add|remove|default <uid> | srs off | '
-        "srs sync [<uid>] | srs ankiconnect on|off | srs config '<json>' | "
-        'srs devices [<uid>] | srs trust|reject <device> [<uid>] | '
-        'srs migration [status|start|cancel]',
-      );
-
-    case 'profiles':
-      switch (sub) {
-        case '' || 'ls':
-          return _list('GET', '$_api/profiles', 'profiles');
-        case 'share' when arg(0) != null:
-          return _CtlRequest(
-            'POST',
-            '$_api/profiles/${adminPathSegment(arg(0)!)}/share',
-            render: _listRenderer('profiles'),
-          );
-        case 'rm' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/profiles/${adminPathSegment(arg(0)!)}',
-            render: _listRenderer('profiles'),
-          );
-      }
-      return usage('profiles [ls] | profiles share|rm <id>');
-
-    case 'progress-only':
-      switch (sub) {
-        case '' || 'ls':
-          return const _CtlRequest(
-            'GET',
-            '$_api/progress-only',
-            render: _renderProgressOnly,
-          );
-        case 'rm' when arg(0) != null && arg(1) != null:
-          // 删掉的记录在还留着这个条目的设备下次同步时会重建，但这台设备上的进度就此丢掉：要 --yes。
-          if (!(command['yes'] as bool)) {
-            return usage(
-              tr(
-                'progress-only rm <kind> <key> --yes（删除这条进度记录，确认请加 --yes）',
-                'progress-only rm <kind> <key> --yes (deletes this progress record; add --yes to confirm)',
-              ),
-            );
-          }
-          return _CtlRequest(
-            'DELETE',
-            '$_api/progress-only/${adminPathSegment(arg(0)!)}/${adminPathSegment(arg(1)!)}',
-          );
-      }
-      return usage(
-        'progress-only [ls] | progress-only rm <book|audiobook|video|manga_chapters> <key> --yes',
-      );
-
-    case 'backup':
-      switch (sub) {
-        case '' || 'ls':
-          return const _CtlRequest(
-            'GET',
-            '$_api/backups',
-            render: _renderBackups,
-          );
-        case 'create':
-          return _CtlRequest(
-            'POST',
-            '$_api/backups',
-            body: <String, Object?>{'documents': command['documents'] as bool},
-          );
-        case 'rm' when arg(0) != null:
-          return _CtlRequest(
-            'DELETE',
-            '$_api/backups/${adminPathSegment(arg(0)!)}',
-          );
-      }
-      return usage(
-        'backup [ls] | backup create [--no-documents] | backup rm <name>',
-      );
-
-    case 'raw':
-      final String method = sub.toUpperCase();
-      final String? path = arg(0);
-      if (!const <String>{'GET', 'POST', 'PUT', 'DELETE'}.contains(method) ||
-          path == null ||
-          !path.startsWith('$_api/')) {
-        return usage("raw <GET|POST|PUT|DELETE> </api/admin/...> ['<json>']");
-      }
-      Object? body;
-      if (arg(1) != null) {
-        body = _jsonArg(arg(1)!, err);
-        if (body == null) return null;
-      }
-      final Uri parsed = Uri.parse(path);
-      return _CtlRequest(
-        method,
-        parsed.path,
-        body: body,
-        query: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
-      );
-  }
-  err.writeln(tr('未知动作 "$action"\n', 'Unknown action "$action"\n'));
-  err.writeln(kCtlUsage);
-  return null;
-}
-
 String? _readSecretDefault(String envName) {
   final String? env = Platform.environment[envName];
   if (env != null && env.isNotEmpty) return env;
@@ -1319,20 +603,49 @@ String? _readSecretDefault(String envName) {
   return stdin.readLineSync();
 }
 
-_CtlRequest _list(String method, String path, String key) =>
-    _CtlRequest(method, path, render: _listRenderer(key));
-
-Object? _jsonArg(String text, StringSink err) {
+// 下面的参数转换同时用于 admin 及互联代理命令。
+Map<String, Object?> _jsonObject(String text) {
   try {
     final Object? decoded = jsonDecode(text);
-    if (decoded is Map) return decoded;
-    err.writeln(tr('要求 JSON 对象: $text', 'Expected a JSON object: $text'));
+    if (decoded is Map<String, Object?>) return decoded;
+    throw CtlUsageError(tr('要求 JSON 对象', 'Expected a JSON object'));
   } on FormatException catch (e) {
-    err.writeln(
+    throw CtlUsageError(
       tr('JSON 解析失败: ${e.message}', 'Failed to parse JSON: ${e.message}'),
     );
   }
-  return null;
+}
+
+String _segment(CtlCommandContext ctx, [int index = 0]) =>
+    adminPathSegment(ctx.positional(index, 'id'));
+
+bool _onOff(CtlCommandContext ctx, [int index = 0]) =>
+    switch (ctx.positional(index, 'on|off')) {
+      'on' => true,
+      'off' => false,
+      _ => throw CtlUsageError(tr('请指定 on 或 off', 'Expected on or off')),
+    };
+
+CtlRequestSpec _raw(CtlCommandContext ctx) => _rawRequest(ctx, host: false);
+CtlRequestSpec _host(CtlCommandContext ctx) => _rawRequest(ctx, host: true);
+
+CtlRequestSpec _rawRequest(CtlCommandContext ctx, {required bool host}) {
+  final String method = ctx.positional(0, 'method').toUpperCase();
+  final String path = ctx.positional(1, 'path');
+  if (!const <String>{'GET', 'POST', 'PUT', 'DELETE'}.contains(method) ||
+      !host && !path.startsWith('$_api/')) {
+    throw CtlUsageError(tr('无效的方法或路径', 'Invalid method or path'));
+  }
+  final Uri? parsed = Uri.tryParse(
+    host ? path.replaceFirst(RegExp(r'^/?(api/)?'), '') : path,
+  );
+  if (parsed == null) throw CtlUsageError(tr('无效的路径', 'Invalid path'));
+  return CtlRequestSpec(
+    method,
+    host ? '$kHostProxy/${parsed.path}' : parsed.path,
+    body: ctx.rest.length < 3 ? null : _jsonObject(ctx.rest[2]),
+    query: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
+  );
 }
 
 // ── 输出 ───────────────────────────────────────────────────────────────
@@ -1422,7 +735,7 @@ void _renderPairing(Object? response, StringSink out) {
       ),
     );
   }
-  _listRenderer('peers')(response, out);
+  _renderList('peers', response, out);
 }
 
 /// `srs migration [status|start|cancel]`：代际状态、步骤进度、上次结论与处置说明，再列各份 profile 的状态。
@@ -1643,7 +956,7 @@ String progressOnlyPositionText(Map<Object?, Object?> record) {
   return h > 0 ? '$h:$m:$sec' : '$m:$sec';
 }
 
-_Render _listRenderer(String key) => (Object? response, StringSink out) {
+void _renderList(String key, Object? response, StringSink out) {
   if (response is Map && response['error'] != null) {
     out.writeln('! ${response['error']}');
   }
@@ -1653,7 +966,7 @@ _Render _listRenderer(String key) => (Object? response, StringSink out) {
   if (response is Map && response['purge'] is Map) {
     out.writeln('purge: ${jsonLine(response['purge'])}');
   }
-};
+}
 
 const List<String> _idKeys = <String>[
   'id',

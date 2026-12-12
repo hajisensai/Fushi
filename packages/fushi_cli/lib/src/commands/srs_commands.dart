@@ -1,127 +1,19 @@
 import 'package:args/args.dart';
 
-import 'package:fushi_cli/src/cli_output.dart' show jsonLine;
+import 'package:fushi_cli/src/cli_output.dart' show jsonLine, tr;
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
 
-/// `fushi_cli srs …`：复习：牌组 / 笔记 / 统计 / 冲突 / 重复笔记合并（路由在 engine `packages/fushi_engine/lib/srs/srs_ctl_routes.dart`，app 侧装配见 `fushi/lib/src/ops/ctl_srs_routes.dart`）。
-///
-/// 云同步（书 / 进度）中途的冲突走 `sync run --conflicts <策略>`（data_commands.dart）。
+/// app 与 server admin 共用 engine 的 SRS 路由和同一份命令声明。
+/// server 另外还有配置面命令（在服务端登记）；桌面端单独提供制卡历史导入，
+/// 删除保留副本的拼法是 retained-delete，服务端是 retained delete。
 const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'srs',
     summary: '复习：牌组、笔记搜索、统计、同步冲突中心、重复笔记合并',
     commands: <CtlCommandSpec>[
-      CtlCommandSpec(
-        name: 'decks',
-        summary: '列出牌组（父在前）与今天的新卡 / 学习 / 到期数',
-        build: _buildDecks,
-        render: _renderDecks,
-      ),
-      CtlCommandSpec(
-        name: 'notes',
-        summary: '搜索笔记 / 卡片（Anki 搜索语法；--field 按字段包含）',
-        usage: '[查询...]',
-        configure: _configureNotes,
-        build: _buildNotes,
-        render: _renderNotes,
-      ),
-      CtlCommandSpec(
-        name: 'note',
-        summary: '看一条笔记：全部字段、标签、卡片',
-        usage: '<noteId>',
-        build: _buildNote,
-        render: _renderNote,
-      ),
-      CtlCommandSpec(
-        name: 'stats',
-        summary: '复习统计（与统计页同源）：今日、到期、卡片状态、30 天保留率、连续天数',
-        configure: _configureStats,
-        build: _buildStats,
-        render: _renderStats,
-      ),
-      CtlCommandSpec(
-        name: 'conflicts',
-        summary: '冲突中心：被扣住的删除、被覆盖的设置 / 标志、待裁决笔记、疑似重复',
-        build: _buildConflicts,
-        render: _renderConflicts,
-      ),
-      CtlCommandSpec(
-        name: 'conflict-delete',
-        summary: '被扣住的删除：以删除为准（墓碑，可经 AI 操作记录撤销复活）',
-        usage: '<冲突id>',
-        build: _buildHeldDelete,
-        render: _renderHeld,
-      ),
-      CtlCommandSpec(
-        name: 'conflict-keep',
-        summary: '被扣住的删除：保留条目（另一台设备的删除作废，不能撤销；需 --yes）',
-        usage: '<冲突id>',
-        configure: _configureYes,
-        build: _buildHeldKeep,
-        render: _renderHeld,
-      ),
-      CtlCommandSpec(
-        name: 'conflict-resolve',
-        summary: '被覆盖的设置 / 标志：--keep current（确认当前值）| replaced（改回被覆盖的值）',
-        usage: '<kind> <entity> <key>',
-        configure: _configureResolve,
-        build: _buildResolve,
-        render: _renderResolve,
-      ),
-      CtlCommandSpec(
-        name: 'merge',
-        summary: '合并重复笔记：其余笔记并进第一条（复习历史合并、空字段补齐）',
-        usage: '<保留noteId> <并入noteId...>',
-        build: _buildMerge,
-        render: _renderMerge,
-      ),
-      CtlCommandSpec(
-        name: 'not-duplicate',
-        summary: '标记这些笔记「不是重复」，不再提示合并',
-        usage: '<noteId> <noteId...>',
-        build: _buildDismiss,
-        render: _renderDismiss,
-      ),
-      CtlCommandSpec(
-        name: 'card-type',
-        summary:
-            '批量设卡型（Lapis / Fushi 卡片正面开关）：word / sentence / word-and-sentence / click / audio',
-        usage: '<卡型> (--note <id>... | --q <查询>) [--dry-run]',
-        configure: _configureNoteBatch,
-        build: _buildCardType,
-        render: _renderNoteBatch,
-      ),
-      CtlCommandSpec(
-        name: 'set-field',
-        summary: '批量给某个字段设值（--value 省略 = 清空）；类型没有这个字段的笔记跳过',
-        usage: '<字段名> [--value <值>] (--note <id>... | --q <查询>) [--dry-run]',
-        configure: _configureSetField,
-        build: _buildSetField,
-        render: _renderNoteBatch,
-      ),
-      CtlCommandSpec(
-        name: 'find-replace',
-        summary: '批量查找替换字段原文（--in-field 限定字段，--regex 用正则，替换里 \$1 引用分组）',
-        usage:
-            '<查找> <替换为> (--note <id>... | --q <查询>) [--in-field 字段] [--regex] [--ignore-case] [--dry-run]',
-        configure: _configureFindReplace,
-        build: _buildFindReplace,
-        render: _renderNoteBatch,
-      ),
-      CtlCommandSpec(
-        name: 'retained',
-        summary: '旧版本保留副本（升级时封存的旧库）：大小、到期时间、自动删除的错误',
-        build: _buildRetained,
-        render: _renderRetained,
-      ),
-      CtlCommandSpec(
-        name: 'retained-delete',
-        summary: '立即删除旧版本保留副本（不可撤销：之后不能退回旧版本；先核对新库，核对不过不删；需 --yes）',
-        configure: _configureYes,
-        build: _buildRetainedDelete,
-        render: _renderRetainedDelete,
-      ),
+      ..._sharedSrsCommands,
+      _RetainedDelete('retained-delete'),
       CtlCommandSpec(
         name: 'import-mined',
         summary: '把制卡历史导入当前 profile 的默认牌组（已导入过的跳过；需 --yes）',
@@ -132,6 +24,474 @@ const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
     ],
   ),
 ];
+
+const String _targets = '(--note <id>... | --q <查询>)';
+const String _serverTargets = '(--note <id>... | --query <搜索>)';
+const String _serverTargetsEn = '(--note <id>... | --query <search>)';
+
+const List<CtlCommandSpec> serverSrsDataCommands = <CtlCommandSpec>[
+  ..._sharedSrsCommands,
+  _RetainedDelete('retained delete'),
+];
+
+/// 两种拼法走同一个构造器，不互设别名，避免另一端也接受本端的删除语法。
+class _RetainedDelete extends CtlCommandSpec {
+  const _RetainedDelete(String name)
+    : super(
+        name: name,
+        summary: '立即删除旧版本保留副本（不可撤销：之后不能退回旧版本；先核对新库，核对不过不删；需 --yes）',
+        summaryEn:
+            'Delete the retained copy now. This checks the current library first and cannot be undone',
+        serverUsage: '--yes',
+        configure: _configureYes,
+        build: _buildRetainedDelete,
+        localizedRender: _renderRetainedDelete,
+      );
+}
+
+const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
+  CtlCommandSpec(
+    name: 'decks',
+    summary: '列出牌组（父在前）与今天的新卡 / 学习 / 到期数',
+    summaryEn: "Decks (parents first) with today's new / learning / due counts",
+    build: _buildDecks,
+    localizedRender: _renderDecks,
+  ),
+  CtlCommandSpec(
+    name: 'notes',
+    summary: '搜索笔记 / 卡片（Anki 搜索语法；--field 按字段包含）',
+    summaryEn:
+        'Search notes / cards (Anki search syntax, --field matches a substring)',
+    usage: '[查询...]',
+    serverUsage:
+        '[搜索...] [--field 字段] [--deck 牌组] [--cards] [--limit n] [--offset n]',
+    usageEn:
+        '[search...] [--field name] [--deck name] [--cards] [--limit n] [--offset n]',
+    configure: _configureNotes,
+    build: _buildNotes,
+    localizedRender: _renderNotes,
+  ),
+  CtlCommandSpec(
+    name: 'note',
+    summary: '看一条笔记：全部字段、标签、卡片',
+    summaryEn: 'One note with all fields, tags and cards',
+    usage: '<noteId>',
+    build: _buildNote,
+    localizedRender: _renderNote,
+  ),
+  CtlCommandSpec(
+    name: 'stats',
+    summary: '复习统计（与统计页同源）：今日、到期、卡片状态、30 天保留率、连续天数',
+    summaryEn:
+        'Statistics for today, due counts, card states, 30-day retention and streak',
+    serverUsage: '[--deck 牌组]',
+    usageEn: '[--deck name]',
+    configure: _configureStats,
+    build: _buildStats,
+    localizedRender: _renderStats,
+  ),
+  CtlCommandSpec(
+    name: 'conflicts',
+    summary: '冲突中心：被扣住的删除、被覆盖的设置 / 标志、待裁决笔记、疑似重复',
+    summaryEn:
+        'Conflict center for held deletions, overwritten settings / flags, pending notes and likely duplicates',
+    build: _buildConflicts,
+    localizedRender: _renderConflicts,
+  ),
+  CtlCommandSpec(
+    name: 'conflict-delete',
+    summary: '被扣住的删除：以删除为准（墓碑，内容仍在日志里）',
+    summaryEn: 'Accept a held deletion (a tombstone, content stays in the log)',
+    usage: '<冲突id>',
+    usageEn: '<conflict id>',
+    build: _buildHeldDelete,
+    localizedRender: _renderHeld,
+  ),
+  CtlCommandSpec(
+    name: 'conflict-keep',
+    summary: '被扣住的删除：保留条目（另一台设备的删除作废，不能撤销；需 --yes）',
+    summaryEn:
+        "Keep the item and discard the other device's deletion (cannot be undone)",
+    usage: '<冲突id>',
+    serverUsage: '<冲突 id> --yes',
+    usageEn: '<conflict id> --yes',
+    configure: _configureYes,
+    build: _buildHeldKeep,
+    localizedRender: _renderHeld,
+  ),
+  CtlCommandSpec(
+    name: 'conflict-resolve',
+    summary: '被覆盖的设置 / 标志：--keep current（确认当前值）| replaced（改回被覆盖的值）',
+    summaryEn:
+        'Confirm the current value or restore the overwritten setting / flag',
+    usage: '<kind> <entity> <key> --keep current|replaced',
+    configure: _configureResolve,
+    build: _buildResolve,
+    localizedRender: _renderResolve,
+  ),
+  CtlCommandSpec(
+    name: 'merge',
+    summary: '合并重复笔记：其余笔记并进第一条（复习历史合并、空字段补齐）',
+    summaryEn:
+        'Merge duplicates into the first note, joining review history and filling empty fields',
+    usage: '<保留noteId> <并入noteId...>',
+    usageEn: '<kept note id> <absorbed note id...>',
+    build: _buildMerge,
+    localizedRender: _renderMerge,
+  ),
+  CtlCommandSpec(
+    name: 'not-duplicate',
+    summary: '标记这些笔记「不是重复」，不再提示合并',
+    summaryEn:
+        'Mark these notes as not duplicates and stop suggesting the merge',
+    usage: '<noteId> <noteId...>',
+    build: _buildDismiss,
+    localizedRender: _renderDismiss,
+  ),
+  CtlCommandSpec(
+    name: 'card-type',
+    summary:
+        '批量设卡型（Lapis / Fushi 卡片正面开关）：word / sentence / word-and-sentence / click / audio',
+    summaryEn:
+        'Batch-set card type to word / sentence / word-and-sentence / click / audio',
+    usage: '<卡型> $_targets [--dry-run]',
+    serverUsage: '<卡型> $_serverTargets [--dry-run]',
+    usageEn: '<type> $_serverTargetsEn [--dry-run]',
+    configure: _configureNoteBatch,
+    build: _buildCardType,
+    localizedRender: _renderNoteBatch,
+  ),
+  CtlCommandSpec(
+    name: 'set-field',
+    summary: '批量给某个字段设值（--value 省略 = 清空）；类型没有这个字段的笔记跳过',
+    summaryEn: 'Batch-set one field (omit --value to clear it)',
+    usage: '<字段名> [--value <值>] $_targets [--dry-run]',
+    serverUsage: '<字段名> [--value <值>] $_serverTargets [--dry-run]',
+    usageEn: '<field name> [--value <value>] $_serverTargetsEn [--dry-run]',
+    configure: _configureSetField,
+    build: _buildSetField,
+    localizedRender: _renderNoteBatch,
+  ),
+  CtlCommandSpec(
+    name: 'find-replace',
+    summary: '批量查找替换字段原文（--in-field 限定字段，--regex 用正则，替换里 \$1 引用分组）',
+    summaryEn: 'Batch find & replace on the raw field text',
+    usage:
+        '<查找> <替换为> $_targets [--in-field 字段] [--regex] [--ignore-case] [--dry-run]',
+    serverUsage:
+        '<查找> <替换为> $_serverTargets [--in-field 字段] [--regex] [--ignore-case] [--dry-run]',
+    usageEn:
+        '<find> <replace> $_serverTargetsEn [--in-field name] [--regex] [--ignore-case] [--dry-run]',
+    configure: _configureFindReplace,
+    build: _buildFindReplace,
+    localizedRender: _renderNoteBatch,
+  ),
+  CtlCommandSpec(
+    name: 'retained',
+    summary: '旧版本保留副本（升级时封存的旧库）：大小、到期时间、自动删除的错误',
+    summaryEn: 'Old-version retained copy size, expiry and auto-delete error',
+    serverUsage: '[status]',
+    build: _buildRetained,
+    localizedRender: _renderRetained,
+  ),
+];
+
+// server ctl 的参数表是平的，桌面端是按子命令挂选项。两边复用同一组选项注册。
+void addCtlSrsOptions(ArgParser parser) {
+  parser.addOption(
+    'srs-profile',
+    help: tr(
+      '要操作的复习库 profile uid（只提供一份时可省）',
+      'SRS profile uid (optional when serving a single profile)',
+    ),
+  );
+  _configureNotes(parser, tr);
+  _configureYes(parser, tr);
+  _configureResolve(parser, tr);
+  _batchOptions(parser, tr, 'query');
+  _valueOption(parser, tr);
+  _replaceOptions(parser, tr);
+}
+
+String _zh(String zh, String en) => zh;
+
+void _configureNotes(ArgParser parser, [CtlTranslate tr = _zh]) {
+  _filters(parser, tr);
+  parser
+    ..addFlag(
+      'cards',
+      negatable: false,
+      help: tr('按卡片列出（缺省按笔记）', 'List cards (notes by default)'),
+    )
+    ..addOption('limit', help: tr('最多列出几条（缺省 50）', 'Maximum rows (default 50)'))
+    ..addOption('offset', help: tr('跳过前几条', 'Rows to skip'));
+}
+
+void _filters(ArgParser parser, CtlTranslate tr) {
+  parser.addOption(
+    'field',
+    help: tr(
+      '只匹配这个字段包含搜索文本的笔记',
+      'Match notes containing the search text in this field',
+    ),
+  );
+  _configureStats(parser, tr);
+}
+
+void _configureStats(ArgParser parser, [CtlTranslate tr = _zh]) {
+  parser.addOption(
+    'deck',
+    help: tr(
+      '只看这个牌组（全名，含子牌组；统计也可给 id）',
+      'Only this deck (full name including sub-decks, stats also accepts an id)',
+    ),
+  );
+}
+
+void _configureYes(ArgParser parser, [CtlTranslate tr = _zh]) {
+  parser.addFlag(
+    'yes',
+    abbr: 'y',
+    negatable: false,
+    help: tr('确认（这一步不能撤销）', 'Confirm (this cannot be undone)'),
+  );
+}
+
+void _configureResolve(ArgParser parser, [CtlTranslate tr = _zh]) {
+  parser.addOption(
+    'keep',
+    allowed: const <String>['current', 'replaced'],
+    help: tr(
+      'current = 确认当前生效的值；replaced = 改回被覆盖的值',
+      'current = confirm the value in effect, replaced = restore the overwritten one',
+    ),
+  );
+}
+
+void _batchOptions(ArgParser parser, CtlTranslate tr, String query) {
+  parser
+    ..addMultiOption(
+      'note',
+      help: tr(
+        '要改的笔记 id（可重复；与 --$query 二选一）',
+        'Note id to edit (repeatable, or use --$query)',
+      ),
+    )
+    ..addFlag(
+      'dry-run',
+      negatable: false,
+      help: tr(
+        '只预演：条数、跳过的笔记与改动样例，不写入',
+        'Preview counts, skipped notes and sample changes without writing',
+      ),
+    );
+}
+
+void _valueOption(ArgParser parser, CtlTranslate tr) {
+  parser.addOption(
+    'value',
+    help: tr('新值（可含 HTML）；省略 = 清空', 'New value (HTML allowed), omit to clear'),
+  );
+}
+
+void _replaceOptions(ArgParser parser, CtlTranslate tr) {
+  parser
+    ..addOption(
+      'in-field',
+      help: tr(
+        '只在这个字段里替换（缺省所有字段）',
+        'Only replace in this field (all fields by default)',
+      ),
+    )
+    ..addFlag(
+      'regex',
+      negatable: false,
+      help: tr('<查找> 是正则', '<find> is a regular expression'),
+    )
+    ..addFlag(
+      'ignore-case',
+      negatable: false,
+      help: tr('不区分大小写', 'Case-insensitive'),
+    );
+}
+
+void _configureNoteBatch(ArgParser parser) {
+  _batchOptions(parser, _zh, 'q');
+  parser.addOption('q', help: '用搜索选笔记（Anki 搜索语法，同 srs notes）');
+  _filters(parser, _zh);
+}
+
+void _configureSetField(ArgParser parser) {
+  _configureNoteBatch(parser);
+  _valueOption(parser, _zh);
+}
+
+void _configureFindReplace(ArgParser parser) {
+  _configureNoteBatch(parser);
+  _replaceOptions(parser, _zh);
+}
+
+// 服务端同进程可持有多份复习库。只对指向某个 profile 的路由追加 profile，
+// retained 操作的是整个目录，不能带 profile。
+CtlRequestSpec _get(
+  CtlCommandContext c,
+  String path, [
+  Map<String, String>? query,
+]) => CtlRequestSpec.get(
+  '$_root/$path',
+  query: c.server
+      ? <String, String>{...?query, 'profile': ?c.option('srs-profile')}
+      : query,
+);
+
+CtlRequestSpec _post(
+  CtlCommandContext c,
+  String path, [
+  Map<String, Object?>? body,
+]) => CtlRequestSpec.post(
+  '$_root/$path',
+  body: c.server
+      ? <String, Object?>{...?body, 'profile': ?c.option('srs-profile')}
+      : body,
+);
+
+CtlRequestSpec _buildDecks(CtlCommandContext c) => _get(c, 'decks');
+
+CtlRequestSpec _buildStats(CtlCommandContext c) =>
+    _get(c, 'stats', <String, String>{'deck': ?c.option('deck')});
+
+CtlRequestSpec _buildNote(CtlCommandContext c) =>
+    _get(c, 'notes/${_seg(c.positional(0, 'noteId'))}');
+
+CtlRequestSpec _buildNotes(CtlCommandContext c) {
+  final String query = c.rest.join(' ').trim();
+  if (c.option('field') != null && query.isEmpty) {
+    throw CtlUsageError(c.text('--field 需要查询文本', '--field needs search text'));
+  }
+  final int? limit = c.intOption('limit');
+  final int? offset = c.intOption('offset');
+  if (limit != null && limit <= 0) {
+    throw CtlUsageError(
+      c.text('--limit 必须大于 0', '--limit must be an integer above 0'),
+    );
+  }
+  if (offset != null && offset < 0) {
+    throw CtlUsageError(
+      c.text('--offset 不能为负', '--offset must be a non-negative integer'),
+    );
+  }
+  return _get(c, 'notes', <String, String>{
+    if (query.isNotEmpty) 'q': query,
+    'field': ?c.option('field'),
+    'deck': ?c.option('deck'),
+    'mode': c.flag('cards') ? 'cards' : 'notes',
+    if (limit != null) 'limit': c.server ? c.option('limit')! : '$limit',
+    if (offset != null) 'offset': c.server ? c.option('offset')! : '$offset',
+  });
+}
+
+CtlRequestSpec _buildRetained(CtlCommandContext c) {
+  if (c.server && (c.optionalPositional(0) ?? 'status') != 'status') {
+    throw const CtlUsageError('srs retained [status] | delete --yes');
+  }
+  return const CtlRequestSpec.get('$_root/retained');
+}
+
+CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) {
+  if (!c.flag('yes')) {
+    throw CtlUsageError(
+      c.text(
+        '删除旧版本保留副本不可撤销（之后不能再退回旧版本，彻底清除过的内容的原文随之消失），确认请加 --yes',
+        'Deleting the retained copy cannot be undone (no way back to the old version, including the original text of purged content). Add --yes to confirm',
+      ),
+    );
+  }
+  return const CtlRequestSpec.post(
+    '$_root/retained/delete',
+    body: <String, Object?>{'confirm': true},
+  );
+}
+
+CtlRequestSpec _buildConflicts(CtlCommandContext c) => _get(c, 'conflicts');
+
+CtlRequestSpec _buildHeldDelete(CtlCommandContext c) => _post(
+  c,
+  'conflicts/held/${_seg(c.positional(0, c.text('冲突id', 'conflict id')))}/delete',
+);
+
+CtlRequestSpec _buildHeldKeep(CtlCommandContext c) {
+  final String id = c.positional(0, c.text('冲突id', 'conflict id'));
+  if (!c.flag('yes')) {
+    throw CtlUsageError(
+      c.text(
+        '「保留」会让另一台设备的删除作废、冲突不再出现，确认请加 --yes',
+        "Keeping discards the other device's deletion and the conflict will not come back. Add --yes to confirm",
+      ),
+    );
+  }
+  return _post(c, 'conflicts/held/${_seg(id)}/keep', const <String, Object?>{
+    'confirm': true,
+  });
+}
+
+CtlRequestSpec _buildResolve(CtlCommandContext c) {
+  final String kind = c.positional(0, 'kind');
+  if (!kSrsEntityKinds.contains(kind)) {
+    throw CtlUsageError(
+      c.text(
+        'kind 只能是 ${kSrsEntityKinds.join(' / ')}：$kind',
+        'kind must be one of ${kSrsEntityKinds.join(' / ')}: $kind',
+      ),
+    );
+  }
+  final String entity = c.positional(1, 'entity');
+  final String key = c.positional(2, 'key');
+  final String? keep = c.option('keep');
+  if (keep == null) {
+    throw CtlUsageError(
+      c.text('缺少 --keep current|replaced', 'Missing --keep current|replaced'),
+    );
+  }
+  return _post(c, 'conflicts/fields/resolve', <String, Object?>{
+    'kind': kind,
+    'entity': entity,
+    'key': key,
+    'keep': keep,
+  });
+}
+
+CtlRequestSpec _buildMerge(CtlCommandContext c) {
+  final String keep = c.positional(0, c.text('保留noteId', 'kept note id'));
+  final List<String> absorb = <String>[
+    for (final String id in c.rest.skip(1))
+      if (id.trim().isNotEmpty && id.trim() != keep) id.trim(),
+  ];
+  if (absorb.isEmpty) {
+    throw CtlUsageError(
+      c.text('缺少要并入的笔记 <并入noteId...>', 'Missing <absorbed note id...>'),
+    );
+  }
+  return _post(c, 'duplicates/merge', <String, Object?>{
+    'keep': keep,
+    'absorb': absorb,
+  });
+}
+
+CtlRequestSpec _buildDismiss(CtlCommandContext c) {
+  final List<String> notes = <String>{
+    for (final String id in c.rest)
+      if (id.trim().isNotEmpty) id.trim(),
+  }.toList();
+  if (notes.length < 2) {
+    throw CtlUsageError(
+      c.text(
+        '至少给两条笔记 <noteId> <noteId...>',
+        'Provide at least two notes <noteId> <noteId...>',
+      ),
+    );
+  }
+  return _post(c, 'duplicates/dismiss', <String, Object?>{'notes': notes});
+}
 
 CtlRequestSpec _buildImportMined(CtlCommandContext c) {
   if (!c.flag('yes')) throw const CtlUsageError('导入整份制卡历史请加 --yes');
@@ -167,65 +527,13 @@ const List<String> kSrsEntityKinds = <String>[
 
 String _seg(String raw) => Uri.encodeComponent(raw);
 
-// ── decks ────────────────────────────────────────────────────────────
-
-CtlRequestSpec _buildDecks(CtlCommandContext c) =>
-    const CtlRequestSpec.get('$_root/decks');
-
-String _renderDecks(Object? data) => renderCtlTable(
-  data,
-  const <(String, String)>[
-    ('牌组', 'name'),
-    ('新', 'new'),
-    ('学习', 'learn'),
-    ('到期', 'review'),
-    ('总卡数', 'total'),
-    ('id', 'id'),
-  ],
-  listKey: 'decks',
-  empty: '（没有牌组）',
-);
-
-// ── notes / note ─────────────────────────────────────────────────────
-
-void _configureNotes(ArgParser parser) {
-  parser
-    ..addOption('field', help: '只在这个字段里找包含查询文本的（不用记搜索语法）')
-    ..addOption('deck', help: '只看这个牌组（全名，含子牌组）')
-    ..addFlag('cards', negatable: false, help: '按卡片列出（缺省按笔记）')
-    ..addOption('limit', help: '最多列出几条（缺省 50）')
-    ..addOption('offset', help: '跳过前几条');
-}
-
-CtlRequestSpec _buildNotes(CtlCommandContext c) {
-  final String query = c.rest.join(' ').trim();
-  if (c.option('field') != null && query.isEmpty) {
-    throw const CtlUsageError('--field 需要查询文本');
-  }
-  final int? limit = c.intOption('limit');
-  final int? offset = c.intOption('offset');
-  if (limit != null && limit <= 0) throw const CtlUsageError('--limit 必须大于 0');
-  if (offset != null && offset < 0) throw const CtlUsageError('--offset 不能为负');
-  return CtlRequestSpec.get(
-    '$_root/notes',
-    query: <String, String>{
-      if (query.isNotEmpty) 'q': query,
-      if (c.option('field') != null) 'field': c.option('field')!,
-      if (c.option('deck') != null) 'deck': c.option('deck')!,
-      'mode': c.flag('cards') ? 'cards' : 'notes',
-      if (limit != null) 'limit': '$limit',
-      if (offset != null) 'offset': '$offset',
-    },
-  );
-}
-
 /// 卡片的到期格：按 RWKV 回忆率排队的复习卡（`byRecall`）没有到期日，写明 RWKV 此刻会不会出（`dueNow`）——
 /// 空着或照抄存下的天数都会被读成「今天到期 / 某天到期」；其余照 [days]（`notes` 的 `dueInDays` / `note` 不给）。
-String _dueCell(Map<Object?, Object?> card, Object? days) =>
+String _dueCell(Map<Object?, Object?> card, Object? days, CtlTranslate tr) =>
     card['byRecall'] == true
     ? switch (card['dueNow']) {
-        true => 'RWKV·此刻到期',
-        false => 'RWKV·回忆率仍高',
+        true => tr('RWKV·此刻到期', 'RWKV·due now'),
+        false => tr('RWKV·回忆率仍高', 'RWKV·recall still high'),
         _ => 'RWKV',
       }
     : days == null
@@ -236,6 +544,7 @@ String _dueCell(Map<Object?, Object?> card, Object? days) =>
 Map<Object?, Object?> _withDueCells(
   Map<Object?, Object?> data,
   String listKey,
+  CtlTranslate tr,
   Object? Function(Map<Object?, Object?> row) days,
 ) => <Object?, Object?>{
   ...data,
@@ -245,65 +554,184 @@ Map<Object?, Object?> _withDueCells(
             ? data[listKey]! as List<Object?>
             : const <Object?>[])
       row is Map
-          ? <Object?, Object?>{...row, '_due': _dueCell(row, days(row))}
+          ? <Object?, Object?>{...row, '_due': _dueCell(row, days(row), tr)}
           : row,
   ],
 };
 
-String _renderNotes(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final bool cards = data['mode'] == 'cards';
-  final String table = renderCtlTable(
-    cards
-        ? _withDueCells(
-            data,
-            'items',
-            (Map<Object?, Object?> r) => r['dueInDays'],
-          )
-        : data,
-    cards
-        ? const <(String, String)>[
-            ('排序字段', 'sortField'),
-            ('牌组', 'deck'),
-            ('模板', 'template'),
-            ('队列', 'queue'),
-            ('到期(天)', '_due'),
-            ('卡片id', 'cardId'),
-            ('笔记id', 'noteId'),
-          ]
-        : const <(String, String)>[
-            ('排序字段', 'sortField'),
-            ('笔记类型', 'noteType'),
-            ('牌组', 'deck'),
-            ('卡数', 'cards'),
-            ('标签', 'tags'),
-            ('笔记id', 'noteId'),
-          ],
-    listKey: 'items',
-    empty: '（没有匹配的${cards ? '卡片' : '笔记'}）',
-  );
-  final List<Object?> items = data['items'] is List
-      ? data['items']! as List<Object?>
-      : const <Object?>[];
-  return '共 ${data['total']} 条${items.length < (data['total'] as num? ?? 0) ? '（显示 ${items.length} 条）' : ''}\n$table';
+/// 目标与预演参数 → body。没给 --note 也没给 --q / --field / --deck 时报用法错（不允许改全库）。
+Map<String, Object?> _noteBatchBody(CtlCommandContext c) {
+  final List<String> notes = <String>[
+    for (final String id in c.multiOption('note'))
+      if (id.trim().isNotEmpty) id.trim(),
+  ];
+  final String query = c.server ? 'query' : 'q';
+  final String? q = c.option(query);
+  final String? field = c.option('field');
+  final String? deck = c.option('deck');
+  if (notes.isEmpty && q == null && deck == null) {
+    throw CtlUsageError(
+      c.text(
+        '用 --note <id> 或 --$query <查询> / --deck 指定要改的笔记',
+        'Select the notes to edit with --note <id> or --$query <search> / --deck',
+      ),
+    );
+  }
+  if (field != null && q == null) {
+    throw CtlUsageError(
+      c.text('--field 需要和 --$query 一起用', '--field needs --$query'),
+    );
+  }
+  return <String, Object?>{
+    if (notes.isNotEmpty) 'notes': notes,
+    'q': ?q,
+    'field': ?field,
+    'deck': ?deck,
+    if (c.flag('dry-run')) 'dryRun': true,
+  };
 }
 
-CtlRequestSpec _buildNote(CtlCommandContext c) =>
-    CtlRequestSpec.get('$_root/notes/${_seg(c.positional(0, 'noteId'))}');
+/// 桌面端批量改笔记：真改经操作目录（`/api/admin/ops/call`，op id = `srs.notes.<wire>`）调，与 AI 助手同一条
+/// 执行路径——执行后撤销载荷记进操作记录（结果里带 [kCtlOpsUndoActionIdKey]），`fushi_cli ai undo <id>`
+/// 或 app 的操作记录页可撤销。预演不写入、不留记录，直接打 `notes/batch/<wire>` 路由。
+/// 服务端管理员直接打路由，不留撤销记录。
+CtlRequestSpec _noteBatchCall(
+  CtlCommandContext c,
+  String wire,
+  Map<String, Object?> args,
+) => c.server || args['dryRun'] == true
+    ? _post(c, 'notes/batch/$wire', args)
+    : CtlRequestSpec.post(
+        kCtlOpsCallPath,
+        body: <String, Object?>{'id': 'srs.notes.$wire', 'args': args},
+      );
 
-String _renderNote(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final StringBuffer out = StringBuffer()
-    ..writeln('${data['id']} · ${data['noteType']}')
-    ..writeln(
-      [
-        if (data['deletedAt'] != null) '已删除',
-        if (data['pendingDecision'] == true) '有待裁决的冲突',
-        if (data['tags'] is List && (data['tags']! as List<Object?>).isNotEmpty)
-          '标签：${(data['tags']! as List<Object?>).join(', ')}',
-      ].join(' · '),
+CtlRequestSpec _buildCardType(CtlCommandContext c) {
+  final String type = c.positional(0, c.text('卡型', 'type'));
+  if (!kSrsCardTypes.contains(type)) {
+    throw CtlUsageError(
+      c.text(
+        '卡型只能是 ${kSrsCardTypes.join(' / ')}：$type',
+        'Card type must be one of ${kSrsCardTypes.join(' / ')}: $type',
+      ),
     );
-  final Object? fields = data['fields'];
+  }
+  return _noteBatchCall(c, 'card-type', <String, Object?>{
+    'type': type,
+    ..._noteBatchBody(c),
+  });
+}
+
+CtlRequestSpec _buildSetField(CtlCommandContext c) =>
+    _noteBatchCall(c, 'set-field', <String, Object?>{
+      'targetField': c.positional(0, c.text('字段名', 'field name')),
+      // 原样传（不 trim）：值里的空白有意义。
+      'value': c.args['value'] as String? ?? '',
+      ..._noteBatchBody(c),
+    });
+
+CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
+  // 服务端一直允许查找纯空白。两端都原样发送查找串与替换串。
+  final String find = c.server && c.rest.isNotEmpty && c.rest.first.isNotEmpty
+      ? c.rest.first
+      : c.positional(0, c.text('查找', 'find'));
+  if (c.rest.length < 2) {
+    throw CtlUsageError(
+      c.text(
+        '缺少参数 <替换为>（替换成空串写 ""）',
+        'Missing <replace> (use "" to replace with nothing)',
+      ),
+    );
+  }
+  return _noteBatchCall(c, 'find-replace', <String, Object?>{
+    'find': find,
+    'replace': c.rest[1],
+    'targetField': ?c.option('in-field'),
+    if (c.flag('regex')) 'regex': true,
+    if (c.flag('ignore-case')) 'caseSensitive': false,
+    ..._noteBatchBody(c),
+  });
+}
+
+String _pct(Object? v) => v is num ? '${(v * 100).toStringAsFixed(1)}%' : '—';
+
+String _renderDecks(Object? response, CtlTranslate tr) => renderCtlTable(
+  response,
+  <(String, String)>[
+    (tr('牌组', 'Deck'), 'name'),
+    (tr('新', 'New'), 'new'),
+    (tr('学习', 'Learning'), 'learn'),
+    (tr('到期', 'Due'), 'review'),
+    (tr('总卡数', 'Cards'), 'total'),
+    ('id', 'id'),
+  ],
+  listKey: 'decks',
+  empty: tr('（没有牌组）', '(no decks)'),
+);
+
+String _renderNotes(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final bool cards = response['mode'] == 'cards';
+  final StringBuffer out = StringBuffer();
+  final Object? items = response['items'];
+  final int shown = items is List ? items.length : 0;
+  final num total = response['total'] as num? ?? 0;
+  out.writeln(
+    shown < total
+        ? tr('共 $total 条（显示 $shown 条）', '$total in total ($shown shown)')
+        : tr('共 $total 条', '$total in total'),
+  );
+  out.write(
+    renderCtlTable(
+      cards
+          ? _withDueCells(
+              response,
+              'items',
+              tr,
+              (Map<Object?, Object?> r) => r['dueInDays'],
+            )
+          : response,
+      cards
+          ? <(String, String)>[
+              (tr('排序字段', 'Sort field'), 'sortField'),
+              (tr('牌组', 'Deck'), 'deck'),
+              (tr('模板', 'Template'), 'template'),
+              (tr('队列', 'Queue'), 'queue'),
+              (tr('到期(天)', 'Due (days)'), '_due'),
+              (tr('卡片 id', 'Card id'), 'cardId'),
+              (tr('笔记 id', 'Note id'), 'noteId'),
+            ]
+          : <(String, String)>[
+              (tr('排序字段', 'Sort field'), 'sortField'),
+              (tr('笔记类型', 'Note type'), 'noteType'),
+              (tr('牌组', 'Deck'), 'deck'),
+              (tr('卡数', 'Cards'), 'cards'),
+              (tr('标签', 'Tags'), 'tags'),
+              (tr('笔记 id', 'Note id'), 'noteId'),
+            ],
+      listKey: 'items',
+      empty: cards
+          ? tr('（没有匹配的卡片）', '(no matching cards)')
+          : tr('（没有匹配的笔记）', '(no matching notes)'),
+    ),
+  );
+  return out.toString();
+}
+
+String _renderNote(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final StringBuffer out = StringBuffer()
+    ..writeln('${response['id']} · ${response['noteType']}');
+  final Object? tags = response['tags'];
+  final List<String> marks = <String>[
+    if (response['deletedAt'] != null) tr('已删除', 'deleted'),
+    if (response['pendingDecision'] == true)
+      tr('有待裁决的冲突', 'has a conflict waiting for a decision'),
+    if (tags is List && tags.isNotEmpty)
+      tr('标签：${tags.join(', ')}', 'tags: ${tags.join(', ')}'),
+  ];
+  if (marks.isNotEmpty) out.writeln(marks.join(' · '));
+  final Object? fields = response['fields'];
   if (fields is Map) {
     for (final MapEntry<Object?, Object?> f in fields.entries) {
       out.writeln('  ${f.key}: ${'${f.value}'.replaceAll('\n', ' ')}');
@@ -311,116 +739,86 @@ String _renderNote(Object? data) {
   }
   out.write(
     renderCtlTable(
-      // 这里不给到期天数（`dueDay` 是绝对日序号），只标出按 RWKV 回忆率排队的卡。
-      _withDueCells(data, 'cards', (Map<Object?, Object?> _) => null),
-      const <(String, String)>[
-        ('卡片id', 'id'),
-        ('牌组', 'deck'),
-        ('队列', 'queue'),
-        ('排队', '_due'),
-        ('间隔(天)', 'intervalDays'),
-        ('复习', 'reps'),
-        ('遗忘', 'lapses'),
+      _withDueCells(response, 'cards', tr, (Map<Object?, Object?> _) => null),
+      <(String, String)>[
+        (tr('卡片 id', 'Card id'), 'id'),
+        (tr('牌组', 'Deck'), 'deck'),
+        (tr('队列', 'Queue'), 'queue'),
+        (tr('排队', 'Scheduling'), '_due'),
+        (tr('间隔(天)', 'Interval (days)'), 'intervalDays'),
+        (tr('复习', 'Reviews'), 'reps'),
+        (tr('遗忘', 'Lapses'), 'lapses'),
       ],
       listKey: 'cards',
-      empty: '（没有可见卡片）',
+      empty: tr('（没有可见卡片）', '(no visible cards)'),
     ),
   );
   return out.toString();
 }
 
-// ── stats ────────────────────────────────────────────────────────────
-
-void _configureStats(ArgParser parser) {
-  parser.addOption('deck', help: '只看这个牌组子树（id 或全名）');
-}
-
-CtlRequestSpec _buildStats(CtlCommandContext c) => CtlRequestSpec.get(
-  '$_root/stats',
-  query: <String, String>{
-    if (c.option('deck') != null) 'deck': c.option('deck')!,
-  },
-);
-
-String _pct(Object? v) => v is num ? '${(v * 100).toStringAsFixed(1)}%' : '—';
-
-String _renderStats(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final Map<Object?, Object?> today = data['today'] as Map? ?? const {};
-  final Map<Object?, Object?> due = data['due'] as Map? ?? const {};
-  final Map<Object?, Object?> cards = data['cards'] as Map? ?? const {};
-  final Map<Object?, Object?> ret = data['retention30d'] as Map? ?? const {};
-  final Map<Object?, Object?> streak = data['streak'] as Map? ?? const {};
-  return <String>[
-    if (data['deck'] != null) '牌组：${data['deck']}',
-    '今天：复习 ${today['reviews']} 次 · 答对率 ${_pct(today['correctRate'])} · '
-        '重来 ${today['again']} / 困难 ${today['hard']} / 良好 ${today['good']} / 简单 ${today['easy']}',
-    '到期：今天 ${due['today']} · 明天 ${due['tomorrow']} · 逾期 ${due['overdue']} · 7 天内 ${due['next7Days']}',
-    '卡片：新 ${cards['new']} · 学习中 ${cards['learning']} · 重学 ${cards['relearning']} · '
-        '年轻 ${cards['young']} · 成熟 ${cards['mature']} · 暂停 ${cards['suspended']} · 共 ${cards['total']}',
-    '30 天真实保留率：${_pct(ret['rate'])}（年轻 ${_pct(ret['young'])} · 成熟 ${_pct(ret['mature'])} · ${ret['reviews']} 次）'
-        ' · 期望保留率 ${_pct(data['desiredRetention'])}',
-    '连续学习：${streak['current']} 天（最长 ${streak['longest']} 天）',
-  ].join('\n');
-}
-
-// ── retained（旧版本保留副本，D32） ──────────────────────────────────
-
-CtlRequestSpec _buildRetained(CtlCommandContext c) =>
-    const CtlRequestSpec.get('$_root/retained');
-
-String _renderRetained(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final Object? copy = data['copy'];
-  if (copy != 'sealed') {
-    return copy == 'tombstone' ? '保留副本已删除（原位是墓碑）' : '没有旧版本保留副本';
+String _renderStats(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final StringBuffer out = StringBuffer();
+  final Map<Object?, Object?> today = response['today'] as Map? ?? const {};
+  final Map<Object?, Object?> due = response['due'] as Map? ?? const {};
+  final Map<Object?, Object?> cards = response['cards'] as Map? ?? const {};
+  final Map<Object?, Object?> ret =
+      response['retention30d'] as Map? ?? const {};
+  final Map<Object?, Object?> streak = response['streak'] as Map? ?? const {};
+  if (response['deck'] != null) {
+    out.writeln(tr('牌组：${response['deck']}', 'Deck: ${response['deck']}'));
   }
-  final Object? due = data['dueAtMs'];
-  final Object? error = data['error'];
-  return <String>[
-    '旧版本保留副本：${data['bytes']} 字节',
-    due is int
-        ? '到期：${DateTime.fromMillisecondsSinceEpoch(due).toLocal()}（到期后下次开库时自动删除）'
-        : '不会自动到期（删除前一直保留）',
-    if (error is String && error.isNotEmpty) '自动删除没做成：$error',
-  ].join('\n');
+  out
+    ..writeln(
+      tr(
+        '今天：复习 ${today['reviews']} 次 · 答对率 ${_pct(today['correctRate'])} · '
+            '重来 ${today['again']} / 困难 ${today['hard']} / 良好 ${today['good']} / 简单 ${today['easy']}',
+        'Today: ${today['reviews']} reviews · ${_pct(today['correctRate'])} correct · '
+            'again ${today['again']} / hard ${today['hard']} / good ${today['good']} / easy ${today['easy']}',
+      ),
+    )
+    ..writeln(
+      tr(
+        '到期：今天 ${due['today']} · 明天 ${due['tomorrow']} · 逾期 ${due['overdue']} · 7 天内 ${due['next7Days']}',
+        'Due: today ${due['today']} · tomorrow ${due['tomorrow']} · overdue ${due['overdue']} · next 7 days ${due['next7Days']}',
+      ),
+    )
+    ..writeln(
+      tr(
+        '卡片：新 ${cards['new']} · 学习中 ${cards['learning']} · 重学 ${cards['relearning']} · '
+            '年轻 ${cards['young']} · 成熟 ${cards['mature']} · 暂停 ${cards['suspended']} · 共 ${cards['total']}',
+        'Cards: new ${cards['new']} · learning ${cards['learning']} · relearning ${cards['relearning']} · '
+            'young ${cards['young']} · mature ${cards['mature']} · suspended ${cards['suspended']} · total ${cards['total']}',
+      ),
+    )
+    ..writeln(
+      tr(
+        '30 天真实保留率：${_pct(ret['rate'])}（年轻 ${_pct(ret['young'])} · 成熟 ${_pct(ret['mature'])} · ${ret['reviews']} 次）'
+            ' · 期望保留率 ${_pct(response['desiredRetention'])}',
+        '30-day true retention: ${_pct(ret['rate'])} (young ${_pct(ret['young'])} · mature ${_pct(ret['mature'])} · ${ret['reviews']} reviews)'
+            ' · desired retention ${_pct(response['desiredRetention'])}',
+      ),
+    )
+    ..write(
+      tr(
+        '连续学习：${streak['current']} 天（最长 ${streak['longest']} 天）',
+        'Streak: ${streak['current']} days (longest ${streak['longest']})',
+      ),
+    );
+  return out.toString();
 }
 
-CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) {
-  if (!c.flag('yes')) {
-    throw const CtlUsageError('删除旧版本保留副本不可撤销（之后不能再退回旧版本），确认请加 --yes');
-  }
-  return const CtlRequestSpec.post(
-    '$_root/retained/delete',
-    body: <String, Object?>{'confirm': true},
-  );
-}
-
-String _renderRetainedDelete(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  if (data['deleted'] == true) {
-    return '已删除保留副本，释放 ${data['freedBytes']} 字节';
-  }
-  final Object? reason = data['reason'];
-  return reason is String && reason.isNotEmpty ? '没有删除：$reason' : '没有可删除的保留副本';
-}
-
-// ── conflicts ────────────────────────────────────────────────────────
-
-CtlRequestSpec _buildConflicts(CtlCommandContext c) =>
-    const CtlRequestSpec.get('$_root/conflicts');
-
-String _renderConflicts(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
+String _renderConflicts(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
   final List<String> parts = <String>[];
-  final Object? held = data['held'];
+  final Object? held = response['held'];
   if (held is List && held.isNotEmpty) {
     parts.add(
-      '被扣住的删除（srs conflict-delete / conflict-keep <id>）：\n'
-      '${renderCtlTable(held, const <(String, String)>[('条目', 'label'), ('类型', 'kind'), ('并发修改', 'others'), ('id', 'id')])}',
+      '${tr('被扣住的删除（srs conflict-delete / conflict-keep <id>）：', 'Held deletions (srs conflict-delete / conflict-keep <id>):')}\n'
+      '${renderCtlTable(held, <(String, String)>[(tr('条目', 'Item'), 'label'), (tr('类型', 'Kind'), 'kind'), (tr('并发修改', 'Concurrent edits'), 'others'), ('id', 'id')])}',
     );
   }
-  final Object? fields = data['fields'];
+  final Object? fields = response['fields'];
   if (fields is List && fields.isNotEmpty) {
     final List<Map<String, Object?>> rows = <Map<String, Object?>>[
       for (final Object? f in fields)
@@ -434,260 +832,198 @@ String _renderConflicts(Object? data) {
           },
     ];
     parts.add(
-      '被覆盖的设置 / 标志（srs conflict-resolve <kind> <entity> <key> --keep current|replaced）：\n'
-      '${renderCtlTable(rows, const <(String, String)>[('条目', 'label'), ('键', 'key'), ('当前', 'current'), ('被覆盖', 'replaced'), ('参数', 'target')])}',
+      '${tr('被覆盖的设置 / 标志（srs conflict-resolve <kind> <entity> <key> --keep current|replaced）：', 'Overwritten settings / flags (srs conflict-resolve <kind> <entity> <key> --keep current|replaced):')}\n'
+      '${renderCtlTable(rows, <(String, String)>[(tr('条目', 'Item'), 'label'), (tr('键', 'Key'), 'key'), (tr('当前', 'Current'), 'current'), (tr('被覆盖', 'Replaced'), 'replaced'), (tr('参数', 'Arguments'), 'target')])}',
     );
   }
-  final Object? pending = data['pendingNotes'];
+  final Object? pending = response['pendingNotes'];
   if (pending is List && pending.isNotEmpty) {
     parts.add(
-      '待裁决的笔记（在 app 的笔记编辑页里处理）：\n'
-      '${renderCtlTable(pending, const <(String, String)>[('笔记', 'label'), ('原因', 'reason'), ('id', 'id')])}',
+      '${tr('待裁决的笔记（在 app 的笔记编辑页里处理）：', 'Notes waiting for a decision (resolve them in the app\'s note editor):')}\n'
+      '${renderCtlTable(pending, <(String, String)>[(tr('笔记', 'Note'), 'label'), (tr('原因', 'Reason'), 'reason'), ('id', 'id')])}',
     );
   }
-  final Object? dups = data['duplicates'];
+  final Object? dups = response['duplicates'];
   if (dups is List && dups.isNotEmpty) {
-    final StringBuffer out = StringBuffer(
-      '疑似重复（srs merge <保留id> <并入id...> / srs not-duplicate <id...>）：',
+    final StringBuffer text = StringBuffer(
+      tr(
+        '疑似重复（srs merge <保留 id> <并入 id...> / srs not-duplicate <id...>）：',
+        'Likely duplicates (srs merge <kept id> <absorbed id...> / srs not-duplicate <id...>):',
+      ),
     );
     for (final Object? g in dups) {
       if (g is! Map || g['notes'] is! List) continue;
-      out.write('\n- ');
-      out.write(
+      text.write('\n- ');
+      text.write(
         <String>[
           for (final Object? n in g['notes']! as List<Object?>)
-            if (n is Map) '${n['label']}（${n['id']}，复习 ${n['reviews']} 次）',
+            if (n is Map)
+              tr(
+                '${n['label']}（${n['id']}，复习 ${n['reviews']} 次）',
+                '${n['label']} (${n['id']}, ${n['reviews']} reviews)',
+              ),
         ].join(' / '),
       );
     }
-    parts.add(out.toString());
+    parts.add(text.toString());
   }
-  return parts.isEmpty ? '没有冲突' : parts.join('\n\n');
+  return parts.isEmpty ? tr('没有冲突', 'No conflicts') : parts.join('\n\n');
 }
 
-void _configureYes(ArgParser parser) {
-  parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认（这一步不能撤销）');
-}
-
-CtlRequestSpec _buildHeldDelete(CtlCommandContext c) => CtlRequestSpec.post(
-  '$_root/conflicts/held/${_seg(c.positional(0, '冲突id'))}/delete',
-);
-
-CtlRequestSpec _buildHeldKeep(CtlCommandContext c) {
-  final String id = c.positional(0, '冲突id');
-  if (!c.flag('yes')) {
-    throw const CtlUsageError('「保留」会让另一台设备的删除作废、冲突不再出现，确认请加 --yes');
+String _renderRetained(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final Object? copy = response['copy'];
+  if (copy != 'sealed') {
+    return switch (copy) {
+      'tombstone' => tr(
+        '保留副本已删除（原位是墓碑）',
+        'The retained copy has been deleted (a tombstone is in its place)',
+      ),
+      // BUG-5079：保留副本坏了，退回旧版本这条路没了；新库不受影响。
+      'unreadable' => tr(
+        '旧版本保留副本已损坏（不是可读的 SQLite 文件），不能再用它退回旧版本；当前复习库不受影响',
+        'The old-version retained copy is damaged (not a readable SQLite file) and can no longer be used to go back to the old version; the current review library is not affected',
+      ),
+      _ => tr('没有旧版本保留副本', 'No old-version retained copy'),
+    };
   }
-  return CtlRequestSpec.post(
-    '$_root/conflicts/held/${_seg(id)}/keep',
-    body: const <String, Object?>{'confirm': true},
+  final StringBuffer out = StringBuffer();
+  final Object? bytes = response['bytes'];
+  final Object? due = response['dueAtMs'];
+  out.writeln(
+    tr('旧版本保留副本：$bytes 字节', 'Old-version retained copy: $bytes bytes'),
   );
-}
-
-String _renderHeld(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  return data['deleted'] == true
-      ? '已按删除处理：${data['entityKind']} ${data['entity']}'
-      : '已保留：${data['entityKind']} ${data['entity']}';
-}
-
-void _configureResolve(ArgParser parser) {
-  parser.addOption(
-    'keep',
-    allowed: const <String>['current', 'replaced'],
-    help: 'current = 确认当前生效的值；replaced = 改回被覆盖的值',
+  out.write(
+    due is int
+        ? tr(
+            '到期：${DateTime.fromMillisecondsSinceEpoch(due).toLocal()}（到期后下次开库时自动删除）',
+            'Due: ${DateTime.fromMillisecondsSinceEpoch(due).toLocal()} (deleted automatically at the next library open after that)',
+          )
+        : tr(
+            '不会自动到期（删除前一直保留）',
+            'Never expires on its own (kept until deleted)',
+          ),
   );
-}
-
-CtlRequestSpec _buildResolve(CtlCommandContext c) {
-  final String kind = c.positional(0, 'kind');
-  if (!kSrsEntityKinds.contains(kind)) {
-    throw CtlUsageError('kind 只能是 ${kSrsEntityKinds.join(' / ')}：$kind');
-  }
-  final String entity = c.positional(1, 'entity');
-  final String key = c.positional(2, 'key');
-  final String? keep = c.option('keep');
-  if (keep == null) throw const CtlUsageError('缺少 --keep current|replaced');
-  return CtlRequestSpec.post(
-    '$_root/conflicts/fields/resolve',
-    body: <String, Object?>{
-      'kind': kind,
-      'entity': entity,
-      'key': key,
-      'keep': keep,
-    },
-  );
-}
-
-String _renderResolve(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  return '${data['kind']} ${data['entity']} ${data['key']} = ${data['value']}'
-      '${data['keep'] == 'replaced' ? '（已改回被覆盖的值）' : '（已确认当前值）'}';
-}
-
-// ── merge / not-duplicate ────────────────────────────────────────────
-
-CtlRequestSpec _buildMerge(CtlCommandContext c) {
-  final String keep = c.positional(0, '保留noteId');
-  final List<String> absorb = <String>[
-    for (final String id in c.rest.skip(1))
-      if (id.trim().isNotEmpty && id.trim() != keep) id.trim(),
-  ];
-  if (absorb.isEmpty) throw const CtlUsageError('缺少要并入的笔记 <并入noteId...>');
-  return CtlRequestSpec.post(
-    '$_root/duplicates/merge',
-    body: <String, Object?>{'keep': keep, 'absorb': absorb},
-  );
-}
-
-String _renderMerge(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final Object? absorbed = data['absorbed'];
-  return '已把 ${absorbed is List ? absorbed.join(', ') : absorbed} 并进 ${data['keep']}：'
-      '${data['linkedCards']} 张卡的复习历史已合并'
-      '${(data['unmatchedCards'] as num? ?? 0) > 0 ? '，${data['unmatchedCards']} 张卡没有对应模板（随笔记删除，历史仍在时间线里）' : ''}';
-}
-
-CtlRequestSpec _buildDismiss(CtlCommandContext c) {
-  final List<String> notes = <String>{
-    for (final String id in c.rest)
-      if (id.trim().isNotEmpty) id.trim(),
-  }.toList();
-  if (notes.length < 2) {
-    throw const CtlUsageError('至少给两条笔记 <noteId> <noteId...>');
-  }
-  return CtlRequestSpec.post(
-    '$_root/duplicates/dismiss',
-    body: <String, Object?>{'notes': notes},
-  );
-}
-
-String _renderDismiss(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final Object? notes = data['dismissed'];
-  return '已标记不是重复：${notes is List ? notes.join(', ') : notes}';
-}
-
-// ── 批量改笔记 ───────────────────────────────────────────────────────
-
-void _configureNoteBatch(ArgParser parser) {
-  parser
-    ..addMultiOption('note', help: '要改的笔记 id（可重复；与 --q 二选一）')
-    ..addOption('q', help: '用搜索选笔记（Anki 搜索语法，同 srs notes）')
-    ..addOption('field', help: '与 --q 连用：只选这个字段包含查询文本的笔记')
-    ..addOption('deck', help: '与 --q 连用：只选这个牌组（全名，含子牌组）')
-    ..addFlag('dry-run', negatable: false, help: '只预演：条数、跳过的笔记与改动样例，不写入');
-}
-
-void _configureSetField(ArgParser parser) {
-  _configureNoteBatch(parser);
-  parser.addOption('value', help: '新值（可含 HTML）；省略 = 清空');
-}
-
-void _configureFindReplace(ArgParser parser) {
-  _configureNoteBatch(parser);
-  parser
-    ..addOption('in-field', help: '只在这个字段里替换（缺省所有字段）')
-    ..addFlag('regex', negatable: false, help: '<查找> 是正则')
-    ..addFlag('ignore-case', negatable: false, help: '不区分大小写');
-}
-
-/// 目标与预演参数 → body。没给 --note 也没给 --q / --field / --deck 时报用法错（不允许改全库）。
-Map<String, Object?> _noteBatchBody(CtlCommandContext c) {
-  final List<String> notes = <String>[
-    for (final String id in c.multiOption('note'))
-      if (id.trim().isNotEmpty) id.trim(),
-  ];
-  final String? q = c.option('q');
-  final String? field = c.option('field');
-  final String? deck = c.option('deck');
-  if (notes.isEmpty && q == null && deck == null) {
-    throw const CtlUsageError('用 --note <id> 或 --q <查询> / --deck 指定要改的笔记');
-  }
-  if (field != null && q == null) {
-    throw const CtlUsageError('--field 需要和 --q 一起用');
-  }
-  return <String, Object?>{
-    if (notes.isNotEmpty) 'notes': notes,
-    'q': ?q,
-    'field': ?field,
-    'deck': ?deck,
-    if (c.flag('dry-run')) 'dryRun': true,
-  };
-}
-
-/// 批量改笔记：真改经操作目录（`/api/admin/ops/call`，op id = `srs.notes.<wire>`）调，与 AI 助手同一条
-/// 执行路径——执行后撤销载荷记进操作记录（结果里带 [kCtlOpsUndoActionIdKey]），`fushi_cli ai undo <id>`
-/// 或 app 的操作记录页可撤销。预演不写入、不留记录，直接打 `notes/batch/<wire>` 路由。
-CtlRequestSpec _noteBatchCall(String wire, Map<String, Object?> args) =>
-    args['dryRun'] == true
-    ? CtlRequestSpec.post('$_root/notes/batch/$wire', body: args)
-    : CtlRequestSpec.post(
-        kCtlOpsCallPath,
-        body: <String, Object?>{'id': 'srs.notes.$wire', 'args': args},
+  final Object? error = response['error'];
+  if (error is String && error.isNotEmpty) {
+    out
+      ..writeln()
+      ..write(
+        tr('自动删除没做成：$error', 'Automatic deletion did not happen: $error'),
       );
-
-CtlRequestSpec _buildCardType(CtlCommandContext c) {
-  final String type = c.positional(0, '卡型');
-  if (!kSrsCardTypes.contains(type)) {
-    throw CtlUsageError('卡型只能是 ${kSrsCardTypes.join(' / ')}：$type');
   }
-  return _noteBatchCall('card-type', <String, Object?>{
-    'type': type,
-    ..._noteBatchBody(c),
-  });
+  return out.toString();
 }
 
-CtlRequestSpec _buildSetField(CtlCommandContext c) =>
-    _noteBatchCall('set-field', <String, Object?>{
-      'targetField': c.positional(0, '字段名'),
-      // 原样传（不 trim）：值里的空白有意义。
-      'value': c.args['value'] as String? ?? '',
-      ..._noteBatchBody(c),
-    });
-
-CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
-  final String find = c.positional(0, '查找');
-  if (c.rest.length < 2) throw const CtlUsageError('缺少参数 <替换为>（替换成空串写 ""）');
-  return _noteBatchCall('find-replace', <String, Object?>{
-    'find': find,
-    'replace': c.rest[1],
-    'targetField': ?c.option('in-field'),
-    if (c.flag('regex')) 'regex': true,
-    if (c.flag('ignore-case')) 'caseSensitive': false,
-    ..._noteBatchBody(c),
-  });
+String _renderRetainedDelete(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  if (response['deleted'] == true) {
+    return tr(
+      '已删除保留副本，释放 ${response['freedBytes']} 字节',
+      'Retained copy deleted, ${response['freedBytes']} bytes freed',
+    );
+  }
+  final Object? reason = response['reason'];
+  return reason is String && reason.isNotEmpty
+      ? tr('没有删除：$reason', 'Nothing deleted: $reason')
+      : tr('没有可删除的保留副本', 'No retained copy to delete');
 }
 
-String _renderNoteBatch(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  final bool dryRun = data['dryRun'] == true;
-  final Object? actionId = data[kCtlOpsUndoActionIdKey];
-  final num changedNotes = data['notes'] as num? ?? 0;
-  final String undoHint = actionId != null && changedNotes > 0
-      ? '；撤销：fushi_cli ai undo $actionId'
-      : '';
-  final StringBuffer out = StringBuffer(
-    dryRun
-        ? '预演：将修改 ${data['notes']} 条笔记（${data['fieldChanges']} 个字段）'
-        : '已修改 ${data['notes']} 条笔记（${data['fieldChanges']} 个字段$undoHint）',
+String _renderHeld(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  if (response['alreadyResolved'] == true) {
+    return tr('冲突已处理，本次没有改动', 'Already resolved. No change made.');
+  }
+  final String what = '${response['entityKind']} ${response['entity']}';
+  return response['deleted'] == true
+      ? tr('已按删除处理：$what', 'Deleted: $what')
+      : tr('已保留：$what', 'Kept: $what');
+}
+
+String _renderResolve(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final String what =
+      '${response['kind']} ${response['entity']} ${response['key']} = ${response['value']}';
+  return response['keep'] == 'replaced'
+      ? tr('$what（已改回被覆盖的值）', '$what (restored the overwritten value)')
+      : tr('$what（已确认当前值）', '$what (confirmed the current value)');
+}
+
+String _renderMerge(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final Object? absorbed = response['absorbed'];
+  final String ids = absorbed is List ? absorbed.join(', ') : '$absorbed';
+  final num unmatched = response['unmatchedCards'] as num? ?? 0;
+  return tr(
+    '已把 $ids 并进 ${response['keep']}：${response['linkedCards']} 张卡的复习历史已合并'
+        '${unmatched > 0 ? '，$unmatched 张卡没有对应模板（随笔记删除，历史仍在时间线里）' : ''}',
+    'Merged $ids into ${response['keep']}: review history of ${response['linkedCards']} card(s) joined'
+        '${unmatched > 0 ? ', $unmatched card(s) had no matching template (deleted with the note; their history stays in the timeline)' : ''}',
   );
-  final num conflicts = data['conflicts'] as num? ?? 0;
-  if (conflicts > 0) out.write('，$conflicts 条笔记在此期间被别处改过、保留未动');
-  final num skipped = data['skipped'] as num? ?? 0;
-  if (skipped > 0) out.write('，$skipped 条笔记的类型没有所需字段、已跳过');
-  final num unchanged = data['unchanged'] as num? ?? 0;
-  if (unchanged > 0) out.write('，$unchanged 条本来就是目标值');
-  final Object? sample = data['sample'];
+}
+
+String _renderDismiss(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final Object? notes = response['dismissed'];
+  final String ids = notes is List ? notes.join(', ') : '$notes';
+  return tr('已标记不是重复：$ids', 'Marked as not duplicates: $ids');
+}
+
+String _renderNoteBatch(Object? response, CtlTranslate tr) {
+  if (response is! Map) return renderCtlJson(response);
+  final Object? actionId = response[kCtlOpsUndoActionIdKey];
+  final String undoHint =
+      actionId != null && (response['notes'] as num? ?? 0) > 0
+      ? tr(
+          '；撤销：fushi_cli ai undo $actionId',
+          ' (undo with fushi_cli ai undo $actionId)',
+        )
+      : '';
+  final StringBuffer text = StringBuffer(
+    response['dryRun'] == true
+        ? tr(
+            '预演：将修改 ${response['notes']} 条笔记（${response['fieldChanges']} 个字段）',
+            'Preview: would change ${response['notes']} note(s) (${response['fieldChanges']} field(s))',
+          )
+        : tr(
+            '已修改 ${response['notes']} 条笔记（${response['fieldChanges']} 个字段$undoHint）',
+            'Changed ${response['notes']} note(s) (${response['fieldChanges']} field(s))$undoHint',
+          ),
+  );
+  final num conflicts = response['conflicts'] as num? ?? 0;
+  if (conflicts > 0) {
+    text.write(
+      tr(
+        '，$conflicts 条笔记在此期间被别处改过、保留未动',
+        ', $conflicts note(s) were edited elsewhere meanwhile and left alone',
+      ),
+    );
+  }
+  final num skipped = response['skipped'] as num? ?? 0;
+  if (skipped > 0) {
+    text.write(
+      tr(
+        '，$skipped 条笔记的类型没有所需字段、已跳过',
+        ', $skipped note(s) skipped (their type lacks the field)',
+      ),
+    );
+  }
+  final num unchanged = response['unchanged'] as num? ?? 0;
+  if (unchanged > 0) {
+    text.write(
+      tr('，$unchanged 条本来就是目标值', ', $unchanged already had the target value'),
+    );
+  }
+  final Object? sample = response['sample'];
   if (sample is List && sample.isNotEmpty) {
-    out.write('\n样例：');
+    text.write(tr('\n样例：', '\nSample:'));
     for (final Object? row in sample) {
       if (row is! Map) continue;
-      out.write(
+      text.write(
         '\n  ${row['note']}  ${row['field']}: '
         '${jsonLine(row['before'])} → ${jsonLine(row['after'])}',
       );
     }
   }
-  return out.toString();
+  return text.toString();
 }
