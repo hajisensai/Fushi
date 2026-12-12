@@ -152,7 +152,12 @@ void main() {
       expect(card, contains('context, "dictmedia", OnMediaRequest'));
       // Page-controlled URL: never serve outside the assets folder.
       expect(card, contains('realpath((assets_root_ + "/" + relative)'));
-      expect(card, contains('g_ascii_strcasecmp(scheme.c_str(), "dictmedia")'));
+      // Content-Type comes from Dart (getMedia reply / prepare manifest).
+      expect(
+        card,
+        contains('[request](GBytes* data, const char* content_type)'),
+      );
+      expect(card, contains('asset_content_types_.find('));
     });
 
     test(

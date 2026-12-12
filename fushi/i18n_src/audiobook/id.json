@@ -16,6 +16,8 @@
   "audiobook_export_clip": "Ekspor video klip",
   "audiobook_export_clip_failed": "Ekspor klip gagal",
   "audiobook_export_clip_in_progress": "Mengekspor klip…",
+  "audiobook_export_clip_needs_webview2": "Clip export needs the Microsoft Edge WebView2 Runtime, which isn't installed. Install it and try again.",
+  "audiobook_export_clip_needs_wpe": "Clip export needs the WPE WebKit runtime, which isn't available. Install WPE WebKit 2.x (Debian/Ubuntu: libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1; Fedora/Arch: wpewebkit) and restart.",
   "audiobook_export_clip_no_selection": "Pilih teks terlebih dahulu untuk mengekspor klip",
   "audiobook_export_clip_no_text": "Pilihan ini tidak memiliki teks untuk dirender",
   "audiobook_export_clip_saved": "Klip tersimpan",

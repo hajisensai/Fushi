@@ -1679,6 +1679,38 @@ window.fushiSelection = {
       this.isSpaceDelimitedLetter(text[index - 1]) &&
       this.isSpaceDelimitedLetter(text[index + 1]);
   },
+  // 缩写句点：词典把缩写连点一起收成词头（Ph.D. / U.S. / e.g. / Calif.），而 `.` 在
+  // scanDelimiters 里，前向扫描一撞上就 break，点 Ph.D. 的 P 只查到 "Ph"。同 Yomitan：不破坏
+  // 原文，紧贴在空格分词类字母后的 `.` 扫进查询串，交给引擎由长到短试（`Calif.` 命中词头
+  // Calif.，`dog.` 落到 dog）。[scanned] 是已扫入的查询串、[node] 的 [index] 处是 `.`：
+  //   'continue' —— 右侧也是这类字母（Ph.D 的 D、e.g 的 g）：词内的点，接着扫；
+  //   'end'      —— 右侧不是：收尾的那一个点，扫进来后停下（不粘下一句）；
+  //   null       —— 左侧不是这类字母（3.14 / 日文后的 . / 连续的点）：照旧是终点。
+  // 右侧取扫描模型里的下一个字（[scanCharAfter]），点落在文本节点末尾时看续扫会接上的下一
+  // 节点（Ph.<b>D.</b>）。字母集是 [spaceDelimitedLetterPattern]，与 packages/fushi_dictionary
+  // lookup_text.dart 的 spaceDelimitedLetterClass 逐字相同（守卫
+  // test/lookup/space_delimited_letter_parity_test.dart）；normalizeLookupTerm 只看左侧——
+  // 句尾之后没有字，等同右侧不是字母。与 popup/selection.js 的同名谓词一致。
+  abbreviationPeriodAt: function(scanned, node, index, container) {
+      if (node.textContent[index] !== '.' || !this.isSpaceDelimitedLetter(scanned[scanned.length - 1])) return null;
+      return this.isSpaceDelimitedLetter(this.scanCharAfter(node, index, container)) ? 'continue' : 'end';
+  },
+  // 扫描模型里紧跟在 [node] 的 [index] 处之后的那个字：同一节点内就是下一个字；[index] 是
+  // 节点最后一个字时，按 selectFromPosition 的续扫规则取下一个文本节点的首字（跳过空节点）。
+  // 两节点之间夹着被跳过的空白节点（BUG-1773 / 3453 的词间缝）时右侧是空格。没有下一个字 =
+  // undefined。
+  scanCharAfter: function(node, index, container) {
+    var content = node.textContent;
+    if (index + 1 < content.length) return content[index + 1];
+    var walker = this.createWalker(container);
+    walker.currentNode = node;
+    var prev = node;
+    for (var next = walker.nextNode(); next; prev = next, next = walker.nextNode()) {
+      if (this.hasSkippedWhitespaceBetween(prev, next)) return ' ';
+      if (next.textContent.length > 0) return next.textContent[0];
+    }
+    return undefined;
+  },
   // BUG-4622：OCR 每个字格是独立文本节点，词内撇号的两侧字母可能在相邻字格。
   // 只在同一 OCR 块内补齐上下文，再复用小说的字符判据；空白缝、块界仍然阻断。
   // 不改变词首回退：小说点击 l'homme 的 h 也从 homme 开始，漫画保持同一语义。
@@ -3230,6 +3262,7 @@ window.fushiSelection = {
     var scanNode = startNode;
     var scanOffset = startOffset;
     var ranges = [];
+    var endedOnAbbreviationPeriod = false;
     walker.currentNode = scanNode;
     while (text.length < maxLength && scanNode) {
       var content = scanNode.textContent;
@@ -3241,6 +3274,15 @@ window.fushiSelection = {
           text += char;
           scanOffset++;
           continue;
+        }
+        // 缩写句点先于终点判定扫进来（Ph.D. 不被截成 Ph）。
+        var period = this.abbreviationPeriodAt(text, scanNode, scanOffset, container);
+        if (period) {
+          text += char;
+          scanOffset++;
+          if (period === 'continue') continue;
+          endedOnAbbreviationPeriod = true;
+          break;
         }
         if (this.isScanStop(char)) break;
         // BUG-1773：空白只当**同一文本节点内**的词间连接符跨过去，且只跨一个：
@@ -3259,7 +3301,8 @@ window.fushiSelection = {
         scanOffset++;
       }
       if (scanOffset > start) ranges.push({ node: scanNode, start: start, end: scanOffset });
-      if (scanOffset < content.length || text.length >= maxLength) break;
+      if (endedOnAbbreviationPeriod || scanOffset < content.length ||
+          text.length >= maxLength) break;
       var scannedNode = scanNode;
       scanNode = walker.nextNode();
       scanOffset = 0;

@@ -180,6 +180,9 @@ class FlutterWindow : public Win32Window,
       global_lookup_channel_;
   std::unique_ptr<GlobalLookupWindow> global_lookup_window_;
   void RegisterGlobalLookupChannel();
+  // 两个 GlobalLookupWindow 实例共用的 image:// / dictmedia:// / 词条取回解析器：
+  // 反向调 Dart 的 getMedia，回包里字节与 Content-Type 一起拿（类型只由 Dart 定）。
+  GlobalLookupWindow::MediaResolver MakeGlobalLookupMediaResolver();
 
   // v14 游戏内查词：**第二个** GlobalLookupWindow 实例，专门给 KiriKiri 游戏内那张卡片
   // 出像素。为什么不复用 global_lookup_window_：它是会真的显示在屏幕上的浮窗，借它

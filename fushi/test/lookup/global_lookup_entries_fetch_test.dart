@@ -123,6 +123,13 @@ void main() {
       );
       expect(native, contains('!is_image && !is_dictmedia && !is_entries'));
       expect(native, contains('Access-Control-Allow-Origin: *'));
+      // JSON 类型由 Dart 随字节下发（review-overlay-mime-single-source）。
+      expect(
+        controller,
+        contains(
+          "OverlayResourceReply(data: entries, mime: 'application/json')",
+        ),
+      );
     });
 
     // BUG-4939：判据 [GlobalLookupEntriesStore.globalLookupEntriesFetchSupported]
@@ -143,7 +150,7 @@ void main() {
 
     test('媒体解析先查词条取回，渲染后只留在栈帧的字节', () {
       final int resolve = controller.indexOf(
-        'Future<Uint8List> _resolveMedia(String url) async {',
+        'Future<OverlayResourceReply?> _resolveMedia(String url) async {',
       );
       expect(resolve, isNonNegative);
       expect(

@@ -794,6 +794,33 @@ void BindRouteContext(GlobalLookupWindow* window,
                           Int64FromValue(args, "lookupEpoch", 0));
 }
 
+// Decodes Dart's `getMedia` reply (fushi/lib/src/lookup/overlay_resource_reply
+// .dart OverlayResourceReply.toWire): {data: Uint8List, contentType: String},
+// or null when Dart has nothing to serve. Anything else decodes to an empty
+// reply (404): the Content-Type has exactly one source, Dart.
+GlobalLookupWindow::MediaReply DecodeGlobalLookupMediaReply(
+    const flutter::EncodableValue* value) {
+  GlobalLookupWindow::MediaReply reply;
+  const auto* map =
+      value != nullptr ? std::get_if<flutter::EncodableMap>(value) : nullptr;
+  if (map == nullptr) {
+    return reply;
+  }
+  const auto data = map->find(flutter::EncodableValue("data"));
+  const auto type = map->find(flutter::EncodableValue("contentType"));
+  if (data == map->end() || type == map->end()) {
+    return reply;
+  }
+  const auto* bytes = std::get_if<std::vector<uint8_t>>(&data->second);
+  const auto* content_type = std::get_if<std::string>(&type->second);
+  if (bytes == nullptr || content_type == nullptr) {
+    return reply;
+  }
+  reply.bytes = *bytes;
+  reply.content_type = *content_type;
+  return reply;
+}
+
 std::unique_ptr<flutter::EncodableValue> RoutedPayloadEnvelope(
     const std::string& payload,
     const GlobalLookupWindow::RouteContext& route) {
@@ -3139,29 +3166,7 @@ GlobalLookupWindow* FlutterWindow::EnsureGalLookupCardWindow() {
 
   // 外字（image://）走与主浮窗同一个 Dart 处理器：卡片内容本来就是同一份 popup.html，
   // 没有理由让它有第二套资源解析语义。
-  gal_lookup_card_window_->SetMediaResolver(
-      [this](const std::string& url,
-             std::function<void(std::vector<uint8_t>)> respond) {
-        auto args = std::make_unique<flutter::EncodableValue>(
-            flutter::EncodableMap{
-                {flutter::EncodableValue("url"), flutter::EncodableValue(url)}});
-        auto result = std::make_unique<
-            flutter::MethodResultFunctions<flutter::EncodableValue>>(
-            [respond](const flutter::EncodableValue* ok) {
-              std::vector<uint8_t> bytes;
-              if (ok != nullptr) {
-                if (const auto* b = std::get_if<std::vector<uint8_t>>(ok)) {
-                  bytes = *b;
-                }
-              }
-              respond(std::move(bytes));
-            },
-            [respond](const std::string&, const std::string&,
-                      const flutter::EncodableValue*) { respond({}); },
-            [respond]() { respond({}); });
-        global_lookup_channel_->InvokeMethod("getMedia", std::move(args),
-                                             std::move(result));
-      });
+  gal_lookup_card_window_->SetMediaResolver(MakeGlobalLookupMediaResolver());
 
   // The embedded card reuses the complete Fushi popup, not just its pixels.
   // Route its JS bridge through the same Dart controller so audio, mining,
@@ -3194,6 +3199,28 @@ GlobalLookupWindow* FlutterWindow::EnsureGalLookupCardWindow() {
   return gal_lookup_card_window_.get();
 }
 
+GlobalLookupWindow::MediaResolver
+FlutterWindow::MakeGlobalLookupMediaResolver() {
+  // Asynchronous: the reply is delivered on this (platform) thread, so the
+  // WebView2 deferral is completed inside the InvokeMethod result without
+  // blocking the message loop.
+  return [this](const std::string& url,
+                std::function<void(GlobalLookupWindow::MediaReply)> respond) {
+    auto args = std::make_unique<flutter::EncodableValue>(flutter::EncodableMap{
+        {flutter::EncodableValue("url"), flutter::EncodableValue(url)}});
+    auto result = std::make_unique<
+        flutter::MethodResultFunctions<flutter::EncodableValue>>(
+        [respond](const flutter::EncodableValue* ok) {
+          respond(DecodeGlobalLookupMediaReply(ok));
+        },
+        [respond](const std::string&, const std::string&,
+                  const flutter::EncodableValue*) { respond({}); },
+        [respond]() { respond({}); });
+    global_lookup_channel_->InvokeMethod("getMedia", std::move(args),
+                                         std::move(result));
+  };
+}
+
 void FlutterWindow::RegisterGlobalLookupChannel() {
   global_lookup_window_ = std::make_unique<GlobalLookupWindow>();
 
@@ -3203,33 +3230,9 @@ void FlutterWindow::RegisterGlobalLookupChannel() {
           fushi_channels::kGlobalLookup,
           &flutter::StandardMethodCodec::GetInstance());
 
-  // image:// -> ask the main Dart engine for the bytes. Asynchronous: the reply
-  // is delivered on this (platform) thread, so the WebView2 deferral is
-  // completed inside the InvokeMethod result without blocking the message loop.
-  global_lookup_window_->SetMediaResolver(
-      [this](const std::string& url,
-             std::function<void(std::vector<uint8_t>)> respond) {
-        auto args = std::make_unique<flutter::EncodableValue>(
-            flutter::EncodableMap{{flutter::EncodableValue("url"),
-                                   flutter::EncodableValue(url)}});
-        auto result = std::make_unique<
-            flutter::MethodResultFunctions<flutter::EncodableValue>>(
-            [respond](const flutter::EncodableValue* ok) {
-              std::vector<uint8_t> bytes;
-              if (ok != nullptr) {
-                if (const auto* b =
-                        std::get_if<std::vector<uint8_t>>(ok)) {
-                  bytes = *b;
-                }
-              }
-              respond(std::move(bytes));
-            },
-            [respond](const std::string&, const std::string&,
-                      const flutter::EncodableValue*) { respond({}); },
-            [respond]() { respond({}); });
-        global_lookup_channel_->InvokeMethod("getMedia", std::move(args),
-                                             std::move(result));
-      });
+  // image:// / dictmedia:// / entries -> ask the main Dart engine for the bytes
+  // and their Content-Type.
+  global_lookup_window_->SetMediaResolver(MakeGlobalLookupMediaResolver());
 
   // JS postMessage (dismiss / audio handlers) -> Dart.
   global_lookup_window_->SetMessageCallback(

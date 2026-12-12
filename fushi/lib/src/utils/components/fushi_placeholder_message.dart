@@ -141,7 +141,9 @@ class FushiPlaceholderMessage extends StatelessWidget {
     );
     final Duration duration = fushiMotionDuration(context, Durations.long2);
     return Center(
+      // 只是窗口矮时的溢出兜底，不是页面主体：不认祖先的 PrimaryScrollController。
       child: SingleChildScrollView(
+        primary: false,
         padding: EdgeInsets.all(tokens.spacing.page),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -195,7 +197,9 @@ class FushiPlaceholderMessage extends StatelessWidget {
     final TextTheme tt = Theme.of(context).textTheme;
     final Color foreground = color ?? apple.secondaryLabel;
     return Center(
+      // 只是窗口矮时的溢出兜底，不是页面主体：不认祖先的 PrimaryScrollController。
       child: SingleChildScrollView(
+        primary: false,
         padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
