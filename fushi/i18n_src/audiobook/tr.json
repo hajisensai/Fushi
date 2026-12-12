@@ -16,6 +16,8 @@
   "audiobook_export_clip": "Klip videosu dışa aktar",
   "audiobook_export_clip_failed": "Klip dışa aktarma başarısız",
   "audiobook_export_clip_in_progress": "Klip dışa aktarılıyor…",
+  "audiobook_export_clip_needs_webview2": "Clip export needs the Microsoft Edge WebView2 Runtime, which isn't installed. Install it and try again.",
+  "audiobook_export_clip_needs_wpe": "Clip export needs the WPE WebKit runtime, which isn't available. Install WPE WebKit 2.x (Debian/Ubuntu: libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1; Fedora/Arch: wpewebkit) and restart.",
   "audiobook_export_clip_no_selection": "Klip dışa aktarmak için önce metin seçin",
   "audiobook_export_clip_no_text": "Bu seçimde işlenecek metin yok",
   "audiobook_export_clip_saved": "Klip kaydedildi",

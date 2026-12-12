@@ -7,7 +7,9 @@
 // 可见词头重查；卡片上没有拦截器，只能把同一语义烤进导出字节。
 //
 // 判据（rewriteExportedGlossaryAnchors，popup.js）：
-//   - entry:// 与相对路径 → fushi://lookup?word=<encodeURIComponent(基字文本)>
+//   - entry://<键> / bword://<键> → fushi://lookup?word=<encodeURIComponent(键)>（BUG-6136：
+//     MDX 链接指名的是记录的键，与弹窗内 handleGlossaryAnchorClick 同一口径）
+//   - 相对路径 → fushi://lookup?word=<encodeURIComponent(基字文本)>
 //     基字文本 = linkVisibleBaseText(anchor)：剔掉 rt / rp / .ruby-rt / .ruby-reserve，
 //     否则带振假名的「歯が立たない」会被深链成「歯はが立たたない」（用户 10-17 报）
 //   - http(s):// 外链保留
@@ -36,11 +38,13 @@ assert.ok(fnMatch, 'popup.js must define rewriteExportedGlossaryAnchors(root)');
 
 const baseTextMatch = popupSrc.match(/function linkVisibleBaseText\(root\) \{[\s\S]*?\n\}/);
 assert.ok(baseTextMatch, 'popup.js must define linkVisibleBaseText(root)');
+const entryTargetMatch = popupSrc.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/);
+assert.ok(entryTargetMatch, 'popup.js must define dictEntryLinkTarget(href)');
 
 const context = { console, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 } };
 vm.createContext(context);
 vm.runInContext(
-  `${baseTextMatch[0]}\n${fnMatch[0]}; this.__fn = rewriteExportedGlossaryAnchors;`,
+  `${baseTextMatch[0]}\n${entryTargetMatch[0]}\n${fnMatch[0]}; this.__fn = rewriteExportedGlossaryAnchors;`,
   context,
 );
 const rewriteExportedGlossaryAnchors = context.__fn;
@@ -110,14 +114,26 @@ function makeRoot(anchors) {
   assert.strictEqual(a.href, 'fushi://lookup?word=belong', 'relative href must become a fushi deep link');
 }
 
-// 场景 C：可见词头含非 ASCII / 空白 → encodeURIComponent + trim。
+// 场景 C：可见词头含非 ASCII / 空白（相对路径链接）→ encodeURIComponent + trim。
 {
-  const a = makeAnchor('entry://食べる（たべる）', ' 食べる ');
+  const a = makeAnchor('食べる_1', ' 食べる ');
   rewriteExportedGlossaryAnchors(makeRoot([a]));
   assert.strictEqual(
     a.href,
     `fushi://lookup?word=${encodeURIComponent('食べる')}`,
     'visible headword must be trimmed and percent-encoded',
+  );
+}
+
+// 场景 C2（BUG-6136）：entry://<键> 按键深链，不按可见文字（键与可见词头不同的真实形态：
+// 物書堂转换版的 `run (40872)`、大辞林的 `あやめ【菖蒲】`）。
+{
+  const a = makeAnchor(`entry://${encodeURIComponent('あやめ【菖蒲】')}#mk80-1`, '菖蒲');
+  rewriteExportedGlossaryAnchors(makeRoot([a]));
+  assert.strictEqual(
+    a.href,
+    `fushi://lookup?word=${encodeURIComponent('あやめ【菖蒲】')}`,
+    'entry:// must deep-link by its key, not by the visible text',
   );
 }
 
@@ -142,11 +158,18 @@ function makeRoot(anchors) {
   assert.strictEqual(a.hasHref(), false, 'sound:// anchors must lose their href');
 }
 
-// 场景 G：无可见文本的内部锚点（图标图等）→ 去 href。
+// 场景 G：无可见文本、也不指名键的内部锚点（图标图等）→ 去 href。
+{
+  const a = makeAnchor('/belong_1', '  ');
+  rewriteExportedGlossaryAnchors(makeRoot([a]));
+  assert.strictEqual(a.hasHref(), false, 'internal anchors without visible text must lose their href');
+}
+
+// 场景 G2（BUG-6136）：entry://<键> 自己就带查询目标，图标链接也照样深链。
 {
   const a = makeAnchor('entry://belong', '  ');
   rewriteExportedGlossaryAnchors(makeRoot([a]));
-  assert.strictEqual(a.hasHref(), false, 'internal anchors without visible text must lose their href');
+  assert.strictEqual(a.href, 'fushi://lookup?word=belong', 'entry:// carries its own key');
 }
 
 // 场景 H：带振假名的交叉引用（结构化内容 <ruby>基字<rt>读音</rt></ruby>，postProcessRuby

@@ -16,6 +16,7 @@ import '../in_app_browser/in_app_browser.dart';
 import '../web_storage/web_storage.dart';
 
 import 'headless_in_app_webview.dart';
+import 'windows_web_resource_request.dart';
 import '_static_channel.dart';
 
 import '../print_job/main.dart';
@@ -253,7 +254,7 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
                     // ignore: deprecated_member_use_from_same_package
                     webviewParams!.onLoadError != null)) ||
             _inAppBrowserEventHandler != null) {
-          WebResourceRequest request = WebResourceRequest.fromMap(
+          WebResourceRequest request = WindowsWebResourceRequest.fromMap(
               call.arguments["request"].cast<String, dynamic>())!;
           WebResourceError error = _webResourceErrorFromMap(
               call.arguments["error"].cast<String, dynamic>());
@@ -283,7 +284,7 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
                     // ignore: deprecated_member_use_from_same_package
                     webviewParams!.onLoadHttpError != null)) ||
             _inAppBrowserEventHandler != null) {
-          WebResourceRequest request = WebResourceRequest.fromMap(
+          WebResourceRequest request = WindowsWebResourceRequest.fromMap(
               call.arguments["request"].cast<String, dynamic>())!;
           WebResourceResponse errorResponse = WebResourceResponse.fromMap(
               call.arguments["errorResponse"].cast<String, dynamic>())!;
@@ -406,7 +407,7 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
             _inAppBrowserEventHandler != null) {
           Map<String, dynamic> requestMap =
               call.arguments["request"].cast<String, dynamic>();
-          WebResourceRequest request = WebResourceRequest.fromMap(requestMap)!;
+          WebResourceRequest request = WindowsWebResourceRequest.fromMap(requestMap)!;
 
           if (webviewParams != null) {
             if (webviewParams!.onLoadResourceWithCustomScheme != null)
@@ -522,7 +523,7 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
             _inAppBrowserEventHandler != null) {
           Map<String, dynamic> arguments =
               call.arguments.cast<String, dynamic>();
-          WebResourceRequest request = WebResourceRequest.fromMap(arguments)!;
+          WebResourceRequest request = WindowsWebResourceRequest.fromMap(arguments)!;
 
           if (webviewParams != null) {
             if (webviewParams!.shouldInterceptRequest != null)

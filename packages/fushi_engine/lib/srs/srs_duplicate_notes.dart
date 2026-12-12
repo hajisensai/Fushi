@@ -1,7 +1,11 @@
 /// 重复笔记的合并建议（docs/specs/2026-10-25-srs-sync-v2-design.md §5.4）。
 ///
-/// 两台设备各自制了同一个词：ID 不同的两条笔记不会被自动合并（自动判重会误伤）。这里按「同一笔记类型 + 词形键 +
-/// 读音键」（笔记缓存的 `term_key` / `reading_key`，与词状态索引同口径）给出建议，用户确认后才合并：
+/// 两台设备各自制了同一个词：ID 不同的两条笔记不会被自动合并（自动判重会误伤）。这里给出建议，用户确认后才合并。
+/// 建议的口径（内核读命令 `dup_groups`，native/fushi_fsrs/src/store/gen4/cmd/reads.rs）：「同一笔记类型 + 词形键 +
+/// 读音键」相同（笔记缓存的 `term_key` / `reading_key`，与词状态索引同口径），**且两条是并发创建的**——谁的身份记录
+/// 都不在对方的因果上下文里。有因果先后的两条（同一台设备先后建，或另一台设备同步见过前一条之后又建）是作者在已有
+/// 前一条的库里另建的，不是同步冲突：按义项拆卡的词库导入后就是一批同词形同读音、释义不同的笔记，合并会丢掉一个义项
+/// 的字段、把两个义项的复习历史并成一条调度（BUG-6135）。合并：
 ///
 /// - 被吸收笔记的每张卡挂到保留笔记同模板（同 cloze 序号）的卡上，作为它的**前身**（卡片修改记录
 ///   `historyFrom/<被吸收卡>`，与「更改笔记类型」同一套血统机制）：内核重放时把两边的复习历史按时间合在一起，
@@ -16,7 +20,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
 
-/// 一组疑似重复的笔记（同类型、同词形、同读音）。
+/// 一组疑似重复的笔记（同类型、同词形、同读音，且与组里至少一条并发创建）。
 class SrsDuplicateGroup {
   const SrsDuplicateGroup({
     required this.noteTypeId,
@@ -51,7 +55,7 @@ class SrsMergeReport {
   final int unmatchedCards;
 }
 
-/// `dup_groups` 的一行（native/fushi_fsrs/src/store/reads.rs）。
+/// `dup_groups` 的一行（native/fushi_fsrs/src/store/gen4/cmd/reads.rs）。
 typedef _DupRow = ({
   String id,
   String t,
