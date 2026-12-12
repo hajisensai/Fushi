@@ -80,7 +80,11 @@ function page(lockReply, dictStyles, parentActive) {
       callHandler(name, ...args) {
         window.__calls.push({ name, args: JSON.parse(JSON.stringify(args)) });
         if (name === '_fushiLockBridge') return Promise.resolve(${JSON.stringify(lockReply)});
-        if (name === 'getDictAsset') return Promise.resolve('window.__extLoaded = 1;');
+        if (name === 'getDictAsset') {
+          const assets = window.__dictAssets || {};
+          const path = args[0] && args[0].path;
+          return Promise.resolve(path in assets ? assets[path] : 'window.__extLoaded = 1;');
+        }
         return Promise.resolve(null);
       },
     };
@@ -147,7 +151,7 @@ function renderExpr(content, { until, observeMs } = {}) {
       hrefs: [...document.body.querySelectorAll('[href]')].map((el) => el.getAttribute('href')),
       srcs: [...document.body.querySelectorAll('[src]')].map((el) => el.getAttribute('src')),
       frames: frames.map((f) => ({ sandbox: f.getAttribute('sandbox'), csp: f.getAttribute('csp'),
-        height: f.style.height })),
+        height: f.style.height, srcdoc: f.getAttribute('srcdoc') || '' })),
       documentCsp: (document.querySelector('meta[data-fushi-popup-csp]') || {}).content || null,
       calls: window.__calls.map((c) => c.name),
       lookups: window.__calls.filter((c) => c.name === 'onLinkClick').map((c) => c.args[0]),
@@ -250,11 +254,16 @@ try {
     assert.ok(r.frames[0].csp && /default-src 'none'/.test(r.frames[0].csp),
       'embedder csp attribute constrains the frame after navigation too');
     assert.ok(r.calls.includes('_fushiLockBridge'), 'page asked the host to lock the bridge');
-    assert.ok(r.calls.includes('getDictAsset'), 'external script fetched by the parent');
+    // 外链脚本的源码由父页面经桥取回内联；原位留不执行的占位元素，带词典资源根下的真实 src
+    // （BUG-6052：脚本执行时 document.currentScript 指向它）。
+    assert.ok(r.calls.includes('getDictAsset'), 'external script is fetched by the parent');
+    assert.ok(r.frames[0].srcdoc.includes('<script type="text/x-fushi-dict-script" src="image://dict/D/ext.js"></script>' +
+      '<script data-fushi-dict-script>window.__extLoaded = 1;</script>'),
+      `placeholder with the real src, then the inlined source (${r.frames[0].srcdoc.slice(-300)})`);
     const probe = r.reports.find((m) => m.includes('probe:'));
     assert.ok(probe, `sandbox reported back (${r.reports})`);
     assert.ok(probe.includes('probe:ran:blocked:1'),
-      `script ran inside the sandbox, could not reach the parent bridge, external script inlined (${probe})`);
+      `script ran inside the sandbox and could not reach the parent bridge (${probe})`);
     assert.ok(!r.calls.includes('textSelected'), 'unsolicited select from the sandbox is dropped');
     assert.ok(!r.calls.includes('openLink'), 'unsolicited link from the sandbox is dropped');
     assert.notEqual(r.frames[0].height, '0px', 'iframe height follows its content');
@@ -754,6 +763,154 @@ try {
     })()`);
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
+    // 收起后的两处竞态（BUG-6049）：
+    //  a) 收起后 frame 不渲染，innerText 退化为 textContent 把 <script> 源码算成文字——占位记录
+    //     不能在「收起 / 显示」之间来回翻转：一旦收起，之后 1.5 s 内一直收着；
+    //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。
+    const flip = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const items = ['<div data-stub="1"><script>0;</script></div>',
+        '<div id="later"></div><script>setTimeout(function(){document.getElementById("later").textContent="later text";},1500);</script>',
+        '<p>real text</p>'];
+      const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      const lis = () => [...document.querySelectorAll('ol > li')];
+      const hidden = (i) => lis()[i].style.display === 'none';
+      const t0 = Date.now();
+      for (const deadline = t0 + 8000; Date.now() < deadline && !(hidden(0) && hidden(1));) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const laterHiddenAt = hidden(1) ? Date.now() - t0 : -1;
+      let reshown = 0;
+      for (const until = Date.now() + 1500; Date.now() < until;) {
+        if (!hidden(0)) reshown++;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      for (const deadline = Date.now() + 6000; Date.now() < deadline && hidden(1);) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { stubHidden: hidden(0), reshown, laterHiddenAt, laterShown: !hidden(1) };
+    })()`);
+    assert.ok(flip.laterHiddenAt >= 0 && flip.laterHiddenAt < 1500,
+      `precondition: the late record collapses before its script fills it (${JSON.stringify(flip)})`);
+    assert.equal(flip.reshown, 0,
+      `a collapsed placeholder record stays collapsed, no flip-flop (${JSON.stringify(flip)})`);
+    assert.ok(flip.stubHidden, `placeholder record ends collapsed (${JSON.stringify(flip)})`);
+    assert.ok(flip.laterShown,
+      `content filled in after the record collapsed brings it back (${JSON.stringify(flip)})`);
+    passed++;
+  }
+
+  step('19');
+  // 19. 按视口排版的内容（BUG-6052）：物書堂转换版检索占位壳的结果面板把列表放进自己的纵向
+  //     滚动容器，高度 = 视口高度 - 自身位置（visualViewport / innerHeight）。frame 按内容撑高时
+  //     视口就是内容本身，列表被压到最小 64px。与竖排同一解法：固定阅读高度、frame 自己滚。
+  {
+    const rows = Array.from({ length: 60 }, (_, i) => `<li>row ${i}</li>`).join('');
+    const panel = `<h2>Word</h2><ul id="l" style="overflow-y:auto;margin:0">${rows}</ul><script>
+      function fit() {
+        var l = document.getElementById('l');
+        l.style.maxHeight = Math.max(64, Math.floor(window.innerHeight - l.getBoundingClientRect().top - 20)) + 'px';
+      }
+      fit();
+      window.addEventListener('resize', fit);
+    </script>`;
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(panel)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      const expected = Math.round(Math.max(240, Math.min(window.innerHeight * 0.6, 640)));
+      const f = () => document.querySelector('iframe');
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        !(f() && f().style.height === expected + 'px');) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      return { height: f() && f().style.height, viewport: !!f() && f().hasAttribute('data-viewport'), expected };
+    })()`);
+    assert.ok(r.viewport, `viewport-bound content must be reported as such (${JSON.stringify(r)})`);
+    assert.equal(r.height, `${r.expected}px`,
+      `viewport-bound frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('20');
+  // 20. 词典资源根（BUG-6052）：沙箱文档带 <base href="image://dict/<词典>/">，词典脚本运行时拼的
+  //     相对地址解析到同一本词典；CSP 放行 image: 脚本。此前脚本被内联、没有基址：
+  //     document.baseURI 是 about:srcdoc，以自身 src 为基址的脚本第一行 new URL('') 就抛错。
+  {
+    const content = `<div id="t"></div><script>
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: 'base:' + document.baseURI +
+        '|rel:' + new URL('monokakido-search/manifest.js', document.baseURI).href }, '*');
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: '${SANDBOX_DONE}' }, '*');
+    </script>`;
+    const r = await driver.evalOnPage(page(LOCKED), renderExpr(content, { until: sandboxDone }));
+    const base = r.reports.find((m) => m.includes('base:'));
+    assert.ok(base, `sandbox reported its base (${r.reports})`);
+    const dict = encodeURIComponent('D');
+    assert.ok(base.includes(`base:image://dict/${dict}/|rel:image://dict/${dict}/monokakido-search/manifest.js`),
+      `relative resources resolve inside the same dictionary (${base})`);
+    // 脚本一律经父页面取字节（下一场景），沙箱自己不按 URL 加载脚本。
+    assert.ok(!/script-src [^;]*image:/.test(r.frames[0].csp), `no script loads by URL (${r.frames[0].csp})`);
+    passed++;
+  }
+
+  step('21');
+  // 21. 沙箱里的 entry://<键>（BUG-6052）：父页面按链接里的键回查，不按可见文字。物書堂转换版检索
+  //     结果行是 <a href="entry://run%20%2840872%29">run</a>，按文字回查又落回同名占位壳。
+  {
+    const content = `<div></div><script>
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'link', href: 'entry://run%20%2840872%29',
+        text: 'run', rect: {} }, '*');
+      parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: '${SANDBOX_DONE}' }, '*');
+    </script>`;
+    const r = await driver.evalOnPage(page(LOCKED, null, true), renderExpr(content, { until: sandboxDone }));
+    assert.deepEqual(r.lookups, ['run (40872)'], `entry:// resolves by its key (${JSON.stringify(r.lookups)})`);
+    passed++;
+  }
+
+  step('22');
+  // 22. 词典脚本以自己的 src 为基址再载入同包脚本（BUG-6052，物書堂转换版检索壳的做法）：
+  //     初始脚本读到真实的 currentScript.src；运行时插入的 <script src=相对地址> 由父页面按 frame
+  //     所属词典经桥取回、在沙箱里执行（currentScript 指向该元素），再派发 load；越出资源根的
+  //     请求不给字节、派发 error。修复前：内联脚本 currentScript.src 为空串，new URL('') 抛错。
+  //     内联脚本与外链脚本的先后不变（库在前、用库的内联脚本在后）。
+  {
+    const assets = {
+      'search.js': `(function () {
+        var self = document.currentScript;
+        var base = new URL(self.src);
+        window.__lib = 'lib';
+        var report = function (m) { parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: m }, '*'); };
+        report('self:' + self.src + '|in-stub:' + (document.querySelector('#stub script[src]') === self));
+        var put = {};
+        window.mkPut = function (v) { put[document.currentScript.src] = v; };
+        var rows = document.createElement('script');
+        rows.src = new URL('idx/rows-1.js', base).href;
+        rows.onload = function () {
+          report('rows:' + put[rows.src] + '|type:' + rows.type);
+          var bad = document.createElement('script');
+          bad.src = new URL('../../Other/x.js', base).href;
+          bad.onerror = function () { report('escape-blocked'); report('${SANDBOX_DONE}'); };
+          bad.onload = function () { report('escape-loaded'); report('${SANDBOX_DONE}'); };
+          document.head.append(bad);
+        };
+        rows.onerror = function () { report('rows-error'); report('${SANDBOX_DONE}'); };
+        document.head.append(rows);
+      })();`,
+      'idx/rows-1.js': 'mkPut("ok:" + document.currentScript.src);',
+    };
+    const content = `<div id="stub" data-mk-search-query="run"><script src="search.js"></script></div>
+      <script>parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: 'order:' + (window.__lib || 'none') }, '*');</script>`;
+    const r = await driver.evalOnPage(page(LOCKED), `(window.__dictAssets = ${JSON.stringify(assets)}, ` +
+      `${renderExpr(content, { until: sandboxDone })})`);
+    const messages = r.reports.map((m) => m.replace(/^\[D\] sandbox: /, ''));
+    const pick = (prefix) => messages.find((m) => m.startsWith(prefix)) || `(missing ${prefix}: ${messages})`;
+    assert.equal(pick('self:'), 'self:image://dict/D/search.js|in-stub:true');
+    assert.equal(pick('order:'), 'order:lib', 'inline script after the external one still runs after it');
+    assert.equal(pick('rows:'), 'rows:ok:image://dict/D/idx/rows-1.js|type:text/x-fushi-dict-script');
+    assert.ok(messages.includes('escape-blocked'), `a URL outside the resource root gets no bytes (${messages})`);
     passed++;
   }
 
