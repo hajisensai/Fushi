@@ -308,6 +308,8 @@ String unpackFailureMessage(ArchiveUnpackFailure failure) => switch (failure) {
     t.download_task_import_blocked_archive_password,
   ArchiveUnpackFailure.toolMissing =>
     t.download_task_import_blocked_archive_tool_missing,
+  ArchiveUnpackFailure.toolOutdated =>
+    t.download_task_import_blocked_archive_tool_outdated,
   ArchiveUnpackFailure.missingVolume =>
     t.download_task_import_blocked_archive_volumes,
   ArchiveUnpackFailure.unsafeEntry ||

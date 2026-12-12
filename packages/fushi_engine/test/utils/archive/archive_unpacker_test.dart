@@ -541,7 +541,7 @@ Future<void> main() async {
               .having(
                 (ArchiveUnpackException e) => e.failure,
                 'failure',
-                ArchiveUnpackFailure.unsupported,
+                ArchiveUnpackFailure.toolOutdated,
               )
               .having(
                 (ArchiveUnpackException e) => e.detail,

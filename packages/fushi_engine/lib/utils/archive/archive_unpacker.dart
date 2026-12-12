@@ -577,7 +577,7 @@ class ArchiveUnpacker {
       final String? tooOld = _locator.rejectedVersion;
       if (tooOld != null) {
         throw ArchiveUnpackException(
-          ArchiveUnpackFailure.unsupported,
+          ArchiveUnpackFailure.toolOutdated,
           archivePath,
           '7-Zip 版本过旧（找到 $tooOld，需 ≥ $kMinSevenZipVersion）',
         );

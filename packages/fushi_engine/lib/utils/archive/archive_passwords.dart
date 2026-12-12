@@ -111,6 +111,11 @@ enum ArchiveUnpackFailure {
   /// RAR 需要 7-Zip 命令行而本机没有。
   toolMissing,
 
+  /// 本机有 7-Zip 但版本低于 [kMinSevenZipVersion]（不认识 `-smemx` 内存上限开关），
+  /// 不能用来解 RAR；与 [toolMissing] 分开，好让界面提示「升级 7-Zip」而不是「安装 7-Zip」。
+  ///
+  toolOutdated,
+
   /// 分卷包（`book.7z.001`…）拼不全：选的不是第一卷（`.001`），或其余各卷不在同一个
   /// 文件夹里。
   missingVolume,
