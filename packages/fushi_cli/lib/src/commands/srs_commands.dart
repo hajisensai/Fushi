@@ -147,7 +147,7 @@ String _renderImportMined(Object? data) => data is Map
 
 const String _root = '/api/admin/srs';
 
-/// `card-type` 的卡型（app 侧 `SrsCardType.wire`）。
+/// `card-type` 的卡型（app 侧 `CardType.wire`）。
 const List<String> kSrsCardTypes = <String>[
   'word',
   'sentence',

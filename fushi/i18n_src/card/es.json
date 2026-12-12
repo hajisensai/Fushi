@@ -13,6 +13,7 @@
   "card_exported": "Tarjeta exportada a 『$deck』.",
   "card_exported_audio_failed": "Tarjeta exportada, pero falló la descarga del audio ($reason).",
   "card_exported_no_deck": "Tarjeta exportada.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Tarjeta creada, pero no se capturó oración (vuelva a seleccionar la palabra, o este texto no tiene oración reconocible).",
   "card_mined_unmapped_sentence_audio_field": "Tarjeta creada con audio de oración, pero su tipo de nota de Anki no tiene campo mapeado para ello. Mapee un campo a {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Tarjeta creada, pero su tipo de nota de Anki no tiene campo mapeado a la oración. Use Ajustes -> 'Crear mazo Lapis' o mapee un campo a {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Guardar en",
   "card_target_srs_enable": "Activar el repaso de Fushi",
   "card_target_srs_enable_confirm": "Esto activa el módulo Repaso y envía las tarjetas que crees al repaso de Fushi. Puedes volver a Anki en cualquier momento.",
-  "card_target_srs_hint": "Repetición espaciada integrada, sin necesidad de Anki"
+  "card_target_srs_hint": "Repetición espaciada integrada, sin necesidad de Anki",
+  "card_type_audio": "Tarjeta de audio",
+  "card_type_click": "Tarjeta de clic",
+  "card_type_sentence": "Tarjeta de oración",
+  "card_type_word": "Tarjeta de palabra",
+  "card_type_word_and_sentence": "Palabra + oración"
 }

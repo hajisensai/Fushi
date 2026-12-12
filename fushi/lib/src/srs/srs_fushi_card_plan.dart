@@ -11,6 +11,8 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show
+        CardType,
+        CardTypeSwitches,
         FushiCardBlock,
         FushiCardBlockItem,
         FushiCardFieldItem,
@@ -51,18 +53,10 @@ bool srsFushiBlockVisible(
   };
 }
 
-/// 卡型（正面）：与模板的 Lapis 卡型开关同一语义，都空 = 单词卡。
-enum SrsFushiFrontKind { word, sentence, wordAndSentence, click, audio }
-
-SrsFushiFrontKind srsFushiFrontKind(Map<String, String> f) {
-  if (srsFieldFilled(f['IsSentenceCard'])) return SrsFushiFrontKind.sentence;
-  if (srsFieldFilled(f['IsWordAndSentenceCard'])) {
-    return SrsFushiFrontKind.wordAndSentence;
-  }
-  if (srsFieldFilled(f['IsClickCard'])) return SrsFushiFrontKind.click;
-  if (srsFieldFilled(f['IsAudioCard'])) return SrsFushiFrontKind.audio;
-  return SrsFushiFrontKind.word;
-}
+/// 卡型（正面）：与模板的 Lapis 卡型开关同一语义，都空 = 单词卡。卡型与「哪个字段是哪个开关」的
+/// 唯一登记在 fushi_anki 的 `card_type.dart`（制卡设卡型、浏览批量设卡型同一份）。
+CardType srsFushiFrontKind(Map<String, String> f) =>
+    CardTypeSwitches.of(f.keys).typeOf(f);
 
 /// 布局项 [item] 在这张卡上画不画得出来：内置区块按 [srsFushiBlockVisible]（正面区块按
 /// 模板条件段：词频序位 / 提示有内容才有），字段区块按字段有没有内容（模板 `{{#字段}}`
@@ -114,7 +108,7 @@ class SrsFushiCardPlan {
   });
 
   /// 正面卡型。
-  final SrsFushiFrontKind frontKind;
+  final CardType frontKind;
 
   /// 背面会画出来的内置区块。
   final Set<FushiCardBlock> visible;
@@ -155,7 +149,7 @@ SrsFushiCardPlan srsFushiCardPlan(
   List<FushiCardItem>? front,
   List<FushiCardItem>? back,
 }) {
-  final SrsFushiFrontKind kind = srsFushiFrontKind(fields);
+  final CardType kind = srsFushiFrontKind(fields);
   final Set<Enum> seen = <Enum>{};
   List<FushiCardItem> shown(List<FushiCardItem> items) => <FushiCardItem>[
     for (final FushiCardItem x in items)
@@ -204,7 +198,7 @@ SrsFushiCardPlan srsFushiCardPlan(
     for (final FushiCardItem x in frontItems)
       ...switch (x) {
         FushiCardBlockItem(block: FushiCardFrontBlock.prompt) =>
-          kind == SrsFushiFrontKind.audio
+          kind == CardType.audio
               ? <String>[?(rawSentence.firstOrNull ?? rawWord.firstOrNull)]
               : const <String>[],
         _ => srsFushiCustomItemSounds(x, fields),

@@ -542,24 +542,42 @@ class SrsMiner with AnkiNoteComposer {
   Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) =>
       srsMiningFieldNamesFor(store, type);
 
-  /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。标签、紧凑释义等其余设置
-  /// 沿用用户的制卡设置。
+  /// 这一次制卡实际用的字段映射（键 = fieldId）：出厂 / 用户映射依次叠设置卡型、按钮字段模板、
+  /// 按钮卡型（[MiningRequestOverrides.effectiveMapping]，与 Anki 后端同一实现）。卡型开关不在
+  /// 内置类型的出厂映射里，所以「键 → 字段名」要给这个类型的**全部**字段（Lapis 的 [noteType]
+  /// 为 null，取它的类型记录）；按钮字段模板照旧按 [_fieldNamesFor] 的名字认。
+  Future<Map<String, String>> _effectiveMappingFor(
+    SrsNoteTypeView? noteType,
+    SrsMiningDestination canonical,
+    AnkiSettings settings,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final SrsNoteTypeView? view =
+        noteType ?? await store.noteType(store.lapisNoteTypeId);
+    return MiningRequestOverrides.effectiveMapping(
+      _mappingFor(noteType, canonical),
+      overrides: overrides,
+      settingsCardType: settings.cardType,
+      fieldNameOfKey: <String, String>{
+        if (view != null)
+          for (final SrsFieldDef f in view.fields) f.id: f.name,
+        ..._fieldNamesFor(noteType),
+      },
+    );
+  }
+
+  /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。[mapping] 是这一次的实际映射
+  /// （[_effectiveMappingFor]）。标签、紧凑释义等其余设置沿用用户的制卡设置。
   Future<RenderedMinedFields> _renderFor({
     required AnkiSettings settings,
     required AnkiMiningPayload payload,
     required AnkiMiningContext context,
     required SrsNoteTypeView? noteType,
-    required SrsMiningDestination canonical,
+    required Map<String, String> mapping,
     bool keepEmpty = false,
   }) => _render(
     settings: settings.copyWith(
-      // 这一次的制卡方案按**字段名**换模板（拍板台 b1JDe8McbS）；本库映射键是 fieldId。
-      fieldMappings:
-          payload.overrides?.applyFieldTemplates(
-            _mappingFor(noteType, canonical),
-            fieldNameOf: _fieldNamesFor(noteType),
-          ) ??
-          _mappingFor(noteType, canonical),
+      fieldMappings: mapping,
       selectedNoteTypeName: _isLapis(noteType)
           ? LapisNoteType.modelName
           : noteType!.name,
@@ -661,14 +679,19 @@ class SrsMiner with AnkiNoteComposer {
     final SrsMiningDestination canonical =
         target.destination ?? await _canonicalDestination();
     final SrsNoteTypeView? noteType = target.noteType;
+    final Map<String, String> mapping = await _effectiveMappingFor(
+      noteType,
+      canonical,
+      settings,
+      payload.overrides,
+    );
     final RenderedMinedFields rendered = await _renderFor(
       settings: settings,
       payload: payload,
       context: context,
       noteType: noteType,
-      canonical: canonical,
+      mapping: mapping,
     );
-    final Map<String, String> mapping = _mappingFor(noteType, canonical);
     final Map<String, String> fieldsById = <String, String>{
       for (final MapEntry<String, String> e in rendered.fields.entries)
         if (mapping.containsKey(e.key) && e.value.isNotEmpty) e.key: e.value,
@@ -740,7 +763,12 @@ class SrsMiner with AnkiNoteComposer {
         payload: payload,
         context: context,
         noteType: _isLapis(type) ? null : type,
-        canonical: await _canonicalDestination(),
+        mapping: await _effectiveMappingFor(
+          _isLapis(type) ? null : type,
+          await _canonicalDestination(),
+          settings,
+          payload.overrides,
+        ),
         keepEmpty: true,
       );
       final Map<String, String> fields = <String, String>{
@@ -810,7 +838,12 @@ class SrsMiner with AnkiNoteComposer {
       payload: payload,
       context: context,
       noteType: _isLapis(type) ? null : type,
-      canonical: await _canonicalDestination(),
+      mapping: await _effectiveMappingFor(
+        _isLapis(type) ? null : type,
+        await _canonicalDestination(),
+        settings,
+        payload.overrides,
+      ),
       keepEmpty: true,
     );
     if (rendered.audioWarning != null) throw StateError(rendered.audioWarning!);

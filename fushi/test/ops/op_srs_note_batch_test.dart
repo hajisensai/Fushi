@@ -4,6 +4,7 @@
 //
 // 场景取自真实问题：从旧 Lapis 迁到 Fushi 卡片的笔记四个卡型开关全空 → 卡面当单词卡、正面
 // 不显示例句；用「开关全空且有例句」的查询一次设成「单词 + 例句」。
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -135,7 +136,7 @@ void main() {
     final String noSentence = await _addFushiCard(store, '藍');
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.word,
+      CardType.word,
     );
 
     final int revision = store.revision;
@@ -152,7 +153,7 @@ void main() {
     expect(store.revision, revision, reason: '预演不写库');
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.word,
+      CardType.word,
     );
 
     final (Map<String, Object?> done, OpUndoRecord record) = await ops.run(
@@ -162,22 +163,22 @@ void main() {
     expect(done['notes'], 1);
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.wordAndSentence,
+      CardType.wordAndSentence,
     );
     // 查询外的笔记不动：点击卡仍是点击卡，没例句的仍是单词卡。
     expect(
       srsFushiFrontKind(await _byName(store, click)),
-      SrsFushiFrontKind.click,
+      CardType.click,
     );
     expect(
       srsFushiFrontKind(await _byName(store, noSentence)),
-      SrsFushiFrontKind.word,
+      CardType.word,
     );
 
     expect(await ops.undo('srs.notes.card-type', record), OpUndoStatus.done);
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.word,
+      CardType.word,
     );
   });
 
@@ -351,7 +352,7 @@ void main() {
     final int actionId = data[kCtlOpsUndoActionIdKey]! as int;
     expect(
       srsFushiFrontKind(await _byName(store, a)),
-      SrsFushiFrontKind.wordAndSentence,
+      CardType.wordAndSentence,
     );
 
     final AiAgentActionRow row = (await db.getAiAgentAction(actionId))!;
@@ -364,12 +365,12 @@ void main() {
       (await ops.catalog[row.opId]!.undo!.revert(payload)).status,
       OpUndoStatus.done,
     );
-    expect(srsFushiFrontKind(await _byName(store, a)), SrsFushiFrontKind.word);
+    expect(srsFushiFrontKind(await _byName(store, a)), CardType.word);
   });
 
-  test('CLI 卡型值域与引擎 SrsCardType.wire 一致', () {
+  test('CLI 卡型值域与引擎 CardType.wire 一致', () {
     expect(kSrsCardTypes, <String>[
-      for (final SrsCardType t in SrsCardType.values) t.wire,
+      for (final CardType t in CardType.values) t.wire,
     ]);
   });
 }

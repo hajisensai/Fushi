@@ -36,7 +36,7 @@ const Set<String> kCtlSrsDataActions = <String>{
   'retained',
 };
 
-/// 批量设卡型的取值（engine `SrsCardType.wire`；服务端照样会校验）。
+/// 批量设卡型的取值（engine `CardType.wire`；服务端照样会校验）。
 const List<String> _cardTypes = <String>[
   'word',
   'sentence',

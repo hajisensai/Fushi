@@ -13,6 +13,7 @@
   "card_exported": "Carta esportata in 『$deck』.",
   "card_exported_audio_failed": "Carta esportata, ma il download dell'audio non è riuscito ($reason).",
   "card_exported_no_deck": "Carta esportata.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Carta creata, ma nessuna frase catturata (ri-seleziona la parola, o questo testo non ha una frase riconoscibile).",
   "card_mined_unmapped_sentence_audio_field": "Carta creata con audio della frase, ma il tipo di nota Anki non ha un campo mappato. Mappa un campo a {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Carta creata, ma il tipo di nota Anki non ha un campo mappato alla frase. Usa Impostazioni -> 'Crea mazzo Lapis' o mappa un campo a {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Salva in",
   "card_target_srs_enable": "Attiva il ripasso Fushi",
   "card_target_srs_enable_confirm": "Questo attiva il modulo Ripasso e invia al ripasso Fushi le carte che crei. Puoi tornare ad Anki in qualsiasi momento.",
-  "card_target_srs_hint": "Ripetizione dilazionata integrata, senza bisogno di Anki"
+  "card_target_srs_hint": "Ripetizione dilazionata integrata, senza bisogno di Anki",
+  "card_type_audio": "Carta audio",
+  "card_type_click": "Carta a clic",
+  "card_type_sentence": "Carta frase",
+  "card_type_word": "Carta parola",
+  "card_type_word_and_sentence": "Parola + frase"
 }

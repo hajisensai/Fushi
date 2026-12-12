@@ -13,6 +13,7 @@
   "card_exported": "Карточка экспортирована в 『$deck』.",
   "card_exported_audio_failed": "Карточка экспортирована, но не удалось загрузить аудио ($reason).",
   "card_exported_no_deck": "Карточка экспортирована.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Карточка создана, но предложение не захвачено (выделите слово заново или в тексте нет распознаваемого предложения).",
   "card_mined_unmapped_sentence_audio_field": "Карточка создана с аудио предложения, но в вашем типе записи Anki нет поля для него. Привяжите поле к {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Карточка создана, но в вашем типе записи Anki нет поля для предложения. Используйте Настройки -> «Создать колоду Lapis» или привяжите поле к {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Сохранять в",
   "card_target_srs_enable": "Включить повторение Fushi",
   "card_target_srs_enable_confirm": "Будет включён модуль повторения, и созданные карточки будут отправляться в повторение Fushi. Вернуться к Anki можно в любой момент.",
-  "card_target_srs_hint": "Встроенное интервальное повторение, Anki не нужен"
+  "card_target_srs_hint": "Встроенное интервальное повторение, Anki не нужен",
+  "card_type_audio": "Аудиокарточка",
+  "card_type_click": "Карточка по нажатию",
+  "card_type_sentence": "Карточка предложения",
+  "card_type_word": "Карточка слова",
+  "card_type_word_and_sentence": "Слово + предложение"
 }

@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki.dart' show CardSourceLink;
 import 'package:fushi_anki/fushi_anki_core.dart'
     show
+        CardType,
         FushiCardBlock,
         FushiCardBlockItem,
         FushiCardFieldItem,
@@ -89,7 +90,7 @@ import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
 export 'package:fushi/src/srs/srs_fushi_card_plan.dart'
-    show SrsFushiFrontKind, srsFushiBlockVisible, srsFushiFrontKind;
+    show srsFushiBlockVisible, srsFushiFrontKind;
 
 /// 注音字号 / 基字字号（与模板 `rt` 的 0.36em 同一比例）。
 const double _kSrsRubyRatio = 0.36;
@@ -524,7 +525,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
 
   Widget _buildFront(BuildContext context, _SrsCardStyle s, BoxConstraints c) {
     final Map<String, String> f = widget.fields;
-    final SrsFushiFrontKind kind = srsFushiFrontKind(f);
+    final CardType kind = srsFushiFrontKind(f);
     // 按正面区块布局自上而下（默认：词频角标 → 题面 → 提示）。
     final List<Widget> blocks = <Widget>[
       for (int i = 0; i < _plan.front.length; i++)
@@ -534,14 +535,14 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
           ],
           FushiCardBlockItem(block: FushiCardFrontBlock.prompt) =>
             switch (kind) {
-              SrsFushiFrontKind.word => <Widget>[_frontTerm(s, c)],
-              SrsFushiFrontKind.sentence => <Widget>[_frontSentence(s, c)],
-              SrsFushiFrontKind.wordAndSentence => <Widget>[
+              CardType.word => <Widget>[_frontTerm(s, c)],
+              CardType.sentence => <Widget>[_frontSentence(s, c)],
+              CardType.wordAndSentence => <Widget>[
                 _frontTerm(s, c),
                 _frontSentence(s, c, context: true),
               ],
-              SrsFushiFrontKind.click => <Widget>[_frontClick(s, c)],
-              SrsFushiFrontKind.audio => <Widget>[
+              CardType.click => <Widget>[_frontClick(s, c)],
+              CardType.audio => <Widget>[
                 _frontSentence(s, c, masked: true),
                 _AudioButton(
                   key: const ValueKey<String>('srs-fushi-front-audio'),

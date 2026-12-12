@@ -13,6 +13,7 @@
   "card_exported": "卡片已匯出到『$deck』。",
   "card_exported_audio_failed": "卡片已匯出，但音訊下載失敗（$reason）。",
   "card_exported_no_deck": "卡片已匯出。",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "卡片已創建，但未捕獲到句子（請重新選詞，或該處內容無法識別句子）。",
   "card_mined_unmapped_sentence_audio_field": "卡片已創建並含句子音頻，但當前 Anki 卡片模板沒有字段映射到它。請把某字段映射到 {sentence-audio}。",
   "card_mined_unmapped_sentence_field": "卡片已創建，但當前 Anki 卡片模板沒有任何字段映射到句子。請用設定頁『一鍵創建 Lapis 卡組』，或把某字段映射到 {sentence}。",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "儲存到",
   "card_target_srs_enable": "開啟 Fushi 複習",
   "card_target_srs_enable_confirm": "將開啟「複習」模組，之後製作的卡會發往 Fushi 複習。隨時可以改回 Anki。",
-  "card_target_srs_hint": "內置間隔複習，無需安裝 Anki"
+  "card_target_srs_hint": "內置間隔複習，無需安裝 Anki",
+  "card_type_audio": "聽音卡",
+  "card_type_click": "點擊卡",
+  "card_type_sentence": "例句卡",
+  "card_type_word": "單詞卡",
+  "card_type_word_and_sentence": "單詞 + 例句"
 }

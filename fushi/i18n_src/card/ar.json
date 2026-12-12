@@ -13,6 +13,7 @@
   "card_exported": "تم تصدير البطاقة إلى『$deck』.",
   "card_exported_audio_failed": "تم تصدير البطاقة، لكن فشل تنزيل الصوت ($reason).",
   "card_exported_no_deck": "تم تصدير البطاقة.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "تم إنشاء البطاقة، لكن لم يتم التقاط أي جملة (أعد تحديد الكلمة، أو هذا النص لا يحتوي على جملة يمكن التعرف عليها).",
   "card_mined_unmapped_sentence_audio_field": "تم إنشاء البطاقة مع صوت الجملة، لكن نوع ملاحظة Anki لا يحتوي على حقل مُعيّن له. عيّن حقلاً لـ {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "تم إنشاء البطاقة، لكن نوع ملاحظة Anki لا يحتوي على حقل مُعيّن للجملة. استخدم الإعدادات -> 'إنشاء رزمة Lapis' أو عيّن حقلاً لـ {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "حفظ في",
   "card_target_srs_enable": "تشغيل مراجعة Fushi",
   "card_target_srs_enable_confirm": "يؤدي هذا إلى تشغيل وحدة المراجعة وإرسال البطاقات التي تستخرجها إلى مراجعة Fushi. يمكنك العودة إلى Anki في أي وقت.",
-  "card_target_srs_hint": "تكرار متباعد مدمج، دون الحاجة إلى Anki"
+  "card_target_srs_hint": "تكرار متباعد مدمج، دون الحاجة إلى Anki",
+  "card_type_audio": "بطاقة صوت",
+  "card_type_click": "بطاقة نقر",
+  "card_type_sentence": "بطاقة جملة",
+  "card_type_word": "بطاقة كلمة",
+  "card_type_word_and_sentence": "كلمة + جملة"
 }

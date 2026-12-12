@@ -13,6 +13,7 @@
   "card_exported": "Kart 『$deck』 destesine aktarıldı.",
   "card_exported_audio_failed": "Kart aktarıldı ancak ses indirilemedi ($reason).",
   "card_exported_no_deck": "Kart dışa aktarıldı.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Kart oluşturuldu, ancak cümle yakalanamadı (kelimeyi yeniden seçin veya bu metinde tanınabilir bir cümle yok).",
   "card_mined_unmapped_sentence_audio_field": "Kart cümle sesiyle oluşturuldu, ancak Anki not türünüzde buna eşlenmiş bir alan yok. Bir alanı {sentence-audio} ile eşleyin.",
   "card_mined_unmapped_sentence_field": "Kart oluşturuldu, ancak Anki not türünüzde cümleye eşlenmiş bir alan yok. Ayarlar -> 'Lapis destesi oluştur' seçeneğini kullanın veya bir alanı {sentence} ile eşleyin.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Kaydetme yeri",
   "card_target_srs_enable": "Fushi tekrarını aç",
   "card_target_srs_enable_confirm": "Bu, Tekrar modülünü açar ve oluşturduğunuz kartları Fushi tekrarına gönderir. İstediğiniz zaman Anki'ye geri dönebilirsiniz.",
-  "card_target_srs_hint": "Yerleşik aralıklı tekrar, Anki gerekmez"
+  "card_target_srs_hint": "Yerleşik aralıklı tekrar, Anki gerekmez",
+  "card_type_audio": "Ses kartı",
+  "card_type_click": "Tıklama kartı",
+  "card_type_sentence": "Cümle kartı",
+  "card_type_word": "Kelime kartı",
+  "card_type_word_and_sentence": "Kelime + cümle"
 }

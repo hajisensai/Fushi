@@ -8,6 +8,7 @@
 //
 // 这里在跨过一块的选区（kSrsNoteViewsMax + 37 条笔记）上跑每个成批动作，钉住 Dart 侧单次物化的笔记数
 // （srsDebugMaxNotesPerRead）：只要标签 / 删除 / 类型的路径为 0，要正文的路径不超过一块；结果照旧正确。
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:io';
 import 'dart:math';
 
@@ -253,7 +254,7 @@ void main() {
     late SrsNoteFieldPlan plan;
     expect(
       await maxRead(
-        () async => plan = await srsPlanCardType(s, ids, SrsCardType.sentence),
+        () async => plan = await srsPlanCardType(s, ids, CardType.sentence),
       ),
       lessThanOrEqualTo(kSrsNoteViewsMax),
     );

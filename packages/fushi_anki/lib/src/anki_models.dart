@@ -11,6 +11,7 @@ import 'lapis_blocks.dart';
 import 'note_type_preset.dart';
 import 'note_type_default_mappings.dart';
 import 'card_source_link.dart';
+import 'card_type.dart';
 import 'mining_request_overrides.dart';
 
 class AnkiDeck {
@@ -250,6 +251,7 @@ class AnkiSettings {
     this.allowDupes = false,
     this.compactGlossaries = false,
     this.embedMedia = true,
+    this.cardType,
     this.overwriteScope = AnkiOverwriteScope.latest,
     this.overwriteFieldsByNoteType = const <String, List<String>>{},
     this.duplicateScope = AnkiDuplicateScope.deck,
@@ -311,6 +313,7 @@ class AnkiSettings {
         json['tagNestTitleUnderCategory'] as bool? ?? false,
     allowDupes: json['allowDupes'] as bool? ?? false,
     compactGlossaries: json['compactGlossaries'] as bool? ?? false,
+    cardType: CardType.tryParse(json['cardType'] as String?),
     embedMedia: json['embedMedia'] as bool? ?? true,
     overwriteScope: ankiOverwriteScopeFromName(
       json['overwriteScope'] as String?,
@@ -398,6 +401,11 @@ class AnkiSettings {
   final bool allowDupes;
   final bool compactGlossaries;
   final bool embedMedia;
+
+  /// 制卡时设的卡型（`card_type.dart`）；null = 照笔记类型的字段映射（出厂行为）。
+  /// 笔记类型没有对应开关字段时不生效（[applyCardType]）。制卡按钮的
+  /// [MiningRequestOverrides.cardType] 优先于它。
+  final CardType? cardType;
 
   /// TODO-614：覆写已制卡片的范围（默认 [AnkiOverwriteScope.latest] = 仅最近一张）。
   final AnkiOverwriteScope overwriteScope;
@@ -619,25 +627,36 @@ class AnkiSettings {
   /// 都从这一份出发，于是「这张卡用哪个笔记类型、哪套映射」只在这里算一次，渲染里按映射
   /// 判定的规则（视频片段、句子音频字段……）看到的也是同一份。
   ///
-  /// * 没有方案（或方案只调音频 / 画面）→ 原样返回。
+  /// * 没有方案（或方案只调音频 / 画面）、也没设卡型 → 原样返回。
+  /// * 卡型（设置的 [cardType] 与方案的 [MiningRequestOverrides.cardType]）与字段模板一起由
+  ///   [MiningRequestOverrides.effectiveMapping] 叠上去（复习后端同一实现）。
   /// * 方案换笔记类型且 [availableNoteTypes] 里按名命中 → 选中它；它的每个字段取
   ///   方案模板 → 当前映射里同名字段 → 按字段名推的出厂默认（[NoteTypePresets]），都
   ///   没有就留空串（新建时不写这个字段）。
   /// * 名字找不到 → 留在设置的笔记类型上（不新建，与卡组覆盖同一纪律），只叠字段模板。
   /// * 卡组不在这里换：由后端的 `resolveTargetDeck` 按同一份覆盖项决定。
   AnkiSettings forRequest(MiningRequestOverrides? overrides) {
-    if (overrides == null ||
-        (overrides.noteTypeName == null && overrides.fieldTemplates.isEmpty)) {
+    final bool swapsOrTemplates =
+        overrides != null &&
+        (overrides.noteTypeName != null || overrides.fieldTemplates.isNotEmpty);
+    if (!swapsOrTemplates && cardType == null && overrides?.cardType == null) {
       return this;
     }
-    final String? wanted = overrides.noteTypeName;
+    final String? wanted = overrides?.noteTypeName;
     final AnkiNoteType? current = selectedNoteType;
     final AnkiNoteType? target = wanted == null || wanted == current?.name
         ? null
         : availableNoteTypes.firstWhereOrNull((t) => t.name == wanted);
     if (target == null) {
       return copyWith(
-        fieldMappings: overrides.applyFieldTemplates(fieldMappings),
+        fieldMappings: MiningRequestOverrides.effectiveMapping(
+          fieldMappings,
+          overrides: overrides,
+          settingsCardType: cardType,
+          fieldNameOfKey: <String, String>{
+            for (final String f in current?.fields ?? fieldMappings.keys) f: f,
+          },
+        ),
       );
     }
     final Map<String, String> presets = NoteTypePresets.applyDefaults(
@@ -647,14 +666,17 @@ class AnkiSettings {
     return copyWith(
       selectedNoteTypeId: target.id,
       selectedNoteTypeName: target.name,
-      fieldMappings: <String, String>{
-        for (final String field in target.fields)
-          field:
-              overrides.fieldTemplates[field] ??
-              fieldMappings[field] ??
-              presets[field] ??
-              '',
-      },
+      fieldMappings: MiningRequestOverrides.effectiveMapping(
+        <String, String>{
+          for (final String field in target.fields)
+            field: fieldMappings[field] ?? presets[field] ?? '',
+        },
+        overrides: overrides,
+        settingsCardType: cardType,
+        fieldNameOfKey: <String, String>{
+          for (final String f in target.fields) f: f,
+        },
+      ),
     );
   }
 
@@ -707,6 +729,8 @@ class AnkiSettings {
     bool? allowDupes,
     bool? compactGlossaries,
     bool? embedMedia,
+    CardType? cardType,
+    bool clearCardType = false,
     AnkiOverwriteScope? overwriteScope,
     Map<String, List<String>>? overwriteFieldsByNoteType,
     AnkiDuplicateScope? duplicateScope,
@@ -762,6 +786,7 @@ class AnkiSettings {
     allowDupes: allowDupes ?? this.allowDupes,
     compactGlossaries: compactGlossaries ?? this.compactGlossaries,
     embedMedia: embedMedia ?? this.embedMedia,
+    cardType: clearCardType ? null : (cardType ?? this.cardType),
     overwriteScope: overwriteScope ?? this.overwriteScope,
     overwriteFieldsByNoteType:
         overwriteFieldsByNoteType ?? this.overwriteFieldsByNoteType,
@@ -820,6 +845,7 @@ class AnkiSettings {
     'allowDupes': allowDupes,
     'compactGlossaries': compactGlossaries,
     'embedMedia': embedMedia,
+    'cardType': cardType?.wire,
     'overwriteScope': overwriteScope.name,
     'overwriteFieldsByNoteType': overwriteFieldsByNoteType,
     'duplicateScope': duplicateScope.name,
