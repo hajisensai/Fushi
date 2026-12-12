@@ -74,16 +74,19 @@ void main() {
     final Size physical = tester.view.physicalSize;
     const String design = String.fromEnvironment('FUSHI_PERF_DESIGN');
     const bool noTrace = bool.fromEnvironment('FUSHI_PERF_NO_TRACE');
-    final String designBefore = appModel.themeNotifier.designSystem;
+    final String designBefore =
+        appModel.themeNotifier.designSystemPreference.designSystem;
     if (design.isNotEmpty) {
-      await appModel.themeNotifier.setDesignSystem(design);
+      await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+        design,
+      );
       await _wait(2000);
     }
     debugPrint(
       '[tab-perf] tabs=${tabs.map((HomeTab t) => t.name).join(",")} '
       'size=${physical.width}x${physical.height} '
       'dpr=${tester.view.devicePixelRatio} '
-      'design=${appModel.themeNotifier.designSystem} trace=${!noTrace}',
+      'design=${appModel.themeNotifier.designSystemPreference.designSystem} trace=${!noTrace}',
     );
 
     try {
@@ -100,7 +103,9 @@ void main() {
       }
     } finally {
       if (design.isNotEmpty) {
-        await appModel.themeNotifier.setDesignSystem(designBefore);
+        await appModel.themeNotifier.designSystemPreference.setDesignSystem(
+          designBefore,
+        );
       }
     }
     debugPrint('[tab-perf] done');

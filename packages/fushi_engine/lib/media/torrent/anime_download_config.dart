@@ -409,7 +409,8 @@ QbConnectionConfig? decodeQbConnectionConfig(String raw) {
   }
 }
 
-/// 序列化 [QbConnectionConfig] 为 JSON 字符串（与 [decodeQbConnectionConfig]
+/// 下载后端连接配置（[encodeQbConnectionConfig] 的 JSON）的偏好键。键名冻结。
+const String kQbConnectionConfigPrefKey = 'qb_connection_config';
 
 /// Returns the configuration that is actually used by both download UI and
 /// background services.
@@ -420,6 +421,7 @@ QbConnectionConfig? decodeQbConnectionConfig(String raw) {
 QbConnectionConfig effectiveTorrentConfig(QbConnectionConfig? stored) =>
     stored ?? const QbConnectionConfig();
 
+/// 序列化 [QbConnectionConfig] 为 JSON 字符串（与 [decodeQbConnectionConfig]
 /// 互逆）。纯函数。
 String encodeQbConnectionConfig(QbConnectionConfig config) {
   return jsonEncode(<String, dynamic>{

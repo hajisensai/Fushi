@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import '../helpers/shortcut_scope.dart';
 
 void main() {
   setUp(() {
@@ -17,7 +18,9 @@ void main() {
   });
 
   Widget buildApp(Widget home) {
-    return TranslationProvider(child: MaterialApp(home: home));
+    return TranslationProvider(
+      child: withShortcutScope(MaterialApp(home: home)),
+    );
   }
 
   testWidgets('font url import dialog fits a compact desktop window', (

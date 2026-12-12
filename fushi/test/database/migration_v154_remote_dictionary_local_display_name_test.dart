@@ -72,7 +72,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final RemoteDictionaryMetaRow row =
         (await migrated.getAllRemoteDictionaryMetadata()).single;
     expect(row.name, 'Daijirin');

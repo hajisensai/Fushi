@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_study_unit_script.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// Runs production scripts against real DOM Range and CSS Highlight APIs.
 /// Set CHROME_EXECUTABLE on machines where Chromium is not in a standard path.
@@ -31,12 +32,6 @@ void main() {
           .split("_js = '''")[1]
           .split("''';")[0]
           .replaceAll(r'\\', r'\');
-      final String visualNovelSource = File(
-        'lib/src/reader/reader_visual_novel_scripts.dart',
-      ).readAsStringSync();
-      final String matchableRegex = RegExp(
-        r'var readerRegex = (.+);',
-      ).firstMatch(visualNovelSource)!.group(1)!.replaceAll(r'\\', r'\');
       final String cases = File(
         'test/reader/reader_favorite_coordinates_test.js',
       ).readAsStringSync();
@@ -46,15 +41,29 @@ void main() {
       try {
         final File html = File('${temp.path}/test.html');
         html.writeAsStringSync('''<!doctype html><meta charset="utf-8"><head>
-<script>$kStudyUnitJs</script>
+<script>${readerEngineFile('study_unit')}</script>
+<script>${readerEngineModuleScript('core')}</script>
 <script>${ReaderSelectionScripts.source()}</script>
 <script>$bridge</script>
 </head><body><script>
-window.fushiReader = {isMatchableChar: ch => $matchableRegex.test(ch)};
+// 整章正文在 document 里的 mode（分页 / 连续）的宿主契约默认语义，直接取 core 的那一份；
+// 可匹配白名单同样只在 core 的 R.textSemantics 写一次（三种 mode 共用）。
+window.fushiReader = Object.assign(
+  window.__fushiReaderCore.wholeDocumentSemantics(),
+  {
+    isMatchableChar: window.__fushiReaderCore.textSemantics.isMatchableChar,
+    buildNodeOffsets: function() {},
+    // 本页没有有声书 cue；横排。
+    cueIdAtDomPoint: function() { return null; },
+    isVertical: function() { return false; },
+  },
+);
 $cases
 </script></body>''');
         final ProcessResult result = await Process.run(chrome!, <String>[
           '--headless',
+          // 管理员（提权）shell 下 Windows Chrome 会降权自重启、原进程立即 exit 0（BUG-5891）。
+          '--do-not-de-elevate',
           '--no-sandbox',
           '--disable-gpu',
           '--no-first-run',

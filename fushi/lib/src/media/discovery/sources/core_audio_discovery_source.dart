@@ -193,6 +193,17 @@ class CoreAudioCatalog {
       );
 }
 
+/// 要解析的 CoreAudio 卷此刻给不出种子：目录里已经没有它，或它不是 TMW 种子发布的。目录数据的
+/// 运行期状态，不是编程错误——下载入口的 `on Exception` 错误边界接住它报「下载失败」。
+final class CoreAudioVolumeUnavailable implements Exception {
+  const CoreAudioVolumeUnavailable(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'CoreAudioVolumeUnavailable: $message';
+}
+
 class CoreAudioFileMatchException extends FormatException {
   const CoreAudioFileMatchException(super.message);
 }
@@ -413,10 +424,14 @@ class CoreAudioDiscoverySource extends MediaDiscoverySource {
   Future<DiscoveryPayload> resolvePayload(DiscoveryResourceItem item) async {
     final CoreAudioVolume? volume = (await _catalog()).volumeById(item.id);
     if (volume == null) {
-      throw StateError('CoreAudio volume no longer exists: ${item.id}');
+      throw CoreAudioVolumeUnavailable(
+        'CoreAudio volume no longer exists: ${item.id}',
+      );
     }
     if (!volume.isTmwTorrent) {
-      throw StateError('CoreAudio volume is not backed by a TMW torrent');
+      throw const CoreAudioVolumeUnavailable(
+        'CoreAudio volume is not backed by a TMW torrent',
+      );
     }
     final Uri torrentUri = nyaaBaseUri.resolve(
       '/download/${volume.sourceTorrentId}.torrent',

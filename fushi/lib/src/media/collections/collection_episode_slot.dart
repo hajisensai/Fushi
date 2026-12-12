@@ -1,3 +1,4 @@
+import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
     show CollectionMemberVisibility;
 import 'package:fushi/src/media/video/disc/remote_disc_actions.dart';
@@ -17,7 +18,13 @@ import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoPlayedMark;
 import 'package:fushi_core/fushi_core.dart'
-    show MediaCollectionItemRow, MediaCollectionRow, MediaKind, VideoBookRow;
+    show
+        MediaCollectionItemRow,
+        MediaCollectionRow,
+        MediaKind,
+        VideoBookRow,
+        VideoMetadataEpisodeRow,
+        rootRegistry;
 
 /// 合集的一个**成员槽**：本地视频行 [local] 或「只在对端、本机没有」的远端占位
 /// [remote]，二者恰一非空。
@@ -69,14 +76,17 @@ class CollectionEpisodeSlot {
   /// 集号 / 分季解析的输入：本地用真实文件路径；远端用 host 下发的文件名
   /// （[RemoteVideoInfo.parseName]：host 刮削后标题已是分集名，按标题解析季号会
   /// 让几十集排成一列，BUG-3613；旧 host / 媒体服务器回落标题）。
-  String get filename => local?.videoPath ?? remote!.parseName;
+  String get filename =>
+      rootRegistry.tryResolveNullable(local?.videoPath) ?? remote!.parseName;
 
   /// 分栏键的底子：本地槽按文件路径派生（手动分栏 / 手动季集指定由调用方经
   /// `loadCollectionSections` 叠上去）；远端槽用 host 下发的生效分栏
   /// （[RemoteVideoInfo.collectionGroupKey]：host 的覆盖表本机没有，BUG-5084），
   /// 旧 host 不下发时按文件名派生。
   String get baseSectionKey => local != null
-      ? collectionGroupKeyForFilename(local!.videoPath)
+      ? collectionGroupKeyForFilename(
+          rootRegistry.localPathOrEmpty(local!.videoPath),
+        )
       : remote!.collectionGroupKey;
 
   int get positionMs => local?.lastPositionMs ?? remote!.positionMs;
@@ -95,7 +105,7 @@ class CollectionEpisodeSlot {
   int? get importedAt => local?.importedAt ?? remote?.importedAt;
 
   /// 封面本地路径（远端槽恒 null，封面走 [remoteCoverUrl]）。
-  String? get coverPath => local?.coverPath;
+  String? get coverPath => rootRegistry.tryResolveNullable(local?.coverPath);
 
   String? get remoteCoverUrl => remote?.coverUrl;
 }
@@ -240,7 +250,8 @@ Map<String, String> pairRemoteEpisodesWithLocal({
 }) {
   if (local.isEmpty || remote.isEmpty) return const <String, String>{};
   final List<int?> localEpisodes = parsedEpisodeNumbersOf(<String>[
-    for (final VideoBookRow row in local) row.videoPath,
+    for (final VideoBookRow row in local)
+      rootRegistry.localPathOrEmpty(row.videoPath),
   ]);
   final Map<CollectionEpisodeIdentity, String?> localByIdentity =
       <CollectionEpisodeIdentity, String?>{};
@@ -248,7 +259,11 @@ Map<String, String> pairRemoteEpisodesWithLocal({
     final int? episode = localEpisodes[i];
     if (episode == null) continue;
     final CollectionEpisodeIdentity identity = (
-      season: parseVideoPath(local[i].videoPath).season ?? 1,
+      season:
+          parseVideoPath(
+            rootRegistry.localPathOrEmpty(local[i].videoPath),
+          ).season ??
+          1,
       episode: episode,
     );
     // 撞号 → 记 null（该身份作废），不按先来后到挑一个。
@@ -403,4 +418,45 @@ class CollectionRemoteContext {
   /// 远端原盘（第二期）：流式原盘菜单、在 host 上打开。null = 这个远端来源给不出
   /// 原盘（云盘 / 媒体服务器），详情页按「远端资源」说明原因。
   final RemoteDiscActions? discActions;
+}
+
+/// 计算合集第一个缺集的 1-based 集号；没有缺集返回 null。
+///
+/// 对已有规范分集绑定（[canonicalEpisodesByUid]）的成员，优先使用绑定分集的正片
+/// 集号（[canonicalSeasonNumberById] 判别非特典季 `seasonNumber > 0`），确保
+/// 0-based 文件（`[00]..[11]` 绑到 `1..12`）、识别词偏移、手动钉选和原盘成员都
+/// 不被误判缺集；未绑定成员与远端槽回落文件名解析集号。
+int? firstMissingCollectionEpisode({
+  required Iterable<CollectionEpisodeSlot> slots,
+  required Map<String, List<VideoMetadataEpisodeRow>> canonicalEpisodesByUid,
+  required Map<int, int> canonicalSeasonNumberById,
+  int? scrapedEpisodeCount,
+}) {
+  final Set<int> present = <int>{};
+  for (final CollectionEpisodeSlot slot in slots) {
+    final List<VideoMetadataEpisodeRow>? bound =
+        canonicalEpisodesByUid[slot.entryKey];
+    if (bound != null && bound.isNotEmpty) {
+      for (final VideoMetadataEpisodeRow episode in bound) {
+        final int seasonNumber =
+            canonicalSeasonNumberById[episode.seasonId] ?? 1;
+        if (seasonNumber > 0 && episode.episodeNumber > 0) {
+          present.add(episode.episodeNumber);
+        }
+      }
+      continue;
+    }
+    final int? episode = parseVideoFilename(p.basename(slot.filename)).episode;
+    if (episode != null && episode > 0) {
+      present.add(episode);
+    }
+  }
+  if (present.isEmpty) return null;
+  final int maxEpisode = present.reduce((int a, int b) => a > b ? a : b);
+  for (int i = 1; i <= maxEpisode; i++) {
+    if (!present.contains(i)) return i;
+  }
+  final int episodeCount = scrapedEpisodeCount ?? 0;
+  if (episodeCount > maxEpisode) return maxEpisode + 1;
+  return null;
 }

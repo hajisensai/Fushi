@@ -14,7 +14,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/import/apple/apple_import_layout.dart';
 import 'package:fushi/src/media/import/import_collage_page.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 class ImportPageLayout extends StatelessWidget {
   const ImportPageLayout({
@@ -40,14 +41,13 @@ class ImportPageLayout extends StatelessWidget {
   final bool scrollable;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AppleImportLayout(
-        spec: spec,
-        sources: sources,
-        scrollable: scrollable,
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        AppleImportLayout(spec: spec, sources: sources, scrollable: scrollable),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     return MaterialImportLayout(
       spec: spec,
       sources: sources,

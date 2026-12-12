@@ -7,3 +7,4 @@
 - **[x] ② 已加自动化测试** —（见本分支提交）
   - `hibiki/test/media/audiobook/audiobook_clip_mismatch_window_bug1321_test.dart`：结构守卫钉住①一致性判定之后计划构建器不得再出现 `return null;`（丢窗即红）且判定结果以 `cueTextMatches:` 进计划；②dispatcher 用 `!dynamicPlan.cueTextMatches` 门 + `dynamicPlan = null;` 只降级高亮，且 `sentenceRange` 仍取计划整段起止；③计划模型带 `final bool cueTextMatches;` 契约字段。
 - **备注**：既有 `audiobook_clip_export_contract_test.dart`「falls back before rendering differing cue text」扫描继续钉 BUG-968 契约（不一致绝不渲字幕文本）。真机上「长选区 + 粗对齐字幕」的导出复测缺口记 next。
+- **契约变更（2026-12-06）**：拍板 GQoBc2cIjq 选 b 后 `cueTextMatches` 降级开关整删，换成计划里的 `selectionEmphasis`；不一致时不再降级成静态选区卡，音频窗与画面同源于同一组 cue。

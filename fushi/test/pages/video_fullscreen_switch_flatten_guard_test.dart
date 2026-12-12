@@ -112,10 +112,10 @@ void main() {
 
   test('退全屏改动只作用于本地分支（在远端早退之后）', () {
     final int remoteReturnIdx = switchBody.indexOf(
-      '_loadRemoteEpisode(index, startIntent: intent)',
+      'if (await _driver.switchEpisodeInPage(index, intent: intent)) return;',
     );
     final int pushIdx = switchBody.indexOf('navigator.push<void>(nextRoute)');
-    expect(remoteReturnIdx, isNonNegative, reason: '远端分支应走 _loadRemoteEpisode');
+    expect(remoteReturnIdx, isNonNegative, reason: '远端分支应走 _openRemoteEpisode');
     expect(
       pushIdx,
       greaterThan(remoteReturnIdx),
@@ -269,11 +269,28 @@ void main() {
     final String dispose = compactCode(
       methodBody(pageSrc, 'void dispose()'),
     ).replaceAll(',)', ')');
+    // BUG-5604：两条撤销都在 initState 经 StateResourceScope 登记（挂载失败的孤儿
+    // 路径也会撤），dispose 在原位置逐条 release()，顺序契约不变。
     final int releaseIdx = dispose.indexOf(
-      '_releaseHandedOverNativeFullscreen();',
+      '_handedOverFullscreenRelease.release();',
     );
     final int titleBarReleaseIdx = dispose.indexOf(
-      'FushiDesktopTitleBar.setContentFullscreen(owner:this,enabled:false);',
+      '_contentFullscreenRelease.release();',
+    );
+    final String init = compactCode(methodBody(pageSrc, 'void initState()'));
+    expect(
+      init.contains(
+        '_handedOverFullscreenRelease=onTeardown(_releaseHandedOverNativeFullscreen',
+      ),
+      isTrue,
+      reason: 'dispose 的 release 必须对应 _releaseHandedOverNativeFullscreen',
+    );
+    expect(
+      init.contains(
+        'FushiDesktopTitleBar.setContentFullscreen(owner:this,enabled:false);',
+      ),
+      isTrue,
+      reason: '_contentFullscreenRelease 必须撤 Windows 标题栏 owner',
     );
     final int controllerDisposeIdx = dispose.indexOf('_controller?.dispose();');
     expect(

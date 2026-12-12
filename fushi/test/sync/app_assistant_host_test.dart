@@ -32,6 +32,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import '../support/app_host_test_assembly.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   late Directory tmp;
@@ -65,7 +66,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: url, deviceName: 'PC'),
     ]);
-    await repo.setFushiClientToken('tok');
+    await repo.applyManualFushiClientToken('tok');
     return (server, url);
   }
 
@@ -615,9 +616,7 @@ class _Forwarder {
 }
 
 Future<void> _eventually(bool Function() condition) async {
-  for (int i = 0; i < 100 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-  }
+  await untilReal(condition, what: 'condition()');
 }
 
 /// 电脑这边的假外部端口：状态机是真的，搜作品 / 搜资源 / AI / 入队是假的。

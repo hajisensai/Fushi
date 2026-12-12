@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_driver.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_plan.dart';
+import 'package:fushi_core/fushi_core.dart' show BestKnownPositionMs;
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -82,7 +83,9 @@ class _AudioPlayer extends ChangeNotifier implements MangaAudioPlayerPort {
   int pos = 0;
   bool playing = false;
   @override
-  int get positionMs => pos;
+  BestKnownPositionMs get positionMs => BestKnownPositionMs(pos);
+  @override
+  bool get seekInFlight => false;
   @override
   bool get isPlaying => playing;
   @override

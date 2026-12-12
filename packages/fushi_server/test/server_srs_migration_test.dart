@@ -27,6 +27,7 @@ import 'package:test/test.dart';
 
 import '../../fushi_engine/test/srs/support/srs_remote_wire.dart';
 import 'support/fake_rwkv.dart';
+import 'support/poll_until.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 const String kZh = '01928c3e-0000-7000-8000-00000000b0b0';
@@ -146,19 +147,16 @@ void main() {
 
   /// 等迁移跑完、跑完后的重新套用配置也做完。
   Future<void> settle() async {
-    for (int i = 0; i < 400 && srs.migrationRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(srs.migrationRunning, isFalse);
+    await pollUntil(
+      () => !srs.migrationRunning,
+      reason: '迁移跑完',
+      interval: const Duration(milliseconds: 5),
+    );
     await srs.applyConfig();
   }
 
-  Future<void> until(bool Function() ok, String what) async {
-    for (int i = 0; i < 400 && !ok(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(ok(), isTrue, reason: what);
-  }
+  Future<void> until(bool Function() ok, String what) =>
+      pollUntil(ok, reason: what, interval: const Duration(milliseconds: 5));
 
   /// 等第 [n] 次迁移真的调到执行端（开始之后要先在后台 isolate 列旧库 profile、读同步目录）。
   Future<void> runs(int n) =>

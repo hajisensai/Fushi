@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// TODO-1308 问题②（BUG-696）源码守卫：导航跳转落章节开头的三个根因不得回归。
 ///
@@ -30,9 +31,10 @@ void main() {
   final String nav = File(
     'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
   ).readAsStringSync();
-  final String js = File(
-    'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  final String js = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+  );
 
   String norm(String s) => s.replaceAll(RegExp(r'\s+'), ' ');
 
@@ -103,12 +105,15 @@ void main() {
             '_navigateToChapterAndWait 必须带 charOffset/charOffsetEnd 参数'
             '（书内收藏跳转的绝对锚运输通道）',
       );
+      // 每次导航都把句尾锚交给位置机（不带就是 -1），防冷启动收藏跳转的句尾锚泄漏进
+      // 后续无关导航；「句尾锚只属于显式带它的那次导航」是位置机的行为测（TODO-1308 ②）。
       expect(
-        n.contains('_initialCharOffsetEnd = charOffsetEnd;'),
+        n.contains(
+          'charOffsetEnd: charOffsetEnd, fragment: fragment, ), '
+          'now: DateTime.now(),',
+        ),
         isTrue,
-        reason:
-            '_beginNavigation 必须拥有并每次导航复位句尾锚，防冷启动收藏跳转的'
-            '_initialCharOffsetEnd 泄漏进后续无关导航',
+        reason: '_beginNavigation 必须把本次导航的句尾锚交给位置机',
       );
     },
   );
@@ -129,10 +134,16 @@ void main() {
           'InvalidStateError → 跨章搜索停在章节开头（BUG-696 根因②）；'
           '兜底必须直接 scrollToTarget(range)',
     );
+    // 怎么把命中 Range 揭示到视口由 mode 回答（宿主契约 revealRange）：分页落到所在页，
+    // 连续直接滚 Range（getRect 原生支持 Range）。
+    expect(code.contains('this.revealRange(range);'), isTrue);
     expect(
-      code.contains('this.scrollToTarget(range);'),
+      norm(readerEngineFile('mode_continuous')).contains(
+        'revealRange: function(range) { '
+        'return this.scrollToTarget(range.cloneRange()); }',
+      ),
       isTrue,
-      reason: '连续模式搜索跳转兜底必须直接滚 Range（getRect 原生支持 Range）',
+      reason: '连续模式搜索跳转必须直接滚 Range（getRect 原生支持 Range）',
     );
   });
 }

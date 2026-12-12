@@ -44,6 +44,7 @@ AudioCue _cue(int i, String text) => AudioCue()
   ..audioFileIndex = 0;
 
 String _html({required bool vertical}) => LyricsModeHtml.generate(
+  documentId: 1,
   cues: <AudioCue>[_cue(0, 'その音に耳を澄ませてみると、扉の向こうで'), _cue(1, '次の行')],
   currentIndex: 0,
   backgroundColor: 'transparent',

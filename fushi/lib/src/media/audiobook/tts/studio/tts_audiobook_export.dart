@@ -3,9 +3,16 @@
 /// 作者 / 封面写进元数据，单时间轴字幕作为 `mov_text` 字幕轨**封进 M4B 里**（反馈
 /// iUtGmIlZiD：以前字幕另写一份旁挂 `.srt`、M4B 里既没有字幕也没有封面）。
 ///
+/// 各文件的流参数不能直接拷贝拼接（编码 / 档次 / 位深 / 采样率 / 声道不一致，或编码
+/// 进不了 M4B）时，判定（`audiobook_export_audio_plan.dart`）给出「需要重新编码」：
+/// 先问用户（[exportAudiobookM4b] 的 `confirmReencode`），同意后把每个文件单独转成
+/// 统一参数的 AAC，再走与拷贝**同一条**封装路径——章节、封面、元数据、字幕两条路
+/// 完全一样。
+///
 /// 需要的 ffmpeg 能力（concat / ffmetadata / srt 解封装、mov_text 编码器、ipod 或 mp4
-/// 封装）先探测；缺了抛 `export_unsupported`（消息列出缺什么），不靠跑一遍失败再猜
-/// ——统一 FFmpeg 的能力下限 `tool/ffmpeg-unified/capabilities.json` 全平台都带这几样。
+/// 封装；重新编码时再加 aac 编码器）先探测；缺了抛 `export_unsupported`（消息列出缺
+/// 什么），不靠跑一遍失败再猜——统一 FFmpeg 的能力下限
+/// `tool/ffmpeg-unified/capabilities.json` 全平台都带这几样。
 /// 封面优先用书库里的封面图（JPEG / PNG，需要 image2 解封装器）；书库没有可用封面时
 /// 取第一个音频文件自带的封面（纯转录有声书的封面只在源音频里）。两处都没有才不嵌。
 ///
@@ -23,15 +30,21 @@ import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show serializeAudioCuesToSrt;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
+import 'package:fushi_engine/tts/render/tts_render_queue.dart'
+    show TtsRenderCancelToken, TtsRenderCancelled;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/audiobook_duration_probe.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/audiobook_export_audio_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
+    show readMp4PresentationDurationMs;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// 导出失败。[code]：`export_unsupported`（本机 ffmpeg 缺能力 / 音频格式不一致，
-/// [message] 说明缺什么）或 `export_failed`（其它失败）。
+/// 导出失败。[code]：`export_unsupported`（本机 ffmpeg 缺能力，[message] 说明缺
+/// 什么）或 `export_failed`（其它失败）。音频格式不一致不再是失败：判定给出重新编码，
+/// 由用户确认。
 class AudiobookExportFailure implements Exception {
   const AudiobookExportFailure(this.code, this.message);
 
@@ -99,6 +112,7 @@ class AudiobookExportCapabilities {
     required this.image2,
     required this.srt,
     required this.movText,
+    required this.aacEncoder,
   });
 
   factory AudiobookExportCapabilities.parse({
@@ -113,6 +127,7 @@ class AudiobookExportCapabilities {
     image2: ffmpegFormatsListHas(demuxers, 'image2', demux: true),
     srt: ffmpegFormatsListHas(demuxers, 'srt', demux: true),
     movText: ffmpegEncodersListHas(encoders, 'mov_text'),
+    aacEncoder: ffmpegEncodersListHas(encoders, 'aac'),
   );
 
   final bool concat;
@@ -128,6 +143,10 @@ class AudiobookExportCapabilities {
 
   /// MP4 系封装里的字幕轨只能是 `mov_text`（tx3g），SRT 不能直接 copy 进去。
   final bool movText;
+
+  /// AAC 编码器：只有要重新编码时才需要（判定见 [planAudiobookExportAudio]），
+  /// 不进 [missing]。
+  final bool aacEncoder;
 
   /// 缺的必需能力（空 = 能导出）。
   List<String> get missing => <String>[
@@ -152,41 +171,6 @@ int? parseFfmpegAttachedPicStream(String output) {
     if (m != null) return int.parse(m.group(1)!);
   }
   return null;
-}
-
-/// `ffmpeg -i <file>` 输出里的时长与第一条音频流参数。
-({int? durationMs, String? codec, int? sampleRate, String? channels})
-parseFfmpegInputInfo(String output) {
-  final RegExpMatch? d = RegExp(
-    r'Duration:\s*(\d+):(\d{2}):(\d{2})\.(\d+)',
-  ).firstMatch(output);
-  int? durationMs;
-  if (d != null) {
-    final String frac = d.group(4)!;
-    durationMs =
-        (int.parse(d.group(1)!) * 3600 +
-                int.parse(d.group(2)!) * 60 +
-                int.parse(d.group(3)!)) *
-            1000 +
-        (int.parse(frac) * 1000 / _pow10(frac.length)).round();
-  }
-  final RegExpMatch? a = RegExp(
-    r'Stream #\d+:\d+[^:]*:\s*Audio:\s*([A-Za-z0-9_]+)[^\n]*?,\s*(\d+) Hz,\s*([^,\n]+)',
-  ).firstMatch(output);
-  return (
-    durationMs: durationMs,
-    codec: a?.group(1),
-    sampleRate: a == null ? null : int.parse(a.group(2)!),
-    channels: a?.group(3)?.trim(),
-  );
-}
-
-int _pow10(int n) {
-  int v = 1;
-  for (int i = 0; i < n; i++) {
-    v *= 10;
-  }
-  return v;
 }
 
 /// M4B 的一个章节标记（单时间轴毫秒）。
@@ -333,19 +317,11 @@ List<String> buildAudiobookExportArgs({
   ];
 }
 
-const Set<String> _mp4FamilyExtensions = <String>{
-  '.m4a',
-  '.m4b',
-  '.mp4',
-  '.mov',
-};
-
-/// 一个音频文件的探测结果：真实时长、音频流签名（编码 / 采样率 / 声道）与自带封面
-/// 流下标（没有为 null）。
+/// 一个音频文件的探测结果：真实时长、第一条音频流的参数与自带封面流下标（没有
+/// 为 null）。
 typedef AudiobookProbedAudio = ({
   int durationMs,
-  String codec,
-  String signature,
+  AudiobookAudioStreamParams audio,
   int? attachedPicStream,
 });
 
@@ -360,15 +336,16 @@ Future<AudiobookProbedAudio> _probeAudioFile(
     '-i',
     path,
   ]);
-  final ({int? durationMs, String? codec, int? sampleRate, String? channels})
-  info = parseFfmpegInputInfo(probe.output);
-  final int? exact =
-      _mp4FamilyExtensions.contains(p.extension(path).toLowerCase())
-      ? await readMp4PresentationDurationMs(path)
-      : null;
-  final int? duration = exact ?? info.durationMs;
-  final String? codec = info.codec;
-  if (duration == null || duration <= 0 || codec == null) {
+  // 时长判据与导入时的 cue 归文件同一份（BUG-5957）；流参数的解析也只有一份
+  // （parseFfmpegAudioStreamParams）。
+  final int? duration = await audioDurationMsFromFfmpegProbe(
+    path,
+    probe.output,
+  );
+  final AudiobookAudioStreamParams? audio = parseFfmpegAudioStreamParams(
+    probe.output,
+  );
+  if (duration == null || duration <= 0 || audio == null) {
     throw AudiobookExportFailure(
       'export_failed',
       'cannot read ${p.basename(path)}: ${probe.failureSummary}',
@@ -376,8 +353,7 @@ Future<AudiobookProbedAudio> _probeAudioFile(
   }
   return (
     durationMs: duration,
-    codec: codec,
-    signature: '$codec/${info.sampleRate}/${info.channels}',
+    audio: audio,
     attachedPicStream: parseFfmpegAttachedPicStream(probe.output),
   );
 }
@@ -449,21 +425,80 @@ int _byFileThenStart(AudioCue a, AudioCue b) {
   return byFile != 0 ? byFile : a.startMs.compareTo(b.startMs);
 }
 
-/// 导出 [bookKey] 的有声书为 [outputPath]（建议 `.m4b`），返回输出路径。字幕与
-/// 封面都封在这一个文件里，不再旁写 `.srt`。[onProgress] 报 0..1。
-Future<String> exportTtsAudiobookM4b({
+/// 导出走到哪一步。
+enum AudiobookExportPhase {
+  /// 探测 ffmpeg 能力与各文件参数。
+  preparing,
+
+  /// 等用户决定要不要重新编码（确认框开着）。此时还没开始导出，界面不显示进度与
+  /// 取消——拒绝即结束，同意后才进入 [reencoding]。
+  awaitingConfirmation,
+
+  /// 逐个文件重新编码（只在判定需要时出现）。
+  reencoding,
+
+  /// 拼接 + 写章节 / 封面 / 元数据 / 字幕。
+  packaging,
+}
+
+/// 导出进度。[fraction] 是整次导出的 0..1（准备阶段为 null = 不定）；重新编码阶段
+/// [filesDone] / [filesTotal] 给出第几个文件。
+class AudiobookExportProgress {
+  const AudiobookExportProgress({
+    required this.phase,
+    required this.fraction,
+    this.filesDone = 0,
+    this.filesTotal = 0,
+  });
+
+  final AudiobookExportPhase phase;
+  final double? fraction;
+  final int filesDone;
+  final int filesTotal;
+}
+
+/// 重新编码阶段占整次导出进度的份额（其余是封装；封装只是搬包，快得多）。
+const double kAudiobookReencodeProgressShare = 0.9;
+
+/// 导出一本有声书需要的库内数据（从数据库读出，见 [loadAudiobookExportSource]）。
+class AudiobookExportSource {
+  const AudiobookExportSource({
+    required this.title,
+    required this.author,
+    required this.coverPath,
+    required this.files,
+    required this.cues,
+    required this.chapterTitleFor,
+  });
+
+  final String title;
+  final String? author;
+
+  /// 书库封面图（可能为 null / 不可用，由 [exportAudiobookM4b] 检查）。
+  final String? coverPath;
+
+  /// 音频文件，按播放顺序，全部在本地。
+  final List<String> files;
+
+  /// 文件内时间的 cue（`audioFileIndex` 都落在 [files] 里），按文件再按开始排序。
+  final List<AudioCue> cues;
+
+  /// spine 章 href → 目录标题（没有目录标题返回 null，并入前一章）。
+  final String? Function(String href) chapterTitleFor;
+}
+
+/// 从库里读出 [bookKey] 的导出数据：书名 / 作者 / 封面、音频文件（必须全部还在）、
+/// cue 与 EPUB 目录标题。缺书 / 缺有声书 / 缺文件 / cue 越界抛 `export_failed`。
+Future<AudiobookExportSource> loadAudiobookExportSource({
   required FushiDatabase database,
   required String bookKey,
-  required String outputPath,
-  required void Function(double progress) onProgress,
 }) async {
-  final FushiDatabase db = database;
-  final EpubBookRow? row = await db.getEpubBook(bookKey);
+  final EpubBookRow? row = await database.getEpubBook(bookKey);
   if (row == null) {
     throw const AudiobookExportFailure('export_failed', 'book not found');
   }
-  final AudiobookRepository repo = AudiobookRepository(db);
-  final Audiobook? audiobook = await repo.findByBookKey(bookKey);
+  final AudiobookRepository repo = AudiobookRepository(database);
+  final Audiobook? audiobook = await repo.registrationForBook(bookKey);
   if (audiobook == null) {
     throw const AudiobookExportFailure('export_failed', 'no audiobook');
   }
@@ -478,8 +513,94 @@ Future<String> exportTtsAudiobookM4b({
       );
     }
   }
+  final Map<int, String> tocTitles = <int, String>{};
+  EpubBook? book;
+  final ({EpubBookRow row, EpubBook book})? loaded = await loadEpubForStudio(
+    database,
+    bookKey,
+  );
+  if (loaded != null) {
+    book = loaded.book;
+    void walk(List<EpubTocItem> items) {
+      for (final EpubTocItem item in items) {
+        final int index = loaded.book.chapterIndexForHref(item.href);
+        final String label = item.label.trim();
+        if (index >= 0 && label.isNotEmpty) {
+          tocTitles.putIfAbsent(index, () => label);
+        }
+        walk(item.children);
+      }
+    }
 
-  final FfmpegBackend backend = resolveFfmpegBackend();
+    walk(loaded.book.toc);
+  }
+  return AudiobookExportSource(
+    title: row.title,
+    author: row.author,
+    coverPath: row.coverPath,
+    files: files,
+    cues: cues,
+    chapterTitleFor: (String href) {
+      final EpubBook? b = book;
+      if (b == null) return null;
+      return tocTitles[b.chapterIndexForHref(href)];
+    },
+  );
+}
+
+/// 导出 [bookKey] 的有声书为 [outputPath]（建议 `.m4b`）：读库
+/// （[loadAudiobookExportSource]）后交给 [exportAudiobookM4b]，参数含义见那里。
+Future<String?> exportTtsAudiobookM4b({
+  required FushiDatabase database,
+  required String bookKey,
+  required String outputPath,
+  required void Function(AudiobookExportProgress progress) onProgress,
+  required Future<bool> Function(AudiobookExportReencode plan) confirmReencode,
+  TtsRenderCancelToken? cancel,
+}) async {
+  final AudiobookExportSource source = await loadAudiobookExportSource(
+    database: database,
+    bookKey: bookKey,
+  );
+  return exportAudiobookM4b(
+    backend: resolveFfmpegBackend(),
+    source: source,
+    outputPath: outputPath,
+    onProgress: onProgress,
+    confirmReencode: confirmReencode,
+    cancel: cancel,
+    logLabel: bookKey,
+  );
+}
+
+/// 把 [source] 导出为 [outputPath]，返回输出路径；用户拒绝重新编码返回 null（什么都
+/// 不写）。字幕与封面都封在这一个文件里，不旁写 `.srt`。
+///
+/// 判定（[planAudiobookExportAudio]）要重新编码时先 await [confirmReencode]（给出
+/// 原因与目标参数），同意才继续。[cancel] 触发时强杀正在跑的 ffmpeg 并抛
+/// [TtsRenderCancelled]。任何结局（成功、失败、取消）都不留半成品：先写同目录的
+/// `.part` 文件与 `.export_*` 临时目录，成功才改名成 [outputPath]，`finally` 里删掉
+/// 两者；已存在的 [outputPath] 只在成功时被替换。
+Future<String?> exportAudiobookM4b({
+  required FfmpegBackend backend,
+  required AudiobookExportSource source,
+  required String outputPath,
+  required void Function(AudiobookExportProgress progress) onProgress,
+  required Future<bool> Function(AudiobookExportReencode plan) confirmReencode,
+  TtsRenderCancelToken? cancel,
+  String logLabel = '',
+}) async {
+  final TtsRenderCancelToken token = cancel ?? TtsRenderCancelToken();
+  final List<String> files = source.files;
+  if (files.isEmpty) {
+    throw const AudiobookExportFailure('export_failed', 'no audio files');
+  }
+  onProgress(
+    const AudiobookExportProgress(
+      phase: AudiobookExportPhase.preparing,
+      fraction: null,
+    ),
+  );
   final AudiobookExportCapabilities caps = AudiobookExportCapabilities.parse(
     demuxers: (await _query(backend, <String>[
       '-hide_banner',
@@ -498,65 +619,47 @@ Future<String> exportTtsAudiobookM4b({
     );
   }
 
-  // 每个文件的时长与流参数：`-c copy` 拼接要求全部一致。
-  final List<int> durations = <int>[];
-  String? signature;
-  String? codec;
-  int? firstFileCoverStream;
-  for (int i = 0; i < files.length; i++) {
-    final AudiobookProbedAudio info = await _probeAudioFile(backend, files[i]);
-    durations.add(info.durationMs);
-    if (signature != null && info.signature != signature) {
+  final List<AudiobookProbedAudio> probed = <AudiobookProbedAudio>[];
+  for (final String path in files) {
+    token.throwIfCancelled();
+    probed.add(await _probeAudioFile(backend, path));
+  }
+  final AudiobookExportAudioPlan plan = planAudiobookExportAudio(
+    sources: <AudiobookAudioStreamParams>[
+      for (final AudiobookProbedAudio a in probed) a.audio,
+    ],
+    canEncodeAac: caps.aacEncoder,
+  );
+  switch (plan) {
+    case AudiobookExportImpossible(:final List<String> missing):
       throw AudiobookExportFailure(
         'export_unsupported',
-        'audio files differ in format ($signature vs ${info.signature})',
+        'ffmpeg lacks: ${missing.join(', ')}',
       );
-    }
-    signature = info.signature;
-    codec = info.codec;
-    if (i == 0) firstFileCoverStream = info.attachedPicStream;
-  }
-  int totalMs = 0;
-  for (final int d in durations) {
-    totalMs += d;
+    case AudiobookExportReencode():
+      onProgress(
+        const AudiobookExportProgress(
+          phase: AudiobookExportPhase.awaitingConfirmation,
+          fraction: null,
+        ),
+      );
+      if (!await confirmReencode(plan)) return null;
+      token.throwIfCancelled();
+      // 同意后回到「准备」，界面重新显示进度与取消，直到第一个文件开始编码。
+      onProgress(
+        const AudiobookExportProgress(
+          phase: AudiobookExportPhase.preparing,
+          fraction: null,
+        ),
+      );
+    case AudiobookExportCopy():
+      break;
   }
 
-  final List<AudioCue> timeline = ttsCuesOnSingleTimeline(
-    cues,
-    fileDurationsMs: durations,
-  );
-  final Map<int, String> tocTitles = <int, String>{};
-  EpubBook? book;
-  final ({EpubBookRow row, EpubBook book})? loaded = await loadEpubForStudio(
-    db,
-    bookKey,
-  );
-  if (loaded != null) {
-    book = loaded.book;
-    void walk(List<EpubTocItem> items) {
-      for (final EpubTocItem item in items) {
-        final int index = loaded.book.chapterIndexForHref(item.href);
-        final String label = item.label.trim();
-        if (index >= 0 && label.isNotEmpty) {
-          tocTitles.putIfAbsent(index, () => label);
-        }
-        walk(item.children);
-      }
-    }
-
-    walk(loaded.book.toc);
-  }
-  final List<AudiobookExportChapter> chapters = buildAudiobookExportChapters(
-    timelineCues: timeline,
-    totalMs: totalMs,
-    titleFor: (String href) {
-      final EpubBook? b = book;
-      if (b == null) return null;
-      return tocTitles[b.chapterIndexForHref(href)];
-    },
-    fallbackTitle: row.title,
-  );
-
+  final Completer<void> cancelled = Completer<void>();
+  token.onCancel(() {
+    if (!cancelled.isCompleted) cancelled.complete();
+  });
   final File output = File(outputPath);
   await output.parent.create(recursive: true);
   final Directory work = await Directory(
@@ -567,17 +670,72 @@ Future<String> exportTtsAudiobookM4b({
     '${p.basenameWithoutExtension(outputPath)}.part${p.extension(outputPath)}',
   );
   try {
+    // 拼接的输入：拷贝时就是源文件，重新编码时是统一参数后的中间文件。时长按实际
+    // 进拼接的文件取，单时间轴（字幕 / 章节）与拼出来的音频一致。
+    final List<String> concatFiles;
+    final List<int> durations;
+    final bool ipodCodec;
+    switch (plan) {
+      case AudiobookExportReencode(:final AudiobookReencodeTarget target):
+        final ({List<String> files, List<int> durationsMs}) encoded =
+            await _reencodeAll(
+              backend: backend,
+              files: files,
+              sourceDurationsMs: <int>[
+                for (final AudiobookProbedAudio a in probed) a.durationMs,
+              ],
+              target: target,
+              workDir: work.path,
+              token: token,
+              cancelled: cancelled.future,
+              onProgress: onProgress,
+              logLabel: logLabel,
+            );
+        concatFiles = encoded.files;
+        durations = encoded.durationsMs;
+        ipodCodec = true;
+      case AudiobookExportCopy(:final bool ipodCompatible):
+        concatFiles = files;
+        durations = <int>[
+          for (final AudiobookProbedAudio a in probed) a.durationMs,
+        ];
+        ipodCodec = ipodCompatible;
+      case AudiobookExportImpossible():
+        throw StateError('unreachable');
+    }
+    final double packagingStart = plan is AudiobookExportReencode
+        ? kAudiobookReencodeProgressShare
+        : 0;
+    int totalMs = 0;
+    for (final int d in durations) {
+      totalMs += d;
+    }
+    final List<AudioCue> timeline = ttsCuesOnSingleTimeline(
+      source.cues,
+      fileDurationsMs: durations,
+    );
+    final List<AudiobookExportChapter> chapters = buildAudiobookExportChapters(
+      timelineCues: timeline,
+      totalMs: totalMs,
+      titleFor: source.chapterTitleFor,
+      fallbackTitle: source.title,
+    );
+
     final String listPath = p.join(work.path, 'files.ffconcat');
     await File(listPath).writeAsString(
       buildTtsConcatList(<({String path, int durationMs})>[
-        for (int i = 0; i < files.length; i++)
-          (path: files[i], durationMs: durations[i]),
+        for (int i = 0; i < concatFiles.length; i++)
+          (path: concatFiles[i], durationMs: durations[i]),
       ]),
       flush: true,
     );
     final String metadataPath = p.join(work.path, 'metadata.txt');
     await File(metadataPath).writeAsString(
-      buildFfmetadata(title: row.title, artist: row.author, chapters: chapters),
+      buildFfmetadata(
+        title: source.title,
+        artist: source.author,
+        chapters: chapters,
+      ),
       flush: true,
     );
     // 字幕封进 M4B（mov_text 轨）；没有 cue 的书（只听不挂字幕）就不带字幕轨。
@@ -588,14 +746,21 @@ Future<String> exportTtsAudiobookM4b({
         subtitlePath,
       ).writeAsString(serializeAudioCuesToSrt(timeline), flush: true);
     }
+    // 封面取自书库或**原始**第一个音频文件（重新编码的中间文件不带封面）。
     final AudiobookExportCover? cover = pickAudiobookExportCover(
-      libraryCover: caps.image2 ? _usableCover(row.coverPath) : null,
+      libraryCover: caps.image2 ? _usableCover(source.coverPath) : null,
       firstAudioPath: files.first,
-      firstAudioCoverStream: firstFileCoverStream,
+      firstAudioCoverStream: probed.first.attachedPicStream,
     );
-    // ipod 封装器只收 AAC / ALAC；MP3 等走通用 mp4（扩展名仍是 .m4b）。
-    final bool ipodCodec = codec == 'aac' || codec == 'alac';
+    // ipod 封装器只收 kAudiobookIpodCodecs；其余能拷贝的编码（MP3 / FLAC / Opus /
+    // PCM …）走通用 mp4（扩展名仍是 .m4b）。
     final String muxer = caps.ipod && ipodCodec ? 'ipod' : 'mp4';
+    if (muxer == 'mp4' && !caps.mp4) {
+      throw const AudiobookExportFailure(
+        'export_unsupported',
+        'ffmpeg lacks: mp4 muxer',
+      );
+    }
     final List<String> args = buildAudiobookExportArgs(
       listPath: listPath,
       metadataPath: metadataPath,
@@ -604,29 +769,30 @@ Future<String> exportTtsAudiobookM4b({
       muxer: muxer,
       outputPath: partPath,
     );
-    onProgress(0);
-    void progress(Duration processed) {
-      if (totalMs <= 0) return;
-      onProgress((processed.inMilliseconds / totalMs).clamp(0.0, 1.0));
-    }
-
-    final FfmpegRunResult result = switch (backend) {
-      final FfmpegWatchedRunner watched => await watched.runWatched(
-        args,
-        FfmpegWatch(
-          stallTimeout: const Duration(seconds: 120),
-          onProgress: progress,
-        ),
+    token.throwIfCancelled();
+    void report(double packaged) => onProgress(
+      AudiobookExportProgress(
+        phase: AudiobookExportPhase.packaging,
+        fraction: packagingStart + (1 - packagingStart) * packaged,
       ),
-      final FfmpegBackend plain => await plain.run(
-        args,
-        Duration(minutes: 5, milliseconds: totalMs ~/ 10),
-      ),
-    };
+    );
+    report(0);
+    final FfmpegRunResult result = await _runWatchedOrPlain(
+      backend,
+      args,
+      cancelled: cancelled.future,
+      stallTimeout: const Duration(seconds: 120),
+      plainTimeout: Duration(minutes: 5, milliseconds: totalMs ~/ 10),
+      onProcessed: (Duration processed) {
+        if (totalMs <= 0) return;
+        report((processed.inMilliseconds / totalMs).clamp(0.0, 1.0));
+      },
+    );
+    token.throwIfCancelled();
     final File part = File(partPath);
     if (!result.isSuccess || !await part.exists() || await part.length() == 0) {
       ErrorLogService.instance.log(
-        'AudiobookExport($bookKey)',
+        'AudiobookExport($logLabel)',
         result.failureSummary,
         StackTrace.current,
       );
@@ -634,7 +800,7 @@ Future<String> exportTtsAudiobookM4b({
     }
     if (await output.exists()) await output.delete();
     await part.rename(outputPath);
-    onProgress(1);
+    report(1);
     return outputPath;
   } finally {
     final File part = File(partPath);
@@ -643,32 +809,122 @@ Future<String> exportTtsAudiobookM4b({
   }
 }
 
+/// 把 [files] 逐个重新编码成 [target] 的 AAC，写进 [workDir]；返回中间文件与它们的
+/// 精确呈现时长。每个文件用自己的解码器解（不经 concat 解封装器），失败抛
+/// `export_failed`（消息带文件名），取消抛 [TtsRenderCancelled]。
+Future<({List<String> files, List<int> durationsMs})> _reencodeAll({
+  required FfmpegBackend backend,
+  required List<String> files,
+  required List<int> sourceDurationsMs,
+  required AudiobookReencodeTarget target,
+  required String workDir,
+  required TtsRenderCancelToken token,
+  required Future<void> cancelled,
+  required void Function(AudiobookExportProgress progress) onProgress,
+  required String logLabel,
+}) async {
+  int totalSourceMs = 0;
+  for (final int d in sourceDurationsMs) {
+    totalSourceMs += d;
+  }
+  final List<String> outFiles = <String>[];
+  final List<int> outDurations = <int>[];
+  int doneMs = 0;
+  for (int i = 0; i < files.length; i++) {
+    token.throwIfCancelled();
+    void report(int processedMs) => onProgress(
+      AudiobookExportProgress(
+        phase: AudiobookExportPhase.reencoding,
+        fraction: totalSourceMs <= 0
+            ? null
+            : kAudiobookReencodeProgressShare *
+                  ((doneMs + processedMs) / totalSourceMs).clamp(0.0, 1.0),
+        filesDone: i,
+        filesTotal: files.length,
+      ),
+    );
+    report(0);
+    final String outPath = p.join(
+      workDir,
+      'audio_${i.toString().padLeft(4, '0')}.m4a',
+    );
+    final int sourceMs = sourceDurationsMs[i];
+    final FfmpegRunResult result = await _runWatchedOrPlain(
+      backend,
+      buildAudiobookReencodeArgs(
+        inputPath: files[i],
+        target: target,
+        outputPath: outPath,
+      ),
+      cancelled: cancelled,
+      stallTimeout: const Duration(seconds: 120),
+      plainTimeout: Duration(minutes: 5, milliseconds: sourceMs),
+      onProcessed: (Duration processed) =>
+          report(processed.inMilliseconds.clamp(0, sourceMs)),
+    );
+    token.throwIfCancelled();
+    final File out = File(outPath);
+    if (!result.isSuccess || !await out.exists() || await out.length() == 0) {
+      ErrorLogService.instance.log(
+        'AudiobookExport($logLabel) re-encode ${p.basename(files[i])}',
+        result.failureSummary,
+        StackTrace.current,
+      );
+      throw AudiobookExportFailure(
+        'export_failed',
+        'cannot re-encode ${p.basename(files[i])}: ${result.failureSummary}',
+      );
+    }
+    final int? exact = await readMp4PresentationDurationMs(outPath);
+    outFiles.add(outPath);
+    outDurations.add(exact != null && exact > 0 ? exact : sourceMs);
+    doneMs += sourceMs;
+  }
+  return (files: outFiles, durationsMs: outDurations);
+}
+
+/// 观察式运行（按进度判活、可取消，桌面 CLI 与移动端 ffmpeg-kit 都支持）；不支持的
+/// 后端（测试替身）退回 [FfmpegBackend.run] 的总时长预算。
+Future<FfmpegRunResult> _runWatchedOrPlain(
+  FfmpegBackend backend,
+  List<String> args, {
+  required Future<void> cancelled,
+  required Duration stallTimeout,
+  required Duration plainTimeout,
+  required void Function(Duration processed) onProcessed,
+}) => switch (backend) {
+  final FfmpegWatchedRunner watched => watched.runWatched(
+    args,
+    FfmpegWatch(
+      stallTimeout: stallTimeout,
+      onProgress: onProcessed,
+      cancel: cancelled,
+    ),
+  ),
+  final FfmpegBackend plain => plain.run(args, plainTimeout),
+};
+
 Future<FfmpegRunResult> _query(FfmpegBackend backend, List<String> args) =>
     backend.runQuery(args, const Duration(seconds: 30));
 
-/// 登记的音频路径必须全部还在（少一个文件，`audioFileIndex` 就全错位）；旧的
-/// 目录模式按播放同一口径枚举。
+/// 登记的音频文件必须全部还在（少一个文件，`audioFileIndex` 就全错位，导出的
+/// 章节会挂在别的文件上，BUG-6019）；与播放同一口径，只认存下来的文件列表。
 Future<List<String>> _audioFiles(Audiobook audiobook) async {
-  final List<String>? paths = audiobook.audioPaths;
-  if (paths != null && paths.isNotEmpty) {
-    for (final String path in paths) {
-      if (!await File(path).exists()) {
-        throw AudiobookExportFailure(
-          'export_failed',
-          'audio file missing: ${p.basename(path)}',
-        );
-      }
-    }
-    return List<String>.of(paths);
-  }
-  final List<File> files = await resolveAudiobookPlaybackFiles(
-    audioPaths: paths,
-    audioRoot: audiobook.audioRoot,
+  final AudiobookPlaybackFiles files = await resolveAudiobookPlaybackFiles(
+    audioPaths: audiobook.audioPaths,
   );
   if (files.isEmpty) {
     throw const AudiobookExportFailure('export_failed', 'no audio files');
   }
-  return <String>[for (final File f in files) f.path];
+  final List<File>? complete = files.completeFiles;
+  if (complete == null) {
+    throw AudiobookExportFailure(
+      'export_failed',
+      'audio file missing: '
+          '${p.basename(files.slots[files.missingIndices.first].path)}',
+    );
+  }
+  return <String>[for (final File f in complete) f.path];
 }
 
 /// 选 M4B 封面：书库封面图优先（[libraryCover]，已过 [_usableCover] 与 image2

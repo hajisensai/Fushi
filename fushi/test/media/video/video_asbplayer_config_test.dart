@@ -150,6 +150,7 @@ void main() {
       doubleTapTogglesPlayback: false,
       brightnessSwipeGesture: false,
       volumeSwipeGesture: false,
+      holdSeekForwardSpeed: false,
     );
 
     final VideoAsbplayerConfig decoded = VideoAsbplayerConfig.decode(
@@ -166,6 +167,7 @@ void main() {
     expect(decoded.doubleTapTogglesPlayback, isFalse);
     expect(decoded.brightnessSwipeGesture, isFalse);
     expect(decoded.volumeSwipeGesture, isFalse);
+    expect(decoded.holdSeekForwardSpeed, isFalse);
   });
 
   test('已删除的「字幕暂停播放模式」：旧档里的键被忽略，encode 不再写出', () {

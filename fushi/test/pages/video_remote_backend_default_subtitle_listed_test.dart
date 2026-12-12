@@ -84,7 +84,7 @@ void main() {
     }
 
     test('计划由已恢复的选择驱动，而不是选择本身挡掉下载', () {
-      final String load = methodBody('Future<void> _loadRemoteEpisode(');
+      final String load = methodBody('Future<void> _loadRemoteStream(');
       final int planAt = load.indexOf('planRemoteBackendDefaultSubtitle(');
       expect(planAt, greaterThan(-1));
       expect(
@@ -97,7 +97,7 @@ void main() {
     });
 
     test('listOnly 在起播成功后登记菜单行，且换集作废', () {
-      final String load = methodBody('Future<void> _loadRemoteEpisode(');
+      final String load = methodBody('Future<void> _loadRemoteStream(');
       final int listAt = load.indexOf(
         'backendDefaultPlan == RemoteBackendDefaultSubtitlePlan.listOnly',
       );
@@ -112,8 +112,11 @@ void main() {
       final String list = methodBody(
         'Future<void> _listRemoteBackendDefaultSubtitle(',
       );
-      final int seqAt = list.indexOf('seq != _episodeLoadSeq');
-      final int assignAt = list.indexOf('_remoteSubtitlePath = subtitle.path');
+      final int seqAt = list.indexOf('!seq.isCurrent');
+      final int assignAt = list.indexOf(
+        // 写进发起那一程（seq），不经 await 后的当前一程 getter。
+        'seq.state.remoteSubtitlePath = subtitle.path',
+      );
       expect(seqAt, greaterThan(-1), reason: '换集后迟到的结果不得写进新集');
       expect(assignAt, greaterThan(seqAt));
       expect(

@@ -1,12 +1,8 @@
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show
-        kLiveLibraryDeletionTombstonesCapability,
-        kLiveLibraryLocalAudioContentIdCapability,
-        kLiveLibraryVideoDeletionCapability;
-import 'package:fushi_engine/sync/online_library_sync.dart'
-    show kLiveLibraryOnlineItemsCapability;
-import 'package:fushi_engine/sync/pdf_sync_package.dart'
-    show kLiveLibraryPdfBooksCapability;
+    show kProgressOnlyRecordLimit;
+import 'package:fushi_engine/sync/kinds/host_capability.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 /// 互联同步里因为**对端（host）版本 / 能力不够**而没同步、或降级同步的维度（拍板
 /// other-sync-peer-version-errors）。
@@ -23,42 +19,51 @@ enum SyncPeerGapDimension {
   tags(
     label: 'tags live sync',
     consequence: 'tags were not synced',
-    capabilityKey: 'tags',
+    capability: HostCapability.tags,
   ),
   mediaLinks(
     label: 'media links live sync',
     consequence: 'work links (the media graph) were not synced',
-    capabilityKey: 'mediaLinks',
+    capability: HostCapability.mediaLinks,
+  ),
+  bookFinishMarks(
+    label: 'book finish marks live sync',
+    consequence: 'books marked as finished (or unmarked) were not synced',
+    capability: HostCapability.bookFinishMarks,
   ),
   onlineLibrary(
     label: 'online library live sync',
     consequence:
         'library entries added from online sources (manga, novels, videos, '
         'music) were not synced',
-    capabilityKey: kLiveLibraryOnlineItemsCapability,
+    capability: HostCapability.onlineItems,
   ),
   videoMetadata(
     label: 'video metadata live sync',
     consequence: 'scraped video metadata was not synced',
-    capabilityKey: 'videoMetadata',
+    capability: HostCapability.videoMetadata,
+  ),
+  aggregate(
+    label: 'aggregate live sync',
+    consequence: 'statistics and favorites were not synced',
   ),
   serviceConfig(
     label: 'service config live sync',
     consequence: "the host's shared service settings were not synced",
-    capabilityKey: 'serviceConfig',
+    capability: HostCapability.serviceConfig,
   ),
   deletionTombstones(
     label: 'deletion tombstones live sync',
     consequence:
         'items deleted on the host were not offered for deletion on this '
         'device',
-    capabilityKey: kLiveLibraryDeletionTombstonesCapability,
+    capability: HostCapability.deletionTombstones,
   ),
   videoDeletion(
     label: 'deletion push video',
     consequence:
         'videos deleted here "from all devices" were not deleted on the host',
-    capabilityKey: kLiveLibraryVideoDeletionCapability,
+    capability: HostCapability.videoDeletion,
     reportWhenDeclaredOff: true,
   ),
   videoSubtitles(
@@ -68,7 +73,29 @@ enum SyncPeerGapDimension {
   pdfBooks(
     label: 'live push books',
     consequence: 'PDF books were not pushed and stay on this device only',
-    capabilityKey: kLiveLibraryPdfBooksCapability,
+    capability: HostCapability.pdfBooks,
+    reportWhenDeclaredOff: true,
+  ),
+
+  /// host 没有的本地条目（书 / 有声书 / 视频）的进度：新 host 替配对设备记
+  /// progress-only 记录（设计稿 2026-11-28 progress-only），老 host 不记。
+  progressOnly(
+    label: 'live progress-only',
+    consequence:
+        'progress of items the host does not have (kept only on this device) '
+        'was not synced',
+    capability: HostCapability.progressOnly,
+    reportWhenDeclaredOff: true,
+  ),
+
+  /// host 没有的在线源章节式漫画（Mihon / 网页）的每章进度：新 host 替配对设备记 progress-only
+  /// 章记录（同一设计稿 §7），老 host 不记。
+  progressOnlyMangaChapters(
+    label: 'live progress-only manga chapters',
+    consequence:
+        'chapter progress of online-source manga the host does not have '
+        '(kept only on this device) was not synced',
+    capability: HostCapability.progressOnlyMangaChapters,
     reportWhenDeclaredOff: true,
   ),
   localAudioIdentity(
@@ -76,14 +103,14 @@ enum SyncPeerGapDimension {
     consequence:
         'local audio libraries were matched by display name only (a renamed '
         'copy of the same library may transfer again)',
-    capabilityKey: kLiveLibraryLocalAudioContentIdCapability,
+    capability: HostCapability.localAudioContentId,
     degraded: true,
   );
 
   const SyncPeerGapDimension({
     required this.label,
     required this.consequence,
-    this.capabilityKey,
+    this.capability,
     this.reportWhenDeclaredOff = false,
     this.degraded = false,
   });
@@ -98,9 +125,9 @@ enum SyncPeerGapDimension {
   /// 这一维度没同步 / 降级成了什么。
   final String consequence;
 
-  /// host 在 `/api/capabilities` 的 `liveLibrary` 里声明这项能力的键；null = 没有
+  /// host 在 `/api/capabilities` 的 `liveLibrary` 里声明这项能力的那一位；null = 没有
   /// 对应能力位（只能靠端点 404 判断，404 即版本过旧）。
-  final String? capabilityKey;
+  final HostCapability? capability;
 
   /// host 认识这一位但声明不支持（`declaredOff`）时是否也记一条。默认不记：那是
   /// host 实现主动不提供、用户升级也解决不了的；只有「用户的操作因此落空」的维度
@@ -137,3 +164,22 @@ class SyncPeerGap {
       : '${dimension.label}: the peer does not support this, so '
             '${dimension.consequence}.';
 }
+
+/// 清单类种类在互联上走不通（老 host 没有端点）时记的维度。对 sealed 的 [ManifestKind]
+/// 穷举：新增一个清单类种类不在这里写上就编不过。
+extension ManifestKindPeerGap on ManifestKind<CanonicalJsonManifest> {
+  SyncPeerGapDimension get peerGap => switch (this) {
+    CollectionsManifestKind() => SyncPeerGapDimension.collections,
+    TagsManifestKind() => SyncPeerGapDimension.tags,
+    MediaLinksManifestKind() => SyncPeerGapDimension.mediaLinks,
+    BookFinishMarksManifestKind() => SyncPeerGapDimension.bookFinishMarks,
+    OnlineLibraryManifestKind() => SyncPeerGapDimension.onlineLibrary,
+  };
+}
+
+/// 「host 的 progress-only 记录已满」写进同步报告 / 日志的原句
+/// （`SyncRunReport.noteProgressOnlyLimitReached`）；任务面板按精确等值换成本地化说明。
+const String kSyncProgressOnlyLimitReachedMessage =
+    'live progress-only: the host already keeps progress for '
+    '$kProgressOnlyRecordLimit items it does not have; new ones were not '
+    'saved (remove old entries on the host)';

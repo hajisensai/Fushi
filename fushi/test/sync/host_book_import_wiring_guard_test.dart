@@ -26,7 +26,7 @@ void main() {
     () {
       test('AppModel.libraryFactory passes importBookFromFile bound to '
           'EpubImporter.importFromPath', () {
-        final String src = read('lib/src/models/app_model.dart');
+        final String src = read('lib/src/sync/sync_host_assembly.dart');
 
         // 生产工厂里确实构造了 host service。
         expect(

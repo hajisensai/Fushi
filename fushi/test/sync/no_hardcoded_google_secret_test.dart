@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// Anti-recurrence guard. A Google OAuth client secret (`GOCSPX-...`) was once
 /// hardcoded in `google_drive_auth.dart` and leaked to a public mirror, where
@@ -9,11 +12,12 @@ import '../helpers/scan_scale.dart';
 /// non-confidential (it ships in the binary), but committing the value lets
 /// scanners re-flag it on every push and keeps a rotated value public.
 ///
-/// `lib/src/sync/google_oauth_secret.dart` is now committed with a non-`GOCSPX-`
-/// placeholder default (so every clone/worktree compiles); the real desktop
-/// value is filled locally and hidden via `git update-index --skip-worktree`,
-/// so it is excluded from this scan by basename. This guard fails if a
-/// `GOCSPX-` secret reappears in any OTHER committed Dart source under lib/.
+/// The real value lives in the untracked, gitignored
+/// `lib/src/sync/google_oauth_secret.dart` (generated from its tracked, empty
+/// `.example.dart` template; see fushi/tool/baked_secrets.dart), so it is
+/// excluded from this scan by basename. This guard fails if a `GOCSPX-` secret
+/// reappears in any OTHER Dart source under lib/. That the file itself is never
+/// tracked is tool/git_hooks/secret_guard.sh's job (pre-commit + CI).
 void main() {
   test('no hardcoded GOCSPX- Google OAuth secret in committed lib/ sources', () {
     final Directory dir = Directory('lib');
@@ -30,11 +34,14 @@ void main() {
     final List<String> offenders = <String>[];
 
     int scanned = 0;
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.uri.pathSegments.last == ignoredBasename) continue;
+    // 生成文件也扫：密钥泄漏守卫要管所有入库源码，生成物里出现密钥一样算泄漏。
+    for (final SourceFile entity in dartSourcesUnder(
+      'lib',
+      generated: GeneratedSources.include,
+    )) {
+      if (entity.path.split('/').last == ignoredBasename) continue;
       scanned++;
-      final String content = entity.readAsStringSync();
+      final String content = entity.text;
       for (final RegExpMatch m in googleSecret.allMatches(content)) {
         final int line =
             '\n'.allMatches(content.substring(0, m.start)).length + 1;

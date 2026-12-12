@@ -104,7 +104,7 @@ void main() {
         bookKey: bookKey,
         title: 'bubble zoom',
         epubPath: 'manga.json',
-        extractDir: bookDir.path,
+        extractDir: rootRegistry.toStored(bookDir.path),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -112,14 +112,15 @@ void main() {
       ),
     );
 
-    final String spreadBefore = appModel.mangaSpreadPreference;
-    final MangaReaderPreferences prefsBefore = appModel.mangaReaderPreferences;
-    await appModel.setMangaReaderPreferences(
+    final String spreadBefore = appModel.prefsRepo.mangaSpreadPreference;
+    final MangaReaderPreferences prefsBefore =
+        appModel.prefsRepo.mangaReaderPreferences;
+    await appModel.prefsRepo.setMangaReaderPreferences(
       prefsBefore.copyWithJson(<String, Object?>{'bubbleTextStrip': true}),
     );
     final NavigatorState nav = appModel.navigatorKey.currentState!;
     try {
-      await appModel.setMangaSpreadPreference('single');
+      await appModel.prefsRepo.setMangaSpreadPreference('single');
       final BuildContext navContext = nav.context;
       if (!navContext.mounted) fail('navigator context unmounted');
       unawaited(
@@ -272,8 +273,8 @@ void main() {
         isTrue,
       );
     } finally {
-      await appModel.setMangaSpreadPreference(spreadBefore);
-      await appModel.setMangaReaderPreferences(prefsBefore);
+      await appModel.prefsRepo.setMangaSpreadPreference(spreadBefore);
+      await appModel.prefsRepo.setMangaReaderPreferences(prefsBefore);
       if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
     }
   });

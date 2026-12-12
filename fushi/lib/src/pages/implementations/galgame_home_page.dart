@@ -9,8 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/stats/stat_window.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/media/display_title.dart';
@@ -75,16 +78,18 @@ import 'package:fushi/src/utils/components/fushi_generated_cover.dart'
     show fushiGeneratedCoverHue;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromePinnedOffset;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 游戏模块的默认首屏（游戏首页 / 仪表盘），布局对齐 ReinaManager `HomePage`
 /// （见 `docs/design/galgame-library-reina-visual-parity.md` §3）。
 ///
 /// 2026-10 M3E 重做后的内容：
 /// - **指标卡**：统计中心同款 [StatKpiTile] 四张——总游戏数 / 总时长 / 今日 / 本周
-///   （[FushiDatabase.getGalgameSecondsForDay] 跨全部游戏按天聚合；总时长直接取
-///   仓储里每个游戏的现算聚合，无额外查询）。
+///   （今日 / 近 7 天取统计事实面的游戏日面 [galgameRecentDaySeconds]；总时长直接取
+///   仓储里每个游戏的现算聚合，无额外查询；两者同一个可见集合）。
 /// - **继续游戏 hero**：饱和 primaryContainer 大卡 + 大封面 + 启动 / 详情主按钮。
 /// - **最近玩过**：横滑封面行（焦点站点 `game-recent-<id>`）。
 /// - **随机推荐**（「换一个」弹簧切换）+ **动态时间线**：复用 `activity_events`
@@ -156,7 +161,8 @@ class _GameKpis {
   );
 }
 
-class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
+class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
+    with StateResourceScope<GalgameHomePage> {
   late final AppModel _appModel = ref.read(appProvider);
   late final GalgameRepository _repo = _appModel.galgameRepo;
   late final FushiDatabase _db = _appModel.database;
@@ -193,11 +199,11 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   void _onSyncChanged() {
     final FushiGameStreamHost? host =
-        _appModel.syncServerController.activeGameStreamHost;
+        _appModel.syncHost.syncServerController.activeGameStreamHost;
     if (!identical(_streamHost, host)) {
-      _streamHost?.removeListener(_onStreamChanged);
       _streamHost = host;
-      host?.addListener(_onStreamChanged);
+      // host 为 null = 只摘 slot 上的旧监听。
+      listenTo(host, _onStreamChanged, slot: #streamHost);
     }
     _onStreamChanged();
   }
@@ -207,7 +213,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   GalHookSessionController? get _session => Platform.isWindows
       ? (widget.sessionController ?? GalHookSessionController.instance)
       : null;
-  GalHookSessionController? _listenedSession;
 
   void _onSessionChanged() {
     if (mounted) setState(() {});
@@ -225,8 +230,9 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     });
   }
 
-  bool _readHideNsfw() =>
-      GalgameLibraryView.decode(_appModel.galgameLibraryView).hideNsfw;
+  bool _readHideNsfw() => GalgameLibraryView.decode(
+    _appModel.prefsRepo.galgameLibraryView,
+  ).hideNsfw;
 
   /// 跟随游戏库「隐藏成人向」偏好（GA20：首页与随机推荐同一偏好）。
   late bool _hideNsfw = _readHideNsfw();
@@ -259,27 +265,15 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   @override
   void initState() {
     super.initState();
-    _repo.addListener(_onRepoChanged);
+    listenTo(_repo, _onRepoChanged);
     _games = _repo.games;
-    gameSectionNotifier.addListener(_onSectionChanged);
-    _listenedSession = _session?..addListener(_onSessionChanged);
+    listenTo(gameSectionNotifier, _onSectionChanged);
+    listenTo(_session, _onSessionChanged);
     if (Platform.isWindows) {
-      _appModel.syncServerController.addListener(_onSyncChanged);
+      listenTo(_appModel.syncHost.syncServerController, _onSyncChanged);
       _onSyncChanged();
     }
     unawaited(_reload());
-  }
-
-  @override
-  void dispose() {
-    _repo.removeListener(_onRepoChanged);
-    gameSectionNotifier.removeListener(_onSectionChanged);
-    _listenedSession?.removeListener(_onSessionChanged);
-    _streamHost?.removeListener(_onStreamChanged);
-    if (Platform.isWindows) {
-      _appModel.syncServerController.removeListener(_onSyncChanged);
-    }
-    super.dispose();
   }
 
   /// 仓储变化（库页增删 / 刮削）→ 重算首屏（不再触发仓储写，避免回环）。
@@ -294,7 +288,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     await _recompute();
   }
 
-  /// 重算 KPI / 时间线 / 随机卡（读当前仓储缓存 + 跨天聚合查询，不写仓储）。
+  /// 重算 KPI / 时间线 / 随机卡（读当前仓储缓存 + 统计事实面，不写仓储）。
   Future<void> _recompute() async {
     final List<GalgameEntry> games = _repo.games;
     final bool hideNsfw = _readHideNsfw();
@@ -302,8 +296,10 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
       for (final GalgameEntry g in games)
         if (_shows(g, hideNsfw: hideNsfw)) g,
     ];
-    final _GameKpis kpis = await _computeKpis(visible);
-    final List<ActivityEventRow> rows = await _loadTimelineRows(games);
+    // 指标卡与时间线共用同一次事实面加载（共享缓存条目）。
+    final StatFacts facts = await loadStatFacts(_db);
+    final _GameKpis kpis = _computeKpis(visible, facts);
+    final List<ActivityEventRow> rows = _gameTimelineRows(games, facts);
     if (!mounted) return;
     setState(() {
       _games = games;
@@ -315,21 +311,18 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     });
   }
 
-  /// KPI 聚合：总数/总时长取仓储现算聚合（零额外查询）；今日/本周跨全部游戏按天
-  /// 现查（近 7 天各一条 [FushiDatabase.getGalgameSecondsForDay]，并发发起）。
-  Future<_GameKpis> _computeKpis(List<GalgameEntry> games) async {
+  /// KPI 聚合：总数 / 总时长取仓储现算聚合（零额外查询）；今日 / 近 7 天取统计
+  /// 事实面的游戏日面（[galgameRecentDaySeconds]），与总时长同一个可见集合。
+  _GameKpis _computeKpis(List<GalgameEntry> games, StatFacts facts) {
     int totalSeconds = 0;
     for (final GalgameEntry g in games) {
       totalSeconds += g.totalPlaySeconds;
     }
-    final DateTime now = DateTime.now();
-    // 近 7 天各一条（并发发起），下标 0 = 6 天前、6 = 今天。
-    final List<int> days = await Future.wait(<Future<int>>[
-      for (int i = 6; i >= 0; i--)
-        _db.getGalgameSecondsForDay(
-          FushiTimeFormat.dayKey(now.subtract(Duration(days: i))),
-        ),
-    ]);
+    final List<int> days = galgameRecentDaySeconds(
+      facts.dailyGames,
+      visibleIds: <String>{for (final GalgameEntry g in games) g.id},
+      window: StatWindow(DateTime.now(), ref.read(activeStatCalendarProvider)),
+    );
     return _GameKpis(
       totalGames: games.length,
       totalSeconds: totalSeconds,
@@ -343,12 +336,12 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   /// 「添加」事件（游戏添加当前不落 activity_events，合成后「添加」筛选才有内容）。
   /// 同 (设备, 日期, 类型, 媒体类型, mediaKey——缺失回落标题) 的重复会在
   /// [aggregateActivityEvents] 里并成一条（BUG-1350 后语义）。
-  Future<List<ActivityEventRow>> _loadTimelineRows(
+  List<ActivityEventRow> _gameTimelineRows(
     List<GalgameEntry> games,
-  ) async {
+    StatFacts facts,
+  ) {
     // v92：活动流唯一数据源是统一事实面的 [StatFacts.activityRows]（legacy 活动行
     // ∪ hook 字数段 ∪ galgame_sessions 合成的游玩事件）；游玩不再写 activity 行。
-    final StatFacts facts = await loadStatFacts(_db);
     final List<ActivityEventRow> gameRows = facts.activityRows
         .where(
           (ActivityEventRow r) =>
@@ -364,7 +357,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
           mediaType: kActivityMediaGame,
           title: g.displayName,
           mediaKey: g.id,
-          dateKey: FushiTimeFormat.dayKey(g.addedAt),
+          // 与真实活动行同一语义：时刻所属的统计日（BUG-5700）。
+          dateKey: ref.read(activeStatCalendarProvider).dateKeyOf(g.addedAt),
           timestampMs: g.addedAt.millisecondsSinceEpoch,
         ),
     ];
@@ -517,7 +511,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
 
   Future<void> _toggleGameStream() async {
     if (!Platform.isWindows || _gameStreamBusy) return;
-    final FushiSyncServerController sync = _appModel.syncServerController;
+    final FushiSyncServerController sync =
+        _appModel.syncHost.syncServerController;
     setState(() => _gameStreamBusy = true);
     try {
       if (_gameStreamStarted) {
@@ -535,7 +530,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
         );
         return;
       }
-      final FushiGameStreamMiningAdapter mining = _appModel
+      final FushiGameStreamMiningAdapter mining = _appModel.syncHost
           .createGameStreamMiningAdapter();
       sync.configureGameStreamMining(mining);
       final Future<void> starting = sync.startGameStream(hwnd: window.hwnd);
@@ -547,7 +542,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
           severity: ToastSeverity.success,
         );
       }
-    } catch (error) {
+    } on Exception catch (error) {
       if (!_gameStreamStarted) sync.configureGameStreamMining(null);
       if (mounted) {
         FushiToast.show(
@@ -662,10 +657,12 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
         if (_timelineFilter == null || r.eventType == _timelineFilter) r,
     ];
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
+      now,
+      ref.read(activeStatCalendarProvider),
     );
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     return <GalgameHomeTimelineDay>[
       for (final ActivityDateGroup g in aggregateActivityEvents(filtered))
         GalgameHomeTimelineDay(
@@ -727,40 +724,37 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
   /// 再经 [galgameLibraryViewRequestNotifier] 通知已挂载的库页就地换视图。
   Future<void> _openLibraryWith(GalgameLibraryViewRequest request) async {
     final GalgameLibraryView next = request.applyTo(
-      GalgameLibraryView.decode(_appModel.galgameLibraryView),
+      GalgameLibraryView.decode(_appModel.prefsRepo.galgameLibraryView),
     );
-    await _appModel.setGalgameLibraryView(next.encode());
+    await _appModel.prefsRepo.setGalgameLibraryView(next.encode());
     galgameLibraryViewRequestNotifier.value = request;
     if (mounted) widget.onShowLibrary();
   }
 
   @override
   Widget build(BuildContext context) {
-    // Apple 档只有一种版面（拍板点 2）；墨水屏仍走经典版式。
-    final bool apple = isGlassDesign(context) && !isEinkTheme(context);
+    // Apple 档只有一种版面（拍板点 2）；墨水屏（M3E）仍走经典版式。
     final bool collage = FushiContinueBlocks.active(context);
     final Widget content;
-    if (_games.isEmpty) {
-      // 首次载入还没回来时给骨架，别把「仓储还没读完」画成「空库」。
+    if (_games.isEmpty && _loaded) {
       // 空态不滚动：让出浮动工具区（MediaQuery 顶部 padding）后再居中。
-      if (!_loaded) {
-        content = apple
-            ? _buildAppleSkeleton(context)
-            : collage
-            ? _buildCollageSkeleton(context)
-            : _buildSkeleton(context);
-      } else {
-        content = Padding(
-          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
-          child: _buildEmptyState(context),
-        );
-      }
+      content = Padding(
+        padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+        child: _buildEmptyState(context),
+      );
     } else {
-      content = apple
-          ? AppleGalgameHome(data: _appleViewData(), actions: _appleActions)
-          : collage
-          ? _buildCollageBody(context)
-          : _buildBody(context);
+      // 首次载入还没回来时给骨架，别把「仓储还没读完」画成「空库」。
+      final bool skeleton = _games.isEmpty;
+      content = FushiSkinSwitch(
+        apple: (BuildContext context) => skeleton
+            ? _buildAppleSkeleton(context)
+            : AppleGalgameHome(data: _appleViewData(), actions: _appleActions),
+        material: (BuildContext context) => skeleton
+            ? (collage
+                  ? _buildCollageSkeleton(context)
+                  : _buildSkeleton(context))
+            : (collage ? _buildCollageBody(context) : _buildBody(context)),
+      );
     }
     return DesktopContentLayout(
       kind: DesktopContentKind.readerShelf,
@@ -781,19 +775,11 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
             actions: <Widget>[
               // 主操作：M3E tonal 胶囊按钮，页头把它画在按钮组胶囊旁（不再
               // 被包进组胶囊，见 fushiFloatingHeaderActionGroups）。
-              if (Platform.isWindows && apple)
-                _AppleStreamToolbarAction(
+              if (Platform.isWindows)
+                _GameStreamActionStyle.of(context).build(
                   icon: _gameStreamStarted ? FushiIcons.stop : FushiIcons.cast,
                   label: _gameStreamLabel,
                   onPressed: _gameStreamBusy ? null : _toggleGameStream,
-                )
-              else if (Platform.isWindows)
-                FushiFilledButton.tonalIcon(
-                  onPressed: _gameStreamBusy ? null : _toggleGameStream,
-                  icon: FushiIcon(
-                    _gameStreamStarted ? FushiIcons.stop : FushiIcons.cast,
-                  ),
-                  label: Text(_gameStreamLabel),
                 ),
             ],
           ),
@@ -1146,10 +1132,12 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
       ),
     ];
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
+      now,
+      ref.read(activeStatCalendarProvider),
     );
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     return FushiEntranceScope(
       child: MediaQuery.removePadding(
         context: context,
@@ -1326,10 +1314,12 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
     ];
     final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
+      now,
+      ref.read(activeStatCalendarProvider),
     );
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
     final List<GalgameTimelineGroupData> head = <GalgameTimelineGroupData>[];
     final List<({String key, GalgameTimelineGroupData data})> rest =
         <({String key, GalgameTimelineGroupData data})>[];
@@ -1731,10 +1721,12 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage> {
               .toList();
     final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
     final DateTime now = DateTime.now();
-    final String todayKey = FushiTimeFormat.dayKey(now);
-    final String yesterdayKey = FushiTimeFormat.dayKey(
-      now.subtract(const Duration(days: 1)),
+    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
+      now,
+      ref.read(activeStatCalendarProvider),
     );
+    final String todayKey = dayKeys.today;
+    final String yesterdayKey = dayKeys.yesterday;
 
     return <Widget>[
       SliverToBoxAdapter(
@@ -2061,11 +2053,22 @@ class _TimelineDateHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context) && !eink;
-    final Widget text = apple
-        ? Text(label, style: tokens.type.sectionLabel)
-        : DecoratedBox(
+    Widget row(Widget text) => Padding(
+      padding: EdgeInsets.symmetric(vertical: tokens.spacing.gap),
+      child: Align(alignment: AlignmentDirectional.centerStart, child: text),
+    );
+    // M3E：吸顶的是一枚自带填色的胶囊，浮在内容上（内容从它两侧滚过），不再垫
+    // 一条整宽页面底色条——吸到视口顶时那条实色带就是工具区收起后顶部的一块
+    // 硬边，顶部可读性归外壳浮动工具区的共享遮罩。Apple（纯文字小标题）与墨水
+    // 屏（透明描边胶囊）没有自己的填色，仍垫底色免得文字压在内容上。
+    Widget pinned(Widget child) =>
+        ColoredBox(color: tokens.surfaces.page, child: child);
+    return FushiSkinSwitch(
+      apple: (_) => pinned(row(Text(label, style: tokens.type.sectionLabel))),
+      material: (BuildContext context) {
+        final bool eink = isEinkTheme(context);
+        final Widget pill = row(
+          DecoratedBox(
             decoration: ShapeDecoration(
               color: eink ? Colors.transparent : cs.secondaryContainer,
               shape: StadiumBorder(
@@ -2081,17 +2084,11 @@ class _TimelineDateHeader extends StatelessWidget {
                 ),
               ),
             ),
-          );
-    final Widget row = Padding(
-      padding: EdgeInsets.symmetric(vertical: tokens.spacing.gap),
-      child: Align(alignment: AlignmentDirectional.centerStart, child: text),
+          ),
+        );
+        return eink ? pinned(pill) : pill;
+      },
     );
-    // M3E：吸顶的是一枚自带填色的胶囊，浮在内容上（内容从它两侧滚过），不再垫
-    // 一条整宽页面底色条——吸到视口顶时那条实色带就是工具区收起后顶部的一块
-    // 硬边，顶部可读性归外壳浮动工具区的共享遮罩。Apple（纯文字小标题）与墨水
-    // 屏（透明描边胶囊）没有自己的填色，仍垫底色免得文字压在内容上。
-    if (!apple && !eink) return row;
-    return ColoredBox(color: tokens.surfaces.page, child: row);
   }
 }
 
@@ -2143,4 +2140,52 @@ class _AppleStreamToolbarAction extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 页头「游戏串流」开关的页面级契约：两套实现各造一枚**真实类型**的动作 widget
+/// （页头按类型决定怎么收纳动作，所以不能包一层分派 widget）。Apple 是无底的
+/// 「图标 + 文字」按钮（被外壳收进玻璃工具栏胶囊）；M3E 是 tonal 胶囊按钮（页头把
+/// 它画在按钮组胶囊旁）。
+abstract class _GameStreamActionStyle implements FushiSkinStyle {
+  const _GameStreamActionStyle();
+
+  factory _GameStreamActionStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_GameStreamActionStyle>(
+        context,
+        material: () => const _MaterialGameStreamAction(),
+        apple: () => const _AppleGameStreamAction(),
+      );
+
+  Widget build({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  });
+}
+
+class _AppleGameStreamAction extends _GameStreamActionStyle {
+  const _AppleGameStreamAction();
+
+  @override
+  Widget build({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) =>
+      _AppleStreamToolbarAction(icon: icon, label: label, onPressed: onPressed);
+}
+
+class _MaterialGameStreamAction extends _GameStreamActionStyle {
+  const _MaterialGameStreamAction();
+
+  @override
+  Widget build({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+  }) => FushiFilledButton.tonalIcon(
+    onPressed: onPressed,
+    icon: FushiIcon(icon),
+    label: Text(label),
+  );
 }

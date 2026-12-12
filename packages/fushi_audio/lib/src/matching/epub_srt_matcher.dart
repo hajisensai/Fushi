@@ -1,4 +1,3 @@
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -128,7 +127,7 @@ class MatchResult {
 /// 3~4 步（算法主体）只有一份实现：native/fushi_compute 的 `ffc_text_cue_match`
 /// （Rust，`src/text.rs`），本类只做归一化 / 读音轨等数据准备与结果装配，调参常量
 /// 仍以这里的 static const 为准、按调用传过去。原生库是硬依赖，缺库时抛
-/// [FushiComputeUnavailableError]。
+/// [NativeLibraryUnavailableError]。
 class EpubSrtMatcher {
   static const int defaultSearchWindow = 200;
   static const int defaultProbeCount = 24;
@@ -194,7 +193,7 @@ class EpubSrtMatcher {
       similarityThreshold: similarityThreshold,
       maxConsecutiveMisses: maxConsecutiveMisses,
     );
-    return Isolate.run(() => _matchEntrypoint(req));
+    return runIsolateWithRoots(() => _matchEntrypoint(req));
   }
 
   static Future<ProbeResult> probeInIsolate({
@@ -212,7 +211,7 @@ class EpubSrtMatcher {
       similarityThreshold: similarityThreshold,
       maxConsecutiveMisses: maxConsecutiveMisses,
     );
-    return Isolate.run(() => _probeEntrypoint(req));
+    return runIsolateWithRoots(() => _probeEntrypoint(req));
   }
 
   /// [probeInIsolate] 的同步版：在当前 isolate 里对多档 window 各跑一遍

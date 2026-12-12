@@ -16,6 +16,7 @@
 /// 单卷最多到待确认。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:fushi_engine/media/metadata/books/book_search_query.dart'
     show splitBookTitleScripts;
 
@@ -202,14 +203,8 @@ class BookArtMatchResult {
 // ── 归一化 ─────────────────────────────────────────────────────────────
 
 /// 全角 ASCII → 半角、全角空格 → 空格。
-String foldBookArtWidth(String s) => String.fromCharCodes(<int>[
-  for (final int c in s.runes)
-    c >= 0xFF01 && c <= 0xFF5E
-        ? c - 0xFEE0
-        : c == 0x3000
-        ? 0x20
-        : c,
-]);
+String foldBookArtWidth(String s) =>
+    String.fromCharCodes(s.runes.map(foldWidthCodePoint));
 
 /// 分隔类标点：严格比较时删掉，判「前缀 + 副标题」时当分隔符。
 const String _separators =

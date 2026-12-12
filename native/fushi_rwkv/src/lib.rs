@@ -77,7 +77,9 @@ pub use sched::{
 /// 6：排程内核（`frwkv_sched_alloc` / `frwkv_sched_new` / `frwkv_sched_step` / `frwkv_sched_free`，
 /// 见 `sched/mod.rs`）：RWKV 排程的编排状态机搬进本库，宿主只递命令、替它取数。
 /// 7：去掉 int4 精度（`FRWKV_PRECISION_INT4` 不再接受；小模型推荐精度改 int8，BUG-5594）。
-pub const ABI_VERSION: i32 = 7;
+/// 8：返回码并进全库同一套（fushi_ffi_core）：调用错误 -2、输入行 -3、panic -100 用公共段，
+/// 数据损坏 / poisoned / 模型不支持挪进本库号段 `-300..=-399`。
+pub const ABI_VERSION: i32 = 8;
 
 #[cfg(test)]
 mod snapshot_tests;
@@ -1101,20 +1103,34 @@ fn query_is_valid(input: &ReviewInput, last_day: Option<i64>) -> bool {
 // C ABI
 // ---------------------------------------------------------------------------
 
+/// 返回码：公共段全库同一套（fushi_ffi_core），本库专属码在 `-300..=-399` 号段
+/// （`fushi_ffi_core::ranges::RWKV`）。下面的 `FRWKV_*` 是 C 头文件里的名字，取值一律来自这里。
+pub mod status {
+    fushi_ffi_core::crate_status! {
+        range: RWKV;
+        /// 快照 / 权重字节损坏或不匹配。
+        DATA = -300 => "data";
+        /// runtime 在之前的 panic 后不可用：调 reset 或 restore。
+        POISONED = -301 => "poisoned";
+        /// 这个模型不支持该操作（撤销日志只有小模型有）。
+        UNSUPPORTED = -302 => "unsupported";
+    }
+}
+
 /// 成功。
-pub const FRWKV_OK: i32 = 0;
+pub const FRWKV_OK: i32 = status::OK;
 /// 空指针 / 未知 precision 等调用错误。
-pub const FRWKV_ERR_ARGUMENT: i32 = -1;
+pub const FRWKV_ERR_ARGUMENT: i32 = status::INVALID_ARGUMENT;
 /// 输入行不合法（整批未应用）。
-pub const FRWKV_ERR_INPUT: i32 = -2;
+pub const FRWKV_ERR_INPUT: i32 = status::BAD_INPUT;
 /// 快照 / 权重字节损坏或不匹配。
-pub const FRWKV_ERR_DATA: i32 = -3;
+pub const FRWKV_ERR_DATA: i32 = status::DATA;
 /// 内部 panic（已接住）。
-pub const FRWKV_ERR_PANIC: i32 = -4;
+pub const FRWKV_ERR_PANIC: i32 = status::PANIC;
 /// runtime 在之前的 panic 后不可用：调 reset 或 restore。
-pub const FRWKV_ERR_POISONED: i32 = -5;
+pub const FRWKV_ERR_POISONED: i32 = status::POISONED;
 /// 这个模型不支持该操作（撤销日志只有小模型有）。
-pub const FRWKV_ERR_UNSUPPORTED: i32 = -6;
+pub const FRWKV_ERR_UNSUPPORTED: i32 = status::UNSUPPORTED;
 
 /// [FrwkvReview::present] 的位：对应字段有值（否则视为上游的 `None`）。
 pub const FRWKV_HAS_NOTE_ID: u32 = 1 << 0;

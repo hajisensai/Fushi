@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/updates/release_model.dart'
+    show canonicalReleaseVersion;
 import 'package:fushi_engine/sync/interconnect_device_name.dart'
     show isMeaninglessDeviceName;
 import 'package:package_info_plus/package_info_plus.dart';
@@ -19,7 +21,7 @@ typedef SrsLocalDeviceInfo = ({String model, String app, String platform});
 
 /// `3.3.1+2200` → `3.3`（只显示 major.minor；认不出就原样去掉 `+build`）。
 String srsAppVersionLabel(String version) {
-  final String core = version.split('+').first.trim();
+  final String core = canonicalReleaseVersion(version);
   final List<String> parts = core.split('.');
   if (parts.length >= 2 &&
       int.tryParse(parts[0]) != null &&

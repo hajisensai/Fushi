@@ -5,6 +5,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_agent/library_map.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
@@ -18,7 +19,7 @@ void main() {
         title: title,
         author: const Value<String?>('作者'),
         epubPath: '/secret/path/$key.epub',
-        extractDir: '/x/$key',
+        extractDir: rootRegistry.toStored('/x/$key'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -38,7 +39,14 @@ void main() {
     'INSERT INTO media_collections '
     '(id, name, collection_type, created_at, origin, source_folder_path) '
     'VALUES (?, ?, ?, 1, ?, ?)',
-    <Object?>[id, name, type, origin, folder],
+    // source_folder_path 是 StoredPath 列：裸 SQL 写的也得是落库形（读回时按 StoredPath 解析）。
+    <Object?>[
+      id,
+      name,
+      type,
+      origin,
+      folder == null ? null : rootRegistry.toStored(folder).encode(),
+    ],
   );
 
   Future<void> member(
@@ -119,7 +127,9 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: v,
           title: 'Episode $v',
-          videoPath: 'D:/Anime/Kimetsu S1/$v.mkv',
+          videoPath: rootRegistry.toStored(
+            p.join(_animeRoot, 'Kimetsu S1', '$v.mkv'),
+          ),
         ),
       );
     }
@@ -255,7 +265,7 @@ void main() {
     expect(rowOf(items, 0)['ref'], 'video:v1');
     expect(rowOf(items, 0)['folder'], 'Kimetsu S1');
     expect(rowOf(items, 0)['endpoint'], 'video_episode:v1');
-    expect(r.toString(), isNot(contains('D:/Anime')));
+    expect(r.toString(), isNot(contains(_animeRootName)));
   });
 
   test('分页：合集行在前、条目行在后，total / nextOffset', () async {
@@ -431,3 +441,11 @@ void main() {
     expect(LibraryMapQuery.fromJson(<String, Object?>{}).limit, 400);
   });
 }
+
+/// 视频夹具的根目录名：断言它不出现在交给模型的结果里（只给末级文件夹名）。
+const String _animeRootName = 'anime-root';
+
+/// 视频夹具的本机绝对根（[p.current] 下）。原来写死 `D:/Anime`：只在 Windows 上是绝对
+/// 路径，posix 上收不进来源根（`localPathOrEmpty` 回空串 → 文件夹名丢失），这条断言就
+/// 只在 Windows 绿。不用 `Platform.isWindows` 分支——那会把整个 suite 钉在 Windows 上。
+final String _animeRoot = p.join(p.current, _animeRootName);

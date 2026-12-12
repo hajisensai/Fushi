@@ -236,6 +236,7 @@ class SrsReviewLog {
     this.rating,
     this.revokesId,
     this.durationMs = 0,
+    this.questionMs,
     this.paramsHash,
     this.algorithm,
     this.utcOffsetMin = 0,
@@ -263,7 +264,14 @@ class SrsReviewLog {
 
   /// [SrsReviewType] 之一。
   final String reviewType;
+
+  /// 作答用时（毫秒）：从出题到评分，正反两面合计（与 Anki revlog `time` 同义）。复习页切后台 / 被别的页面
+  /// 盖住的时间不计。
   final int durationMs;
+
+  /// 翻面前用时（毫秒）：从出题到翻到答案面，是 [durationMs] 的一部分（同样不计切走的时间）。只有记了它的
+  /// Fushi 复习有（2026-12 起）；更早的日志、导入的 Anki 日志、不是评分的日志是 null。
+  final int? questionMs;
   final String? paramsHash;
 
   /// 实际用来排这一次的算法（fsrs6 / fsrs7）；导入的 Anki revlog 记 'anki'。
@@ -306,6 +314,7 @@ class SrsReviewLog {
     'origin': origin,
     'rtype': reviewType,
     if (durationMs != 0) 'dur': durationMs,
+    if (questionMs != null) 'qdur': questionMs,
     if (paramsHash != null) 'params': paramsHash,
     if (algorithm != null) 'alg': algorithm,
     'utcOff': utcOffsetMin,
@@ -328,6 +337,7 @@ class SrsReviewLog {
     'origin',
     'rtype',
     'dur',
+    'qdur',
     'params',
     'alg',
     'utcOff',
@@ -352,6 +362,7 @@ class SrsReviewLog {
       origin: (json['origin'] as String?) ?? SrsLogOrigin.fushi,
       reviewType: (json['rtype'] as String?) ?? SrsReviewType.manual,
       durationMs: (json['dur'] as int?) ?? 0,
+      questionMs: json['qdur'] as int?,
       paramsHash: json['params'] as String?,
       algorithm: json['alg'] as String?,
       utcOffsetMin: (json['utcOff'] as int?) ?? 0,

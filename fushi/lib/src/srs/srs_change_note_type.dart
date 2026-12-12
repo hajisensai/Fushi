@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/pages/implementations/srs/srs_change_note_type_page.dart';
@@ -42,7 +41,7 @@ Future<bool> showSrsChangeNoteTypeFlow(
   final SrsCollection? store;
   try {
     store = await container.read(srsCollectionProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('showSrsChangeNoteTypeFlow.store', e, stack);
     return false;
   }
@@ -105,7 +104,7 @@ Future<bool> showSrsMigrateToFushiCardFlow(
   final SrsCollection? store;
   try {
     store = await container.read(srsCollectionProvider.future);
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log('showSrsMigrateToFushiCard.store', e, stack);
     return false;
   }

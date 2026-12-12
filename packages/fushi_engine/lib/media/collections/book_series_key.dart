@@ -22,6 +22,7 @@
 /// 5 卷起「～ふたりの秘密は一つ屋根の下～」），带着副标题比就永远凑不成一组。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/collections/store_series_annotation.dart';
@@ -244,14 +245,8 @@ int _splitPart(String mark) => switch (mark) {
 final RegExp _trailingSeparators = RegExp(r'[\s_\-:・]+$');
 
 /// 全角 ASCII 折半角、全角空格折空格。逐码元 1:1 替换，下标与原串对齐。
-String _foldWidth(String s) => String.fromCharCodes(<int>[
-  for (final int c in s.codeUnits)
-    c >= 0xFF01 && c <= 0xFF5E
-        ? c - 0xFEE0
-        : c == 0x3000
-        ? 0x20
-        : c,
-]);
+String _foldWidth(String s) =>
+    String.fromCharCodes(s.codeUnits.map(foldWidthCodePoint));
 
 /// 结尾成对的副标题：`～ふたりの時間、言い訳の五千円～`、`─虚実─`、` -虚実-`。
 /// 前面只剩数字时不当副标题（`86─エイティシックス─` 整个是书名，见

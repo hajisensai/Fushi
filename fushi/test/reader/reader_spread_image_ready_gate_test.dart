@@ -8,7 +8,7 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// **图片闪现即消失**。
 ///
 /// 根因：spread 页内联 HTML 的 `<script>` 旧实现在**解析那一刻**就同步
-/// `callHandler('spreadReady')`——**不等两张整页图 decode**。cf0adf642（BUG-568 v3）
+/// `fushiBridge.emit('spreadReady')`——**不等两张整页图 decode**。cf0adf642（BUG-568 v3）
 /// 把跨章冷却窗重锚 `_noteChapterTurnSettledIfPending` 接在 spreadReady 上，本意是
 /// 「新章一就绪就开一个完整 450ms 窗口挡住残余滚轮」；但 spreadReady 早于图片可见，
 /// 整页大图 decode 常 >450ms → 冷却窗在图片 paint 之前就过期 → 图片刚出现（闪）时
@@ -25,6 +25,7 @@ void main() {
     const String leftUrl = 'fushi.local/OEBPS/img/left.png';
     const String rightUrl = 'fushi.local/OEBPS/img/right.png';
     final String html = buildSpreadPageHtml(
+      documentId: 1,
       navigationGeneration: 1,
       leftUrl: leftUrl,
       rightUrl: rightUrl,
@@ -36,7 +37,7 @@ void main() {
     test('两张整页图 URL 与 spreadReady 信号都在', () {
       expect(html, contains('src="$leftUrl"'));
       expect(html, contains('src="$rightUrl"'));
-      expect(html, contains("callHandler('spreadReady', 1)"));
+      expect(html, contains("fushiBridge.emit('spreadReady', 1)"));
     });
 
     test('spreadReady 只从 signalReady() 发出，且被图片 load 计数门控', () {
@@ -47,14 +48,14 @@ void main() {
       expect(html, contains('function signalReady'));
       expect(html, contains('var pending = imgs.length'));
 
-      // callHandler('spreadReady') 只出现一次，且在 signalReady 定义之后（=被它包裹），
+      // fushiBridge.emit('spreadReady') 只出现一次，且在 signalReady 定义之后（=被它包裹），
       // 不再在解析时同步触发。
-      final int readyCount = "callHandler('spreadReady', 1)"
+      final int readyCount = "fushiBridge.emit('spreadReady', 1)"
           .allMatches(html)
           .length;
       expect(readyCount, 1, reason: 'spreadReady 应只由 signalReady 单点发出');
       final int signalDefIdx = html.indexOf('function signalReady');
-      final int readyIdx = html.indexOf("callHandler('spreadReady', 1)");
+      final int readyIdx = html.indexOf("fushiBridge.emit('spreadReady', 1)");
       expect(signalDefIdx, greaterThanOrEqualTo(0));
       expect(
         readyIdx,
@@ -68,11 +69,9 @@ void main() {
       expect(completeIdx, greaterThan(0));
       expect(scriptEndIdx, greaterThan(completeIdx));
 
-      // 旧的同步尾（点击循环 `});` 后直接 `callHandler('spreadReady')`）必须已消除。
+      // 旧的同步尾（点击循环 `});` 后直接 `fushiBridge.emit('spreadReady')`）必须已消除。
       expect(
-        html.contains(
-          "  });\nwindow.flutter_inappwebview.callHandler('spreadReady');",
-        ),
+        html.contains("  });\nwindow.fushiBridge.emit('spreadReady');"),
         isFalse,
         reason: '不得回退到解析时同步触发 spreadReady',
       );
@@ -106,7 +105,7 @@ void main() {
         reason: 'builder 的左右图入参必须由 _loadSpreadPage 解析后传入',
       );
       expect(
-        body.contains("callHandler('spreadReady')"),
+        body.contains("fushiBridge.emit('spreadReady')"),
         isFalse,
         reason: '_loadSpreadPage 函数体内不得再内联 spreadReady（已下沉到 builder）',
       );
@@ -118,12 +117,11 @@ void main() {
       // **从不发 onRestoreComplete**，spreadReady 是它唯一的 content-ready 完成点。
       // 漏掉这行，用户在换章加载期拨的滚轮会一直压在队列里，直到下一次真实导航才
       // 突然连翻——正是队列化必须在每个完成点都接线的原因。
-      final int handlerIdx = source.indexOf("handlerName: 'spreadReady'");
+      // 回执经位置机判过代际后，落地效果（RestoreSucceeded, surface: spread）在
+      // _onSpreadReady 里收尾。
+      final int handlerIdx = source.indexOf('void _onSpreadReady() {');
       expect(handlerIdx, greaterThan(0));
-      final int handlerEnd = source.indexOf(
-        "handlerName: 'onPointerSeek'",
-        handlerIdx,
-      );
+      final int handlerEnd = source.indexOf('\n  }\n', handlerIdx);
       expect(handlerEnd, greaterThan(handlerIdx));
       final String handlerBody = source.substring(handlerIdx, handlerEnd);
       expect(

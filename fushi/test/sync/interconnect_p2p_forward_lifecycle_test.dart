@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/interconnect_host_channel.dart'
+    show interconnectPlaintextAllowed;
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/interconnect_p2p_app.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
@@ -95,36 +97,25 @@ void main() {
         probe: probe,
       );
 
-      final Directory dir = await Directory.systemTemp.createTemp(
-        'fushi_p2p_forward_guard',
-      );
-      final FushiDatabase db = FushiDatabase(dir.path);
-      addTearDown(() async {
-        await db.close();
-        await cleanupTempDir(dir);
-      });
-      int sent = 0;
-      final InterconnectHostClient client = InterconnectHostClient(
-        repository: SyncRepository(db),
-        peer: const FushiClientUrl(
-          url: 'https://192.168.1.5:38765',
-          hostId: 'H',
-          fingerprintSha256: 'ff',
+      // 通道发请求前过的就是这道闸（interconnectPlaintextAllowed）：钉扎 host 的明文
+      // 请求只放行「此刻仍存活的本机转发口」。
+      const String pin = 'ff';
+      expect(
+        interconnectPlaintextAllowed(
+          Uri.parse('http://127.0.0.1:5001/api/ping'),
+          pin: pin,
         ),
+        isFalse,
+        reason: '已撤销的旧转发口',
       );
-      final http.Client guarded = client.guardPlaintext(
-        MockClient((http.Request r) async {
-          sent++;
-          return http.Response('{}', 200);
-        }),
+      expect(
+        interconnectPlaintextAllowed(
+          Uri.parse('http://127.0.0.1:5002/api/ping'),
+          pin: pin,
+        ),
+        isTrue,
+        reason: '仍存活的转发口照常放行',
       );
-      await expectLater(
-        guarded.get(Uri.parse('http://127.0.0.1:5001/api/ping')),
-        throwsA(isA<InterconnectPinRefused>()),
-      );
-      expect(sent, 0);
-      await guarded.get(Uri.parse('http://127.0.0.1:5002/api/ping'));
-      expect(sent, 1, reason: '仍存活的转发口照常放行');
     });
   });
 

@@ -160,6 +160,11 @@ namespace flutter_inappwebview_plugin
     else if (string_equals(methodName, "isLoading")) {
       result->Success(webView->isLoading());
     }
+    else if (string_equals(methodName, "declineNewWindow")) {
+      // Fushi patch (PATCHES.md "Declining a new window"): onCreateWindow answered without a window.
+      webView->declineNewWindow(get_fl_map_value<int64_t>(arguments, "windowId"));
+      result->Success(true);
+    }
     else if (string_equals(methodName, "stopLoading")) {
       webView->stopLoading();
       result->Success(true);

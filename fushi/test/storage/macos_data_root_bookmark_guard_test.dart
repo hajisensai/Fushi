@@ -28,7 +28,7 @@ void main() {
 
     test('AppDelegate creates and restores security-scoped bookmarks', () {
       final String src = read('macos/Runner/AppDelegate.swift');
-      expect(src, contains('app.fushi/data_root_access'));
+      expect(src, contains('FushiChannelName.dataRootAccess'));
       expect(src, contains('bookmarkData('));
       expect(src, contains('.withSecurityScope'));
       expect(src, contains('startAccessingSecurityScopedResource()'));
@@ -56,7 +56,7 @@ void main() {
         wrapperIdx,
       );
       final int dataRootChannelIdx = appDelegate.indexOf(
-        'app.fushi/data_root_access',
+        'FushiChannelName.dataRootAccess',
       );
       final int dataRootMessengerIdx = appDelegate.indexOf(
         'binaryMessenger: controller.engine.binaryMessenger',
@@ -71,7 +71,7 @@ void main() {
         dataRootHandlerIdx,
       );
       final int foregroundChannelIdx = appDelegate.indexOf(
-        'app.fushi.reader/foreground_selection',
+        'FushiChannelName.foregroundSelection',
       );
       final int foregroundMessengerIdx = appDelegate.indexOf(
         'binaryMessenger: controller.engine.binaryMessenger',

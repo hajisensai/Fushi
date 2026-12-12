@@ -238,6 +238,7 @@ final List<ReaderSettingsSectionSpec> kReaderSettingsSections =
         title: () => t.reader_panel_section_listening_controls,
         itemIds: const <String>[
           'listening.volume_key_sentence_nav',
+          'listening.image_pause',
           'reading_controls.invert_audiobook_skip_direction',
           'reading_vn.merge_spoken_sentence',
           'listening.page_end_audio',

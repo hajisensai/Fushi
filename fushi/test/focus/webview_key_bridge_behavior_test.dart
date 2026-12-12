@@ -60,6 +60,14 @@ void main() {
           handlerName: 'onSpaceKey',
           keys: const <String>[' '],
         ),
+        // BUG-5968 续：查词弹窗动作的键只在文档级开关打开（有可见弹窗）时截获。
+        'popupGated': webViewKeyBridgeScript(
+          handlerName: 'onWebKeys',
+          keys: const <String>['KeyS'],
+          popupKeys: const <String>['Ctrl+Enter'],
+        ),
+        'popupVisibleOn': webViewDictionaryPopupVisibleScript(true),
+        'popupVisibleOff': webViewDictionaryPopupVisibleScript(false),
         // 漫画鼠标桥同款：按住连发（指针归 WebView 的平台上唯一的连发来源）。
         'mouseHold': webViewKeyBridgeScript(
           handlerName: 'onMangaMouseButton',

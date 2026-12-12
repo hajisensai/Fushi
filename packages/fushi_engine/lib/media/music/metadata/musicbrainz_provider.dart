@@ -206,7 +206,7 @@ class MusicBrainzProvider
       'recording/$id',
       <String, String>{
         'inc':
-            'artist-credits+releases+release-groups+media+isrcs+labels+'
+            'artist-credits+releases+release-groups+media+isrcs+'
             'work-rels+recording-rels+url-rels',
       },
       operation: 'musicbrainz recording lookup',

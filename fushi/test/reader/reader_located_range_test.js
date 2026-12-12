@@ -24,6 +24,8 @@
         acceptNode: n => isFurigana(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
       }),
       countChars: text => window.fushiStudyUnits.count(text),
+      // 宿主契约：分页 / 连续的 document 就是整章正文。
+      documentIsScreenClone: () => false,
     };
   }
   // VN shell：createWalker 只走当前屏，章内起点查 buildNodeOffsets 建的 nodeStartOffsets。
@@ -38,6 +40,8 @@
       count += reader.countChars(node.textContent);
     }
     reader.rangeMap = {};
+    // 宿主契约：VN 的 document 是当前屏的克隆（与 mode_vn 的 documentIsScreenClone 同判据）。
+    reader.documentIsScreenClone = () => true;
     reader.nodeStartOffsets = offsets;
     return reader;
   }

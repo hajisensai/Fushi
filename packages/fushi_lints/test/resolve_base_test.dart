@@ -22,21 +22,22 @@ void main() {
   late Directory origin;
   late List<String> commits;
 
-  /// 在 [dir] 里跑一条命令行（第一个词是可执行文件），失败即测试失败。
-  String run(Directory dir, List<String> command) {
+  /// 在 [dir] 里跑 git [args]，失败即测试失败。参数表直接写在起进程的调用里
+  /// （全仓 git 登记面守卫 fushi/test/tools/git_entry_env_test.dart 只认这种
+  /// 写法），不经「第一个词是可执行文件」的通用命令表转手。
+  String runGit(Directory dir, List<String> args) {
     final ProcessResult r = Process.runSync(
-      command.first,
-      command.sublist(1),
+      'git',
+      args,
       workingDirectory: dir.path,
     );
     if (r.exitCode != 0) {
-      fail('${command.join(' ')} -> ${r.exitCode}\n${r.stdout}\n${r.stderr}');
+      fail('git ${args.join(' ')} -> ${r.exitCode}\n${r.stdout}\n${r.stderr}');
     }
     return (r.stdout as String).trim();
   }
 
-  String git(Directory dir, List<String> args) => run(dir, <String>[
-    'git',
+  String git(Directory dir, List<String> args) => runGit(dir, <String>[
     '-c',
     'user.name=t',
     '-c',
@@ -63,8 +64,7 @@ void main() {
     // 下面带浅取参数的那一行在全仓的浅取守卫（fushi/test/tools/
     // shallow_fetch_guard.dart）里逐行登记过：是 clone 进沙箱里的新目录，
     // 不是在已有仓库里取。改那一行要同步改登记。
-    run(sandbox, <String>[
-      'git',
+    runGit(sandbox, <String>[
       '-c',
       'protocol.file.allow=always',
       'clone',

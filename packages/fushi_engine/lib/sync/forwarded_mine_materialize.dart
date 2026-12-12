@@ -82,6 +82,7 @@ Future<T> withMaterializedMiningContext<T>(
     final AnkiMiningContext context = AnkiMiningContext(
       sentence: payload.sentence,
       cueSentence: payload.cueSentence,
+      subtitleTracks: payload.subtitleTracks,
       documentTitle: payload.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,

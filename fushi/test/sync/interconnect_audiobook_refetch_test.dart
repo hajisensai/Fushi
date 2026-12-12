@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -15,6 +14,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/engine_storage_sandbox.dart';
 import '../support/app_host_test_assembly.dart';
+import '../../../packages/fushi_core/test/support/audiobook_state_seams.dart';
 
 /// 互联「重新拉取有声书 / 字幕」端到端：真 host（[LocalLibraryHostService] +
 /// [FushiSyncServer]）↔ 真 client（[InterconnectSyncBackend]），两端各一份内存库。
@@ -25,7 +25,8 @@ FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
 
 const String _bookKey = 'ttu-neko';
-const String _srtUid = 'srt-neko';
+// 配对行的 uid 一律是 `srtbook_epub_<bookKey>`（v183 I1 按这个形态派生单一身份 `bk:`）。
+const String _srtUid = 'srtbook_epub_$_bookKey';
 const String _token = 'refetch-token';
 
 String _srt(List<String> lines) {
@@ -68,10 +69,12 @@ Future<void> _seedHost(FushiDatabase db, Directory dir) async {
   await db.upsertAudiobook(
     AudiobooksCompanion.insert(
       bookKey: _bookKey,
-      audioRoot: Value(dir.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
+      audioRoot: Value(rootRegistry.toStored(dir.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
       alignmentFormat: 'srt',
-      alignmentPath: subs.path,
+      alignmentPath: rootRegistry.toStored(subs.path),
       matchRatePct: const Value(80),
     ),
   );
@@ -79,9 +82,11 @@ Future<void> _seedHost(FushiDatabase db, Directory dir) async {
     SrtBooksCompanion.insert(
       uid: _srtUid,
       title: '吾輩は猫である',
-      audioRoot: Value(dir.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: subs.path,
+      audioRoot: Value(rootRegistry.toStored(dir.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
+      srtPath: rootRegistry.toStored(subs.path),
       importedAt: 1,
       bookKey: const Value(_bookKey),
     ),
@@ -121,9 +126,11 @@ Future<void> _seedHostStandalone(FushiDatabase db, Directory dir) async {
     SrtBooksCompanion.insert(
       uid: _soloUid,
       title: 'ソロ',
-      audioRoot: Value(dir.path),
-      audioPathsJson: Value(jsonEncode(<String>[track.path])),
-      srtPath: subs.path,
+      audioRoot: Value(rootRegistry.toStored(dir.path)),
+      audioPathsJson: Value<List<StoredPath>?>(
+        rootRegistry.toStoredAll(<String>[track.path]),
+      ),
+      srtPath: rootRegistry.toStored(subs.path),
       importedAt: 2,
     ),
   );
@@ -152,7 +159,7 @@ Future<InterconnectSyncBackend> _buildBackend(String base) async {
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
-  await repo.setFushiClientToken(_token);
+  await repo.applyManualFushiClientToken(_token);
   final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
     (String url, String tok) async => true,
   );
@@ -258,13 +265,14 @@ void main() {
         updatedAt: Value(1700000000000),
       ),
     );
-    await clientDb.setPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 98765);
-    await clientDb.setPrefTyped<int>(audiobookDelayPrefKey(_bookKey), -250);
+    await clientDb.seedAudiobookPosition(_bookKey, 98765);
+    await clientDb.seedAudiobookDelay(_bookKey, -250);
     final AudiobookRow before = (await clientDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
-    final List<String> audioBefore =
-        (jsonDecode(before.audioPathsJson!) as List<dynamic>).cast<String>();
+    final List<String> audioBefore = rootRegistry.localPathsOrEmpty(
+      before.audioPathsJson!,
+    );
     final List<int> audioBytesBefore = File(
       audioBefore.single,
     ).readAsBytesSync();
@@ -280,15 +288,28 @@ void main() {
       'どこで生れたかとんと見当がつかぬ。',
     ]);
     final SrtBookRow srt = (await clientDb.getSrtBookByBookKey(_bookKey))!;
-    expect(File(srt.srtPath).readAsStringSync(), contains('とんと見当がつかぬ'));
+    expect(
+      File(rootRegistry.localPathOrEmpty(srt.srtPath)).readAsStringSync(),
+      contains('とんと見当がつかぬ'),
+    );
     final AudiobookRow after = (await clientDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
-    expect(File(after.alignmentPath).readAsStringSync(), contains('とんと見当がつかぬ'));
+    expect(
+      File(
+        rootRegistry.localPathOrEmpty(after.alignmentPath),
+      ).readAsStringSync(),
+      contains('とんと見当がつかぬ'),
+    );
     expect(after.matchRatePct, 97);
     // token sidecar 跟着字幕一起落在字幕旁边（重新匹配时 attachAsrCueTokenTiming 读它）。
     expect(
-      File(p.setExtension(srt.srtPath, '.tokens.jsonl')).existsSync(),
+      File(
+        p.setExtension(
+          rootRegistry.localPathOrEmpty(srt.srtPath),
+          '.tokens.jsonl',
+        ),
+      ).existsSync(),
       isTrue,
     );
 
@@ -302,14 +323,8 @@ void main() {
     );
     expect(pos!.sectionIndex, 3);
     expect(pos.normCharOffset, 4200);
-    expect(
-      await clientDb.getPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 0),
-      98765,
-    );
-    expect(
-      await clientDb.getPrefTyped<int>(audiobookDelayPrefKey(_bookKey), 0),
-      -250,
-    );
+    expect(await clientDb.audiobookPositionOr(_bookKey, 0), 98765);
+    expect(await clientDb.audiobookDelayOr(_bookKey, 0), -250);
     // 没有多出第二本 SRT 书。
     expect(await clientDb.getAllSrtBooks(), hasLength(1));
   });
@@ -318,7 +333,12 @@ void main() {
   // 上一版的 sidecar 不能留在新字幕旁边——行数恰等于 cue 数时会被挂到新 cue 上。
   test('host 没有 tokens sidecar 了 → 更新字幕 / 重新下载都删掉本机旧 sidecar', () async {
     final SrtBookRow first = (await clientDb.getSrtBookByBookKey(_bookKey))!;
-    final File sidecar = File(p.setExtension(first.srtPath, '.tokens.jsonl'));
+    final File sidecar = File(
+      p.setExtension(
+        rootRegistry.localPathOrEmpty(first.srtPath),
+        '.tokens.jsonl',
+      ),
+    );
     expect(sidecar.existsSync(), isTrue, reason: '整包下载也带 sidecar（与字幕包同口径）');
 
     // host 换了一份行数相同、但不是转录产物的字幕：没有 sidecar。
@@ -335,9 +355,17 @@ void main() {
     final SrtBookRow refreshed = (await clientDb.getSrtBookByBookKey(
       _bookKey,
     ))!;
-    expect(File(refreshed.srtPath).readAsStringSync(), contains('！'));
     expect(
-      File(p.setExtension(refreshed.srtPath, '.tokens.jsonl')).existsSync(),
+      File(rootRegistry.localPathOrEmpty(refreshed.srtPath)).readAsStringSync(),
+      contains('！'),
+    );
+    expect(
+      File(
+        p.setExtension(
+          rootRegistry.localPathOrEmpty(refreshed.srtPath),
+          '.tokens.jsonl',
+        ),
+      ).existsSync(),
       isFalse,
       reason: '旧 sidecar 残留会把旧逐 token 时间挂到新 cue 上',
     );
@@ -349,7 +377,12 @@ void main() {
       _bookKey,
     ))!;
     expect(
-      File(p.setExtension(redownloaded.srtPath, '.tokens.jsonl')).existsSync(),
+      File(
+        p.setExtension(
+          rootRegistry.localPathOrEmpty(redownloaded.srtPath),
+          '.tokens.jsonl',
+        ),
+      ).existsSync(),
       isFalse,
     );
   });
@@ -373,7 +406,7 @@ void main() {
       cue(_bookKey, 0, 0, 10000),
       cue(_bookKey, 1, 1, 20000),
     ]);
-    await clientDb.setPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 13000);
+    await clientDb.seedAudiobookPosition(_bookKey, 13000);
     // host 新字幕：文件 0 末句 12s。
     await hostDb.replaceCuesForBook(_bookKey, <AudioCuesCompanion>[
       cue(_bookKey, 0, 0, 12000),
@@ -382,10 +415,7 @@ void main() {
 
     await clientRefreshSubtitles();
 
-    expect(
-      await clientDb.getPrefTyped<int>(audiobookPositionPrefKey(_bookKey), 0),
-      12000 + 3000,
-    );
+    expect(await clientDb.audiobookPositionOr(_bookKey, 0), 12000 + 3000);
   });
 
   test('host 换了字幕 → 清单 contentRevision 变；不带 fresh 的普通下载也拿到新包', () async {
@@ -430,12 +460,16 @@ void main() {
     final AudiobookRow hostRow = (await hostDb.getAudiobookByBookKey(
       _bookKey,
     ))!;
-    final List<String> paths =
-        (jsonDecode(hostRow.audioPathsJson!) as List<dynamic>).cast<String>()
-          ..add(extra.path);
+    final List<String> paths = rootRegistry.localPathsOrEmpty(
+      hostRow.audioPathsJson!,
+    )..add(extra.path);
     await hostDb.patchAudiobook(
       _bookKey,
-      AudiobooksCompanion(audioPathsJson: Value(jsonEncode(paths))),
+      AudiobooksCompanion(
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(paths),
+        ),
+      ),
     );
     await _retranscribeOnHost(hostDb, hostAudio);
 
@@ -511,13 +545,11 @@ void main() {
     test('只更新字幕：cue / 字幕文件换新，音频与听书断点保留', () async {
       await clientDownloadStandalone();
       expect(await soloCueTexts(), <String>['一行目', '二行目']);
-      await clientDb.setPrefTyped<int>(
-        audiobookPositionPrefKey(_soloUid),
-        4321,
-      );
+      await clientDb.seedAudiobookPosition(_soloUid, 4321);
       final SrtBookRow before = (await clientDb.getSrtBookByUid(_soloUid))!;
-      final List<String> audioBefore =
-          (jsonDecode(before.audioPathsJson!) as List<dynamic>).cast<String>();
+      final List<String> audioBefore = rootRegistry.localPathsOrEmpty(
+        before.audioPathsJson!,
+      );
       final List<int> audioBytes = File(audioBefore.single).readAsBytesSync();
 
       await _retranscribeStandaloneOnHost(
@@ -536,13 +568,13 @@ void main() {
         isNot(contains(after.bookKey)),
         reason: '纯字幕书不能被导入成配对书',
       );
-      expect(File(after.srtPath).readAsStringSync(), contains('三行目'));
+      expect(
+        File(rootRegistry.localPathOrEmpty(after.srtPath)).readAsStringSync(),
+        contains('三行目'),
+      );
       expect(after.audioPathsJson, before.audioPathsJson);
       expect(File(audioBefore.single).readAsBytesSync(), audioBytes);
-      expect(
-        await clientDb.getPrefTyped<int>(audiobookPositionPrefKey(_soloUid), 0),
-        4321,
-      );
+      expect(await clientDb.audiobookPositionOr(_soloUid, 0), 4321);
       expect(
         (await clientDb.getAllSrtBooks()).where(
           (SrtBookRow r) => r.uid == _soloUid,

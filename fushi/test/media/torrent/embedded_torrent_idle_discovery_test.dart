@@ -16,6 +16,7 @@ import 'package:ffi/ffi.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 
 final Pointer<Void> _fakeSession = Pointer<Void>.fromAddress(0x1645);
@@ -465,7 +466,10 @@ void main() {
       });
       _listReadFails = true;
 
-      expect(host.restoreFromResume(<String>{'restored'}), 1);
+      expect(
+        host.updateRetention(TorrentRetention.of(<String>['restored'])),
+        1,
+      );
 
       expect(_calls, contains('restore'));
       expect(_settingsCalls, <String>[

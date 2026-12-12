@@ -2,13 +2,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:path/path.dart' as p;
-
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/import/image_size_probe.dart'
     show probeOrientedImageSize;
+import 'package:fushi_engine/media/manga/manga_storage.dart';
 
 abstract interface class MangaPageProvider {
   Future<MangaReaderSession> open();
@@ -109,19 +108,18 @@ class LocalMangaReaderSession implements MangaReaderSession {
     if (index < 0 || index >= relativePaths.length) {
       throw RangeError.index(index, relativePaths, 'index');
     }
-    final String root = p.canonicalize(imagesRoot.path);
-    final String candidate = p.canonicalize(
-      p.join(imagesRoot.path, relativePaths[index]),
+    // 与阅读器拦截器、互联 host 供图同一条穿越守卫（[MangaStorage.pageFileCandidate]）。
+    final String? candidate = MangaStorage.pageFileCandidate(
+      imagesRoot.path,
+      relativePaths[index],
     );
-    if (!p.isWithin(root, candidate)) {
+    if (candidate == null) {
       throw const MihonRuntimeException(
         'PATH_TRAVERSAL',
         'Local manga page escaped the managed image directory',
       );
     }
-    final File file = File(
-      p.normalize(p.absolute(p.join(imagesRoot.path, relativePaths[index]))),
-    );
+    final File file = File(candidate);
     if (!await file.exists()) {
       throw const MihonRuntimeException(
         'PAGE_MISSING',

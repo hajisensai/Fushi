@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
 import 'package:fushi/src/media/discovery/user_server_discovery_view.dart';
@@ -55,7 +56,7 @@ class MangaLibraryPage extends ConsumerWidget {
         ref.watch(
           appProvider.select(
             (AppModel appModel) => userServerDiscoverViewAvailable(
-              appModel.mediaDiscoveryService,
+              appModel.discoveryHost.mediaDiscoveryService,
               _userServerKinds,
             ),
           ),
@@ -94,7 +95,7 @@ class MangaLibraryPage extends ConsumerWidget {
                             readAppModel: () => ref.read(appProvider),
                             domain: AiMediaAcquisitionDomain.manga,
                             domainLabel: t.manga_library,
-                            onlineDomain: OnlineSourcesDomain.manga,
+                            onlineDomain: OnlineSourceKind.manga,
                           ),
                         ),
                   )
@@ -116,7 +117,7 @@ class MangaLibraryPage extends ConsumerWidget {
                   domain: UserMediaServersDomain.manga,
                 ),
           ),
-        if (isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga))
+        if (OnlineSourceKind.manga.isDomainAvailable)
           MediaLibraryViewSpec(
             kind: MediaLibraryViewKind.onlineSources,
             // 主滚动视图自己把浮动工具区高度加成顶部内边距：工具区收起后不留空白。
@@ -124,12 +125,12 @@ class MangaLibraryPage extends ConsumerWidget {
             label: t.library_view_sources,
             builder: (BuildContext context, Widget navigation) =>
                 LibraryOnlineSourcesView(
-                  domain: OnlineSourcesDomain.manga,
+                  domain: OnlineSourceKind.manga,
                   section: OnlineSourcesSection.sources,
                   navigation: navigation,
                 ),
           ),
-        if (isOnlineSourcesDomainAvailable(OnlineSourcesDomain.manga))
+        if (OnlineSourceKind.manga.isDomainAvailable)
           MediaLibraryViewSpec(
             kind: MediaLibraryViewKind.extensions,
             // 主滚动视图自己把浮动工具区高度加成顶部内边距：工具区收起后不留空白。
@@ -137,7 +138,7 @@ class MangaLibraryPage extends ConsumerWidget {
             label: t.media_import_segment_extensions,
             builder: (BuildContext context, Widget navigation) =>
                 LibraryOnlineSourcesView(
-                  domain: OnlineSourcesDomain.manga,
+                  domain: OnlineSourceKind.manga,
                   section: OnlineSourcesSection.extensions,
                   navigation: navigation,
                 ),

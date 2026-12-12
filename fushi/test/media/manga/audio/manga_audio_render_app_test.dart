@@ -12,6 +12,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_backend.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -41,7 +42,7 @@ Future<String> _insertBook(
       bookKey: bookKey,
       title: bookKey,
       epubPath: 'manga.json',
-      extractDir: '/x/$bookKey',
+      extractDir: rootRegistry.toStored('/x/$bookKey'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1000,
@@ -64,7 +65,8 @@ class _Session implements AudiobookSession {
 }
 
 class _Host implements AudioProductionHost {
-  _Host(this.database, this.databaseDirectory, this.audiobookSession);
+  _Host(this.database, this.databaseDirectory, AudiobookSession session)
+    : audiobookHost = _SessionHost(session);
 
   @override
   final FushiDatabase database;
@@ -73,7 +75,7 @@ class _Host implements AudioProductionHost {
   final Directory databaseDirectory;
 
   @override
-  final AudiobookSession audiobookSession;
+  final AudiobookSessionHost audiobookHost;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -309,7 +311,7 @@ void main() {
         manifest: manifest,
       );
       final AudiobookRepository repo = AudiobookRepository(db);
-      final Audiobook? book = await repo.findByBookKey(bookKey);
+      final Audiobook? book = await repo.registrationForBook(bookKey);
       expect(book!.alignmentFormat, kMangaAlignmentFormat);
       expect(book.alignmentPath, manifestFile.path);
       expect(book.audioPaths, <String>[
@@ -463,7 +465,7 @@ void main() {
       isFalse,
     );
     final AudiobookRepository repo = AudiobookRepository(db);
-    expect((await repo.findByBookKey(bookKey))!.audioPaths, <String>[
+    expect((await repo.registrationForBook(bookKey))!.audioPaths, <String>[
       p.join(manifestFile.parent.path, 'p0b0.m4a'),
     ]);
     expect((await repo.cuesForBook(bookKey)).length, 1);
@@ -599,8 +601,11 @@ void main() {
       isTrue,
     );
     final AudiobookRow? registered = await db.getAudiobookByBookKey(bookKey);
-    expect(registered!.alignmentPath, dramaFile.absolute.path);
-    expect((await repo.findByBookKey(bookKey))!.audioPaths, dramaPaths);
+    expect(
+      rootRegistry.resolveNullable(registered!.alignmentPath),
+      dramaFile.absolute.path,
+    );
+    expect((await repo.registrationForBook(bookKey))!.audioPaths, dramaPaths);
     expect(session.stopped, isEmpty);
     expect(
       ttsRenderFailureText(kMangaAudioDramaFailure),
@@ -626,4 +631,12 @@ void main() {
       );
     }
   });
+}
+
+/// 有声书会话域替身：只给出被测服务要停的那个会话。
+class _SessionHost extends Fake implements AudiobookSessionHost {
+  _SessionHost(this.audiobookSession);
+
+  @override
+  final AudiobookSession audiobookSession;
 }

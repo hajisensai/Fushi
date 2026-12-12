@@ -10,6 +10,7 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/reader_quick_settings_sheet.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -18,6 +19,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
+import '../test/helpers/theme_fixture.dart';
 
 /// TODO-801 / TODO-802 acceptance gate (real Windows engine + focus-driven).
 ///
@@ -73,8 +75,16 @@ Future<void> _pumpSheet(
   required bool lyricsMode,
   String? extractDir,
 }) async {
+  final AppModel appModel = _testAppModel();
   await tester.pumpWidget(
     ProviderScope(
+      // 与 main.dart 根作用域同形：面板的 AppModel 只从 ref 派生（appProvider）。
+      overrides: <Override>[
+        platformServicesProvider.overrideWithValue(
+          PlatformServices.forCurrentPlatform(),
+        ),
+        appProvider.overrideWith((Ref ref) => appModel),
+      ],
       child: MaterialApp(
         theme: ThemeData(useMaterial3: true),
         home: Scaffold(
@@ -86,7 +96,6 @@ Future<void> _pumpSheet(
                   readerProgress: const (1, 3),
                   onJumpSection: (_, __) async {},
                   onExitReader: () {},
-                  appModel: _testAppModel(),
                   ref: ref,
                   isFushiReader: true,
                   lyricsMode: lyricsMode,

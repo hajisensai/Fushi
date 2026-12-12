@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/aggregate_sync_service.dart'
+    show AggregateRemoteSnapshot;
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:fushi_server/src/commands/sync_commands.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
@@ -79,7 +81,9 @@ void main() {
       );
       try {
         expect(
-          decodeAggregateWireJson((await remote.fetch())!),
+          decodeAggregateWireJson(
+            (await remote.fetch() as AggregateRemoteSnapshot).body,
+          ),
           <String, Object?>{'ok': true},
         );
       } finally {

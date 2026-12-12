@@ -17,7 +17,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/srs/apkg/anki_collection_snapshot.dart';
@@ -253,8 +252,7 @@ Future<SrsImportReport> _importMigrationSource({
   void Function(double progress)? onProgress,
   bool Function()? shouldStop,
 }) {
-  Future<String> storeMedia(String name, Uint8List bytes) =>
-      media.store(name, bytes);
+  final SrsImportMediaSink storeMedia = media.storeHashed;
   return switch (source) {
     SrsAnkiMigrationFromCollection(:final AnkiCollectionSnapshot snapshot) =>
       importAnkiCollectionSnapshot(

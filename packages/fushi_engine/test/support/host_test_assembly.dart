@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/override_title_db.dart';
 import 'package:path/path.dart' as p;
@@ -48,6 +49,7 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/online_manga_host_reader.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
@@ -72,6 +74,8 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
       manga: _probe<MangaLibraryHost>(library),
       mangaChapterProgress: _probe<MangaChapterProgressHost>(library),
       livePositionWrite: _probe<LivePositionWriteHost>(library),
+      progressOnly: _probe<ProgressOnlyHost>(library),
+      progressOnlyMangaChapters: _probe<ProgressOnlyMangaChapterHost>(library),
       pdfBooks: _probe<PdfBookImportHost>(library),
       tombstones: _probe<DeletionTombstoneHost>(library),
       peerPushDeletionGate: _probe<PeerPushDeletionGate>(library),
@@ -94,6 +98,7 @@ LibraryHostModules _probed(FushiLibraryHostService library) =>
       videoMetadataOrdering: _probe<VideoMetadataOrderingHost>(library),
       tags: _probe<TagSyncHost>(library),
       mediaLinks: _probe<MediaLinkSyncHost>(library),
+      bookFinishMarks: _probe<BookFinishMarkSyncHost>(library),
       manifestBodies: _probe<HostManifestBodyHost>(library),
       streamVideos: _probe<StreamVideoSyncHost>(library),
       onlineItems: _probe<OnlineLibrarySyncHost>(library),
@@ -135,6 +140,7 @@ FushiHostAssembly partialHostAssembly({
   PrefStore? prefs,
   HostDictionaryMediaProvider? dictionaryMediaProvider,
   HostDictionaryStylesProvider? dictionaryStylesProvider,
+  ExtensionPopupAppearance? extensionPopupAppearance,
   HostPairApproval? onPairRequest,
   HostPairPinSupplier? onPairPinGenerated,
   HostLanRequiresPin? lanRequiresPinProvider,
@@ -156,6 +162,7 @@ FushiHostAssembly partialHostAssembly({
   VideoSubtitleBackfillRunner? videoSubtitleBackfill,
   GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
   HostSelfUpdater? hostSelfUpdater,
+  RemoteDebugHost? remoteDebug,
   HostPublicUrls? publicUrlsProvider,
   HostExtraAddresses? extraAddressesProvider,
   bool loopbackPeerIsLan = true,
@@ -185,6 +192,9 @@ FushiHostAssembly partialHostAssembly({
   ),
   dictionaryStylesProvider: testSlot<HostDictionaryStylesProvider>(
     dictionaryStylesProvider,
+  ),
+  extensionPopupAppearance: testSlot<ExtensionPopupAppearance>(
+    extensionPopupAppearance,
   ),
   onPairRequest: testSlot<HostPairApproval>(onPairRequest),
   onPairPinGenerated: testSlot<HostPairPinSupplier>(onPairPinGenerated),
@@ -221,6 +231,7 @@ FushiHostAssembly partialHostAssembly({
     graphicSubtitleTrackExporter,
   ),
   hostSelfUpdater: testSlot<HostSelfUpdater>(hostSelfUpdater),
+  remoteDebug: testSlot<RemoteDebugHost>(remoteDebug),
   publicUrlsProvider: testSlot<HostPublicUrls>(publicUrlsProvider),
   extraAddressesProvider: testSlot<HostExtraAddresses>(extraAddressesProvider),
   loopbackPeerIsLan: loopbackPeerIsLan,
@@ -251,6 +262,7 @@ FushiSyncServer partialSyncServer({
   PrefStore? prefs,
   HostDictionaryMediaProvider? dictionaryMediaProvider,
   HostDictionaryStylesProvider? dictionaryStylesProvider,
+  ExtensionPopupAppearance? extensionPopupAppearance,
   FushiRemoteGameStreamService? gameStreamService,
   VideoRemoteService? videoRemoteService,
   HostPairApproval? onPairRequest,
@@ -274,6 +286,7 @@ FushiSyncServer partialSyncServer({
   VideoSubtitleBackfillRunner? videoSubtitleBackfill,
   GraphicSubtitleTrackExporter? graphicSubtitleTrackExporter,
   HostSelfUpdater? hostSelfUpdater,
+  RemoteDebugHost? remoteDebug,
   HostPublicUrls? publicUrlsProvider,
   HostExtraAddresses? extraAddressesProvider,
   bool loopbackPeerIsLan = true,
@@ -313,6 +326,7 @@ FushiSyncServer partialSyncServer({
     prefs: prefs,
     dictionaryMediaProvider: dictionaryMediaProvider,
     dictionaryStylesProvider: dictionaryStylesProvider,
+    extensionPopupAppearance: extensionPopupAppearance,
     gameStreamService: gameStreamService,
     videoRemoteService: videoRemoteService,
     onPairRequest: onPairRequest,
@@ -336,6 +350,7 @@ FushiSyncServer partialSyncServer({
     videoSubtitleBackfill: videoSubtitleBackfill,
     graphicSubtitleTrackExporter: graphicSubtitleTrackExporter,
     hostSelfUpdater: hostSelfUpdater,
+    remoteDebug: remoteDebug,
     publicUrlsProvider: publicUrlsProvider,
     extraAddressesProvider: extraAddressesProvider,
     loopbackPeerIsLan: loopbackPeerIsLan,
@@ -476,6 +491,8 @@ LibraryHostModules replaceLibraryModules(
   manga: base.manga,
   mangaChapterProgress: base.mangaChapterProgress,
   livePositionWrite: livePositionWrite ?? base.livePositionWrite,
+  progressOnly: base.progressOnly,
+  progressOnlyMangaChapters: base.progressOnlyMangaChapters,
   pdfBooks: base.pdfBooks,
   tombstones: base.tombstones,
   peerPushDeletionGate: base.peerPushDeletionGate,
@@ -498,6 +515,7 @@ LibraryHostModules replaceLibraryModules(
   videoMetadataOrdering: base.videoMetadataOrdering,
   tags: base.tags,
   mediaLinks: base.mediaLinks,
+  bookFinishMarks: base.bookFinishMarks,
   manifestBodies: manifestBodies ?? base.manifestBodies,
   streamVideos: base.streamVideos,
   onlineItems: base.onlineItems,
@@ -717,12 +735,14 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     int updatedAtMs, {
     int episodeIndex = 0,
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => inner.putVideoPositionChecked(
     id,
     positionMs,
     updatedAtMs,
     episodeIndex: episodeIndex,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -731,11 +751,13 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     int positionMs,
     int updatedAtMs, {
     List<int>? expectedPositionsMs,
+    bool createProgressOnly = false,
   }) => inner.putAudiobookPositionChecked(
     identity,
     positionMs,
     updatedAtMs,
     expectedPositionsMs: expectedPositionsMs,
+    createProgressOnly: createProgressOnly,
   );
 
   @override
@@ -743,5 +765,11 @@ class DelegatingLivePositionWriteHost implements LivePositionWriteHost {
     String bookKey,
     RemoteBookProgress progress, {
     List<BookProgressBaseline>? expected,
-  }) => inner.putBookProgressChecked(bookKey, progress, expected: expected);
+    bool createProgressOnly = false,
+  }) => inner.putBookProgressChecked(
+    bookKey,
+    progress,
+    expected: expected,
+    createProgressOnly: createProgressOnly,
+  );
 }

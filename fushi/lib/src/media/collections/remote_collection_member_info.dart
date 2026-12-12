@@ -31,7 +31,7 @@ CollectionMemberInfo remoteBookMemberInfo(
     cover: cover,
     progress: remoteBookProgressFraction(book),
     lastReadAt: book.progressPercent > 0 && updatedAt > 0 ? updatedAt : null,
-    completed: book.progressPercent >= 100,
+    finished: book.progressPercent >= 100,
   );
 }
 

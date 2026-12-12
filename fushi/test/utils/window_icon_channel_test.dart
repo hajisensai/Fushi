@@ -1,52 +1,48 @@
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const MethodChannel channel = MethodChannel('app.fushi/window');
+  final MethodChannel channel = FushiChannels.window.debugMethodChannel;
   final List<MethodCall> calls = <MethodCall>[];
 
-  setUp(calls.clear);
+  setUp(() {
+    calls.clear();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (MethodCall call) async {
+          calls.add(call);
+          return true;
+        });
+  });
 
   tearDown(() {
+    debugFushiChannelPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
 
   test('setWindowIcon 在 Windows 上以 path 调 setWindowIcon 并回传 bool', () async {
-    if (!Platform.isWindows) {
-      return; // 该断言只在 Windows 宿主有意义；其它平台见下一条降级测试。
-    }
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (MethodCall call) async {
-          calls.add(call);
-          return true;
-        });
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
 
     final bool ok = await WindowCaptionChannel.setWindowIcon('C:/x/icon.png');
 
     expect(ok, isTrue);
-    expect(calls.single.method, 'setWindowIcon');
+    expect(calls.single.method, FushiWindowMethods.setWindowIcon.name);
     expect((calls.single.arguments as Map)['path'], 'C:/x/icon.png');
   });
 
-  test('非 Windows 平台直接返回 false 且不触达 channel', () async {
-    if (Platform.isWindows) {
-      return;
+  test('清单里当前平台没有 setWindowIcon 的原生实现 → 返回 false 且不触达通道', () async {
+    for (final FushiChannelPlatform p in FushiChannelPlatform.values) {
+      if (FushiWindowMethods.setWindowIcon.platforms.contains(p)) continue;
+      debugFushiChannelPlatformOverride = p;
+
+      final bool ok = await WindowCaptionChannel.setWindowIcon('/tmp/icon.png');
+
+      expect(ok, isFalse, reason: p.name);
     }
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (MethodCall call) async {
-          calls.add(call);
-          return true;
-        });
-
-    final bool ok = await WindowCaptionChannel.setWindowIcon('/tmp/icon.png');
-
-    expect(ok, isFalse);
     expect(calls, isEmpty);
   });
 }

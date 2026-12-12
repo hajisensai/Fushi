@@ -43,12 +43,12 @@ void main() {
       mining,
       'AudioPlaybackRange? _miningSentenceAudioClip({',
     );
-    expect(helper, contains('_miningDraft.composeAudioRange('));
+    expect(helper, contains('_mining.draft.composeAudioRange('));
     expect(helper, contains('applyMiningAudioEdgeAdjust('));
     // 整个阅读器（主文件 + 全部 part）里 composeAudioRange 只剩这一个调用点——
     // 再多一处就是又长出了一份不带偏移的区间。
     expect(
-      RegExp(r'_miningDraft\.composeAudioRange\(').allMatches(corpus).length,
+      RegExp(r'_mining.draft\.composeAudioRange\(').allMatches(corpus).length,
       1,
       reason: '句子音频区间必须只经 _miningSentenceAudioClip 求值',
     );
@@ -75,12 +75,12 @@ void main() {
       prepare,
       contains('if (audioFiles != null && !(overrides?.omitAudio ?? false))'),
     );
-    // 书封的唯一来源是 `coverPath` 的初值（BUG-4913 起取 `_bookCoverFilePath`，
+    // 书封的唯一来源是 `coverPath` 的初值（BUG-4913 起取开书会话的 `coverFilePath`，
     // 配对字幕书封面与 EPUB 封面同序合成）；选了不要图片时这个初值必须是 null。
     expect(
       RegExp(
         r'String\? coverPath = \(overrides\?\.omitImage \?\? false\)\s*'
-        r'\?\s*null\s*:\s*_bookCoverFilePath;',
+        r'\?\s*null\s*:\s*_session\.coverFilePath;',
       ).hasMatch(prepare),
       isTrue,
       reason: '「不要图片」必须让书封不进卡',

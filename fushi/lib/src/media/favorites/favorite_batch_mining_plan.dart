@@ -1,10 +1,14 @@
-import 'dart:convert';
-
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show kStatSourceBook, kStatSourceGame, kStatSourceMusic, kStatSourceVideo;
+    show
+        StoredPlaylistEntry,
+        kStatSourceBook,
+        kStatSourceGame,
+        kStatSourceMusic,
+        kStatSourceVideo,
+        rootRegistry;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 
 /// 收藏夹一键制卡：每一条收藏「该配什么句子媒体」的纯决策层（无 IO，可单测）。
@@ -69,6 +73,10 @@ enum FavoriteTextOnlyReason {
 
   /// 挂了有声书，但收藏的句子在 cue 里对不上。
   audioRangeUnresolved,
+
+  /// 句子对上了，但它所在的那个音频文件不在盘上（其余文件还在）。不拿别的文件
+  /// 顶上——下标是位置，顶上就是错的声音（BUG-6019）。
+  audioFileMissing,
 }
 
 class FavoriteTextOnlyPlan extends FavoriteMiningMediaPlan {
@@ -98,7 +106,7 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
   required FavoriteMiningItem item,
   required String? videoTitle,
   required String? videoPath,
-  required String? playlistJson,
+  required List<StoredPlaylistEntry>? playlistJson,
 }) {
   if (videoPath == null) {
     return const FavoriteTextOnlyPlan(FavoriteTextOnlyReason.videoMissing);
@@ -119,13 +127,15 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
       0,
       episodeCount - 1,
     );
-    final PlaylistEntry? entry = _playlistEntryAt(playlistJson!, episodeIndex);
-    if (entry == null || entry.path.isEmpty) {
+    final StoredPlaylistEntry entry = playlistJson![episodeIndex];
+    // 那一集读不出或在本机解析不了（宿主没有该根 / 来源）：没有可截的文件。
+    final String? entryPath = rootRegistry.tryResolveElement(entry.path);
+    if (entryPath == null || entryPath.isEmpty) {
       return const FavoriteTextOnlyPlan(
         FavoriteTextOnlyReason.videoAnchorUnusable,
       );
     }
-    filePath = entry.path;
+    filePath = entryPath;
     documentTitle = composeFavoriteVideoDocumentTitle(
       seriesTitle: seriesTitle,
       episodeTitle: entry.title,
@@ -143,18 +153,6 @@ FavoriteMiningMediaPlan planVideoFavoriteMedia({
   );
 }
 
-PlaylistEntry? _playlistEntryAt(String playlistJson, int index) {
-  try {
-    final Object? decoded = jsonDecode(playlistJson);
-    if (decoded is! List || index < 0 || index >= decoded.length) return null;
-    final Object? raw = decoded[index];
-    if (raw is! Map<String, dynamic>) return null;
-    return PlaylistEntry.fromJson(raw);
-  } catch (_) {
-    return null;
-  }
-}
-
 /// 播放列表的卡片标题：「系列名 - 剧集名」，任一为空退化为另一个（与视频页
 /// `composeVideoMiningDocumentTitle` 同口径）。
 String composeFavoriteVideoDocumentTitle({
@@ -169,15 +167,17 @@ String composeFavoriteVideoDocumentTitle({
 /// 书 / 有声书 / 歌词收藏 → 媒体计划。
 ///
 /// [cues] / [audioFiles] 是该书挂的有声书（SRT 书或 Sasayaki 有声书，与收藏夹播放按钮
-/// 同一套来源解析）；任一为空 = 没挂有声书 → 纯文字卡。句子定位走
+/// 同一套来源解析）；没有 cue 或本机一个音频文件都没有 = 没挂有声书 → 纯文字卡。
+/// [audioFiles] 是按 `audioFileIndex` 排的槽位，句子所在的文件缺了就是
+/// [FavoriteTextOnlyReason.audioFileMissing]。句子定位走
 /// [CollectionAudioMatcher.findPlaybackRange]（位置优先、文本兜底），与收藏夹「播放这句」
 /// 同一个匹配器。
 FavoriteMiningMediaPlan planAudioFavoriteMedia({
   required FavoriteMiningItem item,
   required List<AudioCue> cues,
-  required List<String> audioFiles,
+  required AudiobookPlaybackFiles audioFiles,
 }) {
-  if (cues.isEmpty || audioFiles.isEmpty) {
+  if (cues.isEmpty || !audioFiles.hasLocalAudio) {
     return const FavoriteTextOnlyPlan(FavoriteTextOnlyReason.noAudiobook);
   }
   final String sentence = item.sentence.trim();
@@ -196,8 +196,12 @@ FavoriteMiningMediaPlan planAudioFavoriteMedia({
       FavoriteTextOnlyReason.audioRangeUnresolved,
     );
   }
+  final AudiobookFileSlot slot = audioFiles.slots[range.audioFileIndex];
+  if (!slot.present) {
+    return const FavoriteTextOnlyPlan(FavoriteTextOnlyReason.audioFileMissing);
+  }
   return FavoriteAudioClipPlan(
-    audioFilePath: audioFiles[range.audioFileIndex],
+    audioFilePath: slot.path,
     startMs: range.startMs,
     endMs: range.endMs,
   );
@@ -344,13 +348,4 @@ class FavoriteBatchSummary {
   final int duplicate;
   final int failed;
   final int skipped;
-}
-
-/// 有声书「文件夹模式」下哪些文件算音频（与收藏夹播放按钮的目录扫描同一扩展名表），
-/// 并按有声书的文件排序规则（[compareAudioFilePath]）排好——cue 的 `audioFileIndex`
-/// 就是这个顺序里的下标。
-List<String> selectAudiobookFilesInRoot(Iterable<String> paths) {
-  final List<String> files = paths.where(AudiobookStorage.isAudioFile).toList()
-    ..sort(compareAudioFilePath);
-  return files;
 }

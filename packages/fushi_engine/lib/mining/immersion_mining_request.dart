@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
@@ -7,25 +6,8 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         AnkiMiningContext,
         CardSourceLink,
         MineOutcome,
-        MiningMosaicRegion;
-
-/// 沉浸制卡片段音频的容器扩展名，按平台分（TODO-1217 / BUG-460）：
-/// - iOS：`m4a`——AnkiMobile 只自动下载它识别为媒体的 localhost URL，`.aac` 裸流会被当成
-///   可见文本不下载（da22cd42a）；iOS 端 ffmpeg_kit_next_flutter 自带 ipod muxer，能产出 `.m4a`。
-/// - 桌面 / Android：`aac`（adts）——当时桌面捆绑的旧 ffmpeg-min
-///   （MUXERS 白名单只有 adts，无 ipod/mp4/m4a；统一 FFmpeg 已含，此分流作为既有契约保留）
-///   写 `.m4a` 会自动选一个不存在的 ipod muxer → `Unable to choose output format` /
-///   exit -22 → `extractAudioSegmentViaFfmpeg` 返 null → 音频丢（桌面网飞/YouTube/应用内
-///   视频制卡有图无声，正是 da22cd42a 的桌面回归）；Android AnkiDroid 历来接受 `.aac`（BUG-460）。
-///
-/// 纯逻辑放在 [immersionMiningAudioExtensionFor]，便于对两分支单测（测试宿主上
-/// `Platform.isIOS` 恒为 false，无法直接覆盖 iOS 分支）。
-String immersionMiningAudioExtensionFor({required bool isIOS}) =>
-    isIOS ? 'm4a' : 'aac';
-
-/// 当前运行平台下沉浸制卡片段音频的容器扩展名（见 [immersionMiningAudioExtensionFor]）。
-String immersionMiningAudioExtension() =>
-    immersionMiningAudioExtensionFor(isIOS: Platform.isIOS);
+        MiningMosaicRegion,
+        SubtitleTrackTexts;
 
 /// Immutable locator/title payload for the mined-sentence history row written
 /// after a queued video mining request completes.
@@ -390,6 +372,7 @@ class ImmersionMiningRequest {
     this.mediaSource,
     this.audioSource,
     this.cueSentence,
+    this.subtitleTracks,
     this.documentTitle,
     this.audioStreamIndex,
     this.audioStreamCount,
@@ -451,6 +434,10 @@ class ImmersionMiningRequest {
   /// YouTube 分离流时 = audio-only 流 URL（视频流无音轨，音频得从这里裁）。
   final String? audioSource;
   final String? cueSentence;
+
+  /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`），
+  /// 原样进 [AnkiMiningContext.subtitleTracks]。只有带字幕流的来源（视频页）给。
+  final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final int? audioStreamIndex;
   final int? audioStreamCount;
@@ -579,6 +566,7 @@ class ImmersionMiningRequest {
   /// 而制卡请求必须在点击当下**同步**入队（连续点击按序、换集前冻结输入）。所以
   /// 调用方当场把 [mediaSource] 改写成中继形式、把登记作为 Future 挂在这里，引擎
   /// 在队列里轮到本任务、构造 ffmpeg 参数之前先等它。它从不失败（宿主自己兜错）。
+  /// [audioSource]（在线源的外挂音轨）同样经中继时，这一个信号同时覆盖它的登记。
   final Future<void>? mediaSourceRouteReady;
 
   /// [fields] 里登记的词典媒体（外字等，`dictionaryMedia`）落进 Anki 媒体缓存完成的
@@ -640,6 +628,7 @@ class ImmersionMiningRequest {
         sentence: sentence,
         mediaSource: snapshot.path,
         cueSentence: cueSentence,
+        subtitleTracks: subtitleTracks,
         documentTitle: documentTitle,
         // 副本里只有正在播放的那一条轨，中置模式取的正是它（调用方对「指定另一条轨」
         // 不落副本，见 `SentenceAudioSourcePlan.differsFromPlaying`）：中置取音照旧。
@@ -706,6 +695,7 @@ class ImmersionMiningRequest {
     mediaSource: mediaSource,
     audioSource: audioSource,
     cueSentence: cueSentence,
+    subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     audioStreamIndex: audioStreamIndex,
     audioStreamCount: audioStreamCount,

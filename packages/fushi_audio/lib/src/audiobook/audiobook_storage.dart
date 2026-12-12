@@ -1,7 +1,15 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex, fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ManagedContentSink,
+        StoredPath,
+        StoredPathElement,
+        WriteResidueKind,
+        audiobookPersistDirName,
+        deleteWriteResidue,
+        fushiDebugPrint,
+        rootRegistry;
 import 'package:path/path.dart' as p;
 
 abstract final class AudiobookStorage {
@@ -116,46 +124,40 @@ abstract final class AudiobookStorage {
     return probe(path);
   }
 
-  /// FNV-1a 32 位（UTF-8 逐字节），委托 fushi_core 单一真相源；输出与历史手写
-  /// 副本逐字节一致（金标锁在 fushi_core 的 stable_hash_test.dart）——哈希已
-  /// 固化进 `<docs>/audiobooks/<hash>/` 持久目录名，不得漂移。
-  static String _stableHash(String input) => fnv1a32Hex(utf8.encode(input));
-
   /// [bookUid] 的 persist 目录 `<documents>/audiobooks/<fnv1a32Hex(bookUid)>` 的纯派生
-  /// （**不创建**）。[ensurePersistDir] 与存储页的占用统计都走这一处：persist 目录
-  /// 长什么样只有这里知道，别处不另抄一份哈希规则。
+  /// （**不创建**）。目录名只由 fushi_core [audiobookPersistDirName] 给出：受管文件账本按
+  /// 同一个函数把它登记成这本书（`audiobooks` / `srt_books` 行）的目录型受管文件
+  /// （BUG-5825），删书时由唯一回收器 `ManagedFileKeeper` 整目录删——这里**没有**删除口。
   static String persistDirPathUnder(String documentsRootPath, String bookUid) =>
-      p.join(_persistRootUnder(documentsRootPath), _stableHash(bookUid));
+      p.join(
+        _persistRootUnder(documentsRootPath),
+        audiobookPersistDirName(bookUid),
+      );
 
   static String _persistRootUnder(String documentsRootPath) =>
       p.join(documentsRootPath, 'audiobooks');
 
-  /// 一行有声书 / 字幕书在库里记着的音频真实路径：legacy 的 `audioRoot`（目录模式）加
-  /// `audioPathsJson`（文件列表模式），两列全取（重叠由调用方去嵌套）。同步导入的
+  /// 一行有声书 / 字幕书在库里记着的音频在本机的真实路径：legacy 的 `audioRoot`（目录模式）
+  /// 加 `audioPathsJson`（文件列表模式），两列全取（重叠由调用方去嵌套）。同步导入的
   /// 有声书落的是明文目录而不是 [persistDirPathUnder] 的哈希目录（BUG-1893），所以
-  /// 「这本书的音频在哪」必须以这两列为准。坏 JSON 降级成没有文件列表。
+  /// 「这本书的音频在哪」必须以这两列为准。传行上的原值；读不出的元素与本机解析不了的
+  /// （宿主没有该根 / 来源）不在结果里——本机上没有它们占用的空间。
   static List<String> recordedAudioPaths({
-    required String? audioRoot,
-    required String? audioPathsJson,
-  }) {
-    final List<String> out = <String>[
-      if (audioRoot != null && audioRoot.isNotEmpty) audioRoot,
-    ];
-    if (audioPathsJson == null || audioPathsJson.isEmpty) return out;
-    try {
-      final Object? decoded = jsonDecode(audioPathsJson);
-      if (decoded is List) {
-        for (final Object? item in decoded) {
-          if (item is String && item.isNotEmpty) out.add(item);
-        }
-      }
-    } on FormatException {
-      // 旧行 / 手改坏值：当作没有文件列表，仍保留 audioRoot。
-    }
-    return out;
-  }
+    required StoredPath? audioRoot,
+    required List<StoredPathElement>? audioPaths,
+  }) => <String>[
+    for (final StoredPathElement path in <StoredPathElement>[
+      ?audioRoot,
+      ...?audioPaths,
+    ])
+      if (rootRegistry.tryResolveElement(path) case final String local
+          when local.isNotEmpty)
+        local,
+  ];
 
-  static Future<Directory> ensurePersistDir(String bookUid) async {
+  /// [bookUid] 的 persist 目录，**不创建**（只读已入库成品的调用方用，如 TTS 渲染开头
+  /// 找可沿用的章节）。旧版按 `String.hashCode` 命名的目录在这里改名到位。
+  static Future<Directory> persistDirOf(String bookUid) async {
     final Directory docs = await _documentsRoot();
     final Directory oldDir = Directory(
       p.join(_persistRootUnder(docs.path), bookUid.hashCode.toRadixString(16)),
@@ -164,6 +166,15 @@ abstract final class AudiobookStorage {
     if (!dir.existsSync() && oldDir.existsSync()) {
       oldDir.renameSync(dir.path);
     }
+    return dir;
+  }
+
+  /// [bookUid] 的 persist 目录，不在就建。**只在马上要往里写的那一步调**：有声书区域的
+  /// 直接子项全由账本认领（BUG-5825），属主行（`audiobooks` / `srt_books`）落库之前
+  /// 这个目录是未登记的，空着放过孤儿最小年龄（1 小时）就会被对账当孤儿收走。所以长任务
+  /// （TTS 渲染、语音识别）在开头只用 [persistDirOf] 取路径，写入成品时才建。
+  static Future<Directory> ensurePersistDir(String bookUid) async {
+    final Directory dir = await persistDirOf(bookUid);
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
     }
@@ -178,11 +189,12 @@ abstract final class AudiobookStorage {
   /// distinct files instead of both entries pointing at the last writer.
   static String _freeDestIn(Directory persistDir, String baseName) {
     if (baseName.contains('..')) {
-      throw ArgumentError('Invalid filename: $baseName');
+      // 文件名来自导入的文件 / 远端条目（不可信输入）：拒收是运行期的文件系统失败，不是编程错误。
+      throw FileSystemException('Invalid filename', baseName);
     }
     String dest = p.join(persistDir.path, baseName);
     if (!p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(dest))) {
-      throw ArgumentError('Path traversal detected: $dest');
+      throw FileSystemException('Path traversal detected', dest);
     }
     if (File(dest).existsSync()) {
       final String ext = p.extension(baseName);
@@ -227,22 +239,68 @@ abstract final class AudiobookStorage {
   /// 的分支：暂存目录与持久目录同在 documents 根下，rename 失败（文件被占用等）
   /// 照常抛，由调用方的导入回滚收尾（`importStandaloneSubtitleBook` 会撤掉已落的
   /// 正文 EPUB 与持久目录）。
-  static Future<String> adoptFile(File src, Directory persistDir) async {
+  ///
+  /// [contentSink]：落盘结束时（成功或失败）上报 [persistDir] 变过（见
+  /// [ManagedContentSink]），账本里这个目录的字节随之失效，不依赖调用方随后写不写属主行。
+  static Future<String> adoptFile(
+    File src,
+    Directory persistDir, {
+    required ManagedContentSink contentSink,
+  }) async {
     if (p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(src.path))) {
       return src.path;
     }
-    final String dest = _freeDestIn(persistDir, p.basename(src.path));
-    return (await src.rename(dest)).path;
+    return _changing(contentSink, persistDir.path, () async {
+      final String dest = _freeDestIn(persistDir, p.basename(src.path));
+      return (await src.rename(dest)).path;
+    });
   }
 
+  /// 把 [src] 复制（AIFF 转码成 FLAC）进 [persistDir]，返回落点；[src] 已在目录里时原样
+  /// 返回。[contentSink] 同 [adoptFile]。
   static Future<String> persistFileWithProgress(
     File src,
     Directory persistDir, {
+    required ManagedContentSink contentSink,
     void Function(int copied, int total)? onProgress,
   }) async {
     if (p.isWithin(p.canonicalize(persistDir.path), p.canonicalize(src.path))) {
       return src.path;
     }
+    return _changing(
+      contentSink,
+      persistDir.path,
+      () => _copyInto(src, persistDir, onProgress),
+    );
+  }
+
+  /// 跑一次往受管目录里写 / 删的落盘 [body]，结束时（成功或失败）向 [sink] 上报 [path]
+  /// 变过。失败时上报再出错只记日志，抛给调用方的仍是 [body] 的错误。
+  static Future<T> _changing<T>(
+    ManagedContentSink sink,
+    String path,
+    Future<T> Function() body,
+  ) async {
+    final T result;
+    try {
+      result = await body();
+    } catch (_) {
+      try {
+        await sink.contentChanged(path);
+      } catch (e) {
+        fushiDebugPrint('[fushi-import] ledger invalidate $path failed: $e');
+      }
+      rethrow;
+    }
+    await sink.contentChanged(path);
+    return result;
+  }
+
+  static Future<String> _copyInto(
+    File src,
+    Directory persistDir,
+    void Function(int copied, int total)? onProgress,
+  ) async {
     final bool transcode = flacTranscodedExtensions.contains(
       p.extension(src.path).toLowerCase(),
     );
@@ -280,8 +338,10 @@ abstract final class AudiobookStorage {
     final int destLen = await File(dest).length();
     if (destLen != totalBytes) {
       File(dest).deleteSync();
-      throw StateError(
+      // 落盘后的长度对不上：文件系统层面的运行期失败（盘满 / 被并发改写），不是编程错误。
+      throw FileSystemException(
         'Copy verification failed: expected $totalBytes bytes, got $destLen',
+        dest,
       );
     }
 
@@ -462,13 +522,38 @@ abstract final class AudiobookStorage {
   /// [copy] 为 false 时是引用导入（仅桌面）：不拷贝，直接返回原始绝对路径，持久
   /// 目录里的旧副本照样走 2 / 4 / 5（写库之后才删）。
   /// [onProgress] 报的是**整批**字节进度；[onFile] 在每个文件开始复制时报 basename。
+  ///
+  /// [contentSink]：整个同步结束时（成功、撤回、开头的收拾之后失败都算）上报一次
+  /// [persistDir] 变过（[ManagedContentSink]）。第 5 步删旧音频排在写库之后、撤回也不会
+  /// 再写库，账本里这个目录的字节不能指望属主行写入的触发器来失效（BUG-5818 第三轮复审）。
   static Future<List<String>> syncAudioFiles(
     Directory persistDir,
     List<String> sources, {
+    required ManagedContentSink contentSink,
     bool copy = true,
     void Function(int copiedBytes, int totalBytes)? onProgress,
     void Function(String name)? onFile,
     Future<void> Function(List<String> persisted)? commit,
+  }) => _changing(
+    contentSink,
+    persistDir.path,
+    () => _syncAudioFiles(
+      persistDir,
+      sources,
+      copy: copy,
+      onProgress: onProgress,
+      onFile: onFile,
+      commit: commit,
+    ),
+  );
+
+  static Future<List<String>> _syncAudioFiles(
+    Directory persistDir,
+    List<String> sources, {
+    required bool copy,
+    required void Function(int copiedBytes, int totalBytes)? onProgress,
+    required void Function(String name)? onFile,
+    required Future<void> Function(List<String> persisted)? commit,
   }) async {
     final Directory incoming = Directory(
       p.join(persistDir.path, incomingDirName),
@@ -513,10 +598,11 @@ abstract final class AudiobookStorage {
             await incoming.create(recursive: true);
             final File src = File(path);
             final int base = copiedBytes;
-            staged[i] = await persistFileWithProgress(
+            // 整个同步结束时统一上报（见 [syncAudioFiles]），这里不逐个上报。
+            staged[i] = await _copyInto(
               src,
               incoming,
-              onProgress: (int copied, int total) =>
+              (int copied, int total) =>
                   onProgress?.call(base + copied, totalBytes),
             );
             copiedBytes += await src.length();
@@ -573,8 +659,8 @@ abstract final class AudiobookStorage {
     // 从此都是垃圾。先落标记再删——删到一半被杀 / 删不掉时，下一次同步靠标记知道
     // 不能把它们挪回去。删不掉只记日志：换音频已经成立，不该让它报失败。
     _markRetiredCommitted(retired);
-    await _deleteSwapDir(incoming);
-    await _deleteSwapDir(retired);
+    await _deleteSwapDir(incoming, WriteResidueKind.staging);
+    await _deleteSwapDir(retired, WriteResidueKind.replacedBackup);
     return persisted;
   }
 
@@ -660,7 +746,7 @@ abstract final class AudiobookStorage {
         );
       }
     }
-    await _deleteSwapDir(incoming);
+    await _deleteSwapDir(incoming, WriteResidueKind.staging);
     // 旧文件都挪回去了才删批次；有挪不回去的就留着（没有标记），下一次同步开头再试。
     if (batch != null) await _deleteSwapDirIfEmpty(batch);
     await _deleteSwapDirIfEmpty(retired);
@@ -682,10 +768,10 @@ abstract final class AudiobookStorage {
     Directory incoming,
     Directory retired,
   ) async {
-    await _deleteSwapDir(incoming);
+    await _deleteSwapDir(incoming, WriteResidueKind.staging);
     for (final Directory batch in _retiredBatches(retired)) {
       if (File(p.join(batch.path, retiredCommittedMarker)).existsSync()) {
-        await _deleteSwapDir(batch);
+        await _deleteSwapDir(batch, WriteResidueKind.replacedBackup);
         continue;
       }
       for (final FileSystemEntity f in batch.listSync()) {
@@ -705,9 +791,12 @@ abstract final class AudiobookStorage {
     await _deleteSwapDirIfEmpty(retired);
   }
 
-  static Future<void> _deleteSwapDir(Directory dir) async {
+  static Future<void> _deleteSwapDir(
+    Directory dir,
+    WriteResidueKind kind,
+  ) async {
     try {
-      if (dir.existsSync()) await dir.delete(recursive: true);
+      await deleteWriteResidue(dir, kind);
     } catch (e) {
       fushiDebugPrint('[fushi-import] swap cleanup: ${dir.path} failed: $e');
     }
@@ -718,43 +807,6 @@ abstract final class AudiobookStorage {
       if (dir.existsSync() && dir.listSync().isEmpty) await dir.delete();
     } catch (e) {
       fushiDebugPrint('[fushi-import] swap cleanup: ${dir.path} failed: $e');
-    }
-  }
-
-  /// [path] 是否落在 [bookUid] 的持久目录里：现行哈希目录或旧版 `hashCode` 目录，
-  /// 与 [deletePersistDir] 删的是同两处。整目录删除前用它排除「还有登记指着里面的
-  /// 文件」，否则会连用户刚选的音频一起删掉。
-  static Future<bool> persistDirContains(String bookUid, String path) async {
-    final Directory docs = await _documentsRoot();
-    for (final String name in <String>[
-      _stableHash(bookUid),
-      bookUid.hashCode.toRadixString(16),
-    ]) {
-      if (_isInside(
-        Directory(p.join(_persistRootUnder(docs.path), name)),
-        path,
-      )) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  static Future<void> deletePersistDir(String bookUid) async {
-    final Directory docs = await _documentsRoot();
-    final Directory dir = Directory(persistDirPathUnder(docs.path, bookUid));
-    if (dir.existsSync()) {
-      await dir.delete(recursive: true);
-      fushiDebugPrint('[fushi-import] deleted persist dir: ${dir.path}');
-    }
-    final Directory oldDir = Directory(
-      p.join(_persistRootUnder(docs.path), bookUid.hashCode.toRadixString(16)),
-    );
-    if (oldDir.existsSync()) {
-      await oldDir.delete(recursive: true);
-      fushiDebugPrint(
-        '[fushi-import] deleted legacy persist dir: ${oldDir.path}',
-      );
     }
   }
 }

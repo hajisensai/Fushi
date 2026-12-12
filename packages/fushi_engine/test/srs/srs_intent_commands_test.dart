@@ -15,9 +15,9 @@ import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/srs/srs_reads.dart';
 
 import 'support/srs_bulk_fixture.dart';
-import 'package:fushi_engine/srs/srs_reads.dart';
 
 const int _day = 24 * 60 * 60 * 1000;
 
@@ -34,7 +34,7 @@ void main() {
     final String front = basic.fields[0].id;
     final String back = basic.fields[1].id;
     final List<String> notes = await s.noteIdsOfType(basic.id);
-    final Map<String, SrsNoteView?> views = await s.notes(notes);
+    final Map<String, SrsNoteView?> views = await s.notesForTesting(notes);
     String was(String note, String field) => views[note]!.field(field);
     await s.deleteNote(notes[3]);
 
@@ -154,11 +154,17 @@ void main() {
     await expectLater(
       s.mergeNotes(keepId: notes[0], absorbIds: <String>[notes[1], gone]),
       throwsA(
-        isA<StateError>().having(
-          (StateError e) => e.message,
-          'message',
-          'note $gone not found',
-        ),
+        isA<SrsMergeRejected>()
+            .having(
+              (SrsMergeRejected e) => e.reason,
+              'reason',
+              SrsMergeRejectReason.noteMissing,
+            )
+            .having(
+              (SrsMergeRejected e) => e.message,
+              'message',
+              'note $gone not found',
+            ),
       ),
     );
     // 连还原点都没落（以前还原点之前就报错；现在整条命令一笔）。

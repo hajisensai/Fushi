@@ -11,15 +11,18 @@ import 'package:fushi/src/creator/fields/cloze_inside_field.dart';
 import 'package:fushi/src/creator/fields/reading_field.dart';
 import 'package:fushi/src/creator/fields/term_field.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart'
     show LocalAudioUnavailableError;
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show kLocalAudioQueryBudget, resolveLookupAudioUrl;
-import 'package:fushi/src/utils/misc/system_tts.dart'
-    show resolveSystemTtsLanguageTag;
+    show
+        WordAudioRequest,
+        kLocalAudioQueryBudget,
+        resolveLookupAudioUrl,
+        wordAudioTtsLanguageTag;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
@@ -143,14 +146,18 @@ class LocalAudioEnhancement extends AudioEnhancement {
         .text
         .trim();
 
+    // 制卡器只有各字段的文本（CreatorModel 不记来源词条），不知道词条出自哪本词典：
+    // 词典名留空，系统语音按文字与已装词典判语言（BUG-5946）。
     await audioField.setAudio(
       cause: cause,
       appModel: appModel,
       creatorModel: creatorModel,
       newAutoCannotOverride: true,
       searchTerm: term,
-      generateAudio: () =>
-          _generateAudio(appModel, term, reading, matched: matched),
+      generateAudio: () => _generateAudio(
+        appModel,
+        WordAudioRequest(expression: term, reading: reading, matched: matched),
+      ),
     );
   }
 
@@ -171,11 +178,10 @@ class LocalAudioEnhancement extends AudioEnhancement {
 
   Future<File?> _generateAudio(
     AppModel appModel,
-    String term,
-    String reading, {
-    String? dictionaryName,
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+  ) async {
+    final String term = request.expression;
+    final String reading = request.reading;
     // 1. Local audio database (Yomitan SQLite): query metadata, then extract
     //    the blob. Native handler on Android; pure-Dart sqlite3 on desktop —
     //    both behind TtsChannel, so this call site is platform-agnostic.
@@ -218,8 +224,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
       // 免得同一个词合成两次。
       final String? ref = await resolveLookupAudioUrl(
         appModel,
-        term,
-        reading,
+        request,
         ttsFallback: false,
       );
       if (ref != null && ref.isNotEmpty) {
@@ -231,7 +236,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
         );
         if (materialized != null) return materialized;
       }
-    } catch (_) {
+    } on Exception catch (_) {
       // best-effort：解析/下载失败不阻断，落到 TTS 兜底。
     }
 
@@ -239,28 +244,20 @@ class LocalAudioEnhancement extends AudioEnhancement {
     //    「设置 › 模型 › 语音合成 › 制卡发音兜底」决定：系统语音（默认，沿用
     //    ttsToFile 的既有行为）、任一朗读声音预设，或不使用。选了预设而合成失败时
     //    抛 [WordAudioUnavailable]（带原因），不回退系统语音。
-    final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(
-      appModel.prefsRepo,
-    );
+    final PreferencesRepository prefs = appModel.prefsRepo;
+    final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(prefs);
     if (choice.kind == MiningTtsFallbackKind.none) return null;
     final String word = wordAudioTtsText(
       expression: term,
       reading: reading,
-      matched: matched,
+      matched: request.matched,
     );
     return synthesizeMiningTtsFallback(
       text: word,
       choice: choice,
-      // 系统语音念哪种语言（BUG-3669，判据见 [resolveSystemTtsLanguageTag]）：
-      // 知道这条词条出自哪本词典时用它声明的词头语言，否则看文字与已装词典。
-      // 文字判据看词头 + 读音：日语汉字词的词头只有汉字（中日共用、不算证据），
-      // 假名在读音里。
-      languageTag: resolveSystemTtsLanguageTag(
-        text: '$term $reading',
-        dictionaryLanguage: appModel.dictionarySourceLanguageOf(dictionaryName),
-        installedDictionaryLanguages:
-            appModel.installedDictionarySourceLanguages,
-      ),
+      audioFormat: prefs.miningAudioFormat,
+      // 系统语音念哪种语言：与查词兜底同一个决定（词条词典 → 文字 → 已装词典）。
+      languageTag: wordAudioTtsLanguageTag(appModel, request),
       // 系统语音沿用支持目录下的固定文件名；预设产物按缓存键命名，放临时目录。
       outputDir: choice.kind == MiningTtsFallbackKind.system
           ? await AppPaths.platformSupportRootDirectory()
@@ -271,10 +268,10 @@ class LocalAudioEnhancement extends AudioEnhancement {
             outputPath,
             languageTag: languageTag,
           ),
-      voices: () => miningTtsVoiceSourceOf(TtsServices.of(appModel.prefsRepo)),
+      voices: () => miningTtsVoiceSourceOf(TtsServices.of(prefs)),
       // 倍速是 TTS 声音本身的属性：卡片里的 TTS 发音一律按「兜底发音倍速」，与查词
       // 时听到的一致；有声书「句子音频跟随播放倍速」开关只管句子音频，不管这里。
-      tempo: ttsFallbackSpeedOf(appModel.prefsRepo),
+      tempo: ttsFallbackSpeedOf(prefs),
     );
   }
 
@@ -284,26 +281,20 @@ class LocalAudioEnhancement extends AudioEnhancement {
     required BuildContext context,
     required String term,
     required String reading,
-  }) => fetchEntryAudio(appModel: appModel, term: term, reading: reading);
+  }) => fetchEntryAudio(
+    appModel: appModel,
+    request: WordAudioRequest(expression: term, reading: reading),
+  );
 
-  /// [fetchAudio] 的带词典版本：[dictionaryName] 是这条词条出自的词典，系统语音
-  /// 兜底按它声明的词头语言念（BUG-3669）；[matched] 是查词命中的原文，词头带替换
-  /// 写法时 TTS 兜底念它（[wordAudioTtsText]）。
+  /// [fetchAudio] 的带词条版本：[request] 带着词条出自的词典（系统语音兜底按它声明的
+  /// 词头语言念，BUG-3669 / BUG-5946）与查词命中的原文（词头带替换写法时 TTS 兜底
+  /// 念它，[wordAudioTtsText]）。
   Future<File?> fetchEntryAudio({
     required AppModel appModel,
-    required String term,
-    required String reading,
-    String? dictionaryName,
-    String matched = '',
+    required WordAudioRequest request,
   }) async {
     try {
-      return await _generateAudio(
-        appModel,
-        term,
-        reading,
-        dictionaryName: dictionaryName,
-        matched: matched,
-      );
+      return await _generateAudio(appModel, request);
     } on WordAudioUnavailable catch (e, stack) {
       // 播放预览是用户手动点的：带原因提示，而不是静默没声音。
       reportWordAudioUnavailable(e, stack, manual: true);

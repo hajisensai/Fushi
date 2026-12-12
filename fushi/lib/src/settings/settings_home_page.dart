@@ -27,7 +27,7 @@ import 'package:fushi/src/utils/components/fushi_static_masthead.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AppleEdgeSidebarSurface;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -113,12 +113,10 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
   void initState() {
     super.initState();
     _narrowScrollController.addListener(_onNarrowScroll);
-    settingsDestinationRequest.addListener(_onDestinationRequested);
+    listenTo(settingsDestinationRequest, _onDestinationRequested);
     // 设置 tab 还没挂载时就发来的请求：挂载后第一帧消费（那时才知道宽窄）。
     if (settingsDestinationRequest.value != null) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _onDestinationRequested(),
-      );
+      schedulePostFrame((_) => _onDestinationRequested());
     }
     // 错误 / 调试日志、游戏内查词准入、推荐包下载阶段（BUG-2165：宽屏内联主从
     // 同样要实时刷新）由读它们的分组自己订阅（SettingsSection.liveListenable），
@@ -153,7 +151,6 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
         (Duration _) => companionSettingsHomeCategory.value = null,
       );
     }
-    settingsDestinationRequest.removeListener(_onDestinationRequested);
     _searchController.dispose();
     _searchFocusNode.dispose();
     _narrowScrollController.removeListener(_onNarrowScroll);
@@ -166,10 +163,7 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
 
   @override
   Widget build(BuildContext context) {
-    final SettingsContext settingsContext = createSettingsContext(
-      appModel: appModel,
-      ref: ref,
-    );
+    final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final List<SettingsDestination> destinations =
         buildSettingsSchema(settingsContext)
             .where(
@@ -186,43 +180,55 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
       _selectedDestinationId = destinations.first.id;
     }
     final SettingsDestinationId selectedDestinationId = _selectedDestinationId!;
-    final bool glass = isGlassDesign(context);
-    final Widget content = LayoutBuilder(
+    // 两套设计系统各是一整套版面（[FushiSkinSwitch]），宽窄判据与伴屏分类同步
+    // 共用 [layoutBy]。
+    Widget layoutBy(Widget Function(bool wide) build) => LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool wide =
             constraints.maxWidth >= kFushiSettingsHomeTwoPaneMinWidth;
         _wide = wide;
         _publishCompanionCategory(wide ? selectedDestinationId.name : null);
-        // 「玻璃」设计系统：整套重排成 macOS「系统设置」（宽）/ iOS「设置」
-        // （窄），见 [GlassSettingsRenderer]。
-        if (glass) {
-          return wide
-              ? _buildGlassWideLayout(
-                  settingsContext: settingsContext,
-                  destinations: destinations,
-                  selectedDestinationId: selectedDestinationId,
-                )
-              : _buildGlassNarrowLayout(
-                  settingsContext: settingsContext,
-                  destinations: destinations,
-                );
-        }
-        // MD3：Android 16「设置」。宽屏左导航右详情（不另画「设置」页头），窄屏是自带
-        // 折叠大标题顶栏的单列（不再套外壳页头，见 _buildMd3NarrowLayout）。
-        return wide
-            ? _buildMd3WideLayout(
+        return build(wide);
+      },
+    );
+    return FushiSkinSwitch(
+      // 「玻璃」设计系统：整套重排成 macOS「系统设置」（宽）/ iOS「设置」
+      // （窄），见 [GlassSettingsRenderer]。窄屏自己画 iOS 导航栏 + 大标题，不再
+      // 叠页头大字。
+      apple: (BuildContext _) => layoutBy(
+        (bool wide) => wide
+            ? _buildGlassWideLayout(
                 settingsContext: settingsContext,
                 destinations: destinations,
                 selectedDestinationId: selectedDestinationId,
               )
-            : _buildMd3NarrowLayout(
+            : _buildGlassNarrowLayout(
                 settingsContext: settingsContext,
                 destinations: destinations,
-              );
-      },
+              ),
+      ),
+      // MD3：Android 16「设置」。宽屏左导航右详情（不另画「设置」页头），窄屏是
+      // 自带折叠大标题顶栏的单列（不再套外壳页头，见 _buildMd3NarrowLayout）。
+      material: (BuildContext _) => _withMasthead(
+        layoutBy(
+          (bool wide) => wide
+              ? _buildMd3WideLayout(
+                  settingsContext: settingsContext,
+                  destinations: destinations,
+                  selectedDestinationId: selectedDestinationId,
+                )
+              : _buildMd3NarrowLayout(
+                  settingsContext: settingsContext,
+                  destinations: destinations,
+                ),
+        ),
+      ),
     );
-    // Apple（玻璃）窄屏自己画 iOS 导航栏 + 大标题，不再叠页头大字。
-    if (!_mastheadHeader || glass) return content;
+  }
+
+  /// MD3 版面外的页头大字：只在 [_mastheadHeader] 下套。
+  Widget _withMasthead(Widget content) {
+    if (!_mastheadHeader) return content;
     // 重设计外壳：窄屏单列顶部一行页头大字（与库页同一套），下面是原版面；各
     // 版式自己的「设置」标题（MD3 窄屏浮动页头、玻璃窄屏 iOS 大标题）在
     // [_mastheadHeader] 下都不再画。
@@ -365,7 +371,7 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
             ),
             child: _wideNavPanel(
               FushiDesignTokens.of(context),
-              glass: true,
+              card: _appleNavCard,
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
@@ -534,10 +540,12 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
   /// MD3 用分组卡同款 [FushiCard]（`surfaces.card`、`groupRadius`），玻璃用
   /// Apple 分组面 [FushiAppleGroupSurface]（secondaryGroupedBackground、连续曲率
   /// 圆角），与各自右侧详情的分组卡同一材质。
+  ///
+  /// [card] 是该设计系统的分组卡（调用方各自所在的设计系统分支给出）。
   Widget _wideNavPanel(
     FushiDesignTokens tokens,
     Widget child, {
-    required bool glass,
+    required Widget Function(Widget child) card,
   }) {
     if (!FushiPageBackdrop.imageOf(context)) return child;
     return Padding(
@@ -548,16 +556,22 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
         0,
         tokens.spacing.page,
       ),
-      child: glass
-          ? FushiAppleGroupSurface(child: child)
-          : FushiCard(
-              padding: EdgeInsets.zero,
-              borderRadius: tokens.radii.groupRadius,
-              color: tokens.surfaces.card.withValues(alpha: 0.9),
-              child: child,
-            ),
+      child: card(child),
     );
   }
+
+  /// MD3 宽屏侧栏的分组卡（[_wideNavPanel]）：分组卡同款 [FushiCard]。
+  static Widget _materialNavCard(FushiDesignTokens tokens, Widget child) =>
+      FushiCard(
+        padding: EdgeInsets.zero,
+        borderRadius: tokens.radii.groupRadius,
+        color: tokens.surfaces.card.withValues(alpha: 0.9),
+        child: child,
+      );
+
+  /// 玻璃宽屏侧栏的分组卡（[_wideNavPanel]）：Apple 分组面。
+  static Widget _appleNavCard(Widget child) =>
+      FushiAppleGroupSurface(child: child);
 
   /// 玻璃宽屏二级侧栏的侧栏底（[AppleEdgeSidebarSurface]，与主侧栏同一块）；
   /// 背景图在画时原样返回 [child]（侧栏是浮在图上的分组卡）。
@@ -617,7 +631,7 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
             padding: EdgeInsets.only(bottom: mediaPadding.bottom),
             child: _wideNavPanel(
               tokens,
-              glass: false,
+              card: (Widget child) => _materialNavCard(tokens, child),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[

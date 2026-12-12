@@ -20,12 +20,11 @@ void main() {
   final String src = maskComments(readReaderPageSource());
 
   String pointerSeekHandler() {
-    final RegExpMatch? m = RegExp(
-      r"handlerName: 'onPointerSeek',\s*callback:",
-    ).firstMatch(src);
-    expect(m, isNotNull, reason: '找不到 onPointerSeek 的注册处');
-    final int at = m!.start;
-    final int end = src.indexOf('addJavaScriptHandler(', at);
+    const String head =
+        'Future<void> _onBodyPointerSeek(ReaderPointerSeek event)';
+    final int at = src.indexOf(head);
+    expect(at, greaterThanOrEqualTo(0), reason: '找不到 onPointerSeek 的落地方法');
+    final int end = src.indexOf('\n  }\n', at);
     return src.substring(at, end < 0 ? src.length : end);
   }
 

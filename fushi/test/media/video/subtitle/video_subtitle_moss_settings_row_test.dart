@@ -3,7 +3,7 @@ import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_settings.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
-import 'package:fushi_asr_core/asr_core.dart' show ModelDownloadEvent;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,11 +28,11 @@ class _Moss implements VideoSubtitleMossPort {
   }
 
   @override
-  Stream<ModelDownloadEvent> ensure(MossBackendPreference backend) =>
-      const Stream<ModelDownloadEvent>.empty();
+  Stream<ModelAssetProgress> ensure(MossBackendPreference backend) =>
+      const Stream<ModelAssetProgress>.empty();
 
   @override
-  Stream<ModelDownloadEvent>? resumeEnsure() => null;
+  Stream<ModelAssetProgress>? resumeEnsure() => null;
 
   @override
   Future<int> diskBytes() async => disk;

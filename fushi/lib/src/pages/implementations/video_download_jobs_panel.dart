@@ -1,10 +1,15 @@
+export 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
+
+import 'dart:async';
+
+import 'package:fushi/src/utils/state_resource_scope.dart';
+
 import 'package:fushi/src/media/downloads/download_batch.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
 import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/download_task_browser.dart';
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/download_task_delete_confirm.dart';
 import 'package:flutter/services.dart';
@@ -15,8 +20,9 @@ import 'package:fushi_core/fushi_core.dart'
         VideoDownloadJobLifecycle,
         VideoDownloadJobRow,
         VideoDownloadJobStage;
-
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
+import 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show videoDownloadJobCanResume, videoDownloadJobCanSetPriority;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/media/media_search_text.dart';
@@ -24,7 +30,13 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_task_display.dart';
 import 'package:fushi/src/media/video/download/video_download_error_presentation.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show downloadOnlyKindOfOrganizationPolicy;
+    show
+        VideoDownloadEarlyImportStatus,
+        VideoDownloadTaskSnapshotSource,
+        videoDownloadJobCanRelocate,
+        videoDownloadJobEarlyImport,
+        videoDownloadJobHasLibraryEntries;
+import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -32,7 +44,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
@@ -42,6 +53,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 // 确认框已迁到 media/downloads 共享层（browser 也要用它做批量删除，
 // 而 panel 自己 import 了 browser——留在这里会构成循环 import）。
@@ -65,12 +78,6 @@ bool videoDownloadJobCanRetry(VideoDownloadJobRow job) =>
     (job.lifecycle == VideoDownloadJobLifecycle.needsAttention ||
         job.lifecycle == VideoDownloadJobLifecycle.failed);
 
-/// 能否恢复：`cancelled` 是**用户暂停**这一生命周期的冻结 DB 值（见
-/// `VideoDownloadPipelineService.cancelJob`：它不删已下载数据、底层调
-/// pauseTorrent），所以「已暂停」才是它的真实语义。
-bool videoDownloadJobCanResume(VideoDownloadJobRow job) =>
-    job.lifecycle == VideoDownloadJobLifecycle.cancelled;
-
 /// 能否暂停：只有正在跑的任务。对应 `cancelJob`（名为 cancel 实为 pause）。
 bool videoDownloadJobCanPause(VideoDownloadJobRow job) =>
     job.lifecycle == VideoDownloadJobLifecycle.active;
@@ -92,7 +99,7 @@ bool videoDownloadJobCanPauseSeeding(
   TorrentSnapshot? snapshot,
 ) =>
     _completedJobSeedInBackend(job, snapshot) &&
-    torrentDisplayStatusFor(snapshot!.state) != TorrentDisplayStatus.paused;
+    snapshot!.phase != TorrentPhase.paused;
 
 /// 能否继续做种：已完成、种子仍在后端且处于暂停态。对应 `resumeSeedingJob`。
 bool videoDownloadJobCanResumeSeeding(
@@ -100,7 +107,7 @@ bool videoDownloadJobCanResumeSeeding(
   TorrentSnapshot? snapshot,
 ) =>
     _completedJobSeedInBackend(job, snapshot) &&
-    torrentDisplayStatusFor(snapshot!.state) == TorrentDisplayStatus.paused;
+    snapshot!.phase == TorrentPhase.paused;
 
 /// 这条任务此刻的「暂停」作用在哪：在跑的任务停持久流程（lifecycle → cancel），
 /// 已完成仍做种的任务停做种（seeding）；都不适用返回 null。
@@ -136,12 +143,6 @@ VideoDownloadJobToggleTarget? videoDownloadJobResumeTarget(
   return null;
 }
 
-/// 优先级只对「还会被取走」的任务有意义。已完成 / 已暂停的任务调了也不会重新
-/// 排队，露出来只会让人以为能插队。
-bool videoDownloadJobCanSetPriority(VideoDownloadJobRow job) =>
-    job.lifecycle == VideoDownloadJobLifecycle.active ||
-    job.lifecycle == VideoDownloadJobLifecycle.needsAttention;
-
 typedef VideoDownloadJobLocationLoader =
     Future<String?> Function(VideoDownloadJobRow job);
 
@@ -149,13 +150,18 @@ typedef VideoDownloadJobDeleteAction =
     Future<void> Function(VideoDownloadJobRow job, {required bool deleteFiles});
 
 typedef VideoDownloadPathRevealer = Future<bool> Function(String path);
-typedef VideoDownloadJobMetricsLoader =
-    Future<Map<String, TorrentSnapshot>> Function(
-      Iterable<VideoDownloadJobRow> jobs,
-    );
-
 typedef VideoDownloadJobSelectedSizeLoader =
     Future<Map<String, int>> Function(Iterable<VideoDownloadJobRow> jobs);
+
+/// 这些任务里哪些在库里真有条目（边下边播的「已入库」要看库，不能只看
+/// `imported_early_at`，见 [videoDownloadJobEarlyImport]）。返回 jobId 集合。
+typedef VideoDownloadJobAdmittedLoader =
+    Future<Set<String>> Function(Iterable<VideoDownloadJobRow> jobs);
+
+typedef _EarlyImportView = ({
+  VideoDownloadEarlyImportStatus status,
+  bool canRequest,
+});
 
 /// 一条视频下载任务行 → 统一任务列表条目（[snapshot] 是后端实时观测，没有时按
 /// 持久生命周期判状态）。下载页与侧栏下载速览共用这一份映射
@@ -174,12 +180,10 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
     VideoDownloadJobLifecycle.cancelled => DownloadTaskStatus.cancelled,
     VideoDownloadJobLifecycle.failed ||
     VideoDownloadJobLifecycle.needsAttention => DownloadTaskStatus.attention,
-    _ => switch (snapshot == null
-        ? null
-        : torrentDisplayStatusFor(snapshot.state)) {
-      TorrentDisplayStatus.paused => DownloadTaskStatus.paused,
-      TorrentDisplayStatus.queued => DownloadTaskStatus.queued,
-      TorrentDisplayStatus.error => DownloadTaskStatus.attention,
+    _ => switch (snapshot?.phase) {
+      TorrentPhase.paused => DownloadTaskStatus.paused,
+      TorrentPhase.queued => DownloadTaskStatus.queued,
+      TorrentPhase.error => DownloadTaskStatus.attention,
       _ => DownloadTaskStatus.active,
     },
   };
@@ -207,9 +211,7 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
       job.metadataProvider,
       job.externalId,
     ),
-    seeding:
-        snapshot != null &&
-        torrentDisplayStatusFor(snapshot.state) == TorrentDisplayStatus.seeding,
+    seeding: snapshot != null && snapshot.phase == TorrentPhase.seeding,
     downRateBps: snapshot?.downRateBps,
     upRateBps: snapshot?.upRateBps,
     searchTerms: <String>[
@@ -350,8 +352,8 @@ DiscoveryMediaKind? videoDownloadJobDiscoveryKind(VideoDownloadJobRow job) =>
 /// 面板据此给一个直达导入对话框的补救入口（音频预填，用户只需再给一个字幕）。
 bool videoDownloadJobNeedsAudiobookPairing(VideoDownloadJobRow job) =>
     job.lifecycle == VideoDownloadJobLifecycle.completed &&
-    downloadOnlyKindOfOrganizationPolicy(job.organizationPolicy) ==
-        DiscoveryMediaKind.audiobook;
+    job.organization ==
+        const DownloadOnlyOrganization(DiscoveryMediaKind.audiobook);
 
 /// 类型筛选（纯函数）。
 List<VideoDownloadJobRow> filterVideoDownloadJobsByKind(
@@ -393,12 +395,15 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     this.onResumeSeeding,
     this.onOpenDetails,
     this.onPairAudiobook,
+    this.onRelocate,
+    this.onImportWhileDownloading,
     this.onSetPriority,
     this.locationLoader,
     this.onDelete,
     this.pathRevealer = revealInFileManager,
-    this.metricsLoader,
+    this.snapshotSource,
     this.selectedSizeLoader,
+    this.admittedLoader,
     this.lifecycleLabel,
     this.stageLabel,
     this.unified = false,
@@ -421,12 +426,15 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     VideoDownloadJobsBatchAction? onResumeSeeding,
     VideoDownloadJobAction? onOpenDetails,
     VideoDownloadJobAction? onPairAudiobook,
+    VideoDownloadJobAction? onRelocate,
+    VideoDownloadJobAction? onImportWhileDownloading,
     VideoDownloadJobPriorityAction? onSetPriority,
     VideoDownloadJobLocationLoader? locationLoader,
     VideoDownloadJobDeleteAction? onDelete,
     VideoDownloadPathRevealer pathRevealer = revealInFileManager,
-    VideoDownloadJobMetricsLoader? metricsLoader,
+    VideoDownloadTaskSnapshotSource? snapshotSource,
     VideoDownloadJobSelectedSizeLoader? selectedSizeLoader,
+    VideoDownloadJobAdmittedLoader? admittedLoader,
     String Function(String lifecycle)? lifecycleLabel,
     String Function(String stage)? stageLabel,
     bool unified = false,
@@ -447,15 +455,21 @@ class VideoDownloadJobsPanel extends StatefulWidget {
     onResumeSeeding: onResumeSeeding,
     onOpenDetails: onOpenDetails,
     onPairAudiobook: onPairAudiobook,
+    onRelocate: onRelocate,
+    onImportWhileDownloading: onImportWhileDownloading,
     onSetPriority: onSetPriority,
     locationLoader: locationLoader,
     onDelete: onDelete,
     pathRevealer: pathRevealer,
-    metricsLoader: metricsLoader,
+    snapshotSource: snapshotSource,
     selectedSizeLoader:
         selectedSizeLoader ??
         (Iterable<VideoDownloadJobRow> jobs) =>
             _loadSelectedSizes(database, jobs),
+    admittedLoader:
+        admittedLoader ??
+        (Iterable<VideoDownloadJobRow> jobs) =>
+            _loadAdmittedJobIds(database, jobs),
     lifecycleLabel: lifecycleLabel,
     stageLabel: stageLabel,
     unified: unified,
@@ -503,12 +517,24 @@ class VideoDownloadJobsPanel extends StatefulWidget {
   /// 有声书任务下完只有孤立音频时的补救入口（见
   /// [videoDownloadJobNeedsAudiobookPairing]）。传 null 表示宿主没接这个能力。
   final VideoDownloadJobAction? onPairAudiobook;
+
+  /// 改名 / 移动下好的内容（引擎侧改，做种不断；见
+  /// [videoDownloadJobCanRelocate]）。传 null 表示宿主没接这个能力。
+  final VideoDownloadJobAction? onRelocate;
+
+  /// 边下边播：下载途中提前整理并入库（见 [videoDownloadJobEarlyImport]）。
+  /// 传 null 表示宿主没接这个能力。
+  final VideoDownloadJobAction? onImportWhileDownloading;
   final VideoDownloadJobPriorityAction? onSetPriority;
   final VideoDownloadJobLocationLoader? locationLoader;
   final VideoDownloadJobDeleteAction? onDelete;
   final VideoDownloadPathRevealer pathRevealer;
-  final VideoDownloadJobMetricsLoader? metricsLoader;
+  final VideoDownloadTaskSnapshotSource? snapshotSource;
   final VideoDownloadJobSelectedSizeLoader? selectedSizeLoader;
+
+  /// 「库里是否真有该任务条目」的读法；null = 宿主不接库（只读面板），提前落位过的
+  /// 任务按已入库显示。
+  final VideoDownloadJobAdmittedLoader? admittedLoader;
 
   /// Optional localization hooks. The persisted values remain visible by
   /// default, which is useful for diagnosing a stopped pipeline stage.
@@ -919,8 +945,9 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
       onOpenExecutionSettings: widget.onOpenExecutionSettings,
       unified: widget.unified,
       additionalTasks: widget.additionalTasks,
-      metricsLoader: widget.metricsLoader,
+      snapshotSource: widget.snapshotSource,
       selectedSizeLoader: widget.selectedSizeLoader,
+      admittedLoader: widget.admittedLoader,
       actionsFor: _entryActions,
       snapshotRefresh: _snapshotRefresh,
       itemBuilder:
@@ -929,6 +956,7 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
             VideoDownloadJobRow job,
             TorrentSnapshot? snapshot,
             int? selectedSizeBytes,
+            _EarlyImportView earlyImport,
           ) => _VideoDownloadJobCard(
             compact: widget.unified,
             key: ValueKey<String>('video-download-job-${job.jobId}'),
@@ -961,6 +989,16 @@ class _VideoDownloadJobsPanelState extends State<VideoDownloadJobsPanel> {
                     !videoDownloadJobNeedsAudiobookPairing(job)
                 ? null
                 : () => _runAction(job, widget.onPairAudiobook!),
+            onRelocate:
+                widget.onRelocate == null || !videoDownloadJobCanRelocate(job)
+                ? null
+                : () => _runAction(job, widget.onRelocate!),
+            earlyImportStatus: earlyImport.status,
+            onImportWhileDownloading:
+                widget.onImportWhileDownloading == null ||
+                    !earlyImport.canRequest
+                ? null
+                : () => _runAction(job, widget.onImportWhileDownloading!),
             onSetPriority: widget.onSetPriority == null
                 ? null
                 : (int priority) => _runAction(
@@ -1007,19 +1045,38 @@ Future<Map<String, int>> _loadSelectedSizes(
   return Map<String, int>.unmodifiable(result);
 }
 
+Future<Set<String>> _loadAdmittedJobIds(
+  FushiDatabase database,
+  Iterable<VideoDownloadJobRow> jobs,
+) async {
+  final Set<String> result = <String>{};
+  await Future.wait(
+    jobs.where((VideoDownloadJobRow job) => job.importedEarlyAt != null).map((
+      VideoDownloadJobRow job,
+    ) async {
+      if (await videoDownloadJobHasLibraryEntries(database, job)) {
+        result.add(job.jobId);
+      }
+    }),
+  );
+  return Set<String>.unmodifiable(result);
+}
+
 typedef _VideoDownloadJobItemBuilder =
     Widget Function(
       BuildContext context,
       VideoDownloadJobRow job,
       TorrentSnapshot? snapshot,
       int? selectedSizeBytes,
+      _EarlyImportView earlyImport,
     );
 
 class _VideoDownloadJobList extends StatefulWidget {
   const _VideoDownloadJobList({
     required this.jobs,
-    required this.metricsLoader,
+    required this.snapshotSource,
     required this.selectedSizeLoader,
+    required this.admittedLoader,
     required this.itemBuilder,
     required this.actionsFor,
     required this.snapshotRefresh,
@@ -1056,70 +1113,132 @@ class _VideoDownloadJobList extends StatefulWidget {
   final bool unified;
   final List<DownloadTaskEntry> additionalTasks;
   final List<VideoDownloadJobRow> jobs;
-  final VideoDownloadJobMetricsLoader? metricsLoader;
+  final VideoDownloadTaskSnapshotSource? snapshotSource;
   final VideoDownloadJobSelectedSizeLoader? selectedSizeLoader;
+  final VideoDownloadJobAdmittedLoader? admittedLoader;
   final _VideoDownloadJobItemBuilder itemBuilder;
 
   @override
   State<_VideoDownloadJobList> createState() => _VideoDownloadJobListState();
 }
 
-class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
-  static const Duration _refreshInterval = Duration(seconds: 3);
-
-  Timer? _timer;
-  bool _loading = false;
+class _VideoDownloadJobListState extends State<_VideoDownloadJobList>
+    with StateResourceScope<_VideoDownloadJobList> {
+  /// 实时快照订阅（管线的快照总线）：有订阅时总线按节拍轮询，本列表不自建 Timer。
+  bool _snapshotsSubscribed = false;
+  bool _tickerEnabled = true;
   Map<String, TorrentSnapshot> _snapshots = const <String, TorrentSnapshot>{};
   Map<String, int> _selectedSizes = const <String, int>{};
+
+  /// 库里真有条目的任务 id；null = 还没读到（读到之前不下「已入库」的结论）。
+  Set<String>? _admittedJobIds;
 
   @override
   void initState() {
     super.initState();
-    widget.snapshotRefresh.addListener(_onSnapshotRefreshRequested);
-    _restartMetrics();
+    listenTo(
+      widget.snapshotRefresh,
+      _onSnapshotRefreshRequested,
+      slot: #snapshotRefresh,
+    );
+    _loadSelectedSizesOnce();
+    _loadAdmittedOnce();
   }
 
-  void _onSnapshotRefreshRequested() => unawaited(_refreshMetrics());
+  void _onSnapshotRefreshRequested() {
+    widget.snapshotSource?.refreshTaskSnapshots();
+    // 动作（含边下边播重试入库）做完会触发刷新：条目状态跟着重读。
+    _loadAdmittedOnce();
+  }
+
+  /// 边下边播在这条任务行上的显示与可用性：判据只有
+  /// [videoDownloadJobEarlyImport]，这里只负责把「库里有没有条目」喂给它。
+  _EarlyImportView _earlyImportOf(VideoDownloadJobRow job) {
+    if (widget.admittedLoader == null) {
+      return videoDownloadJobEarlyImport(job, admitted: true);
+    }
+    final Set<String>? admitted = _admittedJobIds;
+    if (job.importedEarlyAt != null && admitted == null) {
+      return (status: VideoDownloadEarlyImportStatus.none, canRequest: false);
+    }
+    return videoDownloadJobEarlyImport(
+      job,
+      admitted: admitted?.contains(job.jobId) ?? false,
+    );
+  }
+
+  void _loadAdmittedOnce() {
+    final VideoDownloadJobAdmittedLoader? loader = widget.admittedLoader;
+    if (loader == null) return;
+    unawaited(
+      loader(widget.jobs).then((Set<String> ids) {
+        if (mounted) setState(() => _admittedJobIds = ids);
+      }),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 页面不可见（TickerMode 关）时退订：总线没有订阅者就不轮询。
+    final bool enabled = TickerMode.of(context);
+    if (enabled != _tickerEnabled || !_snapshotsSubscribed) {
+      _tickerEnabled = enabled;
+      _resubscribe();
+    }
+  }
 
   @override
   void didUpdateWidget(_VideoDownloadJobList oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.snapshotRefresh, widget.snapshotRefresh)) {
-      oldWidget.snapshotRefresh.removeListener(_onSnapshotRefreshRequested);
-      widget.snapshotRefresh.addListener(_onSnapshotRefreshRequested);
+      listenTo(
+        widget.snapshotRefresh,
+        _onSnapshotRefreshRequested,
+        slot: #snapshotRefresh,
+      );
     }
     final bool jobsChanged =
         _jobIdentity(oldWidget.jobs) != _jobIdentity(widget.jobs);
-    if (oldWidget.metricsLoader != widget.metricsLoader || jobsChanged) {
-      _restartMetrics();
+    if (oldWidget.snapshotSource != widget.snapshotSource || jobsChanged) {
+      _resubscribe();
     }
     if (oldWidget.selectedSizeLoader != widget.selectedSizeLoader ||
         jobsChanged) {
       _loadSelectedSizesOnce();
+    }
+    if (oldWidget.admittedLoader != widget.admittedLoader || jobsChanged) {
+      _loadAdmittedOnce();
     }
   }
 
   String _jobIdentity(List<VideoDownloadJobRow> jobs) => jobs
       .map(
         (VideoDownloadJobRow job) =>
-            '${job.jobId}:${job.backendTaskId ?? job.torrentHash ?? ''}',
+            '${job.jobId}:${job.backendTaskId ?? job.torrentHash ?? ''}:'
+            '${job.importedEarlyAt}:${job.collectionId}',
       )
       .join('|');
 
-  void _restartMetrics() {
-    _timer?.cancel();
-    _timer = null;
-    _loadSelectedSizesOnce();
-    if (widget.metricsLoader == null) {
+  void _resubscribe() {
+    releaseSlot(#snapshots);
+    _snapshotsSubscribed = false;
+    final VideoDownloadTaskSnapshotSource? source = widget.snapshotSource;
+    if (source == null) {
       _snapshots = const <String, TorrentSnapshot>{};
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_refreshMetrics());
-    });
-    _timer = Timer.periodic(
-      _refreshInterval,
-      (_) => unawaited(_refreshMetrics()),
+    if (!_tickerEnabled) return;
+    _snapshotsSubscribed = true;
+    ownSubscription(
+      source.watchTaskSnapshots(widget.jobs).listen(
+        (Map<String, TorrentSnapshot> next) {
+          if (mounted) setState(() => _snapshots = next);
+        },
+        // 实时指标失败不影响持久任务本身的展示；保留上一帧避免数据闪烁。
+        onError: (Object _) {},
+      ),
+      slot: #snapshots,
     );
   }
 
@@ -1132,29 +1251,6 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
         if (mounted) setState(() => _selectedSizes = sizes);
       }),
     );
-  }
-
-  Future<void> _refreshMetrics() async {
-    final VideoDownloadJobMetricsLoader? loader = widget.metricsLoader;
-    if (!mounted || loader == null || _loading || !TickerMode.of(context)) {
-      return;
-    }
-    _loading = true;
-    try {
-      final Map<String, TorrentSnapshot> next = await loader(widget.jobs);
-      if (mounted) setState(() => _snapshots = next);
-    } on Object {
-      // 实时指标失败不影响持久任务本身的展示；保留上一帧避免数据闪烁。
-    } finally {
-      _loading = false;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.snapshotRefresh.removeListener(_onSnapshotRefreshRequested);
-    _timer?.cancel();
-    super.dispose();
   }
 
   @override
@@ -1176,6 +1272,7 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
             job,
             snapshot,
             _selectedSizes[job.jobId],
+            _earlyImportOf(job),
           ),
         );
       }
@@ -1201,6 +1298,7 @@ class _VideoDownloadJobListState extends State<_VideoDownloadJobList> {
           job,
           _snapshots[job.jobId],
           _selectedSizes[job.jobId],
+          _earlyImportOf(job),
         );
       },
     );
@@ -1219,6 +1317,9 @@ class _VideoDownloadJobCard extends StatelessWidget {
     required this.onCancel,
     required this.onOpenDetails,
     required this.onPairAudiobook,
+    required this.onRelocate,
+    required this.onImportWhileDownloading,
+    required this.earlyImportStatus,
     required this.onSetPriority,
     required this.onOpenLocation,
     required this.onDelete,
@@ -1243,6 +1344,17 @@ class _VideoDownloadJobCard extends StatelessWidget {
 
   /// 非 null 时该任务下完只有孤立音频，露出「补对齐文件」入口。
   final VoidCallback? onPairAudiobook;
+
+  /// 非 null 时该任务可改名 / 移动（[videoDownloadJobCanRelocate]）。
+  final VoidCallback? onRelocate;
+
+  /// 非 null 时该任务可边下边播（[videoDownloadJobEarlyImport]）。
+  final VoidCallback? onImportWhileDownloading;
+
+  /// 边下边播在这一行上的状态（[videoDownloadJobEarlyImport] 的结论，页面不自己判）：
+  /// 已入库（库里有条目）显示「已入库，可边下边播」；文件已放进来源但库里没有条目
+  /// 显示中性的「已放进视频来源」，入口（[onImportWhileDownloading]）保留以便重试入库。
+  final VideoDownloadEarlyImportStatus earlyImportStatus;
 
   /// 传 null 表示宿主没接这个能力（例如只读的历史面板）。
   final void Function(int priority)? onSetPriority;
@@ -1276,7 +1388,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (compact) {
-      return DownloadTaskCard(
+      Widget card(List<DownloadTaskMenuAction> menuActions) => DownloadTaskCard(
         coverUrl: job.coverUrl,
         taskId: job.jobId,
         title: job.title,
@@ -1293,19 +1405,19 @@ class _VideoDownloadJobCard extends StatelessWidget {
         leading: FushiIcon(_kindIcon),
         metrics: _compactMetrics,
         quickAction: _quickAction,
-        menuActions: isGlassDesign(context)
-            ? _appleMenuActions(context)
-            : _menuActions,
+        menuActions: menuActions,
         details: _buildCompactDetails(context),
+      );
+      return FushiSkinSwitch(
+        material: (_) => card(_menuActions),
+        apple: (BuildContext context) => card(_appleMenuActions(context)),
       );
     }
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    // Apple：完成是语义绿（单色强调色在 Apple 下是黑 / 白，不表达成功）。
     final Color statusColor =
-        isGlassDesign(context) &&
-            job.lifecycle == VideoDownloadJobLifecycle.completed
-        ? fushiStatusColor(context, FushiStatusTone.success)
+        job.lifecycle == VideoDownloadJobLifecycle.completed
+        ? FushiRoleColors.of(context).completedStatus
         : _statusColor(colors);
     final Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1433,6 +1545,45 @@ class _VideoDownloadJobCard extends StatelessWidget {
             ),
           ),
         ],
+        if (earlyImportStatus == VideoDownloadEarlyImportStatus.admitted ||
+            earlyImportStatus ==
+                VideoDownloadEarlyImportStatus.placedNotAdmitted) ...<Widget>[
+          const SizedBox(height: 8),
+          Row(
+            key: ValueKey<String>(
+              earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                  ? 'video-download-job-imported-early-${job.jobId}'
+                  : 'video-download-job-placed-in-source-${job.jobId}',
+            ),
+            children: <Widget>[
+              FushiIcon(
+                earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                    ? FushiIcons.playCircle
+                    : FushiIcons.folder,
+                size: 16,
+                color:
+                    earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                    ? colors.primary
+                    : colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  earlyImportStatus == VideoDownloadEarlyImportStatus.admitted
+                      ? t.download_task_imported_early
+                      : t.download_task_placed_in_source,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color:
+                        earlyImportStatus ==
+                            VideoDownloadEarlyImportStatus.admitted
+                        ? colors.primary
+                        : colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
         if (onPairAudiobook != null) ...<Widget>[
           const SizedBox(height: 8),
           Row(
@@ -1459,6 +1610,8 @@ class _VideoDownloadJobCard extends StatelessWidget {
             onResume != null ||
             onCancel != null ||
             onPairAudiobook != null ||
+            onRelocate != null ||
+            onImportWhileDownloading != null ||
             onOpenDetails != null ||
             onOpenLocation != null ||
             onSetPriority != null ||
@@ -1478,6 +1631,24 @@ class _VideoDownloadJobCard extends StatelessWidget {
                     onPressed: busy ? null : onPairAudiobook,
                     icon: const FushiIcon(Icons.library_add_outlined, size: 18),
                     label: Text(t.download_task_audiobook_pair),
+                  ),
+                if (onImportWhileDownloading != null)
+                  FushiFilledButton.tonalIcon(
+                    key: ValueKey<String>(
+                      'video-download-job-import-early-${job.jobId}',
+                    ),
+                    onPressed: busy ? null : onImportWhileDownloading,
+                    icon: const FushiIcon(FushiIcons.playCircle, size: 18),
+                    label: Text(t.download_task_import_early),
+                  ),
+                if (onRelocate != null)
+                  FushiOutlinedButton.icon(
+                    key: ValueKey<String>(
+                      'video-download-job-relocate-${job.jobId}',
+                    ),
+                    onPressed: busy ? null : onRelocate,
+                    icon: const FushiIcon(FushiIcons.moveFile, size: 18),
+                    label: Text(t.download_task_relocate),
                   ),
                 if (onOpenDetails != null)
                   FushiOutlinedButton.icon(
@@ -1600,9 +1771,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
   Widget _buildCompactDetails(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final Color secondary = isGlassDesign(context)
-        ? appleColorsOf(context).secondaryLabel
-        : colors.onSurfaceVariant;
+    final Color secondary = FushiRoleColors.of(context).secondaryLabel;
     final TextStyle keyStyle = context.fushiType.labelSmall.copyWith(
       color: secondary,
     );
@@ -1651,7 +1820,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
         ),
         if (resource != null && resource.isNotEmpty) ...<Widget>[
           const SizedBox(height: 6),
-          SelectableText(
+          FushiSelectableText(
             resource,
             maxLines: 2,
             style: context.fushiType.bodySmall.copyWith(color: secondary),
@@ -1758,6 +1927,24 @@ class _VideoDownloadJobCard extends StatelessWidget {
                 icon: FushiIcons.info,
                 onTap: busy ? null : onOpenDetails,
               ),
+            if (onImportWhileDownloading != null)
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-download-job-import-early-${job.jobId}',
+                ),
+                tooltip: t.download_task_import_early,
+                icon: FushiIcons.playCircle,
+                onTap: busy ? null : onImportWhileDownloading,
+              ),
+            if (onRelocate != null)
+              FushiIconButton(
+                key: ValueKey<String>(
+                  'video-download-job-relocate-${job.jobId}',
+                ),
+                tooltip: t.download_task_relocate,
+                icon: FushiIcons.moveFile,
+                onTap: busy ? null : onRelocate,
+              ),
             if (onOpenLocation != null)
               FushiIconButton(
                 key: ValueKey<String>(
@@ -1812,11 +1999,11 @@ class _VideoDownloadJobCard extends StatelessWidget {
     }
     final TorrentSnapshot? value = snapshot;
     if (value == null) return DownloadTaskTone.active;
-    return switch (torrentDisplayStatusFor(value.state)) {
-      TorrentDisplayStatus.paused => DownloadTaskTone.paused,
-      TorrentDisplayStatus.error => DownloadTaskTone.error,
-      TorrentDisplayStatus.seeding ||
-      TorrentDisplayStatus.completed => DownloadTaskTone.completed,
+    return switch (value.phase) {
+      TorrentPhase.paused => DownloadTaskTone.paused,
+      TorrentPhase.error => DownloadTaskTone.error,
+      TorrentPhase.seeding ||
+      TorrentPhase.finished => DownloadTaskTone.completed,
       _ => DownloadTaskTone.active,
     };
   }
@@ -1946,6 +2133,20 @@ class _VideoDownloadJobCard extends StatelessWidget {
           label: t.download_task_audiobook_pair,
           onSelected: onPairAudiobook!,
         ),
+      if (onImportWhileDownloading != null)
+        DownloadTaskMenuAction(
+          id: 'import-early',
+          icon: FushiIcons.playCircle,
+          label: t.download_task_import_early,
+          onSelected: onImportWhileDownloading!,
+        ),
+      if (onRelocate != null)
+        DownloadTaskMenuAction(
+          id: 'relocate',
+          icon: FushiIcons.moveFile,
+          label: t.download_task_relocate,
+          onSelected: onRelocate!,
+        ),
       if (onDelete != null)
         DownloadTaskMenuAction(
           id: 'delete',
@@ -2028,7 +2229,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 12),
-                  SelectableText(
+                  FushiSelectableText(
                     raw,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
@@ -2102,18 +2303,18 @@ class _VideoDownloadJobCard extends StatelessWidget {
       }
       return null;
     }
-    return switch (torrentDisplayStatusFor(value.state)) {
-      TorrentDisplayStatus.downloading => t.download_task_status_downloading,
-      TorrentDisplayStatus.seeding => t.download_task_status_seeding,
-      TorrentDisplayStatus.completed => t.download_task_status_completed,
-      TorrentDisplayStatus.paused => t.download_task_status_paused,
-      TorrentDisplayStatus.queued => t.download_task_status_queued,
-      TorrentDisplayStatus.stalled => t.download_task_status_stalled,
-      TorrentDisplayStatus.checking => t.download_task_status_checking,
-      TorrentDisplayStatus.fetchingMetadata => t.download_task_status_metadata,
-      TorrentDisplayStatus.moving => t.download_task_status_moving,
-      TorrentDisplayStatus.error => t.download_task_status_error,
-      TorrentDisplayStatus.unknown => null,
+    return switch (value.phase) {
+      TorrentPhase.downloading => t.download_task_status_downloading,
+      TorrentPhase.seeding => t.download_task_status_seeding,
+      TorrentPhase.finished => t.download_task_status_completed,
+      TorrentPhase.paused => t.download_task_status_paused,
+      TorrentPhase.queued => t.download_task_status_queued,
+      TorrentPhase.stalled => t.download_task_status_stalled,
+      TorrentPhase.checking => t.download_task_status_checking,
+      TorrentPhase.metadata => t.download_task_status_metadata,
+      TorrentPhase.moving => t.download_task_status_moving,
+      TorrentPhase.error => t.download_task_status_error,
+      TorrentPhase.unknown => null,
     };
   }
 

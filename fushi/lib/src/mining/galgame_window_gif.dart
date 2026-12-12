@@ -34,6 +34,10 @@ abstract class GalHookCaptureLease {
 
 typedef GalHookCaptureLeaseFactory = Future<GalHookCaptureLease> Function();
 
+typedef GalWindowFrameCapture = Future<WindowCaptureResult> Function(int hwnd);
+
+typedef GalAnimationTempDirectoryFactory = Future<Directory> Function();
+
 /// 无法确认游戏内查词层已经隐藏时的 fail-closed 信号。
 ///
 /// [captureWindowGifBytes] 平时 fail-open 回退静图，但这个异常绝不能被吞成普通 GIF
@@ -62,6 +66,9 @@ class GalHookCaptureSuppressionException implements Exception {
 /// 制卡动图最长覆盖的整句时长。galgame 一句语音通常 1～6 s；再长的是长独白，
 /// 动图撑到 8 s 还没播完就截断，卡片体积（AVIF 约 3 KB/帧）和抓帧时间都不该无界。
 const Duration kGalAnimatedMaxDuration = Duration(seconds: 8);
+
+Future<Directory> _createGalAnimationTempDirectory() =>
+    createScratchTemp('fushi_gal_gif_');
 
 /// 动图该抓多少帧：以 [fps] 回放时至少覆盖整句语音 [target]，不少于 [baseFrames]
 /// （无时长信息时的旧行为 = 10 帧 / 1.25 s），不多于 [kGalAnimatedMaxDuration]。
@@ -164,6 +171,10 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
   int fps = 8,
   int maxWidth = 480,
   GalHookCaptureLeaseFactory? captureLeaseFactory,
+  GalWindowFrameCapture capture = WindowCaptureChannel.captureWindow,
+  GalAnimationTempDirectoryFactory createTempDirectory =
+      _createGalAnimationTempDirectory,
+  Duration wallClockLimit = kGalAnimatedMaxDuration,
   // 本句语音时长（异步：制卡时音频与画面并行采集，资源音频立刻可知、引擎 PCM 要
   // 等整句播完）。给了就把动图抓到覆盖整句为止（上限 [kGalAnimatedMaxDuration]）；
   // null / 解析出 null 都退回 [frames] 帧的旧行为——**包括已经多抓的那些帧**，
@@ -175,8 +186,9 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
 }) async {
   Directory? tempDir;
   bool handedOff = false;
+  final Stopwatch wallClock = Stopwatch()..start();
   try {
-    tempDir = await createScratchTemp('fushi_gal_gif_');
+    tempDir = await createTempDirectory();
     // 连续抓帧：任一帧失败跳过该帧；帧间 sleep [intervalMs]（捕获本身还有 WGC 延迟）。
     int captured = 0;
     final GalHookCaptureLease? captureLease = captureLeaseFactory == null
@@ -218,11 +230,37 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
           );
           if (i >= frameBudget) break;
         }
-        if (i > 0 && intervalMs > 0) {
-          await Future<void>.delayed(Duration(milliseconds: intervalMs));
+        // [kGalAnimatedMaxDuration] 是整段采样的墙钟上限（含 WGC 每帧延迟与失败帧），
+        // 不只是帧数换算出的回放时长：每开一帧前核一次，到点就收口。只决定「还开
+        // 不开下一帧」，不给在途的抓帧调用加 Dart 侧超时（那会在原生仍在抓时把
+        // 结果判失败，见 BUG-5636）。
+        Duration remaining = wallClockLimit - wallClock.elapsed;
+        if (remaining <= Duration.zero) {
+          ErrorLogService.instance.logDiagnostic(
+            'captureWindowGifBytes',
+            'sample:deadline totalMs=${wallClock.elapsedMilliseconds} '
+                'captured=$captured',
+          );
+          break;
         }
-        final WindowCaptureResult cap =
-            await WindowCaptureChannel.captureWindow(hwnd);
+        if (i > 0 && intervalMs > 0) {
+          final int boundedDelayMs = intervalMs < remaining.inMilliseconds
+              ? intervalMs
+              : remaining.inMilliseconds;
+          if (boundedDelayMs > 0) {
+            await Future<void>.delayed(Duration(milliseconds: boundedDelayMs));
+          }
+          remaining = wallClockLimit - wallClock.elapsed;
+          if (remaining <= Duration.zero) {
+            ErrorLogService.instance.logDiagnostic(
+              'captureWindowGifBytes',
+              'sample:deadline totalMs=${wallClock.elapsedMilliseconds} '
+                  'captured=$captured',
+            );
+            break;
+          }
+        }
+        final WindowCaptureResult cap = await capture(hwnd);
         final String? diagnostics = cap.diagnostics;
         if (diagnostics != null &&
             diagnostics.isNotEmpty &&
@@ -235,7 +273,7 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
           );
         }
         if (!cap.ok) {
-          continue; // 该帧失败：跳过，尽力而为。
+          continue; // 该帧失败：跳过，尽力而为（墙钟上限兜住总时长）。
         }
         final Uint8List png = cap.pngBytes!;
         final String frameName = galAnimationFrameName(captured);

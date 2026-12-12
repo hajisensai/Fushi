@@ -20,6 +20,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 
 const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
 const popupSrc = fs.readFileSync(popupPath, 'utf8');
@@ -49,6 +50,7 @@ function makeContext() {
     getComputedStyle() { return { overflowY: 'visible', fontSize: '15px' }; },
     flutter_inappwebview: { callHandler() { return Promise.resolve(true); } },
   };
+  installEventBridge(win);
   const document = {
     body, documentElement,
     addEventListener(type, handler) { (listeners[type] = listeners[type] || []).push(handler); },

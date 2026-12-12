@@ -1,0 +1,15 @@
+{
+  "_comment": "BUG 文件「① 修没修完」的口径样本：tool/bug.dart 的 statusIcons 与 tool/bug_feedback_sync.mjs 的 parseBugFile 各跑一遍，结论必须都等于 fix（done = 已修完 / open = 未修完 / record = 没有 ① 标记、仅记录）。两份实现改口径时先改这里。Dart 侧 fushi/test/tools/bug_status_parity_test.dart，JS 侧 services/leaderboard/test/feedback_repo_bugs.test.js。",
+  "samples": [
+    { "name": "未修", "fix": "open", "text": "## BUG-001 · a\n- **真实性**：✅ 真 bug\n- **[ ] ① 未修复** —\n- **[ ] ② 未加自动化测试** —\n" },
+    { "name": "已修", "fix": "done", "text": "## BUG-002 · b\n- **真实性**：✅ 真 bug\n- **[x] ① 已修复** —\n- **[x] ② 已加自动化测试** —\n" },
+    { "name": "分行记 ①：还有一行余项未修", "fix": "open", "text": "## BUG-003 · c\n- **[x] ① 已修部分** — a\n- **[ ] ① 余项** — b\n" },
+    { "name": "分行记 ①：余项也勾了", "fix": "done", "text": "## BUG-004 · d\n- **[x] ① 已修部分** — a\n- **[x] ① 余项** — b\n" },
+    { "name": "余项在前、已修在后", "fix": "open", "text": "## BUG-005 · e\n- **[ ] ① 余项** — b\n- **[x] ① 已修部分** — a\n" },
+    { "name": "没有 ① 标记", "fix": "record", "text": "## BUG-006 · f\n- **备注**：只记录\n" },
+    { "name": "①未 紧贴写法", "fix": "open", "text": "## BUG-007 · g\n- **①未修复** —\n" },
+    { "name": "勾了 ① 但写了 ❌", "fix": "done", "text": "## BUG-008 · h\n- **真实性**：❌ 非 bug\n- **[x] ① 已修复** —\n" },
+    { "name": "没勾 ① 且写了 ❌（反馈侧算 dropped，仍是未修完）", "fix": "open", "text": "## BUG-009 · i\n- **真实性**：❌ 未复现\n- **[ ] ① 未修复** —\n" },
+    { "name": "CRLF 换行", "fix": "open", "text": "## BUG-010 · j\r\n- **[x] ① 已修部分** — a\r\n- **[ ] ① 余项** — b\r\n" }
+  ]
+}

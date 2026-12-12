@@ -1,8 +1,14 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:test/test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// 统计中心「总览」tab 的查词 / 制卡 / 收藏数字（此前总览只有时长与字数，这四个
 /// 每天都在动的数字一个都看不到，只能逐个域 tab 翻）。
@@ -137,19 +143,19 @@ void main() {
       // 收藏句的 source 是另一个值域（book/video/audiobook/lyrics/game），阅读域
       // 必须同时排除 video 与 game——漏排哪个，那条就在两个域各计一次。
       expect(
-        _sum(facts.favoriteSentenceEvents(source: StatSourceKind.video)),
+        _sum(facts.favoriteSentenceEvents(_kCal, source: StatSourceKind.video)),
         1,
       );
       expect(
-        _sum(facts.favoriteSentenceEvents(source: StatSourceKind.game)),
+        _sum(facts.favoriteSentenceEvents(_kCal, source: StatSourceKind.game)),
         1,
       );
       expect(
-        _sum(facts.favoriteSentenceEvents(source: StatSourceKind.book)),
+        _sum(facts.favoriteSentenceEvents(_kCal, source: StatSourceKind.book)),
         2,
         reason: '书内那条 + 有声书那条（有声书/歌词都算阅读）',
       );
-      expect(_sum(facts.favoriteSentenceEvents()), 4);
+      expect(_sum(facts.favoriteSentenceEvents(_kCal)), 4);
     });
 
     test('per-book 计数行切片给 tile 用（阅读页按 title 聚合）', () {
@@ -166,25 +172,29 @@ void main() {
           '查词': (StatSourceKind? s) => facts.lookupEvents(source: s),
           '制卡': (StatSourceKind? s) => facts.minedEvents(source: s),
           '收藏词': (StatSourceKind? s) => facts.favoriteWordEvents(source: s),
-          '收藏句': (StatSourceKind? s) => facts.favoriteSentenceEvents(source: s),
+          '收藏句': (StatSourceKind? s) =>
+              facts.favoriteSentenceEvents(_kCal, source: s),
         };
     flows.forEach((
       String name,
       Iterable<(String, int)> Function(StatSourceKind?) of,
     ) {
       test('$name 跨域合计 = book + video + game', () {
-        final StatActivityBuckets all = bucketActivityByDateKey(of(null), now);
+        final StatActivityBuckets all = bucketActivityByDateKey(
+          of(null),
+          StatWindow(now, _kCal),
+        );
         final StatActivityBuckets book = bucketActivityByDateKey(
           of(StatSourceKind.book),
-          now,
+          StatWindow(now, _kCal),
         );
         final StatActivityBuckets video = bucketActivityByDateKey(
           of(StatSourceKind.video),
-          now,
+          StatWindow(now, _kCal),
         );
         final StatActivityBuckets game = bucketActivityByDateKey(
           of(StatSourceKind.game),
-          now,
+          StatWindow(now, _kCal),
         );
         expect(all.all, book.all + video.all + game.all, reason: '全部');
         expect(all.today, book.today + video.today + game.today, reason: '今日');
@@ -197,13 +207,13 @@ void main() {
   test('分桶按 dateKey 落窗口（今日只算今天那几行）', () {
     final StatActivityBuckets lookups = bucketActivityByDateKey(
       facts.lookupEvents(),
-      now,
+      StatWindow(now, _kCal),
     );
     expect(lookups.today, 23, reason: '10 + 7 + 6，昨天那 1 次不算');
     expect(lookups.all, 24);
     final StatActivityBuckets mined = bucketActivityByDateKey(
       facts.minedEvents(),
-      now,
+      StatWindow(now, _kCal),
     );
     expect(mined.today, 12, reason: '3 + 5 + 4');
     expect(mined.all, 14);
@@ -213,6 +223,6 @@ void main() {
     expect(StatCounterFacts.empty.lookupEvents(), isEmpty);
     expect(StatCounterFacts.empty.minedEvents(), isEmpty);
     expect(StatCounterFacts.empty.favoriteWordEvents(), isEmpty);
-    expect(StatCounterFacts.empty.favoriteSentenceEvents(), isEmpty);
+    expect(StatCounterFacts.empty.favoriteSentenceEvents(_kCal), isEmpty);
   });
 }

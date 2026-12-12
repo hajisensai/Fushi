@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
+import '../helpers/reader_js_event_source.dart';
 
 /// BUG-2015：真实 WebView 截图需要平台视图，headless widget test 无法执行。
 /// 本守卫锁住最强可落地的编排：先截旧视口并预解码，再发起跨章；加载遮罩使用该帧，
@@ -28,18 +29,11 @@ void main() {
       isTrue,
     );
     expect(
-      containsCodeLine(prepare, '_chapterTransitionSnapshot = snapshot'),
+      containsCodeLine(prepare, '_pageTurn.adoptTransitionSnapshot(snapshot)'),
       isTrue,
     );
 
-    final int handler = source.indexOf("handlerName: 'onBoundarySwipe'");
-    final int nextHandler = source.indexOf(
-      'controller.addJavaScriptHandler(',
-      handler + 1,
-    );
-    expect(handler, isNonNegative);
-    expect(nextHandler, greaterThan(handler));
-    final String body = source.substring(handler, nextHandler);
+    final String body = readerJsEventCaseBody(source, 'ReaderBoundarySwipe');
     final int snapshot = body.indexOf(
       'await _prepareContinuousChapterTransition()',
     );
@@ -57,14 +51,7 @@ void main() {
     // （分页在飞 / 目标章不存在 / _handlePageTurnLimit 内部守卫吃掉）如果不丢弃，
     // 这帧旧视口会挂到下一次 _readerContentReady 归 false（换字号、歌词模式），
     // 变成整屏淡出的旧章画面。
-    final int handler = source.indexOf("handlerName: 'onBoundarySwipe'");
-    final int nextHandler = source.indexOf(
-      'controller.addJavaScriptHandler(',
-      handler + 1,
-    );
-    expect(handler, isNonNegative);
-    expect(nextHandler, greaterThan(handler));
-    final String body = source.substring(handler, nextHandler);
+    final String body = readerJsEventCaseBody(source, 'ReaderBoundarySwipe');
     final int navigate = body.indexOf("_handlePageTurnLimit('");
     expect(navigate, isNonNegative);
     const String discard = '_discardIdleChapterTransitionSnapshot()';
@@ -104,7 +91,19 @@ void main() {
       isTrue,
     );
     expect(containsCodeLine(overlay, 'gaplessPlayback: true'), isTrue);
-    expect(containsCodeLine(overlay, 'unawaited(snapshot.evict())'), isTrue);
+    // 淡出结束丢快照：释放缓存（evict）在 ReaderPageTurnController 的唯一丢弃点里。
+    expect(
+      containsCodeLine(
+        overlay,
+        '_rebuild(_pageTurn.discardTransitionSnapshot);',
+      ),
+      isTrue,
+    );
+    final String discard = methodBody(
+      source,
+      'void discardTransitionSnapshot()',
+    );
+    expect(containsCodeLine(discard, 'unawaited(snapshot.evict())'), isTrue);
     expect(
       source.contains("ValueKey<String>('fushi_chapter_transition_snapshot')"),
       isTrue,

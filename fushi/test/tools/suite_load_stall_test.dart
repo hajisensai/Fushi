@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/tool/**
 // 测试运行卡在套件加载阶段：分钟级判停滞、报出套件名、只重试一次
 // （tool/test_flow/suite_load_stall.dart）。
 //
@@ -10,6 +11,8 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 import '../../tool/test_flow/suite_load_stall.dart';
+import '../helpers/source_mask.dart';
+import '../helpers/real_until.dart';
 
 String _suite(int id, String path) => jsonEncode(<String, Object?>{
   'type': 'suite',
@@ -68,6 +71,11 @@ List<String> _oneFinishedOneLoading({bool firstFails = false}) => <String>[
   _start(5, 0, 'a two'),
   _done(5),
 ];
+
+/// Starting a process killer by name: taskkill, or kill.
+final RegExp _startsKiller = RegExp(
+  r"""Process\.(?:start|run|runSync)\(\s*['"](?:taskkill(?:\.exe)?|kill)['"]""",
+);
 
 void main() {
   DateTime clock = DateTime(2026, 11, 29, 12);
@@ -356,6 +364,8 @@ void main() {
       'tool/heavy.dart',
       'tool/pre_push_check.dart',
       'tool/flutter_test_failures.dart',
+      // The scheduler's batches on this machine (heavy.dart --wait-max-min=10 / dist_test jobs).
+      'tool/sched/sched_local_runner.dart',
     ]) {
       final String source = File(entry).readAsStringSync();
       expect(source, contains('SuiteLoadGuard('), reason: entry);
@@ -391,9 +401,32 @@ void main() {
   });
 
   // 2026-11-29：杀进程树曾有四份实现（heavy、dist 的本机 worker、dist 的准备步骤、
-  // 这里），POSIX 上三份只杀根进程。现在工具只有 killProcessTree 一份。
-  group('killProcessTree 是 fushi/tool 下杀进程树的唯一实现', () {
+  // 这里），POSIX 上三份只杀根进程。2026-12-02 起步骤进程改由
+  // test_flow/step_processes.dart 收：Windows 建进程即入 kill-on-close Job，
+  // POSIX 每步一个进程组、结束时对整组 SIGTERM → 宽限 → SIGKILL（kill(-pgid)）。
+  // 所以 fushi/tool 下杀进程只有这两处机制，别处不得自己杀。
+  group('fushi/tool 下杀进程只走 killProcessTree 与 StepProcesses 两处机制', () {
+    // 每处登记都写明它是哪一种机制；新增一处等于新增一种杀法，要先说清为什么
+    // 不能收进这两处。
+    const Map<String, String> sanctioned = <String, String>{
+      'test_flow/suite_load_stall.dart':
+          'killProcessTree：按当下的进程树杀（sched_exes 收掉卡死的套件）',
+      'test_flow/step_processes.dart':
+          'StepProcesses：步骤自己的进程组 / Job，结束时整组 SIGKILL',
+    };
     test('别处不再自己调 taskkill / 发 SIGKILL', () {
+      for (final String path in sanctioned.keys) {
+        // 登记项不留空壳：文件没了或不再杀进程，就从表里删掉。
+        final File f = File('tool/$path');
+        expect(f.existsSync(), isTrue, reason: '登记的 $path 不存在');
+        final String code = maskComments(f.readAsStringSync());
+        expect(
+          _startsKiller.hasMatch(code) ||
+              code.contains('ProcessSignal.sigkill'),
+          isTrue,
+          reason: '登记的 $path 已不再杀进程，删掉这条登记',
+        );
+      }
       final List<String> own = <String>[];
       for (final File f
           in Directory('tool')
@@ -401,12 +434,12 @@ void main() {
               .whereType<File>()
               .where((File f) => f.path.endsWith('.dart'))) {
         final String path = f.path.replaceAll(r'\', '/');
-        if (path.endsWith('test_flow/suite_load_stall.dart')) continue;
-        final String code = f.readAsStringSync().replaceAll(
-          RegExp(r'(^|\s)//.*$', multiLine: true),
-          '',
-        );
-        if (RegExp(r'''['"]taskkill(\.exe)?['"]''').hasMatch(code) ||
+        if (sanctioned.keys.any(path.endsWith)) continue;
+        // Comments masked; what counts is starting a killer, not naming
+        // one (dist_plan.dart kDistBaselinePrograms lists taskkill as a
+        // program tests may start: a registry, not a kill).
+        final String code = maskComments(f.readAsStringSync());
+        if (_startsKiller.hasMatch(code) ||
             code.contains('ProcessSignal.sigkill')) {
           own.add(path);
         }
@@ -415,7 +448,7 @@ void main() {
         own,
         isEmpty,
         reason:
-            '这些文件自己杀进程：改用 test_flow/suite_load_stall.dart 的 killProcessTree',
+            '这些文件自己杀进程：改用 killProcessTree 或经 StepProcesses 起步骤进程（$sanctioned）',
       );
     });
 
@@ -432,12 +465,12 @@ void main() {
         for (final (int pid, int parent) in processTable())
           if (parent == shell.pid) pid,
       ];
-      List<int> before = children();
-      for (int i = 0; i < 50 && before.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        before = children();
-      }
-      expect(before, isNotEmpty, reason: '外壳的子进程没起来');
+      List<int> before = const <int>[];
+      await untilReal(
+        () => (before = children()).isNotEmpty,
+        what: '外壳的子进程没起来',
+        interval: const Duration(milliseconds: 100),
+      );
       expect(killProcessTreeCounted(shell.pid), greaterThanOrEqualTo(2));
       await shell.exitCode.timeout(const Duration(seconds: 20));
       final Set<int> alive = <int>{

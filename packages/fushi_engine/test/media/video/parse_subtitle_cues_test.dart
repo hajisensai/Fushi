@@ -55,12 +55,15 @@ void main() {
     expect(cues.first.endMs, 1000);
   });
 
-  test('unsupported format fails with ArgumentError', () async {
-    await expectLater(
-      parseSubtitleCues(content: 'x', format: 'mp3', bookUid: 'video/1'),
-      throwsArgumentError,
-    );
-  });
+  test(
+    'unsupported format fails with FormatException (extension is runtime data)',
+    () async {
+      await expectLater(
+        parseSubtitleCues(content: 'x', format: 'mp3', bookUid: 'video/1'),
+        throwsFormatException,
+      );
+    },
+  );
 
   test('a large ASS is parsed off the calling isolate', () async {
     final String content = _bigAss(30000);

@@ -18,12 +18,18 @@
 
   var HOLD_MS = 500;
   var MOVE_SLOP = 10;
-  var settings = { tap: true, hold: false };
+  // 缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）。
+  var SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
+  var settings = {
+    tap: SETTINGS.toggleDefault('touchLookupTap'),
+    hold: SETTINGS.toggleDefault('touchLookupHold'),
+  };
 
   function apply(saved) {
     saved = saved || {};
-    if (typeof saved.touchLookupTap === 'boolean') settings.tap = saved.touchLookupTap;
-    if (typeof saved.touchLookupHold === 'boolean') settings.hold = saved.touchLookupHold;
+    // 只更新这次带来的键（onChanged 的补丁只含变了的那个）；带来了但不是布尔（被删）回落缺省。
+    if ('touchLookupTap' in saved) settings.tap = SETTINGS.toggle(saved, 'touchLookupTap');
+    if ('touchLookupHold' in saved) settings.hold = SETTINGS.toggle(saved, 'touchLookupHold');
   }
   try {
     var p = chrome.storage.local.get(['touchLookupTap', 'touchLookupHold'], apply);
@@ -35,7 +41,7 @@
       var patch = {};
       if (changes.touchLookupTap) patch.touchLookupTap = changes.touchLookupTap.newValue;
       if (changes.touchLookupHold) patch.touchLookupHold = changes.touchLookupHold.newValue;
-      if (patch.touchLookupTap !== undefined || patch.touchLookupHold !== undefined) apply(patch);
+      if ('touchLookupTap' in patch || 'touchLookupHold' in patch) apply(patch);
     });
   } catch (_) {}
 

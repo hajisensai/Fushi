@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// 拍板台 RRYro9vSEU（选 a）：滚动调试版 release 每次发布后把 tag 挪到「现在」的提交，
 /// 让它排在 GitHub Releases 列表顶部附近。
 ///
@@ -220,9 +222,14 @@ esac
         final int next = yaml.indexOf('- name:', bump + stepName.length);
         final String step = yaml.substring(bump, next < 0 ? yaml.length : next);
         expect(
-          step,
+          ciConditionSelection(
+            RegExp(
+              r'^\s+if: (.*)$',
+              multiLine: true,
+            ).firstMatch(step)?.group(1),
+          ),
           contains(
-            "if: steps.channel.outputs.publish_managed_release == 'true' "
+            "steps.channel.outputs.publish_managed_release == 'true' "
             "&& steps.channel.outputs.rolling_debug == 'true'",
           ),
           reason: '只挪 rolling debug 的 tag，beta / 正式版 tag 不动',

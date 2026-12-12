@@ -11,14 +11,19 @@ import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 反馈 sOLqsIv6R9：「下载执行设备」是「交给互联电脑办」唯一的控件，AI 设置页的
 /// 链接落在这一行上。没配对任何 host 时这一行也得在（说明 + 去配对），否则链接
 /// 落空、定位挂点一直悬着。
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -32,10 +37,23 @@ class _TestAppModel extends AppModel {
   );
 
   @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
+
+  @override
   QbConnectionConfig? get qbConnectionConfig => null;
 }
 
-Widget _harness() {
+Future<Widget> _harness(WidgetTester tester) async {
   final FushiDatabase db = FushiDatabase.forTesting(
     DatabaseConnection(NativeDatabase.memory()),
   );
@@ -47,6 +65,8 @@ Widget _harness() {
       'custom_theme_seed': PrefCodec.encode(0xFF1F4959),
     });
   final AppModel appModel = _TestAppModel()..themeNotifier = themeNotifier;
+  // 页面读模块可见性等偏好：生产只在初始化完成后可达，那时偏好已装载。
+  await wireMemoryPrefs(appModel, tester: tester, db: db);
   addTearDown(() async {
     themeNotifier.dispose();
     await db.close();
@@ -79,7 +99,7 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(_harness());
+    await tester.pumpWidget(await _harness(tester));
     await tester.pumpAndSettle();
 
     expect(
@@ -104,7 +124,7 @@ void main() {
     addTearDown(tester.view.reset);
 
     SettingsSearchReveal.pendingItemId = kDownloadExecutionHostSettingsItemId;
-    await tester.pumpWidget(_harness());
+    await tester.pumpWidget(await _harness(tester));
     await tester.pump();
 
     expect(SettingsSearchReveal.pendingItemId, isNull, reason: '挂点被这一行消费');

@@ -73,7 +73,7 @@ class _SlowFfmpeg implements FfmpegBackend {
 
 MusicTracksCompanion _track(String uid) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/m/$uid.flac',
+  path: rootRegistry.toStored('/m/$uid.flac'),
   title: uid,
   durationMs: const Value<int?>(2000),
   fileMtimeAt: 1,
@@ -153,7 +153,7 @@ void main() {
     );
     addTearDown(reopened.close);
     expect(
-      await reopened.select(reopened.videoBooks).get(),
+      await reopened.select(reopened.videoBookEntries).get(),
       isEmpty,
       reason: '取消后的扫描一条视频都不能入库',
     );
@@ -214,7 +214,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/01',
             title: '01',
-            videoPath: video.path,
+            videoPath: rootRegistry.toStored(video.path),
           ),
         );
     final VideoContentFingerprint? sampled =
@@ -226,7 +226,7 @@ void main() {
     final Completer<void> hashing = Completer<void>();
     final VideoContentFullHashUpgrader upgrader = VideoContentFullHashUpgrader(
       db,
-      fullHashOf: (String _) {
+      fullHashOf: (String _, Object? _) {
         if (!hashing.isCompleted) hashing.complete();
         return hash.future;
       },

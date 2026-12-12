@@ -477,23 +477,26 @@ keep-open=yes
     // 目标钉成 sRGB（IINA 按图层色彩空间做色彩管理的同一思路）。
     test('Apple（macOS / iOS）: 输出目标钉成 BT.709 + sRGB', () {
       expect(
-        resolveTextureColorTargetProperties(isApple: true),
+        resolveTextureColorTargetProperties(isApplePlatform: true),
         <String, String>{'target-prim': 'bt.709', 'target-trc': 'srgb'},
       );
     });
     test('非 Apple: 不下发（Windows / Android 零行为变化）', () {
-      expect(resolveTextureColorTargetProperties(isApple: false), isEmpty);
+      expect(
+        resolveTextureColorTargetProperties(isApplePlatform: false),
+        isEmpty,
+      );
     });
     test('buildMpvProperties 端到端：Apple 下发、其它平台不下发', () {
       final Map<String, String> mac = buildMpvProperties(
         VideoMpvConfig.defaults,
-        isApple: true,
+        isApplePlatform: true,
       );
       expect(mac['target-trc'], 'srgb');
       expect(mac['target-prim'], 'bt.709');
       final Map<String, String> other = buildMpvProperties(
         VideoMpvConfig.defaults,
-        isApple: false,
+        isApplePlatform: false,
       );
       expect(other.containsKey('target-trc'), isFalse);
       expect(other.containsKey('target-prim'), isFalse);
@@ -501,7 +504,7 @@ keep-open=yes
     test('rawConf 仍可覆盖输出目标（高级逃生口）', () {
       final Map<String, String> m = buildMpvProperties(
         VideoMpvConfig.defaults.copyWith(rawConf: 'target-trc=gamma2.2'),
-        isApple: true,
+        isApplePlatform: true,
       );
       expect(m['target-trc'], 'gamma2.2');
     });

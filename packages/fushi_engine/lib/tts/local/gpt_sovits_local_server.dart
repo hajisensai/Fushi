@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/tts/local/local_service_process.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 
 /// 服务状态。`starting` 期间端口还没在听（加载底模要几十秒）。
 typedef GptSovitsServerPhase = LocalServicePhase;
@@ -47,7 +48,7 @@ const int _kOpenApiMaxBytes = 1024 * 1024;
 Future<bool> gptSovitsDefaultProbe(int port) async {
   // 只打本机回环（本进程拉起的服务）：故意不走 app 代理，登记在
   // outbound_http_discipline_guard_test 的 kBareOutboundRegistry。
-  final HttpClient client = HttpClient()
+  final HttpClient client = createTrustedHttpClient()
     ..connectionTimeout = const Duration(seconds: 2)
     ..findProxy = (Uri _) => 'DIRECT';
   try {

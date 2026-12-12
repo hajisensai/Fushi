@@ -1,9 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 
 import 'package:fushi/src/media/video/audio_energy_probe.dart';
 import 'package:fushi/src/media/video/subtitle_delay_input_debounce.dart';
@@ -32,6 +29,8 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 字幕对轴的「音频波形」入口面板（TODO-1051 阶段B；TODO-1207 改为按钮触发的放大可交互视图）。
 ///
@@ -237,9 +236,7 @@ class _SubtitleWaveformAlignPanelState
     return Material(
       key: const ValueKey<String>('subtitle-waveform-open-button'),
       color: cs.surfaceContainer,
-      borderRadius: isGlassDesign(context)
-          ? FushiAppleMetrics.of(context).groupBorderRadius
-          : FushiM3eShape.cardRadius,
+      borderRadius: fushiCardBorderRadius(context),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _probing ? null : _openZoomView,
@@ -418,7 +415,8 @@ class SubtitleWaveformZoomView extends StatefulWidget {
       _SubtitleWaveformZoomViewState();
 }
 
-class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
+class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
+    with StateResourceScope<SubtitleWaveformZoomView> {
   /// 本地权威延迟（毫秒，乐观更新）。改动经 [_commit] 写回上方 `_delayMs`。
   late int _delayMs = widget.initialDelayMs;
 
@@ -545,7 +543,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
   @override
   void initState() {
     super.initState();
-    widget.segments.addListener(_onSegmentsChanged);
+    listenTo(widget.segments, _onSegmentsChanged, slot: #segments);
     // 横向滚动时重建：文本条按新视口裁剪出可见 cue 片段（[_cullMarginPx] 余量）。
     _scrollController.addListener(_onScroll);
     // 字幕列表展示行（过滤空文本）：cue 弹窗内不变，一次算好。
@@ -557,13 +555,15 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
     // 自驱播放头刷新：仅在能读到播放位置时启动。
     if (widget.currentPositionMs != null) {
       _livePositionMs.value = widget.currentPositionMs!.call();
-      _positionTicker = Timer.periodic(
-        const Duration(milliseconds: 33),
-        (_) => _onPositionTick(),
+      _positionTicker = ownTimer(
+        Timer.periodic(
+          const Duration(milliseconds: 33),
+          (_) => _onPositionTick(),
+        ),
       );
       // 打开即把**两个视图**锚到播放头（BUG-1486）：滚动控制器要等首帧布局完才有
       // clients，故落在 postFrame。开场不做动画（一步到位，别让用户看着列表/波形滑过去）。
-      WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+      schedulePostFrame((Duration _) {
         if (!mounted) return;
         _anchorToPlayhead(animate: false);
       });
@@ -574,8 +574,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
   void didUpdateWidget(SubtitleWaveformZoomView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.segments, widget.segments)) {
-      oldWidget.segments.removeListener(_onSegmentsChanged);
-      widget.segments.addListener(_onSegmentsChanged);
+      listenTo(widget.segments, _onSegmentsChanged, slot: #segments);
     }
   }
 
@@ -708,7 +707,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
     }
     _listController.animateTo(
       target,
-      duration: FushiMotion.medium,
+      duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiSpringCurve.effects,
     );
   }
@@ -745,7 +744,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
     }
     _scrollController.animateTo(
       target,
-      duration: FushiMotion.medium,
+      duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiSpringCurve.effects,
     );
   }
@@ -788,7 +787,7 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView> {
 
   @override
   void dispose() {
-    widget.segments.removeListener(_onSegmentsChanged);
+    releaseResources();
     _delayInput.dispose();
     _positionTicker?.cancel();
     _positionTicker = null;
@@ -1871,26 +1870,6 @@ List<CueStripSlot?> layoutCueStripChips({
   return slots;
 }
 
-/// 对轴面板（入口卡 + 放大视图）用到的配色角色。MD3 原样返回 [cs]（M3E tonal
-/// 容器色，像素不变）；Apple（[isGlassDesign]）下把本面板用到的那几个容器 /
-/// 前景角色换成 Apple 语义色——分区 / 读数底 = tertiaryFill，波形与句列表底 =
-/// secondaryFill，当前句 / 非零读数 / 句块 = 强调色淡底，前景 = label /
-/// secondaryLabel / accent——面板里不再出现 secondaryContainer / surfaceContainer
-/// 这类 M3E tonal 色块。只作用于本文件的局部配色，不改主题。
-ColorScheme _alignPanelScheme(BuildContext context, ColorScheme cs) {
-  if (!isGlassDesign(context)) return cs;
-  final FushiAppleColors apple = appleColorsOf(context);
-  final Color tint = apple.accent.withValues(alpha: 0.18);
-  return cs.copyWith(
-    primary: apple.accent,
-    onPrimary: apple.onAccent,
-    error: apple.destructive,
-    surfaceContainer: apple.tertiaryFill,
-    surfaceContainerHighest: apple.secondaryFill,
-    secondaryContainer: tint,
-    onSecondaryContainer: apple.label,
-    onSurface: apple.label,
-    onSurfaceVariant: apple.secondaryLabel,
-    outlineVariant: apple.separator,
-  );
-}
+/// 对轴面板（入口卡 + 放大视图）用到的配色角色（见 [fushiPanelLocalScheme]）。
+ColorScheme _alignPanelScheme(BuildContext context, ColorScheme cs) =>
+    fushiPanelLocalScheme(context, cs);

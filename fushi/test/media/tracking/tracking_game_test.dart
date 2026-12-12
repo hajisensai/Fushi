@@ -112,8 +112,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'game',
         name: 'Some game',
-        exePath: '/games/game.exe',
-        workdir: '/games',
+        exePath: rootRegistry.toStored('/games/game.exe'),
+        workdir: rootRegistry.toStored('/games'),
         addedAt: 1000,
         playStatus: const Value<int>(1),
       ),
@@ -138,8 +138,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'game',
         name: 'Some game',
-        exePath: '/games/game.exe',
-        workdir: '/games',
+        exePath: rootRegistry.toStored('/games/game.exe'),
+        workdir: rootRegistry.toStored('/games'),
         addedAt: 1000,
         playStatus: Value<int>(status),
       ),

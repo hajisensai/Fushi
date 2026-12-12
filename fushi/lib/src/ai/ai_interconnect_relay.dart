@@ -12,6 +12,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/ai/ai_relay.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 
 /// 一次转发的整体时限：主机那边一次补全最多重试 3 轮（每轮 90 s 上限 + 退避），
 /// 推理模型也确实慢；比主机侧的总预算宽一点，免得主机还在算、这边先放弃。
@@ -42,18 +43,21 @@ AiChatFailure aiRelayFailureFor(Object error) => switch (error) {
   _ => const AiChatFailure(kAiRelayHostUnreachable),
 };
 
-/// 配对表里 [hostId] 那台主机的代表条目（凭据、钉扎已补齐）；没有有效配对时 null。
+/// 配对表里 [hostId] 那台主机（[HostIdentity.of]，含被认领到它的老地址）的代表条目
+/// （凭据、钉扎已补齐）；没有有效配对时 null。
 Future<FushiClientUrl?> pairedInterconnectHostPeer(
   SyncRepository repository,
   String hostId,
 ) async {
-  final List<FushiClientUrl> urls = await repository.getFushiClientUrls();
-  final String? fallbackToken = await repository.getFushiClientToken();
+  final HostIdentityBook<FushiClientUrl> book = await repository
+      .getHostIdentityBook();
+  final HostIdentity host = HostIdentity.hostId(hostId);
   for (final FushiClientUrl u in interconnectPeerRepresentatives(
-    urls.where((FushiClientUrl u) => u.enabled),
+    book,
+    book.rows.where((FushiClientUrl u) => u.enabled),
   )) {
-    if (u.hostId == hostId && interconnectTokenFor(u, fallbackToken) != null) {
-      return interconnectHostPeerFor(u, urls, fallbackToken);
+    if (book.identityOf(u) == host && book.credentialOf(u) != null) {
+      return interconnectHostPeerFor(book, u);
     }
   }
   return null;
@@ -105,10 +109,10 @@ Future<List<InterconnectHostTarget>> probeAiRelayHostTargets(
   SyncRepository repository,
 ) => probeInterconnectHostTargets(
   repository: repository,
-  probe: (SyncRepository repo, FushiClientUrl peer) async {
+  probe: (SyncRepository repo, InterconnectHostTarget target) async {
     final InterconnectHostClient client = InterconnectHostClient(
       repository: repo,
-      peer: peer,
+      peer: target.peer,
     );
     try {
       return await client.declaresCapability(kAiRelayCapability);

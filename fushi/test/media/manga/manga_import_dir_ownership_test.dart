@@ -82,14 +82,26 @@ void main() {
     expect(rows, hasLength(2));
     final Set<int> widths = <int>{};
     for (final EpubBookRow row in rows) {
-      expect(Directory(row.extractDir).existsSync(), isTrue);
+      expect(
+        Directory(rootRegistry.localPathOrEmpty(row.extractDir)).existsSync(),
+        isTrue,
+      );
       expect(
         File(
-          p.join(row.extractDir, MangaStorage.kMangaJsonFileName),
+          p.join(
+            rootRegistry.localPathOrEmpty(row.extractDir),
+            MangaStorage.kMangaJsonFileName,
+          ),
         ).existsSync(),
         isTrue,
       );
-      widths.add(img.decodePng(firstPage(row.extractDir))!.width);
+      widths.add(
+        img
+            .decodePng(
+              firstPage(rootRegistry.localPathOrEmpty(row.extractDir)),
+            )!
+            .width,
+      );
     }
     expect(widths, <int>{10, 30}, reason: '每本书目录里是自己那一份页图');
     expect(rootNames().where((String n) => n.startsWith('.')), isEmpty);
@@ -124,7 +136,13 @@ void main() {
     );
     final EpubBookRow row = (await db.getAllEpubBooks()).single;
     expect(
-      File(p.join(row.extractDir, 'images', '002.png')).existsSync(),
+      File(
+        p.join(
+          rootRegistry.localPathOrEmpty(row.extractDir),
+          'images',
+          '002.png',
+        ),
+      ).existsSync(),
       true,
     );
     expect(rootNames(), <String>['同名漫画']);
@@ -204,7 +222,10 @@ void main() {
     );
 
     final EpubBookRow row = (await db.getEpubBook(key))!;
-    expect(p.equals(row.extractDir, orphan), isTrue);
+    expect(
+      p.equals(rootRegistry.localPathOrEmpty(row.extractDir), orphan),
+      isTrue,
+    );
     expect(File(p.join(orphan, 'images', '999.png')).existsSync(), isFalse);
     expect(File(p.join(orphan, 'images', '001.png')).existsSync(), isTrue);
     expect(rootNames(), <String>['孤儿漫画']);
@@ -221,7 +242,7 @@ void main() {
         bookKey: '撞键',
         title: '另一个标题',
         epubPath: MangaStorage.kMangaJsonFileName,
-        extractDir: liveDir,
+        extractDir: rootRegistry.toStored(liveDir),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

@@ -1,7 +1,7 @@
 // 真机集成测试（Windows 离屏）：TODO-1376 弹幕增强在真实桌面 app 上：
 // ① 弹幕设置分类可达并渲染样式滑块 / 屏蔽词输入框 / 手动匹配入口（UI 可调）。
 // ② 屏蔽词落盘并真生效（parseVideoDanmakuBlockRules + filterVideoDanmaku 依当前规则过滤）。
-// ③ 样式滑块 commit 落盘（appModel.videoDanmakuStyle 真变化）。
+// ③ 样式滑块 commit 落盘（appModel.prefsRepo.videoDanmakuStyle 真变化）。
 // ④ 手动搜索 / 选集侧栏可开（手动匹配入口可达，DanmakuManualMatchPanel 渲染）。
 //
 // 运行：fushi/ 下 `.\tool\run_windows_itest.ps1 integration_test\video_danmaku_settings_itest.dart`
@@ -17,8 +17,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/video/danmaku_manual_match_panel.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
@@ -28,6 +26,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
 const String _kVideoFixture = r'D:\hibiki_video_test\sample.mp4';
@@ -52,11 +51,11 @@ void main() {
       final File fixture = File(_kVideoFixture);
       expect(fixture.existsSync(), isTrue, reason: '测试视频 $_kVideoFixture 应存在');
 
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: const Value(_kVideoBookUid),
           title: const Value('danmaku itest'),
-          videoPath: Value(fixture.absolute.path),
+          videoPath: Value(rootRegistry.toStored(fixture.absolute.path)),
         ),
       );
 
@@ -119,12 +118,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        appModel.videoDanmakuBlockRulesText,
+        appModel.prefsRepo.videoDanmakuBlockRulesText,
         contains('spoiler'),
         reason: '屏蔽词应落盘',
       );
       final VideoDanmakuBlockRules rules = parseVideoDanmakuBlockRules(
-        appModel.videoDanmakuBlockRulesText,
+        appModel.prefsRepo.videoDanmakuBlockRulesText,
       );
       const VideoDanmakuItem blocked = VideoDanmakuItem(
         startMs: 0,
@@ -159,12 +158,12 @@ void main() {
       fontRow.onChangeEnd!(1.6);
       await tester.pumpAndSettle();
       expect(
-        appModel.videoDanmakuStyle.fontScale,
+        appModel.prefsRepo.videoDanmakuStyle.fontScale,
         closeTo(1.6, 0.001),
         reason: '弹幕字号样式应落盘真生效',
       );
       debugPrint(
-        '[danmaku-itest] style fontScale=${appModel.videoDanmakuStyle.fontScale}',
+        '[danmaku-itest] style fontScale=${appModel.prefsRepo.videoDanmakuStyle.fontScale}',
       );
 
       // ── ④ 手动搜索 / 选集侧栏可开 ──

@@ -4,6 +4,7 @@
 // AI 助手技能 skill.curate_library 已登记。
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi/src/ai/agent/ai_agent_skills.dart';
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
@@ -59,7 +60,7 @@ void main() {
       curator: () => curator,
       database: () => db,
       prefs: () => prefs,
-      aiModuleEnabled: () => true,
+      gates: OpGates.fake(),
       linkDeps: (_, _) => (
         deps: LibraryCurateLinkDeps(
           fetchMalSourceMaterial: (String id) async => const <Never>[],
@@ -85,7 +86,7 @@ void main() {
       if (route.method != method) continue;
       final Map<String, String>? params = route.match(path);
       if (params == null) continue;
-      return route.handler(
+      return route.invoke(
         CtlCall(method: method, path: path, params: params, body: body),
       );
     }

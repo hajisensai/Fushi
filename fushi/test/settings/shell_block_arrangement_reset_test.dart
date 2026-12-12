@@ -22,6 +22,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 const String _rowId = 'appearance.shell_block_arrangement';
 
@@ -57,12 +58,12 @@ void main() {
     late SettingsContext ctx;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? _) {
               ctx = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -78,8 +79,14 @@ void main() {
 
   testWidgets('全新安装（默认拼贴 + 规整）：色块摆放不算已改过', (WidgetTester tester) async {
     final SettingsContext ctx = await pumpContext(tester);
-    expect(appModel.shellContentLayout, ShellContentLayout.collage);
-    expect(appModel.shellBlockArrangement, ShellBlockArrangement.aligned);
+    expect(
+      appModel.themeNotifier.shellContentLayout,
+      ShellContentLayout.collage,
+    );
+    expect(
+      appModel.themeNotifier.shellBlockArrangement,
+      ShellBlockArrangement.aligned,
+    );
     final SettingsResetSpec? spec = settingsResetSpecFor(
       _arrangementRow(),
       ctx,
@@ -93,12 +100,18 @@ void main() {
     await tester.runAsync(
       () => notifier.setShellContentLayout(ShellContentLayout.grid),
     );
-    expect(appModel.shellBlockArrangement, ShellBlockArrangement.aligned);
+    expect(
+      appModel.themeNotifier.shellBlockArrangement,
+      ShellBlockArrangement.aligned,
+    );
     expect(settingsResetSpecFor(_arrangementRow(), ctx)!.modified, isFalse);
     await tester.runAsync(
       () => notifier.setShellContentLayout(ShellContentLayout.collage),
     );
-    expect(appModel.shellBlockArrangement, ShellBlockArrangement.aligned);
+    expect(
+      appModel.themeNotifier.shellBlockArrangement,
+      ShellBlockArrangement.aligned,
+    );
     expect(settingsResetSpecFor(_arrangementRow(), ctx)!.modified, isFalse);
   });
 
@@ -115,14 +128,20 @@ void main() {
     expect(modified.modified, isTrue);
 
     await tester.runAsync(modified.reset);
-    expect(appModel.shellBlockArrangement, ShellBlockArrangement.aligned);
+    expect(
+      appModel.themeNotifier.shellBlockArrangement,
+      ShellBlockArrangement.aligned,
+    );
     expect(notifier.shellTheme.blockArrangement, isNull);
     expect(settingsResetSpecFor(_arrangementRow(), ctx)!.modified, isFalse);
 
     await tester.runAsync(
       () => notifier.setShellContentLayout(ShellContentLayout.grid),
     );
-    expect(appModel.shellBlockArrangement, ShellBlockArrangement.aligned);
+    expect(
+      appModel.themeNotifier.shellBlockArrangement,
+      ShellBlockArrangement.aligned,
+    );
     expect(settingsResetSpecFor(_arrangementRow(), ctx)!.modified, isFalse);
   });
 }

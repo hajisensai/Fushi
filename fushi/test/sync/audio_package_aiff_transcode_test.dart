@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -59,26 +58,30 @@ void main() {
     await sourceDb.upsertAudiobook(
       AudiobooksCompanion.insert(
         bookKey: 'aiff-book',
-        audioRoot: Value(src.path),
-        audioPathsJson: Value(jsonEncode(tracks)),
+        audioRoot: Value(rootRegistry.toStored(src.path)),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(tracks),
+        ),
         alignmentFormat: 'srt',
-        alignmentPath: srt.path,
+        alignmentPath: rootRegistry.toStored(srt.path),
       ),
     );
     await sourceDb.upsertSrtBook(
       SrtBooksCompanion.insert(
-        uid: 'srt-aiff',
+        uid: 'srtbook_epub_aiff-book',
         title: 'AIFF Book',
-        audioRoot: Value(src.path),
-        audioPathsJson: Value(jsonEncode(tracks)),
-        srtPath: srt.path,
+        audioRoot: Value(rootRegistry.toStored(src.path)),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(tracks),
+        ),
+        srtPath: rootRegistry.toStored(srt.path),
         importedAt: 1,
         bookKey: const Value('aiff-book'),
       ),
     );
     return SyncAssetPackageService(db: sourceDb).exportAudioDatabasePackage(
       bookKey: 'aiff-book',
-      srtBookUid: 'srt-aiff',
+      srtBookUid: 'srtbook_epub_aiff-book',
       outputFile: File(p.join(temp.path, 'book.fushiaudio')),
     );
   }
@@ -110,9 +113,11 @@ void main() {
       final AudiobookRow book = (await targetDb.getAudiobookByBookKey(
         'aiff-book',
       ))!;
-      expect(jsonDecode(book.audioPathsJson!), expected);
-      final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-aiff'))!;
-      expect(jsonDecode(srt.audioPathsJson!), expected);
+      expect(rootRegistry.localPathsOrEmpty(book.audioPathsJson!), expected);
+      final SrtBookRow srt = (await targetDb.getSrtBookByUid(
+        'srtbook_epub_aiff-book',
+      ))!;
+      expect(rootRegistry.localPathsOrEmpty(srt.audioPathsJson!), expected);
 
       expect(transcoded, <String>['a.aiff', 'c.AIF']);
       expect(File(expected[0]).readAsStringSync(), 'fLaC<pcm:a.aiff>');
@@ -139,9 +144,11 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srt-solo',
         title: 'Solo',
-        audioRoot: Value(src.path),
-        audioPathsJson: Value(jsonEncode(<String>[track.path])),
-        srtPath: srt.path,
+        audioRoot: Value(rootRegistry.toStored(src.path)),
+        audioPathsJson: Value<List<StoredPath>?>(
+          rootRegistry.toStoredAll(<String>[track.path]),
+        ),
+        srtPath: rootRegistry.toStored(srt.path),
         importedAt: 1,
         bookKey: const Value(''),
       ),
@@ -158,7 +165,7 @@ void main() {
     );
 
     final SrtBookRow row = (await targetDb.getSrtBookByUid('srt-solo'))!;
-    expect(jsonDecode(row.audioPathsJson!), <String>[
+    expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
       p.join(targetRoot().path, 'srt-solo', 'voice.flac'),
     ]);
     expect(
@@ -181,7 +188,7 @@ void main() {
         throwsA(isA<StateError>()),
       );
       expect(await targetDb.getAudiobookByBookKey('aiff-book'), isNull);
-      expect(await targetDb.getSrtBookByUid('srt-aiff'), isNull);
+      expect(await targetDb.getSrtBookByUid('srtbook_epub_aiff-book'), isNull);
     },
   );
 
@@ -205,7 +212,9 @@ void main() {
       final AudiobookRow book = (await targetDb.getAudiobookByBookKey(
         'aiff-book',
       ))!;
-      expect(jsonDecode(book.audioPathsJson!), <String>[p.join(dir, 'a.flac')]);
+      expect(rootRegistry.localPathsOrEmpty(book.audioPathsJson!), <String>[
+        p.join(dir, 'a.flac'),
+      ]);
       expect(
         Directory(
           dir,

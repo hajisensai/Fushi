@@ -106,4 +106,51 @@ void main() {
       expect(CappedLogFile.alignToLineStart(lastNl), lastNl);
     });
   });
+
+  group('readLogTailSync', () {
+    test('missing file → empty string', () {
+      expect(readLogTailSync(File('${dir.path}/none.log'), tailBytes: 8), '');
+    });
+
+    test('whole file when shorter than the tail', () {
+      final File f = File('${dir.path}/a.log')..writeAsStringSync('a\nb\n');
+      expect(readLogTailSync(f, tailBytes: 64), 'a\nb\n');
+    });
+
+    test('cut in the middle drops the partial first line', () {
+      final File f = File('${dir.path}/b.log')
+        ..writeAsStringSync('first line\nsecond\nthird\n');
+      expect(readLogTailSync(f, tailBytes: 10), 'third\n');
+    });
+
+    test('malformed UTF-8 decodes leniently', () {
+      final File f = File('${dir.path}/c.log')
+        ..writeAsBytesSync(<int>[0x61, 0xFF, 0x62]);
+      expect(readLogTailSync(f, tailBytes: 64), startsWith('a'));
+    });
+  });
+
+  group('rotateLogToBackupIfOverSync', () {
+    test('under the cap nothing happens', () {
+      final File f = File('${dir.path}/r.log')..writeAsStringSync('abc');
+      expect(rotateLogToBackupIfOverSync(f, maxBytes: 3), isFalse);
+      expect(f.readAsStringSync(), 'abc');
+      expect(File('${f.path}.1').existsSync(), isFalse);
+    });
+
+    test('over the cap renames to .1, replacing an older backup', () {
+      final File f = File('${dir.path}/r.log')..writeAsStringSync('abcd');
+      File('${f.path}.1').writeAsStringSync('old');
+      expect(rotateLogToBackupIfOverSync(f, maxBytes: 3), isTrue);
+      expect(f.existsSync(), isFalse);
+      expect(File('${f.path}.1').readAsStringSync(), 'abcd');
+    });
+
+    test('missing file → false', () {
+      expect(
+        rotateLogToBackupIfOverSync(File('${dir.path}/x.log'), maxBytes: 1),
+        isFalse,
+      );
+    });
+  });
 }

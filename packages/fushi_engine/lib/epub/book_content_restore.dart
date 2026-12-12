@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
+import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
 /// 「同名书受管内容已丢 → 新导入就地恢复到原条目」的**唯一**判据（UXtYShn4Yj）。
@@ -48,7 +49,7 @@ Future<bool> bookManagedContentIntact({
 Future<bool> bookDirWithinLibrary(String extractDir) async {
   if (extractDir.isEmpty) return false;
   final String base = await EpubStorage.baseDirectory();
-  return p.isWithin(p.canonicalize(base), p.canonicalize(extractDir));
+  return PathContainment.local(base).contains(extractDir);
 }
 
 /// 书行 [row] 能否由一次 [format] 格式的新导入就地恢复：格式相同、受管内容已丢、
@@ -57,12 +58,12 @@ Future<bool> isRestorableBookRow(EpubBookRow row, String format) async {
   if (row.format != format) return false;
   if (await bookManagedContentIntact(
     format: row.format,
-    extractDir: row.extractDir,
+    extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
     epubPath: row.epubPath,
   )) {
     return false;
   }
-  return bookDirWithinLibrary(row.extractDir);
+  return bookDirWithinLibrary(rootRegistry.localPathOrEmpty(row.extractDir));
 }
 
 /// 书名 [proposedTitle] 撞上的那一行（与判重复同一口径：净化后的标题），且它能由
@@ -136,7 +137,9 @@ Future<void> writeRestoredBookMetadata({
   final bool coverGone =
       cover == null ||
       (!p.isAbsolute(cover) &&
-          !File(p.join(existing.extractDir, cover)).existsSync());
+          !File(
+            p.join(rootRegistry.localPathOrEmpty(existing.extractDir), cover),
+          ).existsSync());
   if (coverGone && coverPath != null) {
     await db.updateEpubBookContentPaths(existing.bookKey, coverPath: coverPath);
   }

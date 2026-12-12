@@ -17,8 +17,8 @@ import 'package:fushi_core/fushi_core.dart';
 /// 路径或标题撞上也**拒绝对号**（同名不同作 / 复刻与原版），不退到弱身份。
 ///
 /// 此外裸 `galgames.id` 总作为最后一个别名发布：从备份恢复出来的库保留原 id，
-/// 同 id 即同一款（与备份合并 `_buildGameIdMap` 的「同 id → 同刮削身份 → 同 exe
-/// 路径」判据同序）。
+/// 同 id 即同一款。备份合并导入的游戏对号（`_buildGameIdMap`）也是这个索引：备份库
+/// 上发布、本机上解析，与在线同步同一判据。
 ///
 /// 每个本机游戏产出一组候选键；发布时取**本机唯一**的第一个做主键、其余做别名，
 /// 解析时按对端给的键序逐个查、命中本机唯一一款才算对上。一个键在本机映射到多款
@@ -85,7 +85,11 @@ class GameIdentityIndex {
         if (s.source == source && id.isNotEmpty) add('$source:$id');
       }
     }
-    final String exe = game.exePath.trim().replaceAll(r'\', '/').toLowerCase();
+    final String exe = rootRegistry
+        .localPathOrEmpty(game.exePath)
+        .trim()
+        .replaceAll(r'\', '/')
+        .toLowerCase();
     if (exe.isNotEmpty) add('exe:$exe');
     add(_titleKey(_customName(game.customDataJson)));
     for (final GalgameSourceRow s in sources) {
@@ -93,7 +97,10 @@ class GameIdentityIndex {
       add(_titleKey(data['nameCn']));
       add(_titleKey(data['name']));
     }
-    if (!_isDefaultExeName(game.name, game.exePath)) {
+    if (!_isDefaultExeName(
+      game.name,
+      rootRegistry.localPathOrEmpty(game.exePath),
+    )) {
       add(_titleKey(game.name));
     }
     return out;
@@ -113,25 +120,43 @@ class GameIdentityIndex {
     return (key: unique.first, aliases: <String>[...unique.skip(1), gameId]);
   }
 
-  /// 跨端身份 → 本机游戏 id。[keys] 按对端给出的可信度顺序；第一个在本机唯一
-  /// 命中的键胜出。也认本机裸 id（同一台设备自己发出去又收回来）。对不上返回 null。
+  /// 跨端身份 → 本机游戏。[keys] 按对端给出的可信度顺序。
   ///
-  /// 命中的本机游戏若与对端在同一刮削源上的外部 id 冲突（两边都有、互不相交），
-  /// 整体拒绝对号返回 null——那是另一款作品，不能靠 exe / 标题等弱身份凑上。
-  String? resolve(Iterable<String> keys) {
+  /// 1. **同 id 即同一款**：任一键就是本机某款游戏的裸 `galgames.id`（从备份恢复出来
+  ///    的库保留原 id；同一台设备自己发出去又收回来），直接命中那一款。id 是添加时刻
+  ///    铸出的行身份，比刮削 id 更硬：备份后重新刮削成另一个条目的游戏仍是同一行，
+  ///    刮削 id 不再相交也不拒绝（行以本机为准，刮削快照各留各的）。
+  /// 2. 否则按键序逐个查，第一个在本机唯一命中的键决定结果：命中的游戏若与对端在同一
+  ///    刮削源上的外部 id 冲突（两边都有、互不相交）就是 [GameIdentityConflicting]——
+  ///    那是另一款作品，不能靠 exe / 标题等弱身份凑上；否则 [GameIdentityMatched]。
+  /// 3. 没有唯一命中：有键在本机映射到多款游戏就是 [GameIdentityAmbiguous]（宁可对不上
+  ///    也不猜），一个键都没命中就是 [GameIdentityUnknown]。
+  ///
+  /// 三种「没对上」分开给：在线同步一律丢弃（[GameIdentityResolution.matchedId] 为
+  /// null），备份合并只把 [GameIdentityUnknown] / [GameIdentityConflicting] 当新游戏插入
+  /// ——第 1 级保证那时对端的 id 在本机空闲；[GameIdentityAmbiguous] 不插（插了就是本机
+  /// 第三份重复）。
+  GameIdentityResolution resolve(Iterable<String> keys) {
     final List<String> remote = keys.toList(growable: false);
     for (final String k in remote) {
-      final String? hit;
-      if (_keysById.containsKey(k)) {
-        hit = k;
-      } else {
-        final Set<String>? ids = _idsByKey[k];
-        hit = (ids != null && ids.length == 1) ? ids.first : null;
-      }
-      if (hit == null) continue;
-      return _externalIdsConflict(remote, _keysById[hit]!) ? null : hit;
+      if (_keysById.containsKey(k)) return GameIdentityMatched(k);
     }
-    return null;
+    bool ambiguous = false;
+    for (final String k in remote) {
+      final Set<String>? ids = _idsByKey[k];
+      if (ids == null) continue;
+      if (ids.length != 1) {
+        ambiguous = true;
+        continue;
+      }
+      final String hit = ids.single;
+      return _externalIdsConflict(remote, _keysById[hit]!)
+          ? GameIdentityConflicting(hit)
+          : GameIdentityMatched(hit);
+    }
+    return ambiguous
+        ? const GameIdentityAmbiguous()
+        : const GameIdentityUnknown();
   }
 
   static const List<String> _externalSources = <String>[
@@ -195,4 +220,42 @@ class GameIdentityIndex {
     }
     return const <String, Object?>{};
   }
+}
+
+/// [GameIdentityIndex.resolve] 的结果。「对不上」「歧义」「冲突拒绝」三种分开：调用方
+/// 对它们的处置不同（见 [GameIdentityIndex.resolve]），压成同一个 null 会让备份合并把
+/// 歧义当成「本机没有」再插一份重复游戏。
+sealed class GameIdentityResolution {
+  const GameIdentityResolution();
+
+  /// 对上的本机游戏 id；没对上（三种原因之一）为 null。
+  String? get matchedId => null;
+}
+
+/// 对上了本机游戏 [id]。
+final class GameIdentityMatched extends GameIdentityResolution {
+  const GameIdentityMatched(this.id);
+
+  final String id;
+
+  @override
+  String get matchedId => id;
+}
+
+/// 没有任何键在本机命中：本机没有这款游戏。
+final class GameIdentityUnknown extends GameIdentityResolution {
+  const GameIdentityUnknown();
+}
+
+/// 没有唯一命中，且有键在本机映射到多款游戏（同名 / 同条目重复入库）：不猜是哪一款。
+final class GameIdentityAmbiguous extends GameIdentityResolution {
+  const GameIdentityAmbiguous();
+}
+
+/// 第一处唯一命中的本机游戏 [localId] 与对端在同一刮削源上的外部 id 不相交：那是另一款
+/// 作品（同名不同作 / 复刻与原版），拒绝对号。
+final class GameIdentityConflicting extends GameIdentityResolution {
+  const GameIdentityConflicting(this.localId);
+
+  final String localId;
 }

@@ -225,9 +225,7 @@ class ServerVideoScrape {
 String resolveServerTmdbApiKey(ServerConfig config, PrefStore prefs) {
   final String fromConfig = (config.tmdbApiKey ?? '').trim();
   if (fromConfig.isNotEmpty) return fromConfig;
-  return (prefs.getPref(kVideoScraperTmdbApiKeyPref, defaultValue: '')
-          as String)
-      .trim();
+  return (prefs.prefOf<String>(kVideoScraperTmdbApiKeyPref, '')).trim();
 }
 
 /// [SourceScrapeReport] 的 JSON 摘要（admin 后台任务的 `result`）。

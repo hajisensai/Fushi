@@ -27,6 +27,11 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
+
+import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
+    show videoFileSpecsByLocalPath;
 
 /// 电影长度的下限（分钟）。
 const int kFeatureMinMinutes = 60;
@@ -99,10 +104,6 @@ int? _median(List<int> values) {
   final List<int> sorted = List<int>.of(values)..sort();
   return sorted[sorted.length ~/ 2];
 }
-
-String _slot(int season, int episode) =>
-    'S${season.toString().padLeft(2, '0')}'
-    'E${episode.toString().padLeft(2, '0')}';
 
 /// 让宿主把 [paths] 的规格探出来并落进 `video_file_specs`（app：
 /// `VideoSpecsService.resolve`，ffprobe 并发有闸门）。探不出的不抛。
@@ -291,14 +292,18 @@ Future<VideoPlacementAudit> auditVideoPlacement(
   final Set<String> reviewPaths = <String>{
     for (final _WorkSpecials w in candidates)
       for (final String uid in <String>[...w.specials.keys, ...w.unbound])
-        books[uid]!.videoPath,
+        rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
   };
   final Set<String> wanted = <String>{
     ...reviewPaths,
     for (final _WorkSpecials w in candidates)
-      for (final String uid in w.regularUids) books[uid]!.videoPath,
+      for (final String uid in w.regularUids)
+        rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
   };
-  Map<String, VideoFileSpecRow> specs = await db.videoFileSpecsByPath(wanted);
+  Map<String, VideoFileSpecRow> specs = await videoFileSpecsByLocalPath(
+    db,
+    wanted,
+  );
   if (probe != null) {
     final List<String> missing = <String>[
       for (final String path in reviewPaths)
@@ -306,11 +311,12 @@ Future<VideoPlacementAudit> auditVideoPlacement(
     ]..sort();
     if (missing.isNotEmpty) {
       await probe(missing);
-      specs = await db.videoFileSpecsByPath(wanted);
+      specs = await videoFileSpecsByLocalPath(db, wanted);
     }
   }
   int? minutesOf(String uid) {
-    final int? ms = specs[books[uid]!.videoPath]?.durationMs;
+    final int? ms =
+        specs[rootRegistry.localPathOrEmpty(books[uid]!.videoPath)]?.durationMs;
     return ms == null ? null : (ms / 60000).round();
   }
 
@@ -346,8 +352,8 @@ Future<VideoPlacementAudit> auditVideoPlacement(
             VideoPlacementReviewFile(
               bookUid: uid,
               title: books[uid]!.title,
-              videoPath: books[uid]!.videoPath,
-              slot: _slot(0, w.specials[uid]!.episodeNumber),
+              videoPath: rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
+              slot: videoEpisodeToken(0, w.specials[uid]!.episodeNumber),
               minutes: minutesOf(uid),
               episodeTitle: w.specials[uid]!.title,
               episodeMinutes: w.specials[uid]!.runtimeMinutes,
@@ -356,7 +362,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
             VideoPlacementReviewFile(
               bookUid: uid,
               title: books[uid]!.title,
-              videoPath: books[uid]!.videoPath,
+              videoPath: rootRegistry.localPathOrEmpty(books[uid]!.videoPath),
               minutes: minutesOf(uid),
             ),
         ],
@@ -388,7 +394,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
           workTitle: w.work.title,
           bookUid: uid,
           fileTitle: books[uid]!.title,
-          slot: _slot(0, w.specials[uid]!.episodeNumber),
+          slot: videoEpisodeToken(0, w.specials[uid]!.episodeNumber),
           durationMinutes: minutesOf(uid)!,
           baselineMinutes: baseline,
         ),

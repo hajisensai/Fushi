@@ -47,7 +47,7 @@ bool _gameSectionsHaveDropGates(String source) {
 /// 复现的用户症状：停在视频 tab 的「发现」子页拖一个文件夹进窗口，隐藏的
 /// HomeVideoPage 仍以全屏 paintBounds 命中，直接往 media_sources 插一条常驻扫描根
 /// 并跑全量扫描 —— 用户明明在别的子页，只看到一个绿 toast。
-bool get _desktopHost =>
+final bool _desktopHost =
     !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
 
 const MethodChannel _dropChannel = MethodChannel('desktop_drop');

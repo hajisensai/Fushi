@@ -1,8 +1,4 @@
-import 'dart:io';
-
-import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
-import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart'
@@ -50,57 +46,4 @@ Future<bool> isLocalVideoResourceMissing(String? videoPath) async {
   // Disc members are judged by the file that backs them (a DVD title path is
   // virtual: its VIDEO_TS.IFO or .iso is what must still be there).
   return await probeVideoMember(videoPath!.trim()) == MediaPathPresence.missing;
-}
-
-/// Relocates an app-owned iOS Documents path whose container UUID changed.
-///
-/// iOS app data container absolute paths include a volatile
-/// `.../Containers/Data/Application/<uuid>/Documents/...` prefix. If a DB row
-/// survives while the app-owned file has moved under the current Documents root,
-/// keep the relative path under `Documents/` and return the current absolute
-/// path. Arbitrary user `~/Documents/...` files are intentionally ignored.
-Future<String?> relocateMissingAppDocumentPath(
-  String? path, {
-  Directory? documentsRoot,
-}) async {
-  if (!videoResourceRequiresLocalCheck(path)) return null;
-  final String trimmed = path!.trim();
-  if (trimmed.isEmpty || !p.isAbsolute(trimmed)) return null;
-  // 卷没答复（暂不可用）时不去猜重定位：只有确实不在才找新容器路径。
-  if (await probeVideoMember(trimmed) != MediaPathPresence.missing) return null;
-
-  final List<String> staleSegments = p.split(p.normalize(trimmed));
-  final int documentsIndex = _iosAppDocumentsIndex(staleSegments);
-  if (documentsIndex < 0 || documentsIndex == staleSegments.length - 1) {
-    return null;
-  }
-
-  final Directory root =
-      documentsRoot ?? await AppPaths.documentsRootDirectory();
-  // BUG-1115：[relative] 是相对**容器的 `Documents/`** 的，所以基准必须也是容器的
-  // `Documents/`，而不是 documents 根本身。老安装（扁平布局）两者恰好相等；新安装的
-  // documents 根是 `<container>/Documents/Hibiki/data`，直接拼会把 `Hibiki/data` 拼两
-  // 遍（`.../Documents/Hibiki/data/Hibiki/data/...`），重定位永远落空。
-  final List<String> rootSegments = p.split(p.normalize(root.path));
-  final int rootDocumentsIndex = _iosAppDocumentsIndex(rootSegments);
-  final String base = rootDocumentsIndex < 0
-      ? root.path
-      : p.joinAll(rootSegments.sublist(0, rootDocumentsIndex + 1));
-  final String relative = p.joinAll(staleSegments.sublist(documentsIndex + 1));
-  final String candidate = p.normalize(p.join(base, relative));
-  if (p.equals(p.normalize(trimmed), candidate)) return null;
-  return await File(candidate).exists() ? candidate : null;
-}
-
-int _iosAppDocumentsIndex(List<String> segments) {
-  for (int i = 0; i + 4 < segments.length; i++) {
-    if (segments[i] == 'Containers' &&
-        segments[i + 1] == 'Data' &&
-        segments[i + 2] == 'Application' &&
-        segments[i + 3].isNotEmpty &&
-        segments[i + 4] == 'Documents') {
-      return i + 4;
-    }
-  }
-  return -1;
 }

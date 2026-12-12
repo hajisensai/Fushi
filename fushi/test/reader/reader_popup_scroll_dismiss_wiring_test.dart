@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 2026-09-23 用户诉求：滚动（连续）模式下查词后继续滚动正文（横排/竖排）即关闭
 /// 查词弹窗，并做成开关（偏好 `dismiss_popup_on_scroll`）。
@@ -89,9 +90,12 @@ void main() {
   test('注入脚本真的暴露了那个补时间戳的口子', () {
     // 时间戳是 __fushiEngine.install 的函数局部变量，宿主从外部 evaluateJavascript
     // 够不着；少了这个口子，上面那条接线就是调了个 undefined、静默 no-op。
-    final String webview = File(
-      'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final String webview = readReaderSources(
+      dart: const <String>[
+        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      ],
+      engine: const <String>['install', 'wheel_paged'],
+    ).replaceAll('\r\n', '\n');
     expect(webview, contains('window.__fushiArmWheelGesture = function()'));
     expect(
       webview,
@@ -106,8 +110,29 @@ void main() {
       'void onDismissBarrierScrollDrag(int pointer, Offset delta)',
     );
     expect(drag, contains('clearDictionaryResult();'));
-    expect(drag, contains('pointerRouter.addRoute('));
+    expect(
+      drag,
+      contains('_selection.followScrollDismissPointer(pointer, delta);'),
+    );
+    // 跟随本身归 ReaderSelectionController：认领时挂 PointerRouter，抬起 / 取消 / 关页时摘。
+    final String controller = File(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
+    ).readAsStringSync();
+    final String follow = bodyOf(
+      controller,
+      'void followScrollDismissPointer(int pointer, Offset delta)',
+    );
+    expect(follow, contains('stopFollowingScrollDismissPointer();'));
+    expect(follow, contains('pointerRouter.addRoute('));
+    expect(
+      bodyOf(controller, 'void stopFollowingScrollDismissPointer()'),
+      contains('pointerRouter.removeRoute('),
+    );
+    expect(
+      bodyOf(controller, '  void dispose() {'),
+      contains('stopFollowingScrollDismissPointer();'),
+    );
     final String dispose = bodyOf(reader, '  void dispose() {');
-    expect(dispose, contains('_stopFollowingScrollDismissPointer();'));
+    expect(dispose, contains('_selection.dispose();'));
   });
 }

@@ -86,7 +86,7 @@ Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
   BrowserExtensionExtractor extract = prepareBundledBrowserExtension,
 }) async {
   // TODO-1266：装扩展即默认开启 yomitan-api server（省得装完 401 连不上）。
-  final bool serverReady = await appModel
+  final bool serverReady = await appModel.browserExtensionHost
       .ensureFushiApiServerForBrowserExtension();
   // 安卓把扩展解压到公共 Download（浏览器的文件夹选择器只看得到共享存储），
   // 写之前确保全文件访问权限（与真实路径目录选择器同一权限）。
@@ -104,15 +104,15 @@ Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
   final String dir = await extract(
     serverConfig: BrowserExtensionServerConfig(
       host: '127.0.0.1',
-      port: appModel.fushiApiPort,
-      token: appModel.fushiApiKey,
+      port: appModel.prefsRepo.fushiApiPort,
+      token: appModel.prefsRepo.fushiApiKey,
     ),
   );
   return BrowserExtensionPrepareResult(
     directory: dir,
     serverReady: serverReady,
-    serverEnabled: serverReady && appModel.fushiApiServerEnabled,
-    hasToken: appModel.fushiApiKey.isNotEmpty,
-    port: appModel.fushiApiPort,
+    serverEnabled: serverReady && appModel.prefsRepo.fushiApiServerEnabled,
+    hasToken: appModel.prefsRepo.fushiApiKey.isNotEmpty,
+    port: appModel.prefsRepo.fushiApiPort,
   );
 }

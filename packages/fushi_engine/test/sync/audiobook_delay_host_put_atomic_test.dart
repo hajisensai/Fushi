@@ -1,14 +1,13 @@
 /// BUG-5610：host 收 client 上报的有声书调轴（[LocalLibraryHostService.putAudiobookDelay]）
-/// 时，「严格较新者胜」的比较与值 + 戳的写入必须同一事务。旧实现先读后写、值与戳
-/// 分两次提交。
+/// 时，「严格较新者胜」的比较与值 + 戳的写入必须一次落地。v182 的值与戳是两条偏好，
+/// 靠事务原语捆在一起；v183 `i2/state` 起二者是 `audiobook_playback_settings` 同一行
+/// 的 `delay_ms` / `delay_at` 两列，比较与写入是同一条条件 upsert。
 library;
 
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show audiobookDelayAtPrefKey, audiobookDelayPrefKey;
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
@@ -37,14 +36,10 @@ void main() {
     root.deleteSync(recursive: true);
   });
 
-  Future<int> prefsVersion() =>
-      db.getPrefTyped<int>(FushiDatabase.prefsVersionKey, 0);
-
-  test('戳写失败时值一起回滚', () async {
+  test('写入失败时值与戳都不动', () async {
     await svc.audiobooks.putAudiobookDelay(id, 300, 1000);
     await db.customStatement(
-      'CREATE TRIGGER fail_stamp BEFORE INSERT ON preferences '
-      "WHEN NEW.key = '${audiobookDelayAtPrefKey(id)}' "
+      'CREATE TRIGGER fail_delay BEFORE UPDATE ON audiobook_playback_settings '
       "BEGIN SELECT RAISE(ABORT, 'injected'); END",
     );
 
@@ -53,17 +48,15 @@ void main() {
       throwsA(anything),
     );
 
-    await db.customStatement('DROP TRIGGER fail_stamp');
+    await db.customStatement('DROP TRIGGER fail_delay');
     expect(await svc.audiobooks.getAudiobookDelay(id), (
       delayMs: 300,
       updatedAtMs: 1000,
     ));
   });
 
-  test('较新上报一次提交落地；旧戳 / 平局上报不覆盖', () async {
-    final int v0 = await prefsVersion();
+  test('较新上报落地；旧戳 / 平局上报不覆盖', () async {
     await svc.audiobooks.putAudiobookDelay(id, 300, 1000);
-    expect(await prefsVersion() - v0, 1, reason: '值与戳应是一次提交');
 
     await svc.audiobooks.putAudiobookDelay(id, 9000, 999);
     await svc.audiobooks.putAudiobookDelay(id, 9000, 1000);
@@ -71,7 +64,11 @@ void main() {
       delayMs: 300,
       updatedAtMs: 1000,
     ));
-    expect(await db.getPrefTyped<int>(audiobookDelayPrefKey(id), 0), 300);
+    expect(await AudiobookStateStore(db).delay(id), (
+      delayMs: 300,
+      updatedAtMs: 1000,
+    ));
+    expect(await db.select(db.audiobookPlaybackSettings).get(), hasLength(1));
   });
 
   test('越界值 clamp 后落地', () async {

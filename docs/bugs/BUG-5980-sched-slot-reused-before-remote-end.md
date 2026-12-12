@@ -1,0 +1,19 @@
+## BUG-5980 · sched-slot-reused-before-remote-end
+- **报告**：2026-12-08（BUG-5973 追查中发现：同一协调机上的调度器会在上一批远端进程还活着时往同一个槽发下一批）
+- **真实性**：✅ 真 bug（代码路径已核实；现象见 BUG-5973 的两条 daemon.log 证据）。
+  - 证据 ①：主调度器 04:35:37.709 t1932 `self-mac#1 ssh connection failed (exit 255)`，23 ms 后 t1936 就在同一槽开跑；上一批的 `worker_run.sh` 要等心跳写失败（≤30 s）才收手。
+  - 证据 ②：dev 调度器 08e7db7ce61e 04:37:27 记 `self-mac#2 idle: releasing`，同一时刻主调度器正在 self-mac#2 上连续跑 t1959–t1963。`idle: releasing` 本身在 `_release` 里会因「另一个调度器 idleFor 内用过」而作罢（`sched_remote_ssh.dart` `_release`），它说明的是：同机各调度器只靠槽的 OS 认领锁（`sched_remote_claims.dart` `<key>.lock`）彼此错开，而这把锁在批次结束时就放了——不管远端停没停。
+- **根因**：槽的「本机认领」与「远端是否还有东西在跑」脱节，后者在调度器侧没有任何状态：
+  - `fushi/tool/sched/sched_remote_ssh.dart:1635`（`_run`，修前）：批次的 ssh 一退出就当这批结束了。ssh 255 且没有退出行（`distRemoteEnd` → `DistRemoteConnectionLost`，`:1751`）、远端被信号杀（`DistRemoteAbnormal`）、被本调度器 kill 但 `worker_kill.sh` 没答复（`_killRemote`，`:1915`，结果被丢弃）——这三种都只判 infra，**槽仍记为 held、可信**。
+  - `fushi/tool/sched/sched_daemon.dart:1745`：任何远端任务一结束就 `yieldSlot` 放掉 OS 认领；本机任何一个调度器（同一个或另一个）随即可以 `ready` 该槽。
+  - `sched_remote_ssh.dart:908`（`_readyOnce`）：槽 held + warm + 未过期就直接返回，不 take；`:996`（`_take`）只在 `!s.held` 时才是 reclaim（`worker_slot.sh take ... reclaim` 会先跑 `worker_kill.sh`）。所以下一批不经任何「结束残留」就发出去，与上一批同 tenure，远端 `lock/owner` 校验照样通过。
+  - prepare 同类：`:1349` prepare 的 ssh 255 无退出行也只抛 unreachable，不标不可信。
+  - 机器记录（`remote-slots-2/<key>.{a,b}.json`）里没有「上一步远端是否确认结束」这一项，所以换一个调度器认领时也无从得知。
+- **[x] ① 已修复（`fix/sched-node-health`，调度器第 38 代）** — 用现有的 reclaim 机制，不另起一套：
+  - 槽状态加 `unsettled`（`_Slot.unsettled`，并写进机器记录 `SchedRemoteSlotRecord.unsettled`：哪个调度器、哪一步、为什么）。批次结束时远端没被确认结束——连接断（无退出行的 255）、信号终止、kill 未被远端确认（`_killRemote` 现在返回 worker_kill.sh / shim `kill` 是否 exit 0；`kill()` 与超时 / 停滞共用一次 `s.killing`，`_run` 等它的答复再判）——就记 `unsettled` 并立刻写进记录（此时认领还在手里）。prepare 的连接断同样记。
+  - 任何调度器下一次 `ready` 该槽：`unsettled` 时先 `_take`，且 `_take` 把它当 reclaim（`reclaim = tenure != null && (!held || unsettled != null)`）：trusted 走 `worker_slot.sh take ... reclaim`（own_lock → `worker_kill.sh`，没结束就拒），shim 走 `kill <slot>`；成功才清 `unsettled`，失败则保持，下一次再 reclaim。warm / have 不清（锁仍是本机 tenure，checkout 内容可信），不重新 prepare。
+  - `_run` 在 `unsettled` 时直接拒（`ready() it first`），作为不变式的单点强制：一个槽只有在上一批远端确认结束后才会再发。
+  - release（`forget`）清 `unsettled`：放锁后下一次是新锁，`worker_slot.sh cmd_take` 新锁本来就先 `end_leftovers`。
+  - 第 37 代及更早的守护进程不读这一项，仍可能紧接着发批次；远端 `wp_claim`（BUG-5973，#5027）会把那一步判 busy(75) 拒掉。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/sched_remote_ssh_test.dart`：组「a batch whose far end was not seen to end」——ssh 255 无退出行 / 信号终止后，另一个调度器 `ready` 先 `lock` + `kill`（同 tenure、warm 不变、不重新 prepare），之后不再 kill；同一调度器下一批前同样 reclaim，未 ready 的 `run` 被拒；reclaim 的 kill 失败时保持 unsettled；被确认的 kill 结束的批次不再 reclaim、kill 未答复的要 reclaim；release 清掉记录里的 unsettled。trusted 组：连接断后下一次 take 带 ` 0 reclaim handover`，再下一次不 take。
+- **备注**：BUG-5973 的「同 checkout 第二个 step」两个来源（同机两调度器、同一调度器掉线后立刻再派）都归到这里；脚本侧 `wp_claim` 的 busy 拒绝保留为跨机器 / 旧代守护进程的兜底。

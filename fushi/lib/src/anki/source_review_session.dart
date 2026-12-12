@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
-import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/anki/source_review_draft_store.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/anki/source_review_controls.dart';
@@ -86,16 +85,6 @@ class SourceReviewSession extends ChangeNotifier {
     _notify();
   }
 
-  String? get _peerUrl => repository is RemoteMiningAnkiRepository
-      ? (repository as RemoteMiningAnkiRepository).sourcePeerUrl(link.sourceId)
-      : null;
-
-  String? get _peerIdentity => repository is RemoteMiningAnkiRepository
-      ? (repository as RemoteMiningAnkiRepository).sourcePeerIdentity(
-          link.sourceId,
-        )
-      : null;
-
   void _message(String message) {
     final BuildContext? ui = _context;
     if (ui != null && ui.mounted) {
@@ -121,6 +110,8 @@ class SourceReviewSession extends ChangeNotifier {
 
   /// Save the exact candidate and its comparison base before touching Anki.
   /// On uncertainty retain this draft; never retry or roll back automatically.
+  /// 草稿记的设备就是 [original] 读到的那台（句柄自带位置，见 [AnkiSourceNote.peerUrl]；
+  /// 本机 / 复习里读到的为 null），与链上别的读取无关。
   Future<void> _patch(
     AnkiSourceNote original,
     Map<String, String> fields,
@@ -128,8 +119,8 @@ class SourceReviewSession extends ChangeNotifier {
     await draftStore.savePatch(
       original: original,
       fields: fields,
-      peerUrl: _peerUrl,
-      peerIdentity: _peerIdentity,
+      peerUrl: original.peerUrl,
+      peerIdentity: original.peerIdentity,
     );
     _hasDraft = true;
     await repository.patchSourceNote(original: original, fields: fields);
@@ -137,23 +128,29 @@ class SourceReviewSession extends ChangeNotifier {
     _hasDraft = false;
   }
 
-  Future<MineOutcome> _reviewMining(SourceReviewMiningDraft mining) async {
-    final AnkiSourceNote original = await _readOriginal();
-    // Persist the selected peer before media preparation. A failed request can
-    // subsequently resume only against this same paired device.
-    final SourceReviewDraft saved = await draftStore.saveMining(
-      link: mining.link,
-      rawPayloadJson: mining.rawPayloadJson,
-      context: mining.context,
-      peerUrl: _peerUrl,
-      peerIdentity: _peerIdentity,
-    );
-    final Map<String, String> candidate = await repository
-        .prepareSourceNoteFields(
-          rawPayloadJson: saved.mining!.rawPayloadJson,
-          context: saved.mining!.context,
-        );
-    return _reviewFields(original, candidate);
+  /// 续草稿的唯一入口校验：这次读到出处笔记的设备（[current] 句柄自带的位置）必须就是草稿
+  /// 记录的设备，续写只校验、不改写草稿里的设备。
+  ///
+  /// - 记了已配对设备的草稿：必须在同一台（同一配对身份）上读到，复习 / 本机里读到的不写。
+  /// - 没记设备的修改草稿：修改草稿只在读到原卡后才存，设备已定是本机，不写到已配对设备。
+  /// - 没记设备的制卡草稿：[mine] 读原卡失败（对端离线、Anki 没开）时也会留草稿，此时设备
+  ///   尚未确定，现有草稿格式分不出它与「本机读到后取消预览」的草稿，只能由这次读取定下设备；
+  ///   定下的设备在 [_patch] 存修改草稿时才第一次落盘。草稿显式记「本机 / 未定」归第 3 批
+  ///   （改草稿格式），见 BUG-5725。
+  void _requireDraftDevice(SourceReviewDraft draft, AnkiSourceNote current) {
+    final String? readOn = current.peerUrl;
+    if (draft.peerUrl != null) {
+      if (readOn == null) {
+        throw StateError('The draft belongs to a paired device');
+      }
+      if (draft.peerIdentity != current.peerIdentity) {
+        throw StateError('The draft belongs to another paired device');
+      }
+      return;
+    }
+    if (draft.patch != null && readOn != null) {
+      throw StateError('The draft belongs to local Anki');
+    }
   }
 
   Future<MineOutcome> _reviewFields(
@@ -192,13 +189,15 @@ class SourceReviewSession extends ChangeNotifier {
       final CardSourceLink fixed =
           context.sourceLink?.withSourceId(link.sourceId) ?? link;
       // Copy temporary audio/images before the caller's finally cleans them up.
-      Future<SourceReviewDraft> retain() async {
+      // 设备取读到原卡的那份句柄；没读到（对端离线、Anki 没开）时设备未定、记 null，
+      // 由续草稿时那次读取定下（见 [_requireDraftDevice]）。
+      Future<SourceReviewDraft> retain(AnkiSourceNote? readOn) async {
         final SourceReviewDraft saved = await draftStore.saveMining(
           link: fixed,
           rawPayloadJson: rawPayloadJson,
           context: context.withSourceLink(fixed),
-          peerUrl: _peerUrl,
-          peerIdentity: _peerIdentity,
+          peerUrl: readOn?.peerUrl,
+          peerIdentity: readOn?.peerIdentity,
         );
         _hasDraft = true;
         return saved;
@@ -213,7 +212,7 @@ class SourceReviewSession extends ChangeNotifier {
       try {
         original = await repository.readSourceNote(link.sourceId);
       } catch (error, stackTrace) {
-        await retain();
+        await retain(null);
         return MineOutcome.failure(
           t.card_source_review_draft_saved,
           error: error,
@@ -223,9 +222,10 @@ class SourceReviewSession extends ChangeNotifier {
       if (original == null) {
         return MineOutcome.failure(t.card_source_review_missing);
       }
-      final SourceReviewDraft saved = await retain();
+      final SourceReviewDraft saved = await retain(original);
       final Map<String, String> candidate = await repository
           .prepareSourceNoteFields(
+            original: original,
             rawPayloadJson: saved.mining!.rawPayloadJson,
             context: saved.mining!.context,
           );
@@ -255,33 +255,37 @@ class SourceReviewSession extends ChangeNotifier {
         return;
       }
       if (draft.peerUrl != null) {
-        final BaseAnkiRepository target = repository;
-        if (target is! RemoteMiningAnkiRepository) {
-          throw StateError('The draft belongs to a paired device');
-        }
         final String? pairingIdentity = draft.peerIdentity;
         if (pairingIdentity == null) {
           throw StateError('The saved draft has no verified pairing identity');
         }
-        await target.bindSourcePeer(
+        // 链不转发出处笔记时 [BaseAnkiRepository.bindSourcePeer] 明确抛错：草稿属于已配对设备。
+        await repository.bindSourcePeer(
           link.sourceId,
           draft.peerUrl!,
           pairingIdentity: pairingIdentity,
         );
-      } else if (draft.patch != null &&
-          repository is RemoteMiningAnkiRepository) {
-        throw StateError('The draft belongs to local Anki');
       }
-      if (draft.patch != null) {
-        final AnkiSourceNote current = await _readOriginal();
-        if (current.noteId != draft.patch!.original.noteId) {
+      final AnkiSourceNote current = await _readOriginal();
+      _requireDraftDevice(draft, current);
+      final SourceReviewPatchDraft? patch = draft.patch;
+      final SourceReviewMiningDraft? mining = draft.mining;
+      if (patch != null) {
+        if (current.noteId != patch.original.noteId) {
           throw StateError('The original note was replaced');
         }
         // Compare the current note to the saved candidate again. The user must
         // explicitly choose fields against the fresh snapshot before saving.
-        await _reviewFields(current, draft.patch!.fields);
-      } else if (draft.mining != null) {
-        await _reviewMining(draft.mining!);
+        await _reviewFields(current, patch.fields);
+      } else if (mining != null) {
+        // 草稿里的媒体已在保存时拷进草稿目录，原样交给链渲染；不重存草稿（重存会改写设备）。
+        final Map<String, String> candidate = await repository
+            .prepareSourceNoteFields(
+              original: current,
+              rawPayloadJson: mining.rawPayloadJson,
+              context: mining.context,
+            );
+        await _reviewFields(current, candidate);
       } else {
         throw StateError('Empty source draft');
       }

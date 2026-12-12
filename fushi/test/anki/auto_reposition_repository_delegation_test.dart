@@ -1,7 +1,12 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/source_corpus.dart';
 
 // `DelegatingAnkiRepository` 的委派完整性守卫。
 //
@@ -56,7 +61,6 @@ List<File> _dartFiles(Directory root) => root
 
 void main() {
   // 测试的工作目录是 `fushi/`。
-  final Directory appLib = Directory('lib');
   final Directory packagesDir = Directory(p.join('..', 'packages'));
   final File decoratorFile = File(
     p.join('lib', 'src', 'anki', 'delegating_anki_repository.dart'),
@@ -87,15 +91,17 @@ void main() {
     );
 
     // 枚举所有后端实现（含 app 侧的 AnkiMobile / RemoteMining）。
-    final List<File> candidates = <File>[
-      ..._dartFiles(appLib),
-      if (packagesDir.existsSync()) ..._dartFiles(packagesDir),
+    // (路径, 原文)：app 的 lib 走共享语料；packages 整层（含 example 等）保持原扫描面。
+    final List<(String, String)> candidates = <(String, String)>[
+      for (final SourceFile f in dartSourcesUnder('lib')) (f.path, f.text),
+      if (packagesDir.existsSync())
+        for (final File f in _dartFiles(packagesDir))
+          (f.path, f.readAsStringSync()),
     ];
     final Set<String> backendOverrides = <String>{};
     int backendCount = 0;
-    for (final File f in candidates) {
-      if (p.equals(f.path, decoratorFile.path)) continue;
-      final String src = f.readAsStringSync();
+    for (final (String path, String src) in candidates) {
+      if (p.equals(path, decoratorFile.path)) continue;
       if (!src.contains('extends BaseAnkiRepository')) continue;
       backendCount++;
       backendOverrides.addAll(_overriddenMembers(src));

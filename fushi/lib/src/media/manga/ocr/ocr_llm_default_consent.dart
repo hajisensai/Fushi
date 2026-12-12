@@ -36,7 +36,7 @@ Future<void> ensureMangaAiOcrDefaultDecided(
 }
 
 Future<void> _decide(BuildContext context, AppModel appModel) async {
-  if (appModel.mangaOcrAiMode.isNotEmpty) return;
+  if (appModel.prefsRepo.mangaOcrAiMode.isNotEmpty) return;
   final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
       .resolve(AiFeature.mangaOcr, appModel.prefsRepo.aiProviders);
   if (provider == null || !context.mounted) return;
@@ -68,7 +68,7 @@ Future<void> _decide(BuildContext context, AppModel appModel) async {
     ),
   );
   if (accepted == null) return;
-  await appModel.setMangaOcrAiMode(
+  await appModel.prefsRepo.setMangaOcrAiMode(
     (accepted ? MangaAiOcrMode.lowConfidence : MangaAiOcrMode.off).storageKey,
   );
 }

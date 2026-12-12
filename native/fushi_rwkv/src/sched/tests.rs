@@ -553,6 +553,18 @@ impl Rig {
                 w.bytes(&rows);
                 w.i64s(&vec![-1; indices.len()]);
             }
+            FX_QUERY_ROWS_AT => {
+                let _op = r.u32().unwrap();
+                let times = r.i64s().unwrap();
+                self.trace.push(format!("fx query_rows_at {times:?}"));
+                let mut rows = Vec::new();
+                for at in &times {
+                    for card in &self.world.query_cards {
+                        rows.extend_from_slice(&self.world.query_row(*card, *at));
+                    }
+                }
+                w.bytes(&rows);
+            }
             FX_INGESTING => {
                 w.bool(self.world.ingesting);
             }
@@ -673,6 +685,16 @@ impl Rig {
                     let score = (id - 100) as f32 * 0.25;
                     self.world.scores.insert(id, (versions[k], score));
                     w.f32(score);
+                }
+            }
+            BK_QUERY => {
+                let rows = r.bytes().unwrap();
+                self.trace.push(format!("bk query {}", rows.len() / ROW));
+                w.u32((rows.len() / ROW) as u32);
+                for (k, row) in rows.chunks_exact(ROW).enumerate() {
+                    let id = i64::from_le_bytes(row[..8].try_into().unwrap());
+                    // 卡与行序都进分数：结果的排列（时刻在外、卡在内）在断言里看得出来。
+                    w.f32((id - 100) as f32 * 0.25 + k as f32);
                 }
             }
             BK_REQUERY_SCORES => {
@@ -807,6 +829,34 @@ fn not_ready_never_scores_and_never_touches_the_backend() {
     assert_eq!(
         rig.take_trace().last().map(String::as_str),
         Some("done 4 [0.25, 0.5]")
+    );
+}
+
+/// 「此刻」打分（统计、检查器曲线）：几个时刻一条命令、一次对齐、向宿主要一次查询行、调一次 runtime，结果时刻在外、
+/// 卡在内（BUG-5999：曲线 49 个取样点原先各自一次往返）。不碰排队的分数表。
+#[test]
+fn current_scores_many_times_in_one_round_trip() {
+    let mut rig = Rig::ready_with("current-at", 500, &[("a", 1_000), ("b", 2_000)]);
+    let op = rig.command(|w| {
+        w.u8(5).u32(2).i64s(&[10_000, 20_000, 30_000]);
+    });
+    assert_eq!(
+        rig.take_trace(),
+        lines(&[
+            "fx revision",
+            "fx tail since=2 rows=false incremental=true",
+            "fx query_rows_at [10000, 20000, 30000]",
+            "bk query 6",
+            &format!("done {op} [0.25, 1.5, 2.25, 3.5, 4.25, 5.5]"),
+        ])
+    );
+    // 没有时刻：不取数、不调 runtime。
+    let op = rig.command(|w| {
+        w.u8(5).u32(2).i64s(&[]);
+    });
+    assert_eq!(
+        rig.take_trace(),
+        lines(&["fx revision", &format!("done {op} []")])
     );
 }
 
@@ -1060,7 +1110,7 @@ fn production_mode_owns_the_runtime_and_matches_direct_runtime_calls() {
 
     // 统计用的「此刻」打分走直接查询，同样逐位相同。
     rig.command(|w| {
-        w.u8(5).u32(2).i64(100_000_000);
+        w.u8(5).u32(2).i64s(&[100_000_000]);
     });
     let trace = rig.take_trace();
     assert_eq!(bits(&scores_of(&trace, 3)), bits(&first));

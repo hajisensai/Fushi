@@ -6,7 +6,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
@@ -15,6 +14,8 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/source_library/source_kind_ui.dart'
+    show sourceKindUiOfDbValue;
 import 'package:path/path.dart' as p;
 
 class VideoScrapeDiagnosticExportResult {
@@ -55,7 +56,8 @@ class VideoScrapeDiagnosticExporter {
     required String platform,
     DateTime? exportedAt,
   }) async {
-    if (source.transport != 'local' || source.mediaKind != 'video') {
+    if (source.transport != 'local' ||
+        sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true) {
       throw ArgumentError('Diagnostics require a local video source');
     }
     final String root = p.normalize(p.absolute(source.rootPath));
@@ -150,9 +152,12 @@ class VideoScrapeDiagnosticExporter {
         };
     final List<Map<String, Object?>> scrapeData = <Map<String, Object?>>[];
     for (final VideoBookRow book in books) {
-      final String? relative = _safeRelativePath(root, book.videoPath);
+      final String? relative = _safeRelativePath(
+        root,
+        rootRegistry.localPathOrEmpty(book.videoPath),
+      );
       final ParsedMediaName parsed = FilenameParser.parse(
-        p.basename(book.videoPath),
+        p.basename(storedPathNamingText(book.videoPath)),
       );
       final VideoScrapeMetaRow? meta = metaByUid[book.bookUid];
       scrapeData.add(<String, Object?>{
@@ -303,7 +308,7 @@ before posting it publicly.
     Map<String, String> textFiles,
     List<_NfoFile> nfoFiles,
   ) async {
-    await Isolate.run(() async {
+    await runIsolateWithRoots(() async {
       final ZipFileEncoder encoder = ZipFileEncoder()..create(outputPath);
       try {
         for (final MapEntry<String, String> entry in textFiles.entries) {

@@ -1,0 +1,14 @@
+## BUG-6011 · Windows 本机跑：视频本地文件 / 合集封面卡 / 合集 hero 三个测试按分隔符断言恒红（develop 既有）
+- **报告**：2026-12-10（集成 PR #5075 的 local_gate 发现：代数 40 的私有调度器不给别的机器派活，全量测试只能在本机 Windows 跑）
+- **真实性**：✅ develop 既有的测试缺陷，Windows 上必现。2026-12-10 在 origin/develop `3849946746` 的独立 worktree 里跑 `dart tool/heavy.dart --here -- flutter test test/media/video/video_local_files_test.dart test/pages/home_video_collection_cover_card_test.dart test/pages/collection_hero_scrape_meta_test.dart`，exit 1，`+40 -8`：
+  - `test/media/video/video_local_files_test.dart`「Windows：分隔符写法不同的同一集只留一条」：期望 `'D:/v/e1.mkv'`，实际得到 `D:\v\e1.mkv`。`StoredPath.external(...)` 经 `rootRegistry.localPathsOrEmpty`（`packages/fushi_engine/lib/media/video/video_local_files.dart:82` `playlistEntryPaths`）解析出来的是 Windows 原生分隔符，断言却还是旧的「原样返回」口径。
+  - `test/pages/home_video_collection_cover_card_test.dart`（`:260` 等，共 6 条）与 `test/pages/collection_hero_scrape_meta_test.dart`「BUG-3756 … hero build 零同步文件调用」：拿 `'${dir.path}/x.png'` 和 `FileImage.file.path` 比；封面路径经存储往返后成了 `dir\x.png`。部分用例还连带 `DatabaseWorkCancelledException(unregistered)`，因为前一条断言失败后没收尾。
+  - 同类，同一 develop worktree 另跑：`test/media/music/asr/music_asr_subtitle_test.dart` 三条（期望 `…\music\cd/image.flac`，实际 `…\music\cd\image.flac`），`+26 -3`；`test/media/music/music_video_auto_match_test.dart`「同一下载发布里的特典…来源搬家后照样找得到」`Bad state: No element`，`+9 -1`。两份都在集成分支 gate 批 6 / 8 里同样红。
+  - 同一 develop worktree 另跑 `test/media/video/metadata/video_metadata_image_provider_test.dart`「same-path overwrite evicts the 1280 / 640 detail-page decodes」：`backdrop` 期望 false 实际 true，`+5 -1`（是否同为分隔符问题未核，一并在 Windows 节点上查）。
+- **根因**：path-value-typed 改造（BUG-5812 ③）后，路径列一律经 `StoredPath` 往返，本机解析结果是平台原生写法；这几条测试仍按「写进去什么就读出什么」断言。CI 跑在 Linux 上，它们不红（video_local_files 那条在非 Windows 下直接 skip），所以一直没人发现。
+- **[x] ① 已修复** — `dc3a6001e6` + `dd74319a73`（集成分支 integ/batch-1209b）。只改测试，不改产品代码（原生分隔符才是对的）：
+  - 新增 `fushi/test/helpers/path_matchers.dart`：`samePath` / `samePaths` / `samePathSet`，按 `p.equals` 判路径等价（Windows 认分隔符写法与大小写，posix 上等同 `==`）。
+  - 断言改用它：`video_local_files_test`（分隔符去重那条）、`home_video_collection_cover_card_test`（`FileImage.file.path` 与成员封面回读 6 处、BUG-3756 的探测集合）、`collection_hero_scrape_meta_test`（BUG-3756 探测集合）。
+  - 按字符串查表 / 当缓存键的夹具改成原生写法（`p.normalize(p.join(...))` / `p.join`；这类没法用 matcher 比；不用 `p.joinAll` 展开列表，`scan_scope_declaration_guard_test` 追不到根）：`music_asr_subtitle_test` 的 `audio()`（`slotsOf(image)` 按路径查）、`music_video_auto_match_test` 的 `song`（`_PairEngine` 按字符串配对，`.single` 的 `No element` 就是没配上）、`video_metadata_image_provider_test` 的 `_writePng`（`evictLocalCoverCache` 按路径字符串驱逐，与展示用的原生键对不上，所以 `backdrop` 仍在缓存里——同一个分隔符根因）。
+- **[x] ② 已加自动化测试** — 就是上面这些测试本身。2026-12-10 本机 Windows 在集成分支 `dc3a6001e6` 上 `dart tool/heavy.dart --here -- flutter test <上述 6 个文件 + settings_stepper_row_label_width_test>` → exit 0，`+181`，0 失败（修前同批在 gate 里红）。
+- **备注**：gate 第 2 轮的 `settings_stepper_row_label_width_test`「suite load stalled」是整批负载下的装载卡死（dist_test 杀批重排），单跑绿，不是本 BUG。

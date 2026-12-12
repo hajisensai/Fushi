@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/reader_engine_sources.dart';
 
 /// BUG-682 / TODO-1367 回归守卫（源码扫描）：有声书音频跟随读过某张图时，必须真正
 /// 去掉该图的防剧透模糊遮罩（`blurred` 类），且揭开要持久（章节重载 / 布局切换不再
@@ -25,9 +26,10 @@ void main() {
   final String bridge = File(
     'lib/src/media/audiobook/audiobook_bridge.dart',
   ).readAsStringSync();
-  final String pagination = File(
-    'lib/src/reader/reader_pagination_scripts.dart',
-  ).readAsStringSync();
+  final String pagination = readReaderSources(
+    dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+    engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+  );
 
   int slice(String src, String startMarker) {
     final int i = src.indexOf(startMarker);
@@ -44,7 +46,7 @@ void main() {
       final String fn = bridge.substring(rbIdx, rbEnd);
       expect(
         fn,
-        contains("callHandler('onImageRevealed'"),
+        contains("fushiBridge.emit('onImageRevealed'"),
         reason:
             '音频揭遮罩须回传 onImageRevealed，与点击 / 手柄揭开同等持久，'
             '否则章节重载 / 布局切换重跑 _sharedInitImages 会重新遮罩（TODO-1289）',
@@ -123,7 +125,7 @@ void main() {
     // 暂停判据 __fushiImageBetween + onImageDetected 契约保持（跨图就发）。
     expect(
       bridge,
-      contains("callHandler('onImageDetected')"),
+      contains("fushiBridge.emit('onImageDetected')"),
       reason: '暂停判据须保留：跨图即通知 Dart 暂停',
     );
     final int betweenIdx = slice(bridge, '__fushiImageBetween = function');

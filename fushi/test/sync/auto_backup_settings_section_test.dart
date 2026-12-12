@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -111,7 +112,9 @@ AdaptiveSettingsSwitchRow _switchRow(WidgetTester tester, String key) =>
 /// 偏好往返、状态行文案。
 void main() {
   test('空偏好：每日、不指定时间、默认小集合、不带复习媒体、默认目录', () {
-    final AutoBackupSettings s = readAutoBackupSettings((String _) => null);
+    final AutoBackupSettings s = readAutoBackupSettings(
+      <T>(PrefKey<T> key) => key.defaultValue,
+    );
     expect(s.interval, AutoBackupInterval.daily);
     expect(s.enabled, isTrue);
     expect(s.preferredMinuteOfDay, isNull);
@@ -139,7 +142,7 @@ void main() {
       written,
     );
     final AutoBackupSettings read = readAutoBackupSettings(
-      (String key) => prefs[key],
+      <T>(PrefKey<T> key) => (prefs[key.name] as T?) ?? key.defaultValue,
     );
     expect(read, written);
     expect(read.categories, written.categories);
@@ -156,7 +159,7 @@ void main() {
       ),
     );
     final AutoBackupSettings cleared = readAutoBackupSettings(
-      (String key) => prefs[key],
+      <T>(PrefKey<T> key) => (prefs[key.name] as T?) ?? key.defaultValue,
     );
     expect(cleared.interval, AutoBackupInterval.off);
     expect(cleared.enabled, isFalse);
@@ -176,7 +179,9 @@ void main() {
       ),
     );
     expect(
-      readAutoBackupSettings((String key) => prefs[key]).categories,
+      readAutoBackupSettings(
+        <T>(PrefKey<T> key) => (prefs[key.name] as T?) ?? key.defaultValue,
+      ).categories,
       <BackupCategory>{BackupCategory.fonts},
     );
   });
@@ -277,7 +282,7 @@ void main() {
       const AutoBackupSettings(mirrorFolder: folder),
     );
     final AutoBackupSettings read = readAutoBackupSettings(
-      (String key) => prefs[key],
+      <T>(PrefKey<T> key) => (prefs[key.name] as T?) ?? key.defaultValue,
     );
     expect(read.mirrorFolder, folder);
     expect(read.effectiveMirrorFolder(supportsMirrorFolder: true), folder);
@@ -296,7 +301,9 @@ void main() {
       read.copyWith(mirrorFolder: () => null),
     );
     expect(
-      readAutoBackupSettings((String key) => prefs[key]).mirrorFolder,
+      readAutoBackupSettings(
+        <T>(PrefKey<T> key) => (prefs[key.name] as T?) ?? key.defaultValue,
+      ).mirrorFolder,
       isNull,
     );
     // 不把书签 / URI 原文写进状态文件：只用短标识。

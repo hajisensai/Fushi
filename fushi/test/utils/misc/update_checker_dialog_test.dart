@@ -9,11 +9,16 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/update_handoff.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
+import 'package:fushi/src/utils/misc/mac_update_handoff.dart';
+import 'package:fushi/src/utils/misc/platform_updater.dart';
 
 void main() {
   setUp(() {
     LocaleSettings.setLocale(AppLocale.en);
   });
+
+  Widget windowsHandoffDialog({required WindowsUpdateHandoffResult result}) =>
+      UpdateHandoffResultDialog(outcome: windowsHandoffOutcome(result));
 
   Widget buildApp(Widget child) {
     // 与生产 main.dart 同构：根上挂 LegacyDesignCompatibility，把 material_ui
@@ -313,7 +318,7 @@ void main() {
 
     await tester.pumpWidget(
       buildApp(
-        WindowsUpdateHandoffResultDialog(
+        windowsHandoffDialog(
           result: WindowsUpdateHandoffResult(
             status: WindowsUpdateHandoffStatus.installed,
             record: WindowsUpdateHandoffRecord(
@@ -369,7 +374,7 @@ void main() {
 
     final Future<void> dialogFuture = showAppDialog<void>(
       context: navigatorContext,
-      builder: (_) => WindowsUpdateHandoffResultDialog(
+      builder: (_) => windowsHandoffDialog(
         result: WindowsUpdateHandoffResult(
           status: WindowsUpdateHandoffStatus.installed,
           record: WindowsUpdateHandoffRecord(
@@ -402,7 +407,7 @@ void main() {
 
     await tester.pumpWidget(
       buildApp(
-        WindowsUpdateHandoffResultDialog(
+        windowsHandoffDialog(
           result: WindowsUpdateHandoffResult(
             status: WindowsUpdateHandoffStatus.incomplete,
             record: WindowsUpdateHandoffRecord(
@@ -507,7 +512,7 @@ void main() {
 
       await tester.pumpWidget(
         buildApp(
-          WindowsUpdateHandoffResultDialog(
+          windowsHandoffDialog(
             result: WindowsUpdateHandoffResult(
               status: WindowsUpdateHandoffStatus.incomplete,
               record: record,
@@ -539,7 +544,7 @@ void main() {
 
       await tester.pumpWidget(
         buildApp(
-          WindowsUpdateHandoffResultDialog(
+          windowsHandoffDialog(
             result: WindowsUpdateHandoffResult(
               status: WindowsUpdateHandoffStatus.launchFailed,
               record: WindowsUpdateHandoffRecord(
@@ -558,6 +563,43 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.textContaining('access denied'), findsOneWidget);
       expect(find.textContaining('restart Windows'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'mac handoff incomplete goes through the same dialog with the script '
+    'reason and a download action',
+    (WidgetTester tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 360);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        buildApp(
+          UpdateHandoffResultDialog(
+            outcome: macHandoffOutcome(
+              MacUpdateHandoffResult(
+                status: MacUpdateHandoffStatus.incomplete,
+                record: MacUpdateHandoffRecord(
+                  targetVersion: '9.9.9',
+                  targetAppPath: '/Applications/fushi.app',
+                  startedAt: DateTime.utc(2026, 6, 17, 10, 30),
+                ),
+                message: 'ditto failed: disk full',
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(t.update_install_incomplete_title), findsOneWidget);
+      expect(
+        find.text(t.update_mac_install_incomplete_message),
+        findsOneWidget,
+      );
+      expect(find.textContaining('disk full'), findsOneWidget);
+      expect(find.text(t.update_download), findsOneWidget);
     },
   );
 }

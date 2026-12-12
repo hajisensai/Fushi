@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/part_corpus_disk_guard.dart';
@@ -26,6 +28,16 @@ void main() {
     test('每个 part 的内容真的进了语料（不只是路径进了清单）', () {
       expectPartContentsInCorpus(
         manifest: readerFushiPageFiles(),
+        corpus: readReaderPageSource(),
+      );
+    });
+
+    test('引擎 JS 源码文件全部进了语料（引擎曾是 webview.part 里的字符串）', () {
+      final List<String> engine = readerEngineAssetFiles();
+      expect(engine, isNotEmpty);
+      expect(engine, contains('assets/reader_engine/install.js'));
+      expectPartContentsInCorpus(
+        manifest: engine,
         corpus: readReaderPageSource(),
       );
     });

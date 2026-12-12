@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/import/import_carrier.dart'
+import 'package:fushi_engine/media/import/import_carrier.dart'
     show kMangaCarrierFileExtensions;
 import 'package:fushi/src/media/import/import_surface_spec.dart'
     show importFormatLabels;

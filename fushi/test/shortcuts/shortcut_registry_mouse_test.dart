@@ -3,25 +3,29 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 void main() {
-  test('resolveMouse maps default middle button to seek action', () {
+  test('resolve(reader, mouse) maps default middle button to seek action', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
     expect(
-      reg.resolveMouse(1, scope: ShortcutScope.audiobook),
+      reg.resolve(ShortcutSurface.reader, MouseShortcutInput(1)),
       ShortcutAction.audiobookSeekToClickedSentence,
     );
   });
 
-  test('resolveMouse returns null for unbound button', () {
+  test('resolve(reader, mouse) returns null for unbound button', () {
     final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
-    expect(reg.resolveMouse(2, scope: ShortcutScope.audiobook), isNull);
+    expect(reg.resolve(ShortcutSurface.reader, MouseShortcutInput(4)), isNull);
   });
 
-  test('resolveMouse respects scope', () {
-    final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
-    expect(reg.resolveMouse(1, scope: ShortcutScope.reader), isNull);
-  });
+  test(
+    'resolve respects the surface plan (video never resolves audiobook)',
+    () {
+      final reg = FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
+      expect(reg.resolve(ShortcutSurface.video, MouseShortcutInput(1)), isNull);
+    },
+  );
 
   // BUG-1995：用户报「关闭词典快捷键，小说鼠标侧键可以，视频不行」。根因不是绑定
   // 解析错了，而是 video scope 从未开放鼠标通道——设置页连「添加鼠标按键」入口都
@@ -43,11 +47,11 @@ void main() {
     );
 
     expect(
-      reg.resolveMouse(3, scope: ShortcutScope.video),
+      reg.resolve(ShortcutSurface.video, MouseShortcutInput(3)),
       ShortcutAction.videoDismissDict,
     );
     // 未绑的按钮仍然无归属——开通道不等于「什么都接」。
-    expect(reg.resolveMouse(4, scope: ShortcutScope.video), isNull);
+    expect(reg.resolve(ShortcutSurface.video, MouseShortcutInput(4)), isNull);
   });
 
   test('BUG-1995: videoDismissDict 默认无绑定（不抢用户已有的键）', () {
@@ -88,15 +92,15 @@ void main() {
     );
     // 仍然可解析——这是「它是活的」最直接的证据。
     expect(
-      reg.resolveMouse(3, scope: ShortcutScope.video),
+      reg.resolve(ShortcutSurface.video, MouseShortcutInput(3)),
       ShortcutAction.videoTogglePlayPause,
     );
   });
 
-  // 同一件事的另一面：通道**关着**的 scope，其鼠标绑定照样解析得出来。
-  // 这条钉住「channels 只是设置页的录入门，不是派发门」这个契约本身——只要有人再想
-  // 拿「通道没开」推出「绑定是死的」，这里就会红。
-  test('BUG-1995: channels 不含 mouse 的 scope，已有鼠标绑定仍可解析', () {
+  // 同一件事的另一面：通道**关着**的 scope，其历史鼠标绑定留在注册表里（设置页仍
+  // 显示、可删），但分派计划不在关着的通道上解析它——通道开关与派发是同一份契约，
+  // 冲突检测也就不会为一条永不派发的绑定报冲突。
+  test('BUG-1995: channels 不含 mouse 的 scope，历史鼠标绑定保留但不派发', () {
     // 锚点几经辗转：home → globalExternal → gamepad。前两个都是因为**后来真的接上了
     // 鼠标解析入口**而被迫让位（home 是 BUG-1995 那轮，globalExternal 是 TODO-1066
     // 那轮——app 外查词的鼠标侧键触发走 native RawInput，通道随之打开）。
@@ -119,9 +123,14 @@ void main() {
     );
 
     expect(
-      reg.resolveMouse(4, scope: ShortcutScope.gamepad),
-      ShortcutAction.dpadUp,
-      reason: 'resolveMouse 不查 channels —— 通道开关管不着已存在的绑定能否派发',
+      reg.bindingsFor(ShortcutAction.dpadUp).mouseBindings,
+      contains(const MouseBinding(4)),
+      reason: '历史绑定不隐身：设置页还要能看见并删掉它',
+    );
+    expect(
+      reg.resolve(ShortcutSurface.appRoot, MouseShortcutInput(4)),
+      isNull,
+      reason: '通道关着 = 分派计划不在该通道上解析这一层',
     );
   });
 }

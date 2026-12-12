@@ -49,7 +49,7 @@ List<String> ledgerLoosenings({
       continue;
     }
     for (final String prefix in before.scope) {
-      if (after.scope.any(prefix.startsWith)) continue;
+      if (after.scope.any((String s) => placeCovers(s, prefix))) continue;
       if (!existsInHead(bare(prefix))) continue;
       problems.add('$rule: 作用域收窄，不再覆盖 $prefix');
     }

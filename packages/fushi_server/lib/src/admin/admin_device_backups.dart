@@ -9,25 +9,28 @@
 /// - `DELETE /api/admin/device-backups/<设备>/<id>`   删一份；
 /// - `DELETE /api/admin/device-backups/<设备>`        删这台设备的全部。
 ///
-/// 设备键 / id 不合格回 400（不回显值），不存在 / 不完整回 404；多出来的路径段不是这组路由。服务端自己从不
+/// 设备键 / id 不合格回 400（不回显值），不存在 / 不完整回 404；多出来的路径段 / 空段不是这组路由（404）。服务端自己从不
 /// 删这些副本（D13）：设备按自己的保留规则修剪它写的那些，别的只有管理员在这里删。
 ///
 /// 副本里是设备的整份数据库，所以这组端点只在 admin 面上，不进远端 AI 助手的操作目录（见 admin_ops.dart
 /// 「不描述」）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_server/src/admin/admin_context.dart';
+import 'package:fushi_server/src/admin/admin_endpoints.dart';
+import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:shelf/shelf.dart' as shelf;
 
-const String kAdminDeviceBackupsPath = '/api/admin/device-backups';
+export 'package:fushi_server/src/admin/admin_endpoints.dart'
+    show kAdminDeviceBackupsPath;
 
 /// 无头服务端互联 WebDAV 根下的同步根（`fushi-data/`）。互联服务在跑时用它实际的
 /// [FushiSyncServer.syncDataDir]；没在跑（关着 / 测试）就按同样的规则算
@@ -61,52 +64,64 @@ class AdminDeviceBackups {
     treeBytes: treeBytesSync,
   );
 
-  /// 不是这组路由（或方法不对）返回 null，交给 admin API 的兜底 404。
-  Future<shelf.Response?> route(String method, String path) async {
-    if (path == kAdminDeviceBackupsPath) {
-      return method == 'GET' ? _list() : null;
-    }
-    if (!path.startsWith('$kAdminDeviceBackupsPath/')) return null;
-    final List<String> raw = path
-        .substring(kAdminDeviceBackupsPath.length + 1)
-        .split('/');
-    if (raw.length > 2 || raw.any((String s) => s.isEmpty)) {
-      return _json(<String, Object?>{'error': 'not found'}, 404);
+  /// 把设备备份端点登记进 admin 路由表（声明见 admin_endpoints.dart）。
+  void register(AdminRouteTable t) {
+    t
+      ..json(AdminEndpoints.deviceBackups, AdminBody.none, (CtlCall c) => _list())
+      ..raw(AdminEndpoints.deviceBackupDownload, (
+        shelf.Request request,
+        Map<String, String> params,
+      ) async {
+        final _Target target = _parse(params['path']!);
+        if (target.reply != null) return adminResponse(target.reply!);
+        if (target.id == null) return adminResponse(_notFound);
+        return _download(_inbox, target.device!, target.id!);
+      })
+      ..json(AdminEndpoints.deviceBackupDelete, AdminBody.none, (
+        CtlCall c,
+      ) async {
+        final _Target target = _parse(c.params['path']!);
+        if (target.reply != null) return target.reply;
+        final DeviceBackupInbox inbox = _inbox;
+        final bool removed = target.id == null
+            ? await inbox.deleteDevice(target.device!)
+            : await inbox.deleteCopy(target.device!, target.id!);
+        if (!removed) return _deviceNotFound;
+        return const CtlReply(200, <String, Object?>{'ok': true});
+      });
+  }
+
+  /// `<设备键>[/<id>]` 的原文（未解码）→ 设备键与 id；空段 / 多余的段回 404（不是这组路由），
+  /// 解不出来或形状不合格回 400（不回显值）。
+  static _Target _parse(String raw) {
+    final List<String> parts = raw.split('/');
+    if (parts.length > 2 || parts.any((String s) => s.isEmpty)) {
+      return const _Target.reply(_notFound);
     }
     final List<String> segs = <String>[];
-    for (final String s in raw) {
+    for (final String s in parts) {
       try {
         segs.add(Uri.decodeComponent(s));
       } on ArgumentError {
-        return _invalid();
+        return const _Target.reply(_invalid);
       } on FormatException {
-        return _invalid();
+        return const _Target.reply(_invalid);
       }
     }
     final String device = segs.first;
     final String? id = segs.length > 1 ? segs[1] : null;
-    if (method == 'GET' && id == null) return null;
-    if (method != 'GET' && method != 'DELETE') return null;
     // 先按形状拒：解码后带 `/`、`..`、大写之类的一律不进 inbox（它也会再校验一遍）。
     if (!isDeviceBackupKey(device) ||
         (id != null && !isScheduledRestorePointId(id))) {
-      return _invalid();
+      return const _Target.reply(_invalid);
     }
-    final DeviceBackupInbox inbox = _inbox;
-    if (method == 'DELETE') {
-      final bool removed = id == null
-          ? await inbox.deleteDevice(device)
-          : await inbox.deleteCopy(device, id);
-      if (!removed) return _notFound();
-      return _json(const <String, Object?>{'ok': true});
-    }
-    return _download(inbox, device, id!);
+    return _Target(device, id);
   }
 
-  shelf.Response _list() {
+  CtlReply _list() {
     final DeviceBackupInbox inbox = _inbox;
     final String dataDir = p.normalize(p.absolute(ctx.config.dataDir));
-    return _json(<String, Object?>{
+    return CtlReply(200, <String, Object?>{
       // 相对数据目录（不回绝对路径）；不在数据目录下就不给。
       if (p.isWithin(dataDir, inbox.root))
         'root': p.split(p.relative(inbox.root, from: dataDir)).join('/'),
@@ -119,13 +134,13 @@ class AdminDeviceBackups {
   shelf.Response _download(DeviceBackupInbox inbox, String device, String id) {
     final ReceivedDeviceBackup? copy = inbox.find(device, id);
     final String? archive = copy?.point.archivePath;
-    if (copy == null || archive == null) return _notFound();
+    if (copy == null || archive == null) return adminResponse(_deviceNotFound);
     final File file = File(archive);
     final int length;
     try {
       length = file.lengthSync();
     } on FileSystemException {
-      return _notFound();
+      return adminResponse(_deviceNotFound);
     }
     final String name = deviceBackupFileNamePart(copy.point.deviceName ?? '');
     final String fileName = 'fushi-${name.isEmpty ? device : name}-$id.zip';
@@ -141,17 +156,27 @@ class AdminDeviceBackups {
   }
 }
 
-shelf.Response _invalid() =>
-    _json(<String, Object?>{'error': 'invalid device backup name'}, 400);
+/// 解析结果：设备键 + 可选的 id，或者直接要回的错误。
+class _Target {
+  const _Target(this.device, this.id) : reply = null;
+  const _Target.reply(CtlReply this.reply) : device = null, id = null;
 
-shelf.Response _notFound() =>
-    _json(<String, Object?>{'error': 'device backup not found'}, 404);
+  final String? device;
+  final String? id;
+  final CtlReply? reply;
+}
 
-shelf.Response _json(Map<String, Object?> body, [int status = 200]) =>
-    shelf.Response(
-      status,
-      body: jsonEncode(body),
-      headers: const <String, String>{
-        'Content-Type': 'application/json; charset=utf-8',
-      },
-    );
+/// 不合格的设备键 / id（不回显值）。
+const CtlReply _invalid = CtlReply(400, <String, Object?>{
+  'error': 'invalid device backup name',
+});
+
+/// 空段 / 多余的段：不是这组路由，与路由表的兜底同为 404。
+const CtlReply _notFound = CtlReply(404, <String, Object?>{
+  'error': 'not found',
+});
+
+/// 形状合格但收件箱里没有（或不完整）。
+const CtlReply _deviceNotFound = CtlReply(404, <String, Object?>{
+  'error': 'device backup not found',
+});

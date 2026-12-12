@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AdaptiveNavItem;
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
-    show FushiSpring, fushiExpressiveMotionEnabled;
+    show FushiSpring;
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show fushiMotionEnabled;
 
 /// M3 Expressive「expressive」动效方案的 default spatial 弹簧（刚度 380、
 /// 阻尼比 0.8）：导航指示器选中时带一点回弹地展开、选中形状由圆变形，侧栏与
@@ -71,7 +73,7 @@ class _NavMorphShapeState extends State<NavMorphShape>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _motion = fushiExpressiveMotionEnabled(context);
+    _motion = fushiMotionEnabled(context);
     _sync(initial: true);
   }
 

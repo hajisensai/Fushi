@@ -1,17 +1,25 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentFileEntry, TorrentSnapshot;
+    show TorrentFileEntry, TorrentPhase, TorrentSnapshot;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadJobDetails, VideoDownloadLiveDataAbsence;
+import 'package:fushi_engine/sync/downloads/host_download_host.dart'
+    show
+        HostDownloadAddRequest,
+        downloadJobDetailsToWire,
+        hostDownloadAddRequestOf,
+        magnetDisplayName;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:fushi/src/media/discovery/direct_link_download.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
+import 'package:fushi/src/ops/ctl_download_job_routes.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/sync/backup_service.dart';
@@ -52,9 +60,16 @@ class _UnusedRef implements WidgetRef {
 }
 
 void main() {
-  final List<CtlRoute> routes = buildDataCtlRoutes(
-    OpContext(ref: _UnusedRef(), focusMainWindow: () async {}),
+  final OpContext context = OpContext(
+    ref: _UnusedRef(),
+    focusMainWindow: () async {},
   );
+  // data 域的手写路由 + 下载任务操作（声明在 fushi_cli 的 DownloadOps，实现是 engine
+  // 的同一份，见 ctl_download_job_routes.dart）。
+  final List<CtlRoute> routes = <CtlRoute>[
+    ...buildDataCtlRoutes(context),
+    for (final FushiOp op in buildDownloadJobOps(context)) op.route,
+  ];
 
   group('路由表', () {
     test('全部在 /api/admin/ 下，method + path 不重复', () {
@@ -97,6 +112,7 @@ void main() {
         ('POST', '/api/admin/downloads/j1/resume'),
         ('POST', '/api/admin/downloads/j1/priority'),
         ('GET', '/api/admin/downloads/j%2F1/details'),
+        ('GET', '/api/admin/downloads/j1/subtitles'),
         ('GET', '/api/admin/download-targets'),
         ('POST', '/api/admin/peers/pair-link'),
         ('DELETE', '/api/admin/peers/pair-link'),
@@ -104,15 +120,6 @@ void main() {
         ('DELETE', '/api/admin/peers/hosts/https%3A%2F%2Fh%3A7000'),
         ('POST', '/api/admin/storage/migrate'),
         ('GET', '/api/admin/storage/migrate'),
-        // 订阅（`sub`）：与订阅页按钮同一份 AppSubscriptionHost。
-        ('GET', '/api/admin/subscriptions'),
-        ('GET', '/api/admin/subscriptions/video-discovery-1'),
-        ('GET', '/api/admin/subscriptions/s1/items'),
-        ('POST', '/api/admin/subscriptions/check'),
-        ('POST', '/api/admin/subscriptions/s1/check'),
-        ('POST', '/api/admin/subscriptions/s1/enable'),
-        ('PUT', '/api/admin/subscriptions/s1'),
-        ('DELETE', '/api/admin/subscriptions/s1'),
       ];
       for (final (String method, String path) in calls) {
         final List<CtlRoute> hits = <CtlRoute>[
@@ -121,42 +128,6 @@ void main() {
         ];
         expect(hits, hasLength(1), reason: '$method $path');
       }
-    });
-
-    test('订阅：删除缺 confirm、启停缺 enabled 都 400，不碰 app', () async {
-      Future<void> expect400(String method, String pattern, CtlCall call) =>
-          expectLater(
-            routes
-                .firstWhere(
-                  (CtlRoute r) => r.pattern == pattern && r.method == method,
-                )
-                .handler(call),
-            throwsA(
-              isA<CtlFailure>().having(
-                (CtlFailure f) => f.status,
-                'status',
-                400,
-              ),
-            ),
-          );
-      await expect400(
-        'DELETE',
-        '/api/admin/subscriptions/:id',
-        const CtlCall(
-          method: 'DELETE',
-          path: '/api/admin/subscriptions/s1',
-          params: <String, String>{'id': 's1'},
-        ),
-      );
-      await expect400(
-        'POST',
-        '/api/admin/subscriptions/:id/enable',
-        const CtlCall(
-          method: 'POST',
-          path: '/api/admin/subscriptions/s1/enable',
-          params: <String, String>{'id': 's1'},
-        ),
-      );
     });
 
     test('媒体服务器 id 路径参数按段解码', () {
@@ -174,7 +145,7 @@ void main() {
         (CtlRoute r) => r.pattern == '/api/admin/backups/restore',
       );
       await expectLater(
-        restore.handler(
+        restore.invoke(
           const CtlCall(
             method: 'POST',
             path: '/api/admin/backups/restore',
@@ -195,7 +166,7 @@ void main() {
               .firstWhere(
                 (CtlRoute r) => r.pattern == pattern && r.method == 'POST',
               )
-              .handler(CtlCall(method: 'POST', path: pattern, body: body)),
+              .invoke(CtlCall(method: 'POST', path: pattern, body: body)),
           throwsA(
             isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', 400),
           ),
@@ -222,7 +193,7 @@ void main() {
             .firstWhere(
               (CtlRoute r) => r.pattern == pattern && r.method == 'POST',
             )
-            .handler(
+            .invoke(
               CtlCall(method: 'POST', path: pattern, body: <String, Object?>{}),
             ),
         throwsA(
@@ -267,7 +238,7 @@ void main() {
           (CtlRoute r) => r.pattern == pattern && r.method == 'DELETE',
         );
         await expectLater(
-          r.handler(
+          r.invoke(
             CtlCall(method: 'DELETE', path: path, params: r.match(path)!),
           ),
           throwsA(
@@ -279,35 +250,32 @@ void main() {
   });
 
   group('下载第二轮：参数解析', () {
-    test('splitDownloadKind：movie / tv 是视频，其余按域，未知 400', () {
-      expect(splitDownloadKind(null), (
-        mediaKind: 'movie',
-        discoveryKind: null,
-      ));
-      expect(splitDownloadKind('tv'), (mediaKind: 'tv', discoveryKind: null));
-      expect(splitDownloadKind('game'), (
-        mediaKind: 'movie',
-        discoveryKind: 'game',
-      ));
-      expect(() => splitDownloadKind('anime'), throwsA(isA<CtlFailure>()));
-    });
-
-    test('parseDownloadFileIndexes / parseDownloadPriority', () {
-      expect(parseDownloadFileIndexes(const <String>[]), isNull);
-      expect(parseDownloadFileIndexes(const <String>['0, 2', '5']), <int>[
-        0,
-        2,
-        5,
-      ]);
-      expect(
-        () => parseDownloadFileIndexes(const <String>['-1']),
-        throwsA(isA<CtlFailure>()),
+    test('新建字段：mediaKind 给发现页类型 = 按域入库的非视频任务；目标库单独带', () {
+      final HostDownloadAddRequest request = hostDownloadAddRequestOf(
+        <String, Object?>{
+          'magnet': 'magnet:?xt=urn:btih:abc&dn=Game',
+          'mediaKind': 'game',
+        },
       );
-      expect(parseDownloadPriority('high'), 1);
-      expect(parseDownloadPriority('normal'), 0);
-      expect(parseDownloadPriority('low'), -1);
-      expect(parseDownloadPriority('9'), 9);
-      expect(() => parseDownloadPriority('top'), throwsA(isA<CtlFailure>()));
+      expect(request.mediaKind, 'movie');
+      expect(request.discoveryKind, 'game');
+      final HostDownloadAddRequest video = hostDownloadAddRequestOf(
+        <String, Object?>{
+          'magnet': 'magnet:?xt=urn:btih:abc&dn=Show',
+          'mediaKind': 'tv',
+          'source': 7,
+        },
+      );
+      expect(video.mediaKind, 'tv');
+      expect(video.discoveryKind, isNull);
+      expect(video.targetSourceId, 7);
+      expect(
+        () => hostDownloadAddRequestOf(<String, Object?>{
+          'magnet': 'magnet:?xt=urn:btih:abc&dn=X',
+          'mediaKind': 'anime',
+        }),
+        throwsFormatException,
+      );
     });
 
     test('matchDownloadHost：hostId 认整台 host 的任一地址，其次地址、设备名', () {
@@ -322,10 +290,11 @@ void main() {
         deviceName: 'NAS',
         backend: 'qbittorrent',
       );
-      const List<FushiClientUrl> paired = <FushiClientUrl>[
-        FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
-        FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
-      ];
+      final HostIdentityBook<FushiClientUrl> paired =
+          HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[
+            FushiClientUrl(url: 'https://[fd00::2]:7000', hostId: 'h-pc'),
+            FushiClientUrl(url: 'https://10.0.0.9:7000', hostId: 'h-nas'),
+          ]);
       final List<HostDownloadTarget> targets = <HostDownloadTarget>[pc, nas];
       expect(matchDownloadHost(targets, paired, 'h-pc'), same(pc));
       expect(matchDownloadHost(targets, paired, 'h-nas'), same(nas));
@@ -376,13 +345,13 @@ void main() {
     });
 
     test('downloadJobDetailsToWire：文件清单与位置', () {
-      final Map<String, Object?> wire = downloadJobDetailsToWire(
-        const VideoDownloadJobDetails(
+      final Map<String, Object?> wire = downloadJobDetailsToWire((
+        details: const VideoDownloadJobDetails(
           snapshot: TorrentSnapshot(
             hash: 'abc',
             name: 'Show',
             progress: 0.5,
-            state: 'downloading',
+            phase: TorrentPhase.downloading,
             savePath: '/dl',
             contentPath: '/dl/Show',
             amountLeft: 5,
@@ -393,7 +362,7 @@ void main() {
           liveDataAbsence: VideoDownloadLiveDataAbsence.notHandedOff,
         ),
         location: '/dl/Show',
-      );
+      ));
       expect(wire['liveData'], 'notHandedOff');
       expect(wire['location'], '/dl/Show');
       expect((wire['files']! as List<Object?>).single, <String, Object?>{
@@ -402,6 +371,31 @@ void main() {
         'bytes': 10,
         'progress': 1.0,
       });
+    });
+
+    test('downloadJobDetailsToWire：无实时快照的已完成任务，旧 state 键不为空', () {
+      // buildPersistedVideoDownloadJobDetails 的形状：phase 由持久化阶段推出，
+      // 没有后端原词。
+      final Map<String, Object?> wire = downloadJobDetailsToWire((
+        details: const VideoDownloadJobDetails(
+          snapshot: TorrentSnapshot(
+            hash: 'abc',
+            name: 'Show',
+            progress: 1,
+            phase: TorrentPhase.finished,
+            savePath: '/dl',
+            contentPath: '/dl/Show',
+            amountLeft: 0,
+          ),
+          files: <TorrentFileEntry>[],
+          liveDataAbsence: VideoDownloadLiveDataAbsence.backendOffline,
+        ),
+        location: null,
+      ));
+      final Map<String, Object?> torrent =
+          wire['torrent']! as Map<String, Object?>;
+      expect(torrent['phase'], 'finished');
+      expect(torrent['state'], 'finished');
     });
   });
 
@@ -446,7 +440,6 @@ void main() {
         withoutInterconnectHost(
           urls,
           url: 'https://[fd00::2]:7000',
-          hostId: 'h1',
         ).map((FushiClientUrl u) => u.url),
         <String>['http://legacy:7000'],
       );
@@ -457,6 +450,87 @@ void main() {
         ).map((FushiClientUrl u) => u.url),
         <String>['https://10.0.0.2:7000', 'https://[fd00::2]:7000'],
       );
+    });
+
+    test('withoutInterconnectHost：显式 hostId 时那一行已不在也照删同一 hostId 的其余地址', () {
+      // 控制通道先 resolveForgetHost 解析出 learned 地址那一行的 hostId，写入前那一行被
+      // 后台地址学习删掉：仍按解析出的 hostId 删整台。
+      final List<FushiClientUrl> withoutLearned = <FushiClientUrl>[
+        for (final FushiClientUrl u in urls)
+          if (u.url != 'https://[fd00::2]:7000') u,
+      ];
+      expect(
+        withoutInterconnectHost(
+          withoutLearned,
+          url: 'https://[fd00::2]:7000',
+          hostId: 'h1',
+        ).map((FushiClientUrl u) => u.url),
+        <String>['http://legacy:7000'],
+      );
+    });
+
+    // 批 3 B5 复审 / pr4751a：删除粒度是「行上记的 hostId」。认领不在读时算，由配对
+    // 列表写口实体化成行上 hostId（[materializeHostClaims]）：实体化之前的手输老地址
+    // （失效的 DDNS 别名）只删它自己、删 h1 也不连带它；实体化之后它就是 h1 的一行，
+    // 删 h1 一起删。
+    group('有证据的手输老地址', () {
+      const List<FushiClientUrl> claimed = <FushiClientUrl>[
+        FushiClientUrl(
+          url: 'http://10.0.0.2:7000',
+          hostId: 'h1',
+          token: 'T',
+          deviceName: 'PC',
+        ),
+        FushiClientUrl(url: 'http://dead-ddns:7000', token: 'T'),
+      ];
+
+      List<FushiClientUrl> materialized() => materializeHostClaims(
+        claimed,
+        withHostId: (FushiClientUrl row, String hostId) =>
+            row.copyWith(hostId: hostId),
+      );
+
+      test('前提：读时不认领；写口实体化后老地址行上记 h1', () {
+        final HostIdentityBook<FushiClientUrl> book =
+            HostIdentityBook<FushiClientUrl>(claimed);
+        expect(book.identityOf(claimed[1]), isA<CredentialScopeIdentity>());
+        expect(materialized()[1].hostId, 'h1');
+      });
+
+      test('实体化之后：删 h1 连同被认领的老地址一起删', () {
+        expect(
+          withoutInterconnectHost(materialized(), url: 'http://10.0.0.2:7000'),
+          isEmpty,
+        );
+      });
+
+      test('实体化之前：删老地址只删那一行', () {
+        expect(
+          withoutInterconnectHost(
+            claimed,
+            url: 'http://dead-ddns:7000',
+          ).map((FushiClientUrl u) => u.url),
+          <String>['http://10.0.0.2:7000'],
+        );
+        expect(resolveForgetHost(claimed, 'http://dead-ddns:7000'), (
+          url: 'http://dead-ddns:7000',
+          hostId: null,
+        ));
+      });
+
+      test('实体化之前：删 h1 的行不连带删老地址', () {
+        expect(
+          withoutInterconnectHost(
+            claimed,
+            url: 'http://10.0.0.2:7000',
+          ).map((FushiClientUrl u) => u.url),
+          <String>['http://dead-ddns:7000'],
+        );
+        expect(resolveForgetHost(claimed, 'h1'), (
+          url: 'http://10.0.0.2:7000',
+          hostId: 'h1',
+        ));
+      });
     });
   });
 
@@ -479,21 +553,13 @@ void main() {
     test('syncChannelToWire 出通道名与后端名，不出后端实例', () {
       expect(
         syncChannelToWire(
-          SyncChannel(
-            _NoBackend(),
-            type: SyncBackendType.webDav,
-            isInterconnect: false,
-          ),
+          SyncChannel(_NoBackend(), type: SyncBackendType.webDav),
         ),
         <String, Object?>{'id': 'cloud', 'backend': 'webDav'},
       );
       expect(
         syncChannelToWire(
-          SyncChannel(
-            _NoBackend(),
-            type: SyncBackendType.fushiServer,
-            isInterconnect: true,
-          ),
+          SyncChannel(_NoBackend(), type: SyncBackendType.fushiServer),
         )['id'],
         'interconnect',
       );
@@ -783,7 +849,7 @@ void main() {
       );
     });
 
-    test('classifyDownloadTarget / magnetTaskTitle', () {
+    test('classifyDownloadTarget / magnetDisplayName', () {
       expect(
         classifyDownloadTarget('magnet:?xt=urn:btih:abc'),
         CtlDownloadTargetKind.magnet,
@@ -801,11 +867,10 @@ void main() {
         throwsA(isA<CtlFailure>()),
       );
       expect(
-        magnetTaskTitle('magnet:?xt=urn:btih:a&dn=Foo%20Bar', null),
+        magnetDisplayName('magnet:?xt=urn:btih:a&dn=Foo%20Bar'),
         'Foo Bar',
       );
-      expect(magnetTaskTitle('magnet:?xt=urn:btih:a&dn=Foo', ' T '), 'T');
-      expect(magnetTaskTitle('magnet:?xt=urn:btih:a', null), isNull);
+      expect(magnetDisplayName('magnet:?xt=urn:btih:a'), isNull);
     });
 
     test('resolveMediaServerConfig：序号或 sourceId，找不到 404', () {

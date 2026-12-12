@@ -6,7 +6,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -14,7 +14,6 @@ import 'package:flutter/services.dart';
 
 import 'package:fushi_engine/epub/epub_book.dart'
     show EpubImageRef, kEpubCoverChapterIndex;
-import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
@@ -30,7 +29,6 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -38,12 +36,14 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 某一卷的插图表 + 文件解析（兄弟卷由页面层在 isolate 解析后提供）。
 class ReaderGalleryVolumeImages {
@@ -449,7 +449,8 @@ const double _kMarkerHeight = 32;
 /// 同合集卷切换（BUG-2521）：头部卷 chip 行只换网格数据源，不切书；兄弟卷没有
 /// 「当前阅读位置」，也不参与解锁判据（全视为已解锁），跳转 / 看大图带卷号走
 /// [ReaderGalleryVolumeSwitch] 的回调。
-class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
+class _ReaderGalleryPageState extends State<ReaderGalleryPage>
+    with StateResourceScope<ReaderGalleryPage> {
   final ScrollController _scrollController = ScrollController();
   final FocusNode _focusNode = FocusNode(debugLabel: 'reader-gallery');
   final Set<String> _revealedHere = <String>{};
@@ -634,7 +635,7 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
   void initState() {
     super.initState();
     _probeAspects();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       _autoScrolledTo = _scrollToCurrentPosition(animate: false);
     });
@@ -667,7 +668,7 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
     }
     if (pathBySrc.isEmpty) return;
     unawaited(
-      compute(
+      computeWithRoots(
         probeIllustrationSizes,
         pathBySrc.values.toList(growable: false),
       ).then<void>(
@@ -721,7 +722,7 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
     if (animate) {
       _scrollController.animateTo(
         target,
-        duration: FushiMotion.medium,
+        duration: fushiMotionDuration(context, FushiMotion.medium),
         curve: FushiSpringCurve.effects,
       );
     } else {
@@ -891,75 +892,68 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
     }
   }
 
-  /// 长按（桌面右键）卡片的动作菜单：跳到正文对应位置，外加这张图当前那一个方向的
-  /// 遮罩动作——锁着给「仍要查看」，已揭开且撤销后会重新遮住的给「恢复遮罩」。
+  /// 卡片的动作菜单：跳到正文对应位置，外加这张图当前那一个方向的遮罩动作——锁着
+  /// 给「仍要查看」，已揭开且撤销后会重新遮住的给「恢复遮罩」。
   ///
   /// 网格里点一下的语义是「看这张图」，跳转与遮罩开关都不该抢那一下；反过来，跳转
   /// 此前只在全屏查看器的顶栏有，锁着的图根本进不去查看器，于是那些图没有任何跳转
   /// 入口——菜单挂在卡片上正是为了补上这一半。
+  ///
+  /// 容器交给 [showFushiActionMenu]：桌面右键在指针处弹统一右键菜单，长按 / 菜单键 /
+  /// 手柄走面板。此前右键也弹屏幕居中的面板，与查看器里、书里的右键菜单长得不一样
+  /// （反馈 FE1HAf43Nb）。
   Future<void> _showCardMenu(EpubImageRef ref) async {
     setState(() => _focusedSrc = ref.src);
     final bool locked = _isLocked(ref);
-    final bool canRelock = _canRelock(ref);
     // 已解锁的图才给「保存图片」：遮罩中的图存出去等于绕过防剧透。
     final File? saveFile = locked ? null : _fileFor(ref);
-    await adaptiveModalSheet<void>(
-      context: context,
-      builder: (BuildContext sheetContext) => FushiModalSheetFrame(
-        title: _sectionLabelOf(ref),
-        subtitle: locked ? _lockedHint(ref) : null,
-        leadingIcon: Icons.image_outlined,
-        body: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiListItem(
-              key: const ValueKey<String>('fushi_gallery_menu_jump'),
-              focusId: const FushiFocusId('fushi_gallery_menu_jump'),
-              autofocus: true,
-              leading: const FushiIcon(Icons.my_location_outlined),
-              title: Text(t.reader_gallery_jump),
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _jumpTo(ref);
-              },
-            ),
-            if (locked)
-              FushiListItem(
-                key: const ValueKey<String>('fushi_gallery_menu_reveal'),
-                focusId: const FushiFocusId('fushi_gallery_menu_reveal'),
-                leading: const FushiIcon(Icons.visibility_outlined),
-                title: Text(t.reader_gallery_locked_reveal),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _reveal(ref);
-                },
-              ),
-            if (saveFile != null)
-              FushiListItem(
-                key: const ValueKey<String>('fushi_gallery_menu_save'),
-                focusId: const FushiFocusId('fushi_gallery_menu_save'),
-                leading: const FushiIcon(FushiIcons.download),
-                title: Text(t.reader_image_save),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  unawaited(runImageAction(ImageAction.save, saveFile));
-                },
-              ),
-            if (canRelock)
-              FushiListItem(
-                key: const ValueKey<String>('fushi_gallery_menu_relock'),
-                focusId: const FushiFocusId('fushi_gallery_menu_relock'),
-                leading: const FushiIcon(Icons.visibility_off_outlined),
-                title: Text(t.reader_gallery_relock),
-                onTap: () {
-                  Navigator.of(sheetContext).pop();
-                  _relock(ref);
-                },
-              ),
-          ],
-        ),
-      ),
+    FushiMenuAction<VoidCallback> action(
+      String id,
+      IconData icon,
+      String label,
+      VoidCallback run,
+    ) => FushiMenuAction<VoidCallback>(
+      key: ValueKey<String>('fushi_gallery_menu_$id'),
+      value: run,
+      icon: icon,
+      label: label,
     );
+    final VoidCallback? picked = await showFushiActionMenu<VoidCallback>(
+      context: context,
+      title: _sectionLabelOf(ref),
+      subtitle: locked ? _lockedHint(ref) : null,
+      leadingIcon: Icons.image_outlined,
+      actions: <FushiMenuAction<VoidCallback>>[
+        action(
+          'jump',
+          Icons.my_location_outlined,
+          t.reader_gallery_jump,
+          () => _jumpTo(ref),
+        ),
+        if (locked)
+          action(
+            'reveal',
+            Icons.visibility_outlined,
+            t.reader_gallery_locked_reveal,
+            () => _reveal(ref),
+          ),
+        if (saveFile != null)
+          action(
+            'save',
+            FushiIcons.download,
+            t.reader_image_save,
+            () => unawaited(runImageAction(ImageAction.save, saveFile)),
+          ),
+        if (_canRelock(ref))
+          action(
+            'relock',
+            Icons.visibility_off_outlined,
+            t.reader_gallery_relock,
+            () => _relock(ref),
+          ),
+      ],
+    );
+    picked?.call();
     // 菜单 / 弹窗吃掉焦点后必须还回来：不还，用键盘或手柄选完一项，网格的方向键
     // 就再也不响应了（焦点停在已经销毁的 sheet 子树上），表现是「菜单用一次，
     // 键盘导航就废了」。指针用户看不见这个坑，正因为如此它更容易漏。
@@ -1006,6 +1000,9 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
       _viewerIndex = index;
       _viewerHover = false;
     });
+    // 网格层随查看器打开退出焦点树（见 build 里的 ExcludeFocus）；焦点若在某张卡上
+    // （方向键 / 手柄走过去再确认），显式交回页面根节点，查看器的方向键 / Esc 由它接。
+    _focusNode.requestFocus();
     _precacheNeighbours(index);
   }
 
@@ -1240,14 +1237,22 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage> {
             // 于是 iOS 上顶栏（过滤 / 定位 / 关闭）整条压在状态栏与灵动岛底下，
             // 点不到。顶 / 左 / 右交给 SafeArea，底部沿用页面通行的
             // [withBottomSafeInset]（网格自己补），不在这里吃掉一整条。
-            SafeArea(
-              bottom: false,
-              child: Column(
-                children: <Widget>[
-                  _buildHeader(tokens, unlocked.length),
-                  if (widget.volumeSwitch != null) _buildVolumeChips(),
-                  Expanded(child: _buildBody(tokens)),
-                ],
+            // 查看器开着时它整页盖在网格上，网格这一层必须退出焦点树：方向导航引擎
+            // 在当前焦点作用域的**所有**可聚焦叶子上做几何选择（focus-ownership.md
+            // 「方向导航引擎的候选集」），被盖住的卡片仍会被走到，焦点框画在查看器
+            // 右侧的空白处——「虚空焦点」（反馈 8igm9GDbRo）。查看器的键（方向 / Esc）
+            // 由外层 [_focusNode] 接，不在这一层里。
+            ExcludeFocus(
+              excluding: viewerRef != null,
+              child: SafeArea(
+                bottom: false,
+                child: Column(
+                  children: <Widget>[
+                    _buildHeader(tokens, unlocked.length),
+                    if (widget.volumeSwitch != null) _buildVolumeChips(),
+                    Expanded(child: _buildBody(tokens)),
+                  ],
+                ),
               ),
             ),
             if (viewerRef != null)

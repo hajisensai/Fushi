@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'shallow_fetch_guard.dart' hide main;
+import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/tests_for_changes.dart'
     show extractDeclaredTriggerGlobs, globToRegExp;
 import '../helpers/scan_scale.dart';
@@ -706,12 +707,25 @@ for cmd in (
           : yml.substring(start, start + 1 + next.start);
       expect(job, contains('run: dart $guardSource\n'));
       for (final String escape in <String>[
-        'if:',
         'continue-on-error',
         '|| true',
         'needs:',
       ]) {
         expect(job, isNot(contains(escape)), reason: 'job 里不许有 $escape');
+      }
+      // 条件按解析结果看：每步都要显式写状态函数（ci_step_independence 规则 1），
+      // `success()` 只管 job 内先后、不挑场景；job 级 if 与步骤的选择条件都不许有。
+      final CiJob parsed = parseCiWorkflow(
+        'history-guard.yml',
+        yml,
+      ).jobs.singleWhere((CiJob j) => j.id == 'no-shallow-fetch');
+      expect(parsed.condition, isNull, reason: 'job 级不许有 if');
+      for (final CiStep step in parsed.sequence) {
+        expect(
+          step.selection,
+          isNull,
+          reason: '「${step.name}」的 if 带了选择条件（${step.condition}）',
+        );
       }
     });
 

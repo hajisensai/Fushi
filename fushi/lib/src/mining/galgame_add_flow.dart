@@ -131,13 +131,15 @@ Future<void> _autoCoverSilently(
   GalgameRepository repo,
   GalgameEntry game,
 ) async {
-  final ResolvedGameCover? resolved = await autoResolveGameCover(
-    gameId: game.id,
-    gameName: game.displayName,
-    exePath: game.exePath,
-    workdir: game.workdir,
-  );
-  if (resolved == null) return;
-  if (repo.byId(game.id) == null) return;
-  await repo.setCoverPath(game.id, resolved.path);
+  await repo.replaceCover(game.id, () async {
+    final ResolvedGameCover? resolved = await autoResolveGameCover(
+      gameId: game.id,
+      gameName: game.displayName,
+      exePath: game.exePath,
+      workdir: game.workdir,
+    );
+    return resolved == null
+        ? null
+        : (path: resolved.path, origin: resolved.origin);
+  });
 }

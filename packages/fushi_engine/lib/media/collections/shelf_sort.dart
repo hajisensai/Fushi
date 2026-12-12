@@ -4,6 +4,8 @@
 /// （书架=最近阅读=历史序，视频=最近观看=watch-stats）。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
+
 /// 库页排序方式。`.name` 即偏好持久化值（shelf_sort_mode / video_sort_mode）。
 enum ShelfSortMode {
   /// 最近（默认）：书架=最近阅读（`reader_positions.updatedAt`，没读过退导入
@@ -95,12 +97,7 @@ int compareShelfSortKeys(
 /// 大写折小写；其余码元原样（CJK 无大小写概念，直接码元序）。日文书名里
 /// 「志乃と恋 ２」与「志乃と恋 3」混用全角 / 半角数字是常态，不折叠就排成 3 < ２。
 int _folded(int codeUnit) {
-  int c = codeUnit;
-  if (c >= 0xFF01 && c <= 0xFF5E) {
-    c -= 0xFEE0;
-  } else if (c == 0x3000) {
-    c = 0x20;
-  }
+  final int c = foldWidthCodePoint(codeUnit);
   return (c >= 0x41 && c <= 0x5A) ? c | 0x20 : c;
 }
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/flatpak_updater.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
@@ -317,7 +318,7 @@ void main() {
 
     test('preflights installation directory write access before app exit', () {
       final String source = File(
-        'lib/src/utils/misc/platform_updater.dart',
+        'lib/src/utils/misc/updaters/windows_updater.dart',
       ).readAsStringSync();
 
       expect(source, contains('probeWindowsInstallTargetWritable'));
@@ -626,7 +627,7 @@ void main() {
     // 但同一个用例里搭着的**不变式**依然要守：更新器只观察占用者，永不杀进程。
     test('更新器只观察占用者，永不终结任何进程', () {
       final String source = File(
-        'lib/src/utils/misc/platform_updater.dart',
+        'lib/src/utils/misc/updaters/windows_updater.dart',
       ).readAsStringSync();
       expect(source, isNot(contains('kill')));
       expect(source, isNot(contains('taskkill')));

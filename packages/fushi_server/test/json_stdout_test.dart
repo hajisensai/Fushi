@@ -12,12 +12,13 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_cli/cli_output.dart' show commandChainWantsJson;
 import 'package:fushi_server/src/commands/import_commands.dart';
-import 'package:fushi_server/src/json_stdout_isolation.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
+import 'support/built_cli.dart';
 import 'support/dart_executable.dart';
 
 /// fd 级隔离只在 POSIX 上做（见 json_stdout_isolation.dart 库注释）。
@@ -71,7 +72,7 @@ void main() {
       final String epub = p.join(h.tmp.path, 'book.epub');
       writeTestEpub(epub, 'Neko', body: '吾輩は猫である。名前はまだ無い。');
       expect(
-        await h.run(ImportCommands(io: h.io), <String>['import', 'epub', epub]),
+        await h.run(ImportCommands(), <String>['import', 'epub', epub]),
         0,
         reason: '${h.err}',
       );
@@ -90,9 +91,11 @@ void main() {
         '2\n00:00:02,000 --> 00:00:04,000\n名前はまだ無い。\n',
       );
 
-      final ProcessResult r = await Process.run(dartExecutable(), <String>[
-        'run',
-        p.join('bin', 'fushi_server.dart'),
+      // 真进程用 `dart build cli` 的产物，不用 `dart run`：JIT 子进程的 sqlite3 映射来自共享的
+      // `.dart_tool/native_assets.yaml`，跑完还会删掉它指向的临时目录，同包其他 JIT 子进程
+      // 随后开库失败（见 support/built_cli.dart）。
+      final String exe = await buildFushiServerCli(p.join(h.tmp.path, 'cli'));
+      final ProcessResult r = await Process.run(exe, <String>[
         '-c',
         h.configFile.path,
         'audiobook',
@@ -110,6 +113,6 @@ void main() {
       expect(r.stderr as String, contains('[sentenceAudioHighlight]'));
     },
     skip: _posix ? false : 'fd 级隔离只在 POSIX 上做',
-    timeout: const Timeout(Duration(minutes: 5)),
+    timeout: const Timeout(Duration(minutes: 10)),
   );
 }

@@ -2,8 +2,8 @@
 /// app 与无头服务端共用的域）拼 [OpUndo] 时用同一份。纯 Dart，不懂任何域语义。
 library;
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 
 /// 把 [CtlFailure] 变成撤销结论（404 = 对象已不在 → superseded）。
 Future<OpUndoOutcome> opUndoGuard(Future<OpUndoOutcome> Function() body) async {

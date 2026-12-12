@@ -1,7 +1,9 @@
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/utils/components/settings_shared.dart'
@@ -408,7 +410,7 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
             // 按下即亮、松开淡出（iOS 单元格的高亮节奏）。
             duration: _pressed
                 ? Duration.zero
-                : einkSafeDuration(context, const Duration(milliseconds: 200)),
+                : fushiMotionDuration(context, Durations.short4),
             curve: Curves.easeOut,
             decoration: BoxDecoration(color: background, borderRadius: radius),
             foregroundDecoration: BoxDecoration(
@@ -1016,7 +1018,9 @@ class _GlassExpansionTile extends StatefulWidget {
 }
 
 class _GlassExpansionTileState extends State<_GlassExpansionTile>
-    with SingleTickerProviderStateMixin {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<_GlassExpansionTile> {
   static const Duration _kExpand = Duration(milliseconds: 200);
 
   late ExpansibleController _controller;
@@ -1030,14 +1034,13 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
     super.initState();
     _controller = _c.controller ?? ExpansibleController();
     if (_c.initiallyExpanded) _controller.expand();
+    // 时长由 _gateDurations 写入（didChangeDependencies 起，首帧之前）。
     _animation = AnimationController(
       vsync: this,
-      duration: _c.expansionAnimationStyle?.duration ?? _kExpand,
-      reverseDuration: _c.expansionAnimationStyle?.reverseDuration,
       value: _controller.isExpanded ? 1 : 0,
     );
     _curved = _makeCurve();
-    _controller.addListener(_onExpansionChanged);
+    listenTo(_controller, _onExpansionChanged, slot: #controller);
   }
 
   CurvedAnimation _makeCurve() => CurvedAnimation(
@@ -1051,22 +1054,43 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
     super.didUpdateWidget(oldWidget);
     final FushiExpansionTile old = oldWidget.config;
     if (old.controller != _c.controller) {
-      _controller.removeListener(_onExpansionChanged);
+      // 同槽位的空登记会先摘掉旧 controller 上的监听，再释放它。
+      onTeardown(() {}, slot: #controller);
       if (old.controller == null) _controller.dispose();
       _controller = _c.controller ?? ExpansibleController();
-      _controller.addListener(_onExpansionChanged);
+      listenTo(_controller, _onExpansionChanged, slot: #controller);
     }
     if (old.expansionAnimationStyle != _c.expansionAnimationStyle) {
-      _animation.duration = _c.expansionAnimationStyle?.duration ?? _kExpand;
-      _animation.reverseDuration = _c.expansionAnimationStyle?.reverseDuration;
+      _gateDurations();
       _curved.dispose();
       _curved = _makeCurve();
     }
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _gateDurations();
+  }
+
+  /// 展开 / 收起时长经 [fushiMotionDuration]：墨水屏与系统「减弱动态效果」下
+  /// 瞬时到位。initState 里拿不到依赖，controller 不带时长建，这里每次依赖变化
+  /// （含首帧）写入。
+  void _gateDurations() {
+    _animation.duration = fushiMotionDuration(
+      context,
+      _c.expansionAnimationStyle?.duration ?? _kExpand,
+    );
+    final Duration? reverse = _c.expansionAnimationStyle?.reverseDuration;
+    _animation.reverseDuration = reverse == null
+        ? null
+        : fushiMotionDuration(context, reverse);
+  }
+
+  @override
   void dispose() {
-    _controller.removeListener(_onExpansionChanged);
+    // 先摘监听（listenTo 登记），再释放自建 controller。
+    releaseResources();
     if (_c.controller == null) _controller.dispose();
     _curved.dispose();
     _animation.dispose();
@@ -1677,6 +1701,34 @@ BorderRadius fushiGroupedItemRadius(
 /// （行间靠 separator 细线）。自己插行间距的列表（拖拽重排列）用它取 spacing。
 double fushiGroupedListGap(BuildContext context) =>
     isGlassDesign(context) ? 0 : kSettingsSegmentGap;
+
+/// 一组可独立操作的卡片（步骤卡、可拖排的条目卡）按设计系统的排法：M3E 是分段
+/// 卡组（[FushiCard.grouped]、组内位置定圆角、行间 2px 缝）；Apple 是彼此独立的
+/// 卡片（全局卡片圆角、间距 [separateGap]）。
+@immutable
+class FushiCardGroupLayout {
+  const FushiCardGroupLayout._({required this.grouped, required this.spacing});
+
+  static FushiCardGroupLayout of(
+    BuildContext context, {
+    required double separateGap,
+  }) => isGlassDesign(context)
+      ? FushiCardGroupLayout._(grouped: false, spacing: separateGap)
+      : const FushiCardGroupLayout._(
+          grouped: true,
+          spacing: kSettingsSegmentGap,
+        );
+
+  /// 交给 [FushiCard.grouped]。
+  final bool grouped;
+
+  /// 卡片之间的间距。
+  final double spacing;
+
+  /// 第 [index]（共 [count]）张卡的圆角；null = 卡片默认圆角。
+  BorderRadius? radiusOf(BuildContext context, int index, int count) =>
+      grouped ? fushiGroupedItemRadius(context, index, count) : null;
+}
 
 /// 分组列表的一行外壳：把 [child] 放进一张按组内位置定圆角的 [FushiCard]。
 ///

@@ -12,11 +12,12 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import '../helpers/memory_pref_store.dart';
 
 class _FakeTarget extends ControllerLookupTarget {
-  _FakeTarget(this.prefs) : super(readPref: (String k) => prefs[k]);
+  _FakeTarget(this.values) : super(prefs: MemoryPrefStore(values));
 
-  final Map<String, Object?> prefs;
+  final Map<String, Object?> values;
   final List<String> log = <String>[];
   bool owns = true;
   bool available = true;
@@ -121,15 +122,15 @@ void main() {
       ControllerLookupStyle.resolve('bogus'),
       ControllerLookupStyle.holdL1,
     );
-    target.prefs[kControllerLookupStylePrefKey] = 'selectToggle';
+    target.values[kControllerLookupStylePrefKey] = 'selectToggle';
     expect(mode.style, ControllerLookupStyle.selectToggle);
-    target.prefs[kControllerLookupStylePrefKey] = 'off';
+    target.values[kControllerLookupStylePrefKey] = 'off';
     expect(mode.style, ControllerLookupStyle.off);
   });
 
   test('style off on a single screen: every button keeps its page binding', () {
     registry.setActive(false);
-    target.prefs[kControllerLookupStylePrefKey] = 'off';
+    target.values[kControllerLookupStylePrefKey] = 'off';
     for (final GamepadButton b in GamepadButton.values) {
       expect(mode.onPress(b), isFalse, reason: '$b');
       expect(mode.onRelease(b), isFalse, reason: '$b');
@@ -436,7 +437,7 @@ void main() {
   test('single screen (opted in): follow-ups go to the in-page popup', () {
     fakeAsync((FakeAsync async) {
       registry.setActive(false);
-      target.prefs[kControllerLookupStylePrefKey] = 'holdL1';
+      target.values[kControllerLookupStylePrefKey] = 'holdL1';
       final List<String> popup = <String>[];
       mode.popupHooks = () => _hooks(popup);
       mode.onPress(GamepadButton.lb);
@@ -532,7 +533,7 @@ void main() {
   test('a consumed press keeps its release swallowed after the mode left; '
       'a press from before the mode keeps its release with the page', () {
     fakeAsync((FakeAsync async) {
-      target.prefs[kControllerLookupStylePrefKey] = 'selectToggle';
+      target.values[kControllerLookupStylePrefKey] = 'selectToggle';
       // Held before the mode: the page saw the press, it gets the release.
       expect(mode.onPress(GamepadButton.dpadRight), isFalse);
       expect(mode.onPress(GamepadButton.select), isTrue);
@@ -554,7 +555,7 @@ void main() {
   });
 
   test('Select toggles in selectToggle style', () {
-    target.prefs[kControllerLookupStylePrefKey] = 'selectToggle';
+    target.values[kControllerLookupStylePrefKey] = 'selectToggle';
     expect(mode.onPress(GamepadButton.select), isTrue);
     expect(mode.active, isTrue);
     expect(mode.onPress(GamepadButton.lb), isFalse);

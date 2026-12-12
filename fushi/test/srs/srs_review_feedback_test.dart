@@ -9,12 +9,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show FlutterView;
 
+import 'package:flutter/rendering.dart' show RenderClipRect;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/focus/native_surface_focus_arbiter.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -43,6 +46,7 @@ import '../helpers/node_runtime.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import 'support/srs_write_settle.dart';
+import '../helpers/memory_prefs.dart';
 
 Future<SrsDbStore> _openStore(WidgetTester tester) async {
   final (FushiDatabase db, SrsDbStore store) = (await tester.runAsync(
@@ -74,12 +78,29 @@ Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
 
 /// 底栏重播键位置偏好钉在内存里（测试里偏好层没初始化）。
 class _ReplayApp extends AppModel {
-  _ReplayApp() : super(testPlatformServices());
+  _ReplayApp() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsReviewReplayButton replay = SrsReviewReplayButton.start;
 
   @override
-  SrsReviewReplayButton get srsReviewReplayButton => replay;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _ReplayAppPrefs
+            ? prefsRepo
+            : _ReplayAppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_ReplayApp] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _ReplayAppPrefs extends PreferencesRepository {
+  _ReplayAppPrefs(super.base, this._app) : super.sharing();
+
+  final _ReplayApp _app;
+
+  @override
+  SrsReviewReplayButton get srsReviewReplayButton => _app.replay;
 }
 
 /// 记录播放的音频出口；[missing] 里的名字解析不到（媒体库里没有）。
@@ -118,6 +139,7 @@ Future<void> _pumpReview(
       app ??
       (AppModel(testPlatformServices())
         ..shortcutRegistry.loadDefaults(TargetPlatform.windows));
+  await ensureMemoryDictionaries(appModel, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
@@ -204,10 +226,10 @@ void main() {
     ) async {
       final List<int> nativeRequests = <int>[];
       final void Function(FlutterView) original =
-          SrsReviewPage.requestNativeViewFocus;
-      SrsReviewPage.requestNativeViewFocus = (FlutterView view) =>
+          NativeSurfaceFocusArbiter.requestViewFocus;
+      NativeSurfaceFocusArbiter.requestViewFocus = (FlutterView view) =>
           nativeRequests.add(view.viewId);
-      addTearDown(() => SrsReviewPage.requestNativeViewFocus = original);
+      addTearDown(() => NativeSurfaceFocusArbiter.requestViewFocus = original);
 
       final SrsDbStore store = await _openStore(tester);
       for (final String w in <String>['区別', '飲む']) {
@@ -371,6 +393,63 @@ void main() {
   });
 
   group('#17 底栏重播键单独一行、在评分按钮上方', () {
+    // 截图反馈 2026-11-29「不要挡住」：原生卡面原先在整条底栏上沿裁掉，重播键那一行
+    // （只有一颗小键、其余空白）也把释义挡成一大条空白。裁切线只到按钮块上沿，重播行的
+    // 空白处透出卡面；末尾内容仍按整条底栏高度让位。
+    testWidgets('原生卡面裁切线不算重播行：落在重播键下方、按钮上方', (WidgetTester tester) async {
+      final SrsDbStore store = await _openStore(tester);
+      await _addFushiCard(tester, store, <String, String>{
+        'Term': '唱える',
+        'MainDefinition': 'x',
+        'TermAudio': '[sound:w.mp3]',
+      });
+      await _pumpReview(
+        tester,
+        store: store,
+        app: _ReplayApp(),
+        size: const Size(412, 915),
+        overrides: <Override>[
+          srsCardAudioOutputProvider.overrideWithValue(_RecordingAudio()),
+        ],
+      );
+      final Finder bar = find.byKey(
+        const ValueKey<String>('srs-review-bottom-bar'),
+      );
+      final Finder clipFinder = find.byKey(
+        const ValueKey<String>('srs-card-under-bar-clip'),
+      );
+      final Rect replay = tester.getRect(
+        find.byKey(const ValueKey<String>('srs-bottom-replay-0')),
+      );
+      final Rect show = tester.getRect(
+        find.byKey(const ValueKey<String>('srs-show-answer')),
+      );
+      final RenderClipRect clip = tester.renderObject<RenderClipRect>(
+        clipFinder,
+      );
+      expect(clip.clipBehavior, isNot(Clip.none));
+      final double cutLine =
+          tester.getTopLeft(clipFinder).dy +
+          clip.clipper!.getClip(clip.size).bottom;
+      final Rect barRect = tester.getRect(bar);
+      // 裁切线在重播键那行里（不再是整条底栏上沿）、按钮上方，与按钮之间留的空隙
+      // 与底栏顶端内边距相同（和没有重播行时同一口径）；重播键自己是实心键，压在上面。
+      expect(cutLine, greaterThan(replay.center.dy));
+      expect(cutLine, lessThan(show.top));
+      expect(
+        show.top - cutLine,
+        moreOrLessEquals(replay.top - barRect.top, epsilon: 0.5),
+      );
+      // 末尾内容仍按整条底栏（含重播行）让位，能滚到重播键以上。
+      expect(
+        tester
+            .widget<SrsFushiCardView>(find.byType(SrsFushiCardView))
+            .bottomInset
+            ?.value,
+        tester.getSize(bar).height,
+      );
+    });
+
     testWidgets('靠左一行，翻面前后都在底栏按钮上方；评分按钮四颗等宽铺满', (WidgetTester tester) async {
       final SrsDbStore store = await _openStore(tester);
       await _addFushiCard(tester, store, <String, String>{
@@ -849,6 +928,8 @@ globalThis.document = {
     assert.equal(type, 'click'); assert.equal(capture, true); listener = fn;
   },
 };
+// 页内锚点的 window 冒泡阶段接管（BUG-5950）在 srs_card_face_shell_test 里测，这里只要能装上。
+window.addEventListener = function(){};
 globalThis.URLSearchParams = URLSearchParams;
 function text(t){ return { nodeType: 3, textContent: t }; }
 function el(tag, kids, cls){
@@ -863,7 +944,7 @@ function anchor(href, kids){
 }
 function click(a){
   let prevented = false;
-  listener({ target: { closest: () => a }, preventDefault(){ prevented = true; } });
+  listener({ target: { closest: () => a }, isTrusted: true, preventDefault(){ prevented = true; } });
   return prevented;
 }
 $kSrsCardLinkScript

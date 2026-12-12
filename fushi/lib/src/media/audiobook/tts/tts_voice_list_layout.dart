@@ -11,15 +11,12 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -27,9 +24,9 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 列表里一个声音的展示数据。
 @immutable
@@ -162,9 +159,7 @@ class TtsVoiceListLayout extends StatelessWidget {
 
   Widget _buildNarrow(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     return FushiEntranceScope(
       child: ListView(
         key: const ValueKey<String>('tts-voice-settings'),
@@ -370,7 +365,6 @@ class _TtsVoiceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextStyle warning = TextStyle(
       color: fushiStatusColor(context, FushiStatusTone.warning),
     );
@@ -418,15 +412,7 @@ class _TtsVoiceRow extends StatelessWidget {
             tooltip: t.audiobook_tts_voice_delete,
             onTap: onDelete,
           ),
-          if (!wide)
-            if (isGlassDesign(context))
-              const FushiAppleChevron()
-            else
-              FushiIcon(
-                FushiIcons.chevronRight,
-                size: 20,
-                color: scheme.onSurfaceVariant,
-              ),
+          if (!wide) const FushiRowChevron(),
         ],
       ),
     );

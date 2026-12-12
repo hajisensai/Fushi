@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
+        DatabaseSwapBusyException,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
         UnsupportedLegacySchemaException;
@@ -24,6 +25,10 @@ String? _friendlyClause(Object error) {
     );
   }
   // 复习（G11-4）：本机复习库还没升级完 / 备份的复习数据来自更新版本，还原在动任何文件之前拒绝了。
+  // 换库时别的进程（查词弹窗等）还开着库、没能让它交出：换库整体拒绝，数据没动。
+  if (error is DatabaseSwapBusyException) {
+    return t.backup_db_swap_busy;
+  }
   if (error is SrsRestoreBlockedException) {
     return t.backup_srs_restore_blocked;
   }

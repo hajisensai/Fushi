@@ -35,7 +35,7 @@ body::after { content: ''; display: block; inline-size: 1px; block-size: 36vh; }
 async function open(browser, vertical, resistance) {
   const engine = fs.readFileSync(path.join(os.tmpdir(), 'fushi_engine_continuous.html'), 'utf8');
   const CONFIG = {
-    vnMode: false, continuousMode: true, perfTraceEnabled: false,
+    viewMode: 'continuous', perfTraceEnabled: false,
     chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
     initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: null,
     continuousTurnPullPx: resistance.pullPx, continuousTurnPinMidGesture: resistance.mid,

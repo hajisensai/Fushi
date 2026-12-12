@@ -16,11 +16,12 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/srs_devices.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
@@ -43,6 +44,7 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 已配对设备写进来之后，等这么久没有新写入再跑一轮（一轮客户端同步连写好几个文件，并成一次）。
 const Duration kServerSrsWriteDebounce = Duration(seconds: 3);
@@ -483,7 +485,9 @@ class ServerSrsProfile {
   /// 所以单有这个入口：不写库只存媒体的调用方（AnkiConnect 的 `storeMediaFile`）走它，别的设备才收得到文件。
   Future<String> storeMedia(String filename, Uint8List bytes) async {
     final SrsMediaStore? m = media;
-    if (m == null) throw StateError('Fushi review is not available');
+    if (m == null) {
+      throw const SrsUnavailableException('srs media store unavailable');
+    }
     final String stored = await m.store(filename, bytes);
     scheduleSync();
     return stored;
@@ -735,7 +739,7 @@ const Set<String> kServerSrsCryptoErrors = <String>{
 /// 后台 isolate 里对 [address] 那份 Rust 连接出快照（顶层函数：闭包里不能捎带 [ServerSrs]，它带着不可跨 isolate 的
 /// Future）。设备本地表照留。
 Future<void> _snapshotSrsCore(int address, String? libraryPath, String path) =>
-    Isolate.run<void>(
+    runIsolateWithRoots<void>(
       () => SrsCore.fromAddress(
         address,
         libraryPath: libraryPath,
@@ -770,7 +774,10 @@ class ServerSrs {
     this.migrationRetryDelay = kServerSrsMigrationRetryDelay,
     this.writeDebounce = kServerSrsWriteDebounce,
   }) : syncRoot = Directory(
-         p.join(syncData.path, 'sync-data', kSyncRootFolderName),
+         p.join(
+           EngineStorageArea.interconnectSyncData.pathUnder(syncData.path),
+           kSyncRootFolderName,
+         ),
        ),
        directoryKey = srsInterconnectDirectoryKey(hostId),
        _config = config,
@@ -1233,8 +1240,9 @@ class ServerSrs {
           _openFailed(wanted, e);
       }
       return null;
-    } catch (e, stack) {
-      // 原生库 libfushi_fsrs 不在 / srs.db 打不开：各份标成出错，服务照常起（其余功能不受影响），兜底定时器再试。
+    } on Exception catch (e, stack) {
+      // srs.db 打不开：各份标成出错，服务照常起（其余功能不受影响），兜底定时器再试。原生库
+      // libfushi_fsrs 加载失败是硬依赖缺失（Error），不在此列：原样上抛到服务的失败出口（BUG-5813）。
       engineLog.log('ServerSrs.storage', e, stack);
       _openFailed(wanted, e);
       return null;
@@ -1598,7 +1606,7 @@ class ServerSrs {
       return <String, SrsRemoteProfile>{
         for (final SrsRemoteProfile r in list) r.uid: r,
       };
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('ServerSrs.discover', e, stack);
       return const <String, SrsRemoteProfile>{};
     }
@@ -1630,7 +1638,7 @@ class ServerSrs {
     } on SrsCoreException catch (e) {
       engineLog.logDiagnostic('ServerSrs.hostDir', 'refused $dir: $e');
       return const <String>[];
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 库目录正被关 / 后台 isolate 起不来：这次写入只是没叫醒同步，兜底定时器那一轮照样会同步；记日志带原栈。
       engineLog.log('ServerSrs.hostDir', e, stack);
       return const <String>[];

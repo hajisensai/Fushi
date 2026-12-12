@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
 // BUG-3577 守卫：生产代码只能经工作 isolate 的客户端使用内置 libtorrent。
 //
 // libtorrent 的 session 查询（`get_torrents` / `status` / 逐种子 `find_torrent`）
@@ -16,13 +18,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../helpers/source_guard.dart';
+import '../../helpers/source_corpus.dart';
 
 /// 宿主上允许在 UI isolate 调的静态成员：都只加载 DLL / 读缓存，不建 session。
 const Set<String> _allowedHostStatics = <String>{
   'probeAvailable',
   'probeCapabilities',
   'lastProbeFailure',
+  // 编译期常量（维护时钟周期的单一来源），读它不碰 DLL / session；服务端的下载宿主拿它
+  // 当默认值，交给工作 isolate 打拍。
+  'maintenanceInterval',
 };
 
 final RegExp _forbiddenTypes = RegExp(
@@ -32,10 +37,7 @@ final RegExp _forbiddenTypes = RegExp(
 
 final RegExp _hostUse = RegExp(r'\bEmbeddedTorrentHost\b(?:\.(\w+))?');
 
-Iterable<File> _dartFiles(String root) => Directory(root)
-    .listSync(recursive: true)
-    .whereType<File>()
-    .where((File f) => f.path.endsWith('.dart'));
+Iterable<SourceFile> _dartFiles(String root) => dartSourcesUnder(root);
 
 void main() {
   final List<String> roots = <String>['lib', '../packages/fushi_server/lib'];
@@ -44,17 +46,17 @@ void main() {
     for (final String root in roots) {
       expect(_dartFiles(root), isNotEmpty, reason: root);
     }
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
+    final String downloadCenter = File(
+      'lib/src/models/download_center_host.dart',
     ).readAsStringSync();
-    expect(appModel.contains('EmbeddedTorrentHostClient'), isTrue);
+    expect(downloadCenter.contains('EmbeddedTorrentHostClient'), isTrue);
   });
 
   test('生产代码不直接持有内置引擎的宿主 / session / 同步后端', () {
     final List<String> offenders = <String>[];
     for (final String root in roots) {
-      for (final File file in _dartFiles(root)) {
-        final String code = maskCommentsAndStrings(file.readAsStringSync());
+      for (final SourceFile file in _dartFiles(root)) {
+        final String code = file.maskedCode;
         for (final Match m in _forbiddenTypes.allMatches(code)) {
           offenders.add('${file.path}: ${m.group(0)}');
         }

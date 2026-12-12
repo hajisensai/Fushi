@@ -9,13 +9,13 @@
 // 高层封装见 ../adblock/adblock_core.dart、../comic_ad/comic_ad_detector.dart 与
 // ../article/web_novel_session.dart（正文提取 + 连载会话：整页 HTML 一次交进去，结果是
 // 「u32 LE 头长度 + JSON 头 + 正文 XHTML 字节」的帧，正文不进 JSON）。
-// native/fushi_web_core/verify_abi.sh 与 iOS 伞形库的符号核对直接从本文件的 lookup 字面量
-// 取期望集（单引号包住的 fwc_ 名字面量），新增符号照现有写法 lookup 即可自动纳入核对；
-// 注释里别写单引号包住的 fwc_ 名，会被当成期望符号。
+// 每个符号经 NativeFn 声明（符号名写成字面量）：tool/native_crates.py 从这些声明派生产物必须导出的
+// 符号集，native/fushi_web_core/verify_abi.sh 与 iOS 伞形库的核对都用它；新增符号照现有写法声明即可。
 //
 // ignore_for_file: non_constant_identifier_names
 
 import 'dart:ffi' as ffi;
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
 
 /// 不透明的广告拦截核心句柄（Rust 侧 `Box<AdblockCore>`）。
 final class FwcAdblockCore extends ffi.Opaque {}
@@ -281,267 +281,329 @@ typedef _DetectBatchDart =
 /// [ArgumentError]（原生库是硬依赖，没有「判不可用」的退路）。
 class FushiWebCoreBindings {
   FushiWebCoreBindings(ffi.DynamicLibrary lib)
-    : fwc_version = lib.lookupFunction<_VersionC, _VersionC>('fwc_version'),
-      fwc_string_free = lib.lookupFunction<_StringFreeC, _StringFreeDart>(
+    : fwc_version = NativeFn(
+        'fwc_version',
+        (String s) => lib.lookupFunction<_VersionC, _VersionC>(s),
+      ),
+      fwc_string_free = NativeFn(
         'fwc_string_free',
+        (String s) => lib.lookupFunction<_StringFreeC, _StringFreeDart>(s),
       ),
-      fwc_bytes_free = lib.lookupFunction<_BytesFreeC, _BytesFreeDart>(
+      fwc_bytes_free = NativeFn(
         'fwc_bytes_free',
+        (String s) => lib.lookupFunction<_BytesFreeC, _BytesFreeDart>(s),
       ),
-      fwc_last_error = lib.lookupFunction<_LastErrorC, _LastErrorC>(
+      fwc_last_error = NativeFn(
         'fwc_last_error',
+        (String s) => lib.lookupFunction<_LastErrorC, _LastErrorC>(s),
       ),
-      fwc_adblock_open = lib.lookupFunction<_OpenC, _OpenDart>(
+      fwc_adblock_open = NativeFn(
         'fwc_adblock_open',
+        (String s) => lib.lookupFunction<_OpenC, _OpenDart>(s),
       ),
-      fwc_adblock_close = lib.lookupFunction<AdblockCloseC, _CloseDart>(
+      fwc_adblock_close = NativeFn(
         'fwc_adblock_close',
+        (String s) => lib.lookupFunction<AdblockCloseC, _CloseDart>(s),
       ),
-      fwc_adblock_close_ptr = lib.lookup<ffi.NativeFunction<AdblockCloseC>>(
+      fwc_adblock_close_ptr = NativeFn(
         'fwc_adblock_close',
+        (String s) => lib.lookup<ffi.NativeFunction<AdblockCloseC>>(s),
       ),
-      fwc_adblock_catalog = lib.lookupFunction<_CatalogC, _CatalogC>(
+      fwc_adblock_catalog = NativeFn(
         'fwc_adblock_catalog',
+        (String s) => lib.lookupFunction<_CatalogC, _CatalogC>(s),
       ),
-      fwc_adblock_snapshot = lib.lookupFunction<_CoreOutC, _CoreOutC>(
+      fwc_adblock_snapshot = NativeFn(
         'fwc_adblock_snapshot',
+        (String s) => lib.lookupFunction<_CoreOutC, _CoreOutC>(s),
       ),
-      fwc_adblock_set_enabled = lib
-          .lookupFunction<_CoreFlagOutC, _CoreFlagOutDart>(
-            'fwc_adblock_set_enabled',
-          ),
-      fwc_adblock_set_list_enabled = lib
-          .lookupFunction<_SetListC, _SetListDart>(
-            'fwc_adblock_set_list_enabled',
-          ),
-      fwc_adblock_set_allowlist = lib
-          .lookupFunction<_CoreStrOutC, _CoreStrOutDart>(
-            'fwc_adblock_set_allowlist',
-          ),
-      fwc_adblock_begin_sync = lib
-          .lookupFunction<_CoreFlagOutC, _CoreFlagOutDart>(
-            'fwc_adblock_begin_sync',
-          ),
-      fwc_adblock_ingest = lib.lookupFunction<_IngestC, _IngestDart>(
+      fwc_adblock_set_enabled = NativeFn(
+        'fwc_adblock_set_enabled',
+        (String s) => lib.lookupFunction<_CoreFlagOutC, _CoreFlagOutDart>(s),
+      ),
+      fwc_adblock_set_list_enabled = NativeFn(
+        'fwc_adblock_set_list_enabled',
+        (String s) => lib.lookupFunction<_SetListC, _SetListDart>(s),
+      ),
+      fwc_adblock_set_allowlist = NativeFn(
+        'fwc_adblock_set_allowlist',
+        (String s) => lib.lookupFunction<_CoreStrOutC, _CoreStrOutDart>(s),
+      ),
+      fwc_adblock_begin_sync = NativeFn(
+        'fwc_adblock_begin_sync',
+        (String s) => lib.lookupFunction<_CoreFlagOutC, _CoreFlagOutDart>(s),
+      ),
+      fwc_adblock_ingest = NativeFn(
         'fwc_adblock_ingest',
+        (String s) => lib.lookupFunction<_IngestC, _IngestDart>(s),
       ),
-      fwc_adblock_finish_sync = lib.lookupFunction<_CoreOutC, _CoreOutC>(
+      fwc_adblock_finish_sync = NativeFn(
         'fwc_adblock_finish_sync',
+        (String s) => lib.lookupFunction<_CoreOutC, _CoreOutC>(s),
       ),
-      fwc_adblock_load_cached = lib.lookupFunction<_CoreOutC, _CoreOutC>(
+      fwc_adblock_load_cached = NativeFn(
         'fwc_adblock_load_cached',
+        (String s) => lib.lookupFunction<_CoreOutC, _CoreOutC>(s),
       ),
-      fwc_adblock_check = lib.lookupFunction<_CheckC, _CheckDart>(
+      fwc_adblock_check = NativeFn(
         'fwc_adblock_check',
-        isLeaf: true,
+        (String s) => lib.lookupFunction<_CheckC, _CheckDart>(s, isLeaf: true),
       ),
-      fwc_adblock_cosmetic = lib.lookupFunction<_CosmeticC, _CosmeticDart>(
+      fwc_adblock_cosmetic = NativeFn(
         'fwc_adblock_cosmetic',
+        (String s) => lib.lookupFunction<_CosmeticC, _CosmeticDart>(s),
       ),
-      fwc_adblock_generic = lib.lookupFunction<_GenericC, _GenericDart>(
+      fwc_adblock_generic = NativeFn(
         'fwc_adblock_generic',
+        (String s) => lib.lookupFunction<_GenericC, _GenericDart>(s),
       ),
-      fwc_adblock_content_blockers = lib.lookupFunction<_CoreOutC, _CoreOutC>(
+      fwc_adblock_content_blockers = NativeFn(
         'fwc_adblock_content_blockers',
+        (String s) => lib.lookupFunction<_CoreOutC, _CoreOutC>(s),
       ),
-      fwc_comic_ad_default_rules = lib
-          .lookupFunction<_DefaultRulesC, _DefaultRulesC>(
-            'fwc_comic_ad_default_rules',
-          ),
-      fwc_comic_ad_candidate_start = lib
-          .lookupFunction<_CandidateStartC, _CandidateStartDart>(
-            'fwc_comic_ad_candidate_start',
-          ),
-      fwc_comic_ad_detect_batch = lib
-          .lookupFunction<_DetectBatchC, _DetectBatchDart>(
-            'fwc_comic_ad_detect_batch',
-          ),
-      fwc_article_extract = lib.lookupFunction<_ExtractC, _ExtractDart>(
+      fwc_comic_ad_default_rules = NativeFn(
+        'fwc_comic_ad_default_rules',
+        (String s) => lib.lookupFunction<_DefaultRulesC, _DefaultRulesC>(s),
+      ),
+      fwc_comic_ad_candidate_start = NativeFn(
+        'fwc_comic_ad_candidate_start',
+        (String s) =>
+            lib.lookupFunction<_CandidateStartC, _CandidateStartDart>(s),
+      ),
+      fwc_comic_ad_detect_batch = NativeFn(
+        'fwc_comic_ad_detect_batch',
+        (String s) => lib.lookupFunction<_DetectBatchC, _DetectBatchDart>(s),
+      ),
+      fwc_article_extract = NativeFn(
         'fwc_article_extract',
+        (String s) => lib.lookupFunction<_ExtractC, _ExtractDart>(s),
       ),
-      fwc_article_work_key = lib.lookupFunction<_WorkKeyC, _WorkKeyDart>(
+      fwc_article_work_key = NativeFn(
         'fwc_article_work_key',
+        (String s) => lib.lookupFunction<_WorkKeyC, _WorkKeyDart>(s),
       ),
-      fwc_novel_session_open = lib
-          .lookupFunction<_SessionOpenC, _SessionOpenDart>(
-            'fwc_novel_session_open',
-          ),
-      fwc_novel_session_close = lib
-          .lookupFunction<NovelSessionCloseC, _SessionCloseDart>(
-            'fwc_novel_session_close',
-          ),
-      fwc_novel_session_close_ptr = lib
-          .lookup<ffi.NativeFunction<NovelSessionCloseC>>(
-            'fwc_novel_session_close',
-          ),
-      fwc_novel_session_ingest = lib
-          .lookupFunction<_SessionIngestC, _SessionIngestDart>(
-            'fwc_novel_session_ingest',
-          ),
-      fwc_novel_session_snapshot = lib
-          .lookupFunction<_SessionOutC, _SessionOutC>(
-            'fwc_novel_session_snapshot',
-          );
+      fwc_novel_session_open = NativeFn(
+        'fwc_novel_session_open',
+        (String s) => lib.lookupFunction<_SessionOpenC, _SessionOpenDart>(s),
+      ),
+      fwc_novel_session_close = NativeFn(
+        'fwc_novel_session_close',
+        (String s) =>
+            lib.lookupFunction<NovelSessionCloseC, _SessionCloseDart>(s),
+      ),
+      fwc_novel_session_close_ptr = NativeFn(
+        'fwc_novel_session_close',
+        (String s) => lib.lookup<ffi.NativeFunction<NovelSessionCloseC>>(s),
+      ),
+      fwc_novel_session_ingest = NativeFn(
+        'fwc_novel_session_ingest',
+        (String s) =>
+            lib.lookupFunction<_SessionIngestC, _SessionIngestDart>(s),
+      ),
+      fwc_novel_session_snapshot = NativeFn(
+        'fwc_novel_session_snapshot',
+        (String s) => lib.lookupFunction<_SessionOutC, _SessionOutC>(s),
+      );
 
-  final ffi.Pointer<ffi.Char> Function() fwc_version;
-  final void Function(ffi.Pointer<ffi.Char>) fwc_string_free;
-  final void Function(ffi.Pointer<ffi.Uint8>, int) fwc_bytes_free;
-  final ffi.Pointer<ffi.Char> Function() fwc_last_error;
+  final NativeFn<ffi.Pointer<ffi.Char> Function()> fwc_version;
+  final NativeFn<void Function(ffi.Pointer<ffi.Char>)> fwc_string_free;
+  final NativeFn<void Function(ffi.Pointer<ffi.Uint8>, int)> fwc_bytes_free;
+  final NativeFn<ffi.Pointer<ffi.Char> Function()> fwc_last_error;
 
-  final ffi.Pointer<FwcAdblockCore> Function(ffi.Pointer<ffi.Uint8>, int, int)
+  final NativeFn<
+    ffi.Pointer<FwcAdblockCore> Function(ffi.Pointer<ffi.Uint8>, int, int)
+  >
   fwc_adblock_open;
-  final void Function(ffi.Pointer<FwcAdblockCore>) fwc_adblock_close;
+  final NativeFn<void Function(ffi.Pointer<FwcAdblockCore>)> fwc_adblock_close;
 
   /// 给 `NativeFinalizer` 用的原生函数指针（核心对象被 GC 时兜底释放）。
-  final ffi.Pointer<ffi.NativeFunction<AdblockCloseC>> fwc_adblock_close_ptr;
-  final ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Size>)
+  final NativeFn<ffi.Pointer<ffi.NativeFunction<AdblockCloseC>>>
+  fwc_adblock_close_ptr;
+  final NativeFn<ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Size>)>
   fwc_adblock_catalog;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_snapshot;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_set_enabled;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_set_list_enabled;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_set_allowlist;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_begin_sync;
-  final int Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-  )
+  final NativeFn<
+    int Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+    )
+  >
   fwc_adblock_ingest;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_finish_sync;
 
   /// 暖机：不联网，按磁盘缓存装引擎（慢，后台 isolate 调）。
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_load_cached;
 
   /// leaf 调用（微秒级、不回调 Dart）。
-  final int Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    int,
-  )
+  final NativeFn<
+    int Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      int,
+    )
+  >
   fwc_adblock_check;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_cosmetic;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_generic;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcAdblockCore>,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcAdblockCore>,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_adblock_content_blockers;
 
-  final FwcComicAdRules Function() fwc_comic_ad_default_rules;
-  final int Function(int, ffi.Pointer<FwcComicAdRules>)
+  final NativeFn<FwcComicAdRules Function()> fwc_comic_ad_default_rules;
+  final NativeFn<int Function(int, ffi.Pointer<FwcComicAdRules>)>
   fwc_comic_ad_candidate_start;
-  final int Function(
-    ffi.Pointer<FwcComicAdRules>,
-    ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
-    ffi.Pointer<ffi.Size>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-  )
+  final NativeFn<
+    int Function(
+      ffi.Pointer<FwcComicAdRules>,
+      ffi.Pointer<ffi.Pointer<ffi.Uint8>>,
+      ffi.Pointer<ffi.Size>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+    )
+  >
   fwc_comic_ad_detect_batch;
 
   /// 慢调用（整页 DOM 解析，毫秒级）：放后台 isolate。
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_article_extract;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_article_work_key;
-  final ffi.Pointer<FwcNovelSession> Function(ffi.Pointer<ffi.Uint8>, int)
+  final NativeFn<
+    ffi.Pointer<FwcNovelSession> Function(ffi.Pointer<ffi.Uint8>, int)
+  >
   fwc_novel_session_open;
-  final void Function(ffi.Pointer<FwcNovelSession>) fwc_novel_session_close;
-  final ffi.Pointer<ffi.NativeFunction<NovelSessionCloseC>>
+  final NativeFn<void Function(ffi.Pointer<FwcNovelSession>)>
+  fwc_novel_session_close;
+  final NativeFn<ffi.Pointer<ffi.NativeFunction<NovelSessionCloseC>>>
   fwc_novel_session_close_ptr;
 
   /// 慢调用（提取 + 并进会话）：放后台 isolate。
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcNovelSession>,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Uint8>,
-    int,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcNovelSession>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_novel_session_ingest;
-  final ffi.Pointer<ffi.Uint8> Function(
-    ffi.Pointer<FwcNovelSession>,
-    ffi.Pointer<ffi.Size>,
-  )
+  final NativeFn<
+    ffi.Pointer<ffi.Uint8> Function(
+      ffi.Pointer<FwcNovelSession>,
+      ffi.Pointer<ffi.Size>,
+    )
+  >
   fwc_novel_session_snapshot;
 }

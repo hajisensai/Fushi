@@ -5,6 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show VariableDeclaration, VariableDeclarationList;
+
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// TODO-1147 option A guard: vertical clip frames render via the offscreen
@@ -206,10 +210,19 @@ void main() {
     );
 
     // isDesktop 仍存在，但只准用于产物落盘/清理，不得再参与编码器选择。
-    final RegExp isDesktopDecl = RegExp(r'\bbool\s+isDesktop\s*=\s*([^;]+);');
-    final List<RegExpMatch> desktop = isDesktopDecl.allMatches(body).toList();
+    // 按语法树取声明与初值（注释掉的诱饵不算，初值里的分号不截断）。
+    final DartSource dart = DartSource(src);
+    final List<VariableDeclaration> desktop = <VariableDeclaration>[
+      for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+        dart.body('_runAudiobookClipPipeline'),
+      ))
+        if (v.name.lexeme == 'isDesktop' &&
+            v.initializer != null &&
+            (v.parent as VariableDeclarationList).type?.toSource() == 'bool')
+          v,
+    ];
     expect(desktop, hasLength(1), reason: '导出管线里 isDesktop 必须有且只有一处声明');
-    final String desktopRhs = desktop.single.group(1)!;
+    final String desktopRhs = dart.code(desktop.single.initializer!);
     for (final String platform in <String>[
       'Platform.isWindows',
       'Platform.isMacOS',

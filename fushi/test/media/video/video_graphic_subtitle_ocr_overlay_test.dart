@@ -1,6 +1,7 @@
 // 暂停 OCR 覆盖层：识别完成标记到时淡出（反馈 YtbinN_pBG / -6dAnq8S6f）、
 // 无图形字幕的视频按 VideoPauseOcrScope 识别（反馈 i5A0mu1-AT / BUG-3314）、
 // 字框重叠时按几何裁决点中哪个字（BUG-5177，反馈 WgeFHwdQ65）。
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
@@ -16,6 +17,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/fake_seek_backend.dart';
+
 const GraphicSubtitleOcrFrame _frame = GraphicSubtitleOcrFrame(
   imageSize: Size(1920, 1080),
   chars: <GraphicSubtitleOcrChar>[
@@ -25,7 +28,7 @@ const GraphicSubtitleOcrFrame _frame = GraphicSubtitleOcrFrame(
 );
 
 VideoPlayerController _pausedController({required bool graphic}) {
-  final VideoPlayerController c = VideoPlayerController()
+  final VideoPlayerController c = trackedVideoController()
     ..debugVideoWidthOverride = 1920
     ..debugVideoHeightOverride = 1080;
   c.debugSetGraphicSubtitleActiveForTesting(graphic);
@@ -58,8 +61,12 @@ class _Probe {
 
   int captures = 0;
 
+  /// 非 null 时第一次截帧等它完成再返回（模拟截帧在途）。
+  Future<void>? holdFirst;
+
   Future<OcrRgbaImage?> capture() async {
     captures++;
+    if (captures == 1 && holdFirst != null) await holdFirst;
     if (captures <= failFirst) return null;
     return OcrRgbaImage(rgba: Uint8List(4 * 4), width: 2, height: 2);
   }
@@ -235,20 +242,20 @@ void main() {
     await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
   });
 
-  group('BUG-3561 截帧失败（新帧还没显示）按退避重截同一帧', () {
-    Future<void> pumpRetries(WidgetTester tester, int count) async {
-      for (final Duration delay in kGraphicSubtitleOcrCaptureRetryDelays.take(
-        count,
-      )) {
-        await tester.pump(delay);
-      }
+  group('BUG-3561 截帧失败（新帧还没显示）等后端回报新帧显示后重截同一帧', () {
+    /// 后端在新位置把帧显示出来了（libmpv `MPV_EVENT_PLAYBACK_RESTART`）。
+    Future<void> framePresented(
+      WidgetTester tester,
+      VideoPlayerController c,
+    ) async {
+      seekBackendOf(c).restartWithoutSeek(positionMs: 5000);
       await tester.pump(const Duration(milliseconds: 500));
     }
 
-    testWidgets('前两次截帧无图：第三次拿到图后照常识别出可点区域', (tester) async {
+    testWidgets('截帧无图：不按时间去试，新帧显示后才重截并识别出可点区域', (tester) async {
       final VideoPlayerController c = _pausedController(graphic: false);
       addTearDown(c.dispose);
-      final _Probe probe = _Probe(failFirst: 2);
+      final _Probe probe = _Probe(failFirst: 1);
       final List<Object> errors = <Object>[];
       await tester.pumpWidget(
         _overlay(
@@ -262,14 +269,47 @@ void main() {
       expect(probe.captures, 1);
       expect(_hitBoxes, findsNothing);
 
-      await pumpRetries(tester, 2);
-      expect(probe.captures, 3);
+      await tester.pump(const Duration(seconds: 30));
+      expect(probe.captures, 1, reason: '没有事件就不重截（没有退避定时器）');
+
+      await framePresented(tester, c);
+      expect(probe.captures, 2);
       expect(_hitBoxes, findsNWidgets(_frame.chars.length));
       expect(errors, isEmpty);
       await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
     });
 
-    testWidgets('一直截不到图：重截次数有上限，用完记一条错误', (tester) async {
+    testWidgets('截帧在途时新帧已显示、截帧返回空：立即重截，不等下一次事件（复审竞态）', (tester) async {
+      final VideoPlayerController c = _pausedController(graphic: false);
+      addTearDown(c.dispose);
+      final _Probe probe = _Probe(failFirst: 1);
+      final Completer<void> firstCapture = Completer<void>();
+      probe.holdFirst = firstCapture.future;
+      final List<Object> errors = <Object>[];
+      await tester.pumpWidget(
+        _overlay(
+          c,
+          probe,
+          scope: VideoPauseOcrScope.all,
+          onError: (Object e, _) => errors.add(e),
+        ),
+      );
+      await tester.pump(kGraphicSubtitleOcrSettleDelay);
+      expect(probe.captures, 1, reason: '第一次截帧已发出、还没返回');
+      // 截帧在途时后端报「新帧已显示」（暂停态之后不会再有第二次）。
+      seekBackendOf(c).restartWithoutSeek(positionMs: 5000);
+      await tester.pump();
+      expect(probe.captures, 1, reason: '截帧还没返回，不重复发');
+      firstCapture.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(probe.captures, 2, reason: '返回空时那一帧已显示过：立即重截');
+      expect(_hitBoxes, findsNWidgets(_frame.chars.length));
+      expect(errors, isEmpty);
+      await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
+    });
+
+    testWidgets('新帧已显示仍截不到图：记一条错误，之后每次显示各再截一次', (tester) async {
       final VideoPlayerController c = _pausedController(graphic: false);
       addTearDown(c.dispose);
       final _Probe probe = _Probe(failFirst: 1 << 20);
@@ -283,16 +323,30 @@ void main() {
         ),
       );
       await tester.pump(kGraphicSubtitleOcrSettleDelay);
-      await pumpRetries(tester, kGraphicSubtitleOcrCaptureRetryDelays.length);
-      expect(probe.captures, 1 + kGraphicSubtitleOcrCaptureRetryDelays.length);
-      expect(errors, hasLength(1));
+      expect(errors, isEmpty, reason: '第一次没图可能只是新帧还没出来，不是错误');
+
+      await framePresented(tester, c);
+      await framePresented(tester, c);
+      expect(probe.captures, 3);
+      expect(errors, hasLength(1), reason: '同一帧只记一次');
 
       await tester.pump(const Duration(seconds: 10));
-      expect(
-        probe.captures,
-        1 + kGraphicSubtitleOcrCaptureRetryDelays.length,
-        reason: '不能无限重截',
+      expect(probe.captures, 3, reason: '没有事件就不重截');
+    });
+
+    testWidgets('已经识别出来的帧：之后的新帧显示事件不触发重截', (tester) async {
+      final VideoPlayerController c = _pausedController(graphic: false);
+      addTearDown(c.dispose);
+      final _Probe probe = _Probe();
+      await tester.pumpWidget(
+        _overlay(c, probe, scope: VideoPauseOcrScope.all),
       );
+      await tester.pump(kGraphicSubtitleOcrSettleDelay);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(probe.captures, 1);
+      await framePresented(tester, c);
+      expect(probe.captures, 1);
+      await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
     });
 
     testWidgets('重截途中继续播放：在途重截作废', (tester) async {

@@ -83,7 +83,7 @@ Future<void> Function({required bool deleteFiles})? _completedFilesDeleter(
     final AppModel app = ref.read(appProvider);
     await deleteCompletedInterconnectDownloadFiles(
       database: app.database,
-      pipeline: app.videoDownloadPipelineService,
+      pipeline: app.downloadCenter.videoDownloadPipelineService,
       manager: manager,
       task: task,
       report: (VideoLibraryDeleteResult result) =>

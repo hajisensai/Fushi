@@ -662,8 +662,10 @@ class _ServerTrackDownload {
           sourceKey: row.sourceKey,
           itemId: row.itemId,
           serverKind: Value<String?>(server.kind.wire),
-          filePath: Value<String>(audio.path),
-          coverPath: Value<String?>(_cover?.path),
+          filePath: Value<StoredPath>(rootRegistry.toStored(audio.path)),
+          coverPath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(_cover?.path),
+          ),
           sizeBytes: Value<int?>(await audio.length()),
           codec: Value<String?>(
             _codec ?? p.extension(audio.path).replaceFirst('.', ''),
@@ -683,8 +685,8 @@ class _ServerTrackDownload {
         trackUid: _uid,
         sourceKey: row.sourceKey.value,
         itemId: row.itemId.value,
-        filePath: audio.path,
-        coverPath: _cover?.path,
+        filePath: rootRegistry.toStored(audio.path),
+        coverPath: rootRegistry.toStoredNullable(_cover?.path),
         downloadedAt: at,
       ),
     ]);

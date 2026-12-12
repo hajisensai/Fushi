@@ -84,29 +84,36 @@ class SrsMediaStore {
   /// 不逐文件 fsync：Windows 上每次 FlushFileBuffers 约 2 ms 且按卷串行，从 Anki 迁移
   /// 4 万个媒体时光这一项就要 80 秒（并发也只快 1.4 倍）。改名前不落盘的代价是断电后
   /// 可能留下「名字对、内容没写进去」的文件；名字就是内容哈希，所以已存在的同名文件要
-  /// 核对内容（不只比长度），不对就重写——下次存同一份内容（重新迁移 / 重新导入）即自愈。
+  /// 核对内容（不只比长度，逐字节比对 [_sameBytes]），不对就重写——下次存同一份内容（重新迁移 /
+  /// 重新导入）即自愈。
   /// 进程被杀（非断电）时系统缓存照样写回，先写临时文件再改名保证不出现半截文件。
   ///
   /// 同一份内容并发存（Anki 集合里常有多个文件名同一内容，迁移时并发预存）只有一个
   /// 写入者，其余等它（[_writing]）：否则一个在改名、另一个在核对读同一个目标文件，
   /// Windows 上会撞共享冲突。
-  Future<String> store(String name, Uint8List bytes) {
-    final String digest = sha1.convert(bytes).toString();
+  Future<String> store(String name, Uint8List bytes) =>
+      storeHashed(name, bytes, sha1.convert(bytes).toString());
+
+  /// 同 [store]，内容哈希由调用方给（[digest] = [bytes] 的 SHA-1，40 位小写十六进制）。
+  ///
+  /// 成批导入（Anki 包 / 迁移）在后台 worker 里读文件时顺手算好哈希（BUG-5927），这里不在调用方
+  /// isolate 上再算：14.5 万个媒体光 SHA-1 就是十几秒 CPU。
+  Future<String> storeHashed(String name, Uint8List bytes, String digest) {
     final String ext = extensionOf(name);
     final String stored = ext.isEmpty ? digest : '$digest.$ext';
-    return _writing[stored] ??= _write(stored, digest, bytes);
+    return _writing[stored] ??= _write(stored, bytes);
   }
 
   /// 进行中的写入（按存储文件名）。
   final Map<String, Future<String>> _writing = <String, Future<String>>{};
 
-  Future<String> _write(String stored, String digest, Uint8List bytes) async {
+  Future<String> _write(String stored, Uint8List bytes) async {
     try {
       final File target = File(p.join(root.path, stored));
       final bool exists = await target.exists();
       if (exists &&
           await target.length() == bytes.length &&
-          sha1.convert(await target.readAsBytes()).toString() == digest) {
+          _sameBytes(await target.readAsBytes(), bytes)) {
         // 复用也刷新修改时间：墓碑清除的媒体回收只删宽限期以前的文件，调用方拿到名字后
         // 才提交引用它的笔记，这段时间里文件不能被当成垃圾（srs_purge.dart「媒体回收与并发
         // 写入的契约」）。
@@ -146,6 +153,27 @@ class SrsMediaStore {
     } finally {
       _writing.remove(stored);
     }
+  }
+
+  /// [a] 与 [b] 内容相同。核对已存在的内容寻址文件用：与重算一遍哈希等价（名字已经是 [b] 的哈希），
+  /// 但不在调用方 isolate 上跑哈希（BUG-5927）；两边都按 8 字节对齐时一次比 8 字节。
+  static bool _sameBytes(Uint8List a, Uint8List b) {
+    final int n = a.length;
+    if (n != b.length) return false;
+    int i = 0;
+    if (a.offsetInBytes % 8 == 0 && b.offsetInBytes % 8 == 0) {
+      final int words = n ~/ 8;
+      final Uint64List wa = a.buffer.asUint64List(a.offsetInBytes, words);
+      final Uint64List wb = b.buffer.asUint64List(b.offsetInBytes, words);
+      for (int w = 0; w < words; w++) {
+        if (wa[w] != wb[w]) return false;
+      }
+      i = words * 8;
+    }
+    for (; i < n; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   /// 读一个本地文件存进来（文件不存在返回 null）。

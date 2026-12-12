@@ -1,5 +1,6 @@
 import 'anki_models.dart';
 import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 import 'fushi_card_note_type.dart';
 
 /// 「Fushi 卡片」导出到 Anki 后作为制卡目标时的预设。
@@ -12,11 +13,14 @@ abstract final class FushiCardPreset {
   static const String _nameKeyword = 'fushi card';
 
   /// 新字段名里 Fushi 卡片特有的组合（`MainDefinition` / `Sentence` 与 Lapis 共有）。
-  static const List<String> signatureFields = <String>[
-    FushiCardFields.term,
-    FushiCardFields.termReading,
-    'MainDefinition',
-    'Sentence',
+  static final List<String> signatureFields = <String>[
+    for (final FushiFieldRole r in <FushiFieldRole>[
+      FushiFieldRole.term,
+      FushiFieldRole.termReading,
+      FushiFieldRole.mainDefinition,
+      FushiFieldRole.sentence,
+    ])
+      r.fushiCardName,
   ];
 
   static bool matches(AnkiNoteType noteType) {

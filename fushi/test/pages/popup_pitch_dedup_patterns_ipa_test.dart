@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-2397：「音调去重」对 pattern 式音调与 IPA 完全不生效，且在浏览器扩展里
 /// **从来没生效过**。
 ///
@@ -140,13 +142,15 @@ void main() {
   test('the pitch dedup preference is wired through to the browser extension', () {
     // 根因②的守卫。app 侧把偏好放进查词响应的 theme 字典（非 CSS 变量、仅 JS 消费，
     // 与 --fushi-instant-scroll 同法），扩展 content.js 据此设 popup.js 读的全局。
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
+    final DartSource entry = DartSource.file(
+      'lib/src/lookup/popup_dictionary_entry.dart',
+    );
     // BUG-4935：显示偏好的编码收口到 popup_theme_css.dart 的
-    // buildPopupDisplayPrefsThemeVars，app_model 的 theme 表展开它。
+    // buildPopupDisplayPrefsThemeVars，theme 表展开它；theme 表本体随 F7 第二轮
+    // 拆进 BrowserExtensionHost（#4915），输入两路随 F7 第三轮（#4924）拆进
+    // PopupDictionaryEntry。
     expect(
-      appModel,
+      File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
       contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
     );
     expect(
@@ -159,8 +163,18 @@ void main() {
     );
     // 反馈 biLEesNqWb：theme 表的输入由 App 当前设置与扩展所选配置的只读视图两路
     // 填，两路都必须接到「音调去重」偏好上。
-    expect(appModel, contains('dedupPitch: deduplicatePitchAccents,'));
-    expect(appModel, contains('dedupPitch: p.deduplicatePitchAccents,'));
+    expect(
+      entry.bodyCode('activePopupAppearance', owner: 'PopupDictionaryEntry'),
+      contains('displayPrefs: _activePopupDisplayPrefs,'),
+    );
+    expect(
+      entry.bodyCode('_activePopupDisplayPrefs', owner: 'PopupDictionaryEntry'),
+      contains('dedupPitch: _prefs.deduplicatePitchAccents,'),
+    );
+    expect(
+      entry.bodyCode('popupAppearanceForView', owner: 'PopupDictionaryEntry'),
+      contains('dedupPitch: p.deduplicatePitchAccents,'),
+    );
 
     contentMirrors.forEach((String name, String relPath) {
       final File file = File(relPath);

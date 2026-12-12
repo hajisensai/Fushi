@@ -1,0 +1,6 @@
+## BUG-6037 · srtbook-rebuild-anchor-drift
+- **报告**：2026-12-10（拍板台 design-srtbook-body-rebuild-anchor-remap，方案 a；来源 PR #4890 的 B 项）
+- **真实性**：✅ 真 bug。独立字幕书的正文按 cue 重新生成（换字幕、重新下载、互联收包重建、分章规则变化）只重写 EPUB 与章节元数据（`packages/fushi_engine/lib/media/audiobook/standalone_subtitle_book.dart` `rebuildGeneratedSubtitleBody`），锚在「章号 + 章内偏移」上的阅读位置（`reader_positions`）、书签（`bookmarks`）、收藏句 / 高亮（`favorite_sentences`）、收藏词原句（`favorite_words`）、制卡历史（`mined_sentences`）原样沿用。章的划分一变，同一句话落到别的章号上，位置与标注整体错位（#4890 之前的 500 行 / 10 分钟规则下换字幕同样会漂）。
+- **[x] ① 已修复** — 重建入口在原子替换前后各读一份正文的句子布局（`GeneratedBodyLayout`：每个 `data-cue-id` span 的章号与章内学习单位区间，坐标经阅读器同一张 `ChapterTextMap`），旧句 → 新句按句子身份对应（同 id 同文本；否则同文本里起点时间最近；都没有就落最近的前一句并记日志），各锚点表登记「按句子迁移」处理器（`SubtitleBodyAnchorTable`，`switch` 穷尽）。阅读位置经书级进度仓新写法 `RelocatedProgressWrite`（行未被改过才写、时间戳原样）；收藏句改锚点时旧内容键写墓碑、新键清墓碑，避免别的设备把旧份并回来。章节映射表的生成收成一份（`ReaderSanitizeNative.chapterTextMapOfText`，app 门面委托它）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/audiobook/subtitle_body_anchor_remap_test.dart`（真实生成器出两份正文：只改分章、换字幕删句 / 编号挪动、五张表一起迁移、位置被改过不覆盖）；守卫 `fushi/test/media/audiobook/subtitle_body_anchor_table_registry_test.dart`（库里带 `section_index` 列的表没登记迁移处理器或不迁原因就红）。
+- **备注**：只迁本机；别的设备在自己重建正文时按同一规则迁。对端还没重建时经云同步推来的旧坐标阅读位置、外部 Anki 卡与 Fushi 复习笔记里的出处链接（`CardSourceLink` / `SrsSourceRef.book`）不在本次范围，见 PR 说明。

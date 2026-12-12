@@ -1,0 +1,6 @@
+## BUG-5712 · rust-fullwidth-ascii-shift-cross-crate-copies
+- **报告**：2026-12-01（arch/manga-io 第 3 轮复审 nit：全角 ASCII 平移在 Rust 侧还有多份手写）
+- **真实性**：✅ 成立（重复实现，眼下语义一致、无发散 bug）：fushi_compute 内的两份已在 arch/manga-io 收成 `native/fushi_compute/src/parse/fold.rs` 的 `fullwidth_ascii_to_halfwidth`（`title_score.rs` 改调它）。跨 crate 的三份仍各自手写：`native/fushi_fsrs/src/card_cache.rs:113`（`normalize_term`，`srsNormalizeTerm` 的移植）、`native/fushi_fsrs/src/store/browse.rs:73`（`digit_value`，全角数字取值 `c - 0xff10`，同一平移的数字子段）、`native/fushi_music/src/uid.rs:66`（`normalize_name`）。fushi_fsrs / fushi_music 与 fushi_compute 是各自独立出库的 cdylib，互不依赖，没有可共用的 Rust 原语包。
+- **[ ] ① 未修复** — 根本方案：在 `native/` 下建一个纯 Rust、零依赖的 rlib 小包（如 `fushi_text_fold`，只放 `fullwidth_ascii_to_halfwidth` 等码点折叠原语与它的单元测试），fushi_compute / fushi_fsrs / fushi_music 以 path 依赖引用，删掉这三处手写。新包要过原生库登记表（`native/crates.json`）与 `native_crate_registry_guard_test` 的口径（它不出库，需确认登记表对「只被 path 依赖的 rlib」的约定），并核对五端交叉编译与 iOS 伞形库，所以不在 arch/manga-io 里顺手做。
+- **[x] ② 已加自动化测试** — `fushi/test/utils/jp_codepoint_fold_test.dart` 的「Rust 源码里不再手写全角 ASCII 平移」扫 `native/*/src/**/*.rs`，唯一放行 fold.rs 的原语；这三处跨 crate 副本列在测试里的 `knownRustCopies`（只减不增，修掉一处就从清单删，清单里的条目不再命中也会红）。
+- **备注**：Dart 侧已在 arch/manga-io 收成 `packages/fushi_compute/lib/src/text/jp_codepoint_fold.dart` 一份。

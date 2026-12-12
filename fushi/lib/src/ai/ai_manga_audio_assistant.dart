@@ -15,7 +15,6 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
@@ -63,19 +62,16 @@ class MangaAudioAnnotateError implements Exception {
 /// 用户能选的提供商（配全且启用），按设置里的顺序——「切配置重试」从这里挑。
 List<AiProviderConfig> mangaAudioUsableProviders(
   AudioProductionHost appModel,
-) => appModel.isPreferencesReady
-    ? <AiProviderConfig>[
-        for (final AiProviderConfig c in appModel.prefsRepo.aiProviders)
-          if (c.isUsable) c,
-      ]
-    : const <AiProviderConfig>[];
+) => <AiProviderConfig>[
+  for (final AiProviderConfig c in appModel.prefsRepo.aiProviders)
+    if (c.isUsable) c,
+];
 
 /// 本次用哪家：[providerId] 指定（切配置重试）就用它（必须可用）；否则按功能指派。
 AiProviderConfig? resolveMangaAudioProvider(
   AudioProductionHost appModel, {
   String? providerId,
 }) {
-  if (!appModel.isPreferencesReady) return null;
   if (providerId != null) {
     for (final AiProviderConfig c in mangaAudioUsableProviders(appModel)) {
       if (c.id == providerId) return c;
@@ -120,10 +116,13 @@ Future<MangaAnnotateVolume> loadMangaAnnotateVolume(
   if (OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) != null) {
     throw const MangaAudioAnnotateError('online_unsupported');
   }
-  final String jsonPath = p.join(row.extractDir, row.epubPath);
-  final String dir = row.extractDir;
+  final String jsonPath = p.join(
+    rootRegistry.localPathOrEmpty(row.extractDir),
+    row.epubPath,
+  );
+  final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
   final ({MokuroPayload payload, Map<String, String> files})? read =
-      await Isolate.run(() => _readVolume(jsonPath, dir));
+      await runIsolateWithRoots(() => _readVolume(jsonPath, dir));
   if (read == null) throw const MangaAudioAnnotateError('unreadable');
   final MangaAnnotateVolume volume = MangaAnnotateVolume(
     row: row,
@@ -187,7 +186,7 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
           ? null
           : AiChatImage(bytes: replaced, mimeType: 'image/jpeg');
     }
-    final ({Uint8List bytes, String mime})? out = await Isolate.run(
+    final ({Uint8List bytes, String mime})? out = await runIsolateWithRoots(
       () => _preparePageImage(path, target),
     );
     return out == null
@@ -628,9 +627,7 @@ Future<MangaNameReadingResult> findMangaNameReadings(
     (MangaAnnotateVolume v) => v.bookKey == bookKey,
   );
   final AiProviderConfig? provider = resolveMangaAudioProvider(appModel);
-  final WebSearchConfig? searchConfig = appModel.isPreferencesReady
-      ? appModel.prefsRepo.aiWebSearch
-      : null;
+  final WebSearchConfig? searchConfig = appModel.prefsRepo.aiWebSearch;
   final AiChatClient? client = provider == null ? null : AiChatClient();
   final WebSearchClient? searcher = provider == null || searchConfig == null
       ? null

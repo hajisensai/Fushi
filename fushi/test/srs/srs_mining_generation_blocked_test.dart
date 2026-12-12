@@ -5,7 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/sync/remote_mine_result.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi/src/sync/host_remote_mining_targets.dart';
@@ -16,6 +16,7 @@ import 'package:fushi_engine/srs/srs_storage.dart'
     show SrsLegacyMainDatabasePending;
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 内层 Anki 替身：记录落卡次数。
 class _Anki extends BaseAnkiRepository {
@@ -122,6 +123,7 @@ void main() {
       _Anki? inner,
       bool background = false,
     }) => SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: inner ?? _Anki(),
       miner: () async => throw error,
       backgroundMining: background ? () => true : null,
@@ -185,6 +187,7 @@ void main() {
 
     test('非代际的失败照旧：解析器回 null = 复习不可用（不带分类码）', () async {
       final SrsMiningAnkiRepository repo = SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: _Anki(),
         miner: () async => null,
       );
@@ -239,6 +242,7 @@ void main() {
         HostRemoteMiningTargets(
           defaultKind: () => kRemoteMiningKindReview,
           defaultRepository: () => SrsMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
             inner: anki,
             miner: () async => throw error,
           ),

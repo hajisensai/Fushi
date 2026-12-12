@@ -1,7 +1,19 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
+// 整仓源码解析进语法树，单个 tester 就占数 GB：按重型套件切批（dist_plan.dart
+// kDistMemHeavyTag，BUG-5993）。
+@Tags(<String>['mem-heavy'])
+library;
+
 import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/declaration_name.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 import 'process_local_id_guard_registry.dart';
 
 /// 进程内对象对外发的 id 只有一个来源。
@@ -42,14 +54,16 @@ import 'process_local_id_guard_registry.dart';
 /// 来源；登记是棘轮，不再命中的条目会红。
 ///
 /// **扫描面按可达性定**，不看文件里有没有提到这些类型：操作层（app
-/// `lib/src/ops`、服务端 `lib/src/admin`）的文件，加上它们 import 的文件，再沿
-/// `export` / `part` 展开——也就是操作层路由 / 回包能叫出名字的全部声明所在的文件。
-/// 登记表搬出操作层、改回字符串 id、不再提到这些类型，都还在面内。选它而不是全仓
-/// 扫：全仓有三千多张按字符串键的成员表（界面状态、绘制缓存……），绝大多数从操作
-/// 层根本够不着，逐张登记来源只会把登记表变成没人看的噪音；可达性之外的文件发不出
-/// 经操作层出进程的 id。面外（如实写明）：操作层没有 import、只经另一个对象的返回值
-/// 间接拿到的登记表——它的 id 要进回包，路由代码里得出现它的类型或字段，届时文件
-/// 就进了面；纯靠类型推断一路传出来的写法这里看不到。
+/// `lib/src/ops`、服务端 `lib/src/admin`）的文件，加上它们沿 `import` / `export` /
+/// `part` **传递**可达的全部仓内文件（`lib/` 与 `packages/*/lib/`，[_surface]）。
+/// 登记表搬出操作层、改回字符串 id、不再提到这些类型，或者发号的代码拆进操作层只
+/// 间接依赖的文件（例：AI wire adapter 里的 `call_${calls.length}`，操作层经 AI 会话
+/// 才用到它），都还在面内。
+///
+/// 只认操作层**直接** import 的旧扫描面漏的就是最后一种：代码往下拆一层就看不见。
+/// 传递闭包实测几乎覆盖全仓（操作层经 `AppModel` 能走到绝大多数文件），这是如实的
+/// 可达性，不是放大——id 经任何一跳出进程都算。面外只剩没有任何操作层文件能 import
+/// 到的文件（[_surface] 的单测钉着），以及 `dart:` / 第三方包。
 ///
 /// 词法判不了的部分：操作层里 id 只放在局部变量、对象存进 `List` 且字段不叫
 /// `id` / `…Id`、号又不是靠自增 / 自加 / 集合长度算出来的写法。
@@ -74,26 +88,13 @@ final RegExp _directive = RegExp(
 /// 全部被扫的源码：路径（相对 `fushi/`）→ 内容。
 Map<String, String> _loadSources() {
   final Map<String, String> sources = <String, String>{};
-  void addTree(String root) {
-    final Directory dir = Directory(root);
-    if (!dir.existsSync()) return;
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      sources[entity.path.replaceAll(r'\', '/')] = entity.readAsStringSync();
-    }
-  }
-
   expect(
     Directory('lib/src/ops').existsSync(),
     isTrue,
     reason: '守卫要在 fushi/ 下跑',
   );
-  addTree('lib');
-  for (final FileSystemEntity package in Directory('../packages').listSync()) {
-    if (package is Directory) {
-      addTree('${package.path.replaceAll(r'\', '/')}/lib');
-    }
+  for (final SourceFile src in productDartSources()) {
+    sources[src.path] = src.text;
   }
   return sources;
 }
@@ -126,28 +127,23 @@ String? _resolve(String from, String uri) {
 
 bool _isOpsLayer(String path) => _opsRoots.any(path.startsWith);
 
-/// 扫描面：操作层文件 + 它们 import 的文件，再沿 export / part 展开。
+/// 扫描面：操作层文件，加上沿 import / export / part 传递可达的全部仓内文件
+/// （[sources] 只含 `lib/` 与 `packages/*/lib/`，`dart:` 与第三方包解析不到、不进面）。
 Set<String> _surface(Map<String, String> sources) {
-  Iterable<String> targets(String path, {required bool imports}) sync* {
-    for (final RegExpMatch m in _directive.allMatches(sources[path]!)) {
-      if (!imports && m[1] == 'import') continue;
-      final String? target = _resolve(path, m[2]!);
-      if (target != null && sources.containsKey(target)) yield target;
-    }
-  }
-
   final Set<String> surface = <String>{};
   final List<String> pending = <String>[];
   for (final String path in sources.keys.where(_isOpsLayer)) {
-    surface.add(path);
-    for (final String target in targets(path, imports: true)) {
-      if (surface.add(target)) pending.add(target);
-    }
+    if (surface.add(path)) pending.add(path);
   }
   while (pending.isNotEmpty) {
     final String path = pending.removeLast();
-    for (final String target in targets(path, imports: false)) {
-      if (surface.add(target)) pending.add(target);
+    for (final RegExpMatch m in _directive.allMatches(sources[path]!)) {
+      final String? target = _resolve(path, m[2]!);
+      if (target != null &&
+          sources.containsKey(target) &&
+          surface.add(target)) {
+        pending.add(target);
+      }
     }
   }
   return surface;
@@ -155,10 +151,22 @@ Set<String> _surface(Map<String, String> sources) {
 
 // ── 命中 ─────────────────────────────────────────────────────────────────
 
-enum _Kind { idField, table, counter, lengthId }
+/// [counter] 是操作层的「自增 / 自加」本身（[_counterHits]），[counterFlow] 是计数器的
+/// 值流进身份（[_flowHits]）。两种分开认：只为防过期回调登记过的自增，不顺带放过同一
+/// 个声明里后来新加的「拿它拼 id」。
+enum _Kind { idField, table, counter, counterFlow, lengthId }
 
 class _Hit {
-  const _Hit(this.file, this.line, this.name, this.kind, this.rule, this.text);
+  const _Hit(
+    this.file,
+    this.line,
+    this.name,
+    this.kind,
+    this.rule,
+    this.text, {
+    this.site,
+    this.slot,
+  });
 
   final String file;
   final int line;
@@ -167,16 +175,29 @@ class _Hit {
   final String rule;
   final String text;
 
-  String get key => '$file#$name';
+  /// 计数器命中所在的声明（[_declarationAt]）：计数器按「声明 + 计数器名」登记，同一个
+  /// 计数器在别的声明里再被拿去拼串 / 当 id 是新的一处，不被已有登记顺带放行。
+  final String? site;
+
+  /// 计数器命中的规则与序号（[_counterSlot]）：`counter`、`value`、`self-add`、
+  /// `interpolated`、`id`，同一个声明里同一个计数器按同一规则第 n 处记 `<规则> #n`。
+  /// 键里带它，登记就是「这一处、这一种用法」，不是「这个声明里这个计数器的一切用法」。
+  final String? slot;
+
+  String get key => site == null ? '$file#$name' : '$file#$site:$name($slot)';
+
+  /// 键里 `#` 之后的部分（登记名）。序号本身也写成 `#n`，所以按文件路径长度切，不按
+  /// 最后一个 `#` 切。
+  String get entry => key.substring(file.length + 1);
 
   @override
-  String toString() => '$file:$line [$rule] $name  ← $text';
+  String toString() => '$file:$line [$rule] $entry  ← $text';
 }
 
 Map<String, String> _registry(_Kind kind) => switch (kind) {
   _Kind.idField => processLocalIdGuardIdSources,
   _Kind.table => processLocalIdGuardTableKeys,
-  _Kind.counter => processLocalIdGuardCounters,
+  _Kind.counter || _Kind.counterFlow => processLocalIdGuardCounters,
   _Kind.lengthId => processLocalIdGuardLengthIds,
 };
 
@@ -190,6 +211,13 @@ List<String> _codeLines(String source) => <String>[
 final RegExp _increment = RegExp(
   r'\+\+\s*((?:\w+\.)*\w+)|((?:\w+\.)*\w+)\s*\+\+|((?:\w+\.)*\w+)\s*\+=\s*1\b',
 );
+
+/// [_increment] 每条分支都含其一的字面量（`++` 前置 / 后置、`+= 1`）：逐行先用它闸住
+/// （[mentionsAny]），几乎所有行都没有，不必跑带嵌套量词的正则。
+const List<String> _incrementLiterals = <String>['++', '+='];
+
+/// [_selfAdd] 两条分支都含的字面量。
+const List<String> _selfAddLiterals = <String>['+'];
 
 /// `_x = _x + 1` / `_x = 1 + _x`（私有标识符的自加）。
 final RegExp _selfAdd = RegExp(
@@ -223,31 +251,54 @@ bool _isStatement(String code, RegExpMatch match) {
 List<_Hit> _counterHits(String file, String source) {
   final List<_Hit> hits = <_Hit>[];
   final List<String> lines = _codeLines(source);
+  final Map<String, int> ordinals = <String, int>{};
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
     if (code.contains('++') || code.contains('+=')) {
-      for (final RegExpMatch match in _increment.allMatches(code)) {
+      for (final RegExpMatch match
+          in (mentionsAny(code, _incrementLiterals)
+              ? _increment.allMatches(code)
+              : const <RegExpMatch>[])) {
         final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
-        final String? rule = name.startsWith('_')
-            ? 'private counter'
+        final (String, String)? rule = name.startsWith('_')
+            ? ('private counter', 'counter')
             : match[3] == null && !_isStatement(code, match)
-            ? 'increment used as a value'
+            ? ('increment used as a value', 'value')
             : null;
         if (rule != null) {
-          hits.add(_Hit(file, i + 1, name, _Kind.counter, rule, code.trim()));
+          final String site = _declarationAt(lines, i);
+          hits.add(
+            _Hit(
+              file,
+              i + 1,
+              name,
+              _Kind.counter,
+              rule.$1,
+              code.trim(),
+              site: site,
+              slot: _counterSlot(ordinals, site, name, rule.$2),
+            ),
+          );
         }
       }
     }
-    for (final RegExpMatch match in _selfAdd.allMatches(code)) {
+    for (final RegExpMatch match
+        in (mentionsAny(code, _selfAddLiterals)
+            ? _selfAdd.allMatches(code)
+            : const <RegExpMatch>[])) {
+      final String name = match[1]!.split('.').last;
+      final String site = _declarationAt(lines, i);
       hits.add(
         _Hit(
           file,
           i + 1,
-          match[1]!.split('.').last,
+          name,
           _Kind.counter,
           'private counter (self-add)',
           code.trim(),
+          site: site,
+          slot: _counterSlot(ordinals, site, name, 'self-add'),
         ),
       );
     }
@@ -262,11 +313,17 @@ List<_Hit> _flowHits(String file, String source) {
   final Set<String> counters = <String>{};
   for (final String code in lines) {
     if (code.length > _maxCodeLine || code.contains('for (')) continue;
-    for (final RegExpMatch match in _increment.allMatches(code)) {
+    for (final RegExpMatch match
+        in (mentionsAny(code, _incrementLiterals)
+            ? _increment.allMatches(code)
+            : const <RegExpMatch>[])) {
       final String name = (match[1] ?? match[2] ?? match[3])!.split('.').last;
       if (name.startsWith('_')) counters.add(name);
     }
-    for (final RegExpMatch match in _selfAdd.allMatches(code)) {
+    for (final RegExpMatch match
+        in (mentionsAny(code, _selfAddLiterals)
+            ? _selfAdd.allMatches(code)
+            : const <RegExpMatch>[])) {
       counters.add(match[1]!.split('.').last);
     }
   }
@@ -279,6 +336,7 @@ List<_Hit> _flowHits(String file, String source) {
     "(?:\\b(?:id|\\w+Id)\\b|'(?:id|\\w+Id|\\w+_id)')\\s*[:=](?!=).*\\b(?:$any)\\b",
   );
   final List<_Hit> hits = <_Hit>[];
+  final Map<String, int> ordinals = <String, int>{};
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
@@ -286,14 +344,22 @@ List<_Hit> _flowHits(String file, String source) {
     if (!text && !intoId.hasMatch(code)) continue;
     for (final String name in counters) {
       if (!RegExp('\\b${RegExp.escape(name)}\\b').hasMatch(code)) continue;
+      final String site = _declarationAt(lines, i);
       hits.add(
         _Hit(
           file,
           i + 1,
           name,
-          _Kind.counter,
+          _Kind.counterFlow,
           text ? 'counter interpolated into a string' : 'counter used as an id',
           code.trim(),
+          site: site,
+          slot: _counterSlot(
+            ordinals,
+            site,
+            name,
+            text ? 'interpolated' : 'id',
+          ),
         ),
       );
     }
@@ -301,23 +367,54 @@ List<_Hit> _flowHits(String file, String source) {
   return hits;
 }
 
+/// 计数器命中的 [_Hit.slot]：规则 [tag]，同一个声明 [site] 里同一个计数器 [name] 按
+/// 同一规则第 n（≥2）处记 `<规则> #n`（[ordinals] 是本文件里已数过的处数）。
+String _counterSlot(
+  Map<String, int> ordinals,
+  String site,
+  String name,
+  String tag,
+) {
+  final String at = '$site:$name($tag)';
+  final int ordinal = ordinals[at] = (ordinals[at] ?? 0) + 1;
+  return ordinal == 1 ? tag : '$tag #$ordinal';
+}
+
 /// 扫描面：「字母前缀 + 集合长度」形状的字符串——按表长 / 下标发号。
+/// 长度拿去**比较**的（`'x-${s.length > 8 ? s.substring(0, 8) : s}'`，按长度
+/// 截断）不是拿长度当号，不算。
+/// [_lengthId] 必含的字面量（`.length`）。
+const List<String> _lengthIdLiterals = <String>['.length'];
+
 final RegExp _lengthId = RegExp(
-  r"'[A-Za-z][\w-]*\$\{[^}']*\.length\b[^}']*\}'",
+  r"'[A-Za-z][\w-]*\$\{[^}']*?([\w?!]+(?:\.[\w?!]+)*)\.length\b"
+  r"(?!\s*(?:[<>]=?|[!=]=))[^}']*\}'",
 );
 
 List<_Hit> _lengthIdHits(String file, String source) {
   final List<_Hit> hits = <_Hit>[];
   final List<String> lines = _codeLines(source);
+  final Map<String, int> perDeclaration = <String, int>{};
   for (int i = 0; i < lines.length; i++) {
     final String code = lines[i];
     if (code.length > _maxCodeLine) continue;
-    for (final RegExpMatch match in _lengthId.allMatches(code)) {
+    for (final RegExpMatch _
+        in (mentionsAny(code, _lengthIdLiterals)
+            ? _lengthId.allMatches(code)
+            : const <RegExpMatch>[])) {
+      // 登记键按结构认：所在声明 + 它里面第几处按长度发号，不按字面量原文、也不带
+      // 被量长度的集合名——前缀改名、`+ 1` 换成 `1 +`、换行重排、集合变量改名都不让
+      // 登记过期；挪进别的声明、同一个声明里再多一处才算新的一处。
+      final String declaration = _declarationAt(lines, i);
+      final int ordinal = perDeclaration[declaration] =
+          (perDeclaration[declaration] ?? 0) + 1;
       hits.add(
         _Hit(
           file,
           i + 1,
-          match[0]!,
+          ordinal == 1
+              ? '$declaration(length id)'
+              : '$declaration(length id #$ordinal)',
           _Kind.lengthId,
           'id-shaped string built from a collection length',
           code.trim(),
@@ -326,6 +423,40 @@ List<_Hit> _lengthIdHits(String file, String source) {
     }
   }
   return hits;
+}
+
+/// 第 [index] 行所在的声明：类型里的成员记 `类型名.成员名`，顶层的只有名字。靠
+/// `dart format` 的缩进认层级（与 [_shapeHits] 同一套：顶层 0 列、成员 2 列）。
+String _declarationAt(List<String> lines, int index) {
+  String? owner;
+  int ownerLine = -1;
+  for (int i = index; i >= 0; i--) {
+    final String code = lines[i];
+    final String text = code.trim();
+    if (text.isEmpty || code.startsWith(' ')) continue;
+    if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
+      continue;
+    }
+    ownerLine = i;
+    if (_classStart.firstMatch(text) case final RegExpMatch type) {
+      owner = type[1]!;
+    } else {
+      return declaredNameIn(text) ?? '(anonymous)';
+    }
+    break;
+  }
+  if (owner == null) return '(anonymous)';
+  for (int i = index; i > ownerLine; i--) {
+    final String code = lines[i];
+    final String text = code.trim();
+    if (text.isEmpty || code.length - code.trimLeft().length != 2) continue;
+    if (text.startsWith('}') || text.startsWith(')') || text.startsWith('@')) {
+      continue;
+    }
+    final String? member = declaredNameIn(text);
+    if (member != null) return '$owner.$member';
+  }
+  return owner;
 }
 
 // ── 3. 承载形态 ──────────────────────────────────────────────────────────
@@ -496,18 +627,23 @@ List<_Hit> _hitsOf(String file, String source) {
 List<String> _problems(Map<String, String> sources) {
   final Set<String> surface = _surface(sources);
   final List<String> problems = <String>[];
-  final Map<_Kind, Set<String>> seen = <_Kind, Set<String>>{
-    for (final _Kind kind in _Kind.values) kind: <String>{},
-  };
+  // 按登记表收「见过的键」：[_Kind.counter] 与 [_Kind.counterFlow] 共用一张表（键里的
+  // 规则 [_Hit.slot] 不相交），过期按表判。
+  final Map<Map<String, String>, Set<String>> seen =
+      Map<Map<String, String>, Set<String>>.identity();
   for (final String file in surface.toList()..sort()) {
     for (final _Hit hit in _hitsOf(file, sources[file]!)) {
-      seen[hit.kind]!.add(hit.key);
-      if (!_registry(hit.kind).containsKey(hit.key)) problems.add('$hit');
+      final Map<String, String> registry = _registry(hit.kind);
+      (seen[registry] ??= <String>{}).add(hit.key);
+      if (!registry.containsKey(hit.key)) problems.add('$hit');
     }
   }
+  final Set<Map<String, String>> checked = Set<Map<String, String>>.identity();
   for (final _Kind kind in _Kind.values) {
-    for (final String key in _registry(kind).keys) {
-      if (!seen[kind]!.contains(key)) {
+    final Map<String, String> registry = _registry(kind);
+    if (!checked.add(registry)) continue;
+    for (final String key in registry.keys) {
+      if (!(seen[registry] ?? const <String>{}).contains(key)) {
         problems.add('STALE ${kind.name} registration: $key');
       }
     }
@@ -1273,6 +1409,200 @@ void main() {
       );
       expect(lengthIds(r"log('${rows.length} rows');"), isEmpty);
       expect(lengthIds(r"final String s = '共 ${rows.length} 条';"), isEmpty);
+      // 长度拿去比较（按长度截断）不是拿长度当号。
+      expect(
+        lengthIds(
+          r"return 'orphan-${uid.length > 8 ? uid.substring(0, 8) : uid}';",
+        ),
+        isEmpty,
+      );
+      expect(lengthIds(r"'x-${s.length == 0 ? 'none' : s}'"), isEmpty);
+    });
+
+    test('按集合长度发号的登记键按结构认：所在声明 + 第几处，不按字面量原文', () {
+      List<String> lengthIds(String code) => <String>[
+        for (final _Hit hit in _lengthIdHits('x.dart', code)) hit.name,
+      ];
+      const String original = r'''
+class Wire {
+  String toolCallId(List<Call> calls) {
+    return 'call_${calls.length}';
+  }
+}
+String ordinal(List<Series> series) => 's${series.length + 1}';
+''';
+      expect(lengthIds(original), <String>[
+        'Wire.toolCallId(length id)',
+        'ordinal(length id)',
+      ]);
+      // 换写法（前缀改名、`+ 1` 挪到前面、加 `?.`、集合变量改名）：键不变，登记不过期。
+      const String rewritten = r'''
+class Wire {
+  String toolCallId(List<Call> toolCalls) {
+    final String id = 'tool_${1 + toolCalls.length}';
+    return id;
+  }
+}
+String ordinal(List<Series>? seriesList) => 'v${seriesList?.length}';
+''';
+      expect(lengthIds(rewritten), <String>[
+        'Wire.toolCallId(length id)',
+        'ordinal(length id)',
+      ]);
+      // 挪进别的成员：新的一处；同一个成员里再多一处：键带序号，同样是新的一处。
+      expect(
+        lengthIds(r'''
+class Wire {
+  String other(List<Call> results) => 'r${results.length}';
+  String toolCallId(List<Call> calls, List<Call> extra) {
+    return 'call_${calls.length}' + 'x${extra.length}';
+  }
+}
+'''),
+        <String>[
+          'Wire.other(length id)',
+          'Wire.toolCallId(length id)',
+          'Wire.toolCallId(length id #2)',
+        ],
+      );
+    });
+
+    test('声明名按结构认：返回类型与泛型方法自己的类型形参都不是名字', () {
+      expect(declaredNameIn('Future<R> run<R>('), 'run');
+      expect(declaredNameIn('Stream<T> watch<T>() {'), 'watch');
+      expect(declaredNameIn('Map<K, V> f<K, V>('), 'f');
+      expect(declaredNameIn('static Future<void> g() async {'), 'g');
+      expect(
+        declaredNameIn(
+          'Future<Map<String, Object?>> describeMut<T>() async =>',
+        ),
+        'describeMut',
+      );
+      expect(declaredNameIn('Future<int> get count async {'), 'count');
+      expect(declaredNameIn('Stream<int> get ticks async* {'), 'ticks');
+      expect(declaredNameIn('final Map<String, int> _byId = {'), '_byId');
+      expect(declaredNameIn('void Function(int) onTick = (int _) {'), 'onTick');
+      expect(declaredNameIn('Foo.named(this.x)'), 'Foo.named');
+      expect(declaredNameIn("@Deprecated('x') void old() {"), 'old');
+      expect(declaredNameIn('bool operator ==(Object other) =>'), 'operator==');
+      expect(declaredNameIn('return x;'), isNull);
+      // record 返回 / 字段类型：`(` 前没有标识符或只有修饰词，是类型不是形参表。
+      expect(declaredNameIn('({int x}) f('), 'f');
+      expect(
+        declaredNameIn('({int x, int y}) _resolveAnchor(int a) =>'),
+        ('_resolveAnchor'),
+      );
+      expect(declaredNameIn('static (A, B) g('), 'g');
+      expect(
+        declaredNameIn(
+          'static ({String message, String? code}) _lapisSetupFailure(Object e) {',
+        ),
+        '_lapisSetupFailure',
+      );
+      expect(declaredNameIn('(int, int)? h() {'), 'h');
+      expect(declaredNameIn('final (int, int) _p = (0, 0);'), '_p');
+      expect(declaredNameIn('Future<(int, int)> load() async {'), 'load');
+      expect(declaredNameIn('(int, int) Function(int) pick() {'), 'pick');
+      expect(declaredNameIn('late final ({int a}) _cache = (a: 1);'), '_cache');
+      // 修饰词永远不是名字；运算符记号不被当成尖括号 / 赋值。
+      expect(declaredNameIn('static ('), isNull);
+      expect(declaredNameIn('bool operator <(Foo other) =>'), 'operator<');
+      expect(
+        declaredNameIn('void operator []=(int i, Foo v) {'),
+        'operator[]=',
+      );
+      expect(declaredNameIn('Foo operator -() =>'), 'operator-');
+    });
+
+    test('record 返回类型方法里的计数器按它自己的名字登记，不记到前一个成员名下', () {
+      List<String> keys(String code) => <String>[
+        for (final _Hit hit in _counterHits('x.dart', code)) hit.entry,
+      ];
+      final List<String> instance = keys(r'''
+class Owner {
+  int _nextId = 0;
+  Future<void> run() async {}
+  ({int a}) _b() {
+    return (a: _nextId++);
+  }
+}
+''');
+      expect(instance, isNotEmpty);
+      expect(
+        instance.every((String n) => n.startsWith('Owner._b:')),
+        isTrue,
+        reason: '$instance',
+      );
+      // 两个 static record 方法各记各的，不共用 `Owner.static:` 一个键。
+      final List<String> statics = keys(r'''
+class Owner {
+  static int _nextId = 0;
+  static (String, String) _first() {
+    return ('a', 'id${_nextId++}');
+  }
+
+  static (int, int)? _second() {
+    return (0, _nextId++);
+  }
+}
+''');
+      expect(statics.toSet(), hasLength(2), reason: '$statics');
+      expect(statics.map((String n) => n.split(':').first).toSet(), <String>{
+        'Owner._first',
+        'Owner._second',
+      });
+    });
+
+    test('计数器的自增与「值流进身份」分开认，键里带规则与同声明内的序号', () {
+      const String code = r'''
+class Owner {
+  int _gen = 0;
+  void act() {
+    _gen++;
+    final int requestId = _gen;
+    emit('g$_gen');
+    emit('h$_gen');
+  }
+}
+''';
+      final List<String> increments = <String>[
+        for (final _Hit hit in _counterHits('x.dart', code))
+          '${hit.kind.name} ${hit.entry}',
+      ];
+      final List<String> uses = <String>[
+        for (final _Hit hit in _flowHits('x.dart', code))
+          '${hit.kind.name} ${hit.entry}',
+      ];
+      expect(increments, <String>['counter Owner.act:_gen(counter)']);
+      expect(uses, <String>[
+        'counterFlow Owner.act:_gen(id)',
+        'counterFlow Owner.act:_gen(interpolated)',
+        'counterFlow Owner.act:_gen(interpolated #2)',
+      ]);
+      // 自增登记过（只防过期回调），不等于这个声明里拿它拼 id 也登记过。
+      expect(
+        increments.toSet().intersection(uses.toSet()),
+        isEmpty,
+        reason: '两种命中的键不能相同',
+      );
+    });
+
+    test('泛型方法里的计数器按它自己的名字登记，不塌成返回类型名', () {
+      final List<String> names = <String>[
+        for (final _Hit hit in _counterHits('x.dart', r'''
+class Owner {
+  int _nextId = 0;
+  Future<Map<String, Object?>> describeMut<T>() async => {'jobId': 'job_${_nextId++}'};
+}
+'''))
+          hit.entry,
+      ];
+      expect(names, isNotEmpty);
+      expect(
+        names.every((String n) => n.startsWith('Owner.describeMut:')),
+        isTrue,
+        reason: '$names',
+      );
     });
 
     test('承载形态（操作层）：id 字段与表，不管号怎么算出来', () {
@@ -1485,7 +1815,7 @@ class ResultStash {
   });
 
   group('扫描面按可达性定', () {
-    test('操作层 import 得到的文件都在面内；沿 export / part 展开', () {
+    test('操作层传递可达的文件都在面内（import / export / part）', () {
       final Set<String> surface = _surface(sources);
       expect(
         sources.keys.where(_isOpsLayer).length,
@@ -1505,9 +1835,19 @@ class ResultStash {
         ]),
       );
       expect(surface.length, lessThan(sources.length), reason: '面不是全仓');
+      // 操作层只间接依赖的文件（经 AI 会话才用到的 wire adapter）：旧的「只认直接
+      // import」扫描面漏的正是这一类。
+      expect(
+        surface,
+        containsAll(<String>[
+          '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart',
+          '../packages/fushi_engine/lib/ai/wire/gemini_wire_adapter.dart',
+          '../packages/fushi_engine/lib/ai/wire/openai_wire_adapter.dart',
+        ]),
+      );
     });
 
-    test('新文件被操作层 import 就进面；没人 import 的不在面内（如实）', () {
+    test('新文件被操作层传递 import 到就进面；没人 import 的不在面内（如实）', () {
       const String route = 'lib/src/ops/ctl_zzz_routes.dart';
       const String registry = 'lib/src/media/foo/foo_tasks.dart';
       final Map<String, String> orphan = <String, String>{
@@ -1527,6 +1867,15 @@ class ResultStash {
         route: "import '../media/foo/foo.dart';\n",
       };
       expect(_surface(barrel), contains(registry));
+      // 隔两跳 import（操作层 → 中间层 → 登记表）的也在面内：代码往下拆一层不该
+      // 让它从扫描面里消失。
+      final Map<String, String> indirect = <String, String>{
+        ...orphan,
+        'lib/src/media/foo/foo_service.dart':
+            "import 'foo_tasks.dart';\nclass FooService {}\n",
+        route: "import 'package:fushi/src/media/foo/foo_service.dart';\n",
+      };
+      expect(_surface(indirect), contains(registry));
     });
   });
 
@@ -1578,6 +1927,37 @@ class ResultStash {
       expectRed('M2b 没有计数器字段，按表长发号', <String, String>{
         dictPath: mutate(dict, dictId, r"'id': 'dict${_runs.length + 1}',"),
       }, 'collection length');
+    });
+
+    test('变异 M11：已登记的计数器在同一个声明里多出一种 / 一处用法', () {
+      // 复审 nit：键不带规则时，「只防过期回调」登记过的代次在同一个方法里被拿去拼
+      // id，键与已登记的完全相同，守卫不红。
+      const String session = 'lib/src/ops/ctl_ai_download_session.dart';
+      const String cancel = '  void _cancel() {\n    _generation++;\n';
+      expectRed('M11 代次拼进字符串', <String, String>{
+        session: mutate(
+          real(session),
+          cancel,
+          "$cancel    _stage = 'cancel-\$_generation';\n",
+        ),
+      }, 'CtlMediaAcquisitionSession._cancel:_generation(interpolated)');
+      expectRed('M11 代次当 id', <String, String>{
+        session: mutate(
+          real(session),
+          cancel,
+          '$cancel    final int requestId = _generation;\n',
+        ),
+      }, 'CtlMediaAcquisitionSession._cancel:_generation(id)');
+      // 已按「拼进调试日志」登记过的，同一个声明里再拼一处是新的一处。
+      const String gal = 'lib/src/lookup/gal_attached_text_controller.dart';
+      const String logLine = "        'textGeneration=\$_textGeneration '\n";
+      expectRed('M11 同声明第二处拼串', <String, String>{
+        gal: mutate(
+          real(gal),
+          logLine,
+          "$logLine        'id=g\$_textGeneration '\n",
+        ),
+      }, '_logCalibrationState:_textGeneration(interpolated #2)');
     });
 
     test('变异 M3：操作层目录之外新写一张按字符串键的登记表 + 计数器', () {

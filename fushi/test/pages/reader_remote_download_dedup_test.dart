@@ -20,6 +20,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -72,6 +74,7 @@ void main() {
   Widget buildApp({required RemoteBookClient client}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),
@@ -80,15 +83,17 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => client,
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
-            remoteBookImporter: (File file) async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
+              remoteBookImporter: (File file) async => null,
+            ),
           ),
         ),
       ),
@@ -109,7 +114,7 @@ void main() {
         bookKey: key,
         title: 'Dup Book',
         epubPath: '${extractDir.path}/x.epub',
-        extractDir: extractDir.path,
+        extractDir: rootRegistry.toStored(extractDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,

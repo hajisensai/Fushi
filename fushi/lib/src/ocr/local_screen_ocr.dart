@@ -17,7 +17,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
@@ -28,6 +27,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart'
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:image/image.dart' as img;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一帧截图的像素上限（宽 × 高）：8K 以内。
 const int kLocalScreenOcrMaxPixels = 7680 * 4320;
@@ -69,7 +69,9 @@ class LocalScreenOcr implements SystemOcrPlatform {
     required String language,
     List<Rect> tiles = const <Rect>[],
   }) async {
-    final _Rgba? frame = await Isolate.run(() => _decodeRgba(imageBytes));
+    final _Rgba? frame = await runIsolateWithRoots(
+      () => _decodeRgba(imageBytes),
+    );
     if (frame == null) {
       throw const FormatException('screenshot could not be decoded');
     }

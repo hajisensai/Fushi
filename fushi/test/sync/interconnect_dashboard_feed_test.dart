@@ -83,7 +83,7 @@ void main() {
           bookKey: key,
           title: key,
           epubPath: p.join(extract.path, '$key.epub'),
-          extractDir: extract.path,
+          extractDir: rootRegistry.toStored(extract.path),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -152,7 +152,6 @@ void main() {
         eventType: 'watch',
         mediaType: 'video',
         title: 'S01E01',
-        dateKey: '2026-07-20',
         timestampMs: 1700000000000,
         mediaKey: 'video/s01e01',
         durationMs: 1200000,
@@ -208,7 +207,7 @@ void main() {
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
       ]);
-      await repo.setFushiClientToken(token);
+      await repo.applyManualFushiClientToken(token);
       final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
         (String url, String tok) async => true,
       );

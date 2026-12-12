@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_server/src/commands/import_commands.dart';
 import 'package:fushi_server/src/commands/ocr_commands.dart';
 import 'package:path/path.dart' as p;
@@ -98,14 +100,14 @@ void main() {
 
     setUp(() async {
       h = await CommandHarness.create();
-      module = OcrCommands(io: h.io);
+      module = OcrCommands();
     });
 
     tearDown(() => h.dispose());
 
     /// 先经 import 命令入库一卷漫画 + 一本书，返回 (漫画 key, 书 key)。
     Future<(String, String)> seed() async {
-      final ImportCommands importer = ImportCommands(io: h.io);
+      final ImportCommands importer = ImportCommands();
       final String vol = p.join(h.tmp.path, 'Vol1');
       writeTestMokuro(vol, 'Vol1');
       final String epub = p.join(h.tmp.path, 'a.epub');
@@ -247,6 +249,83 @@ void main() {
         ),
       );
       expect(await h.run(module, <String>['manga', 'panel-model', 'zap']), 64);
+    });
+  });
+
+  group('ocr manga --redo 作废逐页缓存（BUG-2813 同类）', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_ocr_redo_'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    final String signature = '$kLocalMangaOcrEngineSignature-0123456789ab';
+    List<String> legacySignatures() =>
+        relayoutableMangaOcrEngineSignatures(signature);
+
+    test('整卷：本签名与「只缺行几何」的同源旧签名目录都不复存在', () async {
+      final Directory current = mangaOcrPageCacheDirectory(tmp.path, signature)
+        ..createSync(recursive: true);
+      final List<Directory> legacy = <Directory>[
+        for (final String old in legacySignatures())
+          mangaOcrPageCacheDirectory(tmp.path, old)
+            ..createSync(recursive: true),
+      ];
+      expect(legacy, isNotEmpty);
+      final Directory sibling = mangaOcrPageCacheDirectory(
+        tmp.path,
+        '$kLocalMangaOcrEngineSignature-ffffffffffff',
+      )..createSync(recursive: true);
+
+      await discardMangaOcrRedoCaches(
+        imageDirPath: tmp.path,
+        engineSignature: signature,
+        pages: const <MangaOcrPageFile>[],
+        wholeVolume: true,
+      );
+
+      expect(current.existsSync(), isFalse);
+      for (final Directory dir in legacy) {
+        expect(dir.existsSync(), isFalse, reason: dir.path);
+      }
+      expect(sibling.existsSync(), isTrue);
+    });
+
+    test('指定页：只删这些页在本签名与同源旧签名下的缓存文件', () async {
+      final MangaOcrPageFile target = MangaOcrPageFile(
+        file: File(p.join(tmp.path, '002.png')),
+        relativeUrl: '002.png',
+      );
+      final List<String> signatures = <String>[
+        signature,
+        ...legacySignatures(),
+      ];
+      final List<File> targetFiles = <File>[];
+      final List<File> otherFiles = <File>[];
+      for (final String sig in signatures) {
+        final Directory dir = mangaOcrPageCacheDirectory(tmp.path, sig)
+          ..createSync(recursive: true);
+        targetFiles.add(
+          File(p.join(dir.path, ocrPageCacheFileName('002.png')))
+            ..writeAsStringSync('{}'),
+        );
+        otherFiles.add(
+          File(p.join(dir.path, ocrPageCacheFileName('001.png')))
+            ..writeAsStringSync('{}'),
+        );
+      }
+
+      await discardMangaOcrRedoCaches(
+        imageDirPath: tmp.path,
+        engineSignature: signature,
+        pages: <MangaOcrPageFile>[target],
+        wholeVolume: false,
+      );
+
+      for (final File f in targetFiles) {
+        expect(f.existsSync(), isFalse, reason: f.path);
+      }
+      for (final File f in otherFiles) {
+        expect(f.existsSync(), isTrue, reason: f.path);
+      }
     });
   });
 }

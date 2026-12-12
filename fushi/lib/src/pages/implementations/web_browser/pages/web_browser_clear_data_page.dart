@@ -37,7 +37,7 @@ abstract interface class WebBrowserSiteDataCleaner {
 class InAppWebViewSiteDataCleaner implements WebBrowserSiteDataCleaner {
   const InAppWebViewSiteDataCleaner();
 
-  static bool get _apple =>
+  static bool get _appleWebKit =>
       defaultTargetPlatform == TargetPlatform.iOS ||
       defaultTargetPlatform == TargetPlatform.macOS;
 
@@ -53,13 +53,13 @@ class InAppWebViewSiteDataCleaner implements WebBrowserSiteDataCleaner {
 
   /// 只有 Apple 的 WKWebsiteDataStore 支持按修改时间删除。
   @override
-  bool get supportsTimeRange => _apple;
+  bool get supportsTimeRange => _appleWebKit;
 
   @override
   Future<bool> clearCookiesAndSiteData({DateTime? since}) async {
     bool ok = true;
     try {
-      if (_apple) {
+      if (_appleWebKit) {
         await WebStorageManager.instance().removeDataModifiedSince(
           dataTypes: _siteDataTypes,
           date: since ?? DateTime.fromMillisecondsSinceEpoch(0),

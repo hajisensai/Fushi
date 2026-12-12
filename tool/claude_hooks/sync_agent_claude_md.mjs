@@ -24,14 +24,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const AGENTS = ['general', 'reviewer', 'scout', 'worker'];
+export const AGENTS = ['architect', 'general', 'reviewer', 'scout', 'worker'];
 export const BEGIN =
   '<!-- BEGIN 仓库根 CLAUDE.md：由 tool/claude_hooks/sync_agent_claude_md.mjs 生成，勿手改；改 CLAUDE.md 后重跑该脚本 -->';
 export const END = '<!-- END 仓库根 CLAUDE.md -->';
 const PREAMBLE =
   '以下是仓库根 CLAUDE.md 的原文（本定义设了 `omitClaudeMd: true`，CLAUDE.md 不会再单独加载，' +
-  '这里就是你要遵守的那份）。文中链接相对仓库根。进到带自己 CLAUDE.md / AGENTS.md 的子目录时 Read 那一份；' +
-  '本机私有说明（如 Flutter SDK 路径）在仓库根 `CLAUDE.local.md`（不入库，可能不存在），需要时再 Read。';
+  '这里就是你要遵守的那份）。文中链接相对仓库根。进到带自己 CLAUDE.md / AGENTS.md 的子目录时 Read 那一份。';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 

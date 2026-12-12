@@ -8,8 +8,9 @@ import 'package:http/http.dart' as http;
 
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/utils/net/extension_artifact_fetch.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';
-import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/utils/net/extension_store_url.dart';
 
 const int mihonStoreMaxBytes = 10 * 1024 * 1024;
 const int mihonExtensionApkMaxBytes = 100 * 1024 * 1024;
@@ -491,39 +492,28 @@ class MihonExtensionStoreClient {
     bool allowNotModified = false,
     bool allowInsecure = false,
     int redirectCount = 0,
-  }) async {
-    Object? directError;
-    StackTrace? directStack;
-    final List<Uri> candidates = gitHubMirrorCandidates(url);
-    for (int index = 0; index < candidates.length; index++) {
-      final bool isDirect = index == 0;
-      // 总闸：整次公开操作（含索引链上每一跳、全部候选、重定向嵌套）共享同一份
-      // [budget]，过点即停不再换镜像。
-      if (!isDirect && budget.isExhausted) break;
-      try {
-        return await _getOnce<T>(
-          _validatedUri(
-            candidates[index].toString(),
-            allowInsecure: allowInsecure,
-          ),
-          parse: parse,
-          budget: budget,
-          maxBytes: maxBytes,
-          etag: etag,
-          lastModified: lastModified,
-          allowNotModified: allowNotModified,
-          allowInsecure: allowInsecure,
-          redirectCount: redirectCount,
-        );
-      } on Object catch (error, stack) {
-        if (isDirect) {
-          if (!isTransportFailure(error)) rethrow;
-          directError = error;
-          directStack = stack;
-        }
-      }
-    }
-    Error.throwWithStackTrace(directError!, directStack!);
+  }) {
+    // 「直连权威、传输失败才换镜像」与「每个候选都过仓库地址判据」全仓只有
+    // [fetchExtensionArtifact] 一份（与 LNReader 仓库 / 插件 JS 共用）；
+    // 总闸：整次公开操作（含索引链上每一跳、全部候选、重定向嵌套）共享同一份
+    // [budget]，过点即停不再换镜像。
+    return fetchExtensionArtifact<_Fetched<T>>(
+      url,
+      (Uri candidate) => _getOnce<T>(
+        candidate,
+        parse: parse,
+        budget: budget,
+        maxBytes: maxBytes,
+        etag: etag,
+        lastModified: lastModified,
+        allowNotModified: allowNotModified,
+        allowInsecure: allowInsecure,
+        redirectCount: redirectCount,
+      ),
+      allowInsecure: allowInsecure,
+      validate: _validatedUri,
+      exhausted: () => budget.isExhausted,
+    );
   }
 
   Future<_Fetched<T>> _getOnce<T>(
@@ -645,23 +635,25 @@ class MihonExtensionStoreClient {
     );
   }
 
+  /// 仓库地址校验走全仓唯一判据 [checkExtensionStoreUrl]（与 LNReader 仓库共用），
+  /// 这里只把结果映射成 Mihon 的错误码。
   static Uri _validatedUri(String rawUrl, {required bool allowInsecure}) {
-    // 归一化必须在解析之前：全角句点能骗过 hasAuthority，带着
-    // `host%EF%BC%8Ecom` 这样的垃圾域名走到网络层，事后补救抓不到它。
-    final Uri? uri = Uri.tryParse(normalizeUrlInput(rawUrl));
-    if (uri == null || !uri.hasAuthority) {
-      throw const MihonRuntimeException(
+    final ExtensionStoreUrlCheck check = checkExtensionStoreUrl(
+      rawUrl,
+      allowInsecure: allowInsecure,
+    );
+    return switch (check) {
+      (uri: final Uri uri, problem: _) => uri,
+      (uri: null, problem: ExtensionStoreUrlProblem.insecure) =>
+        throw const MihonRuntimeException(
+          'INSECURE_URL',
+          'Extension stores require HTTPS unless insecure HTTP was explicitly approved',
+        ),
+      (uri: null, problem: _) => throw const MihonRuntimeException(
         'INVALID_URL',
         'Extension store URL is invalid',
-      );
-    }
-    if (uri.scheme != 'https' && !(allowInsecure && uri.scheme == 'http')) {
-      throw const MihonRuntimeException(
-        'INSECURE_URL',
-        'Extension stores require HTTPS unless insecure HTTP was explicitly approved',
-      );
-    }
-    return uri;
+      ),
+    };
   }
 
   static MihonStore _parseLegacyStore(Uri indexUrl, Map<String, Object?> json) {

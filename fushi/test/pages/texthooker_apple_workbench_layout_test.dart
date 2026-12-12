@@ -7,7 +7,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/texthooker_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
@@ -16,6 +16,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/shortcut_scope.dart';
 
 ThemeData _theme({required bool glass}) => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -33,13 +35,18 @@ Future<void> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
+        memoryHostAppOverride(_testHost),
         platformServicesProvider.overrideWithValue(
           testPlatformServices(isWindows: true, isDesktop: true),
         ),
       ],
-      child: MaterialApp(
-        theme: _theme(glass: glass),
-        home: const Scaffold(body: TexthookerPage(embedded: true)),
+      child: TranslationProvider(
+        child: withShortcutScope(
+          MaterialApp(
+            theme: _theme(glass: glass),
+            home: const Scaffold(body: TexthookerPage(embedded: true)),
+          ),
+        ),
       ),
     ),
   );
@@ -72,7 +79,12 @@ void _setCapturing() {
   );
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     TexthookerService.instance.clear();

@@ -67,12 +67,12 @@ void main() {
   Future<void> pumpContext(WidgetTester tester) async {
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, _) {
               sc = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -307,7 +307,7 @@ void main() {
       isTrue,
       reason: '地址可能带 passkey，按凭据收',
     );
-    await appModel.setBtSites(<BtSiteConfig>[
+    await appModel.discoveryHost.setBtSites(<BtSiteConfig>[
       BtSiteConfig(
         id: 'site1',
         baseUrl: Uri.parse('https://bt.example.com/passkey-SECRET'),
@@ -329,7 +329,7 @@ void main() {
       'enabled': 'false',
       'domains': 'anime,tv',
     });
-    final BtSiteConfig updated = appModel.btSites.single;
+    final BtSiteConfig updated = appModel.prefsRepo.btSites.single;
     expect(updated.name, 'Mine');
     expect(updated.enabled, isFalse);
     expect(updated.domains, <BtSiteDomain>{
@@ -365,10 +365,10 @@ void main() {
       throwsArgumentError,
       reason: '至少一个媒体域',
     );
-    expect(appModel.btSites, hasLength(1));
+    expect(appModel.prefsRepo.btSites, hasLength(1));
     await expectLater(cli.remove!(sc, 'nope'), throwsArgumentError);
     await cli.remove!(sc, 'site1');
-    expect(appModel.btSites, isEmpty);
+    expect(appModel.prefsRepo.btSites, isEmpty);
     expect(prefs.btSites, isEmpty);
   });
 
@@ -431,7 +431,7 @@ void main() {
       vp,
       'services.subdl.cli.enabled',
     ).onChanged(sc, false);
-    expect(appModel.videoSubtitleSubdlEnabled, isFalse);
+    expect(appModel.prefsRepo.videoSubtitleSubdlEnabled, isFalse);
 
     final SettingsCustomItem ua = item(
       vp,

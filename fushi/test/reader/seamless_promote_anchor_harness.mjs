@@ -13,6 +13,7 @@
 import assert from 'node:assert/strict';
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { readPayload } from './reader_harness_support.js';
+import { plainEventBridgeSource } from '../helpers/webview_event_bridge_fake.js';
 
 const scripts = readPayload();
 if (!resolveChrome()) {
@@ -47,17 +48,21 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '};' +
   'window.__events = [];' +
   'window.flutter_inappwebview = { callHandler: function() { window.__events.push(Array.prototype.slice.call(arguments)); return Promise.resolve(null); } };' +
+  plainEventBridgeSource() + ';' +
   'window.fushiReader = {' +
   '  _reanchorPending: false,' +
   '  isVertical: function() { return false; },' +
   '  notifyRestoreComplete: function() {},' +
+  '  clearSearchHighlight: function() {},' +
   '  claimBoundaryTurn: function() { return false; },' +
   '  chapterTurnEpoch: function() { return 0; },' +
   '  clearImageLateAnchor: function() {},' +
   '  _setRestoreCharAnchor: function() {},' +
+  '  resetSentenceAudioCues: function() {},' +
   '  buildNodeOffsets: function() {}' +
   '};' +
-  'window.__install = function(C) {' + scripts.seamless + '};' +
+  'window.__fushiReaderParts = {};' + scripts.seamless +
+  'window.__install = function(C) { window.__fushiReaderParts.seamlessChapters(C); };' +
   '</script></head><body class="ch2"><h1>Chapter 2</h1>' + paras(2) + '</body></html>';
 
 const driver = await launchChromeDriver();

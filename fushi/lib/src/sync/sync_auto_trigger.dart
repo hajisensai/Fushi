@@ -3,10 +3,12 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/sources/book_media_identifier.dart'
+    show parseBookKeyOfMediaIdentifier;
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/sync/book_change_gate.dart'
     show publishOwnBookManifestAfterBookSync;
@@ -14,10 +16,16 @@ import 'package:fushi/src/sync/book_exit_sync_scope.dart';
 import 'package:fushi/src/sync/font_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
+import 'package:fushi/src/sync/progress_only_eligibility.dart';
+import 'package:fushi_engine/sync/kinds/host_capability.dart'
+    show HostCapabilities, HostCapability;
+import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'
+    show kMangaChapterProgressCapability;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
-    show BookProgressSyncAction;
+    show RemoteBookProgress;
+import 'package:fushi_engine/sync/kinds/sync_kind.dart' show SyncToggle;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart'
@@ -26,6 +34,17 @@ import 'package:fushi/src/sync/sync_manager.dart';
 import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
+import 'package:fushi/src/sync/sync_remote_channel.dart';
+import 'package:fushi/src/settings/setting_applicability.dart'
+    show SettingApplicabilityInputs;
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show
+        SyncRoleFacts,
+        kCloudAutoSyncApplicability,
+        kInterconnectClientApplicability,
+        kManualSyncApplicability,
+        loadSyncApplicabilityInputs,
+        syncRoleFactsOf;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
@@ -34,6 +53,8 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/sync/register/register_semantics.dart';
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
 // 模块门与取消信号从这里转出：同步入口的消费方（UI 外壳、桌面控制通道、AppModel）
 // 不必另 import。
@@ -227,12 +248,29 @@ Future<bool> _autoSyncGateOpen(FushiDatabase db, SyncActivityKind kind) async {
 /// [SyncRepository.isAutoSyncEnabled]（默认关）。按通道**身份**分（与
 /// [resolveChannelSyncFlags] 同一判据）：备份后端被选成互联时那一格跑的就是互联
 /// 链路，读互联开关。
+///
+/// 两个开关都经设置页显隐用的同一个判据读生效值（互联的在「与已配对设备共享」区，随
+/// [kInterconnectClientApplicability]；云的随 [kCloudAutoSyncApplicability]）：藏起来的开关
+/// 不起作用。
 Future<bool> isChannelAutoSyncEnabled(
   SyncRepository repo,
   SyncChannel channel,
-) => channel.isInterconnect
-    ? repo.isInterconnectAutoSyncEnabled()
-    : repo.isAutoSyncEnabled();
+) async {
+  final SettingApplicabilityInputs inputs = await loadSyncApplicabilityInputs(
+    repo,
+  );
+  return channel.isInterconnect
+      ? kInterconnectClientApplicability.effective<bool>(
+          inputs,
+          stored: await repo.isInterconnectAutoSyncEnabled(),
+          inert: false,
+        )
+      : kCloudAutoSyncApplicability.effective<bool>(
+          inputs,
+          stored: await repo.isAutoSyncEnabled(),
+          inert: false,
+        );
+}
 
 /// 自动同步路径（开机 / 定时 / 切后台 sweep、合集轻量、退出书单本）这一轮要跑的
 /// 通道：[enabledSyncChannelBackends] 里自动同步开关开着的那些。手动「立即同步」
@@ -286,12 +324,12 @@ Future<T> runExclusiveWithSync<T>(Future<T> Function() body) =>
     syncResourceLocks.withResources(_exclusiveSyncResources(), body);
 
 /// Fired after an auto-sync run produced a [SyncRunReport], carrying the
-/// already-resolved+authenticated [SyncBackend] so the caller can drive a
+/// already-resolved+authenticated [SyncRemote] so the caller can drive a
 /// conflict-resolution dialog without re-resolving/re-authing. Only invoked when
 /// the run actually reached a report (auth ok, sync ran); skipped/aborted runs
 /// never call it.
 typedef SyncReportCallback =
-    void Function(SyncRunReport report, SyncBackend backend);
+    void Function(SyncRunReport report, SyncRemote backend);
 
 /// Fired after a full sync run mutates the local library. The sync layer stays
 /// UI-agnostic; AppModel uses this hook to refresh caches and visible shelves.
@@ -299,7 +337,7 @@ typedef SyncPostRunCallback = Future<void> Function(SyncRunReport report);
 
 /// 一条同步通道**完整同步成功**之后，在同一把同步互斥锁里、用同一个已认证后端
 /// 追加跑的步骤（复习模块的 SRS 同步，见 `srs_sync_scheduler.dart`）。
-typedef SyncChannelPostRunHook = Future<void> Function(SyncBackend backend);
+typedef SyncChannelPostRunHook = Future<void> Function(SyncRemote backend);
 
 /// 当前装着的通道后置步骤。**null = 不跑任何东西**：复习模块关着时 SRS 不装它，
 /// 常规同步与没有复习模块时逐字节一致。步骤自己抛的异常只记日志，不影响这条
@@ -322,7 +360,7 @@ SyncChannelPostRunHook? syncChannelPostRunHook;
 /// 复习同步要据此区分「经互联 host 的那一路没同步成」（BUG-5603）。
 Future<({int ran, List<Object> errors})> runOnAuthenticatedSyncChannels({
   required FushiDatabase db,
-  required Future<void> Function(SyncBackend backend) body,
+  required Future<void> Function(SyncRemote backend) body,
   bool Function(SyncChannel channel)? where,
   void Function(SyncChannel channel, Object error)? onChannelError,
 }) => runExclusiveWithSync(() async {
@@ -332,7 +370,7 @@ Future<({int ran, List<Object> errors})> runOnAuthenticatedSyncChannels({
   for (final SyncChannel channel in await enabledSyncChannelBackends(repo)) {
     if (where != null && !where(channel)) continue;
     try {
-      final SyncBackend backend = channel.backend;
+      final SyncRemote backend = channel.backend;
       await backend.restoreAuth(repo);
       if (!await backend.isAuthenticated) continue;
       await body(backend);
@@ -365,29 +403,36 @@ void logSyncReportErrors(SyncRunReport report) {
 
 /// option B 双通道：把每轮完整同步要跑的通道后端列出来。两条通道各有一个总开关：
 /// 云备份通道（用户选定的 [SyncRepository.getBackendType]）仅当 [SyncRepository
-/// .isCloudSyncEnabled]（默认开）时列出，互联通道仅当 [SyncRepository
-/// .isInterconnectEnabled] 时追加——互联与云备份不再互斥（backendType 曾把互联
+/// .isCloudSyncEnabled]（默认开）时列出（选成互联时还要本机是互联 client），互联通道仅当
+/// 本机是互联 client（互联总开关开着、有已配对的 host，`interconnect_role.dart`）时追加——
+/// 互联与云备份不再互斥（backendType 曾把互联
 /// 当成互斥单选项，现已解耦成两个对称的独立开关）。两条通道各用自己的后端实例、各自认证成功
 /// 才真正跑（未配置的通道在 [_runSyncChannel] 里 no-op）。
 ///
 /// 去重：互联后端 [InterconnectSyncBackend] 是单例；若用户把「备份后端」也选成互联
 /// （互联页的「用互联做备份后端」按钮），云通道解析出的就是同一单例，只保留一条，
 /// 避免同一通道跑两遍。
-/// 一条待跑的同步通道：后端实例 + 它是不是互联通道。isInterconnect 决定分资产开关
-/// 读云备份共享值还是互联专属上传开关（[resolveChannelSyncFlags]，BUG-988）。
+/// 一条**已配置**的同步通道：设置里的哪一格（[type]）+ 它解析出的后端实例。
+///
+/// 与 [SyncRemoteChannel] 的分工：这里回答「用户配的是哪条通道、读谁的开关、记谁的
+/// 账」，[remote] 回答「这条通道的远端按哪种同步语义跑」。两者都只从 [type] / [backend]
+/// 推导，没有第二份「是不是互联」的存值。
 class SyncChannel {
-  const SyncChannel(
-    this.backend, {
-    required this.type,
-    required this.isInterconnect,
-  });
-  final SyncBackend backend;
+  const SyncChannel(this.backend, {required this.type});
+  final SyncRemote backend;
+
+  /// 远端按同步语义的分型（互联 host / 文件箱）。
+  SyncRemoteChannel get remote => SyncRemoteChannel.of(backend);
 
   /// 这条通道解析自哪个 [SyncBackendType]。带上它，「本机有没有配置过这条通道」
   /// 之类的问题就能复用同一份通道枚举去问 [SyncRepository.hasStoredBackendConfig]，
   /// 不必在别处重抄一遍「云 + 互联」的枚举逻辑（会漂）。
   final SyncBackendType type;
-  final bool isInterconnect;
+
+  /// 这条通道是不是互联那一格：分资产开关读互联专属的上传开关还是云备份共享值
+  /// （[resolveChannelSyncFlags]，BUG-988）。由 [type] 决定，不由「它排在第几格」决定：
+  /// 备份后端被选成互联时 [type] 就是 [SyncBackendType.fushiServer]。
+  bool get isInterconnect => type == SyncBackendType.fushiServer;
 
   /// 本通道的持久化槽位（BUG-1576 / BUG-1578 / BUG-1579 / BUG-1580）。刻意从
   /// [backend] **实例**反查而不是从 [type] 算：真正写这些键的是 SyncManager /
@@ -436,34 +481,30 @@ Future<List<SyncChannel>> enabledSyncChannelBackends(
       debugSyncChannelsOverride;
   if (override != null) return override(repo);
   final List<SyncChannel> channels = <SyncChannel>[];
+  // 两格都由互联角色的单一判据（`interconnect_role.dart`）决定，与设置页显隐读同几把键：
+  // 互联总开关关着时一条互联链路都不跑（含备份后端选成互联的那一格）；本机当主机不影响
+  // 它连别的 host（角色可并存，拍板台 review-interconnect-role-single-source）。
+  final SettingApplicabilityInputs inputs = await loadSyncApplicabilityInputs(
+    repo,
+  );
+  final SyncRoleFacts facts = syncRoleFactsOf(inputs.prefs);
   // 云备份那一格受自己的总开关管（[SyncRepository.isCloudSyncEnabled]，与互联总开关
   // 对称）。关掉只是不列出，后端选择与凭据都不动，重新打开即接着用。
-  if (await repo.isCloudSyncEnabled()) {
-    final SyncBackendType cloudType = await repo.getBackendType();
-    final SyncBackend cloud = resolveSyncBackend(cloudType);
-    // isInterconnect 由后端身份决定，不由「它排在云通道那一格」决定：备份后端被选成
-    // 互联时只剩这一条通道，它跑的就是互联链路（SyncOrchestrator 内部同样按
-    // `backend is InterconnectSyncBackend` 判断），分资产开关必须跟着读互联专属的
-    // 上传开关——否则用户在互联页看到的四个上传开关会被静默忽略、改由云备份开关决定。
-    channels.add(
-      SyncChannel(
-        cloud,
-        type: cloudType,
-        isInterconnect: cloud is InterconnectSyncBackend,
-      ),
-    );
+  if (facts.cloudChannelRuns) {
+    final SyncBackendType cloudType = facts.backendType;
+    final SyncRemote cloud = resolveSyncBackend(cloudType);
+    // 备份后端被选成互联时只剩这一条通道，[SyncChannel.isInterconnect] 随 type 为真：
+    // 分资产开关跟着读互联专属的上传开关——否则用户在互联页看到的四个上传开关会被静默
+    // 忽略、改由云备份开关决定。
+    channels.add(SyncChannel(cloud, type: cloudType));
   }
-  if (await repo.isInterconnectEnabled()) {
-    final SyncBackend interconnect = resolveSyncBackend(
+  if (kInterconnectClientApplicability.applies(inputs)) {
+    final SyncRemote interconnect = resolveSyncBackend(
       SyncBackendType.fushiServer,
     );
     if (!channels.any((SyncChannel c) => identical(c.backend, interconnect))) {
       channels.add(
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       );
     }
   }
@@ -506,6 +547,19 @@ class ChannelSyncFlags {
   final bool syncAudioBookFiles;
   final bool syncVideoFiles;
 
+  /// 喂给 [SyncOrchestrator] 的开关集。
+  Set<SyncToggle> get toggles => <SyncToggle>{
+    if (syncStats) SyncToggle.statistics,
+    if (syncFavorites) SyncToggle.favorites,
+    if (syncWebHistory) SyncToggle.webHistory,
+    if (syncSettings) SyncToggle.settings,
+    if (syncAudioBookPosition) SyncToggle.audiobookPosition,
+    if (syncContent) SyncToggle.bookFiles,
+    if (syncMangaContent) SyncToggle.mangaFiles,
+    if (syncAudioBookFiles) SyncToggle.audiobookFiles,
+    if (syncVideoFiles) SyncToggle.videoFiles,
+  };
+
   // 词典不在这里：两条通道都不再自动同步词典（云通道早就改成显式动作；互联通道的
   // 「上传词典」开关 BUG-2762 删掉了），只由设置页的显式上传 / 下载驱动
   // （[SyncOrchestrator.runAssetTransferOnly]）。没有自动并集，也就没有「下轮又被拉
@@ -523,35 +577,54 @@ class ChannelSyncFlags {
 ///
 /// 本地音频源数据库与词典**都已不在这里**：它们没有任何自动同步开关了，只由设置页
 /// 的显式上传 / 下载动作驱动（[SyncOrchestrator.runAssetTransferOnly]）。
+///
+/// 互联专属的那几把（「与已配对设备共享」「上传到互联对端」两区）经设置页显隐用的同一个
+/// 判据 [kInterconnectClientApplicability] 读生效值：本机不是互联 client 时它们一律不起作用。
 Future<ChannelSyncFlags> resolveChannelSyncFlags(
   SyncRepository repo, {
   required bool isInterconnect,
 }) async {
+  if (!isInterconnect) {
+    return ChannelSyncFlags(
+      syncStats: await repo.isSyncStatsEnabled(),
+      syncFavorites: await repo.isSyncStatsEnabled(),
+      syncWebHistory: await repo.isWebHistorySyncEnabled(),
+      syncSettings: await repo.isSettingsSyncEnabled(),
+      syncAudioBookPosition: await repo.isSyncAudioBookEnabled(),
+      syncContent: await repo.isSyncContentEnabled(),
+      syncMangaContent: await repo.isSyncMangaContentEnabled(),
+      syncAudioBookFiles: await repo.isSyncAudioBookFilesEnabled(),
+      syncVideoFiles: await repo.isSyncVideoFilesEnabled(),
+    );
+  }
+  final SettingApplicabilityInputs inputs = await loadSyncApplicabilityInputs(
+    repo,
+  );
+  Future<bool> clientFlag(Future<bool> stored) async =>
+      kInterconnectClientApplicability.effective<bool>(
+        inputs,
+        stored: await stored,
+        inert: false,
+      );
   return ChannelSyncFlags(
     // 统计与收藏在互联通道上各有自己的开关（缺行时继承旧的 sync_stats_enabled，
     // 所以关过旧开关的存量用户仍是关的）；云通道仍由 sync_stats_enabled 一把管两族，
     // 逐字节不变。
-    syncStats: isInterconnect
-        ? await repo.isInterconnectSyncStatsEnabled()
-        : await repo.isSyncStatsEnabled(),
-    syncFavorites: isInterconnect
-        ? await repo.isInterconnectSyncFavoritesEnabled()
-        : await repo.isSyncStatsEnabled(),
+    syncStats: await clientFlag(repo.isInterconnectSyncStatsEnabled()),
+    syncFavorites: await clientFlag(repo.isInterconnectSyncFavoritesEnabled()),
     syncWebHistory: await repo.isWebHistorySyncEnabled(),
     syncSettings: await repo.isSettingsSyncEnabled(),
     syncAudioBookPosition: await repo.isSyncAudioBookEnabled(),
-    syncContent: isInterconnect
-        ? await repo.isInterconnectSyncContentEnabled()
-        : await repo.isSyncContentEnabled(),
-    syncMangaContent: isInterconnect
-        ? await repo.isInterconnectSyncMangaContentEnabled()
-        : await repo.isSyncMangaContentEnabled(),
-    syncAudioBookFiles: isInterconnect
-        ? await repo.isInterconnectSyncAudioBookFilesEnabled()
-        : await repo.isSyncAudioBookFilesEnabled(),
-    syncVideoFiles: isInterconnect
-        ? await repo.isInterconnectSyncVideoFilesEnabled()
-        : await repo.isSyncVideoFilesEnabled(),
+    syncContent: await clientFlag(repo.isInterconnectSyncContentEnabled()),
+    syncMangaContent: await clientFlag(
+      repo.isInterconnectSyncMangaContentEnabled(),
+    ),
+    syncAudioBookFiles: await clientFlag(
+      repo.isInterconnectSyncAudioBookFilesEnabled(),
+    ),
+    syncVideoFiles: await clientFlag(
+      repo.isInterconnectSyncVideoFilesEnabled(),
+    ),
   );
 }
 
@@ -608,7 +681,7 @@ Future<SyncRunReport?> _runSyncChannelInner({
   required void Function(SyncFailure failure) onError,
   required SyncCancellation cancellation,
 }) async {
-  final SyncBackend backend = channel.backend;
+  final SyncRemote backend = channel.backend;
   await backend.restoreAuth(repo);
   if (!await backend.isAuthenticated) return null;
   // BUG-988：互联通道读互联专属上传开关，云备份通道读原共享开关（两通道互不牵连）。
@@ -634,17 +707,9 @@ Future<SyncRunReport?> _runSyncChannelInner({
       deviceName: Platform.localHostname,
       landingClaimedAt: await repo.getPendingMineLandingClaimedAt(),
     ),
-    syncStats: flags.syncStats,
-    syncFavorites: flags.syncFavorites,
-    syncWebHistory: flags.syncWebHistory,
-    syncSettings: flags.syncSettings,
-    syncAudioBookPosition: flags.syncAudioBookPosition,
-    syncContent: flags.syncContent,
-    syncMangaContent: flags.syncMangaContent,
-    syncAudioBookFiles: flags.syncAudioBookFiles,
-    syncVideoFiles: flags.syncVideoFiles,
-    // 自动 sweep 一律不碰词典（两条通道都是），见 [ChannelSyncFlags] 末尾注释。
-    syncDictionary: false,
+    // 自动 sweep 一律不碰词典（两条通道都是），见 [ChannelSyncFlags] 末尾注释：
+    // [ChannelSyncFlags.toggles] 里没有 [SyncToggle.dictionaries]。
+    enabled: flags.toggles,
     localAudioEntries: localAudioEntries,
     onLocalAudioImported: onLocalAudioImported,
     onProgress: onProgress,
@@ -1024,6 +1089,11 @@ enum ManualSyncOutcome {
   /// 模块在本轮途中被关掉，同步在安全检查点中止（已跑完的通道结果仍在报告里，
   /// 但不再呈现冲突——用户已经把同步关了）。
   cancelled,
+
+  /// 同步方式选的是互联、本机只当主机（不是别的 host 的 client）：由连进来的 client 发起
+  /// 同步，本机没有出站同步可做（BUG-084；判据 [kManualSyncApplicability]，设置页据它藏
+  /// 「立即同步」并换成一行说明）。
+  hostServesOnly,
 }
 
 /// 单条同步通道（云备份 or 互联）的报告 + 它自己的后端实例。手动同步冲突对话框按
@@ -1031,7 +1101,7 @@ enum ManualSyncOutcome {
 /// 通道却被云后端错误地 apply（option B 双通道）。
 class ManualSyncChannelReport {
   const ManualSyncChannelReport(this.backend, this.report);
-  final SyncBackend backend;
+  final SyncRemote backend;
   final SyncRunReport report;
 }
 
@@ -1080,6 +1150,15 @@ Future<ManualSyncResult> runManualFullSync({
   if (!syncModuleGate.isOpen) {
     return const ManualSyncResult(ManualSyncOutcome.moduleDisabled);
   }
+  // 与设置页「立即同步」显隐同一个判据：只当主机、同步方式又选的是互联时，答「由 client
+  // 发起」，不跑一轮空的再报「没配置」。
+  final ManualSyncOutcome? refused = kManualSyncApplicability
+      .effective<ManualSyncOutcome?>(
+        await loadSyncApplicabilityInputs(SyncRepository(db)),
+        stored: null,
+        inert: ManualSyncOutcome.hostServesOnly,
+      );
+  if (refused != null) return ManualSyncResult(refused);
   if (!_syncingIds.add('__all__')) {
     return const ManualSyncResult(ManualSyncOutcome.busy);
   }
@@ -1421,7 +1500,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
   required SyncCancellation cancellation,
 }) async {
   try {
-    final SyncBackend backend = channel.backend;
+    final SyncRemote backend = channel.backend;
     await backend.restoreAuth(repo);
     if (!await backend.isAuthenticated) return null;
     final SyncOrchestrator orchestrator = SyncOrchestrator(
@@ -1433,14 +1512,7 @@ Future<SyncRunReport?> _runAssetTransferChannel({
       deviceId: await repo.getOrCreateDeviceId(),
       // 其余维度一个都不跑：runAssetTransferOnly 只碰 [kind] 这一类，这些 false 是
       // 说清「本轮不是一次 sweep」，与合集轻量路径同纪律。
-      syncStats: false,
-      syncFavorites: false,
-      syncAudioBookPosition: false,
-      syncContent: false,
-      syncMangaContent: false,
-      syncAudioBookFiles: false,
-      syncVideoFiles: false,
-      syncDictionary: false,
+      enabled: const <SyncToggle>{},
       localAudioEntries: localAudioEntries,
       onLocalAudioImported: onLocalAudioImported,
       fontSync: fontSync,
@@ -1478,7 +1550,7 @@ class HostDictionaryTransferNotPaired implements Exception {
 }
 
 /// 词典管理页「推送到 <服务器>」/「下载到本机」：把**一本**词典传给 / 取自**一台**
-/// 指定 host（[hostId] 按 [remoteDictionaryHostIdOf] 口径）。
+/// 指定 host（[hostId] 是 `HostIdentity.key`）。
 ///
 /// 与 [runManualAssetTransfer] 同一套锁与在飞登记：同一个 `__asset_transfer__`
 /// 忙闸（另一次资产传输在跑 → 返回 null，不排队）、整轮资源、互联通道资源（与
@@ -1487,7 +1559,7 @@ class HostDictionaryTransferNotPaired implements Exception {
 /// 只连这一台，连不上就失败，绝不改投别的 host。
 ///
 /// 包代码、导入、目录对账都在 [SyncOrchestrator.runSingleDictionaryTransfer]；
-/// 导入了词典时 [onPostRun] 收到报告（AppModel 的 `refreshAfterSyncRun`：从库重载
+/// 导入了词典时 [onPostRun] 收到报告（`SyncHostAssembly.refreshAfterSyncRun`：从库重载
 /// 词典 + 重建引擎）。传输失败原样抛出（[SyncAuthError] / [SyncPeerUnreachableError] /
 /// 文件系统错误 …），没配对抛 [HostDictionaryTransferNotPaired]。
 Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
@@ -1524,7 +1596,6 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
       final SyncChannel channel = SyncChannel(
         backend,
         type: SyncBackendType.fushiServer,
-        isInterconnect: true,
       );
       final HostDictionaryTransferResult result = await _onChannel(
         task,
@@ -1539,18 +1610,10 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
             db: db,
             backend: backend,
             dictionaryResourceRoot: dictionaryResourceRoot,
-            audioDatabaseRoot: tempDir,
             tempDir: tempDir,
             deviceId: await repo.getOrCreateDeviceId(),
             // 只传这一本词典，其余维度一个都不跑（与资产传输同纪律）。
-            syncStats: false,
-            syncFavorites: false,
-            syncAudioBookPosition: false,
-            syncContent: false,
-            syncMangaContent: false,
-            syncAudioBookFiles: false,
-            syncVideoFiles: false,
-            syncDictionary: false,
+            enabled: const <SyncToggle>{},
             onProgress: (SyncProgress p) {
               task.progress(p);
               onProgress?.call(p);
@@ -1591,6 +1654,7 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
 
 Timer? _collectionsSyncDebounce;
 StreamSubscription<void>? _collectionsWatchSub;
+StreamSubscription<Map<String, int>>? _bookFinishMarksWatchSub;
 Duration _collectionsSyncDebounceDuration = const Duration(seconds: 8);
 
 /// 装载「合集变更 → 防抖轻量同步」观察者（AppModel 初始化时调用一次；幂等，
@@ -1633,6 +1697,15 @@ void installCollectionsSyncWatcher({
         ]),
       )
       .listen((_) => _scheduleCollectionsSync(db));
+  // 书的读完标记（BUG-5948）在 `epub_books` 上，那张表的写入远不止标记（导入、元数据、
+  // 封面…），不能整表订阅；只看每本书的标记戳——每个写口都会推进它（含「取消一本本来
+  // 就没读完的书」这种值不变的写），所以本机标记 / 取消、阅读器读到末尾都会排一轮。
+  // 首发是当前快照，跳过；落地对端标记也会推进戳，多排的那一轮清单已互相覆盖，只读不写。
+  _bookFinishMarksWatchSub = db
+      .watchEpubBookFinishMarkStamps()
+      .distinct(mapEquals)
+      .skip(1)
+      .listen((_) => _scheduleCollectionsSync(db));
 }
 
 /// 撤销 [installCollectionsSyncWatcher] 的订阅与未决防抖定时器（测试 teardown /
@@ -1640,6 +1713,8 @@ void installCollectionsSyncWatcher({
 void uninstallCollectionsSyncWatcher() {
   _collectionsWatchSub?.cancel();
   _collectionsWatchSub = null;
+  _bookFinishMarksWatchSub?.cancel();
+  _bookFinishMarksWatchSub = null;
   _collectionsSyncDebounce?.cancel();
   _collectionsSyncDebounce = null;
 }
@@ -1707,29 +1782,15 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
             task,
             channel,
             () async {
-              final SyncBackend backend = channel.backend;
+              final SyncRemote backend = channel.backend;
               await backend.restoreAuth(repo);
               if (!await backend.isAuthenticated) return null;
               final SyncOrchestrator orchestrator = SyncOrchestrator(
                 db: db,
                 backend: backend,
                 onError: task.fail,
-                // 合集维度不触碰词典/音频/临时目录；专属临时根仅为满足构造器形参，
-                // runCollectionsOnly 保证不落任何文件。
-                dictionaryResourceRoot: scratchSessionDirectory(),
-                audioDatabaseRoot: scratchSessionDirectory(),
-                tempDir: scratchSessionDirectory(),
                 deviceId: await repo.getOrCreateDeviceId(),
-                syncStats: false,
-                syncFavorites: false,
-                syncAudioBookPosition: false,
-                syncContent: false,
-                syncMangaContent: false,
-                syncAudioBookFiles: false,
-                syncVideoFiles: false,
-                syncDictionary: false,
-                localAudioEntries: const <LocalAudioDbEntry>[],
-                onLocalAudioImported: (LocalAudioPackageContents _) async {},
+                enabled: const <SyncToggle>{},
                 cancellation: task.cancellation,
               );
               return orchestrator.runCollectionsOnly();
@@ -1794,10 +1855,9 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
 ///
 /// 互联（反馈 kM-Gb_Xnu-）：直接走 live 三方同步（`GET` host 进度 → 判定 →
 /// `PUT` / 落地），与全量 sweep 的书进度阶段同一份 [InterconnectBookProgressSync
-/// .syncOne]。此前这里对互联也跑 [SyncManager.syncBook]，写的是 host 上从不读回的
-/// WebDAV 文件箱（[SyncManager] 的 `_fileBoxIsClientOwned`），于是退出书后进度
-/// 根本没到对端，要等下一次全量 sweep 跑到书进度阶段。统计 / 有声书断点在互联下
-/// 本来就各走 live 聚合与断点 sweep，文件箱那份同样没人读，这里一并不再写。
+/// .syncOne]。互联后端在类型上就不是文件箱（它只是 [SyncRemote]，没有 [SyncBackend]
+/// 的书文件夹操作），[SyncManager.syncBook] 收不到它；统计 / 有声书断点在互联下各走
+/// live 聚合与断点 sweep。
 ///
 /// 云通道照旧走 [SyncManager.syncBook]。BUG-988 续：per-book 的分资产门控与 sweep
 /// 走**同一份** [resolveChannelSyncFlags]。
@@ -1805,42 +1865,60 @@ Future<void> _runCollectionsSync({required FushiDatabase db}) async {
 Future<SyncConflict?> syncExitedBookOnChannel({
   required FushiDatabase db,
   required SyncRepository repo,
-  required SyncBackend backend,
+  required SyncRemote backend,
   required EpubBookRow book,
 }) async {
-  if (backend is InterconnectSyncBackend) {
-    // 章节式互联漫画没有可与 host 对齐的书级进度（BUG-5352），进度按章同步（拍板
-    // design-ic-manga-chapter-progress）：按章 LWW，不产生冲突；老 host（404）静默跳过。
-    if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
-      await InterconnectMangaChapterSync(
+  final SyncBackend store;
+  switch (SyncRemoteChannel.of(backend)) {
+    case FileStoreChannel(store: final SyncBackend s):
+      store = s;
+    case LiveHostChannel(:final InterconnectSyncBackend host):
+      // 章节式互联漫画没有可与 host 对齐的书级进度（BUG-5352），进度按章同步（拍板
+      // design-ic-manga-chapter-progress）：按章 LWW，不产生冲突；老 host（404）静默跳过。
+      if (InterconnectMangaChapterSync.syncsChapterProgress(book)) {
+        await InterconnectMangaChapterSync(db: db, backend: host).syncOne(book);
+        return null;
+      }
+      // 在线源章节式漫画（Mihon / 网页）：章状态对 host 的同键作品或它替配对设备记着的
+      // progress-only 章记录按章同步（拍板台 pr4665-chain，设计稿 2026-11-28 §7）。能力表只在
+      // 「host 两样都没有、本机有章进度要推」时才读；同样不产生冲突。
+      if (progressOnlyEligibleMangaChapters(book)) {
+        await InterconnectMangaChapterSync(
+          db: db,
+          backend: host,
+        ).syncProgressOnly(
+          book,
+          hostKeepsRecords: () async {
+            final HostCapabilities caps = await host.hostCapabilities();
+            return caps.declaresModule(kMangaChapterProgressCapability) &&
+                caps.has(HostCapability.progressOnlyMangaChapters);
+          },
+        );
+        return null;
+      }
+      if (!book.progressShape.hasBookLevel) return null;
+      final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
         db: db,
-        backend: backend,
-      ).syncOne(book);
-      return null;
-    }
-    if (!InterconnectBookProgressSync.syncsBookProgress(book)) return null;
-    final InterconnectBookProgressSync sync = InterconnectBookProgressSync(
-      db: db,
-      backend: backend,
-    );
-    final BookProgressSyncStep step = await sync.syncOne(
-      book,
-      remote: await sync.remoteProgress(book),
-    );
-    if (step.action != BookProgressSyncAction.conflict) return null;
-    return SyncConflict(
-      assetKey: book.bookKey,
-      dimension: kInterconnectBookProgressDimension,
-      title: book.title,
-      localVersion: step.localUpdatedAtMs,
-      remoteVersion: step.remoteUpdatedAtMs,
-    );
+        backend: host,
+      );
+      final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
+        book,
+        remote: await sync.remoteValue(book),
+      );
+      if (step.action != RegisterSyncAction.conflict) return null;
+      return SyncConflict(
+        assetKey: book.bookKey,
+        dimension: kInterconnectBookProgressDimension,
+        title: book.title,
+        localVersion: step.local.updatedAtMs,
+        remoteVersion: step.remote.updatedAtMs,
+      );
   }
   final ChannelSyncFlags flags = await resolveChannelSyncFlags(
     repo,
     isInterconnect: false,
   );
-  final SyncBookResult result = await SyncManager(db: db, backend: backend)
+  final SyncBookResult result = await SyncManager(db: db, backend: store)
       .syncBook(
         book: book,
         syncStats: flags.syncStats,
@@ -1850,7 +1928,7 @@ Future<SyncConflict?> syncExitedBookOnChannel({
         syncMangaContent: flags.syncMangaContent,
       );
   // wiO0nN8aiG：对端按书级清单判「哪些书变了」，退出书写的进度要马上让它看见。
-  await publishOwnBookManifestAfterBookSync(db: db, backend: backend);
+  await publishOwnBookManifestAfterBookSync(db: db, backend: store);
   if (result.direction != SyncResult.conflict) return null;
   return SyncConflict(
     assetKey: result.conflictAssetKey!,
@@ -1981,7 +2059,7 @@ Future<_ExitChannelResult> _syncExitedBookChannelOnce({
   required SyncTaskHandle task,
   required SyncReportCallback? onReport,
 }) async {
-  final SyncBackend backend = channel.backend;
+  final SyncRemote backend = channel.backend;
   String title = bookKey;
   // 单本的判定 + 落地很短且必须原子：只在开跑前看一眼取消信号，开跑后不打断。
   if (task.cancellation.isCancelled) return _ExitChannelResult.cancelled;
@@ -2031,7 +2109,7 @@ Future<void> _runAutoSync({
   required ScaffoldMessengerState? messenger,
   SyncReportCallback? onReport,
 }) async {
-  final String? bookKey = ReaderFushiSource.parseBookKey(mediaIdentifier);
+  final String? bookKey = parseBookKeyOfMediaIdentifier(mediaIdentifier);
   if (bookKey == null || !_bookKeyPattern.hasMatch(mediaIdentifier)) return;
   if (!syncModuleGate.isOpen) return;
   if (!await _autoSyncGateOpen(db, SyncActivityKind.singleBook)) return;

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../helpers/best_known_position.dart';
 
 AudioCue _cue({
   required int fileIndex,
@@ -53,6 +54,6 @@ void main() {
       _cue(fileIndex: 0, startMs: 0, endMs: 5000),
     ]);
 
-    expect(controller.globalPosition, Duration.zero);
+    expect(bestKnownMs(controller.globalPosition), 0);
   });
 }

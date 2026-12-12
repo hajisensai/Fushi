@@ -20,19 +20,30 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show AudiobookSessionCompanion;
 import 'package:fushi/src/media/manga/audio/manga_audio_playback_plan.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
+import 'package:fushi/src/media/video/seek_tracker.dart'
+    show BestKnownPositionMs;
 import 'package:fushi/src/media/manga/reader/manga_read_aloud_controller.dart'
     show MangaReadAloudHost;
 import 'package:fushi/src/media/manga/reader/manga_sentence_follow.dart';
 
 /// 驱动看到的播放器（生产 = `AudiobookPlayerController` 的适配，测试 = 假播放器）。
 /// 位置一律是播放列表的全书毫秒（= 边看边听时间表的毫秒）。
+///
+/// 跳转在途与否只由播放器自己的 `SeekTracker` 记账（生产 = 有声书控制器那一个），
+/// 驱动不另建 tracker：端口直接报最佳已知位置与在途标志。
 abstract interface class MangaAudioPlayerPort implements Listenable {
-  int get positionMs;
+  /// 最佳已知位置：有跳转在途时就是目标（播放器自己还在报旧位置），否则是实时位置。
+  BestKnownPositionMs get positionMs;
+
+  /// 有显式跳转在途（已发出、播放器还没回报落地或失败）。
+  bool get seekInFlight;
   bool get isPlaying;
   double get speed;
 
   /// 音量（0.0–2.0，1.0 = 100%）。
   double get volume;
+  @startsPlayback
   Future<void> play();
   Future<void> pause();
   Future<void> seekMs(int ms);
@@ -68,19 +79,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 纯听形态下已经为它发过跳转的条目（跳转在途时位置流还会报旧位置，不重复跳）。
   int _skippedFrom = -1;
 
-  /// 在途的显式跳转（翻页重定位 / 上下句 / 拖进度）的目标毫秒，落地后为 null。
-  ///
-  /// 成品音频每句一个文件，跳转几乎都跨文件：播放器要换源，落地前它仍按旧文件报位置
-  /// 并继续往下播。这期间若照常按位置流显示，旧位置一跨进下一句就 `show(旧页)`，把
-  /// 用户刚翻走的阅读器拉回去，落地后再翻过来（BUG-4906）。所以在途期间只刷新播放条，
-  /// 不显示、不翻页、不做纯听跳过；位置先一步落到目标条目上也算落地。
-  int? _seekTarget;
-
-  /// 每次显式跳转 +1：先发的跳转晚完成时不能清掉后发的那次在途标记。
-  int _seekGeneration = 0;
-
   MangaRenderManifest get manifest => plan.manifest;
-  MangaAudioPlayerPort get player => _player;
 
   /// 当前播放形态：宿主在场且可见才是边看边听。
   MangaPlaybackMode get mode => _host != null && _readerVisible
@@ -94,8 +93,11 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   bool get hasHost => _host != null;
   bool get isPlaying => _player.isPlaying;
 
-  /// 播放条显示的位置：跳转在途时显示目标（播放器还在报旧位置）。
-  int get positionMs => _seekTarget ?? _player.positionMs;
+  /// 播放条显示的位置：端口报的最佳已知位置（[MangaAudioPlayerPort.positionMs]），
+  /// 跳转在途时**就是**目标（播放器还在报旧位置），只拿来显示、定位当前句、算下一跳的
+  /// 基准。它是 [BestKnownPositionMs]，和播放器的实时位置写不出比较；交给汇点时经
+  /// [BestKnownPositionMs.sinkMs]（按文件登记）。
+  BestKnownPositionMs get positionMs => _player.positionMs;
   int get totalMs => plan.totalMs;
   double get speed => _player.speed;
   double get volume => _player.volume;
@@ -114,12 +116,14 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 页尾补齐里仍是本页那句，口径同显示（[MangaAudioPlaybackPlan.currentLineItemIndex]）。
   /// 整页无台词（页停留）为 null。「导出片段视频」导出的就是这一句。
   int? get displayedLineIndex {
-    final int index = _item >= 0 ? _item : plan.itemIndexAt(positionMs);
+    // 汇点：按位置取条目。
+    final int index = _item >= 0 ? _item : plan.itemIndexAt(positionMs.sinkMs);
     return _displayLineAt(index);
   }
 
   /// 正在播的页（页段语义）。
-  int get currentPage => currentItem?.page ?? plan.pageAt(positionMs);
+  int get currentPage =>
+      currentItem?.page ?? plan.pageAt(positionMs.sinkMs); // 汇点：按位置取页。
 
   // ── 阅读器接入 ──────────────────────────────────────────────────────
 
@@ -178,19 +182,23 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   // ── 播放控制（播放条 / 快捷键） ─────────────────────────────────────
 
+  @startsPlayback
   Future<void> togglePlayPause() =>
       _player.isPlaying ? _player.pause() : _player.play();
 
+  @startsPlayback
   Future<void> play() => _player.play();
   Future<void> pause() => _player.pause();
 
   Future<void> next() async {
     // 从 [positionMs] 算：连按时第二下接着上一下在途的目标走。
-    final int? target = plan.nextLineStartMs(positionMs);
+    // 汇点：下一跳的基准（发给播放器的命令）。
+    final int? target = plan.nextLineStartMs(positionMs.sinkMs);
     if (target != null) await _seek(target);
   }
 
-  Future<void> previous() => _seek(plan.previousLineStartMs(positionMs));
+  // 汇点：上一跳的基准（发给播放器的命令）。
+  Future<void> previous() => _seek(plan.previousLineStartMs(positionMs.sinkMs));
 
   /// 拖进度条。
   Future<void> seekTo(int ms) => _seek(ms.clamp(0, plan.totalMs));
@@ -198,6 +206,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
   /// 从第 [lineIndex] 句句首接着播（查词后从句首重播，BUG-4909）；为 null 时从当前句
   /// 句首——停在句间停顿 / 页停留里就是本页刚读过的那句，本页还没读到句子则原地播，
   /// 不为「重播」把读者拉回上一页。
+  @startsPlayback
   Future<void> playFromLine(int? lineIndex) async {
     final int? target = lineIndex ?? _currentLineOnPage();
     if (target != null && target >= 0 && target < manifest.lines.length) {
@@ -209,7 +218,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   /// 当前页上、[positionMs] 处或之前最近的一句。
   int? _currentLineOnPage() {
-    final int from = plan.itemIndexAt(positionMs);
+    final int from = plan.itemIndexAt(positionMs.sinkMs); // 汇点：按位置取条目。
     if (from < 0) return null;
     final int page = plan.items[from].page;
     for (int i = from; i >= 0; i--) {
@@ -236,15 +245,11 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
     return true;
   }
 
+  /// 显式跳转（翻页重定位 / 上下句 / 拖进度）。在途记账归播放器（端口的
+  /// [MangaAudioPlayerPort.seekInFlight]），落地后按新位置重新同步。
   Future<void> _seek(int ms) async {
     _skippedFrom = -1;
-    final int generation = ++_seekGeneration;
-    _seekTarget = ms;
-    try {
-      await _player.seekMs(ms);
-    } finally {
-      if (generation == _seekGeneration) _seekTarget = null;
-    }
+    await _player.seekMs(ms);
     _sync();
   }
 
@@ -254,17 +259,15 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   void _sync() {
     if (_disposed) return;
-    final int pos = _player.positionMs;
-    final int index = plan.itemIndexAt(pos);
+    final int index = plan.itemIndexAt(positionMs.sinkMs); // 汇点：按位置取条目。
     if (index < 0) return;
-    final int? seeking = _seekTarget;
-    if (seeking != null) {
-      if (index != plan.itemIndexAt(seeking)) {
-        // 跳转在途、播放器还在报旧位置（见 [_seekTarget]）：只刷新播放条。
-        notifyListeners();
-        return;
-      }
-      _seekTarget = null;
+    if (_player.seekInFlight) {
+      // 跳转在途（[MangaAudioPlayerPort.seekInFlight]）：成品音频每句一个文件，跳转
+      // 几乎都跨文件，落地前播放器仍按旧文件报位置并继续往下播。这期间若照常显示，
+      // 旧位置一跨进下一句就 `show(旧页)`，把用户刚翻走的阅读器拉回去（BUG-4906）。
+      // 所以只刷新播放条，不显示、不翻页、不做纯听跳过。
+      notifyListeners();
+      return;
     }
     if (mode == MangaPlaybackMode.listenOnly && _player.isPlaying) {
       final int? target = plan.listenOnlySkipTarget(index);

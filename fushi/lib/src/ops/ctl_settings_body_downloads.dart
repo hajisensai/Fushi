@@ -1,16 +1,15 @@
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
-import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart' show FushiClientUrl;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:path/path.dart' as p;
 
 /// 下载设置（`TorrentSettingsSection` 的 common / connection / trackers /
@@ -18,7 +17,7 @@ import 'package:path/path.dart' as p;
 ///
 /// 读写全部走页面同一组顶层函数（`currentTorrentConfig` / `updateTorrentConfig` /
 /// `probeTorrentConnection` / `refreshTorrentTrackerSubscription` /
-/// `loadDownloadExecutionHostUrls`）与 `AppModel` 的下载目录方法；行的可见性与
+/// `loadDownloadExecutionHosts`）与 `AppModel` 的下载目录方法；行的可见性与
 /// 页面渲染同一套判据（后端是内置引擎还是外接 qB、上传 / 反吸血开关）。
 ///
 /// id 前缀 [kCtlDownloadsIdPrefix]：页面里的 `downloads.*` 是设置搜索的 reveal
@@ -36,8 +35,9 @@ Future<void> _commit(
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
 ) => updateTorrentConfig(_app(c), mutate);
 
-String _backend(SettingsContext c) =>
-    _cfg(c).resolveBackend(embeddedSupported: _app(c).supportsEmbeddedTorrent);
+String _backend(SettingsContext c) => _cfg(c).resolveBackend(
+  embeddedSupported: _app(c).downloadCenter.supportsEmbeddedTorrent,
+);
 
 bool _embedded(SettingsContext c) =>
     _backend(c) == QbConnectionConfig.backendEmbedded;
@@ -47,11 +47,6 @@ bool _qb(SettingsContext c) =>
 
 bool _fushiHost(SettingsContext c) =>
     _backend(c) == QbConnectionConfig.backendFushiHost;
-
-bool _pageVisible(SettingsContext c) => isSettingsDestinationVisible(
-  SettingsDestinationId.downloads,
-  c.appModel.moduleVisibility,
-);
 
 /// 全部下载设置条目，按页面 scope 分页。
 List<CtlBodyPage> buildCtlDownloadsBodyPages() => <CtlBodyPage>[
@@ -65,7 +60,7 @@ List<CtlBodyPage> buildCtlDownloadsBodyPages() => <CtlBodyPage>[
 
 CtlBodyPage _commonPage() => CtlBodyPage(
   breadcrumb: t.nav_downloads,
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     SettingsCustomItem(
       id: _id('execution_host'),
@@ -94,7 +89,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       optionsBuilder: (SettingsContext c) => <SettingsSegmentOption<String>>[
         for (final SettingsSegmentOption<String> o in _backendOptions())
           if (o.value != QbConnectionConfig.backendEmbedded ||
-              _app(c).supportsEmbeddedTorrent)
+              _app(c).downloadCenter.supportsEmbeddedTorrent)
             o,
       ],
       selected: _backend,
@@ -120,7 +115,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       searchTitle: t.download_save_root_title,
       visible: _embedded,
       cliValue: SettingsCliValue(
-        read: (SettingsContext c) => _app(c).downloadSaveRoot,
+        read: (SettingsContext c) => _app(c).downloadCenter.downloadSaveRoot,
         write: _writeSaveRoot,
         help:
             '下载目录绝对路径（只影响之后新增的任务）；恢复默认用 config run downloads.cli.save_root_reset',
@@ -130,7 +125,8 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       id: _id('save_root_reset'),
       title: t.download_save_root_reset,
       visible: _embedded,
-      onTap: (SettingsContext c) => _app(c).resetDownloadSaveRoot(),
+      onTap: (SettingsContext c) =>
+          _app(c).downloadCenter.resetDownloadSaveRoot(),
       cli: const SettingsCliAction.tap(),
     ),
     SettingsStatusItem(
@@ -138,9 +134,11 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       title: t.download_save_root_fallback_warning,
       visible: _embedded,
       subtitleBuilder: (SettingsContext c) {
-        final DownloadSaveRootIssue? issue = _app(c).downloadSaveRootIssue;
+        final DownloadSaveRootIssue? issue = _app(
+          c,
+        ).downloadCenter.downloadSaveRootIssue;
         if (issue == null) return '';
-        return '${_app(c).downloadSaveRootRejectedPath ?? ''} — '
+        return '${_app(c).downloadCenter.downloadSaveRootRejectedPath ?? ''} — '
             '${downloadSaveRootIssueMessage(issue)}';
       },
     ),
@@ -205,7 +203,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
 
 CtlBodyPage _connectionPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.video_setting_torrent_backend_qb}',
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     _text(
       id: 'qb_url',
@@ -238,7 +236,7 @@ CtlBodyPage _connectionPage() => CtlBodyPage(
 
 CtlBodyPage _trackersPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.download_tracker_section}',
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     _switch(
       id: 'tracker_auto_add',
@@ -276,7 +274,7 @@ CtlBodyPage _trackersPage() => CtlBodyPage(
 
 CtlBodyPage _advancedPage() => CtlBodyPage(
   breadcrumb: '${t.nav_downloads} › ${t.settings_downloads_advanced_title}',
-  visible: _pageVisible,
+  requiresModules: const <ModuleId>[ModuleId.browse],
   items: <SettingsItem>[
     SettingsTextItem(
       id: _id('category'),
@@ -477,14 +475,13 @@ Future<void> _writeExecutionHost(SettingsContext c, String raw) async {
     await _app(c).prefsRepo.setDownloadExecutionHostUrl('');
     return;
   }
-  final List<FushiClientUrl> urls = await loadDownloadExecutionHostUrls(
+  final DownloadExecutionHosts hosts = await loadDownloadExecutionHosts(
     _app(c),
   );
-  final FushiClientUrl? host = interconnectPeerRepresentativeOf(urls, value);
+  final FushiClientUrl? host = downloadExecutionHostOf(hosts, value);
   if (host == null) {
     final List<String> known = <String>[
-      for (final FushiClientUrl h in interconnectPeerRepresentatives(urls))
-        h.url,
+      for (final FushiClientUrl h in downloadExecutionHostChoices(hosts)) h.url,
     ];
     throw ArgumentError(
       '「$value」不是已配对且启用的 host；可选：local'
@@ -514,16 +511,15 @@ List<SettingsSegmentOption<String>> _backendOptions() =>
 /// hostId（换地址不换身份）+ 代表地址。
 Future<void> _writeEngineHost(SettingsContext c, String raw) async {
   final String value = raw.trim();
-  final List<FushiClientUrl> urls = await loadDownloadExecutionHostUrls(
+  final DownloadExecutionHosts hosts = await loadDownloadExecutionHosts(
     _app(c),
   );
   final FushiClientUrl? host = value.isEmpty
       ? null
-      : interconnectPeerRepresentativeOf(urls, value);
+      : downloadExecutionHostOf(hosts, value);
   if (host == null) {
     final List<String> known = <String>[
-      for (final FushiClientUrl h in interconnectPeerRepresentatives(urls))
-        h.url,
+      for (final FushiClientUrl h in downloadExecutionHostChoices(hosts)) h.url,
     ];
     throw ArgumentError(
       '「$value」不是已配对且启用的 host'
@@ -532,8 +528,10 @@ Future<void> _writeEngineHost(SettingsContext c, String raw) async {
   }
   await _commit(
     c,
-    (QbConnectionConfig q) =>
-        q.copyWith(remoteHostId: host.hostId ?? '', remoteHostUrl: host.url),
+    (QbConnectionConfig q) => q.copyWith(
+      remoteHostId: downloadExecutionHostIdOf(hosts, host),
+      remoteHostUrl: host.url,
+    ),
   );
 }
 
@@ -541,7 +539,7 @@ Future<Object?> _executionHostCandidates(
   SettingsContext c,
   Map<String, String> args,
 ) async {
-  final List<FushiClientUrl> urls = await loadDownloadExecutionHostUrls(
+  final DownloadExecutionHosts hosts = await loadDownloadExecutionHosts(
     _app(c),
   );
   return <String, Object?>{
@@ -550,7 +548,7 @@ Future<Object?> _executionHostCandidates(
         : _app(c).prefsRepo.downloadExecutionHostUrl,
     'candidates': <Map<String, Object?>>[
       <String, Object?>{'value': 'local', 'label': t.download_target_local},
-      for (final FushiClientUrl host in interconnectPeerRepresentatives(urls))
+      for (final FushiClientUrl host in downloadExecutionHostChoices(hosts))
         <String, Object?>{
           'value': host.url,
           'label': host.deviceName ?? host.url,
@@ -559,7 +557,7 @@ Future<Object?> _executionHostCandidates(
   };
 }
 
-/// 下载目录：与页面同一条 `AppModel.setDownloadSaveRoot`，校验不过不写、报原因。
+/// 下载目录：与页面同一条 `DownloadCenterHost.setDownloadSaveRoot`，校验不过不写、报原因。
 Future<void> _writeSaveRoot(SettingsContext c, String raw) async {
   final String path = raw.trim();
   if (path.isEmpty || !p.isAbsolute(path)) {
@@ -567,7 +565,9 @@ Future<void> _writeSaveRoot(SettingsContext c, String raw) async {
       downloadSaveRootIssueMessage(DownloadSaveRootIssue.notAbsolute),
     );
   }
-  final DownloadSaveRootIssue? issue = await _app(c).setDownloadSaveRoot(path);
+  final DownloadSaveRootIssue? issue = await _app(
+    c,
+  ).downloadCenter.setDownloadSaveRoot(path);
   if (issue != null) {
     throw ArgumentError(downloadSaveRootIssueMessage(issue));
   }
@@ -577,7 +577,7 @@ Future<Object?> _testConnection(
   SettingsContext c,
   Map<String, String> args,
 ) async {
-  final TorrentConnectionProbe probe = await probeTorrentConnection(
+  final TorrentProbeOutcome probe = await probeTorrentConnection(
     _app(c),
     _cfg(c),
   );
@@ -614,7 +614,7 @@ Future<Object?> _refreshTrackers(
       'count': trackers.length,
       'trackers': trackers,
     };
-  } on Object catch (error) {
+  } on Exception catch (error) {
     return <String, Object?>{
       'ok': false,
       'url': url,

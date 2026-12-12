@@ -15,10 +15,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'widget_test_helpers.dart';
 import '../helpers/glass_unwrap.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 库页工具条搜索框的形态参数（见文件头「期望值的来源」）。
 const double _libraryPageFieldHeight = 40;

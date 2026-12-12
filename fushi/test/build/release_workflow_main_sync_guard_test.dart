@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// 守卫：正式版发布后自动把 `main` 同步成 `develop` 的那一步（2026-09-08 用户要求）。
 ///
 /// 不变式：
@@ -45,10 +47,22 @@ void main() {
   test('只在正式通道跑，且排在更新清单发布之后', () {
     final String yaml = read('release.yml');
     final String body = stepBody(yaml, stepName);
+    // 只认 if 的「选择」部分（CiStep.selection）：`success()` 是规则 3 要求的
+    // 「前面全部成功才推」（tool/test_flow/ci_step_independence.dart）。
+    final RegExpMatch? stepIf = RegExp(
+      r'^\s+if:\s*(.+)$',
+      multiLine: true,
+    ).firstMatch(body);
+    expect(stepIf, isNotNull, reason: '同步步必须带条件');
     expect(
-      body,
-      contains("if: steps.channel.outputs.manifest_channel == 'formal'"),
+      ciConditionConjuncts(stepIf!.group(1)!),
+      contains("steps.channel.outputs.manifest_channel == 'formal'"),
       reason: 'debug / beta / 手动 prerelease 绝不能动 main',
+    );
+    expect(
+      stepIf.group(1),
+      contains('success()'),
+      reason: '推 main 是副作用：前面任何检查红了都不许推',
     );
     final int manifestAt = yaml.indexOf(
       '- name: Publish mirror update manifest (Android assets)',

@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart'
+    show AudiobookClipEmphasisRange, splitAudiobookClipEmphasis;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// TODO-945 M3：把有声书片段分享所选文本离屏栅格化成 PNG。
@@ -305,6 +308,7 @@ class AudiobookClipTextSegment {
   const AudiobookClipTextSegment({
     required this.text,
     this.images = const <Uint8List>[],
+    this.emphasis,
   });
 
   /// 该句文本（cue.text）。
@@ -316,6 +320,11 @@ class AudiobookClipTextSegment {
   /// `Uint8List?`：一句后可能连着多张插图，列表按文档序保留插入顺序，消除「一段只能挂
   /// 一张图」的特殊情况。
   final List<Uint8List> images;
+
+  /// 拍板 GQoBc2cIjq：用户选区落在本句里的范围（null = 本句不强调）。卡片显示的是
+  /// 覆盖整段音频的完整 cue 文本，选区只是其中一部分时由
+  /// `audiobookClipSelectionEmphasis` 算出，渲染层画下划线强调。
+  final AudiobookClipEmphasisRange? emphasis;
 }
 
 /// TODO-1167 流式渲染回调：渲染层每产出一帧就调一次。[highlightIndex] 是这一帧高亮的
@@ -488,11 +497,12 @@ class _AudiobookClipTextCard extends StatefulWidget {
   State<_AudiobookClipTextCard> createState() => _AudiobookClipTextCardState();
 }
 
-class _AudiobookClipTextCardState extends State<_AudiobookClipTextCard> {
+class _AudiobookClipTextCardState extends State<_AudiobookClipTextCard>
+    with StateResourceScope<_AudiobookClipTextCard> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       widget.onFirstFrame();
     });
   }
@@ -521,8 +531,23 @@ class _AudiobookClipTextCardState extends State<_AudiobookClipTextCard> {
       // TODO-1127：句内夹带插图与文本同层渲进整段图。segment.images 为该句后（下一句前）
       // 在 DOM 文档序里的 EPUB 插图字节，绝大多数句子为空列表 → 只渲文本（与旧行为逐字节
       // 一致）；非空时把每张图按序渲在该句文本之下。
-      final Widget lineText = Text(
-        segment.text,
+      // 拍板 GQoBc2cIjq：选区在本句里的部分加下划线强调（与 WebView 竖排同一切分）。
+      final TextStyle emphasisStyle = textStyle.copyWith(
+        decoration: TextDecoration.underline,
+        decorationColor: layout.foreground,
+        decorationThickness: 2.4,
+      );
+      final Widget lineText = Text.rich(
+        TextSpan(
+          children: <InlineSpan>[
+            for (final ({String text, bool emphasized}) part
+                in splitAudiobookClipEmphasis(segment.text, segment.emphasis))
+              TextSpan(
+                text: part.text,
+                style: part.emphasized ? emphasisStyle : null,
+              ),
+          ],
+        ),
         style: textStyle,
         textAlign: TextAlign.center,
       );

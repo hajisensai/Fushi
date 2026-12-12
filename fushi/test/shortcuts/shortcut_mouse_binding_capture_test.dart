@@ -124,16 +124,16 @@ void main() {
   }
 
   // 捕获用例统一挂在 readerDismissDict 上：mouse 通道现在只对 reader / audiobook
-  // 开放（它们是 WebView 宿主，`resolveMouse` 真有解析入口），而 readerDismissDict
+  // 开放（它们是 WebView 宿主，`resolve(surface, MouseShortcutInput)` 真有解析入口），而 readerDismissDict
   // 正是 reader 侧那个真消费者（webview.part.dart 的 onPointerSeek）。曾用的
   // homeFocusSearch 所在的 home scope 已不再开放 mouse 通道（无任何 Flutter 侧
   // 鼠标派发管线），捕获入口不再渲染。
   //
-  // 按键选右键(2)/后退键(3)：reader 与 audiobook 同属一个 co-active 组，而
-  // audiobookSeekToClickedSentence 默认占着中键(1)，中键会走冲突改绑流程而非直接
-  // 落 chip。
+  // 按键选前进键(4)/后退键(3)：阅读器界面里 audiobookSeekToClickedSentence 默认
+  // 占着中键(1)、右键(2)是全局右键菜单（阅读器按鼠标解析 global 命令层），这两个
+  // 都会走冲突改绑流程而非直接落 chip。
   testWidgets(
-    'desktop: capturing the right button records a MouseBinding(2) chip',
+    'desktop: capturing the forward button records a MouseBinding(4) chip',
     (WidgetTester tester) async {
       usePlatform(TargetPlatform.windows);
       final FushiShortcutRegistry registry = buildRegistry(
@@ -149,9 +149,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(t.shortcut_press_mouse_button), findsOneWidget);
 
-      await pressMouseButton(tester, kSecondaryMouseButton);
+      await pressMouseButton(tester, kForwardMouseButton);
 
-      expect(find.text(t.shortcut_mouse_right), findsOneWidget);
+      expect(find.text(t.shortcut_mouse_forward), findsOneWidget);
       expect(find.text(t.shortcut_press_mouse_button), findsNothing);
 
       resetPlatform();

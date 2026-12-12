@@ -1,16 +1,17 @@
 import 'dart:math' as math;
 import 'dart:ui' show PathMetric;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-
 import 'package:fushi/src/controls/control_layout.dart';
 import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
@@ -37,25 +38,28 @@ typedef ControlStageBuilder<S> =
 
 /// 编辑器上方说明文字的样式：与设置行的说明一致（Apple 13 号 secondaryLabel；
 /// MD3 bodyMedium onSurfaceVariant）。
-TextStyle? controlLayoutEditorHintStyle(BuildContext context) {
-  final ThemeData theme = Theme.of(context);
-  if (isGlassDesign(context)) {
-    return theme.textTheme.bodySmall?.copyWith(
-      color: appleColorsOf(context).secondaryLabel,
-    );
-  }
-  return theme.textTheme.bodyMedium?.copyWith(
-    color: theme.colorScheme.onSurfaceVariant,
-  );
-}
+TextStyle? controlLayoutEditorHintStyle(BuildContext context) =>
+    ControlEditorStyle.of(context).hintStyle;
 
 /// 编辑器与舞台共用的视觉参数：两套设计系统各一份。集中在这里是为了让宿主画的
 /// 栏 / 竖条 / 文字线与编辑器画的放置区、按钮用同一组颜色和尺寸，不各自猜。
 @immutable
-class ControlEditorStyle {
+class ControlEditorStyle implements FushiSkinStyle {
   const ControlEditorStyle._({
-    required this.apple,
-    required this.motion,
+    required this.hintStyle,
+    required this.stagePadding,
+    required this.stageRailRadius,
+    required this.horizontalRegionRadius,
+    required this.textLineThickness,
+    required this.paletteTitleStyle,
+    required this.paletteIconColor,
+    required this.blockedIcon,
+    required this.messageIcon,
+    required this.hiddenIcon,
+    required this.removalRadius,
+    required this.addIcon,
+    required this.paletteItemIconColor,
+    required this.usedMarkIcon,
     required this.panel,
     required this.panelRadius,
     required this.bar,
@@ -75,43 +79,84 @@ class ControlEditorStyle {
     required this.buttonExtent,
   });
 
-  factory ControlEditorStyle.of(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool eink = isEinkTheme(context);
-    final bool motion =
-        !eink && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
-    if (isGlassDesign(context)) {
-      final FushiAppleColors a = appleColorsOf(context);
-      final bool dark = cs.brightness == Brightness.dark;
-      return ControlEditorStyle._(
-        apple: true,
-        motion: motion,
-        panel: a.secondaryGroupedBackground,
-        panelRadius: const BorderRadius.all(Radius.circular(12)),
-        bar: a.tertiaryGroupedBackground,
-        barRadius: 24,
-        accent: a.accent,
-        dropFill: a.accent.withValues(alpha: 0.12),
-        idleDash: a.separator,
-        icon: a.label,
-        label: a.label,
-        secondaryLabel: a.secondaryLabel,
-        textLine: a.label.withValues(alpha: 0.16),
-        pill: Colors.transparent,
-        hoverFill: a.tertiaryFill,
-        error: a.destructive,
-        lifted: dark ? a.tertiaryGroupedBackground : a.groupedBackground,
-        iconSize: 20,
-        buttonExtent: 36,
+  factory ControlEditorStyle.of(BuildContext context) =>
+      fushiStyleBySkin<ControlEditorStyle>(
+        context,
+        material: () => ControlEditorStyle._material(context),
+        apple: () => ControlEditorStyle._apple(context),
       );
-    }
+
+  factory ControlEditorStyle._apple(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final FushiAppleColors a = appleColorsOf(context);
+    final bool dark = theme.colorScheme.brightness == Brightness.dark;
+    const double buttonExtent = 36;
+    return ControlEditorStyle._(
+      hintStyle: theme.textTheme.bodySmall?.copyWith(color: a.secondaryLabel),
+      stagePadding: 10,
+      stageRailRadius: buttonExtent / 2 + 4,
+      horizontalRegionRadius: buttonExtent / 2 + 2,
+      textLineThickness: 6,
+      paletteTitleStyle: theme.textTheme.labelLarge?.copyWith(
+        color: a.secondaryLabel,
+        fontWeight: FontWeight.w600,
+      ),
+      paletteIconColor: a.secondaryLabel,
+      blockedIcon: CupertinoIcons.exclamationmark_circle,
+      messageIcon: CupertinoIcons.exclamationmark_circle,
+      hiddenIcon: CupertinoIcons.eye_slash,
+      removalRadius: 12,
+      addIcon: CupertinoIcons.plus,
+      paletteItemIconColor: a.label,
+      usedMarkIcon: CupertinoIcons.checkmark_alt,
+      panel: a.secondaryGroupedBackground,
+      panelRadius: const BorderRadius.all(Radius.circular(12)),
+      bar: a.tertiaryGroupedBackground,
+      barRadius: 24,
+      accent: a.accent,
+      dropFill: a.accent.withValues(alpha: 0.12),
+      idleDash: a.separator,
+      icon: a.label,
+      label: a.label,
+      secondaryLabel: a.secondaryLabel,
+      textLine: a.label.withValues(alpha: 0.16),
+      pill: Colors.transparent,
+      hoverFill: a.tertiaryFill,
+      error: a.destructive,
+      lifted: dark ? a.tertiaryGroupedBackground : a.groupedBackground,
+      iconSize: 20,
+      buttonExtent: buttonExtent,
+    );
+  }
+
+  factory ControlEditorStyle._material(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme cs = theme.colorScheme;
+    final bool eink = isEinkTheme(context);
     // MD3：容器色阶走设计令牌（group = surfaceContainerLow、card =
     // surfaceContainer、search = surfaceContainerHigh、overlay = Highest），
     // 不在本文件里重开局部 MD3 决定。
     final FushiSurfaceColors s = FushiDesignTokens.of(context).surfaces;
     return ControlEditorStyle._(
-      apple: false,
-      motion: motion,
+      hintStyle: theme.textTheme.bodyMedium?.copyWith(
+        color: cs.onSurfaceVariant,
+      ),
+      stagePadding: 12,
+      stageRailRadius: 12,
+      horizontalRegionRadius: 10,
+      textLineThickness: 7,
+      paletteTitleStyle: theme.textTheme.titleSmall?.copyWith(
+        color: cs.onSurface,
+        fontWeight: FontWeight.w700,
+      ),
+      paletteIconColor: cs.primary,
+      blockedIcon: Icons.block_outlined,
+      messageIcon: Icons.info_outline,
+      hiddenIcon: Icons.visibility_off_outlined,
+      removalRadius: 16,
+      addIcon: Icons.add,
+      paletteItemIconColor: cs.primary,
+      usedMarkIcon: Icons.check,
       panel: s.group,
       panelRadius: const BorderRadius.all(Radius.circular(16)),
       bar: s.card,
@@ -133,10 +178,48 @@ class ControlEditorStyle {
     );
   }
 
-  final bool apple;
+  /// 编辑器上方说明文字（与设置行说明同款）。
+  final TextStyle? hintStyle;
 
-  /// 是否做弹簧 / 浮起动效（墨水屏与系统「减少动画」下关）。
-  final bool motion;
+  /// 舞台面板的内边距。
+  final double stagePadding;
+
+  /// 舞台竖条的圆角（Apple 胶囊、MD3 与栏同档）。
+  final double stageRailRadius;
+
+  /// 横向放置区的圆角。
+  final double horizontalRegionRadius;
+
+  /// 舞台模拟正文文字线的粗细。
+  final double textLineThickness;
+
+  /// 「可用按钮」托盘标题。
+  final TextStyle? paletteTitleStyle;
+
+  /// 托盘标题前的图标色。
+  final Color paletteIconColor;
+
+  /// 拖拽驳回提示的图标。
+  final IconData blockedIcon;
+
+  /// 放置区说明行的图标。
+  final IconData messageIcon;
+
+  /// 「移出」放置区的图标。
+  final IconData hiddenIcon;
+
+  /// 「移出」放置区的圆角。
+  final double removalRadius;
+
+  /// 空竖条放置区里的「+」。
+  final IconData addIcon;
+
+  /// 托盘里按钮的图标色。
+  final Color paletteItemIconColor;
+
+  /// 托盘里「已在栏上」标记。
+  final IconData usedMarkIcon;
+
   final Color panel;
   final BorderRadius panelRadius;
   final Color bar;
@@ -154,9 +237,6 @@ class ControlEditorStyle {
   final Color lifted;
   final double iconSize;
   final double buttonExtent;
-
-  Duration duration(int milliseconds) =>
-      motion ? Duration(milliseconds: milliseconds) : Duration.zero;
 }
 
 /// 舞台面板：阅读器 / 播放器的缩略画面（MD3 surfaceContainerLow 圆角 16；
@@ -197,7 +277,7 @@ class ControlStagePanel extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: height),
             child: Padding(
-              padding: EdgeInsets.all(style.apple ? 10 : 12),
+              padding: EdgeInsets.all(style.stagePadding),
               child: child,
             ),
           ),
@@ -299,7 +379,7 @@ class ControlStageRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final ControlEditorStyle style = ControlEditorStyle.of(context);
     return _StageChrome(
-      radius: style.apple ? style.buttonExtent / 2 + 4 : style.barRadius,
+      radius: style.stageRailRadius,
       padding: const EdgeInsets.all(4),
       child: child,
     );
@@ -320,23 +400,22 @@ class _StageChrome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ControlEditorStyle style = ControlEditorStyle.of(context);
     final Widget padded = Padding(padding: padding, child: child);
-    if (style.apple) {
-      return GlassContainer(
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => GlassContainer(
         useOwnLayer: true,
         quality: fushiGlassQuality(context),
         settings: fushiGlassSettings(context),
         shape: LiquidRoundedSuperellipse(borderRadius: radius),
         child: padded,
-      );
-    }
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: style.bar,
-        borderRadius: BorderRadius.all(Radius.circular(radius)),
       ),
-      child: padded,
+      material: (BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: ControlEditorStyle.of(context).bar,
+          borderRadius: BorderRadius.all(Radius.circular(radius)),
+        ),
+        child: padded,
+      ),
     );
   }
 }
@@ -365,7 +444,7 @@ class ControlStageTextLines extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ControlEditorStyle style = ControlEditorStyle.of(context);
-    final double thickness = style.apple ? 6 : 7;
+    final double thickness = style.textLineThickness;
     return ExcludeSemantics(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -581,7 +660,10 @@ class _ControlLayoutEditorState<
                         child: Align(
                           alignment: Alignment.center,
                           child: AnimatedSwitcher(
-                            duration: style.duration(160),
+                            duration: fushiMotionDuration(
+                              context,
+                              FushiMotion.short,
+                            ),
                             child: overlay
                                 ? _buildMessagePill(message, style)
                                 : const SizedBox.shrink(),
@@ -654,13 +736,7 @@ class _ControlLayoutEditorState<
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(
-                style.apple
-                    ? CupertinoIcons.exclamationmark_circle
-                    : Icons.block_outlined,
-                size: 16,
-                color: style.error,
-              ),
+              Icon(style.blockedIcon, size: 16, color: style.error),
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
@@ -685,13 +761,7 @@ class _ControlLayoutEditorState<
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.only(top: 1),
-          child: Icon(
-            style.apple
-                ? CupertinoIcons.exclamationmark_circle
-                : Icons.info_outline,
-            size: 16,
-            color: style.error,
-          ),
+          child: Icon(style.messageIcon, size: 16, color: style.error),
         ),
         const SizedBox(width: 6),
         Expanded(
@@ -717,15 +787,7 @@ class _ControlLayoutEditorState<
       if (!groups.containsKey(group)) groupOrder.add(group);
       groups.putIfAbsent(group, () => <I>[]).add(item);
     }
-    final TextStyle? titleStyle = style.apple
-        ? theme.textTheme.labelLarge?.copyWith(
-            color: style.secondaryLabel,
-            fontWeight: FontWeight.w600,
-          )
-        : theme.textTheme.titleSmall?.copyWith(
-            color: style.label,
-            fontWeight: FontWeight.w700,
-          );
+    final TextStyle? titleStyle = style.paletteTitleStyle;
     final TextStyle? groupStyle = theme.textTheme.labelMedium?.copyWith(
       color: style.secondaryLabel,
       fontWeight: FontWeight.w600,
@@ -738,7 +800,7 @@ class _ControlLayoutEditorState<
             FushiIcon(
               Icons.dashboard_customize_outlined,
               size: 18,
-              color: style.apple ? style.secondaryLabel : style.accent,
+              color: style.paletteIconColor,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -863,13 +925,7 @@ class _ControlLayoutEditorState<
                   children: <Widget>[
                     Row(
                       children: <Widget>[
-                        Icon(
-                          style.apple
-                              ? CupertinoIcons.eye_slash
-                              : Icons.visibility_off_outlined,
-                          size: 20,
-                          color: tint,
-                        ),
+                        Icon(style.hiddenIcon, size: 20, color: tint),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
@@ -902,9 +958,7 @@ class _ControlLayoutEditorState<
               return _decorateRegion(
                 state: state,
                 style: style,
-                radius: BorderRadius.all(
-                  Radius.circular(style.apple ? 12 : 16),
-                ),
+                radius: BorderRadius.all(Radius.circular(style.removalRadius)),
                 alwaysDashed: true,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 56),
@@ -931,7 +985,7 @@ class _ControlLayoutEditorState<
                   heightFactor: 1,
                   child: vertical
                       ? Icon(
-                          style.apple ? CupertinoIcons.plus : Icons.add,
+                          style.addIcon,
                           size: 16,
                           color: style.secondaryLabel.withValues(alpha: 0.7),
                         )
@@ -954,14 +1008,14 @@ class _ControlLayoutEditorState<
             }
             final double r = vertical
                 ? style.buttonExtent / 2 + 2
-                : (style.apple ? style.buttonExtent / 2 + 2 : 10);
+                : style.horizontalRegionRadius;
             return _decorateRegion(
               state: state,
               style: style,
               radius: BorderRadius.all(Radius.circular(r)),
               alwaysDashed: entries.isEmpty,
               child: AnimatedSize(
-                duration: style.duration(220),
+                duration: fushiMotionDuration(context, Durations.short4),
                 curve: FushiSpringCurve.spatial,
                 alignment: switch (alignment) {
                   WrapAlignment.center => Alignment.center,
@@ -1019,13 +1073,13 @@ class _ControlLayoutEditorState<
               strokeWidth: width,
             ),
       child: AnimatedContainer(
-        duration: style.duration(140),
+        duration: fushiMotionDuration(context, Durations.short3),
         decoration: BoxDecoration(color: fill, borderRadius: radius),
         child: child,
       ),
     );
     return AnimatedOpacity(
-      duration: style.duration(140),
+      duration: fushiMotionDuration(context, Durations.short3),
       opacity: state == _DropState.dimmed ? 0.38 : 1,
       child: box,
     );
@@ -1068,7 +1122,6 @@ class _ControlLayoutEditorState<
         placed != null &&
         placed.slot == sourceSlot &&
         placed.index == sourceIndex;
-    final ControlEditorStyle style = ControlEditorStyle.of(context);
     return DragTarget<ControlDragData<S, I>>(
       onWillAcceptWithDetails:
           (DragTargetDetails<ControlDragData<S, I>> details) =>
@@ -1085,7 +1138,7 @@ class _ControlLayoutEditorState<
             // 落位弹簧：新落下的那颗从 0.6 弹到 1（只在挂载时跑一次）。
             return TweenAnimationBuilder<double>(
               tween: Tween<double>(begin: justPlaced ? 0.6 : 1, end: 1),
-              duration: style.duration(420),
+              duration: fushiMotionDuration(context, Durations.medium4),
               curve: FushiSpringCurve.spatialFast,
               builder: (BuildContext context, double scale, Widget? child) =>
                   Transform.scale(scale: scale, child: child),
@@ -1171,7 +1224,7 @@ class _ControlLayoutEditorState<
                   FushiIcon(
                     widget.iconOf(item),
                     size: 20,
-                    color: style.apple ? style.label : style.accent,
+                    color: style.paletteItemIconColor,
                   ),
                   const SizedBox(width: 8),
                   Text(
@@ -1287,10 +1340,10 @@ class _ControlLayoutEditorState<
         : Colors.transparent;
     return AnimatedScale(
       scale: lifted ? 1.08 : 1,
-      duration: style.duration(260),
+      duration: fushiMotionDuration(context, Durations.medium1),
       curve: FushiSpringCurve.spatialFast,
       child: AnimatedContainer(
-        duration: style.duration(120),
+        duration: fushiMotionDuration(context, FushiMotion.micro),
         width: extent,
         height: extent,
         alignment: Alignment.center,
@@ -1360,11 +1413,7 @@ class _ControlLayoutEditorState<
                 ),
                 if (showUsedMark) ...<Widget>[
                   const SizedBox(width: 4),
-                  Icon(
-                    style.apple ? CupertinoIcons.checkmark_alt : Icons.check,
-                    size: 14,
-                    color: style.accent,
-                  ),
+                  Icon(style.usedMarkIcon, size: 14, color: style.accent),
                 ],
               ],
             );
@@ -1373,7 +1422,7 @@ class _ControlLayoutEditorState<
       ),
     );
     final Widget stateLayer = AnimatedContainer(
-      duration: style.duration(120),
+      duration: fushiMotionDuration(context, FushiMotion.micro),
       decoration: BoxDecoration(
         color: hovered ? style.hoverFill : Colors.transparent,
         borderRadius: radius,
@@ -1384,24 +1433,25 @@ class _ControlLayoutEditorState<
       ),
       child: row,
     );
-    final Widget pill = style.apple
-        ? GlassContainer(
-            useOwnLayer: true,
-            quality: fushiGlassQuality(context),
-            settings: fushiGlassSettings(context),
-            shape: const LiquidRoundedSuperellipse(borderRadius: 18),
-            child: stateLayer,
-          )
-        : DecoratedBox(
-            decoration: BoxDecoration(color: style.pill, borderRadius: radius),
-            child: stateLayer,
-          );
+    final Widget pill = FushiSkinSwitch(
+      apple: (BuildContext context) => GlassContainer(
+        useOwnLayer: true,
+        quality: fushiGlassQuality(context),
+        settings: fushiGlassSettings(context),
+        shape: const LiquidRoundedSuperellipse(borderRadius: 18),
+        child: stateLayer,
+      ),
+      material: (BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(color: style.pill, borderRadius: radius),
+        child: stateLayer,
+      ),
+    );
     return AnimatedOpacity(
-      duration: style.duration(160),
+      duration: fushiMotionDuration(context, FushiMotion.short),
       opacity: used && !lifted ? 0.62 : 1,
       child: AnimatedScale(
         scale: lifted ? 1.05 : 1,
-        duration: style.duration(260),
+        duration: fushiMotionDuration(context, Durations.medium1),
         curve: FushiSpringCurve.spatialFast,
         child: pill,
       ),
@@ -1589,7 +1639,8 @@ class _ChipFocusShell extends StatefulWidget {
   State<_ChipFocusShell> createState() => _ChipFocusShellState();
 }
 
-class _ChipFocusShellState extends State<_ChipFocusShell> {
+class _ChipFocusShellState extends State<_ChipFocusShell>
+    with StateResourceScope<_ChipFocusShell> {
   final FocusNode _node = FocusNode(debugLabel: 'ControlLayoutEditorChip');
   bool _hovered = false;
   bool _focused = false;
@@ -1600,7 +1651,7 @@ class _ChipFocusShellState extends State<_ChipFocusShell> {
     if (widget.focusOnMount) {
       // 键盘落位后新挂载的这颗接过焦点；挂载发生在 setState 触发的那一帧里，
       // 帧尾回调必然会跑。
-      WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+      schedulePostFrame((Duration _) {
         if (mounted) _node.requestFocus();
       });
     }

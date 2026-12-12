@@ -9,7 +9,6 @@
 //   .\tool\run_windows_itest.ps1 integration_test\video_position_restore_test.dart
 // 无龙女仆素材（CI / 别的机器）则整组 skip——不伪造视频解码（需 media_kit native）。
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -20,7 +19,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
 import 'package:fushi/main.dart' as app;
-import 'package:fushi_engine/media/video/m3u8_playlist.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
@@ -64,19 +63,16 @@ void main() {
         final VideoBookRepository repo = VideoBookRepository(appModel.database);
 
         // Seed a 2-episode playlist, episode 0 starts at position 0.
-        final List<PlaylistEntry> episodes = <PlaylistEntry>[
-          const PlaylistEntry(title: 'EP0', path: _kEp0),
-          const PlaylistEntry(title: 'EP1', path: _kEp1),
+        final List<StoredPlaylistEntry> episodes = <StoredPlaylistEntry>[
+          StoredPlaylistEntry(title: 'EP0', path: rootRegistry.toStored(_kEp0)),
+          StoredPlaylistEntry(title: 'EP1', path: rootRegistry.toStored(_kEp1)),
         ];
-        final String json = jsonEncode(
-          episodes.map((PlaylistEntry e) => e.toJson()).toList(),
-        );
-        await repo.saveVideoBook(
+        await repo.database.upsertVideoBook(
           VideoBooksCompanion(
             bookUid: const Value(_kBookUid),
             title: const Value('itest pos restore'),
-            videoPath: Value(_kEp0),
-            playlistJson: Value(json),
+            videoPath: Value(rootRegistry.toStored(_kEp0)),
+            playlistJson: Value<List<StoredPlaylistEntry>?>(episodes),
             currentEpisode: const Value(0),
           ),
         );
@@ -143,11 +139,11 @@ void main() {
         );
 
         // 退出后 DB 应记下刚才播放到的位置（容许整秒节流与 flush 之间的 ~1s 容差）。
-        final VideoBookRow? afterExit = await repo.getByBookUid(_kBookUid);
-        final List<dynamic> savedRaw =
-            jsonDecode(afterExit!.playlistJson!) as List<dynamic>;
-        final int savedPos =
-            (savedRaw[0] as Map<String, dynamic>)['positionMs'] as int;
+        // 逐集进度在 video_progress 表（v183 H1；第 0 集的键就是视频身份），不在
+        // playlist_json 里。
+        final int savedPos = (await repo.progress.read(
+          const VideoProgressKey(_kBookUid),
+        )).positionMs;
         expect(
           savedPos,
           greaterThan(1000),

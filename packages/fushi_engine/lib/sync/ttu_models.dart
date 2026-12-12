@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/remote_json.dart';
+
 /// ッツ Ebook Reader / Hoshi Reader 兼容的同步数据模型。
 ///
 /// **本文件只含ッツ外部 wire 契约**（[TtuProgress] / [TtuStatistics] /
@@ -24,6 +26,7 @@ class TtuProgress {
   // Integer fields use tolerant coercion: this format is shared three-way with
   // ッツ/Hoshi, so an int may arrive as a JSON float/null/string. A bare
   // `as int` would throw TypeError and abort the whole decode (HBK-AUDIT-030).
+  @remoteJsonParser
   factory TtuProgress.fromJson(Map<String, dynamic> json) => TtuProgress(
     dataId: (json['dataId'] as num?)?.toInt() ?? 0,
     exploredCharCount: (json['exploredCharCount'] as num?)?.toInt() ?? 0,
@@ -72,6 +75,7 @@ class TtuStatistics {
   // malformed/partial payload that omits a field (or a 200-but-error body)
   // would make a bare `as String` throw a CastError that bypasses the
   // SyncBackendError contract. Coercing to '' keeps the decode total.
+  @remoteJsonParser
   factory TtuStatistics.fromJson(Map<String, dynamic> json) => TtuStatistics(
     title: json['title'] as String? ?? '',
     dateKey: json['dateKey'] as String? ?? '',
@@ -119,6 +123,7 @@ class TtuAudioBook {
   final int lastAudioBookModified;
 
   // HBK-AUDIT-142: tolerant `as String?` fallback (see TtuStatistics.fromJson).
+  @remoteJsonParser
   factory TtuAudioBook.fromJson(Map<String, dynamic> json) => TtuAudioBook(
     title: json['title'] as String? ?? '',
     playbackPositionSec: (json['playbackPosition'] as num?)?.toDouble() ?? 0,

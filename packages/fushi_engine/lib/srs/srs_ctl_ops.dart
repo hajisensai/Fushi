@@ -615,7 +615,7 @@ Future<SrsEditUndo> _legacyMergeUndo(
       }
     }
   }
-  final Map<String, SrsNoteView?> views = await store.notes(absorb);
+  final Map<String, SrsNoteState> states = await store.noteStates(absorb);
   for (final String id in absorb) {
     if (alreadyDeleted.contains(id)) continue;
     items.add(
@@ -625,7 +625,7 @@ Future<SrsEditUndo> _legacyMergeUndo(
         key: SrsFieldKeys.deleted,
         before: null,
         // 仍删着 = 仍是合并留下的状态；已恢复 / 不在了 = 被别处动过（按值核对必不成，记成撤不成）。
-        after: views[id]?.deletedAt ?? true,
+        after: states[id]?.deletedAt ?? true,
       ),
     );
   }

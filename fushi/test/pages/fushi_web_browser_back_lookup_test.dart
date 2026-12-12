@@ -13,7 +13,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
 import 'package:material_ui/material_ui.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
@@ -24,40 +23,64 @@ import 'package:fushi/src/web_adblock/web_adblock_service.dart';
 import 'package:fushi/src/web_browser/data/memory_web_browser_store.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store_provider.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
 
 /// 弹窗几何 / 历史读偏好的那几项钉成常量（与 srs_card_lookup_test 同法）。
 class _BrowserApp extends AppModel {
-  _BrowserApp() : super(testPlatformServices());
+  _BrowserApp() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _BrowserAppTheme();
+  }
 
   @override
   int get maximumTerms => 10;
   @override
-  double get popupMaxWidth => 360;
-  @override
-  double get popupMaxHeight => 360;
-  @override
-  double get dictionaryFontSize => 16;
-  @override
-  bool get popupBottomDocked => false;
-  @override
-  double get appUiScale => 1.0;
-  @override
   List<String> get enabledAudioSources => const <String>[];
-  @override
-  bool get lowMemoryMode => false;
   @override
   List<AudioSourceConfig> get audioSourceConfigs => const <AudioSourceConfig>[];
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _BrowserAppPrefs ? prefsRepo : _BrowserAppPrefs(prefsRepo),
+      );
+}
+
+/// [_BrowserApp] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _BrowserAppPrefs extends PreferencesRepository {
+  _BrowserAppPrefs(super.base) : super.sharing();
+
+  @override
+  double get popupMaxWidth => 360;
+
+  @override
+  double get popupMaxHeight => 360;
+
+  @override
+  double get dictionaryFontSize => 16;
+
+  @override
+  bool get popupBottomDocked => false;
+
+  @override
+  bool get lowMemoryMode => false;
+}
+
+/// [_BrowserApp] 覆写的 [ThemeNotifier] 成员。
+class _BrowserAppTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 Future<DictionarySearchResult> _fakeSearch(String term, int max) async =>

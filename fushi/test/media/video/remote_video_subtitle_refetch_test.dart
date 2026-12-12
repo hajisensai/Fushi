@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +12,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:path/path.dart' as p;
+
+import '../../helpers/video_progress_seed.dart';
 
 /// 假服务端：按「默认字幕 / 内封轨流号」回不同的字幕正文，[subtitleBody] 可在测试中
 /// 途改（模拟服务端换了字幕）。其余 [RemoteVideoClient] 能力本测试不涉及。
@@ -24,7 +27,7 @@ class _FakeSubtitleServer implements RemoteVideoClient {
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     requestedStreams.add(embeddedStreamIndex);
@@ -89,14 +92,14 @@ void main() {
 
     // 模拟「当初从服务端下载」的状态：字幕 v1（落在 video_subtitles/<uid>.srt，与
     // 首次下载同名）+ cue v1 + 已看到 12 分钟。
-    await repo.saveVideoBook(
+    await repo.database.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value(uid),
         title: const Value('ep01'),
-        videoPath: Value(p.join(tmp.path, 'ep01.mp4')),
-        lastPositionMs: const Value(720000),
+        videoPath: Value(rootRegistry.toStored(p.join(tmp.path, 'ep01.mp4'))),
       ),
     );
+    await seedVideoProgress(db, uid, positionMs: 720000);
     final Directory src = Directory(p.join(tmp.path, 'first'))
       ..createSync(recursive: true);
     final File v1 = File(p.join(src.path, '$uid.srt'))
@@ -148,9 +151,12 @@ void main() {
     expect(server.requestedStreams, <int?>[null]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
     // 与首次下载同名 → 原位覆盖，不在 video_subtitles 里堆副本。
-    expect(after.subtitleSource, p.join(destDir, '$uid.srt'));
     expect(
-      File(after.subtitleSource!).readAsStringSync(),
+      localSubtitleSourceText(after.subtitleSource),
+      p.join(destDir, '$uid.srt'),
+    );
+    expect(
+      File(localSubtitleFileOf(after.subtitleSource)!).readAsStringSync(),
       contains('新しい字幕その一'),
     );
     final List<AudioCue> cues = await repo.loadCues(uid);
@@ -186,7 +192,10 @@ void main() {
     expect(result.outcome, SubtitleAttachOutcome.attached);
     expect(server.requestedStreams, <int?>[2]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
-    expect(after.subtitleSource, p.join(destDir, '$uid.s2.ass'));
+    expect(
+      localSubtitleSourceText(after.subtitleSource),
+      p.join(destDir, '$uid.s2.ass'),
+    );
     expect((await repo.loadCues(uid)).single.text, '内封の台詞');
     // 默认字幕文件原样保留，用户随时能切回去。
     expect(

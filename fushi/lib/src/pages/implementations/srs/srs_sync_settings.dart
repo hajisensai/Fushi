@@ -99,10 +99,10 @@ Future<bool> ensureSrsFirstSyncConfirmed(
   AppModel app,
   SrsDbStore? store,
 ) async {
-  if (app.srsSync2MergeConfirmed) return true;
+  if (app.prefsRepo.srsSync2MergeConfirmed) return true;
   if (store == null) return false;
   if (!await store.hasUserNotes()) {
-    await app.setSrsSync2MergeConfirmed(true);
+    await app.prefsRepo.setSrsSync2MergeConfirmed(true);
     return true;
   }
   if (!context.mounted) return false;
@@ -115,7 +115,7 @@ Future<bool> ensureSrsFirstSyncConfirmed(
     icon: FushiIcons.cloudSync,
   );
   if (!ok) return false;
-  await app.setSrsSync2MergeConfirmed(true);
+  await app.prefsRepo.setSrsSync2MergeConfirmed(true);
   return true;
 }
 

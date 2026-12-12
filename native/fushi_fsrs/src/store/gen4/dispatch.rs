@@ -53,7 +53,7 @@
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
-use super::cache::{CACHE_RULES, CFG_KEY, RULES_KEY, RWKV_FILL_FROM, RWKV_FILL_KEY};
+use super::cache::{CACHE_RULES, CFG_KEY, InPlaceStep, RULES_KEY, RWKV_FILL_KEY, in_place_path};
 use super::cmd::{self, snapshot};
 use super::derive::{Index, Ref, Settled};
 use super::files::OpenMode;
@@ -335,6 +335,24 @@ fn run(
             } else {
                 c.write_local(|t| cmd::profile_data::meta_set_edit(t, req))
             };
+        }
+        // 独立复习库并进共享复习库（`cmd/collection_merge.rs`）：`from` 的集合整个并进 `into`，两边按刷新键记的缓存
+        // 整份作废。预览与墓碑读是读快照；删墓碑只碰 `srs_meta`、不推进写入代数。
+        "collection_merge_preview" => {
+            return c.read(|t| cmd::collection_merge::collection_merge_preview(t, req));
+        }
+        "collection_merges" => return c.read(cmd::collection_merge::collection_merges),
+        "collection_merge_done" => {
+            return c.write_local(|t| cmd::collection_merge::collection_merge_done(t, req));
+        }
+        "collection_merge" => {
+            let v = write_binding(c, |t| cmd::collection_merge::collection_merge(t, req))?;
+            for k in ["from", "into"] {
+                if let Some(p) = req.get(k).and_then(Value::as_str) {
+                    c.refresh_invalidate(p);
+                }
+            }
+            return Ok(v);
         }
         // 半截并入的收尾：`from` 的集合并进 `to`（可能改绑 `to`），两边按刷新键记的缓存整份作废。
         "profile_merge_commit" => {
@@ -819,11 +837,13 @@ fn run(
 /// `cache_config_set`：缓存配置（内置笔记类型的代码默认值、默认牌组：只有 Dart 知道）是派生层的输入，存在
 /// `derive_cfg`（与迁移写下的是同一个键）。值与库里的相同（按 JSON 值比，键序无关）就什么都不做；变了就写下并按
 /// `Settle::Rebuild` 整个重建派生层（缓存行按新配置重算），同一个事务。配置没变、但缓存层不是按当前推导口径物化的
-/// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次——例外是 [RWKV_FILL_FROM]
-/// （与当前口径只差 `rwkv_last`，BUG-5547）：只记下当前修订号与回填游标 [RWKV_FILL_KEY]，表由宿主分批回填
-/// （`rwkv_last_fill`），不在这一个写事务里整层重建。回包 `{changed, settled?, rwkvLastFill?}`：
-/// `changed` = 派生层重建过（宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填还没做完（刚就地升级，或上次
-/// 没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
+/// （`derive_cfg` 的 [RULES_KEY] 不等于 [CACHE_RULES]，`cache.rs`）也整层重建一次——例外是从它到当前的每一版都能就地
+/// 升级（`cache.rs` `IN_PLACE_UPGRADES`，BUG-5547 / BUG-5881）：按顺序做那几步、记下当前修订号，不在这一个写事务里整层
+/// 重建（[InPlaceStep::RwkvLastFill] 记回填游标 [RWKV_FILL_KEY]，表由宿主分批回填 `rwkv_last_fill`；
+/// [InPlaceStep::DeletedPending] 重算标着待裁决的已删笔记；[InPlaceStep::WordField] 逐条笔记只重算 `term_key` /
+/// `reading_key`）。回包 `{changed, settled?, rwkvLastFill?}`：
+/// `changed` = 缓存行变过（整层重建，或就地升级重算了行；宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填
+/// 还没做完（刚就地升级，或上次没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
 /// `localRevision` / `localEpoch`，宿主照本机写命令接）。
 ///
@@ -843,12 +863,36 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                 json!({"changed": false})
             });
         }
-        if RWKV_FILL_FROM.is_some_and(|from| rules == Some(from.to_string())) {
-            // 与当前口径只差 `rwkv_last`（BUG-5547）：不整层重建，记下当前修订号与回填游标，表由宿主分批填。别的缓存行
-            // 一行没变，`changed` 仍是 false（宿主不必作废按刷新键记的缓存）。
+        let path = rules
+            .as_deref()
+            .and_then(|r| r.parse::<i64>().ok())
+            .and_then(in_place_path);
+        if let Some(steps) = path {
+            // 从库里记的修订号到当前每一版都能就地升级（`cache.rs` `IN_PLACE_UPGRADES`）：只碰受影响的行。
+            let mut changed = false;
+            for step in steps {
+                match step {
+                    // 只差 `rwkv_last`（BUG-5547）：记下回填游标，表由宿主分批填；别的缓存行一行没变。
+                    InPlaceStep::RwkvLastFill => {
+                        t.set_derive_cfg(col, RWKV_FILL_KEY, Some(""))?;
+                    }
+                    // 已删笔记的待裁决判据（BUG-5881）：重算标着待裁决的已删笔记。
+                    InPlaceStep::DeletedPending => {
+                        changed |= Index::new(t, col).recheck_deleted_pending()? > 0;
+                    }
+                    // 单词字段按字段名认、词条键先去样式块（BUG-5943）：只有笔记行的 term_key / reading_key 变了，逐条笔记
+                    // 只重算这两列（笔记整行刷新会连带重放它的卡，量大时与整层重建同价）。
+                    InPlaceStep::WordField => {
+                        changed |= Index::new(t, col).refresh_term_keys()? > 0;
+                    }
+                }
+            }
             t.set_derive_cfg(col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
-            t.set_derive_cfg(col, RWKV_FILL_KEY, Some(""))?;
-            return Ok(json!({"changed": false, "rwkvLastFill": true}));
+            return Ok(if t.derive_cfg(col, RWKV_FILL_KEY)?.is_some() {
+                json!({"changed": changed, "rwkvLastFill": true})
+            } else {
+                json!({"changed": changed})
+            });
         }
     }
     t.set_derive_cfg(col, CFG_KEY, Some(&crate::store::sync2::canonical(caches)))?;

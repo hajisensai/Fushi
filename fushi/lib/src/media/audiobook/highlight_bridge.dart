@@ -83,8 +83,7 @@ class HighlightBridge {
   }
 
   function _rubyForNode(node) {
-    var el = node && node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-    return el && el.closest ? el.closest('ruby') : null;
+    return window.fushiSelection.rubyForNode(node);
   }
 
   function _removeFavoriteRubyClasses(ruby) {
@@ -145,18 +144,10 @@ class HighlightBridge {
     }
   }
 
+  // 正文文本节点：ruby 注释（rt / rp / rtc）与 script / style 不算，判据只在 selection.js 的
+  // isNonBodyText。
   function _walker(root) {
-    return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: function(n) {
-        var p = n.parentNode;
-        while (p && p !== root) {
-          var tag = (p.nodeName || '').toLowerCase();
-          if (tag === 'rt' || tag === 'rp') return NodeFilter.FILTER_REJECT;
-          p = p.parentNode;
-        }
-        return NodeFilter.FILTER_ACCEPT;
-      }
-    });
+    return window.fushiSelection.bodyTextWalker(root);
   }
 
   // Text anchors retain punctuation and every script. Only layout whitespace
@@ -476,9 +467,9 @@ class HighlightBridge {
   @visibleForTesting
   static String get debugScriptSource => _js;
 
-  static Future<void> inject(InAppWebViewController controller) async {
-    await controller.evaluateJavascript(source: _js);
-  }
+  /// 收藏高亮的安装脚本（幂等）。装章时与引擎同一次 `evaluateJavascript` 发出
+  /// （见 `_onChapterLoadComplete`），不单独往返。
+  static String get installScript => _js;
 
   static Future<({int offset, int length, String text})?> getSelectionRange(
     InAppWebViewController controller,
@@ -505,6 +496,21 @@ class HighlightBridge {
     // 重新应用不传，保证翻页与重排永远不重放动画。
     List<String> freshIds = const <String>[],
   }) async {
+    await controller.evaluateJavascript(
+      source: applyHighlightsInvocation(
+        highlights,
+        backgroundHex: backgroundHex,
+        freshIds: freshIds,
+      ),
+    );
+  }
+
+  /// [applyHighlights] 发出的那段脚本（装章时并进引擎注入的同一次往返）。
+  static String applyHighlightsInvocation(
+    List<FavoriteSentence> highlights, {
+    String backgroundHex = '#ffffff',
+    List<String> freshIds = const <String>[],
+  }) {
     // Stored offsets are navigation hints, not highlight character indexes.
     // Always send the text, including for old favorites with a non-null offset.
     final List<Map<String, dynamic>> payload = highlights
@@ -526,11 +532,8 @@ class HighlightBridge {
     final String args = freshIds.isEmpty
         ? json
         : '$json, ${jsonEncode(freshIds)}';
-    await controller.evaluateJavascript(
-      source:
-          'window.__fushiHighlightBgDark=$backgroundIsDark;'
-          'window.__fushiApplyHighlights && window.__fushiApplyHighlights($args);',
-    );
+    return 'window.__fushiHighlightBgDark=$backgroundIsDark;'
+        'window.__fushiApplyHighlights && window.__fushiApplyHighlights($args);';
   }
 
   static Future<void> removeHighlight(

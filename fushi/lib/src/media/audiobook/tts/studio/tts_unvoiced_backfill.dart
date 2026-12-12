@@ -8,10 +8,13 @@
 ///
 /// 只重合成账本里的句子。成功：把这次用的声音 / 念法写进选角表那一行
 /// （[TtsCast.setLineOverrides]，之后重新生成也保留），从账本删掉；失败：账本里追加
-/// 一次尝试。有成功的句子时排一个与上次同参数的制作任务——键序没变的章直接沿用
-/// 已入库成品（见 `tts_render_runner.dart`），只重编含补回句的章、重写 cue。
+/// 一次尝试。有成功的句子时排一个只做「含补回句的章」的制作任务（[planTtsBackfillRender]）：
+/// 入库时与这本书已有的章合并（`tts_chapter_set.dart`），其余章原样保留。章与参数
+/// （默认声音、停顿、响度）都按这些章入库时的清单取，不取队列里最近一个任务的——那个
+/// 任务可能是之后另做别的章、被取消的一次，或者已经不在了。
 library;
 
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
@@ -29,6 +32,7 @@ import 'package:fushi_engine/tts/tts_reject_split.dart';
 
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_voices.dart';
@@ -176,6 +180,45 @@ TtsBackfillPlan planTtsBackfill({
   return (attempts: attempts, exhausted: exhausted);
 }
 
+/// 补回之后要排的制作任务：只做 [sections]（含补回句的章），参数取这些章入库时的
+/// 清单。
+typedef TtsBackfillRender = ({
+  List<int> sections,
+  String presetId,
+  String pausePreset,
+  bool normalizeLoudness,
+  bool verify,
+});
+
+/// 补回之后排什么任务（纯函数）。[filled] = 补回成功的句子。
+///
+/// 只在现有有声书是制作出来的时候排：导入的 / 没有有声书时补回只写缓存与选角表
+/// （没有可补的成品；按章做会把导入的有声书整组换成这几章）。[sections] 永远非空
+/// ——空表在任务里表示「全书」。参数按章的清单取（spine 顺序第一个有记录的章），
+/// 没记录才退回 [last]（最近一个任务）与 [fallbackPresetId]。
+TtsBackfillRender? planTtsBackfillRender({
+  required TtsExistingAudiobook existing,
+  required Iterable<TtsPlanSentence> filled,
+  required TtsRenderJob? last,
+  required String fallbackPresetId,
+}) {
+  if (!existing.isGenerated) return null;
+  final List<int> sections = <int>{
+    for (final TtsPlanSentence s in filled) s.section,
+  }.toList()..sort();
+  if (sections.isEmpty) return null;
+  final ({String? presetId, TtsChapterManifest? manifest}) recorded =
+      ttsRecordedRenderSettings(existing, sections);
+  final TtsChapterManifest? m = recorded.manifest;
+  return (
+    sections: sections,
+    presetId: recorded.presetId ?? last?.presetId ?? fallbackPresetId,
+    pausePreset: m?.pausePreset ?? last?.pausePreset ?? 'standard',
+    normalizeLoudness: m?.loudnorm ?? last?.normalizeLoudness ?? true,
+    verify: m == null ? (last?.verify ?? false) : m.verification != null,
+  );
+}
+
 /// 补回的结果。
 class TtsBackfillResult {
   const TtsBackfillResult({
@@ -225,9 +268,6 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   final TtsRenderQueue queue = ttsRenderQueueFor(appModel);
   await queue.load();
   final TtsRenderJob? last = queue.latestFor(bookKey);
-  final String? defaultPresetId =
-      last?.presetId ?? tts.store.activePreset()?.id;
-  if (defaultPresetId == null) throw const TtsBackfillFailure('no_voice');
 
   final TtsCastBundle bundle = await loadTtsCastBundle(appModel, bookKey);
   // 与制作流程同一口径：念的文字过系列用词替换表（手动填写的念法不过）。
@@ -235,6 +275,25 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
     await buildStudioPlan(loaded.book, tts),
     bundle.series?.substitutions ?? const <CastTextSubstitution>[],
   );
+  // 现有有声书按章认（持久目录里的章清单），补回的章与它当初的参数都从这里取。
+  final TtsExistingAudiobook existing = await readTtsExistingAudiobook(
+    db: appModel.database,
+    bookKey: bookKey,
+    persistDir: await AudiobookStorage.ensurePersistDir(bookKey),
+  );
+  final Map<String, TtsPlanSentence> byLineId = <String, TtsPlanSentence>{
+    for (final TtsPlanSentence s in plan.sentences) ttsSentenceLineId(s): s,
+  };
+  final List<int> requestedSections = <int>{
+    for (final TtsBackfillRequest r in requests)
+      if (byLineId[r.lineId] case final TtsPlanSentence s) s.section,
+  }.toList()..sort();
+  // 没单独指定声音的句子用的默认声音：这些章当初做的时候用的那个。
+  final String? defaultPresetId =
+      ttsRecordedRenderSettings(existing, requestedSections).presetId ??
+      last?.presetId ??
+      tts.store.activePreset()?.id;
+  if (defaultPresetId == null) throw const TtsBackfillFailure('no_voice');
   final TtsCast cast = bundle.cast;
   final CastVoicingStore voicingStore = ttsVoicingStoreFor(appModel);
   final CastVoicingLedger ledger = await voicingStore.load(bookKey);
@@ -256,6 +315,7 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   final TtsCancelToken cancel = TtsCancelToken();
   int succeeded = 0;
   int failed = 0;
+  final List<TtsPlanSentence> filled = <TtsPlanSentence>[];
   try {
     for (int i = 0; i < backfill.attempts.length; i++) {
       if (isCancelled?.call() ?? false) break;
@@ -306,6 +366,7 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
           say: attempt.sayOverride,
         );
         ledger.resolve(attempt.lineId);
+        filled.add(attempt.sentence);
         succeeded++;
       } catch (e) {
         if (e is! TtsRenderFailure && !ttsFailureIsPerLine(e)) rethrow;
@@ -331,18 +392,24 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
 
   bool queued = false;
   bool busy = false;
-  if (succeeded > 0) {
+  final TtsBackfillRender? render = planTtsBackfillRender(
+    existing: existing,
+    filled: filled,
+    last: last,
+    fallbackPresetId: defaultPresetId,
+  );
+  if (render != null) {
     if (last != null && !last.isTerminal) {
       busy = true;
     } else {
       await queue.enqueue(
         bookKey: bookKey,
         title: last?.title ?? loaded.row.title,
-        presetId: defaultPresetId,
-        sections: last?.sections ?? const <int>[],
-        verify: last?.verify ?? false,
-        pausePreset: last?.pausePreset ?? 'standard',
-        normalizeLoudness: last?.normalizeLoudness ?? true,
+        presetId: render.presetId,
+        sections: render.sections,
+        verify: render.verify,
+        pausePreset: render.pausePreset,
+        normalizeLoudness: render.normalizeLoudness,
       );
       queued = true;
     }

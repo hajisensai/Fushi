@@ -144,8 +144,10 @@ String? _undoubled(String title) {
       .toList();
   if (words.length < 2 || words.length.isOdd) return null;
   final int half = words.length ~/ 2;
-  for (int i = 0; i < half; i++) {
-    if (words[i].toLowerCase() != words[half + i].toLowerCase()) return null;
+  final Iterator<String> front = words.take(half).iterator;
+  final Iterator<String> back = words.skip(half).iterator;
+  while (front.moveNext() && back.moveNext()) {
+    if (front.current.toLowerCase() != back.current.toLowerCase()) return null;
   }
   return words.take(half).join(' ');
 }

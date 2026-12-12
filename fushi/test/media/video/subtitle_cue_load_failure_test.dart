@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import '../../../tool/i18n_source.dart';
 
 /// BUG-1490 第二环：加载失败的**原因**必须留下来。
 ///
@@ -179,12 +180,8 @@ void main() {
   });
 
   test('BUG-4838：新文案中英文都存在且带 label 占位', () {
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
-    final Map<String, dynamic> zh =
-        jsonDecode(File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final Map<String, dynamic> en = appI18nTable('en');
+    final Map<String, dynamic> zh = appI18nTable('zh-CN');
     expect(en['video_subtitle_extract_stalled'], contains(r'$label'));
     expect(zh['video_subtitle_extract_stalled'], contains(r'$label'));
     expect(zh['video_subtitle_extract_stalled'], contains('卡住'));

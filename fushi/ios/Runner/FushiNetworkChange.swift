@@ -9,7 +9,7 @@ import Network
 /// `NWPathMonitor` 在任何路径属性变化时都会回调；这里只比较 `(status, 可用接口的名字 +
 /// 类型)`，变了才发事件。启动后的第一次回调是当前网络，只记作基线。
 final class FushiNetworkChange: NSObject, FlutterStreamHandler {
-  static let channelName = "app.fushi.reader/network_change"
+  static let channelName = FushiChannelName.networkChange
   private static let shared = FushiNetworkChange()
 
   private let queue = DispatchQueue(label: "app.fushi.reader.network_change")
@@ -80,6 +80,49 @@ final class FushiNetworkChange: NSObject, FlutterStreamHandler {
     case .loopback: return "loopback"
     case .other: return "other"
     @unknown default: return "unknown"
+    }
+  }
+}
+
+/// 当前默认网络是否不计流量（`app.fushi.reader/network_status` 的 `isUnmetered`），给自动备份的
+/// 云端副本判断「只在 Wi-Fi 上传」。Dart 门面 `backup_folder_platform.dart` 的
+/// `currentNetworkUnmetered`。
+///
+/// 判据取系统对当前路径的判断：`status == .satisfied && !isExpensive && !isConstrained`。蜂窝、
+/// 连着个人热点的 Wi-Fi（`isExpensive`）、开了「低数据模式」的网络（`isConstrained`）都算计流量。
+/// 监视器在注册时起、常驻，回调只在串行 queue 上写 [latest]；还没收到第一次回调时按计流量回
+/// （宁可晚传，不偷用移动数据）。
+final class FushiNetworkStatus: NSObject, FushiNetworkStatusMethodHandler {
+  private static let shared = FushiNetworkStatus()
+
+  private let queue = DispatchQueue(label: "app.fushi.reader.network_status")
+  private let monitor = NWPathMonitor()
+  /// 只在 [queue] 上读写。
+  private var latest: Bool?
+
+  static func register(binaryMessenger: FlutterBinaryMessenger) {
+    shared.start()
+    FlutterMethodChannel(
+      name: FushiChannelName.networkStatus,
+      binaryMessenger: binaryMessenger
+    ).setMethodCallHandler(FushiChannelMethod.NetworkStatus.dispatch(to: shared))
+  }
+
+  private func start() {
+    monitor.pathUpdateHandler = { [weak self] path in
+      self?.latest = Self.unmetered(path)
+    }
+    monitor.start(queue: queue)
+  }
+
+  static func unmetered(_ path: NWPath) -> Bool {
+    path.status == .satisfied && !path.isExpensive && !path.isConstrained
+  }
+
+  func networkStatusIsUnmetered(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    queue.async { [weak self] in
+      let value = self?.latest ?? false
+      DispatchQueue.main.async { result(value) }
     }
   }
 }

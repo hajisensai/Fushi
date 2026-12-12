@@ -3,19 +3,23 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/lookup_ime_channel.dart';
+import 'package:fushi_core/fushi_core.dart' show ContractError;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 输入法语言绑定的行为契约。最要紧的是**还原**：桌面端切的是系统全局输入法，
 /// 漏掉一次还原，用户去别的应用打字就会发现自己在打日语。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const MethodChannel channel = MethodChannel('app.fushi.reader/lookup_ime');
+  final MethodChannel channel = FushiChannels.lookupIme.debugMethodChannel;
   late List<Object?> sent;
   late List<Object?> persisted;
 
   setUp(() {
     sent = <Object?>[];
     persisted = <Object?>[];
+    // 切换输入法只在清单登记了 setLanguage 的平台发；钉成 Windows，与宿主机无关。
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
     LookupImeChannel.resetForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -30,6 +34,7 @@ void main() {
   });
 
   tearDown(() {
+    debugFushiChannelPlatformOverride = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
@@ -118,6 +123,13 @@ void main() {
   });
 
   group('persistForNativeSurfaces（给原生查词输入框的持久化值）', () {
+    // 只有 Android 登记了 persistLanguage（原生查词输入框在那里）。
+    setUp(() {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.android;
+      declareFushiAndroidEngine(FushiAndroidEngine.main);
+    });
+    tearDown(debugResetFushiAndroidEngine);
+
     test('发的是 persistLanguage，不碰切换通道', () async {
       await LookupImeChannel.persistForNativeSurfaces('ja');
       expect(persisted, <Object?>['ja']);
@@ -130,10 +142,61 @@ void main() {
       expect(persisted, <Object?>['']);
     });
 
-    test('不参与 setLanguage 的去重状态', () async {
+    test('副引擎上不发：lookup_ime 只装在主引擎，isSupported 按「平台 + 引擎」回答', () async {
+      expect(FushiChannels.lookupIme.androidEngines, <FushiAndroidEngine>{
+        FushiAndroidEngine.main,
+      });
+      for (final FushiAndroidEngine engine in FushiAndroidEngine.values) {
+        if (engine == FushiAndroidEngine.main) continue;
+        declareFushiAndroidEngine(engine);
+        try {
+          expect(FushiLookupImeMethods.persistLanguage.isSupported, isFalse);
+          expect(FushiChannels.lookupIme.isSupported, isFalse);
+          await LookupImeChannel.persistForNativeSurfaces('ja');
+          expect(persisted, isEmpty, reason: engine.name);
+          expect(
+            () => FushiChannels.lookupIme.invoke<void>(
+              FushiLookupImeMethods.persistLanguage,
+              'ja',
+            ),
+            throwsA(isA<ContractError>()),
+            reason: '${engine.name}：漏判就是编程错误，不等到 MissingPluginException',
+          );
+        } finally {
+          declareFushiAndroidEngine(FushiAndroidEngine.main);
+        }
+      }
+      expect(FushiLookupImeMethods.persistLanguage.isSupported, isTrue);
+    });
+
+    test('没声明引擎的 isolate（插件自建的引擎）不当成主引擎：一律不支持', () async {
+      debugResetFushiAndroidEngine();
+      expect(currentFushiAndroidEngine, isNull);
+      expect(FushiLookupImeMethods.persistLanguage.isSupported, isFalse);
+      expect(FushiChannels.anki.isSupported, isFalse);
+      await LookupImeChannel.persistForNativeSurfaces('ja');
+      expect(persisted, isEmpty);
+    });
+
+    test('Android 上不发 setLanguage（清单没登记，切不了系统输入法）', () async {
       await LookupImeChannel.persistForNativeSurfaces('ja');
       await LookupImeChannel.setLanguage('ja');
-      expect(sent, <Object?>['ja'], reason: '持久化过不代表切换过，切换仍要发出去');
+      expect(persisted, <Object?>['ja']);
+      expect(sent, isEmpty);
+    });
+  });
+
+  group('没有登记该方法的平台不发调用', () {
+    test('Windows 不发 persistLanguage', () async {
+      await LookupImeChannel.persistForNativeSurfaces('ja');
+      expect(persisted, isEmpty);
+    });
+
+    test('Linux 既不切换也不探测', () async {
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.linux;
+      await LookupImeChannel.setLanguage('ja');
+      expect(sent, isEmpty);
+      expect(await LookupImeChannel.probe(), isNull);
     });
   });
 

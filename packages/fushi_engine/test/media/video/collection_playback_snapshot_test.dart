@@ -39,7 +39,7 @@ Future<int> _seedCollection(FushiDatabase db, int episodes) async {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: 'Episode $i',
-        videoPath: 'D:/Videos/$uid.mkv',
+        videoPath: rootRegistry.toStored('D:/Videos/$uid.mkv'),
       ),
     );
     // 倒序写 sortIndex，钉结果按成员顺序而不是按 uid / 插入序。

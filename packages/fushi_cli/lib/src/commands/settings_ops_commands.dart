@@ -2,8 +2,9 @@ import 'dart:convert';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_commands.dart' show buildCtlCliArgsBody;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_commands.dart'
+    show buildCtlCliArgsBody;
 
 /// 设置页里「对话框 / 播放页交互」类操作的 CLI 命令。它们在 app 侧都是设置条目的
 /// 控制通道入口（`/api/admin/settings/<key>/run` 与 `.../items`），这里给出顺手的
@@ -373,8 +374,9 @@ CtlRequestSpec _buildSyncCompareApply(CtlCommandContext context) {
   final Map<String, String> items = <String, String>{};
   for (final String raw in context.multiOption('item')) {
     final int eq = raw.lastIndexOf('=');
-    if (eq <= 0)
+    if (eq <= 0) {
       throw CtlUsageError('--item 写成 <id>=local|remote|skip，收到「$raw」');
+    }
     items[raw.substring(0, eq)] = raw.substring(eq + 1);
   }
   final String? keep = context.option('keep');

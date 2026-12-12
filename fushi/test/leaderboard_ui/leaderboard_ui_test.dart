@@ -7,7 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show LogicalKeyboardKey, MethodCall, SystemChannels;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide testWidgets;
+import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/leaderboard/leaderboard_features.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -33,7 +34,10 @@ import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import '../helpers/pending_file_writes.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/pump_real_until.dart';
 
 const String _selfId = 'SelfAccount001';
 const String _otherId = 'OtherAccount01';
@@ -235,6 +239,13 @@ class _FakeServer {
 
 void main() {
   late Directory root;
+
+  // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5913）。
+  void testWidgets(String description, WidgetTesterCallback body) =>
+      ft.testWidgets(description, (WidgetTester tester) async {
+        await body(tester);
+        await drainPendingFileWrites(tester, root);
+      });
   late _FakeServer server;
   late int now;
 
@@ -351,12 +362,14 @@ void main() {
     int maxRounds = 300,
   }) async {
     // 至少转满原先的 10 轮（让后续的尾活照旧有机会跑），再按条件续转。
-    for (int i = 0; i < maxRounds && (i < 10 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 10,
+    );
     // [done] 可能是在上一帧画完之后的微任务里才成立的（如 `notifyListeners` 落在
     // pump 收尾的 flushMicrotasks 里）：再出一帧，让已标脏的界面按最新状态重建。
     await tester.pump();
@@ -1505,7 +1518,17 @@ void main() {
     tallView(tester);
     final LeaderboardService service = await activeService(tester);
     await tester.pumpWidget(wrap(service, const LeaderboardAccountPage()));
-    await settleIo(tester, selfCached);
+    // 打开账户页只拉设备列表（不 refreshSelf，资料缓存此时不会落盘）：等到设备行画出来。
+    await settleIo(
+      tester,
+      () => find
+          .byKey(
+            const ValueKey<String>('leaderboard-device-KeyOld0000000002'),
+            skipOffstage: false,
+          )
+          .evaluate()
+          .isNotEmpty,
+    );
 
     await tester.scrollUntilVisible(
       byKey('leaderboard-device-KeyOld0000000002'),

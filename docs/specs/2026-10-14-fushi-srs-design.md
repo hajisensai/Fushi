@@ -812,7 +812,7 @@ PR1：内核包
   已废——fushi_fsrs 在登记表里是 `required: always`，服务端与 app 一样缺库即加载失败、直接报错，
   没有「SRS 不可用但照常起服务」这个状态。）
 - packages/fushi_srs/：纯 Dart，不依赖 Flutter（app 和无头服务端共用）。
-  内容：FFI 绑定（2026-11-28 更正：库是硬依赖，加载不了抛 `FushiFsrsUnavailableError`，不再有
+  内容：FFI 绑定（2026-11-28 更正：库是硬依赖，加载不了抛 `NativeLibraryUnavailableError`，不再有
   「判不可用」的降级）、上层策略（步长、确定性 fuzz、最大间隔、翻日）、
   【修3】HLC 实现、【修4】确定性 ID 生成（铁律 C 规则表 + cardId 含 clozeOrd）、
   【修4】「最后一条有效日志」选取与 S/D 输入收集（铁律 A / B，不做状态机重放）。

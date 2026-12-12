@@ -23,16 +23,17 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:flutter/foundation.dart'
     show SynchronousFuture, ValueNotifier, immutable, visibleForTesting;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/music_disc_art_store.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 认作盘面图的图片扩展名（小写，带点）。
 const Set<String> kMusicDiscArtImageExtensions = <String>{
@@ -273,13 +274,7 @@ List<String> musicAlbumDiscArtRoots(Iterable<String> trackPaths) {
 String musicAlbumTitleKey(String title) {
   final StringBuffer out = StringBuffer();
   for (final int rune in title.runes) {
-    if (rune >= 0xFF01 && rune <= 0xFF5E) {
-      out.writeCharCode(rune - 0xFEE0);
-    } else if (rune == 0x3000) {
-      out.write(' ');
-    } else {
-      out.writeCharCode(rune);
-    }
+    out.writeCharCode(foldWidthCodePoint(rune));
   }
   return out.toString().toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 }
@@ -694,7 +689,7 @@ class MusicDiscArtIndex {
     }.toList(growable: false);
     final Map<String, _RootScan> listed = unknown.isEmpty
         ? const <String, _RootScan>{}
-        : await Isolate.run(() => _scanRoots(unknown));
+        : await runIsolateWithRoots(() => _scanRoots(unknown));
     if (listed.isNotEmpty) {
       await MusicDiscArtStore.instance.ensureLoaded();
       _forgetStaleVerdicts(listed);
@@ -1028,7 +1023,7 @@ class MusicDiscFaceGeometryCache {
       final MusicDiscFaceSample? sample = await sampler(path);
       geometry = sample == null
           ? MusicDiscFaceGeometry.fallback
-          : await Isolate.run(() => measureMusicDiscFace(sample)) ??
+          : await runIsolateWithRoots(() => measureMusicDiscFace(sample)) ??
                 MusicDiscFaceGeometry.inscribed(
                   sample.sourceWidth,
                   sample.sourceHeight,

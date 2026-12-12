@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/local_gate.dart';
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// PR 合并白名单守卫。
 ///
 /// 用户 2026-09-07 指示：除 `hajisensai`（仓库所有者）与 `W1ght`（长期协作者）
@@ -17,8 +20,11 @@ import 'package:test/test.dart';
 /// 3. 名单外作者且没有该标签时，job 必须以非零退出——check 得真的红，不能只打印
 ///    一句警告就 exit 0。
 ///
-/// 不断言「这条 check 是 required」：仓库当前刻意不设分支保护（日常大量直推
-/// develop），把它变成硬门是用户决策，见 workflow 文件头的说明。
+/// 4. 白名单在合并前一定被检查到（拍板 infra-pr-merge-gate-prt-policy）：develop ruleset
+///    唯一的必过项 `gate` 的两个写入方——本机门 `fushi/tool/local_gate.dart` 与 main.yml 的
+///    `gate-status`——写 `gate` 前都按同一份 ALLOWED_AUTHORS（从 base 分支读）与同一个标签
+///    判作者，名单外又没许可就不写 `gate`。pr-merge-gate.yml 自己的 author-allowlist 靠
+///    pull_request_target 触发，要仓库 Actions 事件策略显式放开才会跑，只是可见的提示。
 File _workflowFile() {
   // 测试的 cwd 是 fushi/，workflow 在仓库根。
   final File file = File('../.github/workflows/pr-merge-gate.yml');
@@ -105,6 +111,62 @@ void main() {
       contains('is on the merge allowlist'),
       reason: '放行分支要留下可读日志，排查「为什么这条 PR 是绿的」时用得上',
     );
+  });
+
+  test('本机门与托管 gate-status 写 gate 前都按同一份白名单判作者', () {
+    final String yaml = _workflowFile().readAsStringSync();
+
+    // 本机门解析的就是这份 ALLOWED_AUTHORS，解析结果恰好是那两人。
+    expect(parseMergeAllowlist(yaml), <String>['hajisensai', 'W1ght']);
+    expect(kMergeAllowlistWorkflow, '.github/workflows/pr-merge-gate.yml');
+    expect(kMergeApprovalLabel, 'merge-approved');
+    expect(
+      mergeNotPermittedReason(
+        author: 'someone-else',
+        labels: const <String>[],
+        allowlist: parseMergeAllowlist(yaml),
+      ),
+      isNotNull,
+      reason: '名单外且无标签必须被拒，本机门才不会给它写 gate',
+    );
+
+    final String local = File('tool/local_gate.dart').readAsStringSync();
+    expect(
+      local,
+      contains("'origin/\${pr['baseRefName']}:\$kMergeAllowlistWorkflow'"),
+      reason: '本机门必须从 base 分支读白名单，不能读 PR 自己的版本（PR 能改名单让自己变绿）',
+    );
+    expect(local, contains('return kLocalGateNotPermitted;'));
+
+    final CiWorkflow main = parseCiWorkflow(
+      'main.yml',
+      File('../.github/workflows/main.yml').readAsStringSync(),
+    );
+    CiJob job(String id) {
+      final Iterable<CiJob> hits = main.jobs.where((CiJob j) => j.id == id);
+      expect(hits, hasLength(1), reason: 'main.yml 的 $id job 不见了');
+      return hits.single;
+    }
+
+    final CiJob permission = job('merge-permission');
+    final String script = <String>[
+      for (final CiStep s in permission.sequence) ...s.script,
+    ].join('\n');
+    expect(
+      script,
+      contains('contents/.github/workflows/pr-merge-gate.yml?ref=\$BASE_REF'),
+      reason: '托管侧必须从 base 分支读 pr-merge-gate.yml 的白名单，不读 PR 自己的版本',
+    );
+    expect(script, contains('index("merge-approved")'));
+    expect(script, contains('::error title=Merge not permitted::'));
+    expect(permission.tokenWrites, isFalse, reason: '判定 job 只拿只读 token');
+    // 判不过 -> ci-required 红 -> gate-status（needs ci-required）不写 gate。
+    expect(
+      job('ci-required').needs,
+      contains('merge-permission'),
+      reason: 'merge-permission 不进 ci-required 的 needs，名单外的 PR 照样拿到 gate',
+    );
+    expect(job('gate-status').needs, <String>['ci-required']);
   });
 
   test('只在 main / develop 的 PR 上生效', () {

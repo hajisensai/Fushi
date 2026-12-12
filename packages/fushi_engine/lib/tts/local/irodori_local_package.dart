@@ -27,6 +27,7 @@ import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:path/path.dart' as p;
 
 /// PyTorch 后端（官方 `pyproject.toml` 的三个互斥 extra）。
@@ -897,7 +898,10 @@ class IrodoriInstaller extends EngineChangeNotifier {
       _fail(IrodoriInstallFailure.disk, '$label: ${e.message}');
       return null;
     } on Object catch (e) {
-      _fail(IrodoriInstallFailure.network, '$label: $e');
+      _fail(
+        IrodoriInstallFailure.network,
+        '$label: ${describeDownloadFailure(e)}',
+      );
       return null;
     }
   }

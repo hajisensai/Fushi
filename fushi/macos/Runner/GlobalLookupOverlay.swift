@@ -36,7 +36,7 @@ import WebKit
 // by an ON-screen, fully transparent (webView.alphaValue = 0), mouse-ignoring
 // parking at the anchor; reveal() just flips alpha/mouse back on.
 
-private let kGlobalLookupChannelName = "app.fushi.reader/global_lookup"
+private let kGlobalLookupChannelName = FushiChannelName.globalLookup
 private let kPopupAssetScheme = "fushi-popup"
 private let kPopupAssetHost = "assets"
 private let kPopupHostDocument = "global_lookup_host.html"

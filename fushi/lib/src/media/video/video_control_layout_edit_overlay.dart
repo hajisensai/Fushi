@@ -7,8 +7,6 @@ import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_control_item_presentation.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
-import 'package:fushi/src/media/video/video_m3e_chrome.dart'
-    show videoM3eFloatingColor;
 import 'package:fushi/src/media/video/video_side_panel.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -81,7 +79,7 @@ class _VideoControlLayoutEditOverlayState
   /// scrim 上，拖拽反馈还在 Overlay 里），拿不到面板表面注入的 Theme。
   ThemeData get _theme {
     final ThemeData base = Theme.of(context);
-    return videoM3ePanelNeutral(context) ? videoM3ePanelTheme(base) : base;
+    return VideoPanelSkin.of(context).panelTheme(base);
   }
 
   /// 槽位 / 调色板的错峰进场（M3E spring；墨水屏与减弱动态效果下直接到位）。
@@ -484,16 +482,16 @@ class _VideoControlLayoutEditOverlayState
 
   Widget _buildSlotRegion(VideoControlSlot slot, {bool tray = false}) {
     final ColorScheme cs = _theme.colorScheme;
-    final bool neutral = videoM3ePanelNeutral(context);
     final FushiSpringSpec colorSpring = context.fushiMotion.effectsFast;
     final TextStyle labelStyle = context.fushiType.labelMediumEmphasized;
     final TextStyle hintStyle = context.fushiType.bodySmall;
     // M3E：槽位是与面板同色的中性浮层块（无描边），拖入时换成 secondaryContainer
     // tonal 色块；Apple / 墨水屏保持半透明表面 + 细描边。
-    final Color restColor = neutral
-        ? videoM3eFloatingColor(Theme.of(context).colorScheme)
-        : cs.surface.withValues(alpha: 0.86);
-    final Color restBorder = neutral ? Colors.transparent : cs.outlineVariant;
+    final (:Color fill, :Color border) = VideoPanelSkin.of(
+      context,
+    ).layoutSlotRest(context, cs);
+    final Color restColor = fill;
+    final Color restBorder = border;
     final List<VideoControlItem> items = <VideoControlItem>[
       for (final VideoControlItem item in _layout.itemsIn(slot))
         if (_isOnVideoDraggableItem(item)) item,

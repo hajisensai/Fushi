@@ -23,7 +23,7 @@ void main() {
       bookKey: bookKey,
       title: bookKey,
       epubPath: '/books/$bookKey.cbz',
-      extractDir: '/books/$bookKey',
+      extractDir: rootRegistry.toStored('/books/$bookKey'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: 1,

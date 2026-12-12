@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -281,7 +282,7 @@ void main() {
           final ReaderFushiSource source = ReaderFushiSource.instance;
           final String originalFurigana = source.readerFuriganaMode;
           final String originalWritingMode = source.readerWritingMode;
-          final String originalViewMode = source.readerViewMode;
+          final ReaderViewMode originalViewMode = source.readerViewMode;
           final double originalLineHeight = source.readerLineHeight;
           final double originalFontSize = source.readerFontSize;
           final List<Map<String, dynamic>> originalFonts =
@@ -362,7 +363,7 @@ void main() {
             );
 
             // 2. 分页逐章：每章写出的拉力。
-            await source.setReaderViewMode('paginated');
+            await source.setReaderViewMode(ReaderViewMode.paginated);
             await _pumpForPref(tester);
             for (final int section in rubySections) {
               await _pinSection(appModel, row.uid, section);
@@ -386,7 +387,7 @@ void main() {
                 'continuous',
                 'vn',
               ]) {
-                await source.setReaderViewMode(mode);
+                await source.setReaderViewMode(ReaderViewMode.fromStored(mode));
                 await _pumpForPref(tester);
                 await _pinSection(appModel, row.uid, needleSection);
                 await _openBook(tester, bookKey);

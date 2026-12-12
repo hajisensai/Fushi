@@ -838,7 +838,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: uid,
-        videoPath: '/videos/$uid.mkv',
+        videoPath: rootRegistry.toStored('/videos/$uid.mkv'),
       ),
     );
 

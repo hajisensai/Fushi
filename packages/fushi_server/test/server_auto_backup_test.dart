@@ -5,10 +5,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_cli/fushi_cli.dart' show CtlReply;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart'
-    show adminBackupStartResponse;
+    show adminBackupStartReply;
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/backup/server_backup.dart'
     show serverBackupWalkFiles;
@@ -315,32 +316,31 @@ void main() {
     });
 
     test('开始回执 → HTTP：关着 / 没到期照实回，不报成「在跑」', () async {
-      Future<Map<String, Object?>> body(shelf.Response r) async =>
-          jsonDecode(await r.readAsString()) as Map<String, Object?>;
+      Map<String, Object?> body(CtlReply r) => r.body! as Map<String, Object?>;
       rig.settings = const ServerBackupConfig(
         interval: ServerBackupInterval.off,
       );
-      shelf.Response r = adminBackupStartResponse(
+      CtlReply r = adminBackupStartReply(
         rig.service.startAutomatic(),
         running: null,
       );
-      expect(r.statusCode, 409);
-      expect((await body(r))['error'], 'automatic_backup_disabled');
+      expect(r.status, 409);
+      expect(body(r)['error'], 'automatic_backup_disabled');
       rig.settings = const ServerBackupConfig();
       await rig.service.runAutomatic();
-      r = adminBackupStartResponse(rig.service.startAutomatic(), running: null);
-      expect(r.statusCode, 409);
-      expect((await body(r))['error'], 'automatic_backup_not_due');
+      r = adminBackupStartReply(rig.service.startAutomatic(), running: null);
+      expect(r.status, 409);
+      expect(body(r)['error'], 'automatic_backup_not_due');
       rig.gate = Completer<void>();
       final ServerBackupStart first = rig.service.startManual(
         includeDocuments: false,
       );
-      r = adminBackupStartResponse(
+      r = adminBackupStartReply(
         rig.service.startManual(includeDocuments: false),
         running: rig.service.running,
       );
-      expect(r.statusCode, 409);
-      expect(await body(r), <String, Object?>{
+      expect(r.status, 409);
+      expect(body(r), <String, Object?>{
         'error': 'backup in progress',
         'running': first.name,
       });

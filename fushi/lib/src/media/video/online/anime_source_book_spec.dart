@@ -57,9 +57,10 @@ class AnimeSourceBookSpec {
         anime: MihonAnime.fromJson(anime.cast<String, Object?>()),
         episode: MihonEpisode.fromJson(episode.cast<String, Object?>()),
       );
-    } on Object {
-      // 行上的数据来自扩展 / 备份 / 旧版本：字段类型不对（`status: "ongoing"`）会在
-      // `fromJson` 的强转里抛 TypeError，一样按「不是可用的规格」处理。
+    } on FormatException {
+      // 唯一会抛的是坏 JSON。行上的数据来自扩展 / 备份 / 旧版本，嵌套字段类型不对
+      // （`status: "ongoing"`）由 `MihonAnime.fromJson` / `MihonEpisode.fromJson` 按型取、
+      // 落 Mihon 缺省值，不抛；结构层形状不符已在上面判成 null。
       return null;
     }
   }

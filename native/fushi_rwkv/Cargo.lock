@@ -110,10 +110,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fushi_ffi_core"
+version = "0.1.0"
+
+[[package]]
 name = "fushi_rwkv"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "fushi_ffi_core",
  "half",
  "rayon",
  "serde",

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
+import '../../tool/i18n_source.dart';
 
 /// GitHub #3088（反馈 6UvuZxRQkW，BUG-4368）：阅读器「单击查词」开关。
 ///
@@ -34,10 +35,8 @@ void main() {
   });
 
   test('i18n 文案：英文与简中说清楚是查词开关', () {
-    final String en = File('lib/i18n/strings.i18n.json').readAsStringSync();
-    final String zh = File(
-      'lib/i18n/strings_zh-CN.i18n.json',
-    ).readAsStringSync();
+    final String en = appI18nText('en');
+    final String zh = appI18nText('zh-CN');
     expect(en, contains('"reader_tap_lookup_enabled": "Look up words on tap"'));
     expect(zh, contains('"reader_tap_lookup_enabled": "单击查词"'));
     expect(en, isNot(contains('"highlight_on_tap"')));

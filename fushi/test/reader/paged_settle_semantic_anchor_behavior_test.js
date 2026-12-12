@@ -33,6 +33,8 @@
 //   F. reveal frame during a page-curl preview (the preview does not bump the
 //      anchor generation): no write on the previewed page; reverting the curl
 //      re-lands the still-registered target, committing it drops the pending work.
+//   G. a new reveal (next audiobook cue) during a page-curl preview (BUG-5650):
+//      deferred the same way instead of landing the body back on the original page.
 //
 // Driven from paged_settle_semantic_anchor_behavior_test.dart inside `flutter test`;
 // the payload (production script sources as JSON) arrives on stdin.
@@ -371,6 +373,54 @@ function revealFrameUnderCurlPreview() {
   }
 }
 
+// ── G. a NEW reveal (the next audiobook cue) arrives during a curl preview ──
+// BUG-5650: the audiobook highlights a new sentence every few seconds; its
+// reveal used to land the body back on the cue's page while the curl overlay
+// was peeling the snapshot of that very page off — the "next page" under the
+// paper showed the same page again.
+function newRevealUnderCurlPreview() {
+  for (const scenario of ['revert', 'commit']) {
+    for (const fade of [false, true]) {
+      const label = 'new reveal / ' + scenario + (fade ? ' (fade)' : '');
+      const f = instantiate();
+      f.reader.assignPagePosition = (ctx, position) => { f.state.scroll = position; };
+      f.reader.finishPageTurnAnimation = () => {};
+      f.reader._resetFollowDragVisual = () => {};
+      if (fade) {
+        f.reader.pageTurnEffect = () => 'fade';
+        f.reader._audioRevealPageTurn = true;
+      }
+      f.state.scroll = 5000;
+      assert.strictEqual(f.reader.curlPreview('forward'), 'ok');
+      assert.strictEqual(f.state.scroll, 6000, label + ': the body shows the previewed page');
+      const writes = f.calls.setPage.length;
+      // The next cue sits on the ORIGINAL page (5000) — where the audio still is.
+      assert.strictEqual(f.reader.scrollToRange(scrolledRange(f.state, { doc: 5600, size: 40 })), false,
+        label + ': the reveal is deferred, not landed');
+      while (f.frames.length) f.frames.shift()();
+      assert.strictEqual(f.state.scroll, 6000,
+        label + ': the reveal must not write the body back under the curl preview');
+      assert.strictEqual(f.calls.setPage.length, writes, label + ': no setPagePosition during the preview');
+      assert.deepStrictEqual(f.calls.setPageNow, [], label + ': no direct write during the preview');
+      assert.strictEqual(f.reader._curl.base, 5000, label + ': the preview state is intact');
+      assert.strictEqual(f.reader._curlLateAnchorPending, true, label + ': the reveal is pending');
+      if (scenario === 'commit') {
+        assert.strictEqual(f.reader.paginate('forward'), 'scrolled');
+        assert.strictEqual(f.state.scroll, 6000, label + ': the committed turn stays');
+        assert.strictEqual(f.reader._curlLateAnchorPending, false, label + ': commit drops the pending reveal');
+        while (f.frames.length) f.frames.shift()();
+        assert.strictEqual(f.state.scroll, 6000, label + ': nothing pulls the committed turn back');
+      } else {
+        f.reader.curlRevert();
+        assert.strictEqual(f.reader._curl, null);
+        while (f.frames.length) f.frames.shift()();
+        assert.strictEqual(f.state.scroll, 5000, label + ': reverting the curl lands the deferred reveal');
+        assert.strictEqual(f.reader._curlLateAnchorPending, false);
+      }
+    }
+  }
+}
+
 async function main() {
   await settleSurvivesLateImage();
   await settleKeepsRelandingAfterReflow();
@@ -378,6 +428,7 @@ async function main() {
   revealFrameFollowsAnchor();
   audioFollowFadeFrame();
   revealFrameUnderCurlPreview();
+  newRevealUnderCurlPreview();
   console.log('all assertions passed');
 }
 

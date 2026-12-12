@@ -41,8 +41,8 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/subs_commands.dart'
     show ffmpegUnavailableReason;
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/commands/video_cli_support.dart';
-import 'package:fushi_server/src/server_language.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
@@ -86,14 +86,10 @@ class VideoCliModule extends CliModule {
       buildVideoParser(parser.addCommand('video'));
 
   @override
-  Future<int> run(String name, ArgResults command, CliContext ctx) {
+  Future<ExitCode> run(String name, ArgResults command, CliContext ctx) {
+    final CommandIo io = ctx.io;
     final ArgResults? sub = command.command;
-    if (sub == null) {
-      stderr.writeln(_usage);
-      return Future<int>.value(kExitUsage);
-    }
-    final ArgResults leaf = sub.command ?? sub;
-    final CliIo io = CliIo(json: jsonFlag(leaf));
+    if (sub == null) return Future<ExitCode>.value(io.fail(kExitUsage, _usage));
     // hash / probe-bluray 是纯本地文件操作，不开数据库也能跑——但 identify / sidecar
     // 要 DB 与偏好，统一走 runtime 保持一处前置（配置缺失照样 66）。
     return ctx.withRuntime(
@@ -215,10 +211,10 @@ class VideoDeps {
 }
 
 /// 分发 `video` 的子命令。
-Future<int> runVideoCommand(
+Future<ExitCode> runVideoCommand(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   VideoDeps deps = const VideoDeps(),
 }) async {
   switch (sub.name) {
@@ -246,7 +242,7 @@ Future<int> runVideoCommand(
   return io.fail(kExitUsage, _usage);
 }
 
-int? _requireOneFile(ArgResults sub, CliIo io, String usage) {
+ExitCode? _requireOneFile(ArgResults sub, CommandIo io, String usage) {
   if (sub.rest.length != 1) {
     return io.fail(kExitUsage, tr('用法: $usage', 'Usage: $usage'));
   }
@@ -260,7 +256,7 @@ int? _requireOneFile(ArgResults sub, CliIo io, String usage) {
 }
 
 /// 长任务进度：每过 5% 在 stderr 刷一次（不打满屏）。
-void Function(int, int) _progressPrinter(CliIo io, String label) {
+void Function(int, int) _progressPrinter(CommandIo io, String label) {
   int lastPercent = -1;
   return (int done, int total) {
     if (total <= 0) return;
@@ -286,12 +282,12 @@ Map<String, Object?> _hashJson(String path, AnidbEd2kHash hash) =>
       'link': ed2kLink(p.basename(path), hash.size, hash.ed2k),
     };
 
-Future<int> videoHash(
+Future<ExitCode> videoHash(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
-  final int? bad = _requireOneFile(sub, io, 'video hash <file>');
+  final ExitCode? bad = _requireOneFile(sub, io, 'video hash <file>');
   if (bad != null) return bad;
   final String path = p.absolute(sub.rest.single);
   final AnidbEd2kHash hash = await deps.hasher(
@@ -397,7 +393,7 @@ Map<String, Object?> _identityJson(
 };
 
 /// AniDB 失败 → 退出码：凭据 / 封禁 / 网络这类「依赖不可用」给 69，其余 1。
-int aniDbFailureExitCode(Object? error) {
+ExitCode aniDbFailureExitCode(Object? error) {
   if (error is AnidbUdpException) {
     return switch (error.reason) {
       AnidbUdpFailure.invalidInput ||
@@ -409,13 +405,13 @@ int aniDbFailureExitCode(Object? error) {
   return kExitFailure;
 }
 
-Future<int> videoIdentify(
+Future<ExitCode> videoIdentify(
   ArgResults sub, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
-  final int? bad = _requireOneFile(sub, io, 'video identify <file>');
+  final ExitCode? bad = _requireOneFile(sub, io, 'video identify <file>');
   if (bad != null) return bad;
   final String path = p.absolute(sub.rest.single);
   final AnidbUdpConfig config = resolveAniDbUdpConfig(
@@ -444,7 +440,7 @@ Future<int> videoIdentify(
   } finally {
     await service.close();
   }
-  final int code = switch (result.status) {
+  final ExitCode code = switch (result.status) {
     AnidbHashIdentityStatus.matched => kExitOk,
     AnidbHashIdentityStatus.notFound => kExitFailure,
     AnidbHashIdentityStatus.disabled ||
@@ -539,10 +535,10 @@ Future<SourceScrapeReport?> _productionSidecarRewriter(
   }
 }
 
-Future<int> videoSidecarWrite(
+Future<ExitCode> videoSidecarWrite(
   ArgResults leaf, {
   required ServerRuntime rt,
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   final bool all = leaf['all'] as bool;
@@ -613,7 +609,7 @@ Future<int> videoSidecarWrite(
       });
     }
   }
-  final int code = failures == 0 ? kExitOk : kExitFailure;
+  final ExitCode code = failures == 0 ? kExitOk : kExitFailure;
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': code == kExitOk,
@@ -659,9 +655,9 @@ List<AudioCue>? parseSubtitleFileCues(String path, String content) {
   };
 }
 
-Future<int> videoClip(
+Future<ExitCode> videoClip(
   ArgResults sub, {
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   const String usage = 'video clip <file> --from <t> --to <t> -o <out>';
@@ -830,7 +826,7 @@ Future<int> videoClip(
     videoBitrateKbps: bitrate,
   );
   if (!result.isSuccess) {
-    final int code = switch (result.failure) {
+    final ExitCode code = switch (result.failure) {
       VideoClipExportFailure.ffmpegUnavailable => kExitUnavailable,
       VideoClipExportFailure.inputMissing => kExitNoInput,
       VideoClipExportFailure.invalidRange => kExitUsage,
@@ -891,7 +887,7 @@ const Duration _kBurnTimeout = Duration(minutes: 30);
 /// Flutter 提供）不同，无头端没有排版引擎，交给 libass 排版；滤镜 / 时间轴对齐 / 转义
 /// 的纯函数在引擎 `buildFfmpegVideoClipLibassBurnArgs`。与 app 的「烧不了就静默退成
 /// 无字幕导出」不同，命令行显式要了硬字幕，烧不了就报错，不交出一个没字幕的片段。
-Future<int> _videoClipBurn({
+Future<ExitCode> _videoClipBurn({
   required String input,
   required String output,
   required String subtitlePath,
@@ -899,7 +895,7 @@ Future<int> _videoClipBurn({
   required int endMs,
   required int? audioTrack,
   required int? bitrate,
-  required CliIo io,
+  required CommandIo io,
   required VideoDeps deps,
 }) async {
   final String subs = p.absolute(subtitlePath);
@@ -1037,7 +1033,10 @@ Map<String, Object?> _factsJson(VideoProbeFacts facts) => <String, Object?>{
   ],
 };
 
-Future<int> videoProbeBluray(ArgResults sub, {required CliIo io}) async {
+Future<ExitCode> videoProbeBluray(
+  ArgResults sub, {
+  required CommandIo io,
+}) async {
   if (sub.rest.length != 1) {
     return io.fail(
       kExitUsage,
@@ -1084,7 +1083,7 @@ Future<int> videoProbeBluray(ArgResults sub, {required CliIo io}) async {
       if (!facts.isUnavailable) 'facts': _factsJson(facts),
     });
   }
-  final int code = titles.isEmpty ? kExitFailure : kExitOk;
+  final ExitCode code = titles.isEmpty ? kExitFailure : kExitOk;
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': code == kExitOk,

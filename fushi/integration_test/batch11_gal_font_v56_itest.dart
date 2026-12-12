@@ -7,9 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -20,6 +18,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'test_helpers.dart';
 
@@ -97,13 +96,13 @@ void main() {
       debugPrint(
         '[batch11] stored gal_hook_text_font_size='
         '${originalFontPref ?? "<unset>"} '
-        'effective=${model.galHookTextFontSize}',
+        'effective=${model.prefsRepo.galHookTextFontSize}',
       );
       if (originalFontPref == null) {
         // 全新隔离数据根：没有存过值 → 必须回落 30，正是旧公式
         // `30 * clamp(140dip/140dip, .9, 2.5)` = 30 的逐像素等价值。
         expect(
-          model.galHookTextFontSize,
+          model.prefsRepo.galHookTextFontSize,
           30.0,
           reason: '默认 30 == 旧公式在默认窗高 140dip 下的实际字号',
         );
@@ -116,8 +115,8 @@ void main() {
       // Tab 在实验焦点导航关闭时被全局中和为 DoNothingIntent
       // （global_navigation.dart，TODO-112），先按 comprehensive_settings 同款
       // 范式打开它；放在字号断言之外，不混进本项的写穿差异。
-      originalFocusNav = model.experimentalFocusNavigationEnabled;
-      await model.setExperimentalFocusNavigationEnabled(true);
+      originalFocusNav = model.prefsRepo.experimentalFocusNavigationEnabled;
+      await model.prefsRepo.setExperimentalFocusNavigationEnabled(true);
       for (int i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 250));
       }
@@ -153,11 +152,11 @@ void main() {
         reason: '「$rowTitle」必须能被 Tab 焦点驱动到（查词分类末尾，仅 Windows）',
       );
 
-      final double beforeValue = model.galHookTextFontSize;
+      final double beforeValue = model.prefsRepo.galHookTextFontSize;
       // Stepper 是单一焦点停靠点，左右方向键就地加减（不移动焦点）。
       await driver.adjust(steps: 3, up: LogicalKeyboardKey.arrowRight);
       await tester.pump(const Duration(milliseconds: 500));
-      final double afterValue = model.galHookTextFontSize;
+      final double afterValue = model.prefsRepo.galHookTextFontSize;
       debugPrint(
         '[batch11] font size $beforeValue -> $afterValue '
         '(3 x arrowRight, step=1)',
@@ -199,7 +198,7 @@ void main() {
       // 绕过缓存重新从 DB 读，证明「读回也生效」。
       await model.prefsRepo.refreshFromDb();
       expect(
-        model.galHookTextFontSize,
+        model.prefsRepo.galHookTextFontSize,
         afterValue,
         reason: 'refreshFromDb 后读回同一个值',
       );
@@ -208,9 +207,11 @@ void main() {
       await driver.adjust(steps: 3, up: LogicalKeyboardKey.arrowLeft);
       await tester.pump(const Duration(milliseconds: 500));
       await model.prefsRepo.refreshFromDb();
-      debugPrint('[batch11] after restore=${model.galHookTextFontSize}');
+      debugPrint(
+        '[batch11] after restore=${model.prefsRepo.galHookTextFontSize}',
+      );
       expect(
-        model.galHookTextFontSize,
+        model.prefsRepo.galHookTextFontSize,
         beforeValue,
         reason: '左键 3 次必须回到原值（对称）',
       );
@@ -231,7 +232,9 @@ void main() {
           );
         }
         if (originalFocusNav != null) {
-          await model.setExperimentalFocusNavigationEnabled(originalFocusNav);
+          await model.prefsRepo.setExperimentalFocusNavigationEnabled(
+            originalFocusNav,
+          );
         }
         await model.prefsRepo.refreshFromDb();
       }
@@ -252,7 +255,6 @@ Future<void> _openLookupSettingsPage(WidgetTester tester) async {
           builder: (BuildContext ctx, WidgetRef ref, _) {
             final SettingsContext sctx = SettingsContext(
               context: ctx,
-              appModel: ref.read(appProvider),
               ref: ref,
               readerSource: ReaderFushiSource.instance,
               refresh: () {},

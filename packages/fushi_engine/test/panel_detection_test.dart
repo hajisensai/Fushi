@@ -279,6 +279,29 @@ void main() {
       await run();
       expect(prepareCalls, 1);
     });
+
+    test('模型输出形状不符是确定结论：failed 且不重试，照常缓存', () async {
+      // 同一个模型对哪一页都回同样的坏形状：标成可重试会让每页每次都白跑一遍推理。
+      final _CountingSession session = _CountingSession(
+        output: OcrTensor.float32(
+          Float32List.fromList(<double>[1, 2, 3, 4, 5]),
+          const <int>[1, 5],
+        ),
+      );
+      final OnnxPanelDetector detector = OnnxPanelDetector(session);
+      Future<PanelDetectionResult> run() => detector.detectPrepared(
+        pageKey: 'bad-shape',
+        direction: PanelReadingDirection.rtl,
+        prepare: () async => prepared(),
+      );
+      final PanelDetectionResult first = await run();
+      expect(first.status, PanelDetectionStatus.failed);
+      expect(first.retryable, isFalse);
+      expect(first.error, contains('Nx6'));
+      final PanelDetectionResult second = await run();
+      expect(second.status, PanelDetectionStatus.failed);
+      expect(session.runs, 1, reason: '确定的失败进缓存，不再推理');
+    });
   });
 
   group('PanelDetectorSlot（gap-mangamisc-7）', () {
@@ -342,8 +365,11 @@ class FileSystemLikeError implements Exception {
   const FileSystemLikeError();
 }
 
-/// 只记账的假会话：固定回一个 class 0 的检测框。
+/// 只记账的假会话：默认固定回一个 class 0 的检测框，[output] 给了就回它。
 class _CountingSession implements OcrSession {
+  _CountingSession({this.output});
+
+  final OcrTensor? output;
   int runs = 0;
   bool closed = false;
 
@@ -351,10 +377,12 @@ class _CountingSession implements OcrSession {
   Future<Map<String, OcrTensor>> run(Map<String, OcrTensor> inputs) async {
     runs++;
     return <String, OcrTensor>{
-      'output': OcrTensor.float32(
-        Float32List.fromList(<double>[100, 100, 400, 500, 0.9, 0]),
-        const <int>[1, 6],
-      ),
+      'output':
+          output ??
+          OcrTensor.float32(
+            Float32List.fromList(<double>[100, 100, 400, 500, 0.9, 0]),
+            const <int>[1, 6],
+          ),
     };
   }
 

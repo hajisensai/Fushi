@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:test/test.dart';
 import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show MatchableOffset;
 
 /// 旧 `_findCueForOffset` 的原样参照：先按章过滤（= `sentenceAudioCuesForSection`），
 /// 再对过滤结果顺序找第一个 `start <= offset < end`。
@@ -72,7 +73,7 @@ void main() {
         for (int offset = -2; offset < 430; offset++) {
           expect(
             identical(
-              index.cueAt(offset),
+              index.cueAt(MatchableOffset(offset)),
               _legacyFindCueForOffset(cues, section, offset),
             ),
             isTrue,
@@ -98,7 +99,7 @@ void main() {
     expect(index.matches(cues, 1), isTrue);
     expect(index.matches(cues, 2), isFalse);
     expect(index.matches(List<AudioCue>.of(cues), 1), isFalse);
-    expect(index.cueAt(4), same(cues.first));
-    expect(index.cueAt(5), isNull);
+    expect(index.cueAt(const MatchableOffset(4)), same(cues.first));
+    expect(index.cueAt(const MatchableOffset(5)), isNull);
   });
 }

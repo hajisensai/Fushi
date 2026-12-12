@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:fushi/src/pages/implementations/media_sources_dialog.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -41,7 +42,8 @@ Future<bool> promptManagedVideoSourceSetup({
 Future<void> _openVideoSourcesDialog(BuildContext context) =>
     showAppDialog<void>(
       context: context,
-      builder: (BuildContext _) => const MediaSourcesDialog(mediaKind: 'video'),
+      builder: (BuildContext _) =>
+          const MediaSourcesDialog(kind: SourceLibraryKind.video),
     );
 
 /// 「还没有受管视频来源」引导：一句说清缺什么 + 一个直接补上它的按钮。

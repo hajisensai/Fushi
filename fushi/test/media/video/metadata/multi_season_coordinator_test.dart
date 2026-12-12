@@ -217,7 +217,7 @@ Future<SourceLibraryRow> _source(
       VideoBooksCompanion(
         bookUid: Value<String>('book-$index'),
         title: const Value<String>('Frieren'),
-        videoPath: Value<String>(file.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );

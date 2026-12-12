@@ -5,8 +5,8 @@
 ///   动的」逐条穷举，断言它们一条都不进计划。只验「该清的清了」对「多清了别人的」
 ///   完全无感；
 /// * **落地层**（[runMemberCoverCleanup]）——真 DB + 真文件，断言海报升格到合集、
-///   成员那一列被清、非目标行逐字节不变、幂等，以及升格后的合集封面**不会**被既有
-///   `gcOrphanCovers` 当孤儿删掉。
+///   成员那一列被清、非目标行逐字节不变、幂等。文件回收归受管文件账本（第 3 批 D3），
+///   升格后的合集封面被 `media_collections.cover_path` 引用着，账本不会回收它。
 library;
 
 import 'dart:io';
@@ -20,7 +20,6 @@ import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
-import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
@@ -178,8 +177,8 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(uid),
-          videoPath: Value('D:/v/$uid.mkv'),
-          coverPath: Value(coverPath),
+          videoPath: Value(rootRegistry.toStored('D:/v/$uid.mkv')),
+          coverPath: Value(rootRegistry.toStoredNullable(coverPath)),
         ),
       );
     }
@@ -258,7 +257,12 @@ void main() {
         collectionCovers.path,
         videoCoverFileName('$a'),
       );
-      expect((await db.getMediaCollectionById(a))!.coverPath, promoted);
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(a))!.coverPath,
+        ),
+        promoted,
+      );
       expect(File(promoted).readAsBytesSync(), _jpegBytes);
 
       // 误删方向：其余四本全部原封不动。
@@ -271,7 +275,7 @@ void main() {
       ]) {
         final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
         expect(row.coverPath, isNotNull, reason: '$uid 的封面被误清了');
-        expect(File(row.coverPath!).existsSync(), isTrue);
+        expect(File(rootRegistry.resolve(row.coverPath!)).existsSync(), isTrue);
       }
       expect((await coverMeta.get('video/ep2'))!.origin, CoverOrigin.autoFrame);
       expect(
@@ -298,11 +302,16 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/e2');
       final File own = File(p.join(collectionCovers.path, 'own.jpg'));
       await own.writeAsBytes(fakePngBytes());
-      await db.updateMediaCollectionCoverPath(cid, own.path);
+      await db.updateMediaCollectionCoverPath(
+        cid,
+        rootRegistry.toStored(own.path),
+      );
 
       expect(await run(), 1);
       expect(
-        (await db.getMediaCollectionById(cid))!.coverPath,
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(cid))!.coverPath,
+        ),
         own.path,
         reason: '合集已有的自有封面（用户刮的）不许被存量清理顶掉',
       );
@@ -322,49 +331,19 @@ void main() {
       await db.addToCollection(cid, MediaKind.video, 'video/a2');
 
       expect(await run(), 1);
-      final String? after = (await db.getMediaCollectionById(cid))!.coverPath;
+      final String? after = rootRegistry.resolveNullable(
+        (await db.getMediaCollectionById(cid))!.coverPath,
+      );
       expect(await run(), 0);
-      expect((await db.getMediaCollectionById(cid))!.coverPath, after);
+      expect(
+        rootRegistry.resolveNullable(
+          (await db.getMediaCollectionById(cid))!.coverPath,
+        ),
+        after,
+      );
       expect(
         (await db.getVideoBookByBookUid('video/a2'))!.coverPath,
         isNotNull,
-      );
-    });
-
-    test('误删方向 · 升格后的合集封面不会被既有 gcOrphanCovers 当孤儿删掉', () async {
-      await seedBook('video/g1', coverFile: 'g1.jpg');
-      await seedBook('video/g2', coverFile: 'g2.jpg');
-      await coverMeta.set(
-        'video/g1',
-        const CoverMeta(origin: CoverOrigin.autoScraped),
-      );
-      final int cid = await db.createMediaCollection('G');
-      await db.addToCollection(cid, MediaKind.video, 'video/g1');
-      await db.addToCollection(cid, MediaKind.video, 'video/g2');
-      await run();
-
-      final String promoted = (await db.getMediaCollectionById(
-        cid,
-      ))!.coverPath!;
-      // GC 的保留集只含全库 video_books.cover_path（清完 g1 后就剩 g2）。
-      await VideoStorage.gcOrphanCovers(
-        referencedCoverPaths: <String>[
-          for (final VideoBookRow r in await db.allVideoBooks())
-            if (r.coverPath != null) r.coverPath!,
-        ],
-        coversDirectory: covers,
-      );
-      expect(
-        File(promoted).existsSync(),
-        isTrue,
-        reason: 'gcOrphanCovers 非递归，collections/ 子目录必须免疫',
-      );
-      expect(
-        File(
-          (await db.getVideoBookByBookUid('video/g2'))!.coverPath!,
-        ).existsSync(),
-        isTrue,
-        reason: '仍被引用的成员封面不许被 GC 删',
       );
     });
   });

@@ -3,10 +3,10 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 /// BUG-4260：在线直读章的「全部页面」网格 / 拖动气泡缩略图全是页码占位，连已经
 /// 看过（会话已落盘）的页也没有。payload 的 url 是不带扩展名的占位名，按 url 拼路径
@@ -31,7 +31,7 @@ void main() {
         images: <MokuroImage>[
           for (int index = 0; index < pages; index++)
             MokuroImage(
-              url: MangaFushiPage.streamingPageUrl(chapterDirName, index),
+              url: streamingPageUrl(chapterDirName, index),
               size: const MokuroSize(1000, 1414),
               blocks: const <MokuroBlock>[],
             ),
@@ -64,26 +64,15 @@ void main() {
     expect(fetched, <int>[1]);
 
     // 修复前缩略图走的路径：按占位 url 拼，已缓存的页也落空。
-    expect(MangaFushiPage.resolveMangaPageImage(payload, imagesDir, 1), isNull);
+    expect(resolveMangaPageImage(payload, imagesDir, 1), isNull);
 
-    final String? cached = MangaFushiPage.cachedMangaPageImage(
-      payload,
-      imagesDir,
-      session,
-      1,
-    );
+    final String? cached = cachedMangaPageImage(payload, imagesDir, session, 1);
     expect(cached, isNotNull);
     expect(File(cached!).existsSync(), isTrue);
     expect(p.basename(cached), startsWith('page-000002'));
 
-    expect(
-      MangaFushiPage.cachedMangaPageImage(payload, imagesDir, session, 0),
-      isNull,
-    );
-    expect(
-      MangaFushiPage.cachedMangaPageImage(payload, imagesDir, session, 9),
-      isNull,
-    );
+    expect(cachedMangaPageImage(payload, imagesDir, session, 0), isNull);
+    expect(cachedMangaPageImage(payload, imagesDir, session, 9), isNull);
     // 查缩略图不为没取到的页发请求。
     expect(fetched, <int>[1]);
   });
@@ -103,12 +92,7 @@ void main() {
       ],
     );
 
-    final String? path = MangaFushiPage.cachedMangaPageImage(
-      payload,
-      images.path,
-      null,
-      0,
-    );
+    final String? path = cachedMangaPageImage(payload, images.path, null, 0);
     expect(path, isNotNull);
     expect(p.equals(path!, p.join(images.path, 'p1.png')), isTrue);
   });

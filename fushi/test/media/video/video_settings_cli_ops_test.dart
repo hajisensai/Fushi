@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -52,12 +53,14 @@ void main() {
         await tester.runAsync(VideoSheetHarness.create) as VideoSheetHarness;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: <Override>[
+          appProvider.overrideWith((Ref ref) => harness.appModel),
+        ],
         child: MaterialApp(
           home: Consumer(
             builder: (BuildContext context, WidgetRef ref, Widget? _) {
               settings = SettingsContext(
                 context: context,
-                appModel: harness.appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
@@ -101,7 +104,7 @@ void main() {
     expect(after['position'], 180.0);
     expect(after['anchor'], 'top');
     final VideoSubtitleStyle saved = VideoSubtitleStyle.decode(
-      harness.appModel.videoSubtitleStyle,
+      harness.appModel.prefsRepo.videoSubtitleStyle,
     );
     expect(saved.mainAnchor, SubtitleLayerVAnchor.top);
     expect(saved.bottomPadding, 180);
@@ -167,7 +170,9 @@ void main() {
     expect(low['enabled'], isEmpty);
     expect(low['appliedToPlayer'], isFalse);
     expect(
-      VideoMpvConfig.decode(harness.appModel.videoMpvConfig).highQuality,
+      VideoMpvConfig.decode(
+        harness.appModel.prefsRepo.videoMpvConfig,
+      ).highQuality,
       isTrue,
     );
     expect(videoShaderTierNameFromPrefs(settings), 'low');

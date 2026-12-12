@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -152,7 +153,7 @@ void main() {
   });
 
   group('AnkiDroid：payload 位跳过 checkForDuplicates', () {
-    const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+    const MethodChannel channel = FushiChannels.anki;
     AnkiSettings settings() => const AnkiSettings(
       selectedDeckId: 1,
       selectedNoteTypeId: 2,

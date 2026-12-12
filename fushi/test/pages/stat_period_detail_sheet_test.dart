@@ -5,6 +5,7 @@ import 'package:fushi/src/pages/implementations/stat_period_detail_sheet.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 时段明细 sheet（阶段 1，统计中心大改造）的行为守卫：
 ///  * 时段谓词过滤：只聚合 contains(dateKey) 命中的行，跨日边界不吞相邻日；
@@ -45,13 +46,15 @@ Future<void> _open(
   late BuildContext hostContext;
   await tester.pumpWidget(
     TranslationProvider(
-      child: MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (BuildContext context) {
-              hostContext = context;
-              return const SizedBox.shrink();
-            },
+      child: withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (BuildContext context) {
+                hostContext = context;
+                return const SizedBox.shrink();
+              },
+            ),
           ),
         ),
       ),
@@ -181,13 +184,15 @@ void main() {
     late BuildContext hostContext;
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (BuildContext context) {
-                hostContext = context;
-                return const SizedBox.shrink();
-              },
+        child: withShortcutScope(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (BuildContext context) {
+                  hostContext = context;
+                  return const SizedBox.shrink();
+                },
+              ),
             ),
           ),
         ),

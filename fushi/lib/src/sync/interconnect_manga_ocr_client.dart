@@ -30,6 +30,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -303,39 +304,37 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
   /// 页图内容哈希（按 `(路径, 大小, 修改时刻)` 复用）；null = 不发内容清单。
   final FileContentHashCache? _hashCache;
 
-  InterconnectHostChannel _channelFor(
-    InterconnectHostRef host,
-    http.Client? plain,
-  ) => InterconnectHostChannel(
-    repo: _repo,
-    host: host,
-    plainClient: plain,
-    pinnedClientFactory: _pinnedClientFactory,
-  );
+  InterconnectHostChannel _channelFor(InterconnectHostRef host) =>
+      InterconnectHostChannel(
+        repo: _repo,
+        host: host,
+        plainClientFactory: _plainClientFactory,
+        pinnedClientFactory: _pinnedClientFactory,
+      );
 
   @override
   Future<MangaOcrRemoteTarget?> probe() async {
-    final List<FushiClientUrl> rows = await _repo.getFushiClientUrls();
-    final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(rows);
+    final HostIdentityBook<FushiClientUrl> book = await _repo
+        .getHostIdentityBook();
+    final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(book);
     if (hosts.isEmpty) return null;
     final String? preferred = _preferredModel?.call();
     final String? preferredModel = preferred == null || preferred.isEmpty
         ? null
         : preferred;
 
-    final http.Client? plain = _plainClientFactory?.call();
     final List<InterconnectHostChannel> channels = <InterconnectHostChannel>[];
     try {
       // 「支持但模型明确未下载」的第一台：所有 host 都不可用时才拿它回填，让 UI 有
       // 具体原因可讲。一台可用的都不能被它挡住，所以只记不返。
       MangaOcrRemoteTarget? modelsMissingFallback;
       for (final InterconnectHostRef host in hosts) {
-        final InterconnectHostChannel channel = _channelFor(host, plain);
+        final InterconnectHostChannel channel = _channelFor(host);
         channels.add(channel);
         final InterconnectCapabilityOutcome<MangaOcrRemoteTarget> outcome =
             await probeInterconnectCapability<MangaOcrRemoteTarget>(
               channel,
-              label: interconnectHostLabel(rows, host),
+              label: interconnectHostLabel(book, host),
               timeout: _probeTimeout,
               parse: (Map<String, dynamic> caps, FushiClientUrl via) {
                 final MangaOcrRemoteCapability? hostCapability =
@@ -366,7 +365,6 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
       for (final InterconnectHostChannel channel in channels) {
         channel.close();
       }
-      plain?.close();
     }
   }
 
@@ -381,9 +379,8 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
     bool cancelled = false;
     String? jobId;
 
-    /// 本次 run 的通道与工厂建出的明文 client：主循环结束且全部清理落地后才关。
+    /// 本次 run 的通道：主循环结束且全部清理落地后才关。
     InterconnectHostChannel? channel;
-    http.Client? plain;
 
     /// 已发起的全部清理（含 onCancel 触发的）；主循环收尾时等它们落地再关通道。
     Future<void> cleanupDone = Future<void>.value();
@@ -620,7 +617,7 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
           final InterconnectHostRef? host =
               target.host ??
               interconnectHostRefForUrl(
-                await _repo.getFushiClientUrls(),
+                await _repo.getHostIdentityBook(),
                 target.baseUrl,
               );
           if (host == null) throw const MangaOcrRemoteException('no_host');
@@ -630,8 +627,7 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
           if (pages.isEmpty) {
             throw const MangaOcrRemoteException('no_pages');
           }
-          plain = _plainClientFactory?.call();
-          final InterconnectHostChannel c = channel = _channelFor(host, plain);
+          final InterconnectHostChannel c = channel = _channelFor(host);
 
           final String? id = await submit(c, pages);
           if (id == null) return;
@@ -657,7 +653,6 @@ class InterconnectMangaOcrClient implements MangaOcrRemoteRunner {
           // 不让关通道把在途的清理请求一并掐掉。
           await cleanupDone;
           channel?.close();
-          plain?.close();
           if (!controller.isClosed) {
             await controller.close();
           }

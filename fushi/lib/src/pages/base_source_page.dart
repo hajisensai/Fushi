@@ -5,6 +5,7 @@ import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 
 import 'package:flutter/gestures.dart';
+import 'package:fushi/src/models/app_model.dart' show dictionaryLookupProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart' show kStatSourceBook;
@@ -17,7 +18,7 @@ import 'package:fushi_anki/fushi_anki.dart'
     show AnkiMiningPayload, AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
@@ -36,7 +37,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_word_audio.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart'
@@ -51,6 +52,7 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见
 /// [BaseSourcePageState.searchDictionaryResult]）。
@@ -88,7 +90,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 本页所属的功能模块：「底部停靠」按模块细分开关听哪一个
   /// （[AppModel.popupBottomDockedFor]，`null` = 听非模块宿主的开关），「制卡后行为」
   /// 听哪一行（[afterMiningPopupAction]，`null` 归查词那行）。
-  ModuleId? get lookupHostModule => null;
+  ///
+  /// 抽象、没有默认值：每个宿主都要显式回答「我属于哪个模块」。此前默认 `null`，
+  /// 手机遥控页（控制的是电脑上的视频）漏写，制卡后行为落到了查词那一行。
+  ModuleId? get lookupHostModule;
 
   /// 本页查词弹窗实际是否底部停靠（[lookupHostModule] 自己的开关）。
   bool get popupBottomDocked => appModel.popupBottomDockedFor(lookupHostModule);
@@ -107,6 +112,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void initState() {
     super.initState();
     _popup.bodyStaticLayer.resolveBody = () => popupBodyWebViewId;
+    onTeardown(
+      () => _popup.bodyStaticLayer.resolveBody = null,
+      slot: #resolveBody,
+    );
 
     ExternalMediaNavigation.instance.register(
       this,
@@ -116,10 +125,14 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       ownsRoute: (Route<dynamic> route) =>
           mounted && identical(ModalRoute.of(context), route),
     );
+    onTeardown(() => ExternalMediaNavigation.instance.unregister(this));
 
     FushiDesktopTitleBar.addCaptionTapListener(_onCaptionTap);
+    onTeardown(
+      () => FushiDesktopTitleBar.removeCaptionTapListener(_onCaptionTap),
+    );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _seedWarmPopup();
     });
   }
@@ -164,15 +177,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void _seedWarmPopup() {
     if (!mounted) return;
     // 此刻 AppModel 已初始化（源页开页在 init 之后）→ 安全设真实 lowMemory。
-    _popup.lowMemory = appModel.lowMemoryMode;
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     _popup.onLookupStarted = _recordLookupCounter;
     _popup.seedWarmSlot(seedResult: kPopupSearchingPlaceholderResult);
   }
 
   @override
   void dispose() {
-    FushiDesktopTitleBar.removeCaptionTapListener(_onCaptionTap);
-    ExternalMediaNavigation.instance.unregister(this);
     _visibleRenderFailsafeTimer?.cancel();
     // TODO-058：controller 现持有挂起层兜底 Timer，作为其所有者必须 dispose 取消，防泄漏。
     _popup.dispose();
@@ -235,15 +246,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     clearDictionaryResult();
   }
 
-  /// 本页面的快捷键作用域。非空即启用「弹窗内输入交回宿主」的桥
-  /// （[dictionaryPopupForwardedActions] 决定交回哪些）。
+  /// 本页面的快捷键作用域。非空时「弹窗内输入交回宿主」的桥除了弹窗自己的四个动作，
+  /// 还交回本页的 [dictionaryPopupForwardedActions]，并按本界面的计划解析；为空时桥只
+  /// 交回弹窗自己的键（BUG-5968：弹窗持焦时它们只有这一条路回到 Dart）。
   ///
   /// 词典弹窗是纯原生 WebView：指针落在它上面时，键盘与鼠标事件只存在于弹窗 DOM
   /// 里，宿主的 Flutter `Focus` / `Listener` 一个都收不到。点词后弹窗恰好贴在光标
   /// 旁，所以这是常态——不装这座桥，「关闭词典」的鼠标键永远无反应、快捷键则在与
   /// 弹窗交互过一次之后失效（BUG-1071 复诉的两个症状）。
   @protected
-  ShortcutScope? get dictionaryPopupInputScope => null;
+  ShortcutSurface? get dictionaryPopupInputSurface => null;
 
   /// 本页面在弹窗可见时真正派发「点＋制卡」的键盘动作，只用于给「＋」写快捷键提示。
   /// null = 本页没有键盘制卡派发 → 不提示（绝不提示一个按了没反应的键）。
@@ -256,16 +268,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
       const <ShortcutAction>{};
 
-  /// 当前要下发给弹窗的输入表。作用域缺席时为空表——空表**仍会**注入，用来清掉
-  /// 热槽 WebView 上残留的旧表。
+  /// 当前要下发给弹窗的输入表：恒含弹窗自己四个动作的键；作用域缺席时只有它们。
+  /// 每次都注入，顺带清掉热槽 WebView 上残留的旧表。
   @protected
   DictionaryPopupInputSpec get dictionaryPopupInputSpec =>
-      dictionaryPopupInputScope == null
-      ? const DictionaryPopupInputSpec()
-      : dictionaryPopupInputSpecFor(
-          registry: appModel.shortcutRegistry,
-          actions: dictionaryPopupForwardedActions,
-        );
+      dictionaryPopupInputSpecFor(
+        registry: appModel.shortcutRegistry,
+        actions: dictionaryPopupInputSurface == null
+            ? const <ShortcutAction>{}
+            : dictionaryPopupForwardedActions,
+      );
 
   /// 弹窗回传 token 的落地点。默认行为：解析出的动作只要属于
   /// [dictionaryPopupForwardedActions] 就关掉整条弹窗栈——「关闭词典」是这条桥的
@@ -277,15 +289,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// `void Function(String)` 用，既有回调点零改动）。
   @protected
   bool onDictionaryPopupInputToken(String token) {
-    final ShortcutScope? scope = dictionaryPopupInputScope;
-    if (scope == null) return false;
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    final ShortcutSurface? surface = dictionaryPopupInputSurface;
+    if (surface == null) return false;
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: scope,
+      surface: surface,
     );
-    if (action == null) return false;
-    if (!dictionaryPopupForwardedActions.contains(action)) return false;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (!dictionaryPopupForwardedActions.contains(hit.action)) return false;
     clearDictionaryResult();
     return true;
   }
@@ -311,13 +324,20 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void onDismissBarrierNonPrimaryButton(PointerDownEvent event) {
     // 「解析到但没执行」不认领：那等价于键盘侧「明明 ignored 却返回 handled」，会把
     // 同一按钮上 universal / global 的合法绑定白白挡掉。
+    // 与弹窗表面回传同一个落地（[routeDictionaryPopupInputToken]）：没声明界面的宿主
+    // 那里弹窗动作的鼠标键也在这一半生效。
     dispatchClaimedMouseAction(event, () {
       final String? token = dictionaryPopupPointerToken(
         buttons: event.buttons,
         spec: dictionaryPopupInputSpec,
       );
       if (token == null) return false;
-      return onDictionaryPopupInputToken(token);
+      return routeDictionaryPopupInputToken(
+        registry: appModel.shortcutRegistry,
+        token: token,
+        hostSurface: dictionaryPopupInputSurface,
+        onHostToken: onDictionaryPopupInputToken,
+      );
     });
   }
 
@@ -353,7 +373,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         db: appModel.database,
         mediaIdentifier: item.mediaIdentifier,
         messenger: messenger,
-        onReport: appModel.presentSyncPrompts,
+        onReport: appModel.syncHost.presentSyncPrompts,
       );
     }
     return true;
@@ -418,7 +438,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   Future<int> lookupMatchedCharCount(
     String term,
     List<FushiRubySpan> rubySpans,
-  ) => measureLookupMatchUnits(appModel, term, rubySpans: rubySpans);
+  ) => measureLookupMatchUnits(
+    ref.read(dictionaryLookupProvider),
+    term,
+    rubySpans: rubySpans,
+  );
 
   Future<int> searchDictionaryResult({
     required String searchTerm,
@@ -451,17 +475,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       }
 
       // 原文自带振假名（取词处的 ruby）时让读音吻合的同长度候选排前；没有就走原入口。
-      final dictionaryResult = rubySpans.isEmpty
-          ? await appModel.searchDictionary(
-              searchTerm: searchTerm,
-              searchWithWildcards: false,
-              overrideMaximumTerms: overrideMaximumTerms,
-            )
-          : await appModel.searchDictionaryWithRuby(
-              searchTerm: searchTerm,
+      final dictionaryResult = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(
+              rawTerm: searchTerm,
+              maxTerms: overrideMaximumTerms,
               rubySpans: rubySpans,
-              overrideMaximumTerms: overrideMaximumTerms,
-            );
+            ),
+          );
       trace?.mark(
         'search',
         detail:
@@ -529,15 +551,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       final bool arEnabled = ReaderFushiSource.instance.autoReadOnLookup;
       if (arEnabled && dictionaryResult.entries.isNotEmpty) {
         final entry = dictionaryResult.entries.first;
-        final expression = entry.word;
-        final reading = entry.reading;
-        if (expression.isNotEmpty) {
-          _autoReadWord(
-            item,
-            expression,
-            reading,
-            matched: lookupEntryMatchedText(entry),
-          );
+        if (entry.word.isNotEmpty) {
+          _autoReadWord(item, WordAudioRequest.fromEntry(entry));
         }
       }
 
@@ -577,17 +592,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final List<FushiRubySpan> rubySpans = entry.rubySpans;
     entry.isSearching = true;
     try {
-      final DictionarySearchResult result = rubySpans.isEmpty
-          ? await appModel.searchDictionary(
-              searchTerm: term,
-              searchWithWildcards: false,
-              overrideMaximumTerms: newMax,
-            )
-          : await appModel.searchDictionaryWithRuby(
-              searchTerm: term,
-              rubySpans: rubySpans,
-              overrideMaximumTerms: newMax,
-            );
+      final DictionarySearchResult result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(rawTerm: term, maxTerms: newMax, rubySpans: rubySpans),
+          );
       // 续查期间该层可能被裁掉/换词（嵌套查词、关栈）；用身份核对确保只更新原层。
       // 原地跳转 / 后退 / 前进会在**同一个 entry** 上换词，所以还要核对词没变，
       // 否则旧词的续查结果会灌进新页。
@@ -634,11 +643,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final String termAtStart = item.searchTerm;
     item.isSearching = true;
     try {
-      final DictionarySearchResult result = await appModel.searchDictionary(
-        searchTerm: trimmed,
-        searchWithWildcards: false,
-        overrideMaximumTerms: appModel.maximumTerms,
-      );
+      final DictionarySearchResult result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(rawTerm: trimmed, maxTerms: appModel.maximumTerms),
+          );
       if (!mounted ||
           !_popup.entries.contains(item) ||
           item.searchTerm != termAtStart) {
@@ -660,12 +669,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           result.entries.isNotEmpty) {
         final DictionaryEntry entry = result.entries.first;
         if (entry.word.isNotEmpty) {
-          _autoReadWord(
-            item,
-            entry.word,
-            entry.reading,
-            matched: lookupEntryMatchedText(entry),
-          );
+          _autoReadWord(item, WordAudioRequest.fromEntry(entry));
         }
       }
     } finally {
@@ -846,19 +850,16 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }
 
   /// 查词自动发音：解析启用的音频源（[autoReadWordUnified]），优先交给**本次查词
-  /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[matched] 是查词命中原文：
-  /// 词头带替换写法时 TTS 兜底念它（反馈 WJFhjUGaTn）。
+  /// 那一层** [item] 自己的弹窗 WebView 用 `<audio>` 播。[request] 是整个词条上下文
+  /// （BUG-5946）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
   Future<void> _autoReadWord(
     DictionaryPopupEntry item,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) async {
+    WordAudioRequest request,
+  ) async {
     await LookupAutoReadCoordinator.instance.runAutomatic(
-      expression: expression,
-      reading: reading,
-      play: () =>
-          _playAutoReadWord(item, expression, reading, matched: matched),
+      expression: request.expression,
+      reading: request.reading,
+      play: () => _playAutoReadWord(item, request),
     );
   }
 
@@ -869,19 +870,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// [DictionaryPopupWebViewState.lazyWordAudioPlayer]；层已被关时回落 Dart 播放器。
   Future<bool> _playAutoReadWord(
     DictionaryPopupEntry item,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) {
+    WordAudioRequest request,
+  ) {
     return autoReadWordUnified(
       appModel,
-      expression,
-      reading,
+      request,
       playInWebView: DictionaryPopupWebViewState.lazyWordAudioPlayer(
         () =>
             _popup.entries.contains(item) ? item.webViewKey.webViewState : null,
       ),
-      matched: matched,
     );
   }
 
@@ -894,11 +891,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   // Phase B（尺寸拖拽）：拖动把手期间用预览态 [_popupResizePreview]（基准逻辑像素）临时
   // 覆盖偏好真值，让盒子实时跟手放大/缩小；松手 [_onPopupResizeEnd] 才落偏好并清预览。
   double get popupMaxWidth =>
-      (_popupResizePreview?.width ?? appModel.popupMaxWidth) *
-      appModel.appUiScale;
+      (_popupResizePreview?.width ?? appModel.prefsRepo.popupMaxWidth) *
+      appModel.themeNotifier.appUiScale;
   double get popupMaxHeight =>
-      (_popupResizePreview?.height ?? appModel.popupMaxHeight) *
-      appModel.appUiScale;
+      (_popupResizePreview?.height ?? appModel.prefsRepo.popupMaxHeight) *
+      appModel.themeNotifier.appUiScale;
   double get popupPadding => 6;
   double get popupBottomReserve => 0;
   double get popupTopReserve => 0;
@@ -932,8 +929,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void _onPopupResizeStart() {
     setState(() {
       _popupResizePreview = LookupSize(
-        appModel.popupMaxWidth,
-        appModel.popupMaxHeight,
+        appModel.prefsRepo.popupMaxWidth,
+        appModel.prefsRepo.popupMaxHeight,
       );
       _popupResizeAnchorTopLeft = _topPopupAnchoredRect?.topLeft;
       _popupResizeAnchorSelection = _topPopupSelectionRect;
@@ -945,14 +942,17 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   void _onPopupResizeUpdate(Offset deltaPx) {
     final LookupSize base =
         _popupResizePreview ??
-        LookupSize(appModel.popupMaxWidth, appModel.popupMaxHeight);
+        LookupSize(
+          appModel.prefsRepo.popupMaxWidth,
+          appModel.prefsRepo.popupMaxHeight,
+        );
     setState(() {
       _popupResizePreview = resolveDraggedLookupSize(
         currentBaseWidth: base.width,
         currentBaseHeight: base.height,
         deltaWidthPx: deltaPx.dx,
         deltaHeightPx: deltaPx.dy,
-        uiScale: appModel.appUiScale,
+        uiScale: appModel.themeNotifier.appUiScale,
       );
     });
   }
@@ -963,8 +963,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final LookupSize? committed = _popupResizePreview;
     setState(() => _popupResizePreview = null);
     if (committed != null) {
-      appModel.setPopupMaxWidth(committed.width);
-      appModel.setPopupMaxHeight(committed.height);
+      appModel.prefsRepo.setPopupMaxWidth(committed.width);
+      appModel.prefsRepo.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -1039,6 +1039,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                             ReaderFushiSource.instance.enableTouchSwipeToClose,
                         sensitivity:
                             ReaderFushiSource.instance.dismissSwipeSensitivity,
+                        shortcutSurface: dictionaryPopupInputSurface,
                         onPointerHover: onDismissBarrierHover,
                         onPointerSignal: onDismissBarrierPointerSignal,
                         // 弹窗可见时唯一还能接到指针的地方（barrier 命中行为
@@ -1114,7 +1115,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }) {
     final item = stack[index];
     // 真实空结果收成「未找到」空态的高度，否则按内容测量（见 layoutAutoFitHeight）。
-    final double emptyHeight = kLookupPopupEmptyHeight * appModel.appUiScale;
+    final double emptyHeight =
+        kLookupPopupEmptyHeight * appModel.themeNotifier.appUiScale;
     final double? fitHeight = item.layoutAutoFitHeight(
       emptyHeight: emptyHeight,
     );
@@ -1193,6 +1195,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       },
       screen: screen,
       child: DictionaryPopupLayer(
+        // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
+        shortcutRouting: DictionaryPopupShortcutRouting.stack,
         result: item.result,
         restoreScrollTop: item.restoreScrollTop,
         lookupSession: item.lookupSession,
@@ -1241,7 +1245,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             currentPopupHeight: fullPopupHeight,
             contentHeight: contentHeight,
             viewportHeight: viewportHeight,
-            minHeight: kLookupPopupMinHeight * appModel.appUiScale,
+            minHeight:
+                kLookupPopupMinHeight * appModel.themeNotifier.appUiScale,
             maxHeight: popupMaxHeight,
           );
           if ((nextHeight - (item.autoFitHeight ?? pos.height)).abs() < 1) {
@@ -1261,16 +1266,19 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 焦点，一个被绑的键就能把对话框背后的整条浮层栈关掉。与 `visible:` 的
         // `_popupHidingDialogDepth == 0` 共用判据。
         mineShortcutAction: dictionaryPopupMineShortcutAction,
-        onHostInputToken: dictionaryPopupInputScope == null
-            ? null
-            : (String token) {
-                if (_popupHidingDialogDepth != 0) return;
-                onDictionaryPopupInputToken(token);
-              },
+        onHostInputToken: (String token) {
+          if (_popupHidingDialogDepth != 0) return;
+          routeDictionaryPopupInputToken(
+            registry: appModel.shortcutRegistry,
+            token: token,
+            hostSurface: dictionaryPopupInputSurface,
+            onHostToken: onDictionaryPopupInputToken,
+          );
+        },
         headerWidget: index == 0 ? buildPopupAudioControls() : null,
         topBarScale: dictionaryPopupTopBarScale(
-          appUiScale: appModel.popupUiScale,
-          dictionaryFontSize: appModel.dictionaryFontSize,
+          appUiScale: appModel.popupDictionary.popupUiScale,
+          dictionaryFontSize: appModel.prefsRepo.dictionaryFontSize,
         ),
         overlayWidget: isTop ? buildDictionaryLoading() : null,
         onTextSelected: (text, localRect, rubySpans, _) async {
@@ -1366,11 +1374,11 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         // 制卡关掉时恒答「不重复」：既画不出撒谎的 ✓，也不会为一个用不了的按钮
         // 每次查词都去问一遍 Anki（模块关掉 = 该模块的后台流量也一起停）。
         onDuplicateCheck: cardCreationEnabled
-            ? (expression, reading) async {
+            ? (expression, reading, overrides) async {
                 final repo = ref.read(ankiRepositoryProvider);
-                return repo.isDuplicate(expression, reading);
+                return repo.isDuplicateFor(expression, reading, overrides);
               }
-            : (String expression, String reading) async => false,
+            : (String expression, String reading, _) async => false,
         // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id，让阅读器/
         // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest / AnkiDroid 回 null）。
         onOverwriteTargetNoteId: cardCreationEnabled
@@ -1405,13 +1413,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 int entryIndex,
                 String matched,
                 String expression,
-                String reading,
+                WordAudioRequest wordAudio,
               ) => _openAdvancedMiningDialog(
                 webViewKey: item.webViewKey,
                 entryIndex: entryIndex,
                 matched: matched,
                 expression: expression,
-                reading: reading,
+                wordAudio: wordAudio,
               )
             : null,
       ),
@@ -1465,7 +1473,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required int entryIndex,
     required String matched,
     required String expression,
-    required String reading,
+    required WordAudioRequest wordAudio,
   }) async {
     if (!mounted) return;
     await runWithLookupPopupHidden<void>(() async {
@@ -1492,24 +1500,21 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           expression: expression.isEmpty ? null : expression,
           deck: deck,
           fields: fields,
-          layout: appModel.advancedMiningLayout,
-          setLayout: appModel.setAdvancedMiningLayout,
+          layout: appModel.prefsRepo.advancedMiningLayout,
+          setLayout: appModel.prefsRepo.setAdvancedMiningLayout,
           // 单词音频：与弹窗 ♪「选择音频源」同一份候选（读音空时与 ♪ 一样退回原形）。
           wordAudio: expression.isEmpty
               ? null
               : buildAdvancedMiningWordAudioSection(
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
-                        expression,
-                        reading.isEmpty ? expression : reading,
-                        matched: matched,
+                        wordAudio,
                       ) ??
                       const <Map<String, String>>[],
                   refreshSource: (int sourceIndex) async =>
                       await webViewKey.webViewState
                           ?.listWordAudioChoicesForSource(
-                            expression,
-                            reading.isEmpty ? expression : reading,
+                            wordAudio,
                             sourceIndex,
                           ) ??
                       const <Map<String, String>>[],
@@ -1562,7 +1567,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       parent.webViewKey.webViewState?.clearSelection();
     }
     if (index == 0) {
-      _popup.lowMemory = appModel.lowMemoryMode;
+      _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
       // 关栈前清掉热槽 WebView 选区（仅保留热槽的分支需要）。
       if (_popup.entries.isNotEmpty && _popup.entries.first.isWarmSlot) {
         _popup.entries.first.webViewKey.webViewState?.clearSelection();
@@ -1791,8 +1796,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       topReserve: popupTopReserve,
       verticalWriting: verticalWriting,
       // 与弹窗外壳的实际下限同口径（自适应收高 / 拖拽把手都按界面大小缩放它）。
-      minPopupWidth: kLookupPopupMinWidth * appModel.appUiScale,
-      minPopupHeight: kLookupPopupMinHeight * appModel.appUiScale,
+      minPopupWidth: kLookupPopupMinWidth * appModel.themeNotifier.appUiScale,
+      minPopupHeight: kLookupPopupMinHeight * appModel.themeNotifier.appUiScale,
     );
   }
 
@@ -1948,6 +1953,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
+      overrides: MiningRequestOverrides.readFrom(fields),
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
@@ -1979,9 +1985,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
 
   /// 制卡后按「关闭弹窗、不续播」关栈之前调用：撤掉「因查词暂停」的标记、保持暂停，
   /// 随后的关栈汇聚点（[clearDictionaryResult] → [onAllPopupsDismissed]）就不会续播。
-  /// 默认无事可做（没有查词暂停的宿主）；会因查词暂停播放的宿主覆写。
+  ///
+  /// 故意不给默认实现：每个宿主都要显式声明自己查词时有没有按住播放——会按住的撤掉
+  /// 那份标记，不会的写空实现并注明。给了默认空实现，新宿主（或像漫画阅读器那样把
+  /// 持有集合包进辅助类的宿主）漏覆写也编得过，「关闭、不续播」就照样续播。
   @protected
-  void dropLookupPauseMark() {}
+  void dropLookupPauseMark();
 
   /// TODO-1204：本次查词归属的书身份（[bookKey] + [title]），供 per-book 查词计数。
   /// 阅读器（EPUB/有声书）覆写返回当前书（[title] 与阅读统计 tile 的 title 聚合键
@@ -2076,7 +2085,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       reading: reading,
       glossary: fields['glossary'] ?? '',
       sourceType: dictionarySourceType,
-      dateKey: statTodayKey(),
+      dateKey: await db.resolveActiveStatDateKey(DateTime.now()),
       bookKey: favIdentity?.bookKey,
       title: favIdentity?.title ?? '',
       sentence: favContext?.sentence ?? '',
@@ -2140,8 +2149,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     // the upcoming lookup reuses it warm (BUG-092) — only drop nested children
     // and hide the slot. Low-memory mode keeps no warm slot, so it clears.
     if (_popup.entries.isEmpty) return;
-    _popup.lowMemory = appModel.lowMemoryMode;
-    if (_popup.entries.first.isWarmSlot && !appModel.lowMemoryMode) {
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
+    if (_popup.entries.first.isWarmSlot && !appModel.prefsRepo.lowMemoryMode) {
       _popup.entries.first.webViewKey.webViewState?.clearSelection();
     }
     _clearVisibleRenderPending();

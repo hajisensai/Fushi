@@ -1,0 +1,12 @@
+## BUG-5796 · heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿
+- **报告**：2026-12-02（调度器 PR #4794 等价核对：参照 worktree `sched-eq` 在拆分 analyze 的 `test` 一份运行中被会话外删除，那一份仍报「No issues found!」退 0，并存进了绿结果缓存；集成方要求按根因修）
+- **真实性**：✅ 真 bug。
+  - 缓存键在运行**开始**时按工作树内容取（`fushi/tool/heavy.dart` `_resultCacheKey` → `heavy_result_cache.dart` `heavyWorkingTree`），运行结束时（修复前 `heavy.dart` `_Heavy._remember`，在 `_local` / `_single` / `_offloadTest` / `_splitAnalyze` 各处退 0 就直接 `writeHeavyResult`）不再看树：运行中树被改，绿结果就记在了它没跑过的内容名下；树被删，命令对着残缺的树说出的「绿」也照记、照报 0。
+  - 之后同内容同命令（任何 worktree）都直接回 `CACHED PASS`，假绿一路传下去。
+- **[x] ① 已修复**（PR #4794）：
+  - 绿结果不再在运行中途写，统一由 `heavy.dart` `_Heavy.settle`（每次真正跑过的运行都经它退出：`exit(await run.settle(...))`）在结束时复核：checkout 或其 `.git` 已不在 → 退 74（`kHeavyTreeGoneExit`，判失败，不管命令说了什么）；内容与开始时不同或已取不到指纹 → 绿判为无结论，退 73（`kHeavyTreeChangedExit`），红照旧；只有同一棵树才写缓存。
+  - 判定是纯函数 `heavy_result_cache.dart` `heavyTreeAfterRun` / `heavySettledExit` / `heavyMayRemember`；两个新退出码进了 `heavy_exit_codes.dart` 总表与 `docs/agent/heavy-lease.md` §5。拆分 analyze 的一份退 73 / 74 不算有结论（`heavyAnalyzePartConcluded` 只认 0 / 1），整次随之无结论。
+- **[x] ② 已加自动化测试**：
+  - `fushi/test/tools/heavy_result_cache_test.dart`「the tree a run ended on」：四种状态、各退出码的结算、只有同一棵树才记。
+  - `fushi/test/tools/heavy_entry_test.dart`「a green is remembered only for the tree it ran on」：真 heavy.dart + 真守护进程跑迷你 checkout，同一棵树记一条且第二次 `CACHED PASS`；测试自己改树 → 退 73、不记；测试自己删 `.git` → 退 74、不记。
+- **备注**：复核要再取一次树指纹（复制索引 + `git add -A` + `write-tree`，有 stat 缓存，通常亚秒）。不可缓存的运行（`--no-cache`、CI、`FUSHI_HEAVY=off` 等）开始时没取指纹，只做「树是否还在」这一项。

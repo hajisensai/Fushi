@@ -38,9 +38,10 @@ class TorrentAddCoordinator {
     required bool sequential,
     required bool firstLastPiecePrio,
   }) {
-    final TorrentBackend current = backend;
-    if (current is! TorrentMetainfoBackend) return Future<bool>.value(false);
-    return current.addTorrentMetainfo(
+    if (!backend.capabilities.has(TorrentEngineFeature.metainfo)) {
+      return Future<bool>.value(false);
+    }
+    return backend.addTorrentMetainfo(
       payload,
       category: category,
       savePath: savePath,

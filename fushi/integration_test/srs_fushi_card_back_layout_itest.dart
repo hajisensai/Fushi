@@ -92,7 +92,9 @@ void main() {
     final AppModel appModel = await readyAppModel(tester);
     await appModel.setModuleEnabled(ModuleId.srs, true);
     // 底部每段音频一颗重播键（放左侧），一起看。runner 是隔离库，不用还原。
-    await appModel.setSrsReviewReplayButton(SrsReviewReplayButton.start);
+    await appModel.prefsRepo.setSrsReviewReplayButton(
+      SrsReviewReplayButton.start,
+    );
     await _pumpFor(tester, const Duration(seconds: 1));
 
     final BuildContext rootContext = appModel.navigatorKey.currentContext!;
@@ -155,7 +157,7 @@ void main() {
     await shotDefs('03-back-defs-rows1');
 
     // 自动展开 2 行：主词典一行 + 其他词典一整行（按列数）展开。重开复习页让卡面重建。
-    await appModel.setPopupAutoExpandDictionaries(2);
+    await appModel.prefsRepo.setPopupAutoExpandDictionaries(2);
     appModel.navigatorKey.currentState!.pop();
     await _pumpFor(tester, const Duration(seconds: 1));
     unawaited(

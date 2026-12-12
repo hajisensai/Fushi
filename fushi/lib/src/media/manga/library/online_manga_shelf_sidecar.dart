@@ -120,10 +120,15 @@ class OnlineMangaShelfSidecar {
 Future<void> writeOnlineMangaShelfSidecar(EpubBookRow row) async {
   final OnlineMangaShelfSidecar? sidecar = OnlineMangaShelfSidecar.fromRow(row);
   if (sidecar == null) return;
-  if (row.extractDir.isEmpty || !await Directory(row.extractDir).exists()) {
+  if (rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
+      !await Directory(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+      ).exists()) {
     return;
   }
-  final File target = onlineMangaShelfSidecarFile(row.extractDir);
+  final File target = onlineMangaShelfSidecarFile(
+    rootRegistry.localPathOrEmpty(row.extractDir),
+  );
   final File temporary = File('${target.path}.tmp');
   await temporary.writeAsString(jsonEncode(sidecar.toJson()), flush: true);
   if (await target.exists()) await target.delete();

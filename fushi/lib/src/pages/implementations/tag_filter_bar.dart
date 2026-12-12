@@ -36,6 +36,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+
 /// 书架 / 视频 tab 共享的标签筛选栏：横向 tag chip（点选筛选、拖拽重排：鼠标按住即拖、触屏长按拖）+ 末尾
 /// 「管理标签」齿轮；可选「批量选择」动作（仅书架多选书需要，[onToggleSelectionMode]
 /// 为 null 时不渲染）。两处用同一组件，保证标签栏外观/交互完全一致。
@@ -182,8 +184,10 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
   /// macOS 档侧栏是否承载标签节（方案 A 第 8 项）：Apple 设计系统 + 宽窗侧栏
   /// 形态 + macOS 度量。此时内容区不画标签 chip、菜单里不放标签、工具行不放
   /// 「管理标签」齿轮——它们都在侧栏「标签」节里。
+  ///
+  /// 侧栏宿主只由 Apple 侧栏外壳（[AppleSidebarLibraryScope]）提供，它在不在就是
+  /// 判据，不另读设计系统。
   bool _sidebarHostsTags(BuildContext context) {
-    if (!isGlassDesign(context)) return false;
     final AppleSidebarLibraryHost? host = AppleSidebarLibraryScope.maybeOf(
       context,
     );
@@ -253,7 +257,8 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
     // 「筛选」与「管理标签」都在那一行里，行尾不再重复。
     final bool filterRowShown =
         actionsOnly && LibraryAppleFilterRowScope.activeOf(context);
-    if (actionsOnly && isGlassDesign(context)) {
+    // 侧栏宿主只在 Apple 侧栏外壳里存在；没有宿主时登记是空操作（并撤回旧宿主）。
+    if (actionsOnly) {
       _publishSidebarTags(
         context,
         hosts: sidebarTags,
@@ -304,17 +309,21 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
           widget.onSortModeChanged != null &&
           !widget.selectionMode) ...<Widget>[
         // Apple：排序 / 筛选拆成两个中性灰 pull-down（方案 A 第 9 / 10 项）。
-        if (isGlassDesign(context)) ...<Widget>[
-          _appleSortPullDown(tokens, selectedIds),
-          if (!filterRowShown)
-            ?_appleFilterPullDown(
-              tokens,
-              selectedIds,
-              // 侧栏承载标签（macOS 档）时菜单里不放标签。
-              tagsInMenu: !sidebarTags,
-            ),
-        ] else
-          _sortMenuAction(tokens, selectedIds),
+        FushiSkinSwitch(
+          apple: (_) => _appleSortPullDown(tokens, selectedIds),
+          material: (_) => _sortMenuAction(tokens, selectedIds),
+        ),
+        if (!filterRowShown)
+          FushiSkinSwitch.appleOnly(
+            apple: (_) =>
+                _appleFilterPullDown(
+                  tokens,
+                  selectedIds,
+                  // 侧栏承载标签（macOS 档）时菜单里不放标签。
+                  tagsInMenu: !sidebarTags,
+                ) ??
+                const SizedBox.shrink(),
+          ),
       ],
     ];
 
@@ -471,15 +480,7 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
       height: widget.pinActions ? 48 : 36 + tokens.spacing.gap * 1.5,
       decoration: BoxDecoration(
         border: Border(
-          bottom: BorderSide(
-            // eink：30% alpha 分隔线合成抖动灰 → 实心 outline（巡检 PR-3）。
-            // Apple：系统 separator（本身带 alpha 的发丝线色）。
-            color: isEinkTheme(context)
-                ? tokens.surfaces.outline
-                : isGlassDesign(context)
-                ? appleColorsOf(context).separator
-                : tokens.surfaces.outline.withValues(alpha: 0.3),
-          ),
+          bottom: BorderSide(color: FushiRoleColors.of(context).barDivider),
         ),
       ),
       // 标签多了必须横向拖动才够用，而桌面默认 dragDevices 不含鼠标（拖不动，
@@ -868,17 +869,21 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
   /// 菜单里一组单选项的小标题（不可聚焦，方向键直接跳过）。
   Widget _menuSectionLabel(FushiDesignTokens tokens, String text) {
     // Apple：iOS / macOS 菜单的分组小标题（与行文字左对齐）。
-    if (isGlassDesign(context)) return FushiAppleMenuSectionHeader(text);
-    return ExcludeFocus(
-      child: Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(
-          tokens.spacing.rowHorizontal,
-          tokens.spacing.gap,
-          tokens.spacing.rowHorizontal,
-          tokens.spacing.gap / 2,
-        ),
-        child: Text(text, style: tokens.type.sectionLabel),
-      ),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiAppleMenuSectionHeader(text),
+      material: (BuildContext context) {
+        return ExcludeFocus(
+          child: Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              tokens.spacing.rowHorizontal,
+              tokens.spacing.gap,
+              tokens.spacing.rowHorizontal,
+              tokens.spacing.gap / 2,
+            ),
+            child: Text(text, style: tokens.type.sectionLabel),
+          ),
+        );
+      },
     );
   }
 
@@ -895,26 +900,11 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
     MenuController? menu,
   }) {
     final MenuController owner = menu ?? _sortMenu;
-    // Apple：行样式交给玻璃菜单的 MenuButtonTheme；iOS 27 / macOS 菜单行 =
-    // [✓ 列][图标 / 色点][文字]。MD3 保留选中底 + 主色字 + 行尾对勾。
-    final bool glass = isGlassDesign(context);
-    final Widget? appleGlyph = !glass
-        ? null
-        : icon != null
-        // 宽屏 macOS 菜单不画行内图标（标签色点是数据，保留）。
-        ? (fushiAppleCompact(context) ? null : FushiIcon(icon))
-        : dotColor != null
-        ? DecoratedBox(
-            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
-            child: const SizedBox.square(dimension: 8),
-          )
-        : null;
-    final Color? foreground = glass
-        ? null
-        : selected
-        ? tokens.surfaces.primary
-        : tokens.surfaces.onSurface;
-    return Actions(
+    Widget menuButton({
+      required ButtonStyle? style,
+      required Widget? leadingIcon,
+      required Widget child,
+    }) => Actions(
       // B 只关菜单（焦点回归标签栏），不冒泡成 GamepadService 的整页返回。
       actions: <Type, Action<Intent>>{
         GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
@@ -935,84 +925,106 @@ class _FushiTagFilterBarState extends ConsumerState<FushiTagFilterBar> {
           if (!keepOpen) owner.close();
           onPressed();
         },
-        style: glass
-            ? null
-            : MenuItemButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                padding: EdgeInsets.symmetric(
-                  horizontal: tokens.spacing.rowHorizontal,
-                ),
-                alignment: Alignment.centerLeft,
-                backgroundColor: selected ? tokens.surfaces.selected : null,
-                foregroundColor: foreground,
-              ),
-        leadingIcon: glass ? FushiAppleMenuCheck(checked: selected) : null,
-        child: glass
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (appleGlyph != null) ...<Widget>[
-                    appleGlyph,
-                    SizedBox(
-                      width: fushiAppleCompact(context)
-                          ? 6 * fushiAppleMacScale(context)
-                          : 12,
-                    ),
-                  ],
-                  Text(label),
-                ],
-              )
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (icon != null)
-                    Padding(
-                      padding: EdgeInsetsDirectional.only(
-                        end: tokens.spacing.gap,
-                      ),
-                      child: FushiIcon(icon, size: 20, color: foreground),
-                    )
-                  else if (dotColor != null)
-                    Padding(
-                      padding: EdgeInsetsDirectional.only(
-                        end: tokens.spacing.gap,
-                      ),
-                      child: SizedBox.square(
-                        dimension: 20,
-                        child: Center(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: dotColor,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const SizedBox.square(dimension: 10),
-                          ),
-                        ),
-                      ),
-                    ),
-                  Text(
-                    label,
-                    style: glass
-                        ? null
-                        : tokens.type.listTitle.copyWith(
-                            color: foreground,
-                            fontWeight: selected
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                          ),
-                  ),
-                  if (selected)
-                    Padding(
-                      padding: EdgeInsets.only(left: tokens.spacing.gap),
-                      child: FushiIcon(
-                        FushiIcons.check,
-                        size: 20,
-                        color: foreground,
-                      ),
-                    ),
-                ],
-              ),
+        style: style,
+        leadingIcon: leadingIcon,
+        child: child,
       ),
+    );
+    return FushiSkinSwitch(
+      // Apple：行样式交给玻璃菜单的 MenuButtonTheme；iOS 27 / macOS 菜单行 =
+      // [✓ 列][图标 / 色点][文字]。
+      apple: (BuildContext context) {
+        final Widget? appleGlyph = icon != null
+            // 宽屏 macOS 菜单不画行内图标（标签色点是数据，保留）。
+            ? (fushiAppleCompact(context) ? null : FushiIcon(icon))
+            : dotColor != null
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                ),
+                child: const SizedBox.square(dimension: 8),
+              )
+            : null;
+        return menuButton(
+          style: null,
+          leadingIcon: FushiAppleMenuCheck(checked: selected),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (appleGlyph != null) ...<Widget>[
+                appleGlyph,
+                SizedBox(
+                  width: fushiAppleCompact(context)
+                      ? 6 * fushiAppleMacScale(context)
+                      : 12,
+                ),
+              ],
+              Text(label),
+            ],
+          ),
+        );
+      },
+      // MD3：选中底 + 主色字 + 行尾对勾。
+      material: (_) {
+        final Color foreground = selected
+            ? tokens.surfaces.primary
+            : tokens.surfaces.onSurface;
+        return menuButton(
+          style: MenuItemButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.spacing.rowHorizontal,
+            ),
+            alignment: Alignment.centerLeft,
+            backgroundColor: selected ? tokens.surfaces.selected : null,
+            foregroundColor: foreground,
+          ),
+          leadingIcon: null,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (icon != null)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(end: tokens.spacing.gap),
+                  child: FushiIcon(icon, size: 20, color: foreground),
+                )
+              else if (dotColor != null)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(end: tokens.spacing.gap),
+                  child: SizedBox.square(
+                    dimension: 20,
+                    child: Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const SizedBox.square(dimension: 10),
+                      ),
+                    ),
+                  ),
+                ),
+              Text(
+                label,
+                style: tokens.type.listTitle.copyWith(
+                  color: foreground,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+              if (selected)
+                Padding(
+                  padding: EdgeInsets.only(left: tokens.spacing.gap),
+                  child: FushiIcon(
+                    FushiIcons.check,
+                    size: 20,
+                    color: foreground,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -2,11 +2,10 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 首页首块封面 → 详情封面的共享元素 tag（设计稿 GA24：「详情」放大时封面从
 /// -7° 转到 0°）。只有从首块发起的放大才给详情页传这个 tag（见
@@ -34,21 +33,23 @@ Widget galgameCoverFlightShuttle(
               ? toHeroContext.widget
               : fromHeroContext.widget)
           as Hero;
-  if (isGlassDesign(flightContext)) return detailHero.child;
   final double dir = Directionality.of(flightContext) == TextDirection.rtl
       ? -1
       : 1;
-  return AnimatedBuilder(
-    animation: animation,
-    child: detailHero.child,
-    builder: (BuildContext context, Widget? child) => Transform.rotate(
-      angle:
-          dir *
-          kGalgameCoverRestDegrees *
-          (1 - animation.value) *
-          math.pi /
-          180,
-      child: child,
+  return FushiSkinSwitch(
+    apple: (_) => detailHero.child,
+    material: (_) => AnimatedBuilder(
+      animation: animation,
+      child: detailHero.child,
+      builder: (BuildContext context, Widget? child) => Transform.rotate(
+        angle:
+            dir *
+            kGalgameCoverRestDegrees *
+            (1 - animation.value) *
+            math.pi /
+            180,
+        child: child,
+      ),
     ),
   );
 }

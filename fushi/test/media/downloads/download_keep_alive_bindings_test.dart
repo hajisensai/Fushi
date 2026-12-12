@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import '../../helpers/real_until.dart';
 
 /// 记录 update / stop 顺序的假保活（BUG-2714）。
 class _RecordingKeepAlive implements DownloadKeepAlive {
@@ -44,10 +45,7 @@ DiscoveryResourceItem _item(String id) => DiscoveryResourceItem(
 );
 
 Future<void> _waitFor(bool Function() condition) async {
-  for (int i = 0; i < 500 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(condition(), isTrue);
+  await untilReal(condition, what: 'condition()');
 }
 
 VideoDownloadJobRow _job(
@@ -145,9 +143,10 @@ void main() {
       expect(keepAlive.events, isNot(contains('stop')));
 
       gate.complete();
-      await _waitFor(() => queue.tasks.single.isFinished);
-      expect(keepAlive.events.last, 'stop');
+      // 等被测的那件事本身（撤保活），再看它撤在任务结束之后、且只撤一次。
+      await _waitFor(() => keepAlive.events.last == 'stop');
       expect(keepAlive.events.where((String e) => e == 'stop'), hasLength(1));
+      expect(queue.tasks.single.isFinished, isTrue);
     });
 
     test('多个任务：标题报汇总，全部结束才撤', () async {
@@ -166,11 +165,13 @@ void main() {
       expect(keepAlive.events.last, startsWith('update:'));
 
       gate.complete();
-      await _waitFor(
-        () => queue.tasks.every((DiscoveryDownloadTask t) => t.isFinished),
-      );
+      // 等被测的那件事本身（撤保活），再看它撤在全部任务结束之后、且只撤一次。
+      await _waitFor(() => keepAlive.events.last == 'stop');
       expect(keepAlive.events.where((String e) => e == 'stop'), hasLength(1));
-      expect(keepAlive.events.last, 'stop');
+      expect(
+        queue.tasks.every((DiscoveryDownloadTask t) => t.isFinished),
+        isTrue,
+      );
     });
 
     test('dispose 时有未结束任务 → 撤保活', () async {

@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 void main() {
   group('ShortcutAction', () {
@@ -41,41 +42,42 @@ void main() {
     });
   });
 
-  group('ShortcutScope.coactiveScopes', () {
-    test('reader and audiobook share one co-active group', () {
+  group('ShortcutSurface 分派计划', () {
+    test('阅读器界面按 reader → audiobook → universal 解析', () {
+      expect(ShortcutSurface.reader.resolvedScopes.take(3), <ShortcutScope>[
+        ShortcutScope.reader,
+        ShortcutScope.audiobook,
+        ShortcutScope.universal,
+      ]);
+    });
+
+    test('首页界面按 home → universal → global 解析', () {
+      expect(ShortcutSurface.home.resolvedScopes, <ShortcutScope>[
+        ShortcutScope.home,
+        ShortcutScope.universal,
+        ShortcutScope.global,
+      ]);
+    });
+
+    test('阅读器与首页互不解析对方的页面 scope', () {
       expect(
-        ShortcutScope.reader.coactiveScopes,
-        containsAll(<ShortcutScope>[
-          ShortcutScope.reader,
-          ShortcutScope.audiobook,
-        ]),
+        ShortcutSurface.reader.resolvedScopes,
+        isNot(contains(ShortcutScope.home)),
       );
       expect(
-        ShortcutScope.audiobook.coactiveScopes,
-        ShortcutScope.reader.coactiveScopes,
+        ShortcutSurface.home.resolvedScopes,
+        isNot(contains(ShortcutScope.reader)),
       );
     });
 
-    test('home and global share one co-active group', () {
-      expect(
-        ShortcutScope.home.coactiveScopes,
-        containsAll(<ShortcutScope>[ShortcutScope.home, ShortcutScope.global]),
-      );
-      expect(
-        ShortcutScope.global.coactiveScopes,
-        ShortcutScope.home.coactiveScopes,
-      );
-    });
-
-    test('the two groups are disjoint', () {
-      final readerGroup = ShortcutScope.reader.coactiveScopes.toSet();
-      final homeGroup = ShortcutScope.home.coactiveScopes.toSet();
-      expect(readerGroup.intersection(homeGroup), isEmpty);
-    });
-
-    test('every scope belongs to its own co-active group', () {
-      for (final scope in ShortcutScope.values) {
-        expect(scope.coactiveScopes, contains(scope));
+    test('每个 scope 都有主界面', () {
+      for (final ShortcutScope scope in ShortcutScope.values) {
+        expect(
+          ShortcutSurface.primaryFor(
+            scope,
+          ).layers.any((ScopeLayer l) => l.scope == scope),
+          isTrue,
+        );
       }
     });
   });

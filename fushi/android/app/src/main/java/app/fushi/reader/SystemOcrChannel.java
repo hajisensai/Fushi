@@ -20,7 +20,6 @@ import java.nio.ByteBuffer;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import app.fushi.reader.constants.ChannelNames;
 
 import com.google.android.gms.common.ConnectionResult;
 import com.google.android.gms.common.GoogleApiAvailability;
@@ -50,7 +49,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -135,49 +133,46 @@ public final class SystemOcrChannel {
      * @param activity 宿主 Activity：「修复 Google Play 服务」的系统对话框要从 Activity 起；
      *     模型状态查询 / 下载只用它的 Context。
      */
-    public static void registerWith(
-            @NonNull FlutterEngine flutterEngine, @NonNull Activity activity) {
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.SYSTEM_OCR)
-            .setMethodCallHandler((call, result) -> {
-                switch (call.method) {
-                    case METHOD_IS_AVAILABLE:
-                        // 能力探测只答「这个平台有没有系统 OCR」：恒 true。模型是否已由
-                        // Play 服务取下是另一件事，由 modelStatus 回答；缺模型时 recognize
-                        // 报 MODEL_UNAVAILABLE，调用方据此带用户去下载（BUG-2906），而不是
-                        // 在这里把整个引擎置灰——置灰了用户就再也走不到下载入口。
-                        result.success(Boolean.TRUE);
-                        return;
-                    case METHOD_RECOGNIZE:
-                        if (call.hasArgument(ARG_PIXELS)) {
-                            handleRecognizePixels(activity, call.argument(ARG_PIXELS),
-                                    call.argument(ARG_WIDTH), call.argument(ARG_HEIGHT),
-                                    call.argument(ARG_LANGUAGE), result);
-                        } else {
-                            handleRecognize(activity, call.argument(ARG_BYTES),
-                                    call.argument(ARG_LANGUAGE), result);
-                        }
-                        return;
-                    case METHOD_MODEL_STATUS:
-                        handleModelStatus(activity, call.argument(ARG_LANGUAGE), result);
-                        return;
-                    case METHOD_INSTALL_MODEL:
-                        handleInstallModel(activity, call.argument(ARG_LANGUAGE), result);
-                        return;
-                    case METHOD_RESOLVE_PLAY_SERVICES:
-                        GoogleApiAvailability.getInstance()
-                                .makeGooglePlayServicesAvailable(activity)
-                                .addOnSuccessListener(unused -> result.success(Boolean.TRUE))
-                                .addOnFailureListener(error -> result.success(Boolean.FALSE));
-                        return;
-                    case METHOD_OPEN_PLAY_SERVICES_SETTINGS:
-                        handleOpenPlayServicesSettings(activity, result);
-                        return;
-                    default:
-                        result.notImplemented();
-                }
-            });
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Activity activity) {
+        return (call, result) -> {
+            switch (call.method) {
+                case METHOD_IS_AVAILABLE:
+                    // 能力探测只答「这个平台有没有系统 OCR」：恒 true。模型是否已由
+                    // Play 服务取下是另一件事，由 modelStatus 回答；缺模型时 recognize
+                    // 报 MODEL_UNAVAILABLE，调用方据此带用户去下载（BUG-2906），而不是
+                    // 在这里把整个引擎置灰——置灰了用户就再也走不到下载入口。
+                    result.success(Boolean.TRUE);
+                    return;
+                case METHOD_RECOGNIZE:
+                    if (call.hasArgument(ARG_PIXELS)) {
+                        handleRecognizePixels(activity, call.argument(ARG_PIXELS),
+                                call.argument(ARG_WIDTH), call.argument(ARG_HEIGHT),
+                                call.argument(ARG_LANGUAGE), result);
+                    } else {
+                        handleRecognize(activity, call.argument(ARG_BYTES),
+                                call.argument(ARG_LANGUAGE), result);
+                    }
+                    return;
+                case METHOD_MODEL_STATUS:
+                    handleModelStatus(activity, call.argument(ARG_LANGUAGE), result);
+                    return;
+                case METHOD_INSTALL_MODEL:
+                    handleInstallModel(activity, call.argument(ARG_LANGUAGE), result);
+                    return;
+                case METHOD_RESOLVE_PLAY_SERVICES:
+                    GoogleApiAvailability.getInstance()
+                            .makeGooglePlayServicesAvailable(activity)
+                            .addOnSuccessListener(unused -> result.success(Boolean.TRUE))
+                            .addOnFailureListener(error -> result.success(Boolean.FALSE));
+                    return;
+                case METHOD_OPEN_PLAY_SERVICES_SETTINGS:
+                    handleOpenPlayServicesSettings(activity, result);
+                    return;
+                default:
+                    result.notImplemented();
+            }
+        };
     }
 
     /**

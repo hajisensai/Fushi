@@ -16,7 +16,7 @@ import 'package:args/args.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
 import 'package:fushi_server/src/ctl/admin_client.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 往 `ctl` 参数表里补 `downloads add` 用到的选项。
 void addCtlDownloadOptions(ArgParser parser) {
@@ -76,12 +76,11 @@ typedef CtlTorrentFetcher = Future<Uint8List> Function(Uri url);
 
 /// `ctl downloads add`。退出码：0 成功；64 用法错误；65 .torrent 解析失败；
 /// 66 本地文件不存在；69 下载 .torrent 失败；其余按 [exitCodeFor]。
-Future<int> runCtlDownloadAdd(
+Future<ExitCode> runCtlDownloadAdd(
   AdminClient client,
   ArgResults command, {
-  required StringSink out,
-  required StringSink err,
-  required int Function(AdminApiException ex) exitCodeFor,
+  required CommandIo io,
+  required ExitCode Function(AdminApiException ex) exitCodeFor,
   CtlTorrentFetcher? fetch,
 }) async {
   final String usage = tr(
@@ -106,18 +105,17 @@ Future<int> runCtlDownloadAdd(
   final List<String> indexTexts = command['index'] as List<String>;
   final bool listFiles = command['list-files'] as bool;
   if ((magnet == null) == (torrent == null)) {
-    err.writeln(usage);
-    return 64;
+    return io.fail(kExitUsage, usage);
   }
   if (torrent == null &&
       (listFiles || patterns.isNotEmpty || indexTexts.isNotEmpty)) {
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr(
         '磁链没有文件清单：--list-files / --select / --index 需要 --torrent',
         'A magnet link has no file list: --list-files / --select / --index require --torrent',
       ),
     );
-    return 64;
   }
 
   InspectedTorrentMetainfo? meta;
@@ -126,59 +124,58 @@ Future<int> runCtlDownloadAdd(
     try {
       bytes = await loadCtlTorrent(torrent, fetch: fetch);
     } on FileSystemException catch (e) {
-      err.writeln(
+      return io.fail(
+        kExitNoInput,
         tr(
           '读不到 .torrent: ${e.path ?? torrent} ${e.message}',
           'Cannot read .torrent: ${e.path ?? torrent} ${e.message}',
         ),
       );
-      return 66;
     } on HttpException catch (e) {
-      err.writeln(
+      return io.fail(
+        kExitUnavailable,
         tr(
           '下载 .torrent 失败: ${e.message}',
           'Failed to download .torrent: ${e.message}',
         ),
       );
-      return 69;
     } on SocketException catch (e) {
-      err.writeln(
+      return io.fail(
+        kExitUnavailable,
         tr(
           '下载 .torrent 失败（网络 / 代理？）: ${e.message}',
           'Failed to download .torrent (network / proxy?): ${e.message}',
         ),
       );
-      return 69;
     } on TimeoutException {
-      err.writeln(
+      return io.fail(
+        kExitUnavailable,
         tr(
           '下载 .torrent 超时: $torrent',
-          'Timed out downloading .torrent: $torrent',
+          'Timed io.out downloading .torrent: $torrent',
         ),
       );
-      return 69;
     }
     try {
       meta = inspectTorrentMetainfo(bytes);
     } on TorrentMetainfoException catch (e) {
-      err.writeln(
+      return io.fail(
+        kExitDataError,
         tr(
           '不是有效的 .torrent: ${e.message}',
           'Not a valid .torrent: ${e.message}',
         ),
       );
-      return 65;
     }
   }
   if (listFiles) {
-    _renderFileList(meta!, out, json: command['json'] as bool);
-    return 0;
+    _renderFileList(meta!, io);
+    return kExitOk;
   }
 
   final String? title = _nonEmpty(command['title'] as String?);
   if (title == null) {
-    err.writeln(usage);
-    return 64;
+    return io.fail(kExitUsage, usage);
   }
   Set<int>? selection;
   if (patterns.isNotEmpty || indexTexts.isNotEmpty) {
@@ -189,28 +186,27 @@ Future<int> runCtlDownloadAdd(
         indexes: indexTexts,
       );
     } on FormatException catch (e) {
-      err.writeln(e.message);
-      return 64;
+      return io.fail(kExitUsage, e.message);
     }
   }
   final String? yearText = _nonEmpty(command['year'] as String?);
   final int? year = yearText == null ? null : int.tryParse(yearText);
   if (yearText != null && year == null) {
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr('--year 要是整数: $yearText', '--year must be an integer: $yearText'),
     );
-    return 64;
   }
   final String? provider = _nonEmpty(command['provider'] as String?);
   final String? externalId = _nonEmpty(command['external-id'] as String?);
   if ((provider == null) != (externalId == null)) {
-    err.writeln(
+    return io.fail(
+      kExitUsage,
       tr(
         '--provider 与 --external-id 要一起给',
         '--provider and --external-id must be given together',
       ),
     );
-    return 64;
   }
   final String mediaKind = command['media-kind'] as String;
   final Map<String, Object?> body = <String, Object?>{
@@ -230,26 +226,26 @@ Future<int> runCtlDownloadAdd(
   try {
     response = await client.post('/api/admin/downloads', body: body);
   } on AdminApiException catch (ex) {
-    err.writeln(tr('POST downloads 失败: $ex', 'POST downloads failed: $ex'));
-    if (command['json'] as bool && ex.body != null) {
-      out.writeln(_pretty(ex.body));
-    }
-    return exitCodeFor(ex);
+    return io.fail(
+      exitCodeFor(ex),
+      tr('POST downloads 失败: $ex', 'POST downloads failed: $ex'),
+      extra: <String, Object?>{if (ex.body != null) 'response': ex.body},
+    );
   }
-  if (command['json'] as bool) {
-    out.writeln(_pretty(response));
-    return 0;
+  if (io.json) {
+    io.writeJson(response);
+    return kExitOk;
   }
   final Object? jobId = response is Map ? response['jobId'] : null;
-  out.writeln('jobId: ${jobId ?? '-'}');
+  io.out.writeln('jobId: ${jobId ?? '-'}');
   if (meta != null && selection != null) {
     for (final InspectedTorrentFile file in meta.files) {
       if (selection.contains(file.index)) {
-        out.writeln('  [${file.index}] ${file.path}');
+        io.out.writeln('  [${file.index}] ${file.path}');
       }
     }
   }
-  return 0;
+  return kExitOk;
 }
 
 /// 读 .torrent：http(s) 地址经 [fetch]（缺省 [fetchCtlTorrent]），否则当本地路径。
@@ -373,26 +369,17 @@ Set<int> selectTorrentFiles(
   return selected;
 }
 
-void _renderFileList(
-  InspectedTorrentMetainfo meta,
-  StringSink out, {
-  required bool json,
-}) {
-  if (json) {
-    out.writeln(
-      _pretty(<String, Object?>{
-        'name': meta.suggestedName,
-        'infoHash': meta.torrentId,
-        'files': <Object?>[
-          for (final InspectedTorrentFile f in meta.files)
-            <String, Object?>{
-              'index': f.index,
-              'size': f.length,
-              'path': f.path,
-            },
-        ],
-      }),
-    );
+void _renderFileList(InspectedTorrentMetainfo meta, CommandIo io) {
+  final StringSink out = io.out;
+  if (io.json) {
+    io.writeJson(<String, Object?>{
+      'name': meta.suggestedName,
+      'infoHash': meta.torrentId,
+      'files': <Object?>[
+        for (final InspectedTorrentFile f in meta.files)
+          <String, Object?>{'index': f.index, 'size': f.length, 'path': f.path},
+      ],
+    });
     return;
   }
   out.writeln('${meta.suggestedName ?? '-'}  (${meta.torrentId})');
@@ -424,9 +411,6 @@ String formatCtlBytes(int bytes) {
   }
   return unit == 0 ? '$bytes B' : '${value.toStringAsFixed(1)} ${units[unit]}';
 }
-
-String _pretty(Object? value) =>
-    const JsonEncoder.withIndent('  ').convert(value);
 
 String? _nonEmpty(String? value) {
   final String? v = value?.trim();

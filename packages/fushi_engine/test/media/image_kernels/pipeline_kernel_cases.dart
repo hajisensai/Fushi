@@ -429,8 +429,8 @@ Map<String, String Function()> pipelineKernelCases() {
         boxes: const <MokuroRect>[MokuroRect.fromLTRB(double.nan, 0, 10, 10)],
       );
       return 'no-throw';
-    } on UnsupportedError {
-      return 'UnsupportedError';
+    } on FormatException {
+      return 'FormatException';
     }
   };
 

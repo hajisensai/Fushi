@@ -46,7 +46,7 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ticker = AnimationController(
     vsync: this,
-    duration: const Duration(days: 1),
+    duration: _kDanmakuTickerHorizon,
   );
 
   bool get _shouldTick => widget.enabled && widget.items.isNotEmpty;
@@ -315,3 +315,7 @@ class _DanmakuText extends StatelessWidget {
     );
   }
 }
+
+/// 弹幕逐帧 ticker 的控制器跨度：它只当帧时钟用（读 elapsed），不是补间时长，
+/// 取一个足够长的值让 repeat 不必每帧重启。
+const Duration _kDanmakuTickerHorizon = Duration(days: 1);

@@ -216,11 +216,11 @@ void main() {
       ).readAsStringSync();
       // Triggers the already-implemented migration engine.
       expect(src.contains('DataRootMigrator().migrate('), isTrue);
-      // Injects real resource closers: audio stop, dict FFI dispose, DB close.
+      // Releases real runtime handles: audio stop, dict FFI dispose.
       expect(src.contains('audiobookSession.stop()'), isTrue);
       expect(src.contains('FushiDicts.disposeInstance()'), isTrue);
-      expect(src.contains('closeDatabase()'), isTrue);
-      expect(src.contains('wal_checkpoint(TRUNCATE)'), isTrue);
+      // 关库 + 让别的进程交出库 + 持换库锁搬：经换库的唯一入口（拍板 design-db-swap-handover）。
+      expect(src.contains('appModel.swapDatabaseFiles<void>('), isTrue);
       // TODO-935：迁移前也释放图片缓存句柄（封面/缩略图解码），减少数据根文件锁。
       expect(src.contains('PaintingBinding.instance.imageCache'), isTrue);
       expect(src.contains('clearLiveImages()'), isTrue);

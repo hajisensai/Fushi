@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
@@ -15,9 +14,10 @@ import 'package:fushi/src/utils/components/section_visibility.dart'
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show FushiMastheadTitle;
-import '../helpers/masthead_tabs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
+
+import '../helpers/masthead_tabs.dart';
 
 /// [MediaLibraryShell] 的行为守卫（PR#550 审查补）。
 ///

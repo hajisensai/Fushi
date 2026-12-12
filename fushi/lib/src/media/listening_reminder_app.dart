@@ -41,12 +41,14 @@ class ListeningReminderPlayers {
         video ?? companionVideoPlayback;
     return ListeningReminderPlayers(<ListeningReminderPlayer>[
       ListeningReminderPlayer(
-        isPlaying: () => app.musicSession.engine.isPlaying,
-        pause: () => app.musicSession.engine.pause(),
+        isPlaying: () => app.musicHost.musicSession.engine.playIntent,
+        pause: () => app.musicHost.musicSession.engine.pause(),
       ),
       ListeningReminderPlayer(
-        isPlaying: () => app.audiobookSession.controller?.isPlaying ?? false,
-        pause: () async => app.audiobookSession.controller?.pause(),
+        isPlaying: () =>
+            app.audiobookHost.audiobookSession.controller?.isPlaying ?? false,
+        pause: () async =>
+            app.audiobookHost.audiobookSession.controller?.pause(),
       ),
       ListeningReminderPlayer(
         isPlaying: () => registry.current?.playing() ?? false,
@@ -78,8 +80,9 @@ final Provider<ListeningReminderService> listeningReminderProvider =
       final AppModel app = ref.read(appProvider);
       final ListeningReminderPlayers players = ListeningReminderPlayers.of(app);
       final ListeningReminderService service = ListeningReminderService(
-        enabled: () => app.listeningReminderEnabled,
-        threshold: () => Duration(minutes: app.listeningReminderMinutes),
+        enabled: () => app.prefsRepo.listeningReminderEnabled,
+        threshold: () =>
+            Duration(minutes: app.prefsRepo.listeningReminderMinutes),
         isPlaying: () => players.anyPlaying,
         onReminder: () => _deliverListeningReminder(app, players),
         settings: app.prefsRepo,
@@ -94,7 +97,7 @@ Future<void> _deliverListeningReminder(
   AppModel app,
   ListeningReminderPlayers players,
 ) async {
-  final int minutes = app.listeningReminderMinutes;
+  final int minutes = app.prefsRepo.listeningReminderMinutes;
   final bool foreground =
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
   final BuildContext? context = app.navigatorKey.currentContext;
@@ -110,14 +113,17 @@ Future<void> _deliverListeningReminder(
       await applyListeningReminderChoice(
         choice,
         players: players,
-        turnOff: () => app.setListeningReminderEnabled(value: false),
+        turnOff: () => app.prefsRepo.setListeningReminderEnabled(value: false),
       );
     } finally {
       _dialogOpen = false;
     }
     return;
   }
-  await postListeningReminderNotification(app.systemNotifier, minutes: minutes);
+  await postListeningReminderNotification(
+    app.appUpdates.systemNotifier,
+    minutes: minutes,
+  );
 }
 
 /// 执行对话框的选择（关掉 / 点遮罩 = 继续听）。
@@ -200,9 +206,9 @@ Future<void> enableListeningReminder(
   AppModel app, {
   required bool value,
 }) async {
-  await app.setListeningReminderEnabled(value: value);
+  await app.prefsRepo.setListeningReminderEnabled(value: value);
   if (!value) return;
-  final UpdateNotifier notifier = app.systemNotifier;
+  final UpdateNotifier notifier = app.appUpdates.systemNotifier;
   if (!await notifier.ensureReady()) return;
   if (await notifier.hasPermission()) return;
   await notifier.requestPermission();

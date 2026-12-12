@@ -254,9 +254,9 @@ class _AppleMusicStorefrontRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: appModel.appleMusicAccount,
+    listenable: appModel.musicHost.appleMusicAccount,
     builder: (BuildContext context, Widget? _) {
-      final AppleMusicAccount account = appModel.appleMusicAccount;
+      final AppleMusicAccount account = appModel.musicHost.appleMusicAccount;
       final String? accountStorefront = account.state.storefront;
       final bool followsAccount =
           account.canPlayFullTracks && accountStorefront != null;
@@ -312,7 +312,7 @@ class _AppleMusicAccountRow extends StatefulWidget {
 }
 
 class _AppleMusicAccountRowState extends State<_AppleMusicAccountRow> {
-  AppleMusicAccount get _account => widget.appModel.appleMusicAccount;
+  AppleMusicAccount get _account => widget.appModel.musicHost.appleMusicAccount;
   bool _busy = false;
 
   @override

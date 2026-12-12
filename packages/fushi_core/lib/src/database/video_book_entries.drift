@@ -1,0 +1,33 @@
+-- 视频库的读模型 `video_book_entries`（第 3 批 H1，设计 §3.6）：`video_books` 一行 +
+-- 它 `(book_uid, 0)` 的进度投影。说明见 video_book_entries_view.dart 的库文档。
+--
+-- 写成 drift SQL 而不是 Dart View DSL：视图对进度表是左外连接（视频行不依赖进度行
+-- 存在），`last_position_ms` 要投影成 `COALESCE(position_ms, 0)`；Dart DSL 里任何
+-- 计算列一律生成可空字段，SQL 视图才能按 COALESCE 推出非空。
+import 'tables.dart';
+import 'batch3_tables.dart';
+
+CREATE VIEW video_book_entries AS VideoBookRow AS
+SELECT
+  vb.video_grouping_mode,
+  vb.book_uid,
+  vb.title,
+  vb.video_path,
+  vb.language,
+  vb.subtitle_source,
+  vb.subtitle_format,
+  vb.embedded_subtitle_track,
+  vb.cover_path,
+  COALESCE(vp.position_ms, 0) AS last_position_ms,
+  vp.played_at AS last_played_at,
+  vb.imported_at,
+  vb.local_added_at,
+  vb.playlist_json,
+  vb.current_episode,
+  CAST(vp.completed_at / 1000 AS DATETIME) AS completed_at,
+  vb.source_id,
+  vb.stream_spec_json,
+  vp.duration_ms AS duration_ms
+FROM video_books AS vb
+LEFT JOIN video_progress AS vp
+  ON vp.video_uid = vb.book_uid AND vp.episode_index = 0;

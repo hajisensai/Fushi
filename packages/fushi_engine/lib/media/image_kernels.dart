@@ -8,7 +8,7 @@
 ///   这些格式按 0..255 取值，结果本来就是错的，这里是有意的行为变化；
 /// - 多帧图逐帧缩放，元数据（EXIF / ICC / 帧信息）随 `Image.fromResized` 带过去。
 ///
-/// 原生库缺失时 [FushiComputeImage.instance] 抛 [FushiComputeUnavailableError]，不退回。
+/// 原生库缺失时 [FushiComputeImage.instance] 抛 [NativeLibraryUnavailableError]，不退回。
 library;
 
 import 'dart:typed_data';
@@ -17,6 +17,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:image/image.dart' as img;
 
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 
 /// 内核能直接吃的 uint8 帧（已转正、无调色板）；[interpolation] 已按调色板规则修正。
 ({img.Image image, img.Interpolation interpolation}) _kernelReady(
@@ -65,7 +66,7 @@ img.Image resizeImageExact(
   img.Interpolation interpolation = img.Interpolation.nearest,
 }) {
   if (width <= 0 || height <= 0) {
-    throw ArgumentError('invalid size ${width}x$height');
+    throw ContractError('invalid size ${width}x$height');
   }
   img.Image source = src;
   ({int x, int y, int width, int height})? rect = crop;

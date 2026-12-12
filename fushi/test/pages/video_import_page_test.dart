@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/import/import_surface_spec.dart';
@@ -46,7 +47,10 @@ void main() {
       final ImportMethod network = _spec().methods.last;
       expect(network.description, contains('SFTP · WebDAV · AList'));
       expect(network.description, isNot(contains('· FTP')));
-      expect(importNetworkTransportsSummary('video'), 'SFTP · WebDAV · AList');
+      expect(
+        importNetworkTransportsSummary(SourceLibraryKind.video),
+        'SFTP · WebDAV · AList',
+      );
     });
 
     test('BUG-4857：spec 带落点（整页收拖放）', () {
@@ -124,14 +128,14 @@ void main() {
     });
 
     test('BUG-4857：库页挂上的处理不命中视频卡（库页此刻在 Offstage 里）', () {
-      expect(
-        home,
-        contains('widget.importDropPort?.attach(_importSurfaceDrop)'),
-      );
-      expect(
-        home,
-        contains('widget.importDropPort?.detach(_importSurfaceDrop)'),
-      );
+      // 钉「挂上 / 摘下的是 _importSurfaceDrop、端口取自 widget.importDropPort」，不钉
+      // 接收者的写法：端口随 widget 换、先取局部再登记撤销（StateResourceScope，BUG-5604）
+      // 之后就不再是 `widget.importDropPort?.attach(…)` 一行。
+      final String bind = methodBody(home, 'void _bindImportDropPort() {');
+      expect(bind, contains('widget.importDropPort'));
+      expect(bind, matches(RegExp(r'\.attach\(_importSurfaceDrop\)')));
+      expect(bind, matches(RegExp(r'\.detach\(_importSurfaceDrop\)')));
+      expect(home, contains('_bindImportDropPort();'));
       expect(home, contains('cardTargets: false'));
       expect(
         home,

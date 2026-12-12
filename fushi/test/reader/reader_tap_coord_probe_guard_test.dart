@@ -68,7 +68,7 @@ void main() {
 
       // 必须经 WebView 的 RenderBox 把全局指针位置映成局部坐标。
       // 歌词覆盖层在场时可交互文档是歌词 WebView：经 [_surfaceWebViewKey]
-      // （正文 _webViewKey / 歌词 _lyricsWebViewKey 二选一）拿 RenderBox。
+      // （正文 _webViewKey / 歌词 _lyrics.webViewKey 二选一）拿 RenderBox。
       expect(
         body,
         contains('_surfaceWebViewKey'),
@@ -76,7 +76,7 @@ void main() {
       );
       expect(
         src,
-        contains('_lyricsMode ? _lyricsWebViewKey : _webViewKey'),
+        contains('_lyrics.mode ? _lyrics.webViewKey : _webViewKey'),
         reason: '_surfaceWebViewKey 必须仍落到真实 WebView 的 GlobalKey。',
       );
       expect(

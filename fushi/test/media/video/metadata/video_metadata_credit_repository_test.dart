@@ -132,10 +132,12 @@ void main() {
 
   test('按 bookUid 查询独立作品，无 v77 work 时返回 null', () async {
     await database.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('movie-1'),
         title: Value<String>('Movie'),
-        videoPath: Value<String>('D:/Movies/Movie.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/Movies/Movie.mkv'),
+        ),
       ),
     );
     await database.upsertVideoMetadataPeople(<VideoMetadataPeopleCompanion>[

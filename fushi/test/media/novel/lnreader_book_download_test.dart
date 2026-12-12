@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 import 'fake_lnreader_runtime.dart';
+import 'lnreader_test_store.dart';
 
 /// 1×1 PNG。
 final Uint8List _png = base64Decode(
@@ -130,6 +131,8 @@ void main() {
         rootDirectory: root,
         runtime: runtime,
         httpClientFactory: HttpClient.new,
+        store: newLnReaderTestStore().store,
+        ensureImported: lnReaderAlreadyImported,
         cloudflare: cloudflare,
       );
       await manager.initialise();
@@ -301,7 +304,21 @@ void main() {
         expect(off.xhtmlBody, '<p>空を見上げると、</p><p>星が瞬いていた。</p>');
         final LnReaderEpubChapter on = await fetchSecond(
           manager,
-          source: plugin.copyWith(mergeLineBreaks: true),
+          source: const LnReaderInstalledPlugin(
+            id: 'test.plugin',
+            name: 'Test',
+            site: 'https://example.com/',
+            lang: '日本語',
+            version: '1.0.0',
+            url: '',
+            iconUrl: '',
+            storeUrl: '',
+            enabled: true,
+            pinned: false,
+            sortOrder: 0,
+            installedAt: 0,
+            mergeLineBreaks: true,
+          ),
         );
         expect(on.xhtmlBody, '<p>空を見上げると、星が瞬いていた。</p>');
       });

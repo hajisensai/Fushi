@@ -559,7 +559,7 @@ class GalHookMiningCoordinator {
     // [_SceneAudio] 把异常暂存、取值时重抛：不这样的话封面阶梯若先抛，这个在途 Future
     // 就成了 unhandled async error（Flutter 下直接上报成崩溃）。暂存 + 重抛保持
     // 与串行版逐字一致的抛出语义。
-    final String audioExtension = immersionMiningAudioExtension();
+    final String audioExtension = compression.audioFormat.extension;
     //
     // 用户选了「不截取音频」（反馈 II3jOBIhT5）：根本不去取——无配音游戏取到的只会是
     // BGM。卡照做、不带句子音频，也不算「缺音频」（见收尾的 sentenceAudioMissing）。

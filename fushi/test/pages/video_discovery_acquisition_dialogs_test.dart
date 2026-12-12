@@ -9,6 +9,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
+import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_assembly.dart'
+    show videoDiscoveryIdentityKeys;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
@@ -270,6 +272,57 @@ void main() {
     );
   });
 
+  test('发现条目身份只有一份口径：查库的身份集与附加任务判据同源（BUG-5873）', () {
+    final VideoMediaReference reference = VideoMediaReference(
+      providerId: 'AniList',
+      mediaId: ' 100 ',
+      mediaKind: VideoMetadataMediaKind.tv,
+      discoveryCategory: VideoDiscoveryCategory.anime,
+      title: '测试动画',
+      anilistId: 100,
+      anidbId: 7,
+      imdbId: 'TT0042',
+      externalIds: const <String, String>{
+        'anidb': '8',
+        'tmdb': '99',
+        'MAL': ' X ',
+      },
+    );
+    expect(
+      videoDiscoveryIdentityKeys(reference),
+      <({String provider, String externalId})>{
+        (provider: 'anilist', externalId: '100'),
+        (provider: 'anidb', externalId: '7'),
+        (provider: 'anidb', externalId: '8'),
+        (provider: 'imdb', externalId: 'tt0042'),
+        (provider: 'mal', externalId: 'x'),
+      },
+    );
+    // 有专门字段的 tmdb 只认字段（这里为空），externalIds 里的同名条目不算。
+    expect(
+      isAttachableVideoDownloadJob(
+        _job(provider: 'tmdb', externalId: '99'),
+        reference,
+      ),
+      isFalse,
+    );
+    for (final (String provider, String id) in <(String, String)>[
+      ('anidb', '7'),
+      ('anidb', '8'),
+      ('IMDB', 'tt0042'),
+      ('mal', 'x'),
+    ]) {
+      expect(
+        isAttachableVideoDownloadJob(
+          _job(provider: provider, externalId: id),
+          reference,
+        ),
+        isTrue,
+        reason: '$provider:$id',
+      );
+    }
+  });
+
   test('字幕安装遇到不同内容不覆盖并对相同内容保持幂等', () async {
     final Directory root = await Directory.systemTemp.createTemp(
       'subtitle-safe',
@@ -324,6 +377,7 @@ void main() {
                   videoGroupingMode: 'series',
                   isPrivate: false,
                   autoScan: false,
+                  lastScanId: 0,
                   id: 1,
                   label: 'himoto',
                   mediaKind: 'video',
@@ -370,6 +424,7 @@ void main() {
                 videoGroupingMode: 'series',
                 isPrivate: false,
                 autoScan: false,
+                lastScanId: 0,
                 id: 1,
                 label: 'himoto',
                 mediaKind: 'video',
@@ -415,6 +470,7 @@ void main() {
                 videoGroupingMode: 'series',
                 isPrivate: false,
                 autoScan: false,
+                lastScanId: 0,
                 id: 1,
                 label: 'himoto',
                 mediaKind: 'video',

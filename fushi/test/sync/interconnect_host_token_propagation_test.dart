@@ -9,6 +9,8 @@ import 'package:fushi/src/sync/sync_error_messages.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/host_identity.dart'
+    show IssuedCredentialEvidence;
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 
 /// 53NT7G_tSO：host 按设备只认一份 per-peer token（重新配对即作废旧的）。经某一条
@@ -23,10 +25,26 @@ FushiClientUrl _lan({String? token = 'old'}) => FushiClientUrl(
   token: token,
 );
 
+List<FushiClientUrl> _issue(
+  List<FushiClientUrl> list, {
+  required String url,
+  required String token,
+  String? hostId,
+  bool reassignOwner = false,
+  IssuedCredentialEvidence? evidence,
+}) => applyIssuedInterconnectToken(
+  list,
+  url: url,
+  token: token,
+  hostId: hostId,
+  reassignOwner: reassignOwner,
+  evidence: evidence,
+).rows;
+
 void main() {
   group('applyIssuedInterconnectToken', () {
     test('新 token 落到同一台 host 的全部地址', () {
-      final List<FushiClientUrl> out = applyIssuedInterconnectToken(
+      final List<FushiClientUrl> out = _issue(
         <FushiClientUrl>[
           _lan(),
           const FushiClientUrl(
@@ -56,7 +74,7 @@ void main() {
     });
 
     test('手动补的外网地址：指纹相同 → 归入该 host 组，整组换新 token', () {
-      final List<FushiClientUrl> out = applyIssuedInterconnectToken(
+      final List<FushiClientUrl> out = _issue(
         <FushiClientUrl>[
           _lan(),
           const FushiClientUrl(
@@ -73,7 +91,7 @@ void main() {
     });
 
     test('指纹对不上（冒充的 hostId）→ 不归组，只改配对的那一行', () {
-      final List<FushiClientUrl> out = applyIssuedInterconnectToken(
+      final List<FushiClientUrl> out = _issue(
         <FushiClientUrl>[
           _lan(),
           const FushiClientUrl(
@@ -92,10 +110,7 @@ void main() {
 
     test('url 不在列表里 → 原样返回', () {
       final List<FushiClientUrl> list = <FushiClientUrl>[_lan()];
-      expect(
-        applyIssuedInterconnectToken(list, url: 'https://x:1', token: 't'),
-        same(list),
-      );
+      expect(_issue(list, url: 'https://x:1', token: 't'), same(list));
     });
   });
 
@@ -117,12 +132,7 @@ void main() {
     test('签发方 hostId 不同 → 抛归属冲突，列表一行都不改', () {
       final List<FushiClientUrl> list = rows();
       expect(
-        () => applyIssuedInterconnectToken(
-          list,
-          url: plain,
-          token: 'b',
-          hostId: 'B',
-        ),
+        () => _issue(list, url: plain, token: 'b', hostId: 'B'),
         throwsA(
           isA<InterconnectAddressOwnerConflict>()
               .having(
@@ -142,13 +152,13 @@ void main() {
 
     test('v1 签发方没报 hostId → 同样冲突', () {
       expect(
-        () => applyIssuedInterconnectToken(rows(), url: plain, token: 'b'),
+        () => _issue(rows(), url: plain, token: 'b'),
         throwsA(isA<InterconnectAddressOwnerConflict>()),
       );
     });
 
     test('确认改归属：这一行改归 B 拿新 token，A 的其余地址不动', () {
-      final List<FushiClientUrl> out = applyIssuedInterconnectToken(
+      final List<FushiClientUrl> out = _issue(
         rows(),
         url: plain,
         token: 'b',
@@ -213,7 +223,79 @@ void main() {
     );
     final List<FushiClientUrl> stored = await repo.getFushiClientUrls();
     expect(stored.map((FushiClientUrl u) => u.token), <String?>['new', 'new']);
-    expect(await repo.getFushiClientToken(), 'new');
+  });
+
+  // 拍板台 design-b5-host-repair-evidence / BUG-5758：只有凭据作用域的老 host（两条老
+  // 地址都带 S、从没学到 hostId），经其中一条重配。
+  group('重配只有凭据作用域的老 host', () {
+    const List<FushiClientUrl> m1 = <FushiClientUrl>[
+      FushiClientUrl(url: 'http://192.168.1.5:8765', token: 'S'),
+      FushiClientUrl(url: 'http://m1.ddns.net:8765', token: 'S'),
+    ];
+
+    test('host 证明了自己是 S 的签发者 → 其余老地址一起换新、写上 hostId', () async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setFushiClientUrls(m1);
+      await repo.setFushiClientTokenForUrl(
+        'http://192.168.1.5:8765',
+        'T',
+        hostId: 'H1',
+        evidence: const IssuedCredentialEvidence('S'),
+      );
+      final List<FushiClientUrl> stored = await repo.getFushiClientUrls();
+      expect(stored.map((FushiClientUrl u) => u.token), <String?>['T', 'T']);
+      expect(stored.map((FushiClientUrl u) => u.hostId), <String?>['H1', 'H1']);
+      // 删除按行上 hostId：删这台 host 的任一行，被证明的老地址一起删（pr4751a）。
+      expect(
+        withoutInterconnectHost(stored, url: 'http://192.168.1.5:8765'),
+        isEmpty,
+      );
+    });
+
+    test('取证失败（DHCP 改分给了另一台 X）→ 其余老地址保留 S、不并组', () async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await repo.setFushiClientUrls(m1);
+      await repo.setFushiClientTokenForUrl(
+        'http://192.168.1.5:8765',
+        'Tx',
+        hostId: 'Hx',
+      );
+      final List<FushiClientUrl> stored = await repo.getFushiClientUrls();
+      expect(stored.map((FushiClientUrl u) => u.token), <String?>['Tx', 'S']);
+      expect(stored.map((FushiClientUrl u) => u.hostId), <String?>['Hx', null]);
+      // 没证据的老地址仍可单删，删 X 不连带它。
+      expect(
+        withoutInterconnectHost(
+          stored,
+          url: 'http://192.168.1.5:8765',
+        ).map((FushiClientUrl u) => u.url),
+        <String>['http://m1.ddns.net:8765'],
+      );
+    });
+
+    test('地址改归另一台（用户确认作为新设备）时不用证据', () {
+      const List<FushiClientUrl> owned = <FushiClientUrl>[
+        FushiClientUrl(url: 'http://a:1', hostId: 'A', token: 'S'),
+        FushiClientUrl(url: 'http://b:1', token: 'S'),
+      ];
+      final List<FushiClientUrl> out = _issue(
+        owned,
+        url: 'http://a:1',
+        token: 'T',
+        hostId: 'B',
+        reassignOwner: true,
+        evidence: const IssuedCredentialEvidence('S'),
+      );
+      expect(out.map((FushiClientUrl u) => u.token), <String?>['T', 'S']);
+    });
   });
 
   test('地址学习：锚点（刚用自己的 token 鉴权成功）把同组旧 token 换新', () {

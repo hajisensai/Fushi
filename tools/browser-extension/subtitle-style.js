@@ -18,48 +18,23 @@
   var g = (typeof window !== 'undefined') ? window : ((typeof self !== 'undefined') ? self : null);
   if (!g) return;
 
-  var KEY = 'subtitleStyle';
-  var DEFAULT_FONT_FAMILY = '"Hiragino Sans", "Yu Gothic UI", sans-serif';
-  var DEFAULT_TEXT_COLOR = '#f7f8f2';      // theme.css --fushi-on-scrim
-  var DEFAULT_BACKGROUND_COLOR = '#0c0f0d'; // theme.css --fushi-scrim 的 rgb(12, 15, 13)
-  // 描边默认色：纯黑，与 app VideoSubtitleStyle 的 kDefaultSubtitleOutlineColor 同值（白字黑边是惯例）。
-  var DEFAULT_OUTLINE_COLOR = '#000000';
-  var DEFAULTS = Object.freeze({
-    fontFamily: '',        // '' = 默认字体栈
-    fontScale: 100,        // 百分比；100 = clamp(18px, 2.2vw, 32px) 的响应式基准
-    fontWeight: 600,
-    letterSpacing: 1,      // 单位 0.01em；默认 0.01em
-    lineHeight: 145,       // 百分比；有振假名的句子取 max(200%, 本值)
-    textAlign: 'center',
-    textColor: '',         // '' = 跟随主题 --fushi-on-scrim
-    shadow: 'soft',        // none | soft | strong（柔和投影；与下面的真描边是两层，同 app）
-    // 真描边（反馈 0wkJImhZUp：同步 app 的字幕描边自定义 #xif6-gtSz7）：沿字形轮廓的硬边，
-    // 粗细 = 向外可见的像素宽（app outlineThickness 同义，0..8、步长 0.5），0 = 不描边（默认，
-    // 老用户外观零变化）；颜色 '' = 默认纯黑（app outlineColor null 同义）。
-    outlineWidth: 0,
-    outlineColor: '',
-    backgroundColor: '',   // '' = 跟随主题 --fushi-scrim 的颜色
-    backgroundOpacity: 72, // 百分比
-    borderRadius: 8,       // px
-    padding: 100,          // 百分比（默认 6px 12px 7px）
-    boxWidth: 0,           // 视频宽的百分比；0 = 随内容（文字撑开，最宽到 subtitle-panel 的视口夹取）
-    boxHeight: 0,          // 视频高的百分比（下限，内容更高时自动加高）；0 = 随内容
-    boxAutoFit: true,      // 自适应缩放：底板定了高度时，放不下的长句缩小到刚好放下；只缩不放（见 nextFitScale）
-  });
-  var LIMITS = Object.freeze({
-    fontScale: [50, 300],
-    fontWeight: [100, 900],
-    letterSpacing: [-5, 30],
-    lineHeight: [100, 250],
-    backgroundOpacity: [0, 100],
-    borderRadius: [0, 32],
-    padding: [0, 300],
-    boxWidth: [0, 100],
-    boxHeight: [0, 60],
-    outlineWidth: [0, 8],  // 与 app kVideoSubtitleMaxOutline 同一上限
-  });
+  // 存储键、缺省值、上下限、字体栈、默认色只在 settings-manifest.js 写一次（架构重构 M3）；
+  // 各字段含义见那里的说明与下面的 normalize。页面 / 内容脚本先于本文件装入它，Node 测试经
+  // require 取。
+  var M = globalThis.FUSHI_SETTINGS_MANIFEST ||
+    (typeof require === 'function' ? require('./settings-manifest.js') : null);
+  if (!M) throw new Error('subtitle-style.js: settings-manifest.js must be loaded first');
+  var SPEC = M.subtitleStyle;
+  var KEY = SPEC.key;
+  var DEFAULT_FONT_FAMILY = SPEC.defaultFontFamily;
+  var DEFAULT_TEXT_COLOR = SPEC.defaultTextColor;           // theme.css --fushi-on-scrim
+  var DEFAULT_BACKGROUND_COLOR = SPEC.defaultBackgroundColor; // theme.css --fushi-scrim
+  // 描边默认色：与 app VideoSubtitleStyle 的 kDefaultSubtitleOutlineColor 同值（白字黑边是惯例）。
+  var DEFAULT_OUTLINE_COLOR = SPEC.defaultOutlineColor;
+  var DEFAULTS = SPEC.defaults;
+  var LIMITS = SPEC.limits;
   // 宽 / 高非 0 时的下限：再窄就一字一行、再矮就等于没设。0 单独表示「随内容」，不受下限约束。
-  var BOX_FLOOR = Object.freeze({ boxWidth: 20, boxHeight: 5 });
+  var BOX_FLOOR = SPEC.boxFloor;
   // 自适应缩放倍率（--fushi-sub-fit）的允许区间。下限 0.35 是「还读得清」的底：压到这里仍放不下
   // 的超长句**不再继续压**，改让底板按 min-height 自己长高（字一个都不许裁掉）。
   // 上限 1 = **只缩不放**（维护者 2026-11-23 拍板「默认和 mpv 一样」，反馈 UAiGljqcTw）：字号的
@@ -76,17 +51,7 @@
   };
   // options 页字体下拉的「本机字体栈」组；值就是 CSS font-family 串（不是文案，不进 i18n）。
   // Fushi 字体库里的字体另成一组（family 名来自 app，经 fontFaceCss 以 @font-face 挂进页面）。
-  var FONT_SUGGESTIONS = Object.freeze([
-    '"Hiragino Sans", "Yu Gothic UI", sans-serif',
-    '"Hiragino Maru Gothic ProN", "BIZ UDPGothic", "Yu Gothic UI", sans-serif',
-    '"Hiragino Mincho ProN", "Yu Mincho", serif',
-    '"Noto Sans JP", "Noto Sans CJK JP", sans-serif',
-    '"Noto Serif JP", "Noto Serif CJK JP", serif',
-    'system-ui, sans-serif',
-    'sans-serif',
-    'serif',
-    'monospace',
-  ]);
+  var FONT_SUGGESTIONS = SPEC.fontSuggestions;
 
   function clampInt(v, range, fallback) {
     var n = typeof v === 'string' ? parseFloat(v) : v;

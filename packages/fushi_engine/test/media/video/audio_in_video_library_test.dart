@@ -2,12 +2,13 @@
 // （纯音频不进视频库，反馈 QAondMh4M5）。
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show copyFolderCoverForAudio;
-import 'package:fushi_engine/media/video/video_library_prune.dart'
-    show enumerateLocalVideoPaths;
+import 'package:fushi_engine/media/library_scan/source_library_scanner.dart'
+    show classifyLocalSourceDirectory, scanPlanVideoFoundPaths;
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -73,7 +74,13 @@ void main() {
         ..writeAsStringSync('x');
       File(p.join(tmp.path, 'cover.jpg')).writeAsStringSync('x');
 
-      final Set<String> found = await enumerateLocalVideoPaths(tmp);
+      final Set<String> found = scanPlanVideoFoundPaths(
+        (await classifyLocalSourceDirectory(
+          tmp.path,
+          kind: SourceLibraryKind.video,
+          includePdf: false,
+        )).plan,
+      );
 
       expect(found, <String>{normalizeVideoPath(mkv.path)});
     },

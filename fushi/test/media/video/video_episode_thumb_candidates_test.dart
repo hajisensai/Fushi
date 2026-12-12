@@ -9,7 +9,8 @@ import 'package:fushi/src/media/async_file_existence_cache.dart'
 import 'package:fushi/src/media/collections/collection_detail_layout.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_image_provider.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
-import 'package:fushi_core/fushi_core.dart' show VideoMetadataImageRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoMetadataImageRow, canonicalExternalPath, rootRegistry;
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -153,7 +154,7 @@ void main() {
           provider: 'tmdb',
           kind: kind,
           position: 0,
-          localPath: localPath,
+          localPath: rootRegistry.toStoredNullable(localPath),
           remoteUrl: remoteUrl,
           updatedAt: 0,
         ),
@@ -171,17 +172,21 @@ void main() {
           path == null || path.isEmpty ? false : exists[path],
     );
 
+    // 存在性缓存按解析出的本机路径查：根外路径解析出的是规范形（v187，BUG-5878），
+    // 与入库时的拼法无关，所以键也得是规范形。
+    final String localStill = canonicalExternalPath('D:/s/7.jpg');
+
     test('本地剧照文件存在：用本地文件', () {
       final ImageProvider? image = pick(
         <VideoFileEpisodeStills>[
           episode(1, 7, localPath: 'D:/s/7.jpg', remoteUrl: 'https://r/7.jpg'),
         ],
-        exists: const <String, bool>{'D:/s/7.jpg': true},
+        exists: <String, bool>{localStill: true},
       );
       expect(image, isA<ResizeImage>());
       expect(
         (image! as ResizeImage).imageProvider,
-        FileImage(File('D:/s/7.jpg')),
+        FileImage(File(localStill)),
       );
     });
 
@@ -190,7 +195,7 @@ void main() {
         <VideoFileEpisodeStills>[
           episode(1, 7, localPath: 'D:/s/7.jpg', remoteUrl: 'https://r/7.jpg'),
         ],
-        exists: const <String, bool>{'D:/s/7.jpg': false},
+        exists: <String, bool>{localStill: false},
       );
       expect(
         ((image! as ResizeImage).imageProvider as dynamic).url,

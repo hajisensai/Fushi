@@ -1,4 +1,5 @@
-import 'jp_codepoint_fold.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth, katakanaToHiragana;
 
 /// 媒体标题折叠（库页搜索与 AI 整理分组键共用一个口径，原住 app 的
 /// `media_search_text.dart`，v124 AI 整理库下沉到这里，让无 Flutter 的引擎算分组键时

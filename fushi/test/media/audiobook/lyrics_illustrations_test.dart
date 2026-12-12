@@ -5,8 +5,8 @@ import 'dart:ui' as ui;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/audiobook/audiobook_controller.dart'
-    show AudiobookPlayerController;
+import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart'
+    show kAudiobookImagePauseOnSec;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:image/image.dart' as img;
@@ -386,7 +386,7 @@ void main() {
       );
       expect(
         lyricsIllustrationCardDisplayDuration(0),
-        const Duration(seconds: AudiobookPlayerController.imagePauseOnSec),
+        const Duration(seconds: kAudiobookImagePauseOnSec),
       );
     });
 
@@ -395,7 +395,7 @@ void main() {
         final ValueNotifier<int> pause = ValueNotifier<int>(12);
         addTearDown(pause.dispose);
         final LyricsIllustrationController c = LyricsIllustrationController()
-          ..imagePauseSec = pause
+          ..imagePauseSec = (() => pause.value)
           ..load(
             items(),
             position: const LyricsBookPosition(3, 10),

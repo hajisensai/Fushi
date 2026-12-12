@@ -17,6 +17,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
+import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -124,6 +125,40 @@ SettingsDestination buildFloatingBallDestination() {
               c.refresh();
             },
             defaultValue: true,
+          ),
+          SettingsSliderItem(
+            id: 'floating_ball.size',
+            title: t.floating_ball_size,
+            subtitle: t.floating_ball_size_hint,
+            icon: FushiIcons.fontSize,
+            visible: (SettingsContext c) => _prefs(c).floatingBallInApp,
+            min: kReaderFloatingBallMinSize,
+            max: kReaderFloatingBallMaxSize,
+            divisions: 10,
+            label: (double v) => '${v.round()} dp',
+            titleReadout: true,
+            defaultValue: kReaderFloatingBallSize,
+            value: (SettingsContext c) => _prefs(c).floatingBallSize,
+            onChanged: (SettingsContext c, double value) async {
+              await _prefs(c).setFloatingBallSize(value);
+            },
+          ),
+          SettingsSliderItem(
+            id: 'floating_ball.idle_opacity',
+            title: t.floating_ball_idle_opacity,
+            subtitle: t.floating_ball_idle_opacity_hint,
+            icon: FushiIcons.opacity,
+            visible: (SettingsContext c) => _prefs(c).floatingBallInApp,
+            min: kReaderFloatingBallMinIdleOpacity,
+            max: kReaderFloatingBallMaxIdleOpacity,
+            divisions: 16,
+            label: (double v) => '${(v * 100).round()}%',
+            titleReadout: true,
+            defaultValue: kReaderFloatingBallIdleOpacity,
+            value: (SettingsContext c) => _prefs(c).floatingBallIdleOpacity,
+            onChanged: (SettingsContext c, double value) async {
+              await _prefs(c).setFloatingBallIdleOpacity(value);
+            },
           ),
           SettingsSegmentedItem<FloatingBallAutoRestore>(
             id: 'floating_ball.auto_restore',
@@ -389,7 +424,8 @@ SettingsSection _buttonsSection(FloatingBallScope scope) {
     presentation: scope == FloatingBallScope.system
         ? SettingsSectionPresentation.alwaysExpanded
         : SettingsSectionPresentation.expanded,
-    visible: (SettingsContext c) => _scopeVisible(c, scope),
+    requiresModules: _scopeModules(scope),
+    visible: (SettingsContext c) => _scopeBallOn(c, scope),
     items: <SettingsItem>[
       // 应用外球固定的「打开 Fushi」：习惯切屏回来的人可以关掉（反馈 9bdhVTgq3A）。
       // 不进按钮列表的持久化值：它在菜单里的位置固定（关闭之下），原生按开关增删。
@@ -430,21 +466,23 @@ SettingsSection _buttonsSection(FloatingBallScope scope) {
   );
 }
 
-/// 场景那组按钮什么时候值得配：对应的球开着、对应的模块没被关掉。
-bool _scopeVisible(SettingsContext c, FloatingBallScope scope) {
+/// 场景那组按钮属于哪个模块的页面（模块关掉 = 那些页面打不开，场景球不会出现）。
+List<ModuleId> _scopeModules(FloatingBallScope scope) => switch (scope) {
+  FloatingBallScope.manga => const <ModuleId>[ModuleId.manga],
+  FloatingBallScope.video => const <ModuleId>[ModuleId.video],
+  FloatingBallScope.reader => const <ModuleId>[ModuleId.books],
+  FloatingBallScope.system || FloatingBallScope.general => const <ModuleId>[],
+};
+
+/// 场景那组按钮什么时候值得配：对应的球开着（模块归属见 [_scopeModules]）。
+bool _scopeBallOn(SettingsContext c, FloatingBallScope scope) {
   final PreferencesRepository prefs = _prefs(c);
   return switch (scope) {
     FloatingBallScope.system =>
       _systemBallSupported && prefs.floatingBallSystem,
-    FloatingBallScope.manga =>
-      prefs.floatingBallInApp &&
-          c.appModel.moduleVisibility.isEnabled(ModuleId.manga),
-    FloatingBallScope.video =>
-      prefs.floatingBallInApp &&
-          c.appModel.moduleVisibility.isEnabled(ModuleId.video),
-    FloatingBallScope.reader =>
-      prefs.floatingBallInApp &&
-          c.appModel.moduleVisibility.isEnabled(ModuleId.books),
+    FloatingBallScope.manga ||
+    FloatingBallScope.video ||
+    FloatingBallScope.reader ||
     FloatingBallScope.general => prefs.floatingBallInApp,
   };
 }

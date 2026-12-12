@@ -53,6 +53,31 @@ Set<String> dictionariesWithStyleRules(List<DictStyleRule> rules) => <String>{
       rule.dictionaryName!,
 };
 
+/// 单典 CSS 的编译本身（可视化产物 + 手写，逐本合并）：App 当前生效的单典 CSS
+/// （`AppModel.effectiveCustomDictCSS`）与浏览器扩展所选配置的视图共用。
+///
+/// 键集是两边的并集——只设了可视化规则、没写过手写 CSS 的词典也必须出现在结果里，否则
+/// 规则静默失效。返回不可变 Map。
+Map<String, String> compileCustomDictCss(
+  List<DictStyleRule> rules,
+  Map<String, String> authored,
+) {
+  final Set<String> names = <String>{
+    ...authored.keys,
+    ...dictionariesWithStyleRules(rules),
+  };
+  final Map<String, String> out = <String, String>{};
+  for (final String name in names) {
+    final String merged = mergeGeneratedAndAuthoredCss(
+      buildPerDictionaryStyleCss(rules, name),
+      authored[name] ?? '',
+    );
+    if (merged.trim().isEmpty) continue;
+    out[name] = merged;
+  }
+  return Map<String, String>.unmodifiable(out);
+}
+
 /// 把编译产物与用户手写 CSS 拼成最终下发文本。
 ///
 /// 顺序即优先级：产物在前、手写在后。同特异度下后者胜出，用户手写永远能覆盖

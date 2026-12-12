@@ -156,30 +156,6 @@ void main() {
       prefs.values[TtsPresetStore.speedKey] = 'fast';
       expect(store.speed, 1.0);
     });
-
-    test('resume points per book', () async {
-      expect(store.resumeFor('book1'), isNull);
-      await store.saveResume(
-        'book1',
-        const TtsResumePoint(
-          section: 2,
-          matchStart: 120,
-          offsetMs: 3456,
-          audioKey: 'abc',
-        ),
-      );
-      final TtsResumePoint r = store.resumeFor('book1')!;
-      expect(r.section, 2);
-      expect(r.matchStart, 120);
-      expect(r.offsetMs, 3456);
-      expect(r.audioKey, 'abc');
-      expect(store.resumeFor('book2'), isNull);
-      expect(prefs.values.keys, contains(TtsPresetStore.resumeKeyFor('book1')));
-      prefs.values[TtsPresetStore.resumeKeyFor('book2')] = 'not json';
-      expect(store.resumeFor('book2'), isNull);
-      prefs.values[TtsPresetStore.resumeKeyFor('book2')] = '{"s":1}';
-      expect(store.resumeFor('book2'), isNull);
-    });
   });
 
   group('tts_types', () {

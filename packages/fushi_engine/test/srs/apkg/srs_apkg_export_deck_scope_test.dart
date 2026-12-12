@@ -101,7 +101,7 @@ void main() {
       store: b,
       bytes: pkg,
       options: kFullOptions,
-      storeMedia: (String name, Uint8List bytes) async => name,
+      storeMedia: (String name, Uint8List bytes, String _) async => name,
     );
     expect(rep.notesAdded, 1, reason: '只有 JP::N5 里那一条，父牌组和兄弟牌组的笔记不进包');
     final SrsDeckTree tree = await b.deckTree();
@@ -139,7 +139,7 @@ void main() {
       store: b,
       bytes: pkg,
       options: kFullOptions,
-      storeMedia: (String name, Uint8List bytes) async => name,
+      storeMedia: (String name, Uint8List bytes, String _) async => name,
     );
     expect(rep.notesAdded, 2);
   });

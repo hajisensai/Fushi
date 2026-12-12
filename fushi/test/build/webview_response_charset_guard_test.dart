@@ -124,12 +124,12 @@ void main() {
         '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>'
         '</head><body><p>If they didn’t love school… '
         '“Sure I hate school,” Miss Daisy said.</p></body></html>';
-    final Uint8List out = ReaderResourceSanitizer.buildChapterHtmlBytes(
+    final Uint8List out = ReaderResourceSanitizer.buildChapterHtml(
       Uint8List.fromList(utf8.encode(chapter)),
       mergedImagesHtml: '',
       headStart: '',
       headEnd: '',
-    );
+    ).bytes;
     // 下发时声明 charset=utf-8 的前提：字节必须是严格合法的 UTF-8。
     final String decoded = utf8.decode(out);
     expect(decoded, contains('didn’t love school…'));

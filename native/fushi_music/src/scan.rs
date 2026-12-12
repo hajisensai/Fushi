@@ -317,6 +317,7 @@ impl Scanner {
                     Ok((bytes, meta)) => vec![Record::Playlist {
                         path: path_str(&path),
                         mtime_ms: mtime_ms(&meta),
+                        size: meta.len() as i64,
                         playlist: playlist::parse(&bytes, path.parent()),
                     }],
                     Err(e) => vec![Record::Error {

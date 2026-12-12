@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart'
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart'
     show findDvdVideoTsIfo, isDiscImagePath;
+import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart'
     show windowsUnsafeFileNameChars;
 
@@ -128,6 +129,7 @@ class DiscShareManifest {
 
   /// 严格解析：任一字段不合法（包括任一路径不安全）整份拒收，返回 null。清单来自
   /// 网络，宁可报「对端清单无效」也不落一张缺文件的盘。
+  @remoteJsonParser
   static DiscShareManifest? fromJson(Object? json) {
     if (json is! Map) return null;
     if (json['version'] != kDiscShareManifestVersion) return null;

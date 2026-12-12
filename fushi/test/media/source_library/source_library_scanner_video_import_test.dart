@@ -1,7 +1,7 @@
 // BUG-2569 / BUG-2570：视频来源扫描的导入阶段。
 //
 //  (1) 扫描**不再跑任何 ffmpeg**：封面抽取从导入路径里删掉了，交给书架的封面补齐
-//      产线（`HomeVideoPage._maybeBackfillCovers`，由新行落库的 watch 流触发）。
+//      产线（入库后增强队列 `VideoCoverEnrichment`，由新行落库对账入列）。
 //      此前每个文件最坏两段 30s ffmpeg，串行 + 进程级排他锁 + UI isolate，几十个
 //      文件的文件夹就能把导入拖到几十分钟，移动端还会把 ffprobe 全挤到超时。
 //  (2) 逐文件错误隔离：一个文件失败只作废这个文件，其余照常入库，错误里指名道姓。
@@ -163,7 +163,7 @@ void main() {
       final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
       expect(rows, hasLength(3));
       expect(
-        rows.map((VideoBookRow r) => r.coverPath),
+        rows.map((VideoBookRow r) => rootRegistry.resolveNullable(r.coverPath)),
         everyElement(isNull),
         reason: '留空封面 = 交给补齐产线的信号',
       );
@@ -202,7 +202,12 @@ void main() {
       expect(summary.importedMediaCount, 2, reason: '坏文件只作废自己，好文件必须入库');
       final List<VideoBookRow> rows = await VideoBookRepository(db).listAll();
       expect(
-        rows.map((VideoBookRow r) => p.basename(r.videoPath)).toSet(),
+        rows
+            .map(
+              (VideoBookRow r) =>
+                  p.basename(rootRegistry.localPathOrEmpty(r.videoPath)),
+            )
+            .toSet(),
         <String>{'good1.mkv', 'good2.mkv'},
       );
 

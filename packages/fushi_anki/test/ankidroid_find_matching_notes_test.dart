@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // TODO-1007/1008：AnkiDroid 后端「按内容反查全部同词卡 note id + 一行预览」契约。
 //
@@ -11,7 +12,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 //  - openNoteInAnki 经 native `openNote` 传 noteId，native 回 true 时返回 true。
 //  - 通道异常 / 形状异常时优雅降级（空列表 / false，不抛）。
 
-const MethodChannel _channel = MethodChannel('app.fushi.reader/anki');
+const MethodChannel _channel = FushiChannels.anki;
 
 class _ConfiguredAnkiRepository extends AnkiRepository {
   _ConfiguredAnkiRepository(this.settings);

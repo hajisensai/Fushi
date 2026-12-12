@@ -1,9 +1,13 @@
 package app.fushi.reader;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.net.Uri;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 这台设备上**实际安装**的那个 AnkiDroid（BUG-2195）。
@@ -32,6 +36,14 @@ import android.net.Uri;
  * <p>本类把「装的是哪一个」变成一次显式解析：逐个候选 authority 去
  * {@link PackageManager#resolveContentProvider}，命中即得包名 / authority / 权限名
  * 三件套。每次访问都查询 PackageManager：安装、卸载或启用 API 不保证重启本进程。
+ *
+ * <p>同时装了好几份（例如官方 AnkiDroid 与 kuma3 Anki 并装，后者的发布说明就是这么
+ * 建议的）时，用户可以在「设置 › 制卡 › Anki 应用」里指定一份
+ * （{@link #setPreferredPackage}）。指定的那份装着且 provider 开着就用它，否则按
+ * {@link #CANDIDATE_PACKAGES} 的顺序回退。选择存在本设备的 SharedPreferences 里、
+ * 由本类在每次 {@link #resolve} 时读取：装了哪些 app 是这台设备的事实，不进 Profile /
+ * 备份 / 同步；也因此 Dart 侧不保存它的镜像，所有入口（加卡、权限、媒体、打开笔记）
+ * 都经 {@link #resolve} 自动跟随，冷启动时也不存在「Dart 还没把选择推过来」的窗口。
  */
 public final class AnkiDroidTarget {
 
@@ -84,6 +96,12 @@ public final class AnkiDroidTarget {
         KUMA3_PACKAGE,
     };
 
+    /** 用户指定的那份所在的 SharedPreferences 文件（设备本地，见类注释）。 */
+    static final String PREFS_NAME = "fushi_anki_target";
+
+    /** 用户指定的包名；缺省 = 自动（按 {@link #CANDIDATE_PACKAGES} 顺序）。 */
+    static final String KEY_PREFERRED_PACKAGE = "preferred_package";
+
 
     /** 安装包名，例如 {@code com.ichi2.anki.e}。 */
     public final String packageName;
@@ -125,19 +143,79 @@ public final class AnkiDroidTarget {
         return contractUri.buildUpon().authority(authority).build();
     }
 
+    /** [packageName] 是不是 {@link #CANDIDATE_PACKAGES} 里的一项。 */
+    public static boolean isCandidate(String packageName) {
+        if (packageName == null) return false;
+        for (final String candidate : CANDIDATE_PACKAGES) {
+            if (candidate.equals(packageName)) return true;
+        }
+        return false;
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
     /**
-     * 解析这台设备上装的 AnkiDroid；一个都没有则返回 {@code null}。
-     *
-     * <p>判据是 {@link PackageManager#resolveContentProvider}——「provider 在不在」比
+     * 用户指定的包名；没指定（自动）返回 {@code null}。存的值不在候选表里（候选表
+     * 将来删了某项）也当作自动——manifest 不再声明它，Android 11+ 上本就看不见。
+     */
+    public static String preferredPackage(Context context) {
+        final String stored = prefs(context).getString(KEY_PREFERRED_PACKAGE, null);
+        return isCandidate(stored) ? stored : null;
+    }
+
+    /**
+     * 指定 [packageName]；{@code null} = 回到自动。不在候选表里的包名拒收并返回
+     * {@code false}：manifest 没为它声明包可见性与读写权限，选了也永远用不上。
+     */
+    public static boolean setPreferredPackage(Context context, String packageName) {
+        if (packageName != null && !isCandidate(packageName)) return false;
+        final SharedPreferences.Editor editor = prefs(context).edit();
+        if (packageName == null) {
+            editor.remove(KEY_PREFERRED_PACKAGE);
+        } else {
+            editor.putString(KEY_PREFERRED_PACKAGE, packageName);
+        }
+        editor.apply();
+        return true;
+    }
+
+    /** 此刻装着且 provider 开着的全部候选，按 {@link #CANDIDATE_PACKAGES} 的顺序。 */
+    public static List<AnkiDroidTarget> installed(Context context) {
+        final PackageManager pm = context.getPackageManager();
+        final List<AnkiDroidTarget> targets = new ArrayList<>();
+        for (final String candidate : CANDIDATE_PACKAGES) {
+            if (providerPresent(pm, candidate)) targets.add(new AnkiDroidTarget(candidate));
+        }
+        return targets;
+    }
+
+    /**
+     * 判据是 {@link PackageManager#resolveContentProvider}——「provider 在不在」比
      * 「包在不在」更准：用户可能装了 AnkiDroid 但在它的设置里关掉了 API provider，
      * 那种情况下包查得到、provider 查不到，而我们真正需要的是后者。
      */
+    private static boolean providerPresent(PackageManager pm, String packageName) {
+        final ProviderInfo info = pm.resolveContentProvider(authorityFor(packageName), 0);
+        return info != null;
+    }
+
+    /**
+     * 解析这次操作要用的那份 AnkiDroid；一个都没有则返回 {@code null}。
+     *
+     * <p>用户指定了且它此刻可用 → 它；否则按 {@link #CANDIDATE_PACKAGES} 的顺序取第一个
+     * 可用的（指定的那份被卸载 / 关了 API 时照常能制卡，设置页据
+     * {@link #preferredPackage} 与实际结果不一致提示用户）。
+     */
     public static AnkiDroidTarget resolve(Context context) {
         final PackageManager pm = context.getPackageManager();
+        final String preferred = preferredPackage(context);
+        if (preferred != null && providerPresent(pm, preferred)) {
+            return new AnkiDroidTarget(preferred);
+        }
         for (final String candidate : CANDIDATE_PACKAGES) {
-            final ProviderInfo info =
-                pm.resolveContentProvider(authorityFor(candidate), 0);
-            if (info != null) {
+            if (providerPresent(pm, candidate)) {
                 return new AnkiDroidTarget(candidate);
             }
         }

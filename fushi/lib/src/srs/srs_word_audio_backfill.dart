@@ -15,7 +15,7 @@
 /// - 逐张串行处理（网络来源不并发）；可取消，取消后不再处理后续，已写入的保留。
 library;
 
-import 'package:fushi_anki/fushi_anki_core.dart' show FushiCardFields;
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -81,14 +81,17 @@ class SrsWordAudioBackfillFields {
   factory SrsWordAudioBackfillFields.forProfile(String profileUid) =>
       SrsWordAudioBackfillFields(
         noteTypeId: srsFushiCardNoteTypeId(profileUid),
-        termFieldId: srsFushiCardFieldId(profileUid, FushiCardFields.term),
+        termFieldId: srsFushiCardFieldId(
+          profileUid,
+          FushiFieldRole.term.fushiCardName,
+        ),
         readingFieldId: srsFushiCardFieldId(
           profileUid,
-          FushiCardFields.termReading,
+          FushiFieldRole.termReading.fushiCardName,
         ),
         audioFieldId: srsFushiCardFieldId(
           profileUid,
-          FushiCardFields.termAudio,
+          FushiFieldRole.termAudio.fushiCardName,
         ),
       );
 
@@ -186,15 +189,14 @@ Future<List<SrsWordAudioBackfillItem>> loadSrsWordAudioBackfillItems(
     for (final (String, int) e in fushiNotes) e.$1,
   ];
   final List<SrsWordAudioBackfillItem> out = <SrsWordAudioBackfillItem>[];
-  for (final List<String> chunk in _chunks(ordered)) {
-    final Map<String, SrsNoteView?> views = await store.notes(chunk);
+  await store.forEachNoteViews(ordered, (Map<String, SrsNoteView?> views) {
     out.addAll(
       srsWordAudioBackfillCandidates(<SrsNoteView>[
-        for (final String id in chunk)
-          if (views[id] case final SrsNoteView v) v,
+        for (final SrsNoteView? v in views.values)
+          if (v != null) v,
       ], fields),
     );
-  }
+  });
   return out;
 }
 

@@ -1,4 +1,4 @@
-part of 'update_checker.dart';
+part of 'update_transfer.dart';
 
 /// GitHub 直连不通时（GFW 机器，且 app 运行时**不走**本机命令行代理）套在 GitHub
 /// 链接前的加速代理前缀。逐个尝试（见 [fetchFirstSuccessfulBody]），任一成功即返回，
@@ -99,8 +99,8 @@ String? officialR2UrlForUpdateAsset(String url) {
 ///
 /// 为什么不是一个裸 `List<String>`：候选顺序和「所选来源用上了没有」本就是同一次决策的
 /// 两个面，只返回列表会把两件事一起丢掉——
-///   1. 下游（竞速门控 [orderedCandidatesAfterRace]）分不出「首项是用户钉的」还是
-///      「首项只是默认排序」，于是探针测速把用户显式选的源顶掉（设置页承诺的
+///   1. 下游（分片计划的偏好档 `_updateSourcePreference`）分不出「首项是用户钉的」还是
+///      「首项只是默认排序」，于是按测速派片会把用户显式选的源顶掉（设置页承诺的
 ///      「优先尝试所选来源」不成立）；
 ///   2. 「用户选了 Cloudflare，但这个资产不在官网 R2 桶里」（旧仓库直链 / 第三方 host /
 ///      畸形路径 → [officialR2UrlForUpdateAsset] 返 null）与「用户没选」完全同形，
@@ -108,7 +108,6 @@ String? officialR2UrlForUpdateAsset(String url) {
 ///
 /// 把 [pinnedUrl] 与 [requestedSource] 一起带出来，这两件事就都成了可断言、可展示的
 /// 一等信息。**回退行为不变**：[candidates] 始终是完整回退链。
-@visibleForTesting
 class UpdateDownloadPlan {
   const UpdateDownloadPlan({
     required this.candidates,
@@ -144,7 +143,6 @@ class UpdateDownloadPlan {
 /// 用户显式选了来源且该来源在本资产上解析得出候选时，把它提到首位并记进
 /// [UpdateDownloadPlan.pinnedUrl]；解析不出（如对旧仓库资产选了 Cloudflare）时候选序
 /// 不变，由 [UpdateDownloadPlan.preferenceUnavailable] 把这个降级暴露给调用方。
-@visibleForTesting
 UpdateDownloadPlan resolveUpdateDownloadPlan(String url, {String? preference}) {
   final String? officialMirror = officialR2UrlForUpdateAsset(url);
   final List<String> candidates = <String>[
@@ -196,7 +194,7 @@ String updateDownloadSourceLabel(String source) => switch (source) {
 
 /// 所选下载来源对本资产不适用时的用户可见通告；用上了 / 没显式选 → null。
 /// 下载遮罩与诊断日志共用它，「静默降级」从此有唯一一句可展示的话。
-String? _downloadSourceUnavailableNotice(UpdateDownloadPlan plan) {
+String? updateDownloadSourceUnavailableNotice(UpdateDownloadPlan plan) {
   if (!plan.preferenceUnavailable) return null;
   return t.update_download_source_unavailable(
     source: updateDownloadSourceLabel(plan.requestedSource),
@@ -216,7 +214,6 @@ String? _selectedProxyCandidate(String preference, String directUrl) {
 /// 顺序：① 直连 [url] 本身（有 VPN / 系统代理时最快、最权威）→ ② 每个
 /// [updateCheckProxyPrefixes] 套在直连前（GFW 兜底）。逐个尝试，任一成功即整体成功
 /// （见 [fetchFirstSuccessfulBody]）。直连只出现一次、候选无重复。
-@visibleForTesting
 List<String> updateCheckUrls(String url) {
   return <String>[
     url,
@@ -227,7 +224,8 @@ List<String> updateCheckUrls(String url) {
 /// 直连与镜像在检查阶段近乎同时返回合法响应时的 tie-break 窗口（TODO-821）。最快候选是
 /// 镜像时，再多等本窗口看直连是否也成功；成功就优先选直连——与 [updateCheckUrls] 把直连
 /// 恒放首位、视作最权威/最可信的哲学一致（检查命中 `api.github.com` 时镜像必 403，唯一
-/// 真能成功的就是直连）。与下载阶段 race part 的 `_kDirectTieBreakWindow` 同范式、同值。
+/// 真能成功的就是直连）。下载阶段不赛跑：候选全进一份分片计划，由引擎账本按偏好档 +
+/// 实测吞吐派片（BUG-5673）。
 const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 
 /// **可注入核心**：对 [urls] **全部候选并发**调用 [fetch]，返回**第一个合法成功**（非
@@ -248,7 +246,6 @@ const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 /// - [fetch] 返回 null 或抛异常 → 视为该候选失败，记 [onFailure]（主机标签 + 错误对象，
 ///   异常时非 null）；落败/失败候选**不**终止其他候选。异常不冒泡。
 /// - 全部候选耗尽仍无合法成功 → 返回 null（由调用方决定如何提示「全失败」）。
-@visibleForTesting
 Future<String?> fetchFirstSuccessfulBody(
   List<String> urls, {
   required Future<String?> Function(String url) fetch,
@@ -281,8 +278,8 @@ class _UpdateCheckOutcome {
 /// 才有资格胜出**（用户 2026-10-18 拍板），成功得再早也只是先记下。失败候选（null /
 /// 抛异常）经 [onFailure] 记录、不参与裁决、不中断其他候选。全失败 → null。
 ///
-/// 与下载阶段 [raceSelectFastestCandidate] 同范式（`Future.any` + `Completer decided` +
-/// tie-break 计时器 + 落败者继续耗尽），统一两阶段并发语义、消除两套实现分裂。
+/// 只用于检查阶段取一小段 release JSON / 文本（谁先拿到合法 body 用谁）；安装包下载
+/// 不赛跑，择源在下载引擎的选源账本里（BUG-5673）。
 ///
 /// **边界**：[urls] 为空 → null；单候选 → 退化为「跑那一个候选」（无并发开销、无 tie-break
 /// 窗口等待，直连/单镜像单请求行为零变化）。
@@ -372,8 +369,8 @@ Future<String?> raceFirstSuccessfulBody(
   return _selectCheckRaceWinner(succeeded);
 }
 
-/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出 body。规则与下载阶段
-/// [selectRaceWinnerUrl] 一致：存在直连成功 → 直连优先（net.dart「直连恒首位」哲学）；
+/// **纯函数（TODO-821）**：从一批合法成功的并发结果里挑胜出 body。存在直连成功 →
+/// 直连优先（net.dart「直连恒首位」哲学）；
 /// 否则取首个到达的成功首选档；首选档全失败才取首个到达的成功中转镜像（[succeeded] 按
 /// admit 顺序，同档首项即最快返回者）。
 String? _selectCheckRaceWinner(List<_UpdateCheckOutcome> succeeded) {
@@ -411,7 +408,7 @@ bool isStaleAssetDownloadFailure(Object error) {
 final RegExp _kDownload404Pattern = RegExp(r'\(404\)');
 
 /// 更新检查与下载都是 best-effort。网络类失败——连不上、连接超时、TLS 握手
-/// 失败、底层 HTTP 协议错误、单候选整体超时（[_kPerAttemptTimeout]）——是预期现象
+/// 失败、底层 HTTP 协议错误、单候选整体超时（[kUpdatePerAttemptTimeout]）——是预期现象
 /// （尤其 GFW 下访问 GitHub / 代理本就不稳），不该当错误带完整堆栈塞进用户可见的
 /// 错误日志，否则真正的 bug 信号会被这类噪音淹没。返回 true 表示该异常只需
 /// debugPrint / i18n 摘要，无需写完整堆栈到 ErrorLogService。
@@ -527,72 +524,4 @@ UpdateDownloadAttemptFailure? selectRepresentativeDownloadFailure(
     if (failure.url == directUrl) return failure;
   }
   return failures.first;
-}
-
-/// 「更新日志」页数据源（TODO-1310，应用内查看历史发布说明）：拉取本仓库全部
-/// GitHub releases（含各版本 `tag_name` / `published_at` / Markdown `body` /
-/// `prerelease` 标记 / `html_url`），复用与「检查更新」完全相同的私有 HTTP 管线
-/// （[UpdateChecker._httpGetStringFromGitHubRepos]）——自动继承多镜像回退、系统/自定义
-/// 代理注入（[applyAppProxy]）、每候选整体超时、`kGitHubRepoFallbacks` 旧库回退。
-/// `draft` 草稿被过滤（未发布，用户不该看到）。
-///
-/// ⚠️ `api.github.com/.../releases` 列表 API 经任何公共 gh 代理都会 403（BUG-292），
-/// 且无 302 网页等价物，故纯 GFW 无代理环境会拿到空列表；网络/解析异常同样收敛为
-/// 空列表（记诊断日志、不抛）。返回空列表对 UI 一律等价于「无数据」，调用方给
-/// 「拉取失败/请检查网络或代理」空态并提供「打开发布页」逃生口即可。
-Future<List<Map<String, dynamic>>> fetchAllGitHubReleases({
-  String customProxy = '',
-  int perPage = 30,
-}) async {
-  final HttpClient client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 10);
-  try {
-    await applyAppProxy(client, userProxy: customProxy);
-    final String? body = await UpdateChecker._httpGetStringFromGitHubRepos(
-      client,
-      (String repo) =>
-          'https://api.github.com/repos/$repo/releases?per_page=$perPage',
-      headers: const <String, String>{'Accept': 'application/vnd.github+json'},
-    );
-    if (body == null) return const <Map<String, dynamic>>[];
-    return parseGitHubReleasesResponse(body);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('fetchAllGitHubReleases', e, stack);
-    return const <Map<String, dynamic>>[];
-  } finally {
-    client.close();
-  }
-}
-
-/// 拉调试版流水线数据（[kDebugPulseUrl]）的原始响应体。复用检查更新的私有 HTTP
-/// 管线：直连 + 镜像并发竞速、系统 / 自定义代理、每候选超时。全失败返回 null（调用方
-/// 显示「拉取失败」），异常收敛为 null 并记日志。
-Future<String?> fetchDebugPulseBody({String customProxy = ''}) async {
-  final HttpClient client = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 10);
-  try {
-    await applyAppProxy(client, userProxy: customProxy);
-    return await UpdateChecker._httpGetString(client, kDebugPulseUrl);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('fetchDebugPulseBody', e, stack);
-    return null;
-  } finally {
-    client.close();
-  }
-}
-
-/// 解析 GitHub `releases` 列表 API 响应体（[fetchAllGitHubReleases] 的纯解析核心，
-/// 抽出便于单测）：期望顶层是 release 对象数组，逐元素保留 `Map`，只留
-/// [isAppVersionRelease]（与检查更新同一判据：tag 是版本号、非草稿）——同仓库里只挂资产的
-/// `vendored-binaries` / `flutter-engine-*` / 模型等 release 不是 app 版本，不进更新日志；
-/// 顶层非数组（如错误对象 `{"message":...}`）返回空列表。**不吞 JSON 语法
-/// 错误**——`jsonDecode` 抛出交由调用方的 try 收敛为空列表并记日志。
-@visibleForTesting
-List<Map<String, dynamic>> parseGitHubReleasesResponse(String body) {
-  final dynamic decoded = jsonDecode(body);
-  if (decoded is! List) return const <Map<String, dynamic>>[];
-  return decoded
-      .whereType<Map<String, dynamic>>()
-      .where(isAppVersionRelease)
-      .toList(growable: false);
 }

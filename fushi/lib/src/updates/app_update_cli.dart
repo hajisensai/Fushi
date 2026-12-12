@@ -81,9 +81,9 @@ AppUpdateCliBackend _productionBackend() {
       currentVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
       currentBuildNumber: appModel.packageInfo.buildNumber,
       channel: appUpdateChannelOf(appModel),
-      customProxy: appModel.updateCustomProxy,
+      customProxy: appModel.prefsRepo.updateCustomProxy,
       updater: updater,
-      cacheWriter: appModel.setUpdateCheckCache,
+      cacheWriter: appModel.prefsRepo.setUpdateCheckCache,
     ),
     download:
         (
@@ -95,7 +95,7 @@ AppUpdateCliBackend _productionBackend() {
           asset: update.asset!,
           version: update.version,
           updater: updater,
-          customProxy: appModel.updateCustomProxy,
+          customProxy: appModel.prefsRepo.updateCustomProxy,
           overlay: appModel.navigatorKey.currentState?.overlay,
           cancellation: cancellation,
           onProgress: onProgress,
@@ -286,7 +286,7 @@ SettingsCliTask installAppUpdateForCli(
   if (HeadlessUpdateFlow.isActive(done.version)) {
     throw StateError('${done.version} 的更新流程已在进行（app 里的对话框或下载）');
   }
-  final bool restarts = !Platform.isAndroid;
+  final bool restarts = backend.updater.restartsAfterInstall;
   return tasks.start(
     kind: kAppUpdateInstallTaskKind,
     run: (SettingsCliTask task) async {

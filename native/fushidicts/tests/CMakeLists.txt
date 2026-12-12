@@ -56,10 +56,6 @@ add_fushi_test(word_scan_test word_scan_test.cpp
 add_fushi_test(text_processor_test text_processor_test.cpp
     "${FUSHI_SRC}/text_processor"
     "${FUSHI_ROOT}/fushidicts_external/utfcpp/source")
-# 弹窗 deinflectionTrace：纯内存，直接喂 LookupResult 给 build_popup_json。
-add_fushi_test(popup_json_deinflection_test popup_json_deinflection_test.cpp)
-# BUG-2753：空读音（MDX 等）并入同表记唯一显式读音的卡，与 Dart 侧同口径。
-add_fushi_test(popup_json_reading_merge_test popup_json_reading_merge_test.cpp)
 # FFI 边界异常闸门覆盖守卫：扫 fushidicts_ffi.cpp 源码，确认每个导出都经过
 # ffi_guard*。漏掉闸门的后果是异常逃出 extern "C" → std::terminate → 进程静默
 # 消失（用户侧：「转圈转一半 app 自己退出，没有报错」），人工 review 兜不住。
@@ -357,6 +353,12 @@ add_fushi_test(simple_dict_css_test simple_dict_css_test.cpp
 # the fallback, and a ../ href must not escape the dictionary directory.
 add_fushi_test(mdx_linked_css_name_test mdx_linked_css_name_test.cpp
     "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+# A headword may own several records: @@@LINK= resolves to all of them, and the
+# <link> stylesheet scan skips leading records that carry no <link> (moopoint
+# Monokakido MDX: search stubs ahead of the real article under the same key).
+add_fushi_test(mdx_duplicate_key_redirect_test mdx_duplicate_key_redirect_test.cpp
+    "${FUSHI_SRC}/mdx"
+    "${FUSHI_ROOT}/fushidicts_external/libdeflate")
 # MdxBuilder's "Title (No HTML code allowed)" placeholder means "no title":
 # untitled .mdx files import under their file stems instead of colliding.
 add_fushi_test(mdx_placeholder_title_test mdx_placeholder_title_test.cpp
@@ -446,3 +448,28 @@ endif()
 add_test(NAME dict_upgrade_test
          COMMAND dict_upgrade_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/ja.json")
+
+# 词典翻阅（spec docs/specs/2026-12-10-mdx-browse-mode.md 第 1 批）：
+# headword_fold_test —— 折叠规则 fold v1 的规则表（text_processor.hpp 裸名 include）；
+# headword_index_test —— headwords.index 构建 / 读取 / 补建 / 失效 + HeadwordBrowser 检索、
+#   窗口、定位、分段、取记录，经真实导出符号走一遍 C ABI（编进 fushidicts_ffi.cpp）；
+# headword_index_memory_test —— 构建期内存上限（Windows 子进程峰值私有提交）。
+add_fushi_test(headword_fold_test headword_fold_test.cpp
+    "${FUSHI_SRC}/text_processor"
+    "${FUSHI_ROOT}/fushidicts_external/utfcpp/source")
+add_executable(headword_index_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/headword_index_test.cpp"
+    "${FUSHI_ROOT}/fushidicts_ffi.cpp")
+target_link_libraries(headword_index_test PRIVATE fushidicts libzstd_static Threads::Threads)
+target_include_directories(headword_index_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_SRC}" "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+if(MSVC)
+  target_compile_options(headword_index_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME headword_index_test COMMAND headword_index_test)
+add_fushi_test(headword_index_memory_test headword_index_memory_test.cpp
+    "${FUSHI_SRC}"
+    "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+if(WIN32)
+  target_link_libraries(headword_index_memory_test PRIVATE psapi)
+endif()

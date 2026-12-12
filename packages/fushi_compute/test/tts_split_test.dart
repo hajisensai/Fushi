@@ -465,7 +465,7 @@ List<TtsSplitSegment> _split(
 
 void main() {
   setUpAll(() {
-    // 硬依赖：库不可用时 instance 抛 FushiComputeUnavailableError，整组失败。
+    // 硬依赖：库不可用时 instance 抛 NativeLibraryUnavailableError，整组失败。
     expect(
       () => TtsSplitNative.instance,
       returnsNormally,

@@ -7,6 +7,7 @@ import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:image/image.dart' as img;
+import '../../helpers/real_until.dart';
 
 /// TODO-1127：有声书片段导出把「选区中间夹带的 EPUB 插图」渲进卡片。守卫抽取纯函数解析、
 /// 图片按归一化位置归属、竖排 HTML 注入、以及横排栅格帧真含图。
@@ -238,10 +239,14 @@ void main() {
             return false;
           },
         ).whenComplete(() => done = true);
-        for (int i = 0; i < 200 && !done; i++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
+        await untilRealAsync(
+          () async {
+            await tester.pump(const Duration(milliseconds: 16));
+            return done;
+          },
+          what: 'done',
+          interval: const Duration(milliseconds: 1),
+        );
         await future;
       });
       return out;

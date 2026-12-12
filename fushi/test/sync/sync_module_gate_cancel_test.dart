@@ -15,6 +15,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 
 import 'fake_asset_store.dart';
@@ -77,12 +78,7 @@ SyncOrchestrator _orchestrator(
   dictionaryResourceRoot: root,
   audioDatabaseRoot: root,
   tempDir: root,
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: true,
+  enabled: const <SyncToggle>{SyncToggle.favorites, SyncToggle.dictionaries},
   onProgress: onProgress,
   cancellation: cancellation,
 );
@@ -238,7 +234,6 @@ void main() {
         SyncChannel(
           _HoldingBackend('cloud', log),
           type: SyncBackendType.webDav,
-          isInterconnect: false,
         ),
       ];
       final List<bool> inFlight = <bool>[];
@@ -270,7 +265,6 @@ void main() {
         SyncChannel(
           _HoldingBackend('cloud', log),
           type: SyncBackendType.webDav,
-          isInterconnect: false,
         ),
       ];
 
@@ -295,12 +289,8 @@ void main() {
         ..hold = Completer<void>();
       final _HoldingBackend interconnect = _HoldingBackend('interconnect', log);
       debugSyncChannelsOverride = (SyncRepository _) async => <SyncChannel>[
-        SyncChannel(cloud, type: SyncBackendType.webDav, isInterconnect: false),
-        SyncChannel(
-          interconnect,
-          type: SyncBackendType.fushiServer,
-          isInterconnect: true,
-        ),
+        SyncChannel(cloud, type: SyncBackendType.webDav),
+        SyncChannel(interconnect, type: SyncBackendType.fushiServer),
       ];
 
       final Future<ManualSyncResult> run = _manual(db, work);

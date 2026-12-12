@@ -55,11 +55,13 @@ void main() {
     c.onCrossChapter = crossed.add;
     c.debugUpdateCueForPosition(1500);
     c.setReaderDetached(true);
+    final List<RevealDecision> reveals = <RevealDecision>[];
+    c.addListener(() => reveals.add(c.revealDecision));
 
     await c.skipToNextCue();
 
     expect(c.currentCue?.startMs, 2000);
-    expect(c.consumeExplicitNavigationReveal(), isFalse);
+    expect(reveals.whereType<NavigationReveal>(), isEmpty);
     expect(crossed, isEmpty);
   });
 
@@ -73,12 +75,17 @@ void main() {
     c.followAudio.value = false;
     c.debugUpdateCueForPosition(2500);
     c.setReaderDetached(true);
-    c.consumeForceReveal();
+    final List<RevealDecision> reveals = <RevealDecision>[];
+    c.addListener(() => reveals.add(c.revealDecision));
 
     c.setFollowAudio(true);
 
     expect(crossed, isEmpty, reason: '开关在歌词模式只管歌词列表自己滚不滚');
-    expect(c.consumeForceReveal(), isTrue, reason: '歌词层读这枚旗把当前行滚回居中（BUG-757）');
+    expect(
+      reveals,
+      contains(const ForceReveal()),
+      reason: '歌词层读这次通知的强制对齐把当前行滚回居中（BUG-757）',
+    );
   });
 
   test('进歌词那一刻在途的跨章守卫随脱开放掉（不会再有正文回执来清它）', () async {

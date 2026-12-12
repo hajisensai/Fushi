@@ -10,6 +10,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/media/library_scan/library_scan_host.dart'
+    show SourceScanActivityPort;
 
 /// 来源扫描占用表 + 每来源互斥锁：哪些来源此刻正在被扫（手动或自动）。
 ///
@@ -20,7 +22,8 @@ import 'package:flutter/foundation.dart';
 ///
 /// [run] 可重入：在某个来源的 [run] 里（同一 zone 链上）再对同一来源 [run]，直接执行，
 /// 不等自己——调度器 / 来源页先登记、内层扫描器再登记是常态。
-class SourceScanActivity extends ChangeNotifier {
+class SourceScanActivity extends ChangeNotifier
+    implements SourceScanActivityPort {
   SourceScanActivity({
     this.progressPublishInterval = kSourceScanProgressPublishInterval,
   });
@@ -56,6 +59,7 @@ class SourceScanActivity extends ChangeNotifier {
 
   /// 持有 [sourceId] 的锁执行 [operation]。同一来源正被别的入口扫时先等它扫完；当前
   /// zone 已持有这把锁（嵌套调用）时直接执行。
+  @override
   Future<T> run<T>(int sourceId, Future<T> Function() operation) async {
     final Set<int> held =
         (Zone.current[_heldKey] as Set<int>?) ?? const <int>{};
@@ -120,6 +124,7 @@ class SourceScanActivity extends ChangeNotifier {
   /// 阶段只进不退：进入导入阶段后文件系统的列目录回调（远端来源导书失败后的连通性
   /// 探测、非递归来源逐卷现场列漫画目录）不再算列目录进度，否则导入计数被冲成
   /// 「已找到 0 个文件」且之后的 [reportImportItem] 全被丢弃。
+  @override
   void reportListing(int sourceId, String dirPath, int filesFound) {
     if (_progress[sourceId]?.phase == SourceScanPhase.importing) return;
     _report(
@@ -129,12 +134,14 @@ class SourceScanActivity extends ChangeNotifier {
   }
 
   /// 进入导入阶段：本轮计划要逐个过一遍的条目共 [total] 个。
+  @override
   void beginImport(int sourceId, int total) {
     _report(sourceId, SourceScanProgress.importing(processed: 0, total: total));
   }
 
   /// 导入阶段：开始处理 [path] 这一条（已在库跳过的也算处理过）。计数封顶在
   /// [beginImport] 给的总数——收尾阶段（HLS 清单里展开的流、合订本回收）会再过几条。
+  @override
   void reportImportItem(int sourceId, String path) {
     final SourceScanProgress? current = _progress[sourceId];
     if (current == null || current.phase != SourceScanPhase.importing) return;

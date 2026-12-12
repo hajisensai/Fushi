@@ -29,6 +29,7 @@ import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/ocr/screen_text_capture.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';

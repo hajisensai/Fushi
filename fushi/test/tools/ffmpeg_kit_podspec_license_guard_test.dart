@@ -1,3 +1,4 @@
+// tests-for-changes: third_party/**
 // 守卫：vendored podspec 的 `s.license` 必须能过 CocoaPods 的校验，且许可结论不许被降级。
 //
 // 背景（BUG-1373）：`third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter.podspec`

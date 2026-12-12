@@ -3,14 +3,34 @@
 /// 并登记，供其它客户端列出 / 拉取 / 删除——与服务端对词典包的做法同一形态。
 ///
 /// 登记格式与 app `LocalAudioManager` 逐字节同形：偏好键 `local_audio_dbs`（JSON
-/// 数组，元素是 [LocalAudioDbEntry.toJson]），库副本落在库目录下
+/// 数组，元素是 [LocalAudioDbEntry.toJson]；`path` 在库里存逻辑路径文本，偏好读写边界换算，
+/// 见 [kLocalAudioDbsPrefKey]），库副本落在库目录（`EngineStorageArea.localAudioLibraries`）下
 /// `local_audio_<数字>.db`。同一份数据根被桌面 Fushi 打开时能直接认出这些库。
 library;
 
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show
+        ExternalPath,
+        JsonField,
+        JsonListOf,
+        JsonPathShape,
+        JsonPathString,
+        PathValueShape,
+        PrefKey,
+        PrefKeyDef,
+        PrefKind,
+        PrefPolicy,
+        RootedPath,
+        SourcePath,
+        StoredPath,
+        UriPath,
+        V182TopLevelRelocation;
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
@@ -18,6 +38,88 @@ import 'package:path/path.dart' as p;
 
 /// 推来的包里的 DB 不是 SQLite 文件（空文件 / zip / 截断）。服务端不装查词
 /// 引擎，只做最便宜的头部校验，拒绝把明显无用的文件登记成音频库。
+/// 本地发音库清单 `local_audio_dbs` 的值形态：`[{path, displayName, enabled, …}]`，`path` 是
+/// 文件引用（第 3 批 D2：库里存逻辑路径文本，偏好读写边界换算）。
+const PathValueShape kLocalAudioDbsPathShape = JsonPathShape(
+  JsonListOf(JsonField('path', JsonPathString())),
+);
+
+/// `local_audio_dbs` 的唯一声明：app（`backupContentPrefKeyDefs`，备份内容通道）与无头服务端
+/// （`kFushiServerPrefRegistry`）的登记表都引用它。
+final PrefKeyDef kLocalAudioDbsPrefKey = PrefKey.untyped(
+  LocalAudioLibraryStore.entriesPrefKey,
+  policy: PrefPolicy.profileContent,
+  kind: PrefKind.setting,
+  pathShape: kLocalAudioDbsPathShape,
+);
+
+/// 本地发音库副本（复制模式导入、同步推来的库文件）的文件名 `local_audio_<数字>.db`。两个
+/// 宿主的导入都按它命名；库目录里的副本、备份包 `localAudio/` 下的条目、v182 散在 support
+/// 顶层的旧副本都按它认。全仓只在这里声明一次（`local_audio_copy_dir_guard_test.dart`）。
+final RegExp kLocalAudioCopyDbName = RegExp(r'^local_audio_\d+\.db$');
+
+/// 同 [kLocalAudioCopyDbName]，连同 SQLite 旁文件（`-wal` / `-shm`）：搬、打包、恢复副本时
+/// 一起走的那组文件。
+final RegExp kLocalAudioCopyFileName = RegExp(
+  r'^local_audio_\d+\.db(-wal|-shm)?$',
+);
+
+/// 副本名为 [name] 的库在库目录（[EngineStorageArea.localAudioLibraries]）里的逻辑路径。
+StoredPath localAudioLibraryCopyPath(String name) {
+  const EngineStorageArea area = EngineStorageArea.localAudioLibraries;
+  return StoredPath.inRoot(area.root, '${area.relativePath}/$name');
+}
+
+/// v183 布局：v182 散在 support 顶层的副本收进库目录（设计 §2.5 H1 / H2）。两个宿主的布局
+/// 步骤都搬这一组文件，并在步骤的 `apply` 里经 [relocateV182LocalAudioCopy] 把指向旧副本的值
+/// 换成库目录里的逻辑路径（与账本同一个事务）；格式 1 备份包内库迁到 v183 之后、旧版
+/// Profile 文档入站同样经它（v183 库段不碰，见 [V182TopLevelRelocation]）。
+final V182TopLevelRelocation kV182LocalAudioCopyRelocation =
+    V182TopLevelRelocation(
+      root: EngineStorageArea.localAudioLibraries.root,
+      names: kLocalAudioCopyFileName,
+      directory: EngineStorageArea.localAudioLibraries.relativePath,
+    );
+
+/// 一个 v182 形态的本地发音库登记路径（已换成逻辑路径）在 v183 里指哪：v182 → v183 这一跳
+/// 「按文件名认内部副本」的唯一一份规则（v182 `LocalAudioManager.resolveInternalPath` 与服务端
+/// 读登记时的语义），两个宿主的布局步骤与 app 的旧数据入站（旧备份包、旧 Profile 文档）共用。
+///
+/// 1. support 顶层的副本（[kV182LocalAudioCopyRelocation]）→ 库目录，确定无疑。
+/// 2. 别处的值（源设备路径落成 `fushi-ext:`、别的根）文件名是副本名时，v182 读登记时按文件名
+///    找本机的副本：本机有这份副本（[hasCopy]）就指库目录里的它；没有而值在本机原处就是个
+///    真文件（[existsInPlace]），那是引用模式选中的用户文件（BUG-3269），原样；两处都没有
+///    也指库目录（v182 那时也按这个位置报「缺失」，副本之后还原进来就能接上）。
+/// 3. 文件名不是副本名：引用模式（BUG-483），原样。
+StoredPath relocateV182LocalAudioCopy(
+  StoredPath stored, {
+  required bool Function(String name) hasCopy,
+  required bool Function(StoredPath stored) existsInPlace,
+}) {
+  final StoredPath relocated = kV182LocalAudioCopyRelocation.relocate(stored);
+  if (relocated != stored) return relocated;
+  final String name = switch (stored) {
+    RootedPath(:final String rel) => rel.split('/').last,
+    ExternalPath(:final String absolute) => _basenameAnySeparator(absolute),
+    SourcePath(:final String rel) => rel.split('/').last,
+    UriPath() => '',
+  };
+  if (!kLocalAudioCopyDbName.hasMatch(name)) return stored;
+  final StoredPath moved = localAudioLibraryCopyPath(name);
+  if (stored == moved) return stored;
+  if (hasCopy(name)) return moved;
+  if (existsInPlace(stored)) return stored;
+  return moved;
+}
+
+/// 不看宿主平台、`/` 与 `\` 都认的文件名（源设备可能是另一种系统）。
+String _basenameAnySeparator(String path) {
+  final int cut = path.lastIndexOf('/') > path.lastIndexOf(r'\')
+      ? path.lastIndexOf('/')
+      : path.lastIndexOf(r'\');
+  return cut < 0 ? path : path.substring(cut + 1);
+}
+
 class InvalidLocalAudioPackageException implements Exception {
   const InvalidLocalAudioPackageException(this.displayName);
 
@@ -39,10 +141,6 @@ class LocalAudioLibraryStore {
   /// 与 app `LocalAudioManager` 共用的登记偏好键。
   static const String entriesPrefKey = 'local_audio_dbs';
 
-  static final RegExp _internalCopyNamePattern = RegExp(
-    r'^local_audio_\d+\.db$',
-  );
-
   static const List<int> _sqliteMagic = <int>[
     0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, // "SQLite f"
     0x6f, 0x72, 0x6d, 0x61, 0x74, 0x20, 0x33, 0x00, // "ormat 3\0"
@@ -53,12 +151,9 @@ class LocalAudioLibraryStore {
   final PrefStore _prefs;
   final Directory _databaseDirectory;
 
-  /// 当前登记的本地音频库（登记顺序 = 优先级序）。内部副本的 path 按文件名
-  /// 重挂到本机库目录——数据根整体搬家后源绝对前缀失效，只有文件名可信。
-  List<LocalAudioDbEntry> get entries => <LocalAudioDbEntry>[
-    for (final LocalAudioDbEntry e in _readStored())
-      e.copyWith(path: _resolve(e.path)),
-  ];
+  /// 当前登记的本地音频库（登记顺序 = 优先级序）。`path` 是本机路径：库里存的是逻辑路径，
+  /// 数据根搬家 / 备份还原到别的 `data_dir` 后由偏好读边界按当前根解析，不再按文件名倒推。
+  List<LocalAudioDbEntry> get entries => _readStored();
 
   /// 登记一个已解包的本地音频包：把 DB 拷进库目录并追加登记。按**内容身份**
   /// 去重（拍板 pr3481，与 app `importSyncedLocalAudioDb` 同语义）：同一份库换了
@@ -74,9 +169,7 @@ class LocalAudioLibraryStore {
         ? contents.contentId
         : await computeLocalAudioContentIdInBackground(contents.dbFile.path);
     for (final LocalAudioDbEntry e in stored) {
-      final String? have = await resolveLocalAudioContentId(
-        e.copyWith(path: _resolve(e.path)),
-      );
+      final String? have = await resolveLocalAudioContentId(e);
       if (isSameLocalAudioLibrary(
         nameA: e.displayName,
         contentIdA: have,
@@ -134,15 +227,13 @@ class LocalAudioLibraryStore {
     final List<LocalAudioDbEntry> kept = <LocalAudioDbEntry>[];
     final List<LocalAudioDbEntry> removed = <LocalAudioDbEntry>[];
     for (final LocalAudioDbEntry e in stored) {
-      final String? id = await resolveLocalAudioContentId(
-        e.copyWith(path: _resolve(e.path)),
-      );
+      final String? id = await resolveLocalAudioContentId(e);
       (id == contentId ? removed : kept).add(e);
     }
     if (removed.isEmpty) return;
     await _writeStored(kept);
     for (final LocalAudioDbEntry r in removed) {
-      if (_isInternalCopyName(r.path)) await _deleteFiles(_resolve(r.path));
+      if (_isInternalCopy(r.path)) await _deleteFiles(r.path);
     }
   }
 
@@ -157,9 +248,7 @@ class LocalAudioLibraryStore {
     final Set<String> seen = <String>{};
     bool changed = false;
     for (final LocalAudioDbEntry e in stored) {
-      final String? id = await resolveLocalAudioContentId(
-        e.copyWith(path: _resolve(e.path)),
-      );
+      final String? id = await resolveLocalAudioContentId(e);
       if (id != null && !seen.add(id)) {
         duplicates.add(e);
         changed = true;
@@ -175,7 +264,7 @@ class LocalAudioLibraryStore {
     if (!changed) return 0;
     await _writeStored(kept);
     for (final LocalAudioDbEntry d in duplicates) {
-      if (_isInternalCopyName(d.path)) await _deleteFiles(_resolve(d.path));
+      if (_isInternalCopy(d.path)) await _deleteFiles(d.path);
     }
     return duplicates.length;
   }
@@ -203,20 +292,11 @@ class LocalAudioLibraryStore {
     ]),
   );
 
-  static String _basenameAnySep(String path) {
-    final int cut = path.lastIndexOf('/') > path.lastIndexOf('\\')
-        ? path.lastIndexOf('/')
-        : path.lastIndexOf('\\');
-    return cut < 0 ? path : path.substring(cut + 1);
-  }
-
-  static bool _isInternalCopyName(String path) =>
-      path.isNotEmpty &&
-      _internalCopyNamePattern.hasMatch(_basenameAnySep(path));
-
-  String _resolve(String storedPath) => _isInternalCopyName(storedPath)
-      ? p.join(_databaseDirectory.path, _basenameAnySep(storedPath))
-      : storedPath;
+  /// [path] 是本存储自己拷进库目录的内部副本（删登记时连文件一起删）；库目录之外的是外部
+  /// 引用，只摘登记、不动文件。
+  bool _isInternalCopy(String path) =>
+      p.isWithin(_databaseDirectory.path, path) &&
+      kLocalAudioCopyDbName.hasMatch(p.basename(path));
 
   static Future<bool> _isSqliteFile(File file) async {
     if (!await file.exists()) return false;

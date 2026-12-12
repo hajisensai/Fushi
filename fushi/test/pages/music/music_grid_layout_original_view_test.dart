@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/test_music_host.dart';
 import '../../helpers/shell_layout.dart';
 import '../../helpers/test_platform_services.dart';
 
@@ -31,7 +33,7 @@ import '../../helpers/test_platform_services.dart';
 
 MusicTrackRow _track(String uid) => MusicTrackRow(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: 'Title $uid',
   isLossless: true,
   hasEmbeddedCover: false,
@@ -67,13 +69,13 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: _Backend.new),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
   );
 
   @override
-  MusicSession get musicSession => _session;
+  MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
 }
 
 Widget _app(ShellContentLayout layout, Widget home) => TranslationProvider(

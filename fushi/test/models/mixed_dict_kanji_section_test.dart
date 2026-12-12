@@ -96,7 +96,7 @@ void main() {
         kanjiHidden.isKanjiSectionEnabled(JapaneseLanguage.instance),
         isFalse,
       );
-      expect(kanjiHidden.isHidden(JapaneseLanguage.instance), isFalse);
+      expect(kanjiHidden.isTermHidden, isFalse);
     });
 
     test('纯 kanji 词典:仍是 hiddenLanguages', () {
@@ -245,7 +245,7 @@ void main() {
         (Dictionary d) => d.name == '現代新国語辞典',
       );
       expect(reloaded().isKanjiPartHidden, isTrue);
-      expect(reloaded().isHidden(JapaneseLanguage.instance), isFalse);
+      expect(reloaded().isTermHidden, isFalse);
 
       await repo.loadFromDb();
       expect(reloaded().isKanjiPartHidden, isTrue, reason: '必须写穿 DB');

@@ -3,9 +3,14 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_schema_music.dart';
 
+/// 本页与经入口行推入的子页（歌词设置页等）里的全部行 id。
 List<String> _allIds(SettingsDestination d) => <String>[
   for (final SettingsSection s in d.sections)
-    for (final SettingsItem i in s.items) i.id,
+    for (final SettingsItem i in s.items) ...<String>[
+      i.id,
+      if (i.subPage case final SettingsDestination Function() sub)
+        ..._allIds(sub()),
+    ],
 ];
 
 /// 反馈 983broef-P：音乐设置前三组没有分组标题（与视频 / 有声书不一致），且有一条

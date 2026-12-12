@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+
 /// `build_only` 出包不发布开关的不变式。
 ///
 /// 用途：正式版要先出候选包给人装了测，测过再发。没有这个开关时，
@@ -172,12 +174,15 @@ void main() {
       'Build signed iOS App Store IPA',
       'Upload signed TestFlight IPA artifact',
     ]) {
+      // 只认 if 的「选择」部分：步骤各自点名的前序依赖（!cancelled() /
+      // steps.<id>.outcome）不算签名门。
       expect(
-        RegExp(
-          '- name: ${RegExp.escape(step)}\\n\\s+'
-          "if: steps\\.signing\\.outputs\\.signed == 'true'",
-        ).hasMatch(desktop),
-        isTrue,
+        ciConditionSelection(
+          RegExp(
+            '- name: ${RegExp.escape(step)}\\n\\s+if: (.*)\\n',
+          ).firstMatch(desktop)?.group(1),
+        ),
+        contains("steps.signing.outputs.signed == 'true'"),
         reason: '「$step」必须挂签名门（signed），build_only 才会真跑签名链路',
       );
     }
@@ -206,13 +211,20 @@ void main() {
           'run 级 artifact 上传是 build_only 唯一的取包出口，删了这步 '
           'build_only 就退化成「跑一遍什么都拿不到」',
     );
-    final int at = release.indexOf(
-      '- name: Upload APK artifacts to workflow run',
-    );
+    // 2026-12-02：这步按 ci_step_independence 的规则 3 写 `success()`：它交给
+    // publish-android 下载发布，build job 里任何检查红了都不许交出去。它不按
+    // build_only / 发布开关挑：selection（去掉先后依赖后的条件）为空。publish 在
+    // 另一个 job，publish 失败 / 跳过时这份包照样在 run 页面上。
+    final CiStep upload = parseCiWorkflow('release.yml', release).jobs
+        .singleWhere((CiJob j) => j.id == 'build')
+        .sequence
+        .singleWhere(
+          (CiStep s) => s.name == 'Upload APK artifacts to workflow run',
+        );
     expect(
-      release.substring(at, at + 300),
-      contains('if: always()'),
-      reason: '这步必须无条件跑：它的价值恰恰在于「publish 失败/跳过时仍然拿得到包」',
+      ciConditionSelection(upload.condition),
+      isNull,
+      reason: '这步不能被 build_only / 发布开关摁掉：它的价值恰恰在于「publish 失败/跳过时仍然拿得到包」',
     );
 
     for (final String upload in <String>[

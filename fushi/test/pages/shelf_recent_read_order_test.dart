@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-777：继续阅读 hero 与书架「最近阅读」曾按 provider 列表序（=
 /// `getAllEpubBooks` 的 importedAt 倒序）当「最近访问序」用——刚读过的老书永远
@@ -182,11 +183,14 @@ void main() {
         chapterKeys: <String>['c1', 'c2'],
       );
       Map<String, int>? latest;
-      for (int i = 0; i < 100; i++) {
-        latest = container.read(bookLastReadAtProvider).valueOrNull;
-        if (latest?.containsKey('在线漫画') ?? false) break;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () {
+          latest = container.read(bookLastReadAtProvider).valueOrNull;
+          return latest?.containsKey('在线漫画') ?? false;
+        },
+        what: 'bookLastReadAtProvider includes the online manga',
+        interval: const Duration(milliseconds: 20),
+      );
       expect(latest, containsPair('书', 5));
       expect(latest!['在线漫画'], greaterThan(0));
       books.close();

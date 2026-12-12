@@ -15,11 +15,15 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi/src/mining/galgame_cover_lock.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
+
+/// 一次换封面落下的结果：落盘路径（本机绝对路径）与来源。
+typedef GalgameCoverWrite = ({String path, GalgameCoverOrigin origin});
 
 /// 某游戏的游玩聚合（[FushiDatabase.getGalgamePlayTotals] 的一行）。
 typedef GalgamePlayTotals = (
@@ -53,13 +57,14 @@ GalgameEntry galgameEntryFromRow(
   return GalgameEntry(
     id: row.id,
     name: row.name,
-    exePath: row.exePath,
-    workdir: row.workdir,
+    exePath: _localPathOf(row.exePath),
+    workdir: _localPathOf(row.workdir),
     launchArgs: row.launchArgs,
     upscalingMode: row.upscalingMode,
     japaneseLocaleMode: row.japaneseLocaleMode,
     language: row.language,
-    coverPath: (row.coverPath?.isEmpty ?? true) ? null : row.coverPath,
+    coverPath: _localCoverOf(row.coverPath),
+    coverOrigin: row.coverOrigin,
     addedAt: DateTime.fromMillisecondsSinceEpoch(row.addedAt),
     playStatus: GalgamePlayStatus.fromValue(row.playStatus),
     primarySource: row.primarySource,
@@ -73,25 +78,78 @@ GalgameEntry galgameEntryFromRow(
   );
 }
 
+/// 路径列读成视图模型的本机路径（空串 = 没有 / 本机解析不了）。
+String _localPathOf(StoredPath? stored) =>
+    rootRegistry.localPathOrEmpty(stored);
+
+/// 封面列读成视图模型的本机路径（null = 没有 / 本机解析不了）。
+String? _localCoverOf(StoredPath? stored) {
+  final String? local = rootRegistry.tryResolveNullable(stored);
+  return (local == null || local.isEmpty) ? null : local;
+}
+
+/// 写回一个路径列：视图模型里的值与 [current] 读出来的本机值一样（没改）时原样写回
+/// [current]，不经字符串绕一圈——本机解析不了的逻辑路径读出来是「没有」，绕一圈就被抹掉
+/// （BUG-5812）；改了才按新值换算。
+StoredPath? _keepUnchanged(
+  StoredPath? current,
+  String? local, {
+  required String? Function(StoredPath? stored) read,
+}) {
+  if (current != null && read(current) == local) return current;
+  return rootRegistry.toStoredNullable(local);
+}
+
+/// 视图模型里的封面与库里这一行的现值是同一张（本机解析不了的逻辑路径读出来是「没有」，
+/// 也按没变算，不抹掉它，BUG-5812 同理）。
+bool _coverUnchanged(GalgameRow? current, GalgameEntry entry) =>
+    current != null && _localCoverOf(current.coverPath) == entry.coverPath;
+
 /// 纯函数：视图模型 → 整行写入 companion。
+///
+/// [current] 是库里这一行的现值（新建为 null）：路径列没改时写回它原来的 `StoredPath`
+/// （[_keepUnchanged]）。
 ///
 /// **只写 `galgames` 自己的列**：合并后的元数据属于 `galgame_sources`，游玩聚合属于
 /// `galgame_sessions`，都不能从这里反写回去（否则一次列表覆写就把源快照抹平了）。
 /// `customDataJson` 全空时写 null 而不是 `{}`——空 map 与「没有覆盖」语义相同，
 /// 留 null 让 DB 里少一堆噪音。
-GalgamesCompanion galgamesCompanionFromEntry(GalgameEntry entry) {
+GalgamesCompanion galgamesCompanionFromEntry(
+  GalgameEntry entry, {
+  GalgameRow? current,
+}) {
   final String? customJson = entry.customData.isEmpty
       ? null
       : entry.customData.encode();
   return GalgamesCompanion.insert(
     id: entry.id,
     name: entry.name,
-    exePath: entry.exePath,
-    workdir: entry.workdir,
+    // 空串 = 没有（仅元数据的游戏没有 exe）：列是空串哨兵（`OptionalStoredPathConverter`），
+    // 写 null；`toStored` 不收空串。
+    exePath: _keepUnchanged(
+      current?.exePath,
+      entry.exePath,
+      read: _localPathOf,
+    ),
+    workdir: _keepUnchanged(
+      current?.workdir,
+      entry.workdir,
+      read: _localPathOf,
+    ),
     launchArgs: Value<String>(entry.launchArgs),
     upscalingMode: Value<String>(entry.upscalingMode),
     japaneseLocaleMode: Value<String>(entry.japaneseLocaleMode),
-    coverPath: Value<String?>(entry.coverPath),
+    // 封面指针与来源成对：视图模型里的封面没变（整行改别的列）时两列都不写，库里的值
+    // 原样留着；变了（新建行带着封面、测试夹具）才按视图模型成对写，没有封面就没有来源。
+    // 换封面的正路是 [GalgameRepository.replaceCover]，不经这里。
+    coverPath: _coverUnchanged(current, entry)
+        ? const Value<StoredPath?>.absent()
+        : Value<StoredPath?>(rootRegistry.toStoredNullable(entry.coverPath)),
+    coverOrigin: _coverUnchanged(current, entry)
+        ? const Value<GalgameCoverOrigin?>.absent()
+        : Value<GalgameCoverOrigin?>(
+            entry.coverPath == null ? null : entry.coverOrigin,
+          ),
     addedAt: entry.addedAt.millisecondsSinceEpoch,
     playStatus: Value<int>(entry.playStatus.value),
     primarySource: Value<String?>(entry.primarySource),
@@ -130,7 +188,7 @@ class GalgameRepository extends ChangeNotifier {
   /// 把刮削源给的横版图（VNDB 截图）下成该游戏的横版背景（v161 `item_images`，
   /// 游戏库系列色块铺在尾侧）。[replaceExisting] = 显式刮削（换条目就换背景）；
   /// false = 自动补齐，已有可用背景文件就不动。下载 / 解码失败只记日志（背景是
-  /// 锦上添花，不打断刮削落库）。
+  /// 锦上添花，不打断刮削落库）。用户亲手选的背景一律保留（v187 段 8 来源锁）。
   Future<void> applyScrapedBackdrop(
     String gameId,
     String url, {
@@ -143,13 +201,13 @@ class GalgameRepository extends ChangeNotifier {
         gameId,
       )) {
         if (row.kind == MediaImageKind.backdrop.dbValue &&
-            await File(row.path).exists()) {
+            await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
           return;
         }
       }
     }
     try {
-      await _itemStore.setImageFromUrl(
+      await _itemStore.writeScrapedImageFromUrl(
         ItemScrapeKey(MediaKind.game, gameId),
         MediaImageKind.backdrop,
         url,
@@ -225,7 +283,9 @@ class GalgameRepository extends ChangeNotifier {
     };
     final List<String> removed = <String>[];
     await _db.transaction(() async {
+      final Map<String, GalgameRow> current = <String, GalgameRow>{};
       for (final GalgameRow row in await _db.getAllGalgames()) {
+        current[row.id] = row;
         if (!keep.contains(row.id)) {
           await _db.deleteGalgame(
             row.id,
@@ -235,7 +295,9 @@ class GalgameRepository extends ChangeNotifier {
         }
       }
       for (final GalgameEntry game in next) {
-        await _db.upsertGalgame(galgamesCompanionFromEntry(game));
+        await _db.upsertGalgame(
+          galgamesCompanionFromEntry(game, current: current[game.id]),
+        );
       }
     });
     // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后逐条清理
@@ -244,7 +306,6 @@ class GalgameRepository extends ChangeNotifier {
     for (final String id in removed) {
       await _db.removeEntryFromAllCollections(MediaKind.game, id);
     }
-    if (removed.isNotEmpty) await _reclaimItemImages();
     await load();
   }
 
@@ -253,7 +314,12 @@ class GalgameRepository extends ChangeNotifier {
     if (added.isEmpty) return;
     await _db.transaction(() async {
       for (final GalgameEntry game in added) {
-        await _db.upsertGalgame(galgamesCompanionFromEntry(game));
+        await _db.upsertGalgame(
+          galgamesCompanionFromEntry(
+            game,
+            current: await _db.getGalgame(game.id),
+          ),
+        );
       }
     });
     await load();
@@ -261,7 +327,14 @@ class GalgameRepository extends ChangeNotifier {
 
   /// 整行覆盖一条（详情页改显示名 / exe 路径 / 工作目录 / 覆盖层）。
   Future<void> updateEntry(GalgameEntry entry) async {
-    await _db.upsertGalgame(galgamesCompanionFromEntry(entry));
+    await _db.transaction(() async {
+      await _db.upsertGalgame(
+        galgamesCompanionFromEntry(
+          entry,
+          current: await _db.getGalgame(entry.id),
+        ),
+      );
+    });
     await load();
   }
 
@@ -276,14 +349,8 @@ class GalgameRepository extends ChangeNotifier {
   Future<void> remove(String id) async {
     await _db.deleteGalgame(id, sessionTitle: byId(id)?.displayName);
     await _db.removeEntryFromAllCollections(MediaKind.game, id);
-    await _reclaimItemImages();
     await load();
   }
-
-  /// v155：游戏的横版背景 / logo 行已随 [FushiDatabase.deleteGalgame] 同事务删，
-  /// 文件在这里回收（只删不再被任何 item_images 行引用的；失败只记日志）。
-  /// [itemImagesDirectory] 是测试接缝（缺省生产目录）。
-  Future<void> _reclaimItemImages() => _itemStore.reclaimUnreferencedFiles();
 
   /// 只改游玩状态。
   ///
@@ -311,13 +378,27 @@ class GalgameRepository extends ChangeNotifier {
     await setCustomData(id, game.customData.copyWith(nsfw: nsfw));
   }
 
-  /// 只改本地封面路径（null / 空串 = 回落默认手柄图标）。
-  Future<void> setCoverPath(String id, String? path) async {
-    await _db.setGalgameCoverPath(
-      id,
-      (path == null || path.isEmpty) ? null : path,
-    );
-    await load();
+  /// 换封面的唯一入口：在该游戏的封面锁（[GalgameCoverLock]）里先跑 [write] 把新图落到
+  /// `game_covers/<id>.<ext>`，再把指针与来源成对写进库（[FushiDatabase.setGalgameCover]）。
+  /// [write] 返回 null（没找到 / 下载失败）或期间条目被删时什么都不写，返回 null。
+  Future<GalgameCoverWrite?> replaceCover(
+    String id,
+    Future<GalgameCoverWrite?> Function() write,
+  ) async {
+    final GalgameCoverWrite? written = await GalgameCoverLock.run(id, () async {
+      // 期间用户可能已删掉这条：行不在就是空操作。
+      if (byId(id) == null) return null;
+      final GalgameCoverWrite? cover = await write();
+      if (cover == null || byId(id) == null) return null;
+      await _db.setGalgameCover(
+        id,
+        path: rootRegistry.toStored(cover.path),
+        origin: cover.origin,
+      );
+      return cover;
+    });
+    if (written != null) await load();
+    return written;
   }
 
   /// 只改该游戏的窗口超分档位（`auto` / `installed_only` / `off`；空串 = 未设置，

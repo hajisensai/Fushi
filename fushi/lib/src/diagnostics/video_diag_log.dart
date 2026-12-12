@@ -441,6 +441,31 @@ abstract final class VideoDiagCategory {
 
   /// 内存策略（小内存模式、imageCache 预算、词典三级缓存预算）。
   static const String memory = 'memory';
+
+  /// 漫画 OCR 计时（整卷任务排队 / 逐页间隔 / 改道等待 / 阅读器热替换与缓存快照 /
+  /// 直读识别队列，拍板台 CL9cgrzfJ1，`manga_ocr_diag.dart`）。
+  static const String mangaOcr = 'mangaocr';
+
+  /// 全部类别的唯一登记表：类别 → 能否原样进反馈附件。
+  ///
+  /// `true` 的类别每行只含毫秒数、计数、页号与平台参数，反馈日志
+  /// （`feedback_video_diag_log.dart`）原样收录；`false` 的带用户内容（查词词条、
+  /// libmpv 转写的文件路径 / 流 URL），只走设置里的整份导出。新增类别必须在这里
+  /// 登记（守卫：`test/diagnostics/manga_ocr_diag_test.dart` 的「类别登记表」组），
+  /// 否则它的行永远进不了反馈附件——用户开着诊断复现完提交反馈，那一段却是空的
+  /// （CL9cgrzfJ1 的起因）。
+  static const Map<String, bool> feedbackSafe = <String, bool>{
+    session: true,
+    video: true,
+    mpv: false,
+    mpvStats: true,
+    frame: true,
+    lookup: false,
+    popup: false,
+    warmSlot: true,
+    memory: true,
+    mangaOcr: true,
+  };
 }
 
 /// 埋点统一入口：`videoDiag(VideoDiagCategory.lookup, VideoDiagLevel.v, '...')`。

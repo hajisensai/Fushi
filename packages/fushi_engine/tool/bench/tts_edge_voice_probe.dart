@@ -1,5 +1,5 @@
 /// 逐个声音向微软 Edge 朗读接口请求一句，报告成功 / 失败与耗时（判断某个声音在
-/// 免费接口上能不能用）。用法：dart run tool/bench/tts_edge_voice_probe.dart v1 v2 ...
+/// 免费接口上能不能用）。用法：dart tool/bench/tts_edge_voice_probe.dart v1 v2 ...
 library;
 
 import 'dart:io';

@@ -22,7 +22,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
 
-/// 自动备份第四期 A：设备经互联复制到服务端的定时还原点（`<数据目录>/interconnect/sync-data/fushi-data/
+/// 自动备份第四期 A：设备经互联复制到服务端的定时还原点（`<数据目录>/support/sync-data/fushi-data/
 /// __backups__/<设备键>/<id>/`）的 admin 端点：按设备列出、下载 zip、删一份 / 删一台；网络来的名字（含编码过的
 /// `..` / `/`）在动盘前拒掉，收件箱之外的东西一个不碰。互联服务不起（host 没 start），同步根按
 /// [serverInterconnectSyncRoot] 的兜底规则算。
@@ -74,7 +74,7 @@ void main() {
         startedAt: DateTime.now(),
       ),
     );
-    syncRoot = p.join(dataDir, 'interconnect', 'sync-data', 'fushi-data');
+    syncRoot = p.join(dataDir, 'support', 'sync-data', 'fushi-data');
     expect(serverInterconnectSyncRoot(paths), syncRoot);
   });
 
@@ -155,7 +155,7 @@ void main() {
 
     final r = await call('GET', 'device-backups');
     expect(r.status, 200);
-    expect(r.json['root'], 'interconnect/sync-data/fushi-data/__backups__');
+    expect(r.json['root'], 'support/sync-data/fushi-data/__backups__');
     expect(
       jsonEncode(r.json),
       isNot(contains(tmp.path.replaceAll(r'\', r'\\'))),

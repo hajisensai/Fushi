@@ -141,6 +141,7 @@ Future<Uint8List> buildAudiobookEpubBytes({
     final File epub = await CuesToEpub.convert(
       title: title,
       cues: cues,
+      audioFiles: const <AudioFileChapterSource>[],
       outputPath: outPath,
     );
     return await epub.readAsBytes();

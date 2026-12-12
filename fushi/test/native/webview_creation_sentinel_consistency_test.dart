@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-904 跨文件字面量一致守卫：WebView2 实例创建失败的 sentinel。
 ///
 /// `flutter_inappwebview_windows` fork 在 native 实例创建失败时，经 onReceivedError
@@ -19,15 +21,9 @@ void main() {
     return f.readAsStringSync().replaceAll('\r\n', '\n');
   }
 
-  /// 从源码里抽出 `const String <name> = '<literal>';` 的字面量值。
-  String extractConstString(String src, String constName) {
-    final RegExp re = RegExp(
-      r'const\s+String\s+' + RegExp.escape(constName) + r"\s*=\s*'([^']*)'",
-    );
-    final Match? m = re.firstMatch(src);
-    expect(m, isNotNull, reason: '未找到常量定义：$constName');
-    return m!.group(1)!;
-  }
+  /// 按语法树取 `const String <name> = '<literal>';` 的字面量值（注释掉的诱饵不算）。
+  String extractConstString(String src, String constName) =>
+      stringValue(DartSource(src).initializer(constName));
 
   test('reader 与 fork 的 WebView 创建失败 sentinel 字面量必须一致', () {
     final String readerSrc = read(

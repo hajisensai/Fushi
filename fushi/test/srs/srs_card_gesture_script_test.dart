@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
+import 'package:fushi/src/srs/srs_card_translation_blur.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart';
 
 import '../helpers/node_runtime.dart';
@@ -73,10 +74,17 @@ window.fushiSelection = {
   selectText(x, y, max, hover){ selects.push([x, y]); },
   getCharacterAtPoint(x, y){ return textAt && textAt(x, y) ? {} : null; },
 };
-function fire(type, ev){ (listeners[type] || []).forEach(f => f(ev)); }
+// 真实输入派发的事件都可信；untrusted = true 时模拟模板脚本合成的事件（BUG-5952）。
+let untrusted = false;
+function fire(type, ev){ ev.isTrusted = !untrusted; (listeners[type] || []).forEach(f => f(ev)); }
 function touch(type, x, y, target){
-  const t = {clientX: x, clientY: y};
+  const t = {identifier: 0, clientX: x, clientY: y};
   fire(type, {target: target || hitEl, touches: type === 'touchend' ? [] : [t], changedTouches: [t]});
+}
+// 多触点：touches 是当前全部触点，changed 是这一次事件变化的那些（identifier, x, y）。
+function multi(type, touches, changed){
+  const mk = a => ({identifier: a[0], clientX: a[1], clientY: a[2]});
+  fire(type, {target: hitEl, touches: touches.map(mk), changedTouches: changed.map(mk)});
 }
 function mouse(type, x, y){ fire(type, {pointerType: 'mouse', button: 0, clientX: x, clientY: y, target: hitEl}); }
 function tapTouch(x, y){ touch('touchstart', x, y); advance(40); touch('touchend', x, y); }
@@ -162,6 +170,52 @@ selection = 'abc';
 tapTouch(70, 80);
 assert.deepEqual(sent, [], '拖选出选区时不算点空白');
 ''');
+    });
+
+    test('墨水屏滞留幽灵触点（反馈 EETUnwU_ga）：真实单指轻点照常报 tap', () async {
+      await runJs(r'''
+gestures();
+// 幽灵触点 9：落下后永不 touchend，也不 touchcancel，不动。
+multi('touchstart', [[9, 300, 300]], [[9, 300, 300]]);
+for (let i = 0; i < 3; i++) {
+  sent.length = 0;
+  multi('touchstart', [[9, 300, 300], [0, 20, 30]], [[0, 20, 30]]);
+  advance(40);
+  multi('touchend', [[9, 300, 300]], [[0, 20, 30]]);
+  assert.deepEqual(sent, [{t: 'tap', x: 20, y: 30, vw: 400, vh: 800}], '第 ' + i + ' 下');
+}
+// 点词同理：走取词，不是点空白。
+sent.length = 0;
+textAt = () => true;
+multi('touchstart', [[9, 300, 300], [0, 50, 60]], [[0, 50, 60]]);
+advance(40);
+multi('touchend', [[9, 300, 300]], [[0, 50, 60]]);
+assert.deepEqual(sent, []);
+assert.deepEqual(selects, [[50, 60]]);
+''');
+    });
+
+    test('真双指（捏合）仍作废：两根都动过就不报 tap', () async {
+      await runJs(r'''
+gestures();
+multi('touchstart', [[1, 100, 100]], [[1, 100, 100]]);
+multi('touchstart', [[1, 100, 100], [2, 200, 200]], [[2, 200, 200]]);
+advance(16);
+multi('touchmove', [[1, 80, 80], [2, 220, 220]], [[1, 80, 80], [2, 220, 220]]);
+advance(16);
+multi('touchend', [[1, 80, 80]], [[2, 220, 220]]);
+multi('touchend', [], [[1, 80, 80]]);
+assert.deepEqual(sent, []);
+''');
+    });
+
+    test('脚本里不再有按总触点数判单指的闸门', () {
+      for (final String script in <String>[
+        kSrsCardLookupScript,
+        kSrsCardTranslationBlurScript,
+      ]) {
+        expect(script, isNot(contains('touches.length !== 1')));
+      }
     });
 
     test('取词关掉时点空白照报（与原生卡面一致）；弹窗开着时不报', () async {
@@ -313,12 +367,29 @@ assert.deepEqual(kinds(), ['drag', 'cancel']);
 ''');
     });
 
+    test('模板脚本合成的 touch / pointer / mouse 事件不报手势、不取词（BUG-5952）', () async {
+      await runJs(r'''
+gestures({swipeX: true, doubleTap: false});
+untrusted = true;
+swipe(300, 400, -160, 6);
+tapTouch(10, 10);
+tapMouse(10, 10);
+window.__fushiSrsLookup.hover = true;
+fire('mousemove', {clientX: 5, clientY: 5, shiftKey: true, target: hitEl});
+assert.deepEqual(sent, [], '合成的横滑 / 点按都不能变成评分 / 翻面');
+assert.deepEqual(selects, [], '也不取词');
+untrusted = false;
+swipe(300, 400, -160, 6);
+assert.equal(kinds()[kinds().length - 1], 'release', '真实横滑照常');
+''');
+    });
+
     test('第二根手指 / 系统取消：作废，不触发', () async {
       await runJs(r'''
 gestures({swipeX: true});
 touch('touchstart', 300, 400);
 advance(16); touch('touchmove', 240, 400); frame();
-fire('touchstart', {target: hitEl, touches: [{clientX: 1, clientY: 1}, {clientX: 2, clientY: 2}], changedTouches: []});
+multi('touchstart', [[0, 240, 400], [2, 2, 2]], [[2, 2, 2]]);
 touch('touchend', 100, 400);
 assert.deepEqual(kinds(), ['drag', 'cancel']);
 ''');

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -14,7 +15,7 @@ void main() {
   });
 
   tearDown(() async {
-    serverLanguage = ServerConfig.defaultLanguage;
+    outputLanguage = ServerConfig.defaultLanguage;
     await dir.delete(recursive: true);
   });
 
@@ -32,12 +33,12 @@ void main() {
       );
 
   test('tr 按当前语言二选一；不认识的语言回落英文', () {
-    serverLanguage = 'zh';
+    outputLanguage = 'zh';
     expect(tr('中', 'en'), '中');
-    serverLanguage = ' EN ';
+    outputLanguage = ' EN ';
     expect(tr('中', 'en'), 'en');
-    serverLanguage = 'fr';
-    expect(serverLanguage, ServerConfig.languageEnglish);
+    outputLanguage = 'fr';
+    expect(outputLanguage, ServerConfig.languageEnglish);
   });
 
   test('没有配置文件 → 默认英文', () {
@@ -62,14 +63,14 @@ void main() {
     expect(
       resolve(
         const <String>[],
-        env: <String, String>{kServerLanguageEnv: 'en'},
+        env: <String, String>{kOutputLanguageEnv: 'en'},
       ),
       'en',
     );
     expect(
       resolve(
         const <String>[],
-        env: <String, String>{kServerLanguageEnv: 'xx'},
+        env: <String, String>{kOutputLanguageEnv: 'xx'},
       ),
       'zh',
     );
@@ -104,7 +105,7 @@ void main() {
     expect(code, 0);
     final ServerConfig c = await ServerConfig.load(File(cfg));
     expect(c.language, ServerConfig.languageChinese);
-    expect(serverLanguage, ServerConfig.languageChinese);
+    expect(outputLanguage, ServerConfig.languageChinese);
     expect(resolve(<String>['--config', cfg, 'status']), 'zh');
   });
 

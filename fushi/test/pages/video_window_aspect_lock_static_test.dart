@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/pref_defaults.dart';
+
 import 'video_fushi_page_source_corpus.dart';
 
 void main() {
@@ -19,7 +21,7 @@ void main() {
       expect(
         source,
         contains(
-          '_lockWindowAspectRatio = appModel.videoLockWindowAspectRatio',
+          '_lockWindowAspectRatio = appModel.prefsRepo.videoLockWindowAspectRatio',
         ),
       );
       expect(source, contains('_syncWindowAspectRatioLock'));
@@ -32,23 +34,15 @@ void main() {
   );
 
   test('video aspect-ratio lock preference defaults off (regression)', () {
-    final String appModel = File(
-      'lib/src/models/app_model.dart',
-    ).readAsStringSync();
     final String prefs = File(
       'lib/src/models/preferences_repository.dart',
     ).readAsStringSync();
 
-    expect(appModel, contains('bool get videoLockWindowAspectRatio'));
-    expect(appModel, contains('setVideoLockWindowAspectRatio'));
+    expect(prefs, contains('bool get videoLockWindowAspectRatio'));
+    expect(prefs, contains('setVideoLockWindowAspectRatio'));
     expect(prefs, contains("'video_lock_window_aspect_ratio'"));
     // 回归：默认不主动锁窗口比例，用户没要求时别把 app 窗口贴成视频尺寸。
-    expect(
-      prefs,
-      contains(
-        "getPref('video_lock_window_aspect_ratio', defaultValue: false)",
-      ),
-    );
+    expect(emptyPrefsView().videoLockWindowAspectRatio, isFalse);
   });
 
   // TODO-122 -> TODO-152 子B：窗口模式无 letterbox/pillarbox 黑边的诉求升级为可配的

@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
@@ -65,7 +66,7 @@ class _QueuedAppModel extends AppModel {
   _QueuedAppModel() : super(testPlatformServices());
 
   @override
-  DiscoveryDownloadQueue get discoveryDownloadQueue => _queue;
+  DiscoveryHost createDiscoveryHost() => _QueuedDiscovery(this);
 
   late final DiscoveryDownloadQueue _queue = DiscoveryDownloadQueue(
     resolvePayload: (DiscoveryResourceItem item) =>
@@ -73,6 +74,15 @@ class _QueuedAppModel extends AppModel {
     importer: (DiscoveryDownloadTask task, File file) async =>
         const DiscoveryImportOutcome(),
   );
+}
+
+class _QueuedDiscovery extends DiscoveryHost {
+  _QueuedDiscovery(this._owner) : super(_owner);
+
+  final _QueuedAppModel _owner;
+
+  @override
+  DiscoveryDownloadQueue get discoveryDownloadQueue => _owner._queue;
 }
 
 void main() {
@@ -270,11 +280,14 @@ void main() {
     ).readAsStringSync();
 
     // 库页必须跟着下载队列刷新，否则占位卡不会随进度更新/消失。
-    expect(page.contains('discoveryDownloadQueue.addListener'), isTrue);
+    // 经 StateResourceScope 的 listenTo 登记（BUG-5604）：dispose 与挂载失败共用
+    // 一份撤销，页面销毁后队列不再持有回调。
     expect(
-      page.contains('discoveryDownloadQueue.removeListener'),
+      RegExp(
+        r'listenTo\(\s*EngineListenable\(\s*_appModel\.discoveryHost\.discoveryDownloadQueue\s*\),\s*_refresh,',
+      ).hasMatch(page),
       isTrue,
-      reason: '监听必须解绑，否则页面销毁后队列还持有回调',
+      reason: '监听必须登记解绑，否则页面销毁后队列还持有回调',
     );
 
     // 占位路径绝不能碰写库原语 —— 那正是本条刻意避开的设计。
@@ -338,7 +351,7 @@ void main() {
 
     /// 真入队一条游戏下载（走 [DiscoveryDownloadQueue.enqueue]，不是伪造 tasks）。
     void enqueueGame(_QueuedAppModel appModel, String title) {
-      final bool added = appModel.discoveryDownloadQueue.enqueue(
+      final bool added = appModel.discoveryHost.discoveryDownloadQueue.enqueue(
         _item(title: title),
         destinationDir: tmpDir.path,
       );

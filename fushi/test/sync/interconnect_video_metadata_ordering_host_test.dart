@@ -143,7 +143,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(stem),
           title: Value<String>(stem),
-          videoPath: Value<String>('D:/Shows/Show/$stem.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('D:/Shows/Show/$stem.mkv'),
+          ),
           sourceId: Value<int?>(sourceId),
         ),
       );

@@ -127,6 +127,9 @@ foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})
     COMPONENT Runtime)
 endforeach(bundled_library)
 
+# ONNX Runtime（dart:ffi 后端 fushi_asr_onnx_ffi 的运行时；见该文件头）。
+include("${CMAKE_CURRENT_SOURCE_DIR}/onnxruntime.cmake")
+
 # Install the fushidicts shared library into the bundle lib dir.
 if(TARGET fushi_lookup_card)
   install(TARGETS fushi_lookup_card RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"

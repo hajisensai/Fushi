@@ -116,10 +116,7 @@ void main() {
         greaterThanOrEqualTo(0),
         reason: '两条截图快捷键必须仍汇到同一个 _saveScreenshot',
       );
-      final int end = page.indexOf(
-        'String _screenshotSourcePathOrTitle()',
-        start,
-      );
+      final int end = page.indexOf('String _screenshotSourceOf({', start);
       expect(end, greaterThan(start), reason: '_saveScreenshot 后续方法边界应稳定可截取');
       body = page.substring(start, end);
     });

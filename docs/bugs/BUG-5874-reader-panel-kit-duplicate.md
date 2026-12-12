@@ -1,0 +1,11 @@
+## BUG-5874 · reader-panel-kit-duplicate
+- **报告**：2026-12-06（架构重构第 6 批 o2-tail 流，PR #4922，任务第 ④ 条）
+- **真实性**：✅ 真（结构重复，非用户可见错误）。阅读器面板有两份同名组件 kit：`fushi/lib/src/reader/reader_panel_kit.dart`（757 行，9 个 lib 文件引用：有声书快捷设置、漫画设置、视频章节面板 / M3E 面板主题、音乐字幕动作 / 统一搜索、PDF 搜索、阅读器导航、`reader_panel_skin.dart`）与 `fushi/lib/src/reader/reader_panel_chrome_kit.dart`（879 行，10 个 lib 文件引用）。同名类 `ReaderPanelCard`、`ReaderPanelTab(s)`、`ReaderPanelProgress`、`ReaderPanelHeader`、`ReaderPanelSectionLabel`、`ReaderQuoteCard`、`ReaderPanelEmpty` 两边各一份，API 与外观都不同：
+  - `ReaderPanelTabs`：旧 kit 吃 `TabController`；chrome kit 是按值的泛型 `ReaderPanelTabs<T>`（`value` / `onChanged`）。
+  - `ReaderPanelHeader`：旧 kit 版在 lib 里无调用方（疑似死代码）；chrome kit 版带图标徽章（`ReaderPanelIconBadge` + `ReaderCookieBorder`）。
+  - `ReaderPanelCard` / `ReaderQuoteCard` / `ReaderPanelEmpty` / `ReaderPanelSectionLabel`：两边底色、圆角、留白、引用条（旧 kit `_QuoteRailPainter` 波浪条）、空状态排法不同。
+  - `ReaderPanelProgress`：旧 kit 带静态波浪 `ReaderStaticWavyPainter`；chrome kit 是细线 + 两套设计系统分支。
+  - 只在一边有的：旧 kit `ReaderShapeBadge` / `ReaderBadgeShape` / `readerHighlightSpans` / `readerPanelCardColor`；chrome kit `readerPanelStagger` / `ReaderPanelListItem` / `ReaderStatNumber`。
+- **[x] ① 已修复**（2026-12-06 拍板 `design-reader-panel-kit-merge` 选 a，以 `reader_panel_chrome_kit.dart` 为准；PR 见分支 `arch/b7-reader-panel-kit`）：每个同名组件只留 chrome kit 一份；旧 kit 独有的 `ReaderShapeBadge` / `ReaderBadgeShape` / `readerBadgeShapeBorder` / `readerHighlightSpans` 搬进 chrome kit，`ReaderPanelIconBadge` 改为 `ReaderShapeBadge` 的 9 瓣饼干预设（删掉自绘 `ReaderCookieBorder`，统一走官方 `MaterialShapes`）；`ReaderQuoteCard` 合一（chrome 外观 + 旧 kit 的上标、命中高亮 `highlight`、动作行 `actions`、FushiFocusRoot 焦点登记、Apple 无涟漪、墨水屏描边，色条不再用 `IntrinsicHeight`）；`ReaderPanelTabs` 只剩按值版（加 `showIcons`），用 `TabController` 的导航侧板 / 漫画设置改成 `ListenableBuilder` 映射 `controller.index`；`ReaderPanelSectionLabel.trailing` 统一为 Widget（带默认计数字样）；旧 kit 8 个调用页全部迁移，`reader_panel_kit.dart` 删除；`ReaderPanelSkin` 删去只供旧 kit 用的 `raisedCardColor` / `kitHeaderTitleStyle`。
+- **[x] ② 已加自动化测试**：`fushi/test/reader/reader_panel_kit_single_source_guard_test.dart`（旧文件不许复活；chrome kit 的公开组件 / 顶层函数在 `lib/` 别处不许同名再声明；`lib/src/reader/` 下同名公开类型只许一份），`reader_panel_kit_test.dart` 补形状徽标两套设计系统、引文卡上标 / 高亮 / 动作行用例，`reader_nav_redesign_test.dart` 改测按值页签与 `TabController` 同步。
+- **备注**：o2-tail 流任务第 ④ 条登记，交拍板。

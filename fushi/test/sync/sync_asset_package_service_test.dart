@@ -384,26 +384,29 @@ void main() {
       await sourceDb.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: 'ttu-42',
-          audioRoot: Value(sourceAudio.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
           alignmentFormat: 'srt',
-          alignmentPath: alignment.path,
+          alignmentPath: rootRegistry.toStored(alignment.path),
           healthKindRaw: const Value('healthy'),
           matchRatePct: const Value(98),
           healthMeasuredAt: Value(DateTime.utc(2026, 6)),
           healthReason: const Value('ok'),
-          followAudio: const Value(true),
         ),
       );
       await sourceDb.upsertSrtBook(
         SrtBooksCompanion.insert(
-          uid: 'srt-42',
+          uid: 'srtbook_epub_ttu-42',
           title: 'Standalone',
           author: const Value('Author'),
-          audioRoot: Value(sourceAudio.path),
-          audioPathsJson: Value(jsonEncode(<String>[track.path])),
-          srtPath: alignment.path,
-          coverPath: Value(cover.path),
+          audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+          audioPathsJson: Value<List<StoredPath>?>(
+            rootRegistry.toStoredAll(<String>[track.path]),
+          ),
+          srtPath: rootRegistry.toStored(alignment.path),
+          coverPath: Value(rootRegistry.toStored(cover.path)),
           importedAt: 1234,
           bookKey: const Value('ttu-42'),
         ),
@@ -424,7 +427,7 @@ void main() {
       final File package = await SyncAssetPackageService(db: sourceDb)
           .exportAudioDatabasePackage(
             bookKey: 'ttu-42',
-            srtBookUid: 'srt-42',
+            srtBookUid: 'srtbook_epub_ttu-42',
             outputFile: File(p.join(temp.path, 'audio.hibiki-audio-db.zip')),
           );
 
@@ -440,15 +443,21 @@ void main() {
         'ttu-42',
       ))!;
       expect(
-        audiobook.alignmentPath,
+        rootRegistry.resolveNullable(audiobook.alignmentPath),
         p.join(targetAudio.path, 'ttu-42', 'align.srt'),
       );
-      expect(audiobook.audioRoot, p.join(targetAudio.path, 'ttu-42'));
-      expect(jsonDecode(audiobook.audioPathsJson!) as List<dynamic>, <String>[
-        p.join(targetAudio.path, 'ttu-42', 'track01.m4b'),
-      ]);
       expect(
-        await File(audiobook.alignmentPath).readAsString(),
+        rootRegistry.resolveNullable(audiobook.audioRoot),
+        p.join(targetAudio.path, 'ttu-42'),
+      );
+      expect(
+        rootRegistry.localPathsOrEmpty(audiobook.audioPathsJson!),
+        <String>[p.join(targetAudio.path, 'ttu-42', 'track01.m4b')],
+      );
+      expect(
+        await File(
+          rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
+        ).readAsString(),
         contains('hello'),
       );
       expect(
@@ -463,9 +472,17 @@ void main() {
       expect(cues.single.chapterHref, 'chapter.xhtml');
       expect(cues.single.cueText, 'hello');
 
-      final SrtBookRow srt = (await targetDb.getSrtBookByUid('srt-42'))!;
-      expect(srt.srtPath, p.join(targetAudio.path, 'ttu-42', 'align.srt'));
-      expect(srt.coverPath, p.join(targetAudio.path, 'ttu-42', 'cover.jpg'));
+      final SrtBookRow srt = (await targetDb.getSrtBookByUid(
+        'srtbook_epub_ttu-42',
+      ))!;
+      expect(
+        rootRegistry.resolveNullable(srt.srtPath),
+        p.join(targetAudio.path, 'ttu-42', 'align.srt'),
+      );
+      expect(
+        rootRegistry.resolveNullable(srt.coverPath),
+        p.join(targetAudio.path, 'ttu-42', 'cover.jpg'),
+      );
     });
 
     test(
@@ -499,10 +516,12 @@ void main() {
             uid: 'srt-standalone-1',
             title: 'Standalone SRT',
             author: const Value('Voice Author'),
-            audioRoot: Value(sourceAudio.path),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
-            srtPath: subs.path,
-            coverPath: Value(cover.path),
+            audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
+            srtPath: rootRegistry.toStored(subs.path),
+            coverPath: Value(rootRegistry.toStored(cover.path)),
             importedAt: 4242,
             bookKey: const Value(''),
           ),
@@ -566,14 +585,14 @@ void main() {
         expect(srt.title, 'Standalone SRT');
         // 持久目录键 = uid。
         expect(
-          srt.srtPath,
+          rootRegistry.resolveNullable(srt.srtPath),
           p.join(targetAudio.path, 'srt-standalone-1', 'subs.srt'),
         );
         expect(
-          srt.coverPath,
+          rootRegistry.resolveNullable(srt.coverPath),
           p.join(targetAudio.path, 'srt-standalone-1', 'cover.png'),
         );
-        expect(jsonDecode(srt.audioPathsJson!) as List<dynamic>, <String>[
+        expect(rootRegistry.localPathsOrEmpty(srt.audioPathsJson!), <String>[
           p.join(targetAudio.path, 'srt-standalone-1', 'voice.mp3'),
         ]);
         expect(
@@ -628,19 +647,23 @@ void main() {
         await sourceDb.upsertAudiobook(
           AudiobooksCompanion.insert(
             bookKey: 'ttu-big',
-            audioRoot: Value(sourceAudio.path),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
+            audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
             alignmentFormat: 'srt',
-            alignmentPath: alignment.path,
+            alignmentPath: rootRegistry.toStored(alignment.path),
           ),
         );
         await sourceDb.upsertSrtBook(
           SrtBooksCompanion.insert(
-            uid: 'srt-big',
+            uid: 'srtbook_epub_ttu-big',
             title: 'Big',
-            audioRoot: Value(sourceAudio.path),
-            audioPathsJson: Value(jsonEncode(<String>[track.path])),
-            srtPath: alignment.path,
+            audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
+            srtPath: rootRegistry.toStored(alignment.path),
             importedAt: 1,
             bookKey: const Value('ttu-big'),
           ),
@@ -661,7 +684,7 @@ void main() {
         final File package = await SyncAssetPackageService(db: sourceDb)
             .exportAudioDatabasePackage(
               bookKey: 'ttu-big',
-              srtBookUid: 'srt-big',
+              srtBookUid: 'srtbook_epub_ttu-big',
               outputFile: File(p.join(temp.path, 'big.hibiki-audio-db.zip')),
             );
 
@@ -713,9 +736,11 @@ void main() {
             SrtBooksCompanion.insert(
               uid: 'srt-ok',
               title: 'T',
-              audioRoot: Value(sourceAudio.path),
-              audioPathsJson: Value(jsonEncode(<String>[track.path])),
-              srtPath: subs.path,
+              audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+              audioPathsJson: Value<List<StoredPath>?>(
+                rootRegistry.toStoredAll(<String>[track.path]),
+              ),
+              srtPath: rootRegistry.toStored(subs.path),
               importedAt: 1,
               bookKey: const Value(''),
             ),
@@ -767,19 +792,23 @@ void main() {
           await sourceDb.upsertAudiobook(
             AudiobooksCompanion.insert(
               bookKey: 'key-ok',
-              audioRoot: Value(sourceAudio.path),
-              audioPathsJson: Value(jsonEncode(<String>[track.path])),
+              audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+              audioPathsJson: Value<List<StoredPath>?>(
+                rootRegistry.toStoredAll(<String>[track.path]),
+              ),
               alignmentFormat: 'srt',
-              alignmentPath: alignment.path,
+              alignmentPath: rootRegistry.toStored(alignment.path),
             ),
           );
           await sourceDb.upsertSrtBook(
             SrtBooksCompanion.insert(
-              uid: 'srt-key-ok',
+              uid: 'srtbook_epub_key-ok',
               title: 'T',
-              audioRoot: Value(sourceAudio.path),
-              audioPathsJson: Value(jsonEncode(<String>[track.path])),
-              srtPath: alignment.path,
+              audioRoot: Value(rootRegistry.toStored(sourceAudio.path)),
+              audioPathsJson: Value<List<StoredPath>?>(
+                rootRegistry.toStoredAll(<String>[track.path]),
+              ),
+              srtPath: rootRegistry.toStored(alignment.path),
               importedAt: 1,
               bookKey: const Value('key-ok'),
             ),
@@ -787,7 +816,7 @@ void main() {
           final File clean = await SyncAssetPackageService(db: sourceDb)
               .exportAudioDatabasePackage(
                 bookKey: 'key-ok',
-                srtBookUid: 'srt-key-ok',
+                srtBookUid: 'srtbook_epub_key-ok',
                 outputFile: File(p.join(temp.path, 'clean.zip')),
               );
           final File evilPackage = _rewriteManifest(

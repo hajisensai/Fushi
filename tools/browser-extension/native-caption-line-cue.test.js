@@ -170,6 +170,7 @@ function loadWorld(dom, hit) {
     fushiSelection: selection,
   };
   sandbox.window.window = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   // manifest content_scripts 的真实相对顺序（同一 isolated world 里互相提供全局）。
   vm.runInContext(fs.readFileSync(BRIDGE, 'utf8'), sandbox, { filename: 'bridge-shim.js' });
@@ -239,13 +240,14 @@ test('BUG-4719 Shift 悬停扩展自绘覆盖层的某一行：带该行 cue 窗
   assert.strictEqual(ctx.window.endV, 3000);
 });
 
-test('不是站点原生字幕（普通页面文本）：不带精确窗，按播放时刻取整轨', () => {
+// 反馈 11D5zu9NqV：此前这里断言「按播放时刻取整轨」，等于规定了评论区里的词配上视频此刻的字幕。
+test('不是站点原生字幕（普通页面文本）：属于页面正文，不借用播放时刻的字幕行', () => {
   const dom = captionDom();
   const stray = textNode(LINE_A);
   element(['some-article'], [stray]);
   const w = loadWorld(dom, { node: stray, offset: 10 });
   w.hover(100, 100);
   const ctx = w.windowObj.fushiMineContext();
-  assert.ok(ctx.window, '应有当前字幕窗');
-  assert.strictEqual(ctx.window.text, LINE_B);
+  assert.strictEqual(ctx.pageOrigin, true);
+  assert.strictEqual(ctx.window, null, '页面正文里的词不得带当前字幕窗');
 });

@@ -210,6 +210,65 @@ void main() {
   });
 
   group('dl', () {
+    test('import-early：任务 id 进路径、没有请求体参数', () {
+      final CtlRequestSpec spec = build('dl', 'import-early', <String>['j 1']);
+      expect(
+        (spec.method, spec.path),
+        ('POST', '/api/admin/downloads/j%201/import-early'),
+      );
+      expect(spec.body, anyOf(isNull, isEmpty));
+      expect(() => build('dl', 'import-early', <String>[]), usageError());
+    });
+
+    test('relocate：--to 移动 / --file + --name 改名，两组恰给一组', () {
+      final CtlRequestSpec move = build('dl', 'relocate', <String>[
+        'j 1',
+        '--to',
+        '/srv/media/anime',
+      ]);
+      expect(
+        (move.method, move.path),
+        ('POST', '/api/admin/downloads/j%201/relocate'),
+      );
+      // 目标目录属于 app 那台设备：原样交过去，不按 CLI 的工作目录解析。
+      expect(move.body, <String, Object?>{'moveTo': '/srv/media/anime'});
+      expect(
+        build('dl', 'relocate', <String>['j1', '--to', 'dest']).body,
+        <String, Object?>{'moveTo': 'dest'},
+      );
+      final CtlRequestSpec rename = build('dl', 'relocate', <String>[
+        'j1',
+        '--file',
+        '2',
+        '--name',
+        'Show/E02.mkv',
+      ]);
+      expect(rename.body, <String, Object?>{
+        'fileIndex': 2,
+        'name': 'Show/E02.mkv',
+      });
+      expect(() => build('dl', 'relocate', <String>['j1']), usageError());
+      expect(
+        () =>
+            build('dl', 'relocate', <String>['j1', '--to', 'd', '--file', '1']),
+        usageError(),
+      );
+      expect(
+        () => build('dl', 'relocate', <String>['j1', '--file', '1']),
+        usageError(),
+      );
+      expect(
+        () => build('dl', 'relocate', <String>[
+          'j1',
+          '--file',
+          'x',
+          '--name',
+          'n',
+        ]),
+        usageError(),
+      );
+    });
+
     test('ls / get', () {
       final CtlRequestSpec ls = build('dl', 'ls', <String>[]);
       expect((ls.method, ls.path), ('GET', '/api/admin/downloads'));
@@ -378,7 +437,8 @@ void main() {
     test('--device：远端任务的 ls / get / cancel / retry / rm', () {
       final CtlRequestSpec ls = build('dl', 'ls', <String>['--device', 'h1']);
       expect(ls.query, <String, String>{'device': 'h1'});
-      expect(build('dl', 'ls', <String>[]).query, isEmpty);
+      // `CtlRequestSpec.op`：没有参数就不带 query / body（与手写 `.get(path)` 一样）。
+      expect(build('dl', 'ls', <String>[]).query, isNull);
       expect(
         build('dl', 'get', <String>['j1', '--device', 'PC']).query,
         <String, String>{'device': 'PC'},
@@ -389,7 +449,7 @@ void main() {
           <String, Object?>{'device': 'h1'},
           reason: cmd,
         );
-        expect(build('dl', cmd, <String>['j1']).body, isEmpty, reason: cmd);
+        expect(build('dl', cmd, <String>['j1']).body, isNull, reason: cmd);
       }
       expect(
         build('dl', 'rm', <String>['j1', '-y', '--device', 'h1']).query,
@@ -432,6 +492,16 @@ void main() {
       expect((d.method, d.path), ('GET', '/api/admin/downloads/j%2F1/details'));
       final CtlRequestSpec t = build('dl', 'targets', <String>[]);
       expect((t.method, t.path), ('GET', '/api/admin/download-targets'));
+      final CtlRequestSpec sub = build('dl', 'subtitles', <String>[
+        'j/1',
+        '--device',
+        'h1',
+      ]);
+      expect(
+        (sub.method, sub.path),
+        ('GET', '/api/admin/downloads/j%2F1/subtitles'),
+      );
+      expect(sub.query, <String, String>{'device': 'h1'});
     });
 
     test('rm 必须 --yes；--delete-files 透传', () {
@@ -666,7 +736,7 @@ void main() {
   });
 
   group('sub', () {
-    test('ls / get / items / check（单条与全部）', () {
+    test('ls / get / items / check / check-all', () {
       expect(build('sub', 'ls', <String>[]).path, '/api/admin/subscriptions');
       expect(
         build('sub', 'get', <String>['video-discovery-1']).path,
@@ -676,13 +746,16 @@ void main() {
         build('sub', 'items', <String>['a/b']).path,
         '/api/admin/subscriptions/a%2Fb/items',
       );
-      final CtlRequestSpec all = build('sub', 'check', <String>[]);
+      final CtlRequestSpec all = build('sub', 'check-all', <String>[]);
       expect(all.method, 'POST');
       expect(all.path, '/api/admin/subscriptions/check');
       expect(
         build('sub', 'check', <String>['s1']).path,
         '/api/admin/subscriptions/s1/check',
       );
+      // 不给 id = 全部检查（check-all 出现之前的用法）。
+      final CtlRequestSpec bare = build('sub', 'check', <String>[]);
+      expect((bare.method, bare.path), ('POST', all.path));
       expect(() => build('sub', 'get', <String>[]), usageError());
     });
 
@@ -731,6 +804,87 @@ void main() {
       expect(
         () => build('sub', 'edit', <String>['s1', '--start-after', 'x']),
         usageError(),
+      );
+    });
+
+    test('add 必填四项，其余只带给出的', () {
+      expect(
+        () => build('sub', 'add', <String>['--title', 'T', '--query', 'q']),
+        usageError(),
+      );
+      final CtlRequestSpec r = build('sub', 'add', <String>[
+        '--title',
+        'Frieren',
+        '--query',
+        'Sousou no Frieren',
+        '--kind',
+        'tv',
+        '--provider',
+        'bt-site:nyaa-main',
+        '--season',
+        '2',
+        '--start-after',
+        '3',
+      ]);
+      expect((r.method, r.path), ('POST', '/api/admin/subscriptions'));
+      expect(r.body, <String, Object?>{
+        'title': 'Frieren',
+        'searchQuery': 'Sousou no Frieren',
+        'mediaKind': 'tv',
+        'resourceProvider': 'bt-site:nyaa-main',
+        'season': 2,
+        'startAfterEpisode': 3,
+      });
+      expect(
+        () => build('sub', 'add', <String>[
+          '--title',
+          'T',
+          '--query',
+          'q',
+          '--kind',
+          'tv',
+          '--provider',
+          'p',
+          '--start-after',
+          '-1',
+        ]),
+        usageError(),
+      );
+    });
+
+    test('add：身份来源不设枚举（anilist 等发现源照收）；枚举选项取自声明', () {
+      final CtlRequestSpec r = build('sub', 'add', <String>[
+        '--title',
+        'T',
+        '--query',
+        'q',
+        '--kind',
+        'tv',
+        '--provider',
+        'p',
+        '--metadata-provider',
+        'anilist',
+        '--external-id',
+        '154587',
+      ]);
+      expect(r.body!['metadataProvider'], 'anilist');
+      expect(
+        () => build('sub', 'add', <String>[
+          '--title',
+          'T',
+          '--query',
+          'q',
+          '--kind',
+          'ova',
+          '--provider',
+          'p',
+        ]),
+        throwsA(isA<ArgParserException>()),
+      );
+      expect(
+        SubscriptionOps.mediaKind.enumValues,
+        isNotNull,
+        reason: '--kind 的可选值取自声明',
       );
     });
 

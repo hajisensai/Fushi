@@ -2,9 +2,10 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import '../ops/specs/leaderboard_ops.dart';
-import 'settings_commands.dart' show readCtlSecretFromStdin;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/leaderboard_ops.dart';
+import 'package:fushi_cli/src/commands/settings_commands.dart'
+    show readCtlSecretFromStdin;
 
 /// `fushi_cli leaderboard …`：排行榜账户（app 侧路由见
 /// `fushi/lib/src/ops/ctl_leaderboard_routes.dart`）。恢复码含账户私钥，只从标准输入或

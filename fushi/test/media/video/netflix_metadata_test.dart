@@ -111,7 +111,7 @@ void main() {
       expect(e2.watchUrl, 'https://www.netflix.com/watch/80077210');
       expect(
         meta.displayTitleFor('80077210'),
-        'Stranger Things · S1E2 The Weirdo on Maple Street',
+        'Stranger Things · S01E02 The Weirdo on Maple Street',
       );
       expect(meta.coverFor('80077210'), 'https://img/e2.jpg');
       expect(meta.coverFor('99'), 'https://img/box-l.jpg');

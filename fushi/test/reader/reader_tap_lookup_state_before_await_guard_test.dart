@@ -13,8 +13,11 @@ import '../helpers/source_guard.dart';
 ///
 /// 修法是结构性的：整组字段只有一个**同步**写点 `_applyLookupStateFromSelectionData`
 /// （拖选菜单 / 原生选区经 `_fillLookupStateFromSelectionData` 也走它），点词在 await
-/// 之前调它，await 之后不再写。时序本身只有真 WebView 上才跑得出来，这里钉住让时序
-/// 成立的三件事：写点同步、点词在 await 前调、await 后没有尾段。
+/// 之前调它，await 之后不再写。G6 起选区快照本身归 `ReaderSelectionController`，字段
+/// 只能经它的同步写方法改（`adoptSelectionData` / `adoptLyricsTap` /
+/// `adoptLyricsFragment` / `clear`），每个写方法一次写齐整组并换插图令牌。时序本身只有
+/// 真 WebView 上才跑得出来，这里钉住让时序成立的几件事：写点同步、点词在 await 前调、
+/// await 后没有尾段、写方法清图。
 void main() {
   final String lookup = File(
     'lib/src/pages/implementations/reader_fushi/lookup.part.dart',
@@ -22,22 +25,87 @@ void main() {
   final String chrome = File(
     'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
   ).readAsStringSync();
+  final String controller = maskComments(
+    File(
+      'lib/src/pages/implementations/reader_fushi/controllers/reader_selection_controller.dart',
+    ).readAsStringSync(),
+  );
 
   const String applySignature =
       'void _applyLookupStateFromSelectionData(ReaderSelectionData data) {';
 
-  /// 选区状态里由 `_applyLookupStateFromSelectionData` 负责的字段。
-  const List<String> stateFields = <String>[
-    '_cachedSentenceOffset',
-    '_lookupCue',
-    '_cachedSelectionRange',
-    '_cachedSentenceRange',
-    '_cachedSelectionSectionIndex',
+  /// 页面里改写选区快照的全部入口（快照字段是 controller 私有的，页面只能经这些调用写）。
+  const List<String> snapshotWrites = <String>[
+    '_selection.adoptSelectionData(',
+    '_selection.adoptLyricsTap(',
+    '_selection.adoptLyricsFragment(',
+    '_selection.clear(',
+    '_selection.adoptImages(',
   ];
+
+  bool writesSnapshot(String code) =>
+      snapshotWrites.any((String w) => code.contains(w));
 
   bool assigns(String code, String field) => RegExp(
     r'(?<![A-Za-z0-9_$])' + RegExp.escape(field) + r'\s*(\?\?)?=(?!=)',
   ).hasMatch(code);
+
+  group('ReaderSelectionController：快照写方法', () {
+    test('写方法全部同步，一次写齐整组字段', () {
+      for (final String sig in <String>[
+        'void clear() {',
+        'void adoptSelectionData(',
+        'void adoptLyricsTap(ReaderSelectionData data) {',
+        'void adoptLyricsFragment({',
+      ]) {
+        final String body = methodBody(controller, sig);
+        expect(containsIdentifier(body, 'await'), isFalse, reason: sig);
+      }
+      final String adopt = methodBody(controller, 'void adoptSelectionData(');
+      for (final String field in <String>[
+        '_sentenceOffset',
+        '_selectionRange',
+        '_sentenceRange',
+        '_sectionIndex',
+      ]) {
+        expect(assigns(adopt, field), isTrue, reason: '$field 必须在写点里赋值');
+      }
+      expect(adopt, contains('_adoptMatchable(data);'));
+      expect(adopt, contains('_sectionIndex = sectionIndex;'));
+    });
+
+    test('每个重写 / 清空快照的写方法都清图并换令牌', () {
+      for (final String sig in <String>[
+        'void clear() {',
+        'void adoptSelectionData(',
+        'void adoptLyricsTap(ReaderSelectionData data) {',
+      ]) {
+        expect(
+          methodBody(controller, sig),
+          contains('_resetImages();'),
+          reason: '$sig 要作废上一次选区的插图',
+        );
+      }
+      final String reset = methodBody(controller, 'void _resetImages() {');
+      expect(reset, contains('_imagesOwner = Object();'));
+      expect(
+        compactCode(reset),
+        contains('_images=const<({intnormOffset,Uint8Listbytes})>[];'),
+      );
+    });
+
+    test('抽图结果只在令牌仍是发起时那个才写回', () {
+      final String adopt = methodBody(
+        controller,
+        'bool adoptImages(Object owner, ReaderSelectionImages images) {',
+      );
+      final int guard = adopt.indexOf(
+        'if (!identical(owner, _imagesOwner)) return false;',
+      );
+      expect(guard, isNonNegative);
+      expect(adopt.indexOf('_images = images;'), greaterThan(guard));
+    });
+  });
 
   group('_applyLookupStateFromSelectionData：唯一写点', () {
     final String code = maskComments(methodBody(chrome, applySignature));
@@ -60,46 +128,34 @@ void main() {
         code,
         contains('ReaderSelectionScripts.resolveCurrentSentenceText('),
       );
-      expect(code, contains('_cacheMatchableSelection(data);'));
-      expect(code, contains('_lookupCue = _cueForSelectionData(data);'));
-      for (final String field in stateFields) {
-        expect(assigns(code, field), isTrue, reason: '$field 必须在写点里赋值');
-      }
+      expect(
+        code,
+        contains('_audiobook.lookupCue = _cueForSelectionData(data);'),
+      );
       // 章号快照取自 cue 定下之后的 _lookupSectionIndex。
-      expect(
-        code.indexOf('_cachedSelectionSectionIndex = _lookupSectionIndex;'),
-        greaterThan(code.indexOf('_lookupCue = _cueForSelectionData(data);')),
+      final int adopt = code.indexOf(
+        '_selection.adoptSelectionData(data, sectionIndex: _lookupSectionIndex);',
       );
-    });
-
-    test('清空上一次选区抽出的插图', () {
-      // 行为变化、方向是对的：原先点词路径不碰 _cachedSelectionImages，「原生选区抽过
-      // 图 → 再点词」会把旧图带进这次查词的片段导出。
-      expect(code, contains('_resetSelectionImages();'));
-      final String reset = maskComments(
-        methodBody(chrome, 'void _resetSelectionImages() {'),
-      );
+      expect(adopt, isNonNegative);
       expect(
-        compactCode(reset),
-        contains(
-          '_cachedSelectionImages=const<({intnormOffset,Uint8Listbytes})>[];',
+        adopt,
+        greaterThan(
+          code.indexOf('_audiobook.lookupCue = _cueForSelectionData(data);'),
         ),
       );
-      // 同时作废在途的抽图：换令牌。
-      expect(reset, contains('_selectionImagesOwner = Object();'));
     });
 
     test('歌词点词、关弹窗同样清图并作废在途抽图', () {
       final String handler = maskComments(
         methodBody(lookup, 'Future<void> _handleTextSelected('),
       );
-      final int lyricsStart = handler.indexOf('if (_lyricsMode) {');
+      final int lyricsStart = handler.indexOf('if (_lyrics.mode) {');
       expect(lyricsStart, isNonNegative);
       final int reset = handler.indexOf(
-        '_resetSelectionImages();',
+        '_selection.adoptLyricsTap(data);',
         lyricsStart,
       );
-      expect(reset, isNonNegative, reason: '歌词分支不经正文写点，要自己清');
+      expect(reset, isNonNegative, reason: '歌词分支不经正文写点，要自己写快照');
       expect(
         reset,
         lessThan(handler.indexOf('await ', lyricsStart)),
@@ -110,7 +166,7 @@ void main() {
       ).readAsStringSync();
       expect(
         maskComments(methodBody(page, 'void clearDictionaryResult() {')),
-        contains('_resetSelectionImages();'),
+        contains('_selection.clear();'),
       );
     });
   });
@@ -130,30 +186,28 @@ void main() {
       expect(code, contains('if (!extractNativeImages) return;'));
     });
 
-    test('抽图结果只在选区状态仍是发起时那份才写回', () {
+    test('抽图前取令牌，抽完经令牌写回', () {
       // 抽图期间点了另一个词 / 关了弹窗：那边刚清掉的图不得被旧选区的结果盖回。
       final int owner = code.indexOf(
-        'final Object owner = _selectionImagesOwner;',
+        'final Object owner = _selection.imagesOwner;',
       );
       final int extract = code.indexOf('await _extractSelectionClipImages();');
-      final int guard = code.indexOf(
-        'if (!identical(owner, _selectionImagesOwner)) return;',
-      );
-      final int write = code.indexOf('_cachedSelectionImages = images;');
+      final int write = code.indexOf('_selection.adoptImages(owner, images);');
       expect(owner, isNonNegative);
       expect(
         owner,
         greaterThan(code.indexOf('_applyLookupStateFromSelectionData(data);')),
       );
       expect(extract, greaterThan(owner));
-      expect(guard, greaterThan(extract));
-      expect(write, greaterThan(guard));
+      expect(write, greaterThan(extract));
     });
 
-    test('自己不再各写一份选区字段', () {
-      for (final String field in stateFields) {
-        expect(assigns(code, field), isFalse, reason: '$field 只在写点里赋值');
-      }
+    test('自己不再各写一份选区快照', () {
+      final String withoutImages = code.replaceAll(
+        '_selection.adoptImages(',
+        '',
+      );
+      expect(writesSnapshot(withoutImages), isFalse);
     });
   });
 
@@ -162,7 +216,7 @@ void main() {
       methodBody(lookup, 'Future<void> _handleTextSelected('),
     );
     // 歌词分支以 `return;` 收尾，正文分支是其后的全部。
-    final int lyricsStart = handler.indexOf('if (_lyricsMode) {');
+    final int lyricsStart = handler.indexOf('if (_lyrics.mode) {');
     final String lyricsBlock = balancedBlockFrom(handler, lyricsStart);
     final String body = handler.substring(lyricsStart + lyricsBlock.length);
 
@@ -186,7 +240,7 @@ void main() {
       );
       // 顺序：写点 → 续播 cue → cue 文本覆盖 currentSentence → 查词。
       final int restart = body.indexOf(
-        'if (_pausedForLookup) _lookupRestartCue = _lookupCue;',
+        '_audiobook.rememberLookupRestartCue();',
       );
       final int sync = body.indexOf('_syncCueSentence();');
       expect(restart, greaterThan(apply));
@@ -198,18 +252,12 @@ void main() {
       final String tail = body.substring(
         body.indexOf('await _runLookupAndHighlight('),
       );
-      for (final String field in <String>[
-        ...stateFields,
-        '_cachedMatchableSelectionRange',
-        '_cachedMatchableSentenceRange',
-      ]) {
-        expect(
-          assigns(tail, field),
-          isFalse,
-          reason: '$field 在 await 之后赋值 = 先点的那次能盖掉后点的那次',
-        );
-      }
-      expect(containsIdentifierCall(tail, '_cacheMatchableSelection'), isFalse);
+      expect(
+        writesSnapshot(tail),
+        isFalse,
+        reason: '快照在 await 之后写 = 先点的那次能盖掉后点的那次',
+      );
+      expect(assigns(tail, '_audiobook.lookupCue'), isFalse);
       expect(containsIdentifierCall(tail, 'setCurrentSentence'), isFalse);
       expect(
         tail,
@@ -218,10 +266,8 @@ void main() {
       );
     });
 
-    test('正文分支不再各抄一份字段赋值', () {
-      for (final String field in stateFields) {
-        expect(assigns(body, field), isFalse, reason: '$field 只在写点里赋值');
-      }
+    test('正文分支不再各抄一份快照写入', () {
+      expect(writesSnapshot(body), isFalse, reason: '快照只在写点里写');
     });
 
     test('歌词分支不并入：仍自己写（坐标来自 cue fragment）', () {
@@ -232,15 +278,10 @@ void main() {
         ),
         isFalse,
       );
-      expect(
-        lyricsBlock,
-        contains('_cachedSelectionSectionIndex = frag.sectionIndex;'),
-      );
+      expect(lyricsBlock, contains('_selection.adoptLyricsFragment('));
+      expect(lyricsBlock, contains('sectionIndex: frag.sectionIndex,'));
       expect(lyricsBlock, contains('setCurrentSentence('));
-      expect(
-        lyricsBlock,
-        contains('_cachedSentenceOffset = data.sentenceOffset;'),
-      );
+      expect(lyricsBlock, contains('_selection.adoptLyricsTap(data);'));
     });
   });
 }

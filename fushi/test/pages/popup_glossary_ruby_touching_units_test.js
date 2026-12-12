@@ -21,175 +21,11 @@
 // (also driven from popup_glossary_ruby_touching_units_test.dart inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadPopup, makeElement: mkEl, makeTextNode: mkText } = require('./_popup_dom_host.js');
 
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const source = fs.readFileSync(popupPath, 'utf8');
-
-// ---- 最小可信 DOM ---------------------------------------------------------
-// 只实现 postProcessRuby / markTouchingRubyUnits 真正会碰的原语：childNodes、
-// nextSibling、parentNode、nodeType、textContent、classList、querySelectorAll('.cls')。
-// 刻意不提供 Range / :scope —— 生产代码若哪天回退到依赖它们，这里会立刻发现。
-function siblingOf(node, delta) {
-  const p = node.parentNode;
-  if (!p) return null;
-  const i = p.childNodes.indexOf(node);
-  if (i < 0) return null;
-  return p.childNodes[i + delta] || null;
-}
-function adopt(parent, node) {
-  if (node.parentNode) {
-    const old = node.parentNode.childNodes;
-    const i = old.indexOf(node);
-    if (i >= 0) old.splice(i, 1);
-  }
-  node.parentNode = parent;
-}
-function mkText(text) {
-  return {
-    nodeType: 3,
-    _text: String(text),
-    parentNode: null,
-    childNodes: [],
-    get textContent() { return this._text; },
-    set textContent(v) { this._text = String(v); },
-    get nextSibling() { return siblingOf(this, 1); },
-    replaceWith(...nodes) {
-      const p = this.parentNode;
-      const i = p.childNodes.indexOf(this);
-      for (const n of nodes) adopt(p, n);
-      p.childNodes.splice(i, 1, ...nodes);
-      this.parentNode = null;
-    },
-  };
-}
-function mkEl(tag) {
-  const el = {
-    nodeType: 1,
-    tagName: String(tag || 'div').toUpperCase(),
-    _className: '',
-    style: {},
-    attributes: {},
-    childNodes: [],
-    parentNode: null,
-    classList: {
-      _s: new Set(),
-      add(n) { this._s.add(n); el._className = [...this._s].join(' '); },
-      remove(n) { this._s.delete(n); el._className = [...this._s].join(' '); },
-      contains(n) { return this._s.has(n); },
-    },
-    get className() { return this._className; },
-    set className(v) {
-      this._className = String(v);
-      this.classList._s = new Set(String(v).split(/\s+/).filter(Boolean));
-    },
-    get nextSibling() { return siblingOf(this, 1); },
-    get firstChild() { return this.childNodes[0] || null; },
-    get textContent() {
-      return this.childNodes.map((c) => c.textContent).join('');
-    },
-    set textContent(v) {
-      for (const c of this.childNodes) c.parentNode = null;
-      this.childNodes = [];
-      this.appendChild(mkText(v));
-    },
-    appendChild(n) { adopt(this, n); this.childNodes.push(n); return n; },
-    insertBefore(n, ref) {
-      adopt(this, n);
-      const i = ref ? this.childNodes.indexOf(ref) : this.childNodes.length;
-      this.childNodes.splice(i < 0 ? this.childNodes.length : i, 0, n);
-      return n;
-    },
-    replaceWith(...nodes) {
-      const p = this.parentNode;
-      const i = p.childNodes.indexOf(this);
-      for (const n of nodes) adopt(p, n);
-      p.childNodes.splice(i, 1, ...nodes);
-      this.parentNode = null;
-    },
-    setAttribute(k, v) {
-      this.attributes[k] = String(v);
-      if (k === 'class') this.className = String(v);
-    },
-    getAttribute(k) {
-      return Object.prototype.hasOwnProperty.call(this.attributes, k)
-        ? this.attributes[k] : null;
-    },
-    addEventListener() {},
-    closest() { return null; },
-    getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; },
-    // 支持 `tag`、`.cls`、`tag.cls`、逗号列表、后代组合子 —— 够 postProcessRuby
-    // 的 `.glossary-content ruby, .expression ruby` 与 `.ruby-unit` 用。
-    querySelectorAll(sel) {
-      const groups = String(sel).split(',').map((g) =>
-        g.trim().split(/\s+/).filter(Boolean).map((tok) => {
-          const parts = tok.split('.');
-          const tag = parts[0] ? parts[0].toUpperCase() : null;
-          return { tag: (!tag || tag === '*') ? null : tag, classes: parts.slice(1).filter(Boolean) };
-        })).filter((g) => g.length > 0);
-      const out = [];
-      const matchSimple = (s, n) =>
-        (s.tag === null || n.tagName === s.tag) &&
-        s.classes.every((c) => n.classList.contains(c));
-      const matchChain = (chain, node, ancestors) => {
-        if (!matchSimple(chain[chain.length - 1], node)) return false;
-        let ai = ancestors.length - 1;
-        for (let ci = chain.length - 2; ci >= 0; ci--) {
-          while (ai >= 0 && !matchSimple(chain[ci], ancestors[ai])) ai--;
-          if (ai < 0) return false;
-          ai--;
-        }
-        return true;
-      };
-      const walk = (n, ancestors) => {
-        for (const c of (n.childNodes || [])) {
-          if (c.nodeType !== 1) continue;
-          if (groups.some((chain) => matchChain(chain, c, ancestors))) out.push(c);
-          walk(c, ancestors.concat([c]));
-        }
-      };
-      walk(this, [this]);
-      return out;
-    },
-    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
-  };
-  return el;
-}
-
-const documentObj = {
-  createElement: (t) => mkEl(t),
-  createTextNode: (t) => mkText(t),
-  createDocumentFragment() { const f = mkEl('documentfragment'); return f; },
-  documentElement: { style: {}, classList: mkEl().classList },
-  head: { appendChild() {} },
-  body: mkEl('body'),
-  getElementById() { return null; },
-  querySelector() { return null; },
-  querySelectorAll() { return []; },
-  addEventListener() {},
-};
-const windowObj = {
-  flutter_inappwebview: { callHandler() { return Promise.resolve(false); } },
-  getSelection() { return { toString() { return ''; } }; },
-};
-documentObj.defaultView = windowObj;
-const sandbox = {
-  Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-  Date, Math, URL, JSON, RegExp, Set, Map, Object, Array, String, Number, console,
-  performance: { now() { return 0; } },
-  setTimeout, clearTimeout,
-  DOMParser: class { parseFromString() { return { body: mkEl('body'), querySelectorAll() { return []; } }; } },
-  document: documentObj,
-  window: windowObj,
-  getComputedStyle() { return {}; },
-};
-sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(source + '\n;window.__t = { post: postProcessRuby };', sandbox, {
-  filename: 'popup.js',
-});
+// 共享宿主（_popup_dom_host.js）的假节点按真 DOM 语义做；宿主没有 Range —— 生产代码若
+// 哪天回退到依赖它，这里会立刻发现。
+const sandbox = loadPopup({ exports: 'post: postProcessRuby' });
 
 // ---- 语料构造 -------------------------------------------------------------
 /// `<ruby><span>基字</span><rt><span>读音</span></rt></ruby>` —— 明鏡释义正文的真实
@@ -217,7 +53,7 @@ function run(nodes) {
   const gloss = mkEl('div');
   gloss.classList.add('glossary-content');
   for (const n of nodes) gloss.appendChild(n);
-  sandbox.window.__t.post(gloss);
+  sandbox.window.__test.post(gloss);
   return gloss.querySelectorAll('.ruby-unit');
 }
 const tightOf = (units) => units.map((u) => u.classList.contains('ruby-tight'));
@@ -294,9 +130,9 @@ check('second postProcessRuby pass is idempotent', () => {
   gloss.classList.add('glossary-content');
   gloss.appendChild(mkRuby('曲学', 'きょくがく'));
   gloss.appendChild(mkRuby('阿世', 'あせい'));
-  sandbox.window.__t.post(gloss);
+  sandbox.window.__test.post(gloss);
   const first = gloss.querySelectorAll('.ruby-unit');
-  sandbox.window.__t.post(gloss);
+  sandbox.window.__test.post(gloss);
   const second = gloss.querySelectorAll('.ruby-unit');
   assert.strictEqual(second.length, first.length, '重复 post 不得增加 .ruby-unit');
   assert.deepStrictEqual(tightOf(second), [true, true]);

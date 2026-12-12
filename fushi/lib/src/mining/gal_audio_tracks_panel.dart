@@ -9,8 +9,9 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 会话音轨面板（共享内容组件）：轨列表 + 逐轨试听 + 设为语音轨 + 排除 BGM/恢复。
 ///
@@ -158,53 +159,56 @@ class GalTrackTile extends StatelessWidget {
       if (excluded) t.game_track_bgm,
       if (silent) t.game_track_silent_at_cue,
     ].join(' · ');
-    if (isGlassDesign(context)) {
-      return _buildApple(context, silent: silent, subtitle: subtitle);
-    }
-    return IgnorePointer(
-      ignoring: silent,
-      child: Opacity(
-        opacity: silent ? 0.56 : 1,
-        child: FushiListItem(
-          padding: EdgeInsets.zero,
-          selected: selected,
-          leading: FushiIcon(
-            excluded ? Icons.music_off_outlined : Icons.graphic_eq,
-          ),
-          title: Text(
-            '${t.game_track_voice} ${track.orderIndex + 1} · ${format.sampleRate} Hz · ${format.channels} ch',
-          ),
-          subtitle: Text(subtitle),
-          trailing: Wrap(
-            spacing: 4,
-            children: <Widget>[
-              // BUG-1027：逐轨试听——抓该轨最近整句 PCM 播放，帮用户判断这条轨
-              // 是语音还是 BGM，再决定选轨/排除。播放中变停止按钮。
-              FushiIconButton(
-                icon: previewing ? FushiIcons.stop : FushiIcons.playCircle,
-                tooltip: previewing
-                    ? t.game_track_preview_stop
-                    : t.game_track_preview,
-                onTap: onPreview,
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _buildApple(context, silent: silent, subtitle: subtitle),
+      material: (BuildContext context) {
+        return IgnorePointer(
+          ignoring: silent,
+          child: Opacity(
+            opacity: silent ? 0.56 : 1,
+            child: FushiListItem(
+              padding: EdgeInsets.zero,
+              selected: selected,
+              leading: FushiIcon(
+                excluded ? Icons.music_off_outlined : Icons.graphic_eq,
               ),
-              FushiIconButton(
-                icon: selected ? Icons.check_circle : Icons.circle_outlined,
-                tooltip: selectTooltip ?? t.game_track_select_as_voice,
-                enabled: selectable && !excluded,
-                onTap: onSelect,
+              title: Text(
+                '${t.game_track_voice} ${track.orderIndex + 1} · ${format.sampleRate} Hz · ${format.channels} ch',
               ),
-              FushiIconButton(
-                icon: excluded ? Icons.undo : Icons.music_off_outlined,
-                tooltip: excluded
-                    ? t.game_track_restore
-                    : t.game_track_exclude_bgm,
-                enabled: selectable,
-                onTap: () => onToggleExcluded(!excluded),
+              subtitle: Text(subtitle),
+              trailing: Wrap(
+                spacing: 4,
+                children: <Widget>[
+                  // BUG-1027：逐轨试听——抓该轨最近整句 PCM 播放，帮用户判断这条轨
+                  // 是语音还是 BGM，再决定选轨/排除。播放中变停止按钮。
+                  FushiIconButton(
+                    icon: previewing ? FushiIcons.stop : FushiIcons.playCircle,
+                    tooltip: previewing
+                        ? t.game_track_preview_stop
+                        : t.game_track_preview,
+                    onTap: onPreview,
+                  ),
+                  FushiIconButton(
+                    icon: selected ? Icons.check_circle : Icons.circle_outlined,
+                    tooltip: selectTooltip ?? t.game_track_select_as_voice,
+                    enabled: selectable && !excluded,
+                    onTap: onSelect,
+                  ),
+                  FushiIconButton(
+                    icon: excluded ? Icons.undo : Icons.music_off_outlined,
+                    tooltip: excluded
+                        ? t.game_track_restore
+                        : t.game_track_exclude_bgm,
+                    enabled: selectable,
+                    onTap: () => onToggleExcluded(!excluded),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

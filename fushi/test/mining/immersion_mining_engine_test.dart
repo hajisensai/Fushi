@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
@@ -222,7 +224,7 @@ void main() {
     expect(repo.minedContext!.coverPath, endsWith('.gif'));
     expect(
       repo.minedContext!.sentenceAudioPath,
-      endsWith('immersion_audio.${immersionMiningAudioExtension()}'),
+      endsWith('immersion_audio.${SentenceAudioFormat.aac.extension}'),
     );
     expect(repo.minedContext!.source, AnkiMiningSource.video);
     // 片段时间窗必须原样接进落卡 context（渲染 `{clip-timestamp}` 的唯一来源）。
@@ -344,7 +346,7 @@ void main() {
     );
     expect(
       repo.minedContext!.sentenceAudioPath,
-      endsWith('immersion_audio.${immersionMiningAudioExtension()}'),
+      endsWith('immersion_audio.${SentenceAudioFormat.aac.extension}'),
     );
   });
 
@@ -367,7 +369,7 @@ void main() {
       );
       expect(
         repo.minedContext!.sentenceAudioPath,
-        endsWith('immersion_audio.${immersionMiningAudioExtension()}'),
+        endsWith('immersion_audio.${SentenceAudioFormat.aac.extension}'),
       );
     },
   );

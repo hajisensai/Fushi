@@ -31,7 +31,7 @@ void main() {
     // Bound the buildMinePayload audio-resolution block: from the audio var
     // declaration to the payload return.
     final int start = source.indexOf(
-      'const audioReading = reading || expression;',
+      'const audioRequest = wordAudioRequestOf(',
     );
     expect(
       start,
@@ -50,9 +50,7 @@ void main() {
   test('mining resolves fresh audio (bypasses the playback cache)', () {
     // The mining audio path must call fetchAudioUrl directly (re-sign a token).
     expect(
-      mineBlock.contains(
-        'await fetchAudioUrl(expression, audioReading, matched)',
-      ),
+      mineBlock.contains('await fetchAudioUrl(audioRequest)'),
       isTrue,
       reason:
           'buildMinePayload must do a fresh fetchAudioUrl so the host re-signs a '
@@ -76,7 +74,7 @@ void main() {
     // there. Only mining was decoupled.
     expect(
       source.contains(
-        'const audioUrl = await resolveCachedAudioUrl(expression, reading || expression, entryIndex, matched);',
+        'const audioUrl = await resolveCachedAudioUrl(request, entryIndex);',
       ),
       isTrue,
       reason:

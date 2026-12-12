@@ -4,10 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/glass_unwrap.dart';
 import 'widget_test_helpers.dart' as helpers;
-import 'package:fushi/src/utils/fushi_icons.dart';
 
 // FushiSearchBar / FushiSearchView（M3E 搜索共享层）的行为契约：防抖、IME
 // 组字期间不出查询、清空、Esc 清空 / 失焦并归还焦点、提交跳过防抖；搜索视图

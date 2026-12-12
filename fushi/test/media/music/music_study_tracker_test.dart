@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -13,6 +12,11 @@ import 'package:fushi_engine/stats/study_char_count.dart';
 import 'package:fushi_music/fushi_music.dart'
     show LyricLine, LyricSyllable, LyricTimeline;
 import 'package:fushi/src/stats/interval_coverage.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 class _Backend implements MusicOutputBackend {
   final StreamController<MusicBackendEvent> controller =
@@ -144,6 +148,7 @@ void main() {
     MusicStudyTracker tracker() => MusicStudyTracker(
       engine: engine,
       database: () => db,
+      statCalendar: () => _kCal,
       listeningCountsAsStudy: () => counts,
       idleTimeout: () => const Duration(minutes: 10),
       lyricsFor: (String uid) => lyrics[uid],
@@ -152,6 +157,7 @@ void main() {
       clockFactory:
           ({
             required FushiDatabase database,
+            required StatCalendar Function() calendar,
             required MusicPlayItem item,
             required Duration? idleTimeout,
           }) {
@@ -169,6 +175,7 @@ void main() {
               deviceId: () async => 'dev',
               now: () => clockNow,
               tick: const Duration(days: 1),
+              calendar: calendar,
             );
             clocks.add(c);
             return c;
@@ -290,7 +297,7 @@ void main() {
       t.dispose();
 
       final IntervalCoverage saved = IntervalCoverage.fromJson(
-        await db.getPref(musicLyricCoveragePrefKey('a')),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageMusic, 'a'),
       );
       expect(saved.ranges, <(int, int)>[(0, 3000), (6000, 7000)]);
 
@@ -329,21 +336,10 @@ void main() {
       at(1000, wallMs: 50); // 暂停中拖走第 2 句：停表，不计
       expect(await totalChars(), countStudyChars('うん、眠れなくて。'));
       final IntervalCoverage saved = IntervalCoverage.fromJson(
-        await db.getPref(musicLyricCoveragePrefKey('a')),
+        await db.getMediaPlayCoverage(kMediaPlayCoverageMusic, 'a'),
       );
       expect(saved.ranges, <(int, int)>[(3000, 6000)]);
     });
-  });
-
-  test('每曲已计句子并集的动态偏好键前缀登记在偏好键注册表', () {
-    expect(
-      kFushiPrefRegistry.families.map((PrefKeyFamily<Object?> f) => f.prefix),
-      contains(kMusicLyricCoveragePrefPrefix),
-    );
-    expect(
-      musicLyricCoveragePrefKey('uid-1'),
-      '${kMusicLyricCoveragePrefPrefix}uid-1',
-    );
   });
 
   test('判据：一句的时间窗过半已计过才算计过', () {

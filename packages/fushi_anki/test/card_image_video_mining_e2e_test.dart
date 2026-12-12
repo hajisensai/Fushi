@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// TODO-1298 端到端守卫：老 note-type 的 {book-cover} Picture 字段在视频制卡时也产 GIF。
 ///
@@ -250,7 +251,7 @@ void main() {
   group('AnkiDroid video mining: {book-cover} Picture 也产 GIF (TODO-1298)', () {
     Future<String?> pictureFor(String pictureHandlebar) async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+      const MethodChannel channel = FushiChannels.anki;
       final List<List<String>> addedFieldArrays = <List<String>>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall call) async {

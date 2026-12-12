@@ -154,6 +154,13 @@ describe('/v1/decisions 读写', () => {
     expect(list.data.items.map((x) => [x.id, x.stage])).toEqual([['fb1', 'todo'], ['pr1', 'todo']]);
     expect((await api(env, key, 'GET', '/v1/decisions/pr1')).data.item.notes).toEqual([]);
     expect((await api(env, key, 'GET', '/v1/decisions/nope')).status).toBe(404);
+
+    // list --raw / show 导出的行原样回灌：null 决定、空留言都等于没给，不算迁移字段。
+    const dumped = await api(env, key, 'POST', '/v1/decisions',
+      { body: { items: [{ id: 'm2', title: 't', ask: 'a', verdict: null, choice: null, notes: [] }] } });
+    expect(dumped.data).toEqual({ inserted: ['m2'], skipped: [] });
+    expect((await api(env, key, 'POST', '/v1/decisions', { body: { items: [{ id: 'm3', title: 't', ask: 'a', notes: [{ body: 'x' }] }] } })).data.detail)
+      .toMatch(/迁移字段/);
   });
 
   it('留言记为 Claude 并带签发人；校正决定校验方案、记无署名；结单后不能再校正', async () => {
@@ -191,7 +198,9 @@ describe('/v1/decisions 读写', () => {
       .run(s.dev.id, NOW - 4);
 
     const allowedItem = new Set(['id', 'kind', 'title', 'ask', 'pros', 'cons', 'choices', 'source', 'original', 'rec', 'state',
-      'resolution', 'verdict', 'choice', 'verdict_at', 'verdict_nick', 'claude_at', 'files', 'created_at', 'updated_at', 'stage', 'notes']);
+      'resolution', 'verdict', 'choice', 'verdict_at', 'verdict_nick', 'claude_at', 'files', 'created_at', 'updated_at', 'stage', 'notes',
+      // 等待（迁移 0033）：拍板台内部的事项 id / 标题与等待说明，不含反馈与账户数据。
+      'blocked_on', 'blocked_at', 'blocked_note', 'blocked_title', 'blocking']);
     const allowedNote = new Set(['id', 'author', 'nick', 'body', 'created_at']);
     const list = await api(env, key, 'GET', '/v1/decisions');
     const one = await api(env, key, 'GET', '/v1/decisions/fbsrc1');
@@ -331,5 +340,95 @@ describe('附件公开分享：API 与 CLI', () => {
 
     const wr = pickBackend({ wrangler: true }, { FUSHI_DECISIONS_TOKEN: key });
     await expect(main(['share', 'pr1', '0'], () => {}, { backend: wr })).rejects.toThrow(/HTTP 模式/);
+  });
+});
+
+describe('等待中：HTTP API 与 CLI 的 HTTP 模式', () => {
+  async function setup() {
+    const env = makeEnv();
+    const s = await devSession(env);
+    const key = await issueKey(env, s);
+    env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1/verdict', { body: { v: 'do' } })).status).toBe(200);
+    return { env, s, key };
+  }
+
+  it('block ask → 子事项出现在待拍、父项 wait；子事项经 API 结单 → 父项回到待执行，留言记密钥所属开发者', async () => {
+    const { env, s, key } = await setup();
+    const r = await api(env, key, 'POST', '/v1/decisions/pr1/block',
+      { body: { ask: { title: '追问：要不要按集', choices: [{ key: 'a', label: '按集' }, { key: 'b', label: '按部' }] }, text: '两种都行，选一个' } });
+    expect(r.data).toEqual({ ok: true, blocked_on: 'pr1-ask1', child: 'pr1-ask1' });
+    const items = (await api(env, key, 'GET', '/v1/decisions')).data.items;
+    const by = Object.fromEntries(items.map((x) => [x.id, x]));
+    expect([by.pr1.stage, by['pr1-ask1'].stage]).toEqual(['wait', 'todo']);
+    expect([by.pr1.blocked_on, by.pr1.blocked_title]).toEqual(['pr1-ask1', '追问：要不要按集']);
+    expect(JSON.parse(by['pr1-ask1'].blocking)).toEqual([{ id: 'pr1', title: '缓存取舍' }]);
+    expect(by['pr1-ask1'].source).toBe('pr1');
+
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1/block', { body: { external: 'x', text: 'y' } })).data.error).toBe('already_blocked');
+    expect((await api(env, key, 'POST', '/v1/decisions/fb1/block', { body: { external: 'x', text: 'y' } })).data.error).toBe('not_exec');
+    expect((await api(env, key, 'POST', '/v1/decisions/fb1/block', { body: { text: 'y' } })).data.error).toBe('bad_block_target');
+    expect((await api(env, key, 'POST', '/v1/decisions/nope/block', { body: { external: 'x', text: 'y' } })).status).toBe(404);
+
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1-ask1/close', { body: { state: 'done', text: '维护者选按集' }, now: NOW + 5 })).status).toBe(200);
+    expect(row(env, 'pr1').blocked_on).toBeNull();
+    expect((await api(env, key, 'GET', '/v1/decisions/pr1')).data.item.stage).toBe('exec');
+    const note = env.DB.raw.prepare("SELECT author, account_id, body FROM decision_notes WHERE decision_id = 'pr1' ORDER BY id DESC").get();
+    expect({ ...note }).toEqual({ author: 'claude', account_id: s.dev.id, body: '子事项 #pr1-ask1 已结：维护者选按集。回到待执行' });
+  });
+
+  it('block on / external 与 unblock；读完之后别人抢先挂上 → 409 不写', async () => {
+    const { env, key } = await setup();
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1/block', { body: { on: 'fb1', text: '等子项拍板' } })).data.blocked_on).toBe('fb1');
+    expect((await api(env, key, 'GET', '/v1/decisions/fb1')).data.item.blocking).toContain('"pr1"');
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1/unblock', { body: { text: '不等了' } })).data.was).toBe('fb1');
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1/unblock', { body: { text: '再来' } })).data.error).toBe('not_blocked');
+    expect((await api(env, key, 'POST', '/v1/decisions/pr1/unblock', { body: { text: '' } })).data.error).toBe('not_blocked');
+
+    // 竞争：计划算完、执行前别人先挂了 → 关键语句不命中，整批不生效。
+    const { blockDecisionPlan, decisionReader, runDecisionPlan } = await import('../src/decisions.js');
+    const plan = await blockDecisionPlan(decisionReader(env), 'pr1', { external: 'a' }, '等 a', NOW + 1);
+    env.DB.raw.prepare("UPDATE decisions SET blocked_on = 'external:b' WHERE id = 'pr1'").run();
+    const res = await runDecisionPlan(env, plan.plan);
+    expect(res[plan.check].meta.changes).toBe(0);
+    expect(row(env, 'pr1').blocked_on).toBe('external:b');
+    expect(env.DB.raw.prepare("SELECT COUNT(*) AS n FROM decision_notes WHERE body LIKE '等外部（a）%'").get().n).toBe(0);
+  });
+
+  it('CLI 经 HTTP：block --external 后默认列表不再含它、--stage wait 有；unblock 回到待执行；--ask 建子事项', async () => {
+    const { env, key } = await setup();
+    const fetchImpl = (url, init) => worker.fetch(new Request(url, init), env);
+    const backend = httpBackend({ token: key, base: BASE, fetchImpl });
+    const out = [];
+    const run = (...argv) => main(argv, (l) => out.push(l), { backend });
+
+    // 待执行很久、最后一条是 Claude 留言（旧写法：在留言里问人）→ 默认列表给提示行。
+    await run('note', 'pr1', '--text', '请装 debug 包后贴日志');
+    out.length = 0;
+    await run('list');
+    expect(out.join('\n')).toContain('提示：#pr1 待执行超过 3 天');
+
+    await run('block', 'pr1', '--external', 'samutw @ PR #5021', '--text', '等作者回复');
+    expect(out.pop()).toBe('#pr1 进入等待中：等 external:samutw @ PR #5021');
+    out.length = 0;
+    await run('list');
+    expect(out[0]).toBe('action：0 条（全部 2）');
+    out.length = 0;
+    await run('list', '--stage', 'wait');
+    expect(out.join('\n')).toContain('#pr1 [wait · 做]');
+    expect(out.join('\n')).toContain('等待：外部 samutw @ PR #5021');
+    await run('unblock', 'pr1', '--text', '作者回复了');
+    expect(out.pop()).toBe('#pr1 不再等 external:samutw @ PR #5021，回到待执行');
+
+    await run('block', 'pr1', '--ask', '--title', '追问：日志呢', '--text', '请装 debug 包后贴日志', '--choices', 'a=已贴|b=复现不了');
+    expect(out.pop()).toBe('#pr1 进入等待中：已建追问 #pr1-ask1，维护者在「待拍」里回答');
+    out.length = 0;
+    await run('list', '--stage', 'todo');
+    expect(out.join('\n')).toContain('#pr1-ask1 [todo · 未定] pr · 追问：日志呢');
+    expect(out.join('\n')).toContain('阻塞着：#pr1（缓存取舍）');
+    await run('close', 'pr1-ask1', '--dropped', '--text', '维护者口头答了');
+    out.length = 0;
+    await run('show', 'pr1');
+    expect(out[0]).toContain('#pr1 [exec · 做]');
   });
 });

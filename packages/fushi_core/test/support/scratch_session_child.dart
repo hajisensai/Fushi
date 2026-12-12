@@ -13,10 +13,10 @@
 //   `ok <会话目录>`。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_core/scratch_root.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 Future<void> main(List<String> args) async {
   final String root = args[0];
@@ -26,7 +26,7 @@ Future<void> main(List<String> args) async {
     case 'claim':
       claimScratchSession();
     case 'isolate':
-      await Isolate.run(() {
+      await runIsolateWithRoots(() {
         debugScratchRootOverride = Directory(root);
         createScratchTempSync('bg_');
       });

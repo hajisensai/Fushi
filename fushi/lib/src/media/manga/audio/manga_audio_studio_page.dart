@@ -23,6 +23,7 @@ import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/ai_manga_audio_assistant.dart'
     show findMangaNameReadings;
@@ -39,10 +40,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -120,7 +118,8 @@ class MangaAudioStudioPage extends StatefulWidget {
   State<MangaAudioStudioPage> createState() => _MangaAudioStudioPageState();
 }
 
-class _MangaAudioStudioPageState extends State<MangaAudioStudioPage> {
+class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
+    with StateResourceScope<MangaAudioStudioPage> {
   late final TtsServices _tts = TtsServices.of(widget.appModel.prefsRepo);
   late final TtsRenderQueue _queue = ttsRenderQueueFor(widget.appModel);
 
@@ -162,12 +161,12 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage> {
         );
     _lastStatus = _queue.latestFor(widget.bookKey)?.status;
     _queue.addListener(_onQueue);
+    onTeardown(() => _queue.removeListener(_onQueue));
     unawaited(_reload());
   }
 
   @override
   void dispose() {
-    _queue.removeListener(_onQueue);
     unawaited(_player?.dispose());
     super.dispose();
   }
@@ -783,9 +782,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     return SettingsKitScaffold(
       title: t.manga_audio_studio_title,
       leadingIcon: FushiIcons.voice,

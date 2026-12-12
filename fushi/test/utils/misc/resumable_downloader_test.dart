@@ -408,7 +408,7 @@ void main() {
 
     test('SegmentedDownloader goes through the same first-byte wait', () {
       final String src = File(
-        'lib/src/utils/misc/segmented_downloader.dart',
+        '../packages/fushi_engine/lib/utils/misc/segmented_downloader.dart',
       ).readAsStringSync();
       expect(src, contains('awaitResumableResponse('));
       expect(src, isNot(contains('.timeout(firstByteTimeout')));

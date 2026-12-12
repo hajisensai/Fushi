@@ -9,6 +9,8 @@ import 'package:fushi/src/settings/settings_schema_system.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// TODO-2525：TMDB 署名 = **合约义务**（Terms of Use 第 3 节），署名文字 + 官方标识
 /// 缺一不可，且标识不得改色 / 改比例 / 翻转 / 旋转 / 裁剪。
 ///
@@ -108,11 +110,13 @@ void main() {
     // 显眼度上限：24dp 与设置行图标徽标（`FushiBadge` 18+6*2 = 30dp）同量级；
     // 应用自身图标的最大渲染点是宽屏 rail 的品牌位（64×64dp），设置 › 外观 ›
     // 应用图标的预设瓦片为 62×62dp。逐条依据见 `_kTmdbLogoHeight` 的注释。
-    final RegExp height = RegExp(r'_kTmdbLogoHeight = (\d+(?:\.\d+)?)');
-    final RegExpMatch? m = height.firstMatch(schema);
-    expect(m, isNotNull);
+    // 初值按语法树取：注释掉的同名诱饵不算，找不到 / 多处直接 fail。
     expect(
-      double.parse(m!.group(1)!),
+      numericValue(
+        DartSource.file(
+          'lib/src/settings/settings_schema_system.dart',
+        ).initializer('_kTmdbLogoHeight'),
+      ),
       lessThanOrEqualTo(32),
       reason: 'TMDB 标识不得比应用自身 logo 更显眼',
     );

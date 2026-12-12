@@ -1,9 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
+import 'package:fushi/src/stats/stat_window.dart';
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 
 void main() {
-  final now = DateTime(2026, 6, 7, 12);
+  // 2026-06-07 是周日；周一起的自然周 = 06-01..06-07。
+  final StatWindow now = StatWindow(
+    DateTime(2026, 6, 7, 12),
+    const StatCalendar(dayResetHour: 0, weekStartDay: DateTime.monday),
+  );
 
   group('bucketActivityByDateKey', () {
     test('收藏（每条 count=1）按今日/本周/本月/全部分桶', () {

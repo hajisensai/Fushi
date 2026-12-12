@@ -1,3 +1,5 @@
+// tests-for-changes: packages/fushi_engine/lib/sync/local_library_host_service/**
+
 import '../helpers/part_corpus.dart';
 
 /// B4（2026-09 同步/互联重构）：`AppModelLibraryHostService` 改名

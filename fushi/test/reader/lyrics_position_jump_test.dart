@@ -1,6 +1,7 @@
 import 'package:test/test.dart';
 import 'package:fushi/src/reader/lyrics_position_jump.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset, StudySpan;
 
 AudioCue _cue(int index, {int section = 0, int? ns, int? ne, String? raw}) =>
     AudioCue()
@@ -21,8 +22,8 @@ AudioCue _cue(int index, {int section = 0, int? ns, int? ne, String? raw}) =>
 
 /// 学习单位比 matchable 坐标「拉长一倍」：模拟章内大量标点 / 空白 / ruby 让两套坐标
 /// 逐渐偏离（越往后差得越多）。
-({int offset, int length})? _doubled(SubtitleRematchFragment f) => (
-  offset: f.normCharStart * 2,
+StudySpan? _doubled(SubtitleRematchFragment f) => (
+  offset: StudyOffset(f.normCharStart * 2),
   length: (f.normCharEnd - f.normCharStart) * 2,
 );
 
@@ -39,7 +40,7 @@ void main() {
       audioCueNearStudyOffset(
         cues,
         section: 0,
-        studyOffset: offset,
+        studyOffset: StudyOffset(offset),
         studyRangeOf: studyRangeOf,
       );
 
@@ -61,7 +62,7 @@ void main() {
       audioCueNearStudyOffset(
         gapped,
         section: 0,
-        studyOffset: 15,
+        studyOffset: const StudyOffset(15),
         studyRangeOf: _doubled,
       )?.sentenceIndex,
       1,
@@ -69,8 +70,17 @@ void main() {
     expect(near(999)?.sentenceIndex, 2);
   });
 
-  test('换算不出学习区间的 cue 退回 matchable 区间（与 sectionCueFrom 同口径）', () {
-    expect(near(25, studyRangeOf: (_) => null)?.sentenceIndex, 2);
+  test('换算不出学习区间的 cue 不参与比较（不拿可匹配区间顶替）', () {
+    expect(near(25, studyRangeOf: (_) => null), isNull);
+    // 只有 B 换算不出：25 落在 A [0,20) 与 C [40,60) 之间，取其后第一句 C。
+    expect(
+      near(
+        25,
+        studyRangeOf: (SubtitleRematchFragment f) =>
+            f.normCharStart == 10 ? null : _doubled(f),
+      )?.sentenceIndex,
+      2,
+    );
   });
 
   test('只认本章的 fushi-cue:// 家族；没有可比的 cue 返回 null', () {
@@ -82,7 +92,7 @@ void main() {
       audioCueNearStudyOffset(
         mixed,
         section: 0,
-        studyOffset: 10,
+        studyOffset: const StudyOffset(10),
         studyRangeOf: _doubled,
       ),
       isNull,

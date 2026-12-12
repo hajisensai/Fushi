@@ -1,7 +1,7 @@
 /// Nyaa 式站点的发现源 adapter：复用 `NyaaClient`（HTML 搜索页，服务端按做种
 /// 降序），一个实例 = 一个用户添加的 BT 站。媒体域 → 站点分类号的映射来自添加
 /// 站点时的自动探测（站点分类下拉，见引擎 `mapNyaaCategoriesToDomains`），由
-/// 组装点（`AppModel.mediaDiscoveryService`）给定。没有内置站点。
+/// 组装点（`DiscoveryHost.mediaDiscoveryService`）给定。没有内置站点。
 ///
 /// 产出 torrent payload：UI 分流给 torrent 后端，不进 HTTP 下载队列。
 ///

@@ -195,6 +195,7 @@ void main() {
       templates: lapis.templates,
       css: lapis.css,
       termFieldId: lapis.termFieldId,
+      effectiveTermFieldId: lapis.termFieldId,
       deletedAt: null,
       builtinKey: lapis.key,
       edits: SrsEntityEdits(<String, SrsRegister>{}),

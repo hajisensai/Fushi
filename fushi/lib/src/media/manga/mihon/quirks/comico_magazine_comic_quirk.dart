@@ -128,8 +128,11 @@ class ComicoMagazineComicQuirk {
     final Map<String, Object?>? content = _map(
       _map(data['episode'])?['content'],
     );
-    final List<Object?> raw =
-        content?['chapters'] as List<Object?>? ?? const <Object?>[];
+    // 第三方 API：没有章节列表（或形状不对）当没有章节，按型取、不强转。
+    final List<Object?> raw = switch (content?['chapters']) {
+      final List<Object?> list => list,
+      _ => const <Object?>[],
+    };
     final List<MihonChapter> chapters = <MihonChapter>[
       for (final Object? item in raw)
         if (_map(item) case final Map<String, Object?> chapter)
@@ -247,7 +250,11 @@ class ComicoMagazineComicQuirk {
         );
       }
       final Map<String, Object?>? body = _map(jsonDecode(response.body));
-      final int code = (_map(body?['result'])?['code'] as num?)?.toInt() ?? 0;
+      // 第三方 API：缺 / 形状不对的 result.code 记 0，下面按「不是 200」报错。
+      final int code = switch (_map(body?['result'])?['code']) {
+        final num n => n.toInt(),
+        _ => 0,
+      };
       if (code != 200) {
         throw ComicoQuirkException(
           'comico API result.code=$code for ${uri.path}',

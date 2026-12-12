@@ -71,7 +71,10 @@ void main() {
         'LocalLibrarySyncStateHost',
         'LocalProfileTransferHost',
         'LocalLivePositionWriteHost',
+        'LocalProgressOnlyHost',
         'OnlineLibraryHostEndpoint',
+        'DownloadRuntimeAssembly',
+        'VideoDownloadPipelineHooks',
       ]),
     );
   });

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// BUG-726 生产接线守卫（源码扫描）：浏览器扩展「app 升级 → 磁盘副本刷新 → 扩展自
 /// reload」链路的三段接线缺一不可。历史事故：BUG-621/688 把扩展弹窗 parity/主题修好
 /// 入库，但已解压副本只在用户手动跑「安装扩展」助手时写入 → app 升级后用户浏览器里
@@ -10,14 +12,16 @@ import 'package:test/test.dart';
 void main() {
   group('BUG-726 extension auto-refresh wiring', () {
     test('AppModel.initialise fires refreshBrowserExtensionCopy', () {
-      final String src = File(
-        'lib/src/models/app_model.dart',
-      ).readAsStringSync();
+      final String src =
+          (File('lib/src/models/app_model.dart').readAsStringSync() +
+          File(
+            'lib/src/models/browser_extension_host.dart',
+          ).readAsStringSync());
       // 启动路径必须挂上磁盘副本刷新（fire-and-forget，不阻塞 init）。
       // 用格式无关的正则（dart format 会在 unawaited( 后换行）。
       expect(
         RegExp(
-          'unawaited\\(\\s*refreshBrowserExtensionCopy\\(\\)',
+          'unawaited\\(\\s*browserExtensionHost\\.refreshBrowserExtensionCopy\\(\\)',
         ).hasMatch(src),
         isTrue,
         reason: '启动时必须刷新已解压的扩展副本，否则 app 升级永远到不了用户浏览器',
@@ -58,6 +62,10 @@ void main() {
       final String src = File(
         'lib/src/lookup/browser_extension_installer.dart',
       ).readAsStringSync();
+      // 函数体按语法树取（BUG-5876），命名参数表的花括号不会被当成体。
+      final DartSource installer = DartSource.library(
+        'lib/src/lookup/browser_extension_installer.dart',
+      );
       // 目录名登记在存储区域上（现名 + 存量旧名），安装器从区域取。
       expect(
         AppStorageArea.browserExtension.relativePath,
@@ -82,29 +90,26 @@ void main() {
       // 函数体起点锚在 `) async {` 之后：这两个函数都带命名参数表，裸 indexOf('\n}')
       // 会先命中参数表的收尾 `}) async {`，截出的「函数体」只有参数列表、断言恒假。
       expect(
-        _functionBody(src, 'Future<String> prepareBundledBrowserExtension'),
+        installer.bodyCode('prepareBundledBrowserExtension'),
         contains('_legacyExtensionDestDir()'),
         reason: '安装助手必须同时刷新老用户仍在加载的旧目录',
       );
       expect(
-        _functionBody(src, 'Future<String> prepareBundledBrowserExtension'),
+        installer.bodyCode('prepareBundledBrowserExtension'),
         contains('legacy.existsSync()'),
         reason: '旧目录只维护、不新建',
       );
 
       // ② refresh 路径：启动刷新的候选目录里必须有旧目录。
       expect(
-        _functionBody(
-          src,
-          'Future<bool> refreshBundledBrowserExtensionIfStale',
-        ),
+        installer.bodyCode('refreshBundledBrowserExtensionIfStale'),
         contains('_legacyExtensionDestDir()'),
         reason: '启动刷新必须覆盖旧目录，否则老用户复发 BUG-726',
       );
 
       // 旧目录的取址函数本身不得 create（只解析路径）。
       expect(
-        _functionBody(src, 'Future<Directory> _legacyExtensionDestDir'),
+        installer.bodyCode('_legacyExtensionDestDir'),
         isNot(contains('create(')),
         reason: '取址函数不得建目录；新建只能由「已存在」分支驱动',
       );
@@ -222,17 +227,4 @@ void main() {
       expect(bundled, source, reason: '改 background.js 必须同步两个镜像');
     });
   });
-}
-
-/// 从 [src] 里截出以 [signature] 开头的顶层函数体（`) async {` 之后到行首 `}`）。
-/// 不能用裸 `indexOf('\n}')` 从签名处起算：带命名参数表的函数会先命中参数表收尾的
-/// `}) async {`，截出的字符串只有参数列表，任何 contains 断言都恒假（空转守卫）。
-String _functionBody(String src, String signature) {
-  final int fn = src.indexOf(signature);
-  if (fn < 0) fail('找不到函数签名: $signature');
-  final int bodyStart = src.indexOf(') async {', fn);
-  if (bodyStart < 0) fail('函数体起点定位失败（签名后无 `) async {`）: $signature');
-  final int end = src.indexOf('\n}', bodyStart);
-  if (end < 0) fail('函数体终点定位失败（无行首 `}`）: $signature');
-  return src.substring(bodyStart, end);
 }

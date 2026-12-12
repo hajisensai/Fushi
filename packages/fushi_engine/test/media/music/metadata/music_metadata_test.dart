@@ -278,7 +278,11 @@ void main() {
       expect(id.method, MusicIdentificationMethod.mbidTag);
       expect(id.recordingId, _lemon);
       expect(mb.requests, hasLength(1));
-      expect(mb.requests.single.url.path, endsWith('recording/$_lemon'));
+      final Uri url = mb.requests.single.url;
+      expect(url.path, endsWith('recording/$_lemon'));
+      final List<String> includes = url.queryParameters['inc']!.split('+');
+      expect(includes, containsAll(<String>['artist-credits', 'releases']));
+      expect(includes, isNot(contains('labels')));
       expect(
         mb.requests.single.headers['User-Agent'],
         'fushi/musicbrainz (https://fushi.moe)',

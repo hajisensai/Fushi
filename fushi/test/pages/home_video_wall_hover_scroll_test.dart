@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -23,7 +24,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// BUG-2124：视频墙格用鼠标滚轮滚动时，[FushiHoverLift] 的悬停放大残留在**已经
 /// 滚走的那张卡**上（用户原话「另一个地方的卡片呈现被鼠标选中的样式」）。
@@ -35,6 +39,8 @@ import '../helpers/test_platform_services.dart';
 /// 判据必须读**渲染矩阵**而不是 `AnimatedScale.scale`：后者是动画目标值，1 帧就
 /// 归位，正是它把这个 bug 藏了整整 8 帧（先写的目标值版用例全绿，是空壳）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -117,10 +123,12 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('video/w$i'),
           title: Value<String>('Wall Show $i'),
-          videoPath: Value<String>('/abs/wall_$i.mp4'),
-          lastPositionMs: const Value<int>(60000),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored('/abs/wall_$i.mp4'),
+          ),
         ),
       );
+      await seedVideoProgress(db, 'video/w$i', positionMs: 60000);
     }
   }
 
@@ -184,7 +192,7 @@ void main() {
     );
     final double pixelsBefore = scrollable.position.pixels;
 
-    // 鼠标一动不动，只滚滚轮；滚轮补间（kDesktopWheelScrollDuration 140ms）
+    // 鼠标一动不动，只滚滚轮；滚轮补间（kDesktopWheelScrollDuration）
     // 与抬升缓动（120ms）都在这些中间帧里，用户看到的正是它们。
     //
     // 判据是**每一帧**都不许有放大的卡落在指针之外：抬升走显式 controller，

@@ -20,7 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_display_name.dart';
-import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery_header.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -359,12 +359,16 @@ class MangaSourceCatalogSection extends StatelessWidget {
   }
 }
 
-/// 「添加来源」块的副文案：有在线漫画源宿主能力时去「扩展」装，否则（iOS 合规）
-/// 连接自己的服务器。判据只走 [StoreRestrictedCapability]。
-String mangaAddSourceHint() =>
-    StoreRestrictedCapability.onlineMangaSource.isAvailable
-    ? t.discovery_source_add_hint_extensions
-    : t.discovery_source_add_hint_server;
+/// 「添加来源」块的副文案，按漫画域的组合门（[OnlineSourceKind.availability]）三态分：
+/// 有 Mihon 宿主时去「扩展」装；合规允许但本平台没有宿主（如 Linux 没有 JRE）时说明
+/// 只能用内置来源 / 服务器，不再指去一个显示「本平台不可用」的扩展页；商店合规不带
+/// 在线源（iOS）时连接自己的服务器。
+String mangaAddSourceHint() => switch (OnlineSourceKind.manga.availability) {
+  OnlineSourceAvailability.available => t.discovery_source_add_hint_extensions,
+  OnlineSourceAvailability.noHost => t.discovery_source_add_hint_no_host,
+  OnlineSourceAvailability.storeRestricted =>
+    t.discovery_source_add_hint_server,
+};
 
 /// 漫画首块右侧的两块来源（[MangaSourceCatalog.heroSideIds]）：竖排、平分父级给
 /// 的高度（与首块同高）。没有来源时不占位。

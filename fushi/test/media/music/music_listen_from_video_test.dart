@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 MusicTrackRow _track(String uid, String path, {int? cueStartMs}) =>
     MusicTrackRow(
       trackUid: uid,
-      path: path,
+      path: rootRegistry.toStored(path),
       title: uid,
       cueStartMs: cueStartMs,
       isLossless: false,

@@ -403,6 +403,51 @@ void main() {
     });
   });
 
+  group('tempera switch-in', () {
+    test(
+      'first frame builds only the shot on screen; the rest follow one per frame',
+      () {
+        final TemperaProgram program = _program(_longTimeline());
+        final TemperaEngine engine = TemperaEngine(
+          TemperaSceneConfig(
+            program: program,
+            programSeed: 'test',
+            palette: _palette(TemperaColorMode.gradient),
+            settings: const TemperaSettings(),
+            motion: true,
+            fontScale: 1,
+            cornerColor: const Color(0xFFFFFFFF),
+            title: 'Title',
+            artist: 'Artist',
+          ),
+        );
+        addTearDown(engine.dispose);
+        final TemperaParagraph first = program.paragraphs.first;
+        final double t = first.shots.first.startTime + 0.05;
+        void paintOnce() {
+          final ui.PictureRecorder rec = ui.PictureRecorder();
+          engine.paint(Canvas(rec), const Size(390, 844), t, t);
+          rec.endRecording().dispose();
+        }
+
+        paintOnce();
+        expect(engine.builtShots, 1);
+        expect(engine.creditsBuilt, isFalse);
+        int last = engine.builtShots;
+        for (int i = 0; i < 6 && !engine.creditsBuilt; i++) {
+          paintOnce();
+          // 空闲帧一帧只预建一件。
+          final int built = engine.builtShots;
+          expect(built - last, lessThanOrEqualTo(1));
+          last = built;
+        }
+        // 下一个分镜、下一段的第一个分镜、片尾卡都在前几帧里预建好了。
+        expect(engine.creditsBuilt, isTrue);
+        expect(engine.cachedParagraphs, contains(1));
+      },
+    );
+  });
+
   group('tempera widget', () {
     testWidgets('default tuning', (WidgetTester tester) async {
       await pumpVisualizerAcross(tester, temperaVisualizerEntry);

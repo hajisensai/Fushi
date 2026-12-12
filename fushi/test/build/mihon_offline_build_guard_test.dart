@@ -1,7 +1,11 @@
+// tests-for-changes: .github/workflows/**
+
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../tool/test_flow/ci_workflows.dart';
 
 /// Guard: the Mihon desktop runtime builds without reaching any third-party host
 /// (2026-11-27).
@@ -233,9 +237,20 @@ void main() {
           reason:
               '$name: fetch the offline kit (on a miss) before ${call.group(0)}',
         );
+        // 只认 if 的「选择」部分（CiStep.selection）：`success()` / `!cancelled()` /
+        // `steps.<id>.outcome == 'success'` 只是 job 内先后
+        // （tool/test_flow/ci_step_independence.dart）。
+        final String kit = between.substring(
+          between.indexOf('name: Fetch Mihon offline build kit'),
+        );
+        final RegExpMatch? kitIf = RegExp(
+          r'^\s+if:\s*(.+)$',
+          multiLine: true,
+        ).firstMatch(kit.split(RegExp(r'\n\s+- ')).first);
+        expect(kitIf, isNotNull, reason: '$name: the kit fetch has no if');
         expect(
-          between,
-          contains("if: steps.mihon_runtime_store.outputs.hit != 'true'"),
+          ciConditionSelection(kitIf!.group(1)),
+          contains("steps.mihon_runtime_store.outputs.hit != 'true'"),
           reason: name,
         );
         final String after = text.substring(call.end);

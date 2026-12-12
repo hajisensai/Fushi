@@ -3,7 +3,7 @@
 // （色块取色 FushiBlockColorScope、歌词、视频面板、遥控页）里平滑圆角、侧栏样式、
 // 库页布局、色块摆放都被打回默认。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:material_ui/material_ui.dart';
 

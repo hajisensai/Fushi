@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_progress_sync.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_core/fushi_core.dart' show BestKnownPositionMs;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:http/http.dart' as http;
@@ -53,7 +54,7 @@ class _FakeHost {
 
   RemotePlaybackHost get host => RemotePlaybackHost(
     isPlaying: () => playing,
-    filePosition: () => (fileIndex: fileIndex, positionMs: positionMs),
+    filePosition: () => BestKnownPositionMs(positionMs, fileIndex: fileIndex),
     restoreTo: (int i, int ms) async {
       if (restoreThrows) throw RangeError.range(ms, 0, 1);
       restores.add((i, ms));

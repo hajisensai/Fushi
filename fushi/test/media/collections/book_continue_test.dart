@@ -8,6 +8,7 @@ import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart'
     show filterShelfEntriesByMangaSplit;
 import 'package:fushi_core/fushi_core.dart' show MediaCollectionRow;
+import '../../helpers/memory_prefs.dart';
 
 /// BUG-5332：侧栏书 / 漫画速览、书架 / 漫画库顶部「继续阅读」与首页「继续」区
 /// 各有一套选书，同一时刻给出三个答案。三处现在都只经
@@ -113,6 +114,8 @@ List<String> _keys(Iterable<BookContinueCandidate<MediaItem>> cs) => <String>[
 ];
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -207,20 +210,8 @@ void main() {
   });
 
   group('G5 在线漫画只靠章已读', () {
-    test('章 readAt 并进最近阅读时刻（取大），位置表没有行也算读过', () {
-      final Map<String, int> merged = mergeMangaChapterReadRecency(
-        readerPositionUpdatedAt: <String, int>{'epubA': 300, 'manga': 10},
-        chapterStates: <({String bookUid, int? readAt})>[
-          (bookUid: 'online', readAt: 200),
-          (bookUid: 'online', readAt: 250),
-          (bookUid: 'online', readAt: null),
-          (bookUid: 'manga', readAt: 40),
-          (bookUid: 'epubA', readAt: 100),
-        ],
-      );
-      expect(merged, <String, int>{'epubA': 300, 'manga': 40, 'online': 250});
-    });
-
+    // 章 readAt 与位置时刻取大由 FushiDatabase.getBookLastReadAt 在库里合成（fushi_core
+    // book_progress_test.dart 覆盖），这里只验它喂进来的时刻怎么排。
     test('标记已读的在线漫画进速览「继续」，与库页 hero 同一本', () {
       final MediaItem online = _book(
         'online',
@@ -230,12 +221,7 @@ void main() {
       );
       final _Shelf s = _Shelf(
         books: <MediaItem>[online],
-        readAt: mergeMangaChapterReadRecency(
-          readerPositionUpdatedAt: const <String, int>{},
-          chapterStates: <({String bookUid, int? readAt})>[
-            (bookUid: 'online', readAt: 500),
-          ],
-        ),
+        readAt: const <String, int>{'online': 500},
       );
       expect(s.select().single.recentMs, 500);
       expect(identical(s.peek().resume!.item, online), isTrue);

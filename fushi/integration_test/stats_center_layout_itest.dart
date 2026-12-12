@@ -22,6 +22,11 @@ import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 /// runner 每次都是干净隔离库，四个 tab 全是空态——空态下看不出任何布局问题。
 /// 所以先播一批**跨三个域**的事实：段（时长 / 字数）+ 游玩骨架 + 四个计数面，
 /// 让每个 tab 的时段卡、30 天柱面、会话流都真的有东西可画。
@@ -54,7 +59,7 @@ Future<void> _seedThreeDomains(AppModel appModel) async {
         title: title,
         startAt: start.millisecondsSinceEpoch,
         endAt: start.add(Duration(minutes: minutes)).millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(start),
+        dateKey: _kCal.dateKeyOf(start),
         hour: start.hour,
         durationMs: Value(minutes * 60 * 1000),
         chars: Value(chars),
@@ -112,13 +117,10 @@ Future<void> _seedThreeDomains(AppModel appModel) async {
     final DateTime start = DateTime(now.year, now.month, now.day - d, 21);
     final DateTime end = start.add(Duration(minutes: 40 + d * 11));
     await db.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: gameId,
-        startMs: start.millisecondsSinceEpoch,
-        endMs: end.millisecondsSinceEpoch,
-        durationSeconds: end.difference(start).inSeconds,
-        dateKey: FushiDatabase.statDateKeyOf(end),
-      ),
+      gameId: gameId,
+      startMs: start.millisecondsSinceEpoch,
+      endMs: end.millisecondsSinceEpoch,
+      durationSeconds: end.difference(start).inSeconds,
     );
     await segment(
       kind: kActivityMediaGame,
@@ -141,7 +143,7 @@ Future<void> _seedThreeDomains(AppModel appModel) async {
   ]) {
     for (int d = 0; d < 3; d++) {
       final DateTime day = DateTime(now.year, now.month, now.day - d);
-      final String dateKey = FushiDatabase.statDateKeyOf(day);
+      final String dateKey = _kCal.dateKeyOf(day);
       await db.addLookupCount(
         sourceType: source,
         dateKey: dateKey,

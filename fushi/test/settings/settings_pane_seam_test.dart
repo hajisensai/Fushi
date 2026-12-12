@@ -36,9 +36,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
+import '../helpers/memory_prefs.dart';
 
 class _SeamTestAppModel extends AppModel {
-  _SeamTestAppModel() : super(testPlatformServices());
+  _SeamTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   @override
   Locale get appLocale => const Locale('en', 'US');
@@ -50,6 +54,19 @@ class _SeamTestAppModel extends AppModel {
     version: '1.0.0',
     buildNumber: '1',
   );
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SeamTestAppModelPrefs
+            ? prefsRepo
+            : _SeamTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SeamTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SeamTestAppModelPrefs extends PreferencesRepository {
+  _SeamTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   bool get reverseReaderBottomBar => false;

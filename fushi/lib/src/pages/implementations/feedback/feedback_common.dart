@@ -2,9 +2,9 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
@@ -20,7 +20,6 @@ import 'package:fushi/src/pages/implementations/feedback/feedback_compose_page.d
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_detail_page.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -48,6 +47,8 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 打开反馈中心。[captureScreen] 时先截下当前画面（打开前截，截到的是用户正在看的
 /// 页面），作为新反馈的默认截图。首页按钮与悬浮球共用这一个入口。
@@ -94,6 +95,20 @@ Future<void> openFeedbackComposeWith(
     FushiSnackBar(content: Text(feedbackSubmittedMessage(result))),
   );
 }
+
+/// 日志页（错误日志 / 调试日志）的「附带日志提交反馈」：分类「问题」直接打开提交页，
+/// 日志按该分类的默认值附上（错误日志 + 开着时的调试日志，[collectFeedbackLogText]），
+/// 用户仍可在提交页取消勾选。把日志交给开发者只走应用内反馈这一条通道——以前的独立
+/// 日志上传端（随包的端点 + token）已删除。
+Future<void> openFeedbackWithLogs(BuildContext context) =>
+    openFeedbackComposeWith(
+      context,
+      const FeedbackComposePrefill(
+        category: FeedbackCategory.bug,
+        title: '',
+        body: '',
+      ),
+    );
 
 /// 点了「开发者回复了你的反馈」的系统通知：直达那条反馈的详情。本机清单里已经没有
 /// 这条（用户删了）就退到反馈中心。清单可能还没加载（被通知冷启动），先等它。
@@ -844,7 +859,7 @@ class _FeedbackMessageTile extends StatelessWidget {
               if (m.body.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: SelectableText(feedbackSafeText(m.body)),
+                  child: FushiSelectableText(feedbackSafeText(m.body)),
                 ),
             ],
           ),
@@ -858,7 +873,7 @@ class _FeedbackMessageTile extends StatelessWidget {
 /// 长边 [kFeedbackScreenshotMaxSide] 再存 JPEG。解码 / 编码在后台 isolate。不是图片抛
 /// [FormatException]。
 Future<Uint8List> prepareFeedbackImage(Uint8List bytes) =>
-    Isolate.run<Uint8List>(() => prepareFeedbackImageBytes(bytes));
+    runIsolateWithRoots<Uint8List>(() => prepareFeedbackImageBytes(bytes));
 
 /// [prepareFeedbackImage] 的同步内核（纯函数，可单测）。
 ///

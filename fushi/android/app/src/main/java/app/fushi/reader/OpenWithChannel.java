@@ -30,7 +30,6 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-import app.fushi.reader.constants.ChannelNames;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
@@ -70,11 +69,11 @@ public final class OpenWithChannel {
     private OpenWithChannel() {
     }
 
-    public static void registerWith(@NonNull FlutterEngine engine, @NonNull Context context) {
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull MethodChannel ch,
+            @NonNull Context context) {
         final Context app = context.getApplicationContext();
-        final MethodChannel ch = new MethodChannel(
-                engine.getDartExecutor().getBinaryMessenger(), ChannelNames.OPEN_WITH);
-        ch.setMethodCallHandler((call, result) -> {
+        final MethodChannel.MethodCallHandler handler = (call, result) -> {
             if (METHOD_TAKE.equals(call.method)) {
                 final List<Map<String, Object>> taken;
                 synchronized (READY) {
@@ -85,7 +84,7 @@ public final class OpenWithChannel {
             } else {
                 result.notImplemented();
             }
-        });
+        };
         channel = ch;
         if (!sweptStaleCopies) {
             sweptStaleCopies = true;
@@ -93,6 +92,7 @@ public final class OpenWithChannel {
             // 本进程任何一次复制之前。
             EXECUTOR.execute(() -> deleteRecursively(new File(app.getCacheDir(), CACHE_DIR)));
         }
+        return handler;
     }
 
     /** {@code configureFlutterEngine} 的引擎被销毁时断开，避免向死引擎发消息。 */

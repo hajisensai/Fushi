@@ -12,8 +12,7 @@
 | 引擎版本（`bin/internal/engine.version`） | `371f77202a73e8dff57a8b3bff75bca55c090aee` |
 | ANGLE（`engine/src/flutter/third_party/angle`，DEPS 拉取） | `a8d74ca3e5e9e4ffa241330ceedcbe302443e472` |
 
-升级 Flutter 时全部补丁都要重新对齐基线（3.44.0 → 3.47.6、3.47.6 → 3.50.0 的移植记录见文末）；`tool/engine_overlay.ps1` 会拒绝把
-引擎版本不符的产物装进 SDK。
+升级 Flutter 时全部补丁都要重新对齐基线（3.44.0 → 3.47.6、3.47.6 → 3.50.0 的移植记录见文末）；`fushi/tool/flutter_sdk_store.dart` 会拒绝把引擎版本不符的产物装进 SDK 条目。
 
 ## 补丁（按顺序 `git apply`）
 
@@ -304,11 +303,11 @@ stage（按 `windows-x64{,-profile,-release}` 布局 + `engine-overlay.json`）�
 pack（连同 pdb 打 zip——`flutter build windows` 要求缓存里有 `flutter_windows.dll.pdb`，
 缺了 assemble 直接失败；打印 `artifacts.json` 片段：填上发布地址后放进本目录）。
 
-安装：`tool/engine_overlay.ps1 -ArtifactDir <stage 目录>` 或
-`-Manifest ci/patches/flutter-engine/3.50.0/artifacts.json`（下载 + SHA-256 校验），
-原文件备份到 `.stock-backup`，`-Restore` 还原。CI 走
-`.github/actions/flutter-engine-overlay`，`artifacts.json` 不存在时用原版引擎构建（app
-运行期只能 SDR 输出，并打 warning）。
+安装：不再往任何 SDK 里覆盖。`fushi/tool/flutter_sdk_store.dart`（`bash ci/apply-patches.sh` / heavy.dart 调）在 Windows 上
+建 SDK 条目时按本目录 `artifacts.json` 下载、校验 SHA-256、解压到 store 的 `engines/<sha>`（全机一次），再装进该条目自己的
+`bin/cache/artifacts/engine/windows-x64*`；`artifacts.json` 是条目键的一部分，换引擎就是新条目，安装版 SDK 与其它条目保持原版引擎。
+本机试一份刚编的 stage 目录：`FUSHI_FLUTTER_ENGINE_ARTIFACT_DIR=<stage 目录>` 再 `bash ci/apply-patches.sh`（按 stage 内容另成一个条目）。
+`artifacts.json` 不存在时条目用原版引擎（app 运行期只能 SDR 输出）。
 
 ## 当前产物
 
@@ -317,8 +316,7 @@ ANGLE 补丁，比 `-2` 多 BUG-5338 的 `engine-gpu-texture-from-image`；三�
 `flutter-engine-windows-3.50.0-hdr-output-3.zip`，SHA-256
 `e553fdce6d657c289f708944ec40ad56a5f31e9aec1e56854157e621b2b56094`）。已发 release
 `flutter-engine-3.50.0-hdr-output-3`（prerelease、非 Latest；tag 不以数字 / `v`+数字开头），
-`artifacts.json` 的 `engineVersion` / `url` / `sha256` 均指向它，CI 与
-`tool/engine_overlay.ps1 -Manifest` 可直接安装。
+`artifacts.json` 的 `engineVersion` / `url` / `sha256` 均指向它，Windows 上的 SDK 条目（本机与 CI）自动装它。
 
 改补丁后重编要换一个新的 `patchVersion` 发新 release，再改本目录的 `artifacts.json`；在那之前出的包
 仍是旧引擎。旧 release 留着给旧提交复现用（3.50.0：`flutter-engine-3.50.0-hdr-output-2` 是前八份、不含 BUG-5338 的第九份，`-1` 是前七份、不含

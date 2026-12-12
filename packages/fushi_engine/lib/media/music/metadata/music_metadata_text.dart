@@ -4,15 +4,18 @@
 /// （CJK / 假名都是 `\p{L}`，保留）。
 library;
 
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
+
 final RegExp _keep = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
 /// 归一化：`「Lemon」` / `ＬＥＭＯＮ` / `lemon!` → `lemon`。
 String normalizeMusicText(String input) {
   final StringBuffer out = StringBuffer();
   for (final int rune in input.runes) {
-    int r = rune;
-    if (r >= 0xFF01 && r <= 0xFF5E) r -= 0xFEE0; // 全角 ASCII
-    final String ch = String.fromCharCode(r).toLowerCase();
+    final String ch = String.fromCharCode(
+      fullwidthAsciiToHalfwidth(rune),
+    ).toLowerCase();
     if (_keep.hasMatch(ch)) out.write(ch);
   }
   return out.toString();

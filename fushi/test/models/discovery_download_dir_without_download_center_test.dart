@@ -1,6 +1,6 @@
 // 发现页 / 用户自配服务器的「下载到本机」落点不依赖下载中心已启动。
 //
-// 回归：默认下载根以前只在 `startAnimeDownloadService()` 里赋值，而那条服务只在
+// 回归：默认下载根以前只在 `startDownloadCenter()` 里赋值，而那条服务只在
 // 「浏览」模块启用时才起——iOS 上它恒不可用（App Store 合规），却照样能从自己的
 // Audiobookshelf / OPDS / AList 下载。根是空串 → 落点退化成相对路径
 // `discovery/<kind>`，任务永远失败。
@@ -63,9 +63,9 @@ void main() {
   test('download center never started: destination is an absolute path '
       'under the default download root', () async {
     final AppModel appModel = await prefsBackedAppModel();
-    expect(appModel.downloadDefaultSaveRoot, isEmpty);
+    expect(appModel.downloadCenter.downloadDefaultSaveRoot, isEmpty);
 
-    final String dir = await appModel.discoveryDownloadDirFor(
+    final String dir = await appModel.discoveryHost.discoveryDownloadDirFor(
       DiscoveryMediaKind.audiobook,
     );
 
@@ -77,7 +77,7 @@ void main() {
       'audiobook',
     ]);
     // 解析结果记下来，与下载中心之后启动时用的默认根是同一个值。
-    expect(dir, startsWith(appModel.downloadDefaultSaveRoot));
+    expect(dir, startsWith(appModel.downloadCenter.downloadDefaultSaveRoot));
   });
 
   test('configured download root still wins', () async {
@@ -85,7 +85,7 @@ void main() {
     final String configured = p.join(tmp.path, 'my_downloads');
     await appModel.prefsRepo.setDownloadSaveRoot(configured);
 
-    final String dir = await appModel.discoveryDownloadDirFor(
+    final String dir = await appModel.discoveryHost.discoveryDownloadDirFor(
       DiscoveryMediaKind.novel,
     );
 

@@ -3,16 +3,16 @@ import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show kCustomThemeDefaultSeed;
 import 'package:fushi/src/pages/implementations/custom_theme_page.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/glass_unwrap.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 自定义主题编辑页重设计（2026-09）的行为测试：
 /// - 主题色默认所见即所得（保存时 primaryColor == seed == 所选色）；
@@ -28,20 +28,29 @@ class _RecordingAppModel extends AppModel {
     String themeKey = 'system-theme',
   }) : _themes = List<CustomThemeEntry>.from(themes),
        _themeKey = themeKey,
-       super(testPlatformServices());
+       super(testPlatformServices()) {
+    themeNotifier = _RecordingAppModelTheme(this);
+  }
 
   final List<CustomThemeEntry> _themes;
   String _themeKey;
   final List<CustomThemeEntry> upserts = <CustomThemeEntry>[];
   final List<Color?> audioHighlightWrites = <Color?>[];
+}
+
+/// [_RecordingAppModel] 覆写的 [ThemeNotifier] 成员。
+class _RecordingAppModelTheme extends Fake implements ThemeNotifier {
+  _RecordingAppModelTheme(this._app);
+
+  final _RecordingAppModel _app;
 
   @override
   List<CustomThemeEntry> get customThemes =>
-      List<CustomThemeEntry>.unmodifiable(_themes);
+      List<CustomThemeEntry>.unmodifiable(_app._themes);
 
   @override
   CustomThemeEntry? customThemeById(String id) {
-    for (final CustomThemeEntry e in _themes) {
+    for (final CustomThemeEntry e in _app._themes) {
       if (e.id == id) return e;
     }
     return null;
@@ -50,20 +59,20 @@ class _RecordingAppModel extends AppModel {
   @override
   CustomThemeEntry? get activeCustomThemeEntry {
     const String prefix = 'custom-theme:';
-    if (!_themeKey.startsWith(prefix)) return null;
-    return customThemeById(_themeKey.substring(prefix.length));
+    if (!_app._themeKey.startsWith(prefix)) return null;
+    return customThemeById(_app._themeKey.substring(prefix.length));
   }
 
   @override
   Future<void> upsertCustomTheme(CustomThemeEntry entry) async {
-    upserts.add(entry);
-    final int idx = _themes.indexWhere(
+    _app.upserts.add(entry);
+    final int idx = _app._themes.indexWhere(
       (CustomThemeEntry e) => e.id == entry.id,
     );
     if (idx >= 0) {
-      _themes[idx] = entry;
+      _app._themes[idx] = entry;
     } else {
-      _themes.add(entry);
+      _app._themes.add(entry);
     }
   }
 
@@ -72,20 +81,20 @@ class _RecordingAppModel extends AppModel {
 
   @override
   Future<void> deleteCustomTheme(String id) async {
-    _themes.removeWhere((CustomThemeEntry e) => e.id == id);
+    _app._themes.removeWhere((CustomThemeEntry e) => e.id == id);
   }
 
   @override
-  String get appThemeKey => _themeKey;
+  String get appThemeKey => _app._themeKey;
 
   @override
   Future<void> setAppThemeKey(String key) async {
-    _themeKey = key;
+    _app._themeKey = key;
   }
 
   @override
   Future<void> pickAppThemeKey(String key) async {
-    _themeKey = key;
+    _app._themeKey = key;
   }
 
   @override
@@ -93,7 +102,7 @@ class _RecordingAppModel extends AppModel {
 
   @override
   Future<void> setAudioHighlightColor(Color? color) async {
-    audioHighlightWrites.add(color);
+    _app.audioHighlightWrites.add(color);
   }
 
   @override
@@ -116,7 +125,12 @@ class _RecordingAppModel extends AppModel {
   Color? get systemPrimaryColor => const Color(0xFF1F4959);
 }
 
-Widget _host(_RecordingAppModel appModel, Widget home) {
+Future<Widget> _host(
+  WidgetTester tester,
+  _RecordingAppModel appModel,
+  Widget home,
+) async {
+  await ensureMemoryPrefs(appModel, tester: tester);
   return ProviderScope(
     overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
     child: TranslationProvider(
@@ -203,7 +217,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       await _tapApply(tester);
@@ -225,7 +241,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
       expect(find.byTooltip(t.theme_role_actual_color), findsNothing);
 
@@ -243,7 +261,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       await _tapSettingsSwitch(tester, 0);
@@ -260,7 +280,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       // 第 2 只开关：跟随系统 / 自动调色调 / 派生色中性灰。
@@ -271,7 +293,9 @@ void main() {
 
     testWidgets('「界面背景」选纯白 → 应用写 surfaceColor', (WidgetTester tester) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       await _tapRow(tester, t.theme_role_surface);
@@ -304,7 +328,7 @@ void main() {
         themeKey: 'custom-theme:ct-1',
       );
       await tester.pumpWidget(
-        _host(appModel, const CustomThemePage(themeId: 'ct-1')),
+        await _host(tester, appModel, const CustomThemePage(themeId: 'ct-1')),
       );
       await tester.pumpAndSettle();
 
@@ -328,7 +352,7 @@ void main() {
         themeKey: 'custom-theme:ct-2',
       );
       await tester.pumpWidget(
-        _host(appModel, const CustomThemePage(themeId: 'ct-2')),
+        await _host(tester, appModel, const CustomThemePage(themeId: 'ct-2')),
       );
       await tester.pumpAndSettle();
       await _scrollToSwitches(tester);
@@ -347,7 +371,9 @@ void main() {
   group('CustomThemePage · 角色行：跟随主题 / 弹窗改色 / 恢复', () {
     testWidgets('正文文字默认跟随主题；弹窗里选色后落进 fontColor', (WidgetTester tester) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       // 滚到阅读器板块后，已布局的可选角色全部「跟随主题」（ListView 懒构建，
@@ -395,7 +421,7 @@ void main() {
         themes: <CustomThemeEntry>[existing],
       );
       await tester.pumpWidget(
-        _host(appModel, const CustomThemePage(themeId: 'ct-1')),
+        await _host(tester, appModel, const CustomThemePage(themeId: 'ct-1')),
       );
       await tester.pumpAndSettle();
 
@@ -413,7 +439,9 @@ void main() {
       WidgetTester tester,
     ) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
@@ -450,7 +478,7 @@ void main() {
         themes: <CustomThemeEntry>[existing],
       );
       await tester.pumpWidget(
-        _host(appModel, const CustomThemePage(themeId: 'ct-1')),
+        await _host(tester, appModel, const CustomThemePage(themeId: 'ct-1')),
       );
       await tester.pumpAndSettle();
 
@@ -462,7 +490,9 @@ void main() {
 
     testWidgets('当前句高亮是全局偏好：改色/恢复立即写穿 AppModel', (WidgetTester tester) async {
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       await _tapRow(tester, t.theme_role_audio_highlight);
@@ -485,7 +515,9 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final _RecordingAppModel appModel = _RecordingAppModel();
-      await tester.pumpWidget(_host(appModel, const CustomThemePage()));
+      await tester.pumpWidget(
+        await _host(tester, appModel, const CustomThemePage()),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(ColorPickerArea), findsNothing);

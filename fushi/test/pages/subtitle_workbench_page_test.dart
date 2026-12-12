@@ -65,10 +65,12 @@ void main() {
 
   Future<SubtitleCollectionSpec> seedCollection() async {
     await db.upsertVideoBook(
-      const VideoBooksCompanion(
+      VideoBooksCompanion(
         bookUid: Value<String>('video/show-01'),
         title: Value<String>('Show - 01'),
-        videoPath: Value<String>('C:/video/Show - 01.mkv'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('C:/video/Show - 01.mkv'),
+        ),
       ),
     );
     final VideoBookRow member = (await VideoBookRepository(

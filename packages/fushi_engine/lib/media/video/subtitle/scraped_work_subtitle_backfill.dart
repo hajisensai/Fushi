@@ -39,7 +39,7 @@ backfillScrapedWorkSubtitles({
 }) async {
   final Set<String> withSubtitle = <String>{
     for (final VideoBookRow book in notice.work.members)
-      if (book.subtitleSource?.trim().isNotEmpty == true) book.bookUid,
+      if (book.subtitleSource != null) book.bookUid,
   };
   final MediaCollectionRow? collection = notice.work.collection;
   final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(
@@ -49,6 +49,7 @@ backfillScrapedWorkSubtitles({
     explicitLanguage: collection == null
         ? null
         : seriesLanguage(collection.name.trim().toLowerCase()),
+    episodeOverrides: notice.episodeOverrides,
   );
   // 整季共用一个解析器：下载文件行只扫一次，不是逐集全表扫描。
   final DownloadConfirmedIdentityResolver confirmedIdentities =

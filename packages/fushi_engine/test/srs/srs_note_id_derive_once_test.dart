@@ -101,7 +101,7 @@ void main() {
     final SrsImportReport rep = await importAnkiPackage(
       store: s,
       bytes: bytes,
-      storeMedia: (String n, Uint8List b) async => 'h_$n',
+      storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
       options: const SrsAnkiImportOptions(),
       zstdDecompress: (Uint8List b) => null,
     );

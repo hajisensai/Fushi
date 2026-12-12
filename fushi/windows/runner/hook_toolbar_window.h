@@ -9,6 +9,7 @@
 
 #include <commctrl.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -61,6 +62,9 @@ namespace hook_toolbar {
 enum class Profile {
   kGalHook,    // galgame hook 台词浮窗
   kAudiobook,  // 有声书悬浮字幕
+  // OCR 游戏模式的台词浮窗（拍板台 wkU3PmrlF0 方案 b 的 OCR 浮条）：同一个 hook 浮窗，
+  // 会话是 OCR 模式时由 Dart 切过来（show 载荷 / setToolbarMode），多两颗 OCR 键。
+  kGalOcr,
 };
 
 // Draw / hit-test order of the galgame hook toolbar. Single source of truth:
@@ -95,6 +99,30 @@ constexpr const char* kGalHookSlotActions[kGalHookSlotCount] = {
     "close",  // 11 close the overlay
 };
 
+// OCR 游戏模式的槽表：hook 表原样保留（同名 action 同义，肌肉记忆不变），在「跟随」
+// 后面插两颗 OCR 专属键。两颗都由 Dart 执行（暂停的是 Dart 里的 OCR 泵；调整区域要弹
+// 主窗口里的框选对话框），native 只画、只转发。
+//   * toggleOcrPause：暂停 / 恢复识别（菜单、战斗等不是台词的画面时用）。暂停时高亮，
+//     与「跟随」被关掉才亮同一个规矩——默认态不上色。
+//   * adjustOcrRegion：重新框台词区域（与台词工作台「调整识别区域」同一个流程）。
+constexpr int kGalOcrSlotCount = 14;
+constexpr const char* kGalOcrSlotActions[kGalOcrSlotCount] = {
+    "replayVoice",         // 0
+    "recaptureVoice",      // 1
+    "speakLine",           // 2
+    "toggleAutoSpeak",     // 3
+    "toggleFollow",        // 4
+    "toggleOcrPause",      // 5 OCR 识别暂停 / 恢复
+    "adjustOcrRegion",     // 6 重新框台词区域
+    "togglePassThrough",   // 7
+    "toggleTransparency",  // 8
+    "lock",                // 9
+    "openWorkbench",       // 10
+    "copyLine",            // 11
+    "topmost",             // 12
+    "close",               // 13
+};
+
 // 有声书悬浮字幕的槽表。前三颗是播放控制（沿用旧歌词条的肌肉记忆顺序：上一句 /
 // 播放暂停 / 下一句），后五颗是窗口能力键，与 hook 表同名同义——同名 action 在
 // 两张表里永远是同一件事，这正是 action 驱动分支换来的性质。
@@ -121,9 +149,8 @@ constexpr const char* kAudiobookSlotActions[kAudiobookSlotCount] = {
 
 // 任一 profile 的最大槽数：窗口最小宽度等「必须容得下最宽工具条」的几何常量按它
 // 取，不必随分表增删跟着改。
-constexpr int kMaxSlotCount = kGalHookSlotCount > kAudiobookSlotCount
-                                  ? kGalHookSlotCount
-                                  : kAudiobookSlotCount;
+constexpr int kMaxSlotCount =
+    (std::max)({kGalHookSlotCount, kGalOcrSlotCount, kAudiobookSlotCount});
 
 // |profile| 的槽位数。
 int SlotCount(Profile profile);
@@ -141,6 +168,8 @@ struct States {
   bool playing = false;
   bool pass_through = false;
   bool locked = false;
+  // OCR 游戏模式的识别被用户暂停了（toggleOcrPause lit）。状态由 Dart 推。
+  bool ocr_paused = false;
   // Mirrors FloatingLyricWindow::topmost_ so the pin renders lit while the
   // overlay really is HWND_TOPMOST. Default true = the overlay's own default.
   bool topmost = true;

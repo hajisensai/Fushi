@@ -50,13 +50,11 @@ class _Library implements FushiLibraryHostService, VideoDiscShareHost {
 
 class _AudioLookup implements FushiRemoteLookupService {
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => RemoteAudioLookup(
-    bytes: Uint8List.fromList(<int>[1, 2, 3]),
-    contentType: 'audio/mpeg',
-  );
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      RemoteAudioLookup(
+        bytes: Uint8List.fromList(<int>[1, 2, 3]),
+        contentType: 'audio/mpeg',
+      );
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

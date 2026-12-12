@@ -144,7 +144,8 @@ class _RailNotchHost extends InheritedWidget {
       !identical(oldWidget.state, state);
 }
 
-class _RailNotchSurfaceState extends State<_RailNotchSurface> {
+class _RailNotchSurfaceState extends State<_RailNotchSurface>
+    with StateResourceScope<_RailNotchSurface> {
   /// 侧栏目的地列表的滚动控制器：滚动时缺口跟着当前项走。
   final ScrollController scroll = ScrollController();
 
@@ -155,7 +156,7 @@ class _RailNotchSurfaceState extends State<_RailNotchSurface> {
   @override
   void initState() {
     super.initState();
-    scroll.addListener(_tick);
+    listenTo(scroll, _tick);
   }
 
   void _tick() => _repaint.value++;
@@ -217,7 +218,8 @@ class _RailNotchSurfaceState extends State<_RailNotchSurface> {
   @override
   void dispose() {
     _slider?._progress.animation.removeListener(_tick);
-    scroll.removeListener(_tick);
+    // 先摘监听再释放 scroll。
+    releaseResources();
     scroll.dispose();
     _repaint.dispose();
     super.dispose();
@@ -317,8 +319,21 @@ class _RailNotchPainter extends CustomPainter {
 /// 侧栏内容与内容区各自让开。成立的有 MD3 镂空脊，以及 Apple 设计系统的
 /// macOS 27 贴边侧栏 / 窄条（[AppleEdgeSidebarSurface]，侧栏顶部伸到标题行
 /// 底下，macOS 红绿灯落在侧栏顶上）。
-bool navRailBleedsToTop(BuildContext context) =>
+bool _navRailBleedsToTop(BuildContext context) =>
     isGlassDesign(context) || (_RailLook.resolve(context)?.notch ?? false);
+
+/// 首页外壳外层的安全区：侧栏底铺到窗口上沿时（[_navRailBleedsToTop]）不吃顶部
+/// 安全区，改由侧栏内容与内容区各自让开；其余照常。外壳不自己判设计系统 / 侧栏
+/// 样式。本身与设计系统无关的布局层。
+class NavRailSafeArea extends StatelessWidget {
+  const NavRailSafeArea({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      SafeArea(top: !_navRailBleedsToTop(context), child: child);
+}
 
 class NavRailStage extends StatelessWidget {
   const NavRailStage({required this.child, super.key});

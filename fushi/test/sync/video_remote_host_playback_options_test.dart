@@ -20,6 +20,7 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     host = VideoRemoteHost(
       favorites: () => FavoriteSentenceRepository(db),
+      pauseOnLookup: () => true,
       now: () => DateTime(2026, 10, 16),
     );
   });

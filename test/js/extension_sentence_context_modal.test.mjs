@@ -49,8 +49,16 @@ function createWorld() {
   // zh-CN 语言包解析，断言的中文标签与扩展实际显示一致（缺 key 时同样退回键名，照样暴露）。
   const zh = JSON.parse(src("locales/zh-CN.json"));
   win.fushiT = (key) => (typeof zh[key] === "string" ? zh[key] : key);
-  for (const f of ["subtitle-adapters.js", "vendor/dict-media.js", "popup-size.js",
-    "subtitle-providers.js", "content.js"]) {
+  // 只装 content.js 用得到的那几份，但次序与依赖都以 manifest.json 的 content_scripts 为准：
+  // 按 manifest 里的先后装，manifest 里排在 content.js 前、它启动时就要读的（settings-manifest.js
+  // 的 FUSHI_SETTINGS_MANIFEST）漏装就会在 eval 时抛错，而不是悄悄跑出另一种行为。
+  const order = JSON.parse(src("manifest.json")).content_scripts[0].js;
+  const wanted = ["settings-manifest.js", "subtitle-adapters.js", "vendor/dict-media.js", "popup-size.js",
+    "subtitle-providers.js", "content.js"];
+  for (const f of wanted) {
+    if (!order.includes(f)) throw new Error(`${f} is not a content script in manifest.json`);
+  }
+  for (const f of order.filter((name) => wanted.includes(name))) {
     win.eval(src(f));
   }
   return win;

@@ -199,6 +199,8 @@ class MiningRequestOverrides {
     this.crop,
     this.mosaic = const <MiningMosaicRegion>[],
     this.fieldValues = const <String, String>{},
+    this.fieldTemplates = const <String, String>{},
+    this.noteTypeName,
   });
 
   /// fields map 里的键名。
@@ -249,6 +251,41 @@ class MiningRequestOverrides {
   /// （`AnkiNoteComposer.buildMinedFields`），不在映射里的字段名不会凭空多写一个字段。
   final Map<String, String> fieldValues;
 
+  /// 这一张卡改用的**字段模板**（Anki 字段名 → 占位符模板，如 `{reading}`），拍板台
+  /// b1JDe8McbS「查词弹窗多个制卡按钮」：每颗制卡按钮绑一套制卡方案，方案只记它和
+  /// 字段映射不一样的那几个字段（「假名」按钮把 Expression 换成 `{reading}`），其余继承。
+  ///
+  /// 与 [fieldValues] 的区别：这里是**模板**，照常走 handlebar 渲染；[fieldValues] 是
+  /// 已渲染好的手写值。两者都有时手写值优先。空串模板 = 这张卡该字段留空。只对映射里
+  /// 已有的字段生效（`AnkiNoteComposer.buildMinedFields`），不会凭空多写一个字段。
+  final Map<String, String> fieldTemplates;
+
+  /// 这一张卡改用的**笔记类型**（按名字，拍板台 b1JDe8McbS「句子」按钮换笔记类型）；
+  /// null = 用设置里的笔记类型。换了笔记类型时字段按它自己的字段清单取模板：
+  /// [fieldTemplates] 写了的用它，没写的继承当前映射里同名字段，再没有就按字段名推的
+  /// 出厂默认（`AnkiSettings.forRequest`）。后端找不到这个名字时退回设置里的笔记类型
+  /// 并留诊断（与 [deckName] 同一纪律），不新建笔记类型。
+  final String? noteTypeName;
+
+  /// 这套覆盖项会不会改变「这张卡是谁」（落进哪个卡组 / 笔记类型、字段长什么样），
+  /// 也就是查重与反查同词卡要不要按它重新算。只调音频 / 画面的覆盖项不改。
+  bool get changesNoteIdentity =>
+      deckName != null || noteTypeName != null || fieldTemplates.isNotEmpty;
+
+  /// 在一份字段映射上叠这一次的字段模板：只替换映射里已有字段（不凭空多写字段），
+  /// 其余继承。[fieldNameOf] 给映射键 → 字段名（Fushi 复习的映射键是 fieldId）；null =
+  /// 映射键本身就是字段名（Anki 后端）。模板按**字段名**登记，所以两种后端同一套方案。
+  Map<String, String> applyFieldTemplates(
+    Map<String, String> mapping, {
+    Map<String, String>? fieldNameOf,
+  }) {
+    if (fieldTemplates.isEmpty) return mapping;
+    return <String, String>{
+      for (final MapEntry<String, String> e in mapping.entries)
+        e.key: fieldTemplates[fieldNameOf?[e.key] ?? e.key] ?? e.value,
+    };
+  }
+
   bool get hasMosaic => mosaic.isNotEmpty;
 
   bool get hasAudioDelta => audioStartDeltaMs != 0 || audioEndDeltaMs != 0;
@@ -264,7 +301,9 @@ class MiningRequestOverrides {
       coverFrameAtMs == null &&
       crop == null &&
       mosaic.isEmpty &&
-      fieldValues.isEmpty;
+      fieldValues.isEmpty &&
+      fieldTemplates.isEmpty &&
+      noteTypeName == null;
 
   MiningRequestOverrides copyWith({
     String? deckName,
@@ -283,6 +322,9 @@ class MiningRequestOverrides {
     bool clearCrop = false,
     List<MiningMosaicRegion>? mosaic,
     Map<String, String>? fieldValues,
+    Map<String, String>? fieldTemplates,
+    String? noteTypeName,
+    bool clearNoteTypeName = false,
   }) => MiningRequestOverrides(
     deckName: clearDeckName ? null : (deckName ?? this.deckName),
     omitAudio: omitAudio ?? this.omitAudio,
@@ -299,6 +341,10 @@ class MiningRequestOverrides {
     crop: clearCrop ? null : (crop ?? this.crop),
     mosaic: mosaic ?? this.mosaic,
     fieldValues: fieldValues ?? this.fieldValues,
+    fieldTemplates: fieldTemplates ?? this.fieldTemplates,
+    noteTypeName: clearNoteTypeName
+        ? null
+        : (noteTypeName ?? this.noteTypeName),
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -316,6 +362,8 @@ class MiningRequestOverrides {
         for (final MiningMosaicRegion region in mosaic) region.toJson(),
       ],
     if (fieldValues.isNotEmpty) 'fields': fieldValues,
+    if (fieldTemplates.isNotEmpty) 'fieldTemplates': fieldTemplates,
+    if (noteTypeName != null) 'noteType': noteTypeName,
   };
 
   /// 解析 `fields`：只留「非空字符串键 → 非空白字符串值」，坏项逐个丢弃。
@@ -334,6 +382,21 @@ class MiningRequestOverrides {
         : Map<String, String>.unmodifiable(out);
   }
 
+  /// 解析 `fieldTemplates`：只留「非空字符串键 → 字符串值」（空串值保留：它的意思是
+  /// 「这张卡该字段留空」），坏项逐个丢弃。
+  static Map<String, String> _fieldTemplatesFromJson(Object? raw) {
+    if (raw is! Map) return const <String, String>{};
+    final Map<String, String> out = <String, String>{
+      for (final MapEntry<Object?, Object?> e in raw.entries)
+        if (e.key case final String name
+            when name.isNotEmpty && e.value is String)
+          name: e.value! as String,
+    };
+    return out.isEmpty
+        ? const <String, String>{}
+        : Map<String, String>.unmodifiable(out);
+  }
+
   static MiningRequestOverrides fromJson(Map<Object?, Object?> json) {
     final Object? deck = json['deck'];
     final Object? mode = json['videoImageMode'];
@@ -341,6 +404,7 @@ class MiningRequestOverrides {
     final Object? start = json['audioStartDeltaMs'];
     final Object? end = json['audioEndDeltaMs'];
     final Object? source = json['audioSource'];
+    final Object? noteType = json['noteType'];
     return MiningRequestOverrides(
       deckName: deck is String && deck.trim().isNotEmpty ? deck : null,
       omitAudio: json['omitAudio'] == true,
@@ -353,6 +417,10 @@ class MiningRequestOverrides {
       crop: MiningImageCrop.fromJson(json['crop']),
       mosaic: MiningMosaicRegion.listFromJson(json['mosaic']),
       fieldValues: _fieldValuesFromJson(json['fields']),
+      fieldTemplates: _fieldTemplatesFromJson(json['fieldTemplates']),
+      noteTypeName: noteType is String && noteType.trim().isNotEmpty
+          ? noteType
+          : null,
     );
   }
 

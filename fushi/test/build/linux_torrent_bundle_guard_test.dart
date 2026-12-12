@@ -47,17 +47,19 @@ void main() {
   });
 
   test(
-    'EmbeddedTorrentEngine looks in <exe>/lib/ on Linux before bare name',
+    'the torrent spec names the bundled .so and the loader looks in <exe>/lib/ on Linux',
     () {
       final String engine = read(
         '../packages/fushi_torrent/lib/src/embedded_torrent_engine.dart',
       );
-      expect(engine, contains('static List<String> defaultLibraryCandidates('));
-      expect(engine, contains("'\${File(exe).parent.path}/lib'"));
+      expect(engine, contains("linux: 'libfushi_torrent_ffi.so',"));
+      final String loader = read(
+        '../packages/fushi_ffi_view/lib/src/native_library.dart',
+      );
       expect(
-        engine,
-        contains('final List<String> names = defaultLibraryCandidates();'),
-        reason: 'the default open path must use the Linux bundle candidates',
+        loader,
+        contains(r"if (Platform.isLinux) '$binDir${sep}lib$sep$name',"),
+        reason: 'the default candidates must try the Linux bundle lib/ dir',
       );
     },
   );

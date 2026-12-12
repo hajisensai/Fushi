@@ -20,6 +20,8 @@ import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 
+import '../../../helpers/listenable_wait.dart';
+
 class _Host implements InterconnectMusicTransport {
   final List<Object?> issued = <Object?>[];
   final List<String> covers = <String>[];
@@ -71,6 +73,11 @@ class _Host implements InterconnectMusicTransport {
       pin: 'AA:BB:CC',
     );
   }
+
+  @override
+  Future<Map<String, Object?>?> capabilities({
+    required Duration timeout,
+  }) async => (await send('GET', '/api/capabilities', timeout: timeout)).json;
 
   @override
   void close() {}
@@ -164,10 +171,13 @@ void main() {
       await service.download(browser, track),
       MusicServerDownloadStart.started,
     );
-    for (int i = 0; i < 200 && !index.isDownloaded('host-uid'); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(index.isDownloaded('host-uid'), isTrue);
+    // 等索引发出变化信号再判，不按墙钟预算轮询（满载时 1 秒预算会伪红）。
+    // 屏障：下载先向 host 签票取流、写完才落进索引。
+    await untilListenable(
+      Listenable.merge(<Listenable>[index, downloads]),
+      () => index.isDownloaded('host-uid'),
+      what: 'host-uid 落进下载索引',
+    );
 
     // 原样（不带码率上限）+ 整首，按通道的证书指纹钉扎直取。
     expect(host.issued.single, <String, Object?>{
@@ -181,7 +191,7 @@ void main() {
     ));
     expect(host.covers.single, contains('/covers/'));
     final MusicServerDownloadRow row = index.rowOf('host-uid')!;
-    expect(row.coverPath, endsWith('cover.jpg'));
+    expect(rootRegistry.resolveNullable(row.coverPath), endsWith('cover.jpg'));
     expect(row.serverKind, MusicServerKind.fushiHost.wire);
     expect(savedLyrics.single.trackUid, 'host-uid');
     expect(savedLyrics.single.lyrics?.offsetMs, 250);
@@ -190,14 +200,17 @@ void main() {
     final MusicRemoteTrackRow lib = (await db.getMusicRemoteTrack('host-uid'))!;
     expect(lib.kind, MusicRemoteTrackKind.fushiHost.wire);
     final MusicPlayItem? offline = musicPlayItemOfRemote(lib);
-    expect(offline?.path, row.filePath);
+    expect(offline?.path, rootRegistry.resolveNullable(row.filePath));
     expect(offline?.serverTrack, isNull);
-    expect(musicRemoteCoverUrlOf(lib), row.coverPath);
+    expect(
+      musicRemoteCoverUrlOf(lib),
+      rootRegistry.resolveNullable(row.coverPath),
+    );
     expect(MusicRemoteEntry(lib).available, isTrue);
     // 服务器页直接点开：同一个 uid（host 的 track_uid）、本机文件。
     final MusicPlayItem item = musicServerPlayItem(browser, track);
     expect(item.trackUid, 'host-uid');
-    expect(item.path, row.filePath);
+    expect(item.path, rootRegistry.resolveNullable(row.filePath));
     expect(item.serverTrack, isNull);
   });
 

@@ -15,12 +15,19 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
     show dbSourcePrefKey, kReaderSourcePersistedKey;
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
 
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository, kFloatingLyricWindowRectPrefKey;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/utils/adaptive/page_title_style.dart'
+    show
+        kPageTitleColorPrefKey,
+        kPageTitleFontScalePrefKey,
+        kPageTitleWeightPrefKey;
 
 /// 叶子 id（持久化名，冻结）。
 abstract final class FushiComboNode {
@@ -30,6 +37,10 @@ abstract final class FushiComboNode {
   static const String miningNoteType = 'mining.note_type';
   static const String miningTagsDupes = 'mining.tags_dupes';
   static const String miningCardContent = 'mining.card_content';
+
+  /// 制卡 › 制卡按钮：查词弹窗词条头的按钮排布与额外制卡按钮（制卡方案，拍板台
+  /// b1JDe8McbS）。视频组合可以只拆这一个节点（让「＋音频」排第一）。
+  static const String miningButtons = 'mining.buttons';
 
   static const String appearance = 'appearance';
   static const String appearanceTheme = 'appearance.theme';
@@ -163,6 +174,15 @@ SettingsTree _buildFushiSettingsTree() {
               ),
             ],
           ),
+          const SettingsNode.leaf(
+            id: FushiComboNode.miningButtons,
+            matchers: <SettingKeyMatcher>[
+              SettingKeyMatcher(
+                category: _pref,
+                keys: <String>{kPopupHeaderButtonsPrefKey},
+              ),
+            ],
+          ),
         ],
       ),
       SettingsNode.group(
@@ -174,6 +194,16 @@ SettingsTree _buildFushiSettingsTree() {
               SettingKeyMatcher(
                 category: _pref,
                 test: ThemeNotifier.isProfileThemePrefKey,
+              ),
+              // 页面大标题三项（拍板台 DN2p82rNPg）：外观里的主题样式，但不是作品级键
+              // （作品级主题名单只减不增），只在组合树里归到主题叶子。
+              SettingKeyMatcher(
+                category: _pref,
+                keys: <String>{
+                  kPageTitleFontScalePrefKey,
+                  kPageTitleWeightPrefKey,
+                  kPageTitleColorPrefKey,
+                },
               ),
             ],
           ),

@@ -435,20 +435,11 @@ class _AppleMusicRecommendLayoutState
   }
 }
 
-/// 键盘绑定：用户改过键读注册表，否则平台默认表。
+/// 键盘绑定：读注册表（宿主缺席就抛，BUG-5644）。
 List<InputBinding> _appleShortcutBindings(
   BuildContext context,
   ShortcutAction action,
-) {
-  final FushiShortcutRegistry? registry = ShortcutBindingScope.maybeOf(context);
-  if (registry != null && registry.isLoaded) {
-    return registry.bindingsFor(action).keyboardBindings;
-  }
-  return ShortcutDefaults.forPlatform(
-        defaultTargetPlatform,
-      )[action]?.keyboardBindings ??
-      const <InputBinding>[];
-}
+) => ShortcutBindingScope.of(context).bindingsFor(action).keyboardBindings;
 
 /// 段头 + 内容（一起随段错峰进场）。
 class _AppleMusicSection extends StatelessWidget {
@@ -952,7 +943,10 @@ class _AppleMusicSongRow extends ConsumerWidget {
       ?track.albumTitle,
       if (!track.playable) t.music_plugin_unplayable else ?track.note,
     ].join(' · ');
-    final MusicPlayerEngine engine = ref.read(appProvider).musicSession.engine;
+    final MusicPlayerEngine engine = ref
+        .read(musicHostProvider)
+        .musicSession
+        .engine;
     final String uid = musicPluginTrackUid(manifest.id, track.id);
     return Opacity(
       key: ValueKey<String>('music-plugin-track-${track.id}'),
@@ -1126,7 +1120,8 @@ class _AppleMusicTopPicks extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites = app.musicSession.favorites;
+    final MusicPluginFavorites? favorites =
+        app.musicHost.musicSession.favorites;
     Widget build(List<MusicPluginLikeState> likes) {
       final List<Widget> cards = _cards(context, ref, app, likes);
       if (cards.isEmpty) return const SizedBox.shrink();

@@ -2,8 +2,9 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_commands.dart' show readCtlSecretFromStdin;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_commands.dart'
+    show readCtlSecretFromStdin;
 
 /// `models`（OCR / 语音转录 / 本机 GPT-SoVITS / 本机 Irodori-TTS 模型文件）与 `voice`（朗读声音）
 /// 两个命令组。app 侧路由见

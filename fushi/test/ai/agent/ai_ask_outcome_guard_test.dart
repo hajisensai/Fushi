@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
 // 「这句话有没有送到」的守卫（拍板台 design-arch-b1-ai-ask-outcome-wire）。
 //
 // 起因：app 本机界面知道一句话被作废了（`AgentSendOutcome`，#4656 / #4660），命令行
@@ -19,6 +22,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
+
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
 
 const String _definition = '../packages/fushi_cli/lib/src/agent_ask.dart';
 
@@ -70,31 +76,15 @@ String _code(String source) => source
     .join('\n');
 
 Map<String, String> _loadLibSources() {
-  final Map<String, String> sources = <String, String>{};
-  void addTree(String root) {
-    final Directory dir = Directory(root);
-    if (!dir.existsSync()) return;
-    for (final FileSystemEntity entity in dir.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      sources[entity.path.replaceAll(r'\', '/')] = _code(
-        entity.readAsStringSync(),
-      );
-    }
-  }
-
   expect(
     Directory('lib/src/ai/agent').existsSync(),
     isTrue,
     reason: '守卫要在 fushi/ 下跑',
   );
-  addTree('lib');
-  for (final FileSystemEntity package in Directory('../packages').listSync()) {
-    if (package is Directory) {
-      addTree('${package.path.replaceAll(r'\', '/')}/lib');
-    }
-  }
-  return sources;
+  return <String, String>{
+    for (final SourceFile src in productDartSources())
+      src.path: _code(src.text),
+  };
 }
 
 Set<String> _filesMatching(Map<String, String> sources, RegExp pattern) =>

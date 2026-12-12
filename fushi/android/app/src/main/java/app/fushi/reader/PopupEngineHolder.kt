@@ -3,11 +3,9 @@ package app.fushi.reader
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import app.fushi.reader.constants.ChannelNames
-import io.flutter.FlutterInjector
+import app.fushi.reader.constants.FushiEngineChannels
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
-import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 
 /**
@@ -24,7 +22,6 @@ import io.flutter.plugin.common.MethodChannel
  */
 object PopupEngineHolder {
     const val ENGINE_ID: String = "fushi_popup_engine"
-    private const val ENTRYPOINT: String = "popupMain"
 
     @Volatile
     private var pendingText: String = ""
@@ -149,13 +146,33 @@ object PopupEngineHolder {
             null,
             false,
         )
-        // BUG-865：传 applicationContext 让 registrant 也注册 anki channel，使 popupMain
-        // 副 engine 上的 app 外查词面制卡不再抛 MissingPluginException。
-        FloatingDictPluginRegistrant.registerWith(engine, context.applicationContext)
-        SelectionActionChannel.registerWith(engine, context.applicationContext)
+        FloatingDictPluginRegistrant.registerPlugins(engine)
+        // 本引擎该有的 app 通道由通道清单生成的 PopupEngine 接口约束（BUG-865 / BUG-3663
+        // 那类副引擎漏注册写不出来）。
+        val appContext = context.applicationContext
+        // 装通道与执行 Dart 入口（popupMain）由生成的 startPopupEngine 一步完成。
+        FushiEngineChannels.startPopupEngine(
+            engine,
+            object : SecondaryEngineChannelBindings(appContext), FushiEngineChannels.PopupEngine {
+                override fun selectionActionsHandler(
+                    engine: FlutterEngine,
+                    channel: MethodChannel,
+                ): MethodChannel.MethodCallHandler = SelectionActionChannel.handler(appContext)
 
-        val ch = MethodChannel(engine.dartExecutor.binaryMessenger, ChannelNames.POPUP)
-        ch.setMethodCallHandler { call, result ->
+                override fun popupHandler(
+                    engine: FlutterEngine,
+                    channel: MethodChannel,
+                ): MethodChannel.MethodCallHandler = popupChannelHandler(channel)
+            },
+        )
+        cache.put(ENGINE_ID, engine)
+        return true
+    }
+
+    /** `:popup` 引擎上 popup 通道（由生成代码按清单名创建）的 handler。 */
+    private fun popupChannelHandler(ch: MethodChannel): MethodChannel.MethodCallHandler {
+        channel = ch
+        return MethodChannel.MethodCallHandler { call, result ->
             when (call.method) {
                 "getInitialProcessText" -> {
                     val map = HashMap<String, Any>()
@@ -177,14 +194,6 @@ object PopupEngineHolder {
                 else -> result.notImplemented()
             }
         }
-        channel = ch
-
-        val bundlePath = FlutterInjector.instance().flutterLoader().findAppBundlePath()
-        engine.dartExecutor.executeDartEntrypoint(
-            DartExecutor.DartEntrypoint(bundlePath, ENTRYPOINT)
-        )
-        cache.put(ENGINE_ID, engine)
-        return true
     }
 
     /**

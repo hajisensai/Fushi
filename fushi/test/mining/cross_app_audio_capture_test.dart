@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -359,7 +361,10 @@ void main() {
         );
         await capture.start();
         final ({String path, Directory dir})? out = await capture
-            .prepareSentenceAudio((await capture.snapshot())!);
+            .prepareSentenceAudio(
+              (await capture.snapshot())!,
+              audioFormat: SentenceAudioFormat.aac,
+            );
         expect(out, isNotNull);
         expect(encodedTo, out!.path);
         expect(await File(out.path).exists(), isTrue);
@@ -388,6 +393,7 @@ void main() {
       final ({String path, Directory dir})? out = await capture
           .prepareSentenceAudio(
             snapshot,
+            audioFormat: SentenceAudioFormat.aac,
             overrides: const MiningRequestOverrides(omitAudio: true),
           );
       expect(out, isNull);

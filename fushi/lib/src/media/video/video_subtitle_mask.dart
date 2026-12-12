@@ -23,6 +23,7 @@ import 'package:fushi/src/media/video/smart_subtitle_mask_sampler.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_mask_config.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 视频画面内容区在视口里的矩形（按 [fit]，含黑边计算；cover 时可超出视口）。
 /// 视频尺寸未知时退回整个视口。
@@ -70,7 +71,8 @@ class _VideoFrameSizeListener extends StatefulWidget {
       _VideoFrameSizeListenerState();
 }
 
-class _VideoFrameSizeListenerState extends State<_VideoFrameSizeListener> {
+class _VideoFrameSizeListenerState extends State<_VideoFrameSizeListener>
+    with StateResourceScope<_VideoFrameSizeListener> {
   Size? _frame;
 
   Size? _read() {
@@ -84,23 +86,16 @@ class _VideoFrameSizeListenerState extends State<_VideoFrameSizeListener> {
   void initState() {
     super.initState();
     _frame = _read();
-    widget.controller.addListener(_onChanged);
+    listenTo(widget.controller, _onChanged, slot: #controller);
   }
 
   @override
   void didUpdateWidget(_VideoFrameSizeListener oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_onChanged);
-      widget.controller.addListener(_onChanged);
+      listenTo(widget.controller, _onChanged, slot: #controller);
       _frame = _read();
     }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onChanged);
-    super.dispose();
   }
 
   void _onChanged() {
@@ -153,7 +148,8 @@ class VideoSubtitleMaskLayer extends StatefulWidget {
   State<VideoSubtitleMaskLayer> createState() => _VideoSubtitleMaskLayerState();
 }
 
-class _VideoSubtitleMaskLayerState extends State<VideoSubtitleMaskLayer> {
+class _VideoSubtitleMaskLayerState extends State<VideoSubtitleMaskLayer>
+    with StateResourceScope<VideoSubtitleMaskLayer> {
   SmartSubtitleMaskSampler? _sampler;
   SmartSubtitleMaskDetector? _detector;
 
@@ -165,8 +161,17 @@ class _VideoSubtitleMaskLayerState extends State<VideoSubtitleMaskLayer> {
   @override
   void initState() {
     super.initState();
-    widget.smartDetectorIdentity?.addListener(_onDetectorIdentityChanged);
+    _listenDetectorIdentity(widget.smartDetectorIdentity);
     _syncSampler();
+  }
+
+  /// 挂 / 换识别器身份监听；没有时用空撤销顶掉旧槽位。
+  void _listenDetectorIdentity(ValueListenable<Object?>? identity) {
+    if (identity != null) {
+      listenTo(identity, _onDetectorIdentityChanged, slot: #identity);
+    } else {
+      onTeardown(() {}, slot: #identity);
+    }
   }
 
   @override
@@ -176,8 +181,7 @@ class _VideoSubtitleMaskLayerState extends State<VideoSubtitleMaskLayer> {
         oldWidget.smartDetectorIdentity;
     final ValueListenable<Object?>? identity = widget.smartDetectorIdentity;
     if (!identical(oldIdentity, identity)) {
-      oldIdentity?.removeListener(_onDetectorIdentityChanged);
-      identity?.addListener(_onDetectorIdentityChanged);
+      _listenDetectorIdentity(identity);
     }
     if (!identical(oldWidget.controller, widget.controller) ||
         oldIdentity?.value != identity?.value) {
@@ -188,7 +192,7 @@ class _VideoSubtitleMaskLayerState extends State<VideoSubtitleMaskLayer> {
 
   @override
   void dispose() {
-    widget.smartDetectorIdentity?.removeListener(_onDetectorIdentityChanged);
+    releaseResources();
     _disposeSampler();
     super.dispose();
   }
@@ -389,29 +393,22 @@ class VideoSubtitleMaskEditLayer extends StatefulWidget {
 
 enum _MaskHandle { move, topLeft, topRight, bottomLeft, bottomRight }
 
-class _VideoSubtitleMaskEditLayerState
-    extends State<VideoSubtitleMaskEditLayer> {
+class _VideoSubtitleMaskEditLayerState extends State<VideoSubtitleMaskEditLayer>
+    with StateResourceScope<VideoSubtitleMaskEditLayer> {
   Rect get _current => widget.draftRect.value ?? widget.config.rect;
 
   @override
   void initState() {
     super.initState();
-    widget.draftRect.addListener(_onDraft);
+    listenTo(widget.draftRect, _onDraft, slot: #draftRect);
   }
 
   @override
   void didUpdateWidget(VideoSubtitleMaskEditLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.draftRect != widget.draftRect) {
-      oldWidget.draftRect.removeListener(_onDraft);
-      widget.draftRect.addListener(_onDraft);
+      listenTo(widget.draftRect, _onDraft, slot: #draftRect);
     }
-  }
-
-  @override
-  void dispose() {
-    widget.draftRect.removeListener(_onDraft);
-    super.dispose();
   }
 
   void _onDraft() => setState(() {});

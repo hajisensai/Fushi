@@ -20,9 +20,11 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 
-import '../helpers/interconnect_legacy_host_scope.dart';
 import '../support/app_host_test_assembly.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
@@ -37,7 +39,7 @@ Future<void> _seedHostVideo(FushiDatabase db, Directory dir) async {
     VideoBooksCompanion.insert(
       bookUid: _videoUid,
       title: 'live push',
-      videoPath: videoFile.path,
+      videoPath: rootRegistry.toStored(videoFile.path),
     ),
   );
 }
@@ -47,7 +49,7 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
     bookKey: _bookKey,
     title: _bookKey,
     epubPath: '/tmp/$_bookKey.epub',
-    extractDir: '/tmp/$_bookKey',
+    extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
     chapterCount: 3,
     chaptersJson: '["a","b","c"]',
     importedAt: 1,
@@ -55,8 +57,8 @@ Future<void> _seedBook(FushiDatabase db) => db.insertEpubBook(
 );
 
 Future<void> _setLocalVideo(FushiDatabase db, int pos, int at) async {
-  await db.setPrefTyped<int>(videoRemotePositionPrefKey(_videoUid), pos);
-  await db.setPrefTyped<int>(videoRemotePositionAtPrefKey(_videoUid), at);
+  await setTestVideoPositionMs(db, _videoUid, pos);
+  await setTestVideoPositionAt(db, _videoUid, at);
 }
 
 void main() {
@@ -90,7 +92,7 @@ void main() {
     await repo.setFushiClientUrls(<FushiClientUrl>[
       FushiClientUrl(url: 'http://127.0.0.1:${server.port}', enabled: true),
     ]);
-    await repo.setFushiClientToken(token);
+    await repo.applyManualFushiClientToken(token);
     backend = InterconnectSyncBackend.withProbe(
       (String u, String t) async => true,
     );
@@ -121,10 +123,10 @@ void main() {
       await sync.recordBaseline(_videoUid, 5000);
       await _setLocalVideo(clientDb, 8000, now);
 
-      final LiveReportResult result = await sync.reportLive(_videoUid, (
+      final LiveReportResult result = (await sync.reportLive(_videoUid, (
         positionMs: 8000,
         updatedAtMs: now,
-      ));
+      ))).result;
 
       expect(result, LiveReportResult.confirmed);
       expect((await host.getVideoPosition(_videoUid)).positionMs, 8000);
@@ -141,17 +143,17 @@ void main() {
       await host.putVideoPosition(_videoUid, 12000, now + 60000);
       await _setLocalVideo(clientDb, 9000, now + 1);
 
-      final LiveReportResult result = await sync.reportLive(_videoUid, (
+      final LiveReportResult result = (await sync.reportLive(_videoUid, (
         positionMs: 9000,
         updatedAtMs: now + 1,
-      ));
+      ))).result;
 
       expect(result, LiveReportResult.held);
       expect(await sync.baseline(_videoUid), 8000);
       expect(
         await clientDb.getSyncBaseline(
           _videoUid,
-          credentialScopedDimension(sync.pendingDimension, token),
+          await sync.pendingStorageDimensionForTest(),
         ),
         isNull,
       );
@@ -222,7 +224,7 @@ void main() {
       kInterconnectBookProgressDimension,
       base.encode(),
     );
-    final RemoteBookProgress staleRemote = await sync.remoteProgress(book);
+    final RemoteBookProgress staleRemote = await sync.remoteValue(book);
     // 判定之后第三台设备把 host 推到 section 2。
     await host.putBookProgress(
       _bookKey,

@@ -8,6 +8,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:fushi/src/sync/game_stream_host.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
+import '../helpers/pump_real_until.dart';
 
 const int _hwnd = 12345;
 const String _peerId = 'late-peer';
@@ -193,12 +194,13 @@ class _NativeHost {
 }
 
 Future<void> _flushUntil(WidgetTester tester, bool Function() complete) async {
-  for (int attempt = 0; attempt < 30 && !complete(); attempt++) {
-    // Stream subscription cancellation can complete through a root-zone
-    // Future cached by dart:async; allow that queue to drain as well.
-    await tester.runAsync(() async {});
-    await tester.pump(const Duration(milliseconds: 1));
-  }
+  await pumpRealUntil(
+    tester,
+    complete,
+    what: 'complete()',
+    realStep: Duration.zero,
+    pumpStep: const Duration(milliseconds: 1),
+  );
   expect(complete(), isTrue, reason: 'Expected asynchronous native phase');
 }
 
@@ -740,6 +742,7 @@ void main() {
                   startCompleted = true;
                 },
               );
+          // 屏障：原生分配卡在半路——start 已进入 starting、还没 started。
           await _flushUntil(tester, () => native.allocationPending);
           expect(host.starting, isTrue);
           expect(host.started, isFalse);

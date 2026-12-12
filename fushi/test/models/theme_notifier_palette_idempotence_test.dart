@@ -34,8 +34,9 @@ void main() {
   late int notifications;
   int? accentArgb;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));
+    await db.prefsCore.load();
     notifier = ThemeNotifier(db, textThemeBuilder);
     notifications = 0;
     notifier.addListener(() => notifications++);

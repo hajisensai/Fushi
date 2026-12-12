@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -20,8 +21,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/series_scrape_seed.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// 去碎片方案 A（spec 2026-07-12 分区拍板）+ 封面卡形态（用户拍板 2026-07-22）
 /// + TODO-2486 混排墙形态（用户拍板设计稿 2026-08-01）：
@@ -30,6 +37,8 @@ import '../helpers/shell_layout.dart';
 ///  ② 合集卡与散卡合成**单一**混排墙（Wrap 流式换行；旧横排行形态是「行
 ///     slivers + 网格」两段式；更旧的交错布局把散卡切成多个残段网格）。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -76,7 +85,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep1'),
         title: const Value('第1集'),
-        videoPath: const Value('/abs/ep1.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep1.mp4')),
         importedAt: Value(DateTime(2026, 1, 4).millisecondsSinceEpoch),
       ),
     );
@@ -84,7 +93,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/ep2'),
         title: const Value('第2集'),
-        videoPath: const Value('/abs/ep2.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/ep2.mp4')),
         importedAt: Value(DateTime(2026, 1, 2).millisecondsSinceEpoch),
       ),
     );
@@ -102,7 +111,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/looseA'),
         title: const Value('Loose New'),
-        videoPath: const Value('/abs/loose_a.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/loose_a.mp4')),
         importedAt: Value(DateTime(2026, 1, 5).millisecondsSinceEpoch),
       ),
     );
@@ -117,7 +126,7 @@ void main() {
         title: 'Loose New',
         startAt: watchedAt.millisecondsSinceEpoch - 1000,
         endAt: watchedAt.millisecondsSinceEpoch,
-        dateKey: FushiDatabase.statDateKeyOf(watchedAt),
+        dateKey: _kCal.dateKeyOf(watchedAt),
         hour: watchedAt.hour,
         durationMs: const Value(1000),
         chars: const Value(1),
@@ -130,7 +139,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/looseB'),
         title: const Value('Loose Old'),
-        videoPath: const Value('/abs/loose_b.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/loose_b.mp4')),
         importedAt: Value(DateTime(2026, 1, 3).millisecondsSinceEpoch),
       ),
     );

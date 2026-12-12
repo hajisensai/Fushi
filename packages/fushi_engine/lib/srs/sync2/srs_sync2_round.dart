@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
@@ -657,7 +658,7 @@ class _SrsMetaView implements SrsLocationStore {
   @override
   Future<void> put(String path, Uint8List bytes) async {
     if (path != 'meta.json') {
-      throw StateError('handshake writes only meta.json, not $path');
+      throw InvariantError('handshake writes only meta.json, not $path');
     }
     final Object? kdf = (jsonDecode(utf8.decode(bytes)) as Map)['kdf'];
     if (kdf is Map) writtenKdf = kdf.cast<String, Object?>();
@@ -675,7 +676,7 @@ class _SrsMetaView implements SrsLocationStore {
 
   @override
   Future<void> delete(String path) =>
-      throw StateError('handshake never deletes ($path)');
+      throw InvariantError('handshake never deletes ($path)');
 }
 
 /// 一轮的读半边：读 [location] 上全部设备的 head（每台取代号最大的）→ 内核定要拉

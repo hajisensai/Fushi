@@ -16,8 +16,6 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/import/import_surface_spec.dart'
-    show importNetworkTransports;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/media_sources_dialog.dart';
@@ -56,7 +54,11 @@ Future<void> _pumpDialog(
         // 固定窄窗，避免 master-detail 宽窗分支（既往测试教训）。
         home: MediaQuery(
           data: const MediaQueryData(size: Size(420, 800)),
-          child: Scaffold(body: MediaSourcesDialog(mediaKind: mediaKind)),
+          child: Scaffold(
+            body: MediaSourcesDialog(
+              kind: SourceLibraryKind.tryParse(mediaKind)!,
+            ),
+          ),
         ),
       ),
     ),
@@ -98,7 +100,7 @@ Future<void> _seedVideo(
   VideoBooksCompanion(
     bookUid: Value(bookUid),
     title: Value(bookUid),
-    videoPath: Value('/srv/$bookUid.mp4'),
+    videoPath: Value(rootRegistry.toStored('/srv/$bookUid.mp4')),
     sourceId: Value(sourceId),
     importedAt: Value(DateTime.now().millisecondsSinceEpoch),
   ),
@@ -114,7 +116,7 @@ Future<void> _seedBook(
     bookKey: bookKey,
     title: bookKey,
     epubPath: '/srv/$bookKey.epub',
-    extractDir: '/srv/$bookKey',
+    extractDir: rootRegistry.toStored('/srv/$bookKey'),
     chapterCount: 1,
     chaptersJson: '[]',
     importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -129,6 +131,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _pumpDialog(tester, db, 'video');
     expect(find.text('Fushi Interconnect'), findsOneWidget);
@@ -139,6 +142,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _seedSource(
       db,
@@ -171,6 +175,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     // TODO-1036：统计显示的是来源**累计拥有**的条目数（直接 COUNT video_books），
     // 不是 mediaCount（上次扫描新增数）。这里给 Anime 实插 2 条视频，mediaCount
@@ -216,6 +221,7 @@ void main() {
 
   testWidgets('scan error row shows scan-failed text', (tester) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _seedSource(
       db,
@@ -232,6 +238,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     final int sid = await _seedSource(
       db,
@@ -244,7 +251,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/owned'),
         title: const Value('Owned'),
-        videoPath: const Value('/srv/anime/owned.mp4'),
+        videoPath: Value(rootRegistry.toStored('/srv/anime/owned.mp4')),
         sourceId: Value(sid),
         importedAt: Value(DateTime.now().millisecondsSinceEpoch),
       ),
@@ -276,6 +283,7 @@ void main() {
   testWidgets('book mediaKind uses book count phrase (cumulative, not '
       'mediaCount)', (tester) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     // TODO-1036：mediaCount=12（上次扫描新增）但实际只有 3 本归属本来源，UI 必须
     // 显示累计 3，不是 12（重扫已全导入的来源 mediaCount 会回落 0）。
@@ -294,6 +302,62 @@ void main() {
     expect(find.textContaining('12 books'), findsNothing);
   });
 
+  // 拍板 design-arch-audiobook-kind（选 a）：有声书文件夹是书库模块的第二种来源。书来源
+  // 对话框按模块列出两种来源（各按自己的种类计数），「添加来源」里多一项「有声书文件夹」。
+  testWidgets('book dialog lists audiobook sources with their own count and '
+      'offers an audiobook folder in add source', (tester) async {
+    final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    final int novels = await _seedSource(
+      db,
+      label: 'Novels',
+      mediaKind: 'book',
+      rootPath: '/srv/novels',
+      sortOrder: 1,
+    );
+    final int listening = await _seedSource(
+      db,
+      label: 'Listening',
+      mediaKind: 'audiobook',
+      rootPath: '/srv/audiobooks',
+    );
+    await _seedBook(db, 'N1', sourceId: novels);
+    await _seedBook(db, 'A1', sourceId: listening);
+    await _seedBook(db, 'A2', sourceId: listening);
+    await _pumpDialog(tester, db, 'book');
+    expect(find.text('Novels'), findsOneWidget);
+    expect(find.text('Listening'), findsOneWidget);
+    // sortOrder 跨种类排：有声书来源（0）在书来源（1）前面。
+    expect(
+      tester.getTopLeft(find.text('Listening')).dy,
+      lessThan(tester.getTopLeft(find.text('Novels')).dy),
+    );
+    expect(find.textContaining('1 books'), findsOneWidget);
+    expect(find.textContaining('2 audiobooks'), findsOneWidget);
+
+    await tester.tap(find.text('Add source'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-local')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-network')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-local-audiobook')),
+      findsOneWidget,
+    );
+    // 有声书来源只收本地文件夹（种类登记 networkTransports 为空），没有网络项。
+    expect(
+      find.byKey(const ValueKey<String>('media-source-add-network-audiobook')),
+      findsNothing,
+    );
+    expect(find.text('Audiobook folder'), findsOneWidget);
+  });
+
   // BUG-513：用户点「重新扫描」后关闭对话框（State dispose、ProviderScope 随路由销毁），
   // 扫描完成的 finally 若再 `ref.read(appProvider)` 会抛
   // `Bad state: No ProviderScope found`（release 下 InheritedWidget 查找返回 null）。
@@ -306,6 +370,7 @@ void main() {
     tester,
   ) async {
     final FushiDatabase db = _memDb();
+    await db.prefsCore.load();
     addTearDown(db.close);
     await _seedSource(
       db,
@@ -325,7 +390,9 @@ void main() {
         child: MaterialApp(
           home: MediaQuery(
             data: const MediaQueryData(size: Size(420, 800)),
-            child: Scaffold(body: MediaSourcesDialog(mediaKind: 'video')),
+            child: Scaffold(
+              body: MediaSourcesDialog(kind: SourceLibraryKind.video),
+            ),
           ),
         ),
       ),
@@ -494,23 +561,25 @@ void main() {
         // 四选、视频去掉 FTP，见 _networkTransports），测试连接复用 sync 子系统的
         // WebDavSyncBackend（PROPFIND 探活），凭据仍走 saveSecret（上面的红线守卫
         // 覆盖），绝不作为列写进来源行。
-        // #3515（IM10）起 transport 集的真相源是 import_surface_spec 的
-        // [importNetworkTransports]（导入页网络共享块的说明也从它派生），来源页
-        // 只转发——这里钉转发 + 直接测真相源的取值。
+        // transport 集的真相源是种类登记 [SourceLibraryKind.networkTransports]（导入页
+        // 网络共享块的说明也从它派生），来源页只转发——这里钉转发 + 直接测登记的取值。
         expect(
-          src.contains('importNetworkTransports(widget.mediaKind)'),
+          src.contains('widget.kind.networkTransports'),
           isTrue,
-          reason: '来源页的 transport 集必须取自 importNetworkTransports',
+          reason: '来源页的 transport 集必须取自种类登记',
         );
-        for (final String kind in <String>['book', 'manga']) {
-          expect(importNetworkTransports(kind), <String>[
+        for (final SourceLibraryKind kind in <SourceLibraryKind>[
+          SourceLibraryKind.book,
+          SourceLibraryKind.manga,
+        ]) {
+          expect(kind.networkTransports, <String>[
             'sftp',
             'ftp',
             'webdav',
             'alist',
           ], reason: '书/漫画的网络来源 transport 集必须提供 SFTP/FTP/WebDAV/AList 四选');
         }
-        expect(importNetworkTransports('video'), <String>[
+        expect(SourceLibraryKind.video.networkTransports, <String>[
           'sftp',
           'webdav',
           'alist',

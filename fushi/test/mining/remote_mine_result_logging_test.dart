@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/sync/remote_mine_result.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 

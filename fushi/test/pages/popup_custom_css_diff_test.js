@@ -51,22 +51,22 @@ const stats = { appends: 0, removes: 0, textWrites: 0 };
 function resetStats() { stats.appends = 0; stats.removes = 0; stats.textWrites = 0; }
 
 let root = makeRoot(stats);
-const sandbox = loadPopup((sb) => {
+const sandbox = loadPopup({ beforeRun: (sb) => {
   sb.document.createElement = (tag) => {
     assert.strictEqual(tag, 'style');
     return makeStyle(stats);
   };
-  // dict-media.js 不在这个沙盒里：用可辨认的假作用域化，断言文本即可。
-  sb.constructDictCss = (css, dictName) => `[${dictName}]${css}`;
-});
+} });
 sandbox.window.__fushiRoot = root;
+// 宿主照 popup.html 先装了真 dict-media.js：期望文本按真作用域化算，不另打桩。
+const scoped = (css, dictName) => sandbox.constructDictCss(css, dictName);
 
 // ① 首次落地：全局在前，词典按键序。
 sandbox.window.globalDictCSS = 'g{}';
 sandbox.window.customDictCSS = { A: 'a{}', B: '' /* 空串跳过 */ };
 resetStats();
 sandbox.applyCustomCSS();
-assert.deepStrictEqual(root.children.map((c) => c.textContent), ['g{}', '[A]a{}']);
+assert.deepStrictEqual(root.children.map((c) => c.textContent), ['g{}', scoped('a{}', 'A')]);
 assert.strictEqual(stats.appends, 2);
 const firstNodes = root.children.slice();
 
@@ -87,19 +87,19 @@ assert.strictEqual(stats.appends, 0);
 assert.strictEqual(stats.removes, 0);
 assert.strictEqual(stats.textWrites, 1);
 assert.strictEqual(root.children[1], firstNodes[1]);
-assert.strictEqual(root.children[1].textContent, '[A]a2{}');
+assert.strictEqual(root.children[1].textContent, scoped('a2{}', 'A'));
 
 // ④ 加一本词典：键集合变了才重建，顺序仍是全局在前。
 sandbox.window.customDictCSS = { A: 'a2{}', C: 'c{}' };
 resetStats();
 sandbox.applyCustomCSS();
-assert.deepStrictEqual(root.children.map((c) => c.textContent), ['g{}', '[A]a2{}', '[C]c{}']);
+assert.deepStrictEqual(root.children.map((c) => c.textContent), ['g{}', scoped('a2{}', 'A'), scoped('c{}', 'C')]);
 assert.strictEqual(stats.appends, 3);
 
 // ⑤ 去掉全局 CSS：重建后不留旧全局节点。
 sandbox.window.globalDictCSS = '';
 sandbox.applyCustomCSS();
-assert.deepStrictEqual(root.children.map((c) => c.textContent), ['[A]a2{}', '[C]c{}']);
+assert.deepStrictEqual(root.children.map((c) => c.textContent), [scoped('a2{}', 'A'), scoped('c{}', 'C')]);
 
 // ⑥ realm 根换新：在新根下重建，旧根清空。
 const oldRoot = root;
@@ -107,7 +107,7 @@ root = makeRoot(stats);
 sandbox.window.__fushiRoot = root;
 resetStats();
 sandbox.applyCustomCSS();
-assert.deepStrictEqual(root.children.map((c) => c.textContent), ['[A]a2{}', '[C]c{}']);
+assert.deepStrictEqual(root.children.map((c) => c.textContent), [scoped('a2{}', 'A'), scoped('c{}', 'C')]);
 assert.strictEqual(oldRoot.children.length, 0, 'stale nodes left in the old realm root');
 
 console.log('all assertions passed');

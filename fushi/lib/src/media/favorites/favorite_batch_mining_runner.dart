@@ -10,8 +10,8 @@ import 'package:fushi/src/media/nsfw/nsfw_card_image.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -67,6 +67,9 @@ class FavoriteBatchMiningRunner {
   final BaseAnkiRepository repo;
   final DateTime Function() _now;
 
+  /// 偏好的唯一取用口（本类只经它读偏好）。
+  PreferencesRepository get _prefs => appModel.prefsRepo;
+
   final Map<String, Future<_AudiobookSource?>> _audiobookCache =
       <String, Future<_AudiobookSource?>>{};
   final Map<String, Future<VideoBookRow?>> _videoCache =
@@ -84,7 +87,7 @@ class FavoriteBatchMiningRunner {
   ) async {
     try {
       return await _mine(item, payload);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('FavoriteBatchMining.mine', e, stack);
       return FavoriteBatchMineOutcome(
         FavoriteBatchItemResult(
@@ -128,7 +131,7 @@ class FavoriteBatchMiningRunner {
       final FavoriteMiningMediaPlan plan = planVideoFavoriteMedia(
         item: item,
         videoTitle: row?.title,
-        videoPath: row?.videoPath,
+        videoPath: rootRegistry.tryResolveNullable(row?.videoPath),
         playlistJson: row?.playlistJson,
       );
       if (plan is FavoriteVideoClipPlan && !File(plan.filePath).existsSync()) {
@@ -147,7 +150,7 @@ class FavoriteBatchMiningRunner {
     return planAudioFavoriteMedia(
       item: item,
       cues: audio?.cues ?? const <AudioCue>[],
-      audioFiles: audio?.audioFiles ?? const <String>[],
+      audioFiles: audio?.audioFiles ?? AudiobookPlaybackFiles.none,
     );
   }
 
@@ -158,7 +161,7 @@ class FavoriteBatchMiningRunner {
     Map<String, String> fields,
     FavoriteVideoClipPlan plan,
   ) async {
-    final bool tagTitles = appModel.autoAddBookNameToTags;
+    final bool tagTitles = _prefs.autoAddBookNameToTags;
     String? audioFailure;
     final ImmersionMiningResult res = await ImmersionMiningEngine().mine(
       ImmersionMiningRequest(
@@ -169,14 +172,16 @@ class FavoriteBatchMiningRunner {
         stillFrameAtMs: plan.startMs,
         sentence: item.sentence,
         cueSentence: item.sentence.isEmpty ? null : item.sentence,
+        // 收藏那一刻冻结的主 / 副字幕原文（v187）：与视频页即时制卡同一份载体。
+        subtitleTracks: item.subtitleTracks,
         documentTitle: plan.documentTitle.isEmpty ? null : plan.documentTitle,
         source: AnkiMiningSource.video,
         bookTitleTag: tagTitles
             ? BaseAnkiRepository.sanitizeTitleTag(plan.titleTag)
             : null,
-        imageMode: appModel.videoMiningImageMode,
-        animatedFormat: appModel.videoMiningAnimatedFormat,
-        stillFormat: appModel.videoMiningStillFormat,
+        imageMode: _prefs.videoMiningImageMode,
+        animatedFormat: _prefs.videoMiningAnimatedFormat,
+        stillFormat: _prefs.videoMiningStillFormat,
       ),
       compression: _compression(),
       tempDir: AppPaths.sessionTempDirectory().then((Directory d) => d.path),
@@ -239,7 +244,7 @@ class FavoriteBatchMiningRunner {
         endMs: plan.endMs,
         outputPath: p.join(
           tempDir.path,
-          'sentence.${immersionMiningAudioExtension()}',
+          'sentence.${compression.audioFormat.extension}',
         ),
         audioChannels: compression.audioChannels,
         audioBitrate: compression.audioBitrate,
@@ -310,7 +315,7 @@ class FavoriteBatchMiningRunner {
         documentTitle: rawTitle,
         statTitle: rawTitle,
         titleTag: rawTitle,
-        tagTitle: appModel.autoAddBookNameToTags,
+        tagTitle: _prefs.autoAddBookNameToTags,
       );
     }
     if (!item.isVideo &&
@@ -321,14 +326,14 @@ class FavoriteBatchMiningRunner {
       if (book != null) {
         if (rawTitle.isEmpty) rawTitle = book.title;
         coverPath = ReaderFushiSource.resolveCoverFilePath(
-          extractDir: book.extractDir,
+          extractDir: rootRegistry.localPathOrEmpty(book.extractDir),
           coverPath: book.coverPath,
         );
         // NSFW 书 +「制卡图片也模糊」：与阅读器制卡同一出口（失败则不带图）。
         coverPath = await resolveNsfwCardImagePath(
           db: appModel.database,
           path: coverPath,
-          blurCardImages: appModel.prefsRepo.blurNsfwCardImages,
+          blurCardImages: _prefs.blurNsfwCardImages,
           kind: TagHostKind.epub,
           entryKey: bookKey,
         );
@@ -343,7 +348,7 @@ class FavoriteBatchMiningRunner {
       documentTitle: documentTitle,
       statTitle: rawTitle,
       titleTag: documentTitle,
-      tagTitle: appModel.autoAddBookNameToTags,
+      tagTitle: _prefs.autoAddBookNameToTags,
       coverPath: coverPath,
     );
   }
@@ -461,7 +466,7 @@ class FavoriteBatchMiningRunner {
     try {
       await _db.addMinedSentence(
         source: minedSentenceSourceOf(item),
-        dateKey: statTodayKey(),
+        dateKey: await _db.resolveActiveStatDateKey(DateTime.now()),
         expression: fields['expression'] ?? item.expression,
         reading: fields['reading'] ?? item.reading,
         glossary: fields['glossary'] ?? '',
@@ -481,9 +486,10 @@ class FavoriteBatchMiningRunner {
   }
 
   MiningMediaCompression _compression() => MiningMediaCompression.resolve(
-    imageTier: appModel.miningImageQuality,
-    audioTier: appModel.miningAudioQuality,
-    format: appModel.videoMiningAnimatedFormat,
+    imageTier: _prefs.miningImageQuality,
+    audioTier: _prefs.miningAudioQuality,
+    audioFormat: _prefs.miningAudioFormat,
+    format: _prefs.videoMiningAnimatedFormat,
   );
 
   // ── 按 bookKey 缓存的查库 ─────────────────────────────────────────────────
@@ -499,58 +505,21 @@ class FavoriteBatchMiningRunner {
   Future<_AudiobookSource?> _audiobook(String bookKey) =>
       _audiobookCache.putIfAbsent(bookKey, () => _loadAudiobook(bookKey));
 
-  /// 与收藏夹页 `_load` 同一套来源解析：先 SRT 书（有 cue 且有音频才算），再
-  /// Sasayaki 有声书。
+  /// 这本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
+  /// （[AudiobookRepository.playbackMaterial]），收藏夹页 / 合集页同源。
   Future<_AudiobookSource?> _loadAudiobook(String bookKey) async {
-    final SrtBook? srtBook = await SrtBookRepository(
-      _db,
-    ).findByBookKey(bookKey);
-    if (srtBook != null) {
-      final List<AudioCue> cues = await SrtBookRepository(
-        _db,
-      ).cuesFor(srtBook.uid);
-      if (cues.isNotEmpty) {
-        final List<String> files = await _resolveAudioFiles(
-          audioPaths: srtBook.audioPaths,
-          audioRoot: srtBook.audioRoot,
-        );
-        if (files.isNotEmpty) {
-          return _AudiobookSource(cues: cues, audioFiles: files);
-        }
-      }
-    }
-    final AudiobookRepository abRepo = AudiobookRepository(_db);
-    final Audiobook? ab = (await abRepo.buildBookKeyMap())[bookKey];
-    if (ab == null) return null;
-    final List<AudioCue> cues = await abRepo.cuesForBook(ab.bookKey);
-    if (cues.isEmpty) return null;
-    final List<String> files = await _resolveAudioFiles(
-      audioPaths: ab.audioPaths,
-      audioRoot: ab.audioRoot,
+    final AudiobookRepository repo = AudiobookRepository(_db);
+    final AudiobookSessionRecord? record = await repo.resolveReaderBook(
+      bookKey,
     );
-    if (files.isEmpty) return null;
-    return _AudiobookSource(cues: cues, audioFiles: files);
-  }
-
-  /// 文件模式：按给定顺序、只留仍在盘上的；文件夹模式：扫目录再排序。与收藏夹页
-  /// `_resolveAudioFiles` 同口径（cue 的 audioFileIndex 依赖这个顺序）。
-  static Future<List<String>> _resolveAudioFiles({
-    required List<String>? audioPaths,
-    required String? audioRoot,
-  }) async {
-    if (audioPaths != null && audioPaths.isNotEmpty) {
-      final List<String> files = <String>[];
-      for (final String path in audioPaths) {
-        if (await File(path).exists()) files.add(path);
-      }
-      return files;
-    }
-    if (audioRoot == null) return const <String>[];
-    final Directory dir = Directory(audioRoot);
-    if (!await dir.exists()) return const <String>[];
-    final List<FileSystemEntity> entries = await dir.list().toList();
-    return selectAudiobookFilesInRoot(
-      entries.whereType<File>().map((File f) => f.path),
+    if (record == null) return null;
+    final AudiobookPlaybackMaterial? material = await repo.playbackMaterial(
+      record,
+    );
+    if (material == null) return null;
+    return _AudiobookSource(
+      cues: material.cues,
+      audioFiles: material.audioFiles,
     );
   }
 }
@@ -559,7 +528,9 @@ class _AudiobookSource {
   const _AudiobookSource({required this.cues, required this.audioFiles});
 
   final List<AudioCue> cues;
-  final List<String> audioFiles;
+
+  /// 按 `audioFileIndex` 排的槽位（与播放同一个解析，缺的文件占着自己的下标）。
+  final AudiobookPlaybackFiles audioFiles;
 }
 
 @immutable
@@ -596,6 +567,9 @@ class _TextContext {
     cueSentence: sentenceAudioPath != null && item.sentence.isNotEmpty
         ? item.sentence
         : null,
+    // 收藏那一刻冻结的主 / 副字幕原文（v187）。视频收藏纯文字落卡（文件不在 / 网页视频）
+    // 也照样带：字幕原文是收藏时记下的文本，不依赖媒体还在不在。
+    subtitleTracks: item.subtitleTracks,
     documentTitle: documentTitle.isEmpty ? null : documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,

@@ -1,7 +1,6 @@
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_apple.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_md3.dart';
@@ -37,7 +36,7 @@ void main() {
 
     test('有当前句（含句间静音里保留的上一句）就重播它，不跳到下一句', () {
       expect(
-        AudiobookPlayerController.replayCueIndexForTesting(
+        AudiobookCueIndex.replayCueIndex(
           cues: cues,
           currentCueIndex: 1,
           positionMs: 2800, // 第 2、3 句之间的静音
@@ -48,7 +47,7 @@ void main() {
 
     test('还没定位到句时按播放器位置解析', () {
       expect(
-        AudiobookPlayerController.replayCueIndexForTesting(
+        AudiobookCueIndex.replayCueIndex(
           cues: cues,
           currentCueIndex: -1,
           positionMs: 3500,
@@ -62,7 +61,7 @@ void main() {
     // 第一句。应重播刚播完的那句（与歌词层高亮、播放中 gap 保持上一句同口径）。
     test('未定位到句且落在句间静音：重播刚播完的那句，不回全书第一句', () {
       expect(
-        AudiobookPlayerController.replayCueIndexForTesting(
+        AudiobookCueIndex.replayCueIndex(
           cues: cues,
           currentCueIndex: -1,
           positionMs: 2800, // 第 2、3 句之间的静音
@@ -70,7 +69,7 @@ void main() {
         1,
       );
       expect(
-        AudiobookPlayerController.replayCueIndexForTesting(
+        AudiobookCueIndex.replayCueIndex(
           cues: cues,
           currentCueIndex: -1,
           positionMs: 9000, // 末句之后
@@ -81,7 +80,7 @@ void main() {
 
     test('未定位到句且早于首句：重播首句', () {
       expect(
-        AudiobookPlayerController.replayCueIndexForTesting(
+        AudiobookCueIndex.replayCueIndex(
           cues: <AudioCue>[cue(500, 1000), cue(1500, 2500)],
           currentCueIndex: -1,
           positionMs: 100,
@@ -92,7 +91,7 @@ void main() {
 
     test('句间静音里跳句起点是刚播完那句：下一句取其后一条，上一句（Sasayaki 口径）落回它', () {
       expect(
-        AudiobookPlayerController.cueIndexAtFilePositionForTesting(
+        AudiobookCueIndex.cueIndexAtFilePosition(
           cues: cues,
           audioFileIndex: 0,
           positionMs: 2800,
@@ -100,7 +99,7 @@ void main() {
         1,
       );
       expect(
-        AudiobookPlayerController.nextCueIndexForTesting(
+        AudiobookCueIndex.nextCueIndex(
           cues: cues,
           currentCueIndex: -1,
           positionMs: 2800,
@@ -108,7 +107,7 @@ void main() {
         2,
       );
       expect(
-        AudiobookPlayerController.prevCueIndexForTesting(
+        AudiobookCueIndex.prevCueIndex(
           cues: cues,
           currentCueIndex: -1,
           currentCue: null,
@@ -120,7 +119,7 @@ void main() {
 
     test('没有 cue 时不动作', () {
       expect(
-        AudiobookPlayerController.replayCueIndexForTesting(
+        AudiobookCueIndex.replayCueIndex(
           cues: const <AudioCue>[],
           currentCueIndex: -1,
           positionMs: 0,

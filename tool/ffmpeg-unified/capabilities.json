@@ -2,7 +2,7 @@
   "_comment": "Components card mining / export / ASR / live transcode require from the unified FFmpeg on EVERY platform. Builds are full component sets (no --disable-everything); this list is the floor that verify_ffmpeg_capabilities.py and the guard tests check. Names are as printed by `ffmpeg -encoders/-muxers/...`.",
   "encoders": [
     "libx264", "libvpx-vp9", "libsvtav1", "libwebp", "libwebp_anim",
-    "gif", "mjpeg", "png", "aac", "libopus", "flac", "pcm_s16le",
+    "gif", "mjpeg", "png", "aac", "libopus", "libmp3lame", "flac", "pcm_s16le",
     "mov_text", "subrip", "ass", "ssa", "webvtt"
   ],
   "decoders": [
@@ -16,7 +16,7 @@
   "muxers": [
     "gif", "adts", "image2", "mjpeg", "mov", "mp4", "ipod", "avif", "webp",
     "webm", "matroska", "srt", "ass", "webvtt", "null", "mpegts", "sup",
-    "flac", "s16le", "wav"
+    "flac", "s16le", "wav", "mp3"
   ],
   "demuxers": [
     "matroska", "mov", "mpegts", "hls", "dash", "concat", "ffmetadata",

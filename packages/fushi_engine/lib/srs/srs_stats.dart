@@ -398,7 +398,6 @@ class SrsStatsReport {
     required this.sources,
     required this.todayByDeck,
     required this.learningDueAts,
-    required this.reviewsNextDay,
   });
 
   /// 解内核交回的 JSON。
@@ -565,7 +564,6 @@ class SrsStatsReport {
       ],
       todayByDeck: (j['todayByDeck']! as Map).cast<String, int>(),
       learningDueAts: ints(j['learningDueAts']),
-      reviewsNextDay: j['reviewsNextDay']! as int,
     );
   }
 
@@ -646,9 +644,6 @@ class SrsStatsReport {
 
   /// 学习 / 重学卡（Fushi 排程、没暂停、今天没搁置）此刻之后的精确到期时刻（桌面小组件）。
   final List<int> learningDueAts;
-
-  /// 明天到期、按到期日排队的复习卡数（同上口径，桌面小组件）。
-  final int reviewsNextDay;
 
   /// 范围内的复习合计（[SrsStatsLoad] 恒请求的 `range` 窗）。
   SrsReviewTotals get rangeTotals => windows[kSrsStatsRangeWindow]!.totals;

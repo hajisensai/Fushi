@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/ios/**
+// tests-for-changes: fushi/macos/**
 // 守卫：ios/macos 下 Flutter 机器生成文件不得被 git 跟踪。
 //
 // 背景（BUG 记录见 docs/bugs/）：fushi/ios/Flutter/Generated.xcconfig 等文件曾被

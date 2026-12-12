@@ -1,4 +1,6 @@
 import 'dart:convert';
+
+import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_engine/media/manga/mokuro_geometry.dart';
 
 export 'package:fushi_engine/media/manga/mokuro_geometry.dart';
@@ -277,8 +279,13 @@ typedef MokuroDocument = ({MokuroPayload payload, Map<String, Object?> root});
 
 /// [parseMokuro] 的完整版：连顶层对象一起带出（manga-29b）。导入要页模型也要顶层
 /// 标题，此前是 `parseMokuro` 之后再对同一份文本 `jsonDecode` 一遍取顶层。
-MokuroDocument parseMokuroDocument(String jsonStr) {
-  final Object? decoded = jsonDecode(jsonStr);
+///
+/// 文档是外部文件（不可信数据）：形状不符的字段整份经 [parseUntrusted] 定型成
+/// [FormatException]，与 JSON 语法错同一种失败。
+MokuroDocument parseMokuroDocument(String jsonStr) =>
+    parseUntrusted('mokuro document', jsonDecode(jsonStr), _mokuroDocumentOf);
+
+MokuroDocument _mokuroDocumentOf(Object? decoded) {
   if (decoded is! Map) {
     return (
       payload: const MokuroPayload(images: <MokuroImage>[]),
@@ -332,8 +339,13 @@ MokuroPayload _mokuroPayloadFromRoot(Map<String, Object?> decoded) {
 /// lines_coords?}]}]}`) back into a [MokuroPayload]. This is the inverse of
 /// [mangaPayloadToJson]. Unlike [parseMokuro], the block z-index is read from
 /// the explicit `z_index` field (falling back to the array index when absent).
-MokuroPayload parseMangaJson(String jsonStr) {
-  final Object? decoded = jsonDecode(jsonStr);
+///
+/// `manga.json` 在磁盘上（可能是旧版本写的）：不可信数据，形状不符经 [parseUntrusted] 抛
+/// [FormatException]。
+MokuroPayload parseMangaJson(String jsonStr) =>
+    parseUntrusted('manga.json', jsonDecode(jsonStr), _mangaJsonOf);
+
+MokuroPayload _mangaJsonOf(Object? decoded) {
   if (decoded is! Map) {
     return const MokuroPayload(images: <MokuroImage>[]);
   }

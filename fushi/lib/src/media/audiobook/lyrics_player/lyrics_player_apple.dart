@@ -4,8 +4,10 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
@@ -22,7 +24,6 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart'
     show FushiTextStyleFigures, FushiTypography, FushiTypographyContext;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -310,7 +311,7 @@ class _Artwork extends StatefulWidget {
   State<_Artwork> createState() => _ArtworkState();
 }
 
-class _ArtworkState extends State<_Artwork> {
+class _ArtworkState extends State<_Artwork> with StateResourceScope<_Artwork> {
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener(
     _onImage,
@@ -338,7 +339,7 @@ class _ArtworkState extends State<_Artwork> {
   void _resolve() {
     final ImageProvider? cover = widget.cover;
     if (cover == null) {
-      _stream?.removeListener(_listener);
+      releaseSlot(#stream);
       _stream = null;
       return;
     }
@@ -346,8 +347,9 @@ class _ArtworkState extends State<_Artwork> {
       createLocalImageConfiguration(context),
     );
     if (stream.key == _stream?.key) return;
-    _stream?.removeListener(_listener);
+    releaseSlot(#stream);
     _stream = stream..addListener(_listener);
+    onTeardown(() => stream.removeListener(_listener), slot: #stream);
   }
 
   void _onImage(ImageInfo info, bool synchronousCall) {
@@ -359,13 +361,12 @@ class _ArtworkState extends State<_Artwork> {
 
   @override
   void dispose() {
-    _stream?.removeListener(_listener);
+    releaseSlot(#stream);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool motion = fushiExpressiveMotionEnabled(context);
     final bool playing = widget.isPlaying;
     final double size = widget.size;
     final ImageProvider? cover = widget.cover;
@@ -399,12 +400,10 @@ class _ArtworkState extends State<_Artwork> {
       child: Center(
         child: AnimatedScale(
           scale: playing ? 1 : 0.88,
-          duration: motion ? const Duration(milliseconds: 600) : Duration.zero,
+          duration: fushiMotionDuration(context, Durations.long4),
           curve: const _SpringCurve(),
           child: AnimatedContainer(
-            duration: motion
-                ? const Duration(milliseconds: 350)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, Durations.medium3),
             curve: Curves.easeOut,
             width: cover == null ? size : cardW,
             height: cover == null ? size : cardH,
@@ -962,21 +961,16 @@ class _PeriodicRebuild extends StatefulWidget {
   State<_PeriodicRebuild> createState() => _PeriodicRebuildState();
 }
 
-class _PeriodicRebuildState extends State<_PeriodicRebuild> {
-  Timer? _timer;
-
+class _PeriodicRebuildState extends State<_PeriodicRebuild>
+    with StateResourceScope<_PeriodicRebuild> {
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(widget.interval, (Timer _) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+    ownTimer(
+      Timer.periodic(widget.interval, (Timer _) {
+        if (mounted) setState(() {});
+      }),
+    );
   }
 
   // 自带重绘边界：按间隔重建的读数只重录这一小块，不连带整个控件层。
@@ -1050,9 +1044,7 @@ class _LyricsIconButton extends StatelessWidget {
           height: diameter,
           child: Center(
             child: AnimatedSwitcher(
-              duration: fushiExpressiveMotionEnabled(context)
-                  ? const Duration(milliseconds: 200)
-                  : Duration.zero,
+              duration: fushiMotionDuration(context, Durations.short4),
               transitionBuilder: (Widget child, Animation<double> anim) =>
                   FadeTransition(
                     opacity: anim,
@@ -1478,32 +1470,23 @@ class _LyricsScrubber extends StatefulWidget {
   State<_LyricsScrubber> createState() => _LyricsScrubberState();
 }
 
-class _LyricsScrubberState extends State<_LyricsScrubber> {
-  Timer? _timer;
+class _LyricsScrubberState extends State<_LyricsScrubber>
+    with StateResourceScope<_LyricsScrubber> {
   bool _hovered = false;
   bool _focused = false;
 
   /// 拖动中的本地进度（0–1）；null = 跟随播放器。
   double? _dragFraction;
 
-  /// 松手后到播放器真正跳过去之间的短暂空窗：先显示目标位置，避免进度条
-  /// 回弹到旧位置再跳回来。
-  Duration? _pendingSeek;
-  DateTime _pendingSince = DateTime.fromMillisecondsSinceEpoch(0);
-
   @override
   void initState() {
     super.initState();
     // 只重建进度条这一小块（250ms 足够顺滑且省电），不经整个覆盖层。
-    _timer = Timer.periodic(const Duration(milliseconds: 250), (Timer _) {
-      if (mounted && _dragFraction == null) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
+    ownTimer(
+      Timer.periodic(const Duration(milliseconds: 250), (Timer _) {
+        if (mounted && _dragFraction == null) setState(() {});
+      }),
+    );
   }
 
   Duration get _duration {
@@ -1517,19 +1500,9 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
     if (drag != null) {
       return Duration(milliseconds: (duration.inMilliseconds * drag).round());
     }
+    // 松手后到平台落地之间不回弹：时钟（有声书控制器的全书位置）在 seek 在途时报的
+    // 就是目标（控制器的 SeekTracker），这里不再自己记目标、猜「到了没有」。
     final Duration position = widget.clock.position;
-    final Duration? pending = _pendingSeek;
-    if (pending != null) {
-      final bool arrived = (position - pending).inMilliseconds.abs() < 1500;
-      final bool expired =
-          DateTime.now().difference(_pendingSince) >
-          const Duration(milliseconds: 1200);
-      if (arrived || expired) {
-        _pendingSeek = null;
-      } else {
-        return pending;
-      }
-    }
     if (position.isNegative) return Duration.zero;
     return position > duration ? duration : position;
   }
@@ -1540,11 +1513,7 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
     final Duration clamped = target.isNegative
         ? Duration.zero
         : (target > duration ? duration : target);
-    setState(() {
-      _pendingSeek = clamped;
-      _pendingSince = DateTime.now();
-      _dragFraction = null;
-    });
+    setState(() => _dragFraction = null);
     widget.onSeek(clamped);
   }
 
@@ -1573,7 +1542,6 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
         ? (shown.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
         : 0;
     final bool active = _hovered || _focused || _dragFraction != null;
-    final bool motion = fushiExpressiveMotionEnabled(context);
     final Color focusColor = appleColorsOf(context).accent;
     final TextStyle timeStyle = TextStyle(
       fontSize: 11,
@@ -1634,9 +1602,7 @@ class _LyricsScrubberState extends State<_LyricsScrubber> {
                         setState(() => _dragFraction = null),
                     child: TweenAnimationBuilder<double>(
                       tween: Tween<double>(end: active ? 1 : 0),
-                      duration: motion
-                          ? const Duration(milliseconds: 160)
-                          : Duration.zero,
+                      duration: fushiMotionDuration(context, _kActiveRowEase),
                       curve: Curves.easeInOut,
                       builder: (BuildContext context, double a, Widget? child) {
                         final Widget track = CustomPaint(
@@ -1743,3 +1709,6 @@ class _TrackPainter extends CustomPainter {
       old.fillAlpha != fillAlpha ||
       old.focusColor != focusColor;
 }
+
+/// 当前行高亮的补间时长（经 [fushiMotionDuration] 门控，墨水屏 / 减弱动态效果归零）。
+const Duration _kActiveRowEase = Duration(milliseconds: 160);

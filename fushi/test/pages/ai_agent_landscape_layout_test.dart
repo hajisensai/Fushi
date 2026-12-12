@@ -10,7 +10,7 @@
 // - 侧栏外框在 792×360 下高度 = 窗口高度减两侧外边距，> kAiAgentTightHeight，
 //   MD3 与 Apple 两套表面都如此。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';

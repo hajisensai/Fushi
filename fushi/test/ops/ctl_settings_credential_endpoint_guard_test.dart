@@ -41,7 +41,7 @@ void main() {
     Map<String, Object?> body,
   ) async {
     await expectLater(
-      r.handler(
+      r.invoke(
         CtlCall(
           method: r.method,
           path: r.pattern,
@@ -68,7 +68,7 @@ void main() {
     bool fromModel = false,
   }) async {
     await expectLater(
-      r.handler(
+      r.invoke(
         CtlCall(
           method: r.method,
           path: r.pattern,

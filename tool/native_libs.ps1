@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   tool/bootstrap.ps1 在 pub get 之后调用本脚本；已有 worktree 缺库（测试成片报
-  FushiComputeUnavailableError / FUSHI_FSRS_LIB / FushiWebCoreLibraryMissing）时也可单独跑：
+  NativeLibraryUnavailableError）时也可单独跑：
     powershell -ExecutionPolicy Bypass -File tool/native_libs.ps1
 
   每个 crate 按顺序：

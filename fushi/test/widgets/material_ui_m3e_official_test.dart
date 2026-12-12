@@ -1,7 +1,7 @@
 // material_ui 1.11 升级：官方 M3E 新件接线（ElevatedButton 变体、IconButton
 // 变体就近继承、官方弹簧 token）。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:material_ui/material_ui.dart';

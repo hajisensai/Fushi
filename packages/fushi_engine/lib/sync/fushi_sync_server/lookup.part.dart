@@ -21,6 +21,12 @@ extension _FushiSyncServerLookup on FushiSyncServer {
         popupDictionaryCssProvider: _dictionaryStylesProvider == null
             ? null
             : _peerDictionaryCss,
+        // 浏览器扩展直连本 host（无头服务端）：与 app 的 FushiApiServer 同一契约下发弹窗
+        // 主题 / 尺寸盒与 UI 语言，弹窗不再退回 CSS 兜底（窄盒 + 非 M3E 配色）。
+        themeColorsProvider: _extensionPopupAppearance?.themeVars,
+        appLocaleProvider: _extensionPopupAppearance == null
+            ? null
+            : () => _extensionPopupAppearance!.appLocale,
       ),
     );
   }
@@ -88,9 +94,12 @@ extension _FushiSyncServerLookup on FushiSyncServer {
   ///    400，绝不交给引擎；
   ///  * 单文件上限 [kRemoteDictionaryMediaMaxBytes]，超了 413；
   ///  * Content-Type 由服务端按扩展名判定（[dictionaryMediaMimeType]），不信客户端。
+  ///
+  /// 这里只给原始字节、不收 `ink`：单色 SVG 的着色由请求方自己的 `image://` 处理在
+  /// 本机做（`DictionaryMediaRequest.finish`），旧版对端也能着色。
   Future<shelf.Response> _handleRemoteDictionaryMedia(
     shelf.Request request,
-    Uint8List? Function(String, String) provider,
+    FutureOr<Uint8List?> Function(String, String) provider,
   ) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
@@ -104,7 +113,7 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     }
     final String? path = safeDictionaryMediaPath(rawPath);
     if (path == null) return shelf.Response(400, body: 'Invalid media path');
-    final Uint8List? bytes = provider(dictionary, path);
+    final Uint8List? bytes = await provider(dictionary, path);
     if (bytes == null || bytes.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
@@ -154,18 +163,18 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     return false;
   }
 
-  /// TODO-1215: GET /api/media/dictionary?dictionary=<name>&path=<rel>&token=<t>
+  /// TODO-1215: GET /api/media/dictionary?dictionary=<name>&path=<rel>&token=<t>[&ink=<rrggbb>]
   /// -- dictionary gaiji / pitch-accent SVG (etc.) media bytes. The browser
   /// extension popup rewrites a term's <img src> from the in-app image:// URL
   /// to this endpoint (a real browser has no image:// handler). Bytes are
   /// resolved by the injected [_dictionaryMediaProvider] (bridged to
-  /// FushiDicts.getMediaFile in-app); the MIME reuses the same
+  /// the FushiDicts.mediaFiles engine command in-app); the MIME reuses the same
   /// [dictionaryMediaMimeType] as the app scheme handler.
-  shelf.Response _handleDictionaryMedia(
+  Future<shelf.Response> _handleDictionaryMedia(
     shelf.Request request,
-    Uint8List? Function(String, String) provider, {
+    FutureOr<Uint8List?> Function(String, String) provider, {
     required bool headOnly,
-  }) {
+  }) async {
     final String dictionary = request.url.queryParameters['dictionary'] ?? '';
     final String path = normalizeDictionaryMediaPath(
       request.url.queryParameters['path'] ?? '',
@@ -173,10 +182,19 @@ extension _FushiSyncServerLookup on FushiSyncServer {
     if (dictionary.isEmpty || path.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
-    final Uint8List? bytes = provider(dictionary, path);
-    if (bytes == null || bytes.isEmpty) {
+    final Uint8List? raw = await provider(dictionary, path);
+    if (raw == null || raw.isEmpty) {
       return shelf.Response.notFound('Not found');
     }
+    // 与 app 内 image:// 同一个出口：扩展弹窗把 image:// 改写成本端点时带上同一个
+    // ink（拍板台 design-popup-svg-mono-tint），单色 SVG 在这里重涂。
+    final Uint8List bytes = inkDictionaryMedia(
+      raw,
+      path,
+      parseDictionaryMediaInk(
+        request.url.queryParameters[kDictionaryMediaInkParam],
+      ),
+    );
     final String mime = dictionaryMediaMimeType(path);
     return shelf.Response.ok(
       headOnly ? null : bytes,

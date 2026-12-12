@@ -11,7 +11,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_prefill.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_generation_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_gen4_report_actions.dart';
@@ -188,12 +188,6 @@ void main() {
               t.srs_gen4_legacy_unmigrated,
               true,
             ),
-            (
-              const SrsLegacyMainDatabasePending(),
-              true,
-              t.srs_gen4_legacy_main_db,
-              true,
-            ),
           ];
       for (final (Object error, bool main, String text, bool retry) in cases) {
         int retried = 0;
@@ -217,6 +211,60 @@ void main() {
         }
         expect(find.byKey(SrsGenerationView.startKey), findsNothing);
       }
+    });
+
+    // design-srs-proto1-main-db-import：协议 1 的数据还在主库里不再是死路——同一块迁移面板，「开始升级」先导入（导入中
+    // 只说「导入旧复习数据」、不给取消）、再迁移。
+    testWidgets('protocol 1 data in the main database: start imports first, '
+        'then migrates ($design)', (WidgetTester tester) async {
+      final FakeGen4Backend b = FakeGen4Backend();
+      final Completer<bool> importDone = Completer<bool>();
+      final List<String> order = <String>[];
+      int committed = 0;
+      final SrsGen4MigrationController c = SrsGen4MigrationController(
+        directory: 'dir',
+        onCommitted: () async => committed++,
+        importLegacyMain: () {
+          order.add('import');
+          return importDone.future;
+        },
+        backend: b,
+        pollInterval: const Duration(milliseconds: 50),
+        nowMs: () => 1,
+      );
+      addTearDown(c.dispose);
+      await pumpView(
+        tester,
+        apple: apple,
+        controller: c,
+        child: const SrsLoadErrorView(
+          error: SrsLegacyMainDatabasePending(),
+          onRetry: null,
+        ),
+      );
+      expect(find.text(t.srs_gen4_legacy_main_db_import), findsOneWidget);
+      expect(find.text(t.srs_gen4_needs_migration), findsNothing);
+      expect(find.byKey(SrsGenerationView.retryKey), findsNothing);
+
+      await tester.tap(find.byKey(SrsGenerationView.startKey));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(order, <String>['import']);
+      expect(b.runs, isEmpty, reason: 'migration waits for the import');
+      expect(find.text(t.srs_gen4_step_import), findsOneWidget);
+      expect(find.byKey(SrsGenerationView.cancelKey), findsNothing);
+      expect(c.canCancel, isFalse);
+
+      importDone.complete(true);
+      await tester.pump();
+      b.running = (step: SrsGen4MigrationStep.translate, done: 2, total: 4);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(b.runs, hasLength(1));
+      expect(find.text('5/10  ${t.srs_gen4_step_translate}'), findsOneWidget);
+      expect(find.byKey(SrsGenerationView.cancelKey), findsOneWidget);
+      b.finish(<String, Object?>{'verdict': 'committed'});
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(committed, 1);
     });
 
     testWidgets(

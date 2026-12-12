@@ -1,3 +1,4 @@
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/material.dart' as legacy show Theme;
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -26,7 +27,7 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 /// + 超时管线。`api.github.com` 列表 API 无镜像/302 逃生口（见该函数注释），纯 GFW
 /// 无代理会拿到空列表——空态给「打开发布页」逃生口。
 ///
-/// [customProxy] 由设置页透传（`appModel.updateCustomProxy`），与检查更新同源。
+/// [customProxy] 由设置页透传（`appModel.prefsRepo.updateCustomProxy`），与检查更新同源。
 class ChangelogPage extends StatefulWidget {
   const ChangelogPage({super.key, this.customProxy = '', this.initialReleases});
 
@@ -208,9 +209,12 @@ class ChangelogReleaseCard extends StatelessWidget {
     return tIndex > 0 ? raw.substring(0, tIndex) : raw;
   }
 
-  /// 是否预发布：直接读 GitHub `prerelease` 字段（beta/debug 通道对"看更新日志"
-  /// 的用户无区分意义，统一显示一个「预发布」徽标即可，不引入内部通道推断逻辑）。
-  bool get _isPrerelease => release['prerelease'] == true;
+  /// 是否预发布：轨道由 release 模型的 [releaseTrackOf] 认（beta/debug 对「看更新
+  /// 日志」的用户无区分意义，统一显示一个「预发布」徽标）。
+  ///
+  /// 认不出轨道（null）也算预发布：上游已滤掉草稿与非版本 tag，剩下的 null 只可能是
+  /// GitHub 标了 prerelease、tag 却不是 beta/debug 形状的 release——那仍是预发布。
+  bool get _isPrerelease => releaseTrackOf(release) != UpdateChannel.stable;
 
   @override
   Widget build(BuildContext context) {

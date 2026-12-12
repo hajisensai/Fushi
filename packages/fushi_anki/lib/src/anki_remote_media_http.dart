@@ -18,10 +18,12 @@ library;
 
 import 'dart:io';
 
-/// 抓远程媒体用的 [HttpClient] 工厂。未接线（null）时回退裸 `HttpClient()`，
-/// 行为与接线前逐字等价。
+import 'package:fushi_net_trust/fushi_net_trust.dart';
+
+/// 抓远程媒体用的 [HttpClient] 工厂。未接线（null）时回退 `createTrustedHttpClient()`
+/// （不走代理、信任根照装），代理行为与接线前逐字等价。
 HttpClient Function()? ankiRemoteMediaHttpClientFactory;
 
 /// 远程媒体抓取统一的出站 client 入口。调用方负责 `close()`。
 HttpClient createAnkiRemoteMediaHttpClient() =>
-    ankiRemoteMediaHttpClientFactory?.call() ?? HttpClient();
+    ankiRemoteMediaHttpClientFactory?.call() ?? createTrustedHttpClient();

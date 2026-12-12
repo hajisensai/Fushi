@@ -51,6 +51,7 @@ AudioCue _cue(int i, String text) => AudioCue()
 
 String _lyricsHtml({required bool vertical, bool sweep = true}) =>
     LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[_cue(0, 'ほっと胸を撫で下ろす'), _cue(1, '雪ノ下を見る。')],
       currentIndex: 0,
       backgroundColor: 'transparent',

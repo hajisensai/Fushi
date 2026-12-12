@@ -126,7 +126,7 @@ void main() {
     final String check = _functionSource(
       src,
       'static Future<void> _check(',
-      'static Future<bool> _shouldBackOffWindowsAutoInstall(',
+      'static Future<bool> _shouldBackOffAutoInstall(',
     );
     expect(
       '_notifyIfUpdateFlowActive(context, version)'.allMatches(check),

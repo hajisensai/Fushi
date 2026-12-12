@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_local_package.dart';
@@ -31,14 +32,11 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart'
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -91,7 +89,8 @@ class IrodoriLocalPage extends StatefulWidget {
   State<IrodoriLocalPage> createState() => _IrodoriLocalPageState();
 }
 
-class _IrodoriLocalPageState extends State<IrodoriLocalPage> {
+class _IrodoriLocalPageState extends State<IrodoriLocalPage>
+    with StateResourceScope<IrodoriLocalPage> {
   IrodoriLocalEngine get _engine => widget.services.localIrodori;
 
   String? _installDir;
@@ -110,16 +109,12 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage> {
   @override
   void initState() {
     super.initState();
-    _engine.addListener(_onEngine);
+    final IrodoriLocalEngine engine = _engine;
+    engine.addListener(_onEngine);
+    onTeardown(() => engine.removeListener(_onEngine));
     _wasRunning = _engine.server.isRunning;
     if (_wasRunning) unawaited(_loadVoices());
     unawaited(_init());
-  }
-
-  @override
-  void dispose() {
-    _engine.removeListener(_onEngine);
-    super.dispose();
   }
 
   void _onEngine() {
@@ -747,9 +742,7 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final IrodoriInstallLayout? layout = _engine.layout;
     final bool installedView = layout != null && !_engine.installer.isBusy;
     final List<Widget> sections = installedView

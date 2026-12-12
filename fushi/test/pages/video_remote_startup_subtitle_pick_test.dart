@@ -230,7 +230,7 @@ void main() {
     late String load;
     setUpAll(() {
       final String src = maskComments(readVideoFushiSource());
-      final int start = src.indexOf('Future<void> _loadRemoteEpisode(');
+      final int start = src.indexOf('Future<void> _loadRemoteStream(');
       expect(start, greaterThan(-1));
       final int end = src.indexOf('\n  }\n', start);
       load = src.substring(start, end);
@@ -242,7 +242,10 @@ void main() {
       final int guardAt = load.lastIndexOf('persistedSub == null', pickAt);
       expect(guardAt, greaterThan(-1), reason: '持久化选择（含显式关闭）压过自动挑轨');
       expect(
-        load.indexOf('appModel.videoSubtitlePreferredLanguages', pickAt),
+        load.indexOf(
+          'appModel.prefsRepo.videoSubtitlePreferredLanguages',
+          pickAt,
+        ),
         greaterThan(pickAt),
       );
     });
@@ -253,10 +256,7 @@ void main() {
       final int branchAt = load.indexOf('if (startupSub != null)');
       expect(branchAt, greaterThan(startupAt));
       expect(
-        load.indexOf(
-          'startupSub.startsWith(SubtitleSource.embeddedPrefix)',
-          branchAt,
-        ),
+        load.indexOf('startupRef is SubtitleTrackEmbedded', branchAt),
         greaterThan(branchAt),
       );
       final int planAt = load.indexOf('planRemoteBackendDefaultSubtitle(');

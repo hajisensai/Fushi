@@ -185,7 +185,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srtbook_1',
         title: 'Fables',
-        srtPath: '/x/fables.srt',
+        srtPath: rootRegistry.toStored('/x/fables.srt'),
         importedAt: 1,
       ),
     );
@@ -193,7 +193,7 @@ void main() {
       SrtBooksCompanion.insert(
         uid: 'srtbook_2',
         title: 'Other',
-        srtPath: '/x/other.srt',
+        srtPath: rootRegistry.toStored('/x/other.srt'),
         importedAt: 1,
         bookKey: const Value<String>(''),
       ),

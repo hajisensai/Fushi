@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kProfileFallbackIdPrefKey;
@@ -10,6 +10,8 @@ import 'package:fushi/src/sync/pref_redaction_policy.dart'
     show PrefRedactionPolicy;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/test_storage_roots.dart';
 import 'temp_dir_cleanup.dart';
 
 Future<Directory> _tempDir(String prefix) =>
@@ -48,7 +50,7 @@ EpubBooksCompanion _book(String key) => EpubBooksCompanion.insert(
   bookKey: key,
   title: key,
   epubPath: '/fake/$key.epub',
-  extractDir: '/fake/$key',
+  extractDir: rootRegistry.toStored('/fake/$key'),
   chapterCount: 1,
   chaptersJson: '[]',
   importedAt: _now(),
@@ -521,8 +523,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '222000000',
           name: 'GameB',
-          exePath: r'D:\g.exe',
-          workdir: r'D:\g',
+          exePath: rootRegistry.toStored(r'D:\g.exe'),
+          workdir: rootRegistry.toStored(r'D:\g'),
           addedAt: 2,
         ),
       );
@@ -540,8 +542,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '333000000',
           name: 'Bystander',
-          exePath: r'D:\g\c.exe',
-          workdir: r'D:\g',
+          exePath: rootRegistry.toStored(r'D:\g\c.exe'),
+          workdir: rootRegistry.toStored(r'D:\g'),
           addedAt: 3,
         ),
       );
@@ -557,8 +559,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '111000000',
           name: 'GameA',
-          exePath: r'E:\games.exe',
-          workdir: r'E:\games',
+          exePath: rootRegistry.toStored(r'E:\games.exe'),
+          workdir: rootRegistry.toStored(r'E:\games'),
           addedAt: 1,
         ),
       );
@@ -577,8 +579,8 @@ void main() {
         GalgamesCompanion.insert(
           id: '444000000',
           name: 'Unscraped',
-          exePath: r'E:\games\d.exe',
-          workdir: r'E:\games',
+          exePath: rootRegistry.toStored(r'E:\games\d.exe'),
+          workdir: rootRegistry.toStored(r'E:\games'),
           addedAt: 4,
         ),
       );
@@ -880,7 +882,6 @@ void main() {
       mediaType: 'book',
       title: 'A',
       mediaKey: 'A',
-      dateKey: '2026-01-01',
       timestampMs: 1111,
       durationMs: 60000,
       charsDelta: 100,
@@ -890,7 +891,6 @@ void main() {
       eventType: 'watch',
       mediaType: 'video',
       title: 'V',
-      dateKey: '2026-01-02',
       timestampMs: 2222,
       durationMs: 30000,
       charsDelta: 50,
@@ -904,7 +904,6 @@ void main() {
       eventType: 'watch',
       mediaType: 'video',
       title: 'V',
-      dateKey: '2026-01-02',
       timestampMs: 2222,
       durationMs: 30000,
       charsDelta: 50,
@@ -914,7 +913,6 @@ void main() {
       eventType: 'read',
       mediaType: 'book',
       title: 'B',
-      dateKey: '2026-01-03',
       timestampMs: 3333,
       durationMs: 90000,
       charsDelta: 200,
@@ -924,7 +922,6 @@ void main() {
       eventType: 'added',
       mediaType: 'video',
       title: 'V',
-      dateKey: '2026-01-02',
       timestampMs: 2222,
     );
     final zipDir = await _tempDir('mg_zip_');
@@ -976,19 +973,16 @@ void main() {
       GalgamesCompanion.insert(
         id: '222000000',
         name: 'LocalGame',
-        exePath: r'D:\g\g.exe',
-        workdir: r'D:\g',
+        exePath: rootRegistry.toStored(r'D:\g\g.exe'),
+        workdir: rootRegistry.toStored(r'D:\g'),
         addedAt: 2,
       ),
     );
     await cur.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: '222000000',
-        startMs: 1000,
-        endMs: 61000,
-        durationSeconds: 60,
-        dateKey: '2026-01-01',
-      ),
+      gameId: '222000000',
+      startMs: 1000,
+      endMs: 61000,
+      durationSeconds: 60,
     );
     await cur.close();
 
@@ -999,19 +993,16 @@ void main() {
       GalgamesCompanion.insert(
         id: '111000000',
         name: 'RemoteGame',
-        exePath: r'E:\games\r.exe',
-        workdir: r'E:\games',
+        exePath: rootRegistry.toStored(r'E:\games\r.exe'),
+        workdir: rootRegistry.toStored(r'E:\games'),
         addedAt: 1,
       ),
     );
     await src.insertGalgameSession(
-      GalgameSessionsCompanion.insert(
-        gameId: '111000000',
-        startMs: 5000,
-        endMs: 125000,
-        durationSeconds: 120,
-        dateKey: '2026-02-02',
-      ),
+      gameId: '111000000',
+      startMs: 5000,
+      endMs: 125000,
+      durationSeconds: 120,
     );
     final zipDir = await _tempDir('mg_zip_');
     addTearDown(() => cleanupTempDir(zipDir));
@@ -1084,7 +1075,6 @@ void main() {
       );
 
       final after = FushiDatabase(curDir.path);
-      addTearDown(after.close);
       // 本库位置行仍挂本库 uid（合并只换值不换键）。
       final String afterUid = (await after.resolveEpubBookUid('lwwbook'))!;
       final pos = await after.getReaderPosition(afterUid);
@@ -1107,26 +1097,127 @@ void main() {
       final zip2 = p.join(zipDir.path, 'b2.zip');
       await _exportZip(src2, src2Dir.path, zip2);
       await src2.close();
+      // 合并是换库流程：目标库的连接先关（开着的连接占着开库锁，合并会被拒）。
+      await after.close();
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip2,
       );
-      final pos2 = await after.getReaderPosition(afterUid);
+      final reopened = FushiDatabase(curDir.path);
+      addTearDown(reopened.close);
+      final pos2 = await reopened.getReaderPosition(afterUid);
       expect(pos2!.sectionIndex, 9); // unchanged — older backup ignored
     },
   );
 
+  // 设计 §3.9：漫画的进度只在章状态上，备份合并按 (书, 章) LWW——此前这张表根本不合并，
+  // 合并恢复后漫画进度原地不动。
+  test('manga volume progress merges through the book-level store: newer wins, '
+      'older backups do not clobber', () async {
+    EpubBooksCompanion manga(String key) => EpubBooksCompanion.insert(
+      bookKey: key,
+      title: key,
+      epubPath: 'manga.json',
+      extractDir: StoredPath.external('/fake/$key'),
+      chapterCount: 10,
+      chaptersJson: '[]',
+      importedAt: _now(),
+      format: const Value<String>('manga'),
+    );
+    Future<void> put(
+      FushiDatabase db,
+      String chapterKey,
+      int page,
+      int at, {
+      int? viewedAt,
+    }) async => db
+        .into(db.mangaChapterStates)
+        .insertOnConflictUpdate(
+          MangaChapterStatesCompanion.insert(
+            bookUid: (await db.resolveEpubBookUid('mvol'))!,
+            chapterKey: chapterKey,
+            lastPage: Value<int>(page),
+            updatedAt: at,
+            viewedAt: Value<int?>(viewedAt),
+          ),
+        );
+
+    final curDir = await _tempDir('mg_cur_');
+    addTearDown(() => cleanupTempDir(curDir));
+    final cur = FushiDatabase(curDir.path);
+    await cur.insertEpubBook(manga('mvol'));
+    await put(cur, kLocalVolumeChapterKey, 2, 100, viewedAt: 150);
+    await cur.close();
+
+    final srcDir = await _tempDir('mg_src_');
+    addTearDown(() => cleanupTempDir(srcDir));
+    final src = FushiDatabase(srcDir.path);
+    await src.insertEpubBook(manga('mvol'));
+    await put(src, kLocalVolumeChapterKey, 9, 200, viewedAt: 120);
+    // 单章作品只有它那一章是进度，别的 key 不收（BUG-5841：经书级进度仓落地）。
+    await put(src, 'extra', 4, 50, viewedAt: 40);
+    final zipDir = await _tempDir('mg_zip_');
+    addTearDown(() => cleanupTempDir(zipDir));
+    final zip = p.join(zipDir.path, 'm.zip');
+    await _exportZip(src, srcDir.path, zip);
+    await src.close();
+
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir.path,
+      zipPath: zip,
+    );
+    final after = FushiDatabase(curDir.path);
+    final String uid = (await after.resolveEpubBookUid('mvol'))!;
+    expect((await after.getBookPosition(uid))!.sectionIndex, 9);
+    expect(
+      await after.getMangaChapterState(bookUid: uid, chapterKey: 'extra'),
+      isNull,
+    );
+    // 单章作品那一章是书级进度：阅读时刻随书级进度的时刻（书级进度仓的落库原语）。章节式
+    // 作品的「阅读时刻取两边较大的」见 backup_merge_manga_chapter_states_test.dart。
+    expect(
+      (await after.getMangaChapterState(
+        bookUid: uid,
+        chapterKey: kLocalVolumeChapterKey,
+      ))?.viewedAt,
+      200,
+    );
+    expect(await after.getReaderPosition(uid), isNull);
+
+    final src2Dir = await _tempDir('mg_src2_');
+    addTearDown(() => cleanupTempDir(src2Dir));
+    final src2 = FushiDatabase(src2Dir.path);
+    await src2.insertEpubBook(manga('mvol'));
+    await put(src2, kLocalVolumeChapterKey, 0, 60);
+    final zip2 = p.join(zipDir.path, 'm2.zip');
+    await _exportZip(src2, src2Dir.path, zip2);
+    await src2.close();
+    // 合并是换库流程：目标库的连接先关（开着的连接占着开库锁，合并会被拒）。
+    await after.close();
+    await BackupRestoreService.mergeRestoreBackup(
+      dbDirectory: curDir.path,
+      zipPath: zip2,
+    );
+    final reopened = FushiDatabase(curDir.path);
+    addTearDown(reopened.close);
+    expect((await reopened.getBookPosition(uid))!.sectionIndex, 9);
+  });
+
   test(
     'content tree restore is copy-if-absent (never overwrites existing)',
     () async {
+      addTearDown(restoreEmptyTestStorageRoots);
       final curDir = await _tempDir('mg_cur_');
       addTearDown(() => cleanupTempDir(curDir));
       final cur = FushiDatabase(curDir.path);
       await cur.close();
 
-      // This device's books tree: one existing file with LOCAL content.
-      final booksRoot = await _tempDir('mg_books_');
-      addTearDown(() => cleanupTempDir(booksRoot));
+      // This device's books tree (<documents>/fushi_books, derived from the
+      // storage area): one existing file with LOCAL content.
+      final curDocs = await _tempDir('mg_books_');
+      addTearDown(() => cleanupTempDir(curDocs));
+      final booksRoot = Directory(p.join(curDocs.path, 'fushi_books'))
+        ..createSync();
       final existing = File(p.join(booksRoot.path, 'shared.txt'));
       await existing.writeAsString('LOCAL');
 
@@ -1134,8 +1225,11 @@ void main() {
       final srcDir = await _tempDir('mg_src_');
       addTearDown(() => cleanupTempDir(srcDir));
       final src = FushiDatabase(srcDir.path);
-      final srcBooks = await _tempDir('mg_srcbooks_');
-      addTearDown(() => cleanupTempDir(srcBooks));
+      final srcDocs = await _tempDir('mg_srcbooks_');
+      addTearDown(() => cleanupTempDir(srcDocs));
+      final srcBooks = Directory(p.join(srcDocs.path, 'fushi_books'))
+        ..createSync();
+      registerTestStorageRoots(documents: srcDocs.path, support: srcDir.path);
       await File(p.join(srcBooks.path, 'shared.txt')).writeAsString('BACKUP');
       await File(p.join(srcBooks.path, 'new.txt')).writeAsString('NEW');
       final zipDir = await _tempDir('mg_zip_');
@@ -1145,17 +1239,17 @@ void main() {
         db: src,
         dbDirectory: srcDir.path,
         appVersion: '2.0.0',
-        booksRootDirectory: srcBooks.path,
       ).createBackup(zip);
       await src.close();
 
+      registerTestStorageRoots(documents: curDocs.path, support: curDir.path);
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip,
-        booksRootDirectory: booksRoot.path,
       );
 
       // Existing file untouched; new file added.
+
       expect(await existing.readAsString(), 'LOCAL');
       expect(
         await File(p.join(booksRoot.path, 'new.txt')).readAsString(),
@@ -1375,59 +1469,61 @@ void main() {
     },
   );
 
-  test('merge does NOT bring back a deleted book\'s audiobook positions '
-      '(audiobook_pos_<bookKey> / _at_ twin / subtitle-book uid key)', () async {
-    final curDir = await _tempDir('mg_cur_');
-    addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase(curDir.path);
-    await cur.insertEpubBook(_book('deleted-book'));
-    await cur.deleteEpubBook('deleted-book', tombstone: true);
-    await cur.close();
+  test(
+    'merge does NOT bring back a deleted book\'s audiobook positions '
+    '(audiobook_progress rows keyed by bookKey / subtitle-book uid)',
+    () async {
+      final curDir = await _tempDir('mg_cur_');
+      addTearDown(() => cleanupTempDir(curDir));
+      final cur = FushiDatabase(curDir.path);
+      await cur.insertEpubBook(_book('deleted-book'));
+      await cur.deleteEpubBook('deleted-book', tombstone: true);
+      await cur.close();
 
-    final srcDir = await _tempDir('mg_src_');
-    addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase(srcDir.path);
-    await src.insertEpubBook(_book('deleted-book'));
-    await src.insertEpubBook(_book('new-book'));
-    // 字幕书的进度键是 `audiobook_pos_<srt uid>`，挂在它的 book_key 上。
-    await src.upsertSrtBook(
-      SrtBooksCompanion.insert(
-        uid: 'srtbook_epub_deleted-book',
-        title: 'deleted-book',
-        srtPath: '/fake/deleted-book.srt',
-        importedAt: _now(),
-        bookKey: const Value<String>('deleted-book'),
-      ),
-    );
-    await src.setPref('audiobook_pos_deleted-book', '1234');
-    await src.setPref('audiobook_pos_at_deleted-book', '99');
-    await src.setPref('audiobook_pos_srtbook_epub_deleted-book', '77');
-    await src.setPref('audiobook_pos_new-book', '55');
-    await src.setPref('audiobook_pos_at_new-book', '66');
-    final zipDir = await _tempDir('mg_zip_');
-    addTearDown(() => cleanupTempDir(zipDir));
-    final zip = p.join(zipDir.path, 'b.zip');
-    await _exportZip(src, srcDir.path, zip);
-    await src.close();
+      final srcDir = await _tempDir('mg_src_');
+      addTearDown(() => cleanupTempDir(srcDir));
+      final src = FushiDatabase(srcDir.path);
+      await src.insertEpubBook(_book('deleted-book'));
+      await src.insertEpubBook(_book('new-book'));
+      // 字幕书的进度行以 srt uid 为键，挂在它的 book_key 上。
+      await src.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'srtbook_epub_deleted-book',
+          title: 'deleted-book',
+          srtPath: rootRegistry.toStored('/fake/deleted-book.srt'),
+          importedAt: _now(),
+          bookKey: const Value<String>('deleted-book'),
+        ),
+      );
+      final AudiobookStateStore srcState = AudiobookStateStore(src);
+      await srcState.putPosition('deleted-book', positionMs: 1234, stampMs: 99);
+      await srcState.putPosition(
+        'srtbook_epub_deleted-book',
+        positionMs: 77,
+        stampMs: 1,
+      );
+      await srcState.putPosition('new-book', positionMs: 55, stampMs: 66);
+      final zipDir = await _tempDir('mg_zip_');
+      addTearDown(() => cleanupTempDir(zipDir));
+      final zip = p.join(zipDir.path, 'b.zip');
+      await _exportZip(src, srcDir.path, zip);
+      await src.close();
 
-    await BackupRestoreService.mergeRestoreBackup(
-      dbDirectory: curDir.path,
-      zipPath: zip,
-    );
+      await BackupRestoreService.mergeRestoreBackup(
+        dbDirectory: curDir.path,
+        zipPath: zip,
+      );
 
-    final after = FushiDatabase(curDir.path);
-    addTearDown(after.close);
-    final rows = await after
-        .customSelect(
-          "SELECT \"key\" FROM preferences WHERE \"key\" LIKE 'audiobook_pos_%'",
-        )
-        .get();
-    expect(rows.map((QueryRow r) => r.read<String>('key')).toSet(), <String>{
-      'audiobook_pos_new-book',
-      'audiobook_pos_at_new-book',
-    });
-    expect(await after.getPref('audiobook_pos_new-book'), '55');
-  });
+      final after = FushiDatabase(curDir.path);
+      addTearDown(after.close);
+      expect(
+        await AudiobookStateStore(after).allPositions(),
+        <String, AudiobookPosition>{
+          'new-book': (positionMs: 55, updatedAtMs: 66),
+        },
+      );
+    },
+  );
 
   test('re-adding a deleted book clears its tombstone', () async {
     final curDir = await _tempDir('mg_cur_');
@@ -1730,95 +1826,30 @@ void main() {
     expect(members, <String>{'e1', 'e2'}, reason: '成员复合主键去重，不翻倍');
   });
 
-  test('书根名记错致 rebase 失配时，extract_dir 按 book_key 落回本机书根', () async {
-    // 真实踩中的形态（跨包名迁移）：导出端声明的书根是改名前的旧名，行里
-    // extract_dir 的真实前缀却是新名，于是 rebasePath 的前缀匹配失败并**静默
-    // 原样返回**导出设备的绝对路径。库看着导入成功，每本书却都「找不到书籍
-    // 文件」——那个路径是老包的私有沙箱，新包永远读不到，尽管内容早已解包到
-    // 本机书根下。
-    final curDir = await _tempDir('mg_cur_');
-    addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase(curDir.path);
-    await cur.close();
-
-    // 本机书根：解包落点 <booksRoot>/<bookKey> 已存在（文件确实搬过来了）。
-    final booksRoot = await _tempDir('mg_books_');
-    addTearDown(() => cleanupTempDir(booksRoot));
-    await Directory(p.join(booksRoot.path, 'novel')).create(recursive: true);
-
+  // 第 3 批 D2-backup：库里存逻辑路径，书目录换设备不再按「源书库根 → 本机书库根」改写，也不再
+  // 有「改写失配时按 book_key 落回本机书库」的兜底（v182 包里书库根名记错的形态由格式 1 的
+  // documents 推导接住，见 backup_format_v1_cross_device_test.dart）。
+  test('跨设备合并：书目录按逻辑路径落到本机书库，嵌套目录原样', () async {
+    addTearDown(restoreEmptyTestStorageRoots);
+    // 源设备：documents 下的书库里有一本嵌套目录的书。
+    final srcDocs = await _tempDir('mg_srcdocs_');
+    addTearDown(() => cleanupTempDir(srcDocs));
     final srcDir = await _tempDir('mg_src_');
     addTearDown(() => cleanupTempDir(srcDir));
+    registerTestStorageRoots(documents: srcDocs.path, support: srcDir.path);
+    final String srcBooks = p.join(srcDocs.path, 'fushi_books');
+    final Directory srcBook = Directory(p.join(srcBooks, 'sub', 'novel'))
+      ..createSync(recursive: true);
+    File(p.join(srcBook.path, 'index.html')).writeAsStringSync('NOVEL');
     final src = FushiDatabase(srcDir.path);
+    final StoredPath stored = rootRegistry.toStored(srcBook.path);
+    expect(stored.encode(), 'fushi-root://documents/fushi_books/sub/novel');
     await src.insertEpubBook(
       EpubBooksCompanion.insert(
         bookKey: 'novel',
         title: 'novel',
-        epubPath: '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel.epub',
-        extractDir: '/data/user/0/app.old.pkg/app_flutter/fushi_books/novel',
-        chapterCount: 1,
-        chaptersJson: '[]',
-        importedAt: _now(),
-      ),
-    );
-    // 声明的书根与行里前缀对不上（模拟导出端写了改名前的旧目录名）。
-    final srcBooks = await _tempDir('mg_srcbooks_');
-    addTearDown(() => cleanupTempDir(srcBooks));
-    final zipDir = await _tempDir('mg_zip_');
-    addTearDown(() => cleanupTempDir(zipDir));
-    final zip = p.join(zipDir.path, 'b.zip');
-    await BackupService(
-      db: src,
-      dbDirectory: srcDir.path,
-      appVersion: '2.0.0',
-      booksRootDirectory: srcBooks.path,
-    ).createBackup(zip);
-    await src.close();
-
-    await BackupRestoreService.mergeRestoreBackup(
-      dbDirectory: curDir.path,
-      zipPath: zip,
-      booksRootDirectory: booksRoot.path,
-    );
-
-    final after = FushiDatabase(curDir.path);
-    addTearDown(after.close);
-    final List<EpubBookRow> rows = await after.getAllEpubBooks();
-    expect(
-      rows.single.extractDir,
-      p.join(booksRoot.path, 'novel'),
-      reason:
-          'rebase 前缀失配时必须落回本机确定位置，'
-          '不能留着导出设备的绝对路径（那是另一个应用的沙箱）',
-    );
-  });
-
-  test('rebase 结果在本机存在时不被 book_key 回退改写', () async {
-    // 回退只能在「rebase 结果不存在」时兜底，不得越权顶掉一个有效的嵌套路径，
-    // 否则普通备份恢复会被这条兜底改坏（Never break userspace）。
-    final curDir = await _tempDir('mg_cur_');
-    addTearDown(() => cleanupTempDir(curDir));
-    final cur = FushiDatabase(curDir.path);
-    await cur.close();
-
-    final booksRoot = await _tempDir('mg_books_');
-    addTearDown(() => cleanupTempDir(booksRoot));
-    // 两个都存在：rebase 结果（嵌套）与 book_key 直落位置。必须选前者。
-    await Directory(
-      p.join(booksRoot.path, 'sub', 'novel'),
-    ).create(recursive: true);
-    await Directory(p.join(booksRoot.path, 'novel')).create(recursive: true);
-
-    final srcDir = await _tempDir('mg_src_');
-    addTearDown(() => cleanupTempDir(srcDir));
-    final src = FushiDatabase(srcDir.path);
-    final srcBooks = await _tempDir('mg_srcbooks_');
-    addTearDown(() => cleanupTempDir(srcBooks));
-    await src.insertEpubBook(
-      EpubBooksCompanion.insert(
-        bookKey: 'novel',
-        title: 'novel',
-        epubPath: p.join(srcBooks.path, 'sub', 'novel.epub'),
-        extractDir: p.join(srcBooks.path, 'sub', 'novel'),
+        epubPath: p.join(srcBooks, 'sub', 'novel.epub'),
+        extractDir: stored,
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: _now(),
@@ -1831,23 +1862,36 @@ void main() {
       db: src,
       dbDirectory: srcDir.path,
       appVersion: '2.0.0',
-      booksRootDirectory: srcBooks.path,
     ).createBackup(zip);
     await src.close();
+
+    // 本机：另一套根。
+    final dstDocs = await _tempDir('mg_dstdocs_');
+    addTearDown(() => cleanupTempDir(dstDocs));
+    final curDir = await _tempDir('mg_cur_');
+    addTearDown(() => cleanupTempDir(curDir));
+    registerTestStorageRoots(documents: dstDocs.path, support: curDir.path);
+    final cur = FushiDatabase(curDir.path);
+    await cur.close();
+    final String dstBooks = p.join(dstDocs.path, 'fushi_books');
 
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDir.path,
       zipPath: zip,
-      booksRootDirectory: booksRoot.path,
     );
 
     final after = FushiDatabase(curDir.path);
     addTearDown(after.close);
-    final List<EpubBookRow> rows = await after.getAllEpubBooks();
+    final EpubBookRow row = (await after.getAllEpubBooks()).single;
+    expect(row.extractDir, stored, reason: '逻辑路径原样合并，不改写');
     expect(
-      rows.single.extractDir,
-      p.join(booksRoot.path, 'sub', 'novel'),
-      reason: '正常 rebase 的结果有效，兜底不得把它顶成 book_key 直落位置',
+      rootRegistry.resolveNullable(row.extractDir),
+      p.join(dstBooks, 'sub', 'novel'),
+    );
+    expect(
+      File(p.join(dstBooks, 'sub', 'novel', 'index.html')).readAsStringSync(),
+      'NOVEL',
+      reason: '书目录随包落到本机书库的同一相对位置',
     );
   });
 

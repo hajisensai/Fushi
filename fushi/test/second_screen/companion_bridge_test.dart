@@ -10,6 +10,7 @@ import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
 
 class _FakeNowPlaying extends ChangeNotifier
     implements CompanionNowPlayingSource {
@@ -56,8 +57,7 @@ void main() {
     );
     host = SecondScreenHost(platform);
     controller = SecondScreenController(
-      readPref: (String k) => prefs[k],
-      writePref: (String k, Object? v) async => prefs[k] = v,
+      prefs: () => MemoryPrefStore(prefs),
       host: host,
     );
     tab = ValueNotifier<HomeTab>(HomeTab.home);
@@ -561,9 +561,9 @@ void main() {
       SecondScreenLookupScreen.bottom,
     );
     final SecondScreenController fresh = SecondScreenController(
-      readPref: (String k) =>
-          k == kSecondScreenLookupScreenPrefKey ? 'top' : null,
-      writePref: (String k, Object? v) async {},
+      prefs: () => MemoryPrefStore(<String, Object?>{
+        kSecondScreenLookupScreenPrefKey: 'top',
+      }),
       host: null,
     );
     addTearDown(fresh.dispose);

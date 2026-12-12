@@ -1,9 +1,8 @@
-import 'dart:typed_data';
-
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/src/web_adblock/web_adblock_capability.dart';
 import 'package:fushi/src/web_adblock/web_content_rule_list.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
+import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
 import 'package:fushi_web_core/fushi_web_core.dart';
 
@@ -56,10 +55,9 @@ abstract interface class WebAdblockWarmup {
 }
 
 /// 页面被拦截的子资源的应答。
-final WebResourceResponse _blockedResponse = WebResourceResponse(
+final WebResourceResponse _blockedResponse = webViewEmptyResponse(
   contentType: 'text/plain',
   contentEncoding: 'utf-8',
-  data: Uint8List(0),
   statusCode: 403,
   reasonPhrase: 'Blocked by Fushi',
 );

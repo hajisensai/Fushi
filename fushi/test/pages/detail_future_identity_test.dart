@@ -9,6 +9,11 @@ import 'package:fushi/src/pages/implementations/collection_relations_section.dar
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi/src/pages/implementations/video_work_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// BUG-2010 守卫：详情页链路上的 `FutureBuilder.future` 必须有**稳定身份**。
 ///
@@ -30,6 +35,7 @@ import 'package:fushi_core/fushi_core.dart';
 ///
 /// 变异有效性（已实测）：把任一处 future 改回 `build()` 里现取，对应用例即红。
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late _SelectCounter counter;
@@ -60,7 +66,10 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      TranslationProvider(child: MaterialApp(home: harness)),
+      memoryHostScope(
+        _testHost,
+        TranslationProvider(child: MaterialApp(home: harness)),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -116,8 +125,11 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(home: Scaffold(body: harness)),
+      memoryHostScope(
+        _testHost,
+        TranslationProvider(
+          child: MaterialApp(home: Scaffold(body: harness)),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -147,8 +159,11 @@ void main() {
           _TagChipsHost(db: db, collection: collection),
     );
     await tester.pumpWidget(
-      TranslationProvider(
-        child: MaterialApp(home: Scaffold(body: harness)),
+      memoryHostScope(
+        _testHost,
+        TranslationProvider(
+          child: MaterialApp(home: Scaffold(body: harness)),
+        ),
       ),
     );
     await tester.pumpAndSettle();

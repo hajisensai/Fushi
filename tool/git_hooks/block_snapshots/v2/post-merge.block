@@ -1,0 +1,10 @@
+# >>> fushi gen-i18n (tool/git_hooks/install.sh rewrites this block) >>>
+_fushi_gen_i18n="$(git rev-parse --show-toplevel 2>/dev/null)/tool/git_hooks/gen_i18n.sh"
+if [ -f "$_fushi_gen_i18n" ]; then
+  if _fushi_git_vars=$(git rev-parse --local-env-vars) && [ -n "$_fushi_git_vars" ]; then
+    (unset $_fushi_git_vars; sh "$_fushi_gen_i18n" post-merge "$@")
+  else
+    echo "fushi gen-i18n (post-merge): git rev-parse --local-env-vars failed; strings.g.dart NOT regenerated -- run: dart fushi/tool/gen_i18n.dart" >&2
+  fi
+fi
+# <<< fushi gen-i18n <<<

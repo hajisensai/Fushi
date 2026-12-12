@@ -81,7 +81,7 @@ void main() {
         bookKey: 'bk',
         title: '七魔剣',
         epubPath: '/x.epub',
-        extractDir: '/x',
+        extractDir: rootRegistry.toStored('/x'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

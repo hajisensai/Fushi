@@ -40,7 +40,7 @@ Future<String?> resolveNsfwCardImagePath({
         (entryKey != null && await isMediaNsfwEffective(db, kind, entryKey));
     if (!nsfw) return path;
     return await writeNsfwBlurredCardImage(path);
-  } on Object catch (error, stack) {
+  } on Exception catch (error, stack) {
     ErrorLogService.instance.log('resolveNsfwCardImagePath', error, stack);
     return null;
   }

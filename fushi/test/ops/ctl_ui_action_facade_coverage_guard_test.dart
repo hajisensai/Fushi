@@ -40,7 +40,10 @@ const List<_Facade> _facades = <_Facade>[
   _Facade(
     file: 'lib/src/sync/app_download_host.dart',
     className: 'AppSubscriptionHost',
-    ctlFiles: <String>['lib/src/ops/ctl_download_subscription_routes.dart'],
+    // 订阅操作的实现是 engine 里三个宿主共用的那一份（app 控制通道只装配它）。
+    ctlFiles: <String>[
+      '../packages/fushi_engine/lib/sync/subscriptions/subscription_ops.dart',
+    ],
     uiFiles: <String>[
       'lib/src/pages/implementations/video_download_subscriptions_panel.dart',
     ],
@@ -51,7 +54,6 @@ const List<_Facade> _facades = <_Facade>[
       'releaseSubscriptionSeedsOutsideTarget',
     ],
     sampleMethod: 'checkNow',
-    exempt: <String, String>{'create': '新建订阅走 aidl（AI 下视频）/ 发现页，它们各自已有 CLI 入口'},
   ),
   // 视频导入对话框「粘贴 URL 导入」：门面与对话框在同一个文件（共用文件私有的封面
   // 临界区助手 _runVideoImportCoverMutation 等，且 video_import_cover_gate_guard_test

@@ -8,8 +8,9 @@ part of '../fushi_sync_server.dart';
 /// 都是 required 的 [HostSlot]，装配方必须明说「接了 / 不适用 / 未接」，新增钩子时两处装配都编不过；服务器
 /// 起来之后钩子不可再改。没接的槽位由 [FushiHostAssembly.slots] 列出，`docs/agent/server-parity-gaps.md`
 /// 的钩子表从它生成。
+/// 词典媒体字节：可以异步（app 的词典引擎在自己的 isolate 里，字节是一条命令的回信）。
 typedef HostDictionaryMediaProvider =
-    Uint8List? Function(String dictionary, String path);
+    FutureOr<Uint8List?> Function(String dictionary, String path);
 typedef HostDictionaryStylesProvider = Map<String, String> Function();
 typedef HostPairApproval = Future<bool> Function(FushiPairRequest request);
 typedef HostPairPinSupplier = String Function(FushiPairSession session);
@@ -50,6 +51,7 @@ final class FushiHostAssembly {
     required this.prefs,
     required this.dictionaryMediaProvider,
     required this.dictionaryStylesProvider,
+    required this.extensionPopupAppearance,
     required this.onPairRequest,
     required this.onPairPinGenerated,
     required this.lanRequiresPinProvider,
@@ -71,6 +73,7 @@ final class FushiHostAssembly {
     required this.videoSubtitleBackfill,
     required this.graphicSubtitleTrackExporter,
     required this.hostSelfUpdater,
+    required this.remoteDebug,
     required this.publicUrlsProvider,
     required this.extraAddressesProvider,
     required this.loopbackPeerIsLan,
@@ -128,6 +131,11 @@ final class FushiHostAssembly {
 
   /// 本机词典样式（对端弹窗渲染本机查词结果用）。
   final HostSlot<HostDictionaryStylesProvider> dictionaryStylesProvider;
+
+  /// 浏览器扩展直连本 host 时的弹窗外观：查词响应的 `theme` / `appLocale`、
+  /// `/api/extension/status` 的 `locale`、`POST /api/extension/popup-size`。没接时这些字段
+  /// 省略、端点 404（扩展退回 CSS 兜底）。
+  final HostSlot<ExtensionPopupAppearance> extensionPopupAppearance;
 
   /// 交互式配对审批；没接时每个配对请求都被拒。
   final HostSlot<HostPairApproval> onPairRequest;
@@ -192,6 +200,9 @@ final class FushiHostAssembly {
   /// 远程更新本机。
   final HostSlot<HostSelfUpdater> hostSelfUpdater;
 
+  /// 限时远程调试（拍板台 Q-VhIhw-1v）：本机调试窗口、日志源与 client 推送收件箱。
+  final HostSlot<RemoteDebugHost> remoteDebug;
+
   /// 用户填的公网 / 反代 / DDNS 地址，每次实时读。
   final HostSlot<HostPublicUrls> publicUrlsProvider;
 
@@ -230,6 +241,7 @@ final class FushiHostAssembly {
     HostSlotEntry('prefs', prefs),
     HostSlotEntry('dictionaryMediaProvider', dictionaryMediaProvider),
     HostSlotEntry('dictionaryStylesProvider', dictionaryStylesProvider),
+    HostSlotEntry('extensionPopupAppearance', extensionPopupAppearance),
     HostSlotEntry('onPairRequest', onPairRequest),
     HostSlotEntry('onPairPinGenerated', onPairPinGenerated),
     HostSlotEntry('lanRequiresPinProvider', lanRequiresPinProvider),
@@ -254,6 +266,7 @@ final class FushiHostAssembly {
     HostSlotEntry('videoSubtitleBackfill', videoSubtitleBackfill),
     HostSlotEntry('graphicSubtitleTrackExporter', graphicSubtitleTrackExporter),
     HostSlotEntry('hostSelfUpdater', hostSelfUpdater),
+    HostSlotEntry('remoteDebug', remoteDebug),
     HostSlotEntry('publicUrlsProvider', publicUrlsProvider),
     HostSlotEntry('extraAddressesProvider', extraAddressesProvider),
   ];

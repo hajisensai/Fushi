@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/app_model.dart'
+import 'package:fushi/src/sync/remote_mine_result.dart'
     show youtubeMineResolveErrorKind;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';

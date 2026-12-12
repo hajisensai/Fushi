@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_preview_tabs_layout.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_kit.dart';
@@ -174,9 +176,10 @@ class GlassSettingsRenderer implements SettingsRenderer {
       leadingIcon: destination.icon,
       leadingTone: settingsIconToneFor(destination.id),
       showBack: showBack,
-      sections: settingsJumpSections(
-        destination.visibleSections(settingsContext),
-      ),
+      // 带页签的页由页签分页，不再叠一条分组跳转条。
+      sections: destination.tabs.isNotEmpty
+          ? const <(String, String)>[]
+          : settingsJumpSections(destination.visibleSections(settingsContext)),
       // 搜索只在 push 出来的子页（宽屏主从的搜索在左栏）；「恢复本页默认」溢出
       // 菜单两种入口都有，本页没有声明了默认值的项时不出现。
       actions: <Widget>[
@@ -198,7 +201,25 @@ class GlassSettingsRenderer implements SettingsRenderer {
             BuildContext context,
             ScrollController controller,
             SettingsSectionSpy spy,
-          ) => destination.fillsViewport(settingsContext)
+          ) => destination.hasPreviewLayout
+          // 页签 + 实时预览版面（SettingsDestination.tabs / preview）：版面让开页头、
+          // 自排页签条与预览窗，每页的设置列表仍是本渲染器的 schema 详情。
+          ? SettingsPreviewTabsLayout(
+              settingsContext: settingsContext,
+              destination: destination,
+              listBuilder: (BuildContext _, SettingsDestination page) =>
+                  _detailBody(
+                    settingsContext: settingsContext,
+                    destination: page,
+                    scrollController: null,
+                    sectionSpy: null,
+                    inlineHeader: false,
+                    shrinkWrap: false,
+                    insetHorizontally: true,
+                    topInset: 0,
+                  ),
+            )
+          : destination.fillsViewport(settingsContext)
           // 正文自管滚动（见 SettingsDestination.bodyFillsViewport）：只给水平
           // 内边距与顶部一点呼吸，正文占满剩余视口（吸顶工具区 / 两栏导航 /
           // 粘性分组标题都靠这一点）；底部安全区由正文自己的滚动视图负责。
@@ -495,7 +516,7 @@ class GlassSettingsSidebarRow extends StatefulWidget {
 }
 
 class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<GlassSettingsSidebarRow> {
   late final FushiFocusId _focusId = FushiFocusId(
     'settings-sidebar-${identityHashCode(this)}',
   );
@@ -510,12 +531,7 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
   }
 
   @override

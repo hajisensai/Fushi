@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind, kSecondaryButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -22,6 +23,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/book_stream_overrides.dart';
 
 class _RecordingAppModel extends AppModel {
   _RecordingAppModel() : super(testPlatformServices());
@@ -110,7 +113,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -140,6 +143,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
@@ -149,11 +153,13 @@ void main() {
       selectedTagIdsProvider.overrideWith((ref) => const <int>{}),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        theme: gridShellTheme(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: gridShellTheme(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
+            ),
           ),
         ),
       ),

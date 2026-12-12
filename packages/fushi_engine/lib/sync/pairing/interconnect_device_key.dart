@@ -46,7 +46,7 @@ class InterconnectDeviceKey {
     }
     try {
       return InterconnectDeviceKey._(LeaderboardIdentity.fromPrivateKey(d));
-    } on ArgumentError {
+    } on FormatException {
       throw const FormatException('bad interconnect device key');
     }
   }

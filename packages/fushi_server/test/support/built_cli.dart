@@ -7,17 +7,30 @@ import 'dart_executable.dart';
 /// 用 `dart build cli` 把 `bin/fushi_server.dart` 编进 `<outDir>/bundle/`，再按发布包布局
 /// 把仓库 `native/*/prebuilt/<平台>/` 下编好的原生库拷进 `bundle/lib/`，返回可执行文件路径。
 ///
-/// 测试要起真 serve 进程时用它，不要 `dart run`：`dart run` 每次都会先删再复制
-/// workspace 的 `.dart_tool/lib/sqlite3.dll`（dartdev `native_assets_bundling.dart`
-/// 的 `copyTo`），而测试进程自己开过库就已加载这份 DLL，Windows 上删不掉，子进程
-/// 直接 `PathAccessException` 退出。`dart build cli` 把 native assets 打进
-/// `<outDir>/bundle/lib/`，不碰 `.dart_tool/lib`；产物也正是服务端的发布形态。
+/// 测试要起真 fushi_server 子进程（serve 或任何离线命令）时一律用它，不要 `dart <脚本>` /
+/// `dart run <脚本>`：
 ///
-/// Rust / C++ 原生库不是 native asset，发布流程（release-server.yml）把它们从
-/// `native/*/prebuilt/` 拷进 `bundle/lib/`，服务端按 `<exe>/../lib/<裸名>` 定位；
-/// AOT 产物不是测试宿主，不会回退去仓库里找 prebuilt，所以这里照发布流程拷一遍。
-/// 缺某个硬依赖库时 serve 会明确报错退出，不在这里吞掉。
-Future<String> buildFushiServerCli(String outDir) async {
+/// * sqlite3 是 native asset，JIT 子进程的映射来自 workspace 共享的
+///   `.dart_tool/native_assets.yaml`（kernel service 在 package_config 旁边读它）。这份文件
+///   由**最后一个** `dart run` / `dart test` 写，指向那个进程自己的
+///   `$TMPDIR/dart_native_assets_*/`，该进程退出时目录随之删除。裸 `dart <脚本>` 不跑 hook、
+///   只读这份共享文件；`dart run <脚本>` 先写再编，中间也会被并发的另一个 dartdev 进程改写。
+///   同包里任何一个 `dart run` 子进程跑完，后面的 JIT 子进程开库就是
+///   `Failed to load dynamic library '/tmp/dart_native_assets_*/lib/libsqlite3.so'`，
+///   在 isolate 里未捕获、进程以 255 退出（CI 上 dict_commands_test 期望 69 实得 255）。
+///   `dart build cli` 把 native assets 打进 `<outDir>/bundle/lib/`，映射属于产物自己。
+/// * Windows 上 `dart run` 还会先删再复制 `.dart_tool/lib/sqlite3.dll`，而测试
+///   进程自己开过库就已加载这份 DLL，删不掉，子进程直接 `PathAccessException` 退出。
+///
+/// 产物也正是服务端的发布形态。Rust / C++ 原生库不是 native asset，发布流程
+/// （release-server.yml）把它们从 `native/*/prebuilt/` 拷进 `bundle/lib/`，服务端按
+/// `<exe>/../lib/<裸名>` 定位；AOT 产物不是测试宿主，不会回退去仓库里找 prebuilt，所以这里照
+/// 发布流程拷一遍。缺某个硬依赖库时命令会明确报错退出，不在这里吞掉。
+/// [bundlePrebuiltNativeLibs] 为 false 时不拷：测「缺第一方原生库」的出口用。
+Future<String> buildFushiServerCli(
+  String outDir, {
+  bool bundlePrebuiltNativeLibs = true,
+}) async {
   final ProcessResult r = await Process.run(dartExecutable(), <String>[
     'build',
     'cli',
@@ -40,7 +53,7 @@ Future<String> buildFushiServerCli(String outDir) async {
   if (!File(exe).existsSync()) {
     throw StateError('dart build cli 没产出 $exe:\n${r.stdout}');
   }
-  _copyPrebuiltNativeLibs(p.join(bundle, 'lib'));
+  if (bundlePrebuiltNativeLibs) _copyPrebuiltNativeLibs(p.join(bundle, 'lib'));
   return exe;
 }
 

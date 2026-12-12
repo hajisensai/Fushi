@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // BUG-1549：成功 toast「已添加到『…』」的牌组名必须由后端随 MineOutcome 带回
 // **实际落卡**的 deck 名，而不是调用方事后读 settings.selectedDeckName 猜。
@@ -127,7 +128,7 @@ void main() {
 
     test('AnkiDroid mineEntry：outcome.deckName 与 AnkiConnect 对称', () async {
       TestWidgetsFlutterBinding.ensureInitialized();
-      const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+      const MethodChannel channel = FushiChannels.anki;
       final List<String> addedDecks = <String>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall call) async {

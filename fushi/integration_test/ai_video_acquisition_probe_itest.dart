@@ -8,6 +8,8 @@
 /// 不真的入队（没有下载后端 runtime 时 confirm 会走「配置后端」失败态，也抓一帧）。
 library;
 
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +23,6 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
-import 'dart:io';
 
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart';
@@ -78,15 +79,19 @@ void main() {
     await appModel.prefsRepo.setAiVideoDownloadQuality('1080p');
     await appModel.prefsRepo.setAiVideoDownloadSubtitleLanguage('');
 
-    if (appModel.videoResourceRegistry == null) {
-      await appModel.startAnimeDownloadService();
+    if (appModel.downloadCenter.videoResourceRegistry == null) {
+      await appModel.downloadCenter.startDownloadCenter();
     }
-    for (int i = 0; i < 20 && appModel.videoResourceRegistry == null; i++) {
+    for (
+      int i = 0;
+      i < 20 && appModel.downloadCenter.videoResourceRegistry == null;
+      i++
+    ) {
       await tester.pump(const Duration(milliseconds: 500));
     }
     debugPrint(
-      '[ai-acquire-probe] registry=${appModel.videoResourceRegistry != null} '
-      'pipeline=${appModel.videoDownloadPipelineService != null}',
+      '[ai-acquire-probe] registry=${appModel.downloadCenter.videoResourceRegistry != null} '
+      'pipeline=${appModel.downloadCenter.videoDownloadPipelineService != null}',
     );
 
     HomePage.debugSelectTab?.call(HomeTab.video);

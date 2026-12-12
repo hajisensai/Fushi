@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
@@ -390,14 +391,34 @@ enum _DiagnosticLevel { ok, waiting, error }
 /// 色块。Apple 的 tertiary 落在系统绿上，所以 Apple 下就绪取 tertiary（绿）、
 /// 等待取 neutral（灰），保持「绿 = 健康」的 iOS 语义。
 FushiCardTone _diagnosticTone(BuildContext context, _DiagnosticLevel level) {
-  final bool apple = isGlassDesign(context);
+  final _DiagnosticTones tones = _DiagnosticTones.of(context);
   return switch (level) {
-    _DiagnosticLevel.ok =>
-      apple ? FushiCardTone.tertiary : FushiCardTone.primary,
-    _DiagnosticLevel.waiting =>
-      apple ? FushiCardTone.neutral : FushiCardTone.tertiary,
+    _DiagnosticLevel.ok => tones.ok,
+    _DiagnosticLevel.waiting => tones.waiting,
     _DiagnosticLevel.error => FushiCardTone.error,
   };
+}
+
+/// 诊断层级 → 卡片色调的样式契约（出错恒为 error，见 [_diagnosticTone]）。
+@immutable
+class _DiagnosticTones implements FushiSkinStyle {
+  const _DiagnosticTones({required this.ok, required this.waiting});
+
+  factory _DiagnosticTones.of(BuildContext context) =>
+      fushiStyleBySkin<_DiagnosticTones>(
+        context,
+        material: () => const _DiagnosticTones(
+          ok: FushiCardTone.primary,
+          waiting: FushiCardTone.tertiary,
+        ),
+        apple: () => const _DiagnosticTones(
+          ok: FushiCardTone.tertiary,
+          waiting: FushiCardTone.neutral,
+        ),
+      );
+
+  final FushiCardTone ok;
+  final FushiCardTone waiting;
 }
 
 IconData _diagnosticIcon(_DiagnosticLevel level) => switch (level) {

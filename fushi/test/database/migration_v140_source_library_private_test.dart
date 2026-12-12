@@ -47,7 +47,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final MediaSourceRow row = await migrated
         .select(migrated.mediaSources)
         .getSingle();

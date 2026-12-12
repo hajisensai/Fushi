@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_album_versions.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart';
-import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow, rootRegistry;
 import 'package:path/path.dart' as p;
 
 /// 合成一张 [kMusicDiscFaceSampleSize] 见方的扫图样本：[paint] 按归一化半径
@@ -55,7 +55,7 @@ List<int> _paleDisc(double r, int x, int y) {
 MusicTrackRow _row(String uid, String path, {int? disc, int? ms}) =>
     MusicTrackRow(
       trackUid: uid,
-      path: path,
+      path: rootRegistry.toStored(path),
       title: uid,
       discNo: disc,
       durationMs: ms,

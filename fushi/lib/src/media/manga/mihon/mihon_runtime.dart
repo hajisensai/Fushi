@@ -20,7 +20,13 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 /// 连接没关），所以取值是「宿主上界 + 余量」而不是一个更激进的产品化超时。
 const Duration kMihonBridgeRequestTimeout = Duration(seconds: 150);
 
-abstract interface class MihonRuntime {
+/// Mihon 运行时对外的调用面：扩展安装 / 源列表 / 详情 / 章节 / 页图 / 偏好 / 生命周期。
+///
+/// 列表 / 搜索 / 筛选（[MihonRuntime.getPopular] 等）不在这里：那几步有调用顺序
+/// （先取源的默认筛选再搜、热门 / 最新 / 搜索按查询分派），只在
+/// `MihonSourceSession` 里写一次。`MihonManager.runtime` 对外就是这个窄类型，
+/// 让 Session 之外写不出取目录的调用（架构重构 M3，审计 ops-reimplements-catalog）。
+abstract interface class MihonHostRuntime {
   Future<MihonCapabilities> getCapabilities();
 
   Future<MihonExtensionInspection> inspectExtension(String apkPath);
@@ -33,35 +39,6 @@ abstract interface class MihonRuntime {
 
   Future<List<MihonSource>> listSources(
     MihonExtensionRef extension, {
-    List<MihonPreference> preferences = const <MihonPreference>[],
-  });
-
-  Future<List<MihonFilter>> getFilters(
-    MihonExtensionRef extension,
-    MihonSource source, {
-    List<MihonPreference> preferences = const <MihonPreference>[],
-  });
-
-  Future<MihonMangaPage> getPopular(
-    MihonExtensionRef extension,
-    MihonSource source, {
-    required int page,
-    List<MihonPreference> preferences = const <MihonPreference>[],
-  });
-
-  Future<MihonMangaPage> getLatest(
-    MihonExtensionRef extension,
-    MihonSource source, {
-    required int page,
-    List<MihonPreference> preferences = const <MihonPreference>[],
-  });
-
-  Future<MihonMangaPage> search(
-    MihonExtensionRef extension,
-    MihonSource source, {
-    required int page,
-    required String query,
-    List<MihonFilter> filters = const <MihonFilter>[],
     List<MihonPreference> preferences = const <MihonPreference>[],
   });
 
@@ -131,47 +108,53 @@ abstract interface class MihonRuntime {
   Future<void> dispose();
 }
 
-/// Aniyomi（视频）扩展的调用面。
+/// 完整的 Mihon 运行时：[MihonHostRuntime] 加上取目录（列表 / 搜索 / 筛选）。
 ///
-/// 与 [MihonRuntime] 的漫画方法逐一对应，只是 wire 方法名与模型不同
-/// （`sourcesAnime` / `getEpisodeList` / `getVideoList` …）；扩展安装、信任、
-/// 偏好、代理、Cloudflare、图片取图（[MihonRuntime.fetchSourceImage]）全部
-/// 复用同一个运行时实例。独立成接口而不是往 [MihonRuntime] 上加方法，是让
-/// 既有的十来个测试 fake 不必跟着实现；生产的两个实现（桌面 sidecar / Android
-/// 原生）都经 [MihonBridgeRuntime] 天然具备，调用方用 `runtime is
-/// AnimeMihonRuntime` 判能力。
-abstract interface class AnimeMihonRuntime {
-  Future<List<MihonSource>> listAnimeSources(
-    MihonExtensionRef extension, {
-    List<MihonPreference> preferences = const <MihonPreference>[],
-  });
-
-  Future<List<MihonFilter>> getAnimeFilters(
+/// 实现方（桌面 sidecar / Android 原生 / 测试 fake）实现这个类型；消费方经
+/// `MihonManager.runtime` 只拿得到 [MihonHostRuntime]，取目录走 `MihonSourceSession`。
+abstract interface class MihonRuntime implements MihonHostRuntime {
+  Future<List<MihonFilter>> getFilters(
     MihonExtensionRef extension,
     MihonSource source, {
     List<MihonPreference> preferences = const <MihonPreference>[],
   });
 
-  Future<MihonAnimePage> getPopularAnime(
+  Future<MihonMangaPage> getPopular(
     MihonExtensionRef extension,
     MihonSource source, {
     required int page,
     List<MihonPreference> preferences = const <MihonPreference>[],
   });
 
-  Future<MihonAnimePage> getLatestAnime(
+  Future<MihonMangaPage> getLatest(
     MihonExtensionRef extension,
     MihonSource source, {
     required int page,
     List<MihonPreference> preferences = const <MihonPreference>[],
   });
 
-  Future<MihonAnimePage> searchAnime(
+  Future<MihonMangaPage> search(
     MihonExtensionRef extension,
     MihonSource source, {
     required int page,
     required String query,
     List<MihonFilter> filters = const <MihonFilter>[],
+    List<MihonPreference> preferences = const <MihonPreference>[],
+  });
+}
+
+/// Aniyomi（视频）扩展的调用面。
+///
+/// 与 [MihonRuntime] 的漫画方法逐一对应，只是 wire 方法名与模型不同
+/// （`sourcesAnime` / `getEpisodeList` / `getVideoList` …）；扩展安装、信任、
+/// 偏好、代理、Cloudflare、图片取图（[MihonHostRuntime.fetchSourceImage]）全部
+/// 复用同一个运行时实例。独立成接口而不是往 [MihonRuntime] 上加方法，是让
+/// 既有的十来个测试 fake 不必跟着实现；生产的两个实现（桌面 sidecar / Android
+/// 原生）都经 [MihonBridgeRuntime] 天然具备。判能力经 `MihonManager.animeRuntime`
+/// （窄类型）；完整类型只在 Session 内经 `_animeCatalogueRuntime` 取。
+abstract interface class AnimeMihonHostRuntime {
+  Future<List<MihonSource>> listAnimeSources(
+    MihonExtensionRef extension, {
     List<MihonPreference> preferences = const <MihonPreference>[],
   });
 
@@ -208,6 +191,40 @@ abstract interface class AnimeMihonRuntime {
     MihonSource source,
     MihonPreference preference, {
     required List<MihonPreference> persisted,
+  });
+}
+
+/// 完整的 Aniyomi 调用面：[AnimeMihonHostRuntime] 加上取目录（列表 / 搜索 / 筛选）。
+/// 与 [MihonRuntime] 同理，消费方经 `MihonManager.animeRuntime` 只拿得到窄类型，
+/// 取目录走 `MihonSourceSession`。
+abstract interface class AnimeMihonRuntime implements AnimeMihonHostRuntime {
+  Future<List<MihonFilter>> getAnimeFilters(
+    MihonExtensionRef extension,
+    MihonSource source, {
+    List<MihonPreference> preferences = const <MihonPreference>[],
+  });
+
+  Future<MihonAnimePage> getPopularAnime(
+    MihonExtensionRef extension,
+    MihonSource source, {
+    required int page,
+    List<MihonPreference> preferences = const <MihonPreference>[],
+  });
+
+  Future<MihonAnimePage> getLatestAnime(
+    MihonExtensionRef extension,
+    MihonSource source, {
+    required int page,
+    List<MihonPreference> preferences = const <MihonPreference>[],
+  });
+
+  Future<MihonAnimePage> searchAnime(
+    MihonExtensionRef extension,
+    MihonSource source, {
+    required int page,
+    required String query,
+    List<MihonFilter> filters = const <MihonFilter>[],
+    List<MihonPreference> preferences = const <MihonPreference>[],
   });
 }
 

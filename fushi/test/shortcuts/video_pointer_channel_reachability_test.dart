@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -6,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-1995 复盘守卫：**页面根 [Listener] 在词典浮层可见时收不到指针事件**。
 ///
@@ -130,6 +133,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset _) {},
           onSwipeDismiss: () {},
           swipeEnabled: true,
@@ -160,6 +164,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset _) => taps++,
           onSwipeDismiss: () {},
           swipeEnabled: true,
@@ -194,6 +199,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LookupDismissBarrier(
+          shortcutSurface: null,
           onTapDismiss: (Offset _) {},
           onSwipeDismiss: () {},
           swipeEnabled: false,
@@ -286,15 +292,11 @@ void main() {
     // 定义处本身不是消费点。
     const String definition =
         'pages/implementations/dictionary_popup_input_bridge.dart';
-    final List<File> legs = Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.dart'))
+    final List<SourceFile> legs = dartSourcesUnder('lib')
         .where(
-          (File f) =>
-              f.readAsStringSync().contains('dictionaryPopupPointerToken('),
+          (SourceFile f) => f.text.contains('dictionaryPopupPointerToken('),
         )
-        .where((File f) => !f.path.replaceAll(r'\', '/').endsWith(definition))
+        .where((SourceFile f) => !f.path.endsWith(definition))
         .toList();
 
     expectScanScale(
@@ -305,8 +307,8 @@ void main() {
     );
 
     final List<String> unclaimed = <String>[];
-    for (final File leg in legs) {
-      final String src = leg.readAsStringSync();
+    for (final SourceFile leg in legs) {
+      final String src = leg.text;
       final int folds = 'dictionaryPopupPointerToken('.allMatches(src).length;
       final int claims = 'dispatchClaimedMouseAction('.allMatches(src).length;
       if (claims < folds) {
@@ -331,24 +333,19 @@ void main() {
   /// 「侧键压在浮窗上能关、把鼠标移开一点就关不掉」。钉住单页的守卫对这种漏接**结构上
   /// 挑不到**：它扫的文件里根本没有那四个宿主。新增第六个宿主时同样会被这条拦下。
   test('GUARD: 每个 LookupDismissBarrier 宿主都接了 onNonPrimaryButtonDown', () {
-    final List<File> hosts = Directory('lib')
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.dart'))
+    final List<SourceFile> hosts = dartSourcesUnder('lib')
         // 词边界是必需的：`shouldShowLookupDismissBarrier(`（判据函数，几乎每个
         // 宿主都调）以同样的字符结尾，裸 contains 会把只调判据、不构造 barrier 的
         // 文件（如 dictionary_popup_layer.dart）也算成宿主 → 假红。
         .where(
-          (File f) => RegExp(
-            r'\bLookupDismissBarrier\(',
-          ).hasMatch(f.readAsStringSync()),
+          (SourceFile f) =>
+              RegExp(r'\bLookupDismissBarrier\(').hasMatch(f.text),
         )
         .toList();
     // 定义处（widget 自身的构造函数）不是宿主，排掉后才是真正的接线点集合。
     hosts.removeWhere(
-      (File f) => f.path
-          .replaceAll(r'\', '/')
-          .endsWith('utils/misc/lookup_dismiss_barrier.dart'),
+      (SourceFile f) =>
+          f.path.endsWith('utils/misc/lookup_dismiss_barrier.dart'),
     );
 
     expectScanScale(
@@ -359,8 +356,8 @@ void main() {
     );
 
     final List<String> missing = <String>[];
-    for (final File host in hosts) {
-      if (!host.readAsStringSync().contains('onNonPrimaryButtonDown:')) {
+    for (final SourceFile host in hosts) {
+      if (!host.text.contains('onNonPrimaryButtonDown:')) {
         missing.add(host.path);
       }
     }

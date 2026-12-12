@@ -306,7 +306,7 @@ impl Session<'_, '_> {
         }
         let d: Value = serde_json::from_str(data).map_err(|e| format!("gen4 write: {e}"))?;
         // 1. 重发本集合已有的定义。
-        if let Some((k, _, ours)) = self.settled()?.definition(&r)? {
+        if let Some((k, _, ours)) = self.settled_derived()?.definition(&r)? {
             if k == kind as i64 && ours == d {
                 return Ok(false);
             }

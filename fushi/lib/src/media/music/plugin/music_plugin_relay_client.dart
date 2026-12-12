@@ -10,6 +10,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
@@ -69,12 +70,13 @@ class InterconnectMusicPluginRelayTransport
 
   @override
   Future<List<MusicPluginRelayHostRef>> hosts() async {
-    final List<FushiClientUrl> rows = await _repository().getFushiClientUrls();
+    final HostIdentityBook<FushiClientUrl> book = await _repository()
+        .getHostIdentityBook();
     return <MusicPluginRelayHostRef>[
-      for (final InterconnectHostRef ref in interconnectPairedHostRefs(rows))
+      for (final InterconnectHostRef ref in interconnectPairedHostRefs(book))
         (
           key: (_refs[ref.key] = ref).key,
-          label: interconnectHostLabel(rows, ref),
+          label: interconnectHostLabel(book, ref),
         ),
     ];
   }

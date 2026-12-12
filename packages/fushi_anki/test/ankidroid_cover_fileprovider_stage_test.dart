@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, scratchRootDirectory;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-827 回归守卫：安卓阅读器制卡书籍封面缺失。
 ///
@@ -60,7 +61,7 @@ const String _payload = '{"expression":"言葉"}';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const MethodChannel channel = MethodChannel('app.fushi.reader/anki');
+  const MethodChannel channel = FushiChannels.anki;
 
   late List<Map<String, String>> mediaCalls; // {preferredName, filename}
 

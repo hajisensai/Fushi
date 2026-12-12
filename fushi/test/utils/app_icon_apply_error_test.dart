@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/app_icon_apply.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-4326：原生 createCustomShortcut 抛错（如「already exists but disabled」）时，
 /// Dart 侧要把它转成 [AppIconApplyException] 交给调用方给出可见失败，不能漏成

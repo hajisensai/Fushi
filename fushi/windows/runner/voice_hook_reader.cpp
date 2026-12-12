@@ -35,6 +35,7 @@
 #include "../../../native/galgame_hook/include/voice_hook_utterance_window.h"
 #include "lookup_hit_validation.h"
 #include "lookup_geometry_snapshot.h"
+#include "fushi_channel_names.h"
 
 // galgame 一键制卡 C 阶段 —— 引擎-hook 共享内存读侧实现。见 voice_hook_reader.h。
 // 纯 Win32 文件映射，无 COM、无异常（runner 以 _HAS_EXCEPTIONS=0 编译，全程句柄/契约校验）。
@@ -645,7 +646,7 @@ constexpr wchar_t kLookupPumpClassName[] = L"FushiGalLookupPump";
 // 事件出口复用 galgame 浮窗那条既有通道：Dart 侧 GalHookTextOverlayChannel 就在这条
 // 通道上分发 onGalLookupHit / onGalLookupInput。另开一条同名通道注册 handler 会顶掉
 // flutter_window 的处理器，所以这里的通道对象**只用来 InvokeMethod**。
-constexpr char kGalHookTextChannel[] = "app.fushi.reader/gal_hook_text";
+constexpr const char* kGalHookTextChannel = fushi_channels::kGalHookText;
 constexpr UINT_PTR kLookupPumpTimerId = 1;
 constexpr UINT kLookupPumpIntervalMs = 16;  // ~60Hz：查词要跟手，卡片重绘也吃这个节拍
 // 查词没开时泵仍要跑，因为准入状态（v19）与开关正交：设置页在开关关着时也得知道

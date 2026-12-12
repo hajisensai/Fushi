@@ -86,6 +86,30 @@ class StudyDiagLog {
     return '$ts [$source] $flat';
   }
 
+  /// 反馈日志附件里「study diagnostics」一节读的末尾字节数（整份上限 1 MB，反馈只带最近一段）。
+  static const int feedbackTailBytes = 256 * 1024;
+
+  /// 反馈日志汇总点（`collectFeedbackLogText`，同步）用：落盘文件末尾 [tailBytes]
+  /// 字节（对齐到行首，含此前运行）；没有落盘文件（init 没跑、或首批落盘还在途）或读出
+  /// 空串时退回本次运行的内存流水。读失败同样退回内存流水——这一节只是锦上添花，不能让
+  /// 反馈提交失败。不等在途落盘（同步汇总点等不了），最后几行可能还在内存里没写进文件。
+  String readFeedbackTailSync({int tailBytes = feedbackTailBytes}) {
+    final File? file = _file;
+    final String persisted = file == null
+        ? ''
+        : readLogTailSync(file, tailBytes: tailBytes);
+    if (persisted.isNotEmpty) return persisted;
+    // 内存流水同样只取末尾 [tailBytes] 字节内的整行。
+    final List<String> tail = <String>[];
+    int bytes = 0;
+    for (int i = _lines.length - 1; i >= 0; i--) {
+      bytes += utf8.encode(_lines[i]).length + 1;
+      if (bytes > tailBytes) break;
+      tail.add(_lines[i]);
+    }
+    return tail.isEmpty ? '' : '${tail.reversed.join('\n')}\n';
+  }
+
   /// 等在途落盘写完（导出 / 退出前）。
   Future<void> flush() => _chain;
 

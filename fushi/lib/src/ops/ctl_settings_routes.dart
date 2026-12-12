@@ -9,8 +9,9 @@ import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/media_search_text.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/prefs/pref_providers.dart'
+    show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_settings_ai_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_credential_endpoints.dart';
@@ -180,7 +181,7 @@ List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
 /// 要重建的设置页；设置项自己的联动（notifyListeners / 阅读器重注入）照常发生。
 /// 设置索引（`settings_index.dart`）用的全局设置上下文。
 SettingsContext _settingsContext(OpContext context) =>
-    settingsIndexContext(context.appModel, context.ref);
+    settingsIndexContext(context.ref);
 
 Future<Object?> _listSettings(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
@@ -497,6 +498,12 @@ Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   if (!entry.visible) {
     throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也改不了');
   }
+  // 恢复默认也是一次写：模型写不进的项（userOnly 等）同样恢复不了。
+  if (call.fromModel && !isModelWritableSetting(entry.key, entry.item)) {
+    throw CtlFailure.rejected(
+      '「${entry.title}」只能由用户自己改，也只能由用户恢复默认；请用户在设置页或 fushi_cli 里操作',
+    );
+  }
   final SettingsItem? item = entry.item;
   final SettingsResetSpec? spec = item == null
       ? null
@@ -589,7 +596,7 @@ Map<String, Object?> _moduleJson(AppModel appModel, ModuleId module) =>
       'id': module.name,
       'prefKey': module.prefKey,
       'available': _moduleAvailable(appModel, module),
-      'enabled': appModel.moduleEnabled(module),
+      'enabled': appModel.prefsRepo.moduleEnabled(module),
       'visible': appModel.moduleVisibility.isEnabled(module),
     };
 
@@ -651,7 +658,7 @@ Future<Object?> _setModuleOrder(OpContext context, CtlCall call) async {
     ...head,
     for (final ModuleId module in appModel.moduleVisibility.ordered)
       if (!head.contains(module)) module,
-  ], settingsSlot: appModel.moduleSettingsSlot);
+  ], settingsSlot: appModel.prefsRepo.moduleSettingsSlot);
   return _listModules(context);
 }
 
@@ -789,6 +796,10 @@ Future<Object?> _deleteProfile(OpContext context, CtlCall call) async {
   final ProfileDeletionOutcome? outcome;
   try {
     outcome = await viewModel.deleteProfile(target.id);
+  } on ProfileHostsSharedSrsLibraryException {
+    throw CtlFailure.rejected(
+      '「${target.name}」承载着共享复习库（没拆出独立复习库的组合都用它），删了这份复习就没了，未删除',
+    );
   } on ProfileDeletionSrsUnavailableException catch (e) {
     throw CtlFailure.rejected(
       '复习库打不开（先到复习页完成升级或查看原因），没法先备份复习数据，未删除「${target.name}」：${e.cause}',
@@ -954,8 +965,8 @@ Future<Object?> _setProfileBinding(OpContext context, CtlCall call) async {
 
 /// `--window` → dateKey 谓词与起止。窗口只用 [StatWindow]，不自己算 `now - Nd`。
 ({String name, String? fromKey, String toKey, bool Function(String) contains})
-_statWindowOf(String? raw) {
-  final StatWindow window = StatWindow(DateTime.now());
+_statWindowOf(String? raw, StatCalendar calendar) {
+  final StatWindow window = StatWindow(DateTime.now(), calendar);
   switch (raw?.trim().toLowerCase() ?? '7d') {
     case 'today':
       return (
@@ -993,6 +1004,8 @@ _statWindowOf(String? raw) {
 }
 
 Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
+  // 激活配置的统计历法（与统计页同一入口）。
+  final StatCalendar calendar = context.ref.read(activeStatCalendarProvider);
   final String? mediaKind = ctlStatMediaKindOf(call.optString('kind'));
   final ({
     String name,
@@ -1000,7 +1013,7 @@ Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
     String toKey,
     bool Function(String) contains,
   })
-  window = _statWindowOf(call.optString('window'));
+  window = _statWindowOf(call.optString('window'), calendar);
   // 当前 Profile 的统一事实面；只用日面（daily），与统计页同一口径。
   final StatFacts facts = await loadStatFacts(
     context.appModel.database,
@@ -1020,6 +1033,8 @@ Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
 }
 
 Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
+  // 激活配置的统计历法（与统计页同一入口）。
+  final StatCalendar calendar = context.ref.read(activeStatCalendarProvider);
   final String? mediaKind = ctlStatMediaKindOf(call.optString('kind'));
   final ({
     String name,
@@ -1027,7 +1042,7 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
     String toKey,
     bool Function(String) contains,
   })
-  window = _statWindowOf(call.optString('window'));
+  window = _statWindowOf(call.optString('window'), calendar);
   final int limit = call.optInt('limit') ?? 20;
   if (limit <= 0) throw const CtlFailure.badRequest('limit 必须是正整数');
   final StatFacts facts = await loadStatFacts(
@@ -1038,7 +1053,7 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
     for (final StudySession session in facts.sessions)
       if ((mediaKind == null || session.mediaKind == mediaKind) &&
           window.contains(
-            FushiDatabase.statDateKeyOf(
+            calendar.dateKeyOf(
               DateTime.fromMillisecondsSinceEpoch(session.startAt),
             ),
           ))
@@ -1061,8 +1076,8 @@ Future<Object?> _statsExport(OpContext context, CtlCall call) async {
   final String content = await buildStudyDiagExport(
     appModel.database,
     appVersion: resolveCurrentAppVersion(appModel.packageInfo.version),
-    readingIdleTimeoutMinutes: appModel.readingIdleTimeoutMinutes,
-    statDayResetHour: appModel.statDayResetHour,
+    readingIdleTimeoutMinutes: appModel.prefsRepo.readingIdleTimeoutMinutes,
+    statDayResetHour: appModel.prefsRepo.statDayResetHour,
   );
   return _writeExport(call, path, content);
 }
@@ -1111,41 +1126,18 @@ ShortcutAction _requireShortcutAction(String raw) {
 /// 与快捷键设置页同一条写穿路径：registry 改完立即 `saveShortcutRegistry`。
 Future<void> _saveShortcuts(OpContext context) => saveShortcutRegistry(
   context.appModel.shortcutRegistry,
-  ReaderFushiSource.instance,
+  context.ref.read(preferencesRepositoryProvider).core,
 );
 
-/// 新绑定在同时生效的作用域里撞上的别的动作（检测与设置页编辑对话框同一组
-/// `has*Conflict`，含 app 外热键对页面键的单向抢占）。
+/// 新绑定撞上的别的动作（与设置页同一个 [FushiShortcutRegistry.findConflict]，从分派
+/// 计划推出，含 app 外热键的 OS 级抢占与页面键遮蔽「返回上一级」）。
 List<({Object binding, ShortcutAction owner})> _shortcutConflicts(
   FushiShortcutRegistry registry,
   ShortcutAction action,
   List<Object> bindings,
 ) => <({Object binding, ShortcutAction owner})>[
   for (final Object binding in bindings)
-    if (switch (binding) {
-          InputBinding() => registry.hasKeyboardConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          GamepadBinding() => registry.hasGamepadConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          MouseBinding() => registry.hasMouseConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          WheelBinding() => registry.hasWheelConflict(
-            action.scope,
-            binding,
-            exclude: action,
-          ),
-          _ => null,
-        }
-        case final ShortcutAction owner)
+    if (registry.findConflict(action, binding) case final ShortcutAction owner)
       (binding: binding, owner: owner),
 ];
 

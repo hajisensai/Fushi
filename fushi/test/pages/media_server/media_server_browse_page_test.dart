@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart'
 import 'package:fushi_core/fushi_core.dart';
 
 import 'fake_media_server_browser.dart';
+import '../../helpers/shortcut_scope.dart';
 
 /// 分区页：服务器列表空态 / 单台直进首页（返回才见列表）/ 两台列出两张卡；
 /// Escape 沿嵌套栈一层层退。
@@ -63,13 +64,15 @@ void main() {
       );
     }
     return TranslationProvider(
-      child: MaterialApp(
-        theme: theme,
-        home: Scaffold(
-          // 同一测试里换参数重新 pump 时强制重建 State（否则嵌套栈沿用上一次的）。
-          body: KeyedSubtree(
-            key: ValueKey<bool>(systemBackActive),
-            child: page,
+      child: withShortcutScope(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            // 同一测试里换参数重新 pump 时强制重建 State（否则嵌套栈沿用上一次的）。
+            body: KeyedSubtree(
+              key: ValueKey<bool>(systemBackActive),
+              child: page,
+            ),
           ),
         ),
       ),
@@ -295,7 +298,7 @@ void main() {
     );
     await tester.pumpWidget(
       TranslationProvider(
-        child: MaterialApp(home: Scaffold(body: page)),
+        child: withShortcutScope(MaterialApp(home: Scaffold(body: page))),
       ),
     );
     await tester.pumpAndSettle();

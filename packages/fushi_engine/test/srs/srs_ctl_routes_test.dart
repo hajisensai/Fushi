@@ -49,7 +49,7 @@ Future<Object?> _call(
     if (route.method != method) continue;
     final Map<String, String>? params = route.match(path);
     if (params == null) continue;
-    return route.handler(
+    return route.invoke(
       method == 'GET'
           ? CtlCall(
               method: method,
@@ -285,6 +285,73 @@ void main() {
     late _Env env;
 
     setUp(() async => env = await _Env.open());
+
+    test(
+      '执行途中库被关（SrsCoreClosedException）：每条路由一律 409 conflict，不落成 500 / 400',
+      () async {
+        // BUG-5724：Dart 侧已关从 StateError 改成 SrsCoreClosedException 后，merge 的 `on StateError` 不再接它
+        // （以前误落成 400），其余路由一直落成 500 internal。现在由路由表统一映射。
+        final String keep = await _addNote(env.ja, '雪');
+        final String other = await _addNote(env.ja, '雪');
+        await env.ja.core.close();
+        const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
+
+        await expectLater(
+          _call(env.routes, 'GET', '$kSrsCtlRoot/decks', ja),
+          _failure(409, 'conflict'),
+        );
+        await expectLater(
+          _call(
+            env.routes,
+            'POST',
+            '$kSrsCtlRoot/duplicates/merge',
+            <String, Object?>{
+              ...ja,
+              'keep': keep,
+              'absorb': <String>[other],
+            },
+          ),
+          _failure(409, 'conflict'),
+        );
+      },
+    );
+
+    test('合并被内核拒绝按类型分：笔记不在 404、笔记类型不同 400；副本已作废 409', () async {
+      final String keep = await _addNote(env.ja, '雪');
+      final String other = await env.ja.createNote(
+        noteTypeId: env.ja.fushiCardNoteTypeId,
+        fieldsById: <String, String>{
+          srsFushiCardFieldId(kJa, 'Expression'): '雪',
+        },
+      );
+      const Map<String, Object?> ja = <String, Object?>{'profile': kJa};
+      Future<Object?> merge(List<String> absorb) => _call(
+        env.routes,
+        'POST',
+        '$kSrsCtlRoot/duplicates/merge',
+        <String, Object?>{...ja, 'keep': keep, 'absorb': absorb},
+      );
+
+      await expectLater(merge(<String>[other]), _failure(400));
+      await expectLater(
+        merge(<String>['01928c3e-0000-7000-8000-00000000dead']),
+        _failure(404),
+      );
+      await expectLater(
+        env.ja.mergeNotes(keepId: keep, absorbIds: <String>[other]),
+        throwsA(
+          isA<SrsMergeRejected>().having(
+            (SrsMergeRejected e) => e.reason,
+            'reason',
+            SrsMergeRejectReason.differentNoteTypes,
+          ),
+        ),
+      );
+
+      // 副本被换掉（retire）之后的写入：SrsStoreRetiredError → 409，不当成请求不成立的 400 / 404。
+      await env.ja.retire(() async {});
+      await expectLater(merge(<String>[other]), _failure(409, 'conflict'));
+    });
 
     test('conflicts 列出重复建议；merge 写的是点名的那份并通知；dismiss 之后建议消失', () async {
       final String keep = await _addNote(env.ja, '雪');

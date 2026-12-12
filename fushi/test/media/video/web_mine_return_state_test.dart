@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 /// 制卡队列重放前后的播放状态（集 / 站点字幕轨 / 音轨 / 位置）必须原样还给用户：
 /// 用户实测重放后字幕轨变了、停在内置档不回原档（2026-10-27）。根因是每次换档都是站点
@@ -154,9 +155,7 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/web_video_fushi_page.dart',
     ).readAsStringSync();
-    final String webSource = File(
-      'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-    ).readAsStringSync();
+    final String webSource = readWebVideoControllerSource();
     final String glue = File(
       'assets/web_video/web_video_glue.js',
     ).readAsStringSync();
@@ -329,9 +328,12 @@ void main() {
       );
       expect(timeout, contains('_autoRunTriggered || _mineRunning'));
       expect(timeout, contains('_finishMining(auto: true'));
+      // 截止 Timer 经 StateResourceScope 登记，随 dispose / 挂载失败取消（BUG-5604）。
       expect(
-        body(page, 'void dispose() {', '_flushPosition'),
-        contains('_autoStartDeadline?.cancel()'),
+        page,
+        contains(
+          'ownTimer(Timer(kWebMineAutoStartTimeout, _onAutoStartTimeout))',
+        ),
       );
       // 打开时队列已空：直接收尾，不等截止。
       final String refresh = body(
@@ -355,24 +357,24 @@ void main() {
       );
       final String onState = body(page, 'void _onState(', 'void _onKeyToken(');
       expect(onState, contains('if (_playheadIsUsers) {'));
-      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_persistPosition]，门在它开头。
+      // dispose / 切宿主档的 flush 与每秒一次的写入都经 [_recordProgress]，门在它开头。
       final String persist = body(
         page,
-        'Future<void> _persistPosition(int posMs) async {',
+        'Future<void> _recordProgress(int posMs) async {',
         'Future<void> _flushPosition() async {',
       );
-      final int gate = persist.indexOf('if (!_playheadIsUsers) return;');
+      final int gate = persist.indexOf(
+        'if (!_playheadIsUsers || _row == null) return;',
+      );
       expect(gate, greaterThanOrEqualTo(0));
-      expect(gate, lessThan(persist.indexOf('setPref(')));
-      expect(gate, lessThan(persist.indexOf('updatePosition(')));
+      expect(gate, lessThan(persist.indexOf('.record(')));
       final String flush = body(
         page,
         'Future<void> _flushPosition() async {',
         '/// 每条站点播放快照都过一次',
       );
-      expect(flush, contains('await _persistPosition(pos);'));
-      expect(flush, isNot(contains('setPref(')));
-      expect(flush, isNot(contains('updatePosition(')));
+      expect(flush, contains('await _recordProgress(pos);'));
+      expect(flush, isNot(contains('.record(')));
     });
 
     test('background mining page closes its own route', () {

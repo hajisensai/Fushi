@@ -6,10 +6,10 @@
 /// GitHub release 正文）由 `WhatsNewPage` 进页时现取，首页不为它发网络请求。
 library;
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/utils/misc/update_checker.dart' show isVersionNewer;
 
 /// 首页该怎么露出「本版新内容」。
 enum WhatsNewStage {

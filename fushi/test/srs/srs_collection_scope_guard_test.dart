@@ -1,3 +1,11 @@
+// tests-for-changes: fushi/integration_test/**
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_srs/lib/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // 复习会话的库（SrsCollection）在作用域里怎么装、怎么过线的守卫。
 //
 // 远程复习时，复习页及它能打开的页面跑在主机的库上（SrsRemoteStore，srs_remote_store_client.dart）。「远程这边
@@ -17,6 +25,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 const String _engine = '../packages/fushi_engine/lib';
@@ -30,18 +39,23 @@ List<String> _dartFiles(String dir) => <String>[
 
 void main() {
   test('复习库没有冒充的实现：不 implements 具体类 SrsDbStore、远程库没有 noSuchMethod', () {
-    final List<String> files = <String>[
-      ..._dartFiles('lib'),
-      ..._dartFiles(_engine),
-      ..._dartFiles('../packages/fushi_server/lib'),
+    final List<SourceFile> files = <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        _engine,
+        '../packages/fushi_server/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
     ];
-    expect(files, contains('lib/src/srs/srs_remote_store_client.dart'));
+    expect(<String>[
+      for (final SourceFile f in files) f.path,
+    ], contains('lib/src/srs/srs_remote_store_client.dart'));
     final RegExp impersonates = RegExp(
       r'\b(?:implements|extends)\b[^{;]*\bSrsDbStore\b',
     );
     final List<String> offenders = <String>[
-      for (final String path in files)
-        if (impersonates.hasMatch(maskComments(_read(path)))) path,
+      for (final SourceFile f in files)
+        if (impersonates.hasMatch(f.masked)) f.path,
     ];
     expect(offenders, isEmpty, reason: '远程能力加进 SrsCollection 与操作目录，不冒充本机库');
 
@@ -81,10 +95,10 @@ void main() {
       r'\b(?:srsStoreProvider|srsCollectionProvider)\s*\.\s*overrideWith',
     );
     final List<String> offenders = <String>[
-      for (final String path in _dartFiles('lib'))
-        if (path != 'lib/src/srs/srs_providers.dart' &&
-            raw.hasMatch(maskComments(_read(path))))
-          path,
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (f.path != 'lib/src/srs/srs_providers.dart' &&
+            raw.hasMatch(f.masked))
+          f.path,
     ];
     expect(
       offenders,
@@ -160,15 +174,18 @@ void main() {
       r'\bsrsMaterialize(?:Notes|NoteTypes|Decks)\s*\(|\bsrsEntitySources?OfViews?\b',
     );
     final List<String> offenders = <String>[
-      for (final String path in <String>[
-        ..._dartFiles('lib'),
-        ..._dartFiles(_engine),
-        ..._dartFiles('../packages/fushi_server/lib'),
-        ..._dartFiles('../packages/fushi_srs/lib'),
+      for (final SourceFile f in <SourceFile>[
+        for (final String corpusRoot in <String>[
+          'lib',
+          _engine,
+          '../packages/fushi_server/lib',
+          '../packages/fushi_srs/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ])
-        if (!path.endsWith('fushi_srs/lib/src/register_kernel.dart') &&
-            materialize.hasMatch(maskComments(_read(path))))
-          path,
+        if (!f.path.endsWith('fushi_srs/lib/src/register_kernel.dart') &&
+            materialize.hasMatch(f.masked))
+          f.path,
     ];
     expect(offenders, isEmpty);
     // 定义处标着只给测试。
@@ -190,13 +207,16 @@ void main() {
       r'\bnotifyWrite\b|\bonWrite\s*:|\b_onWrite\b|\bhost\.changed\s*\(|\bchanged\s*:\s*\(SrsCtlTarget',
     );
     final List<String> offenders = <String>[
-      for (final String path in <String>[
-        ..._dartFiles('lib/src/srs'),
-        ..._dartFiles('lib/src/ops'),
-        ..._dartFiles('$_engine/srs'),
-        ..._dartFiles('../packages/fushi_server/lib'),
+      for (final SourceFile f in <SourceFile>[
+        for (final String corpusRoot in <String>[
+          'lib/src/srs',
+          'lib/src/ops',
+          '$_engine/srs',
+          '../packages/fushi_server/lib',
+        ])
+          ...dartSourcesUnder(corpusRoot),
       ])
-        if (hook.hasMatch(maskComments(_read(path)))) path,
+        if (hook.hasMatch(f.masked)) f.path,
     ];
     expect(offenders, isEmpty);
     expect(

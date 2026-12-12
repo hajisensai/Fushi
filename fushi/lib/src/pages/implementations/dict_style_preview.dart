@@ -310,6 +310,9 @@ const List<String> kDictStylePreviewNoopHandlers = <String>[
   // review-gal-overlay-mine-fail：app 外查词卡上后台写卡失败后的重写；预览不制卡。
   'retryQueuedMine',
   'setSentenceContext',
+  // 拍板 design-clipboard-overlay-whole：应用外覆盖窗根卡的源文本条点字。只有覆盖窗
+  // 写 window.__fushiSourceStrip，预览从不出条，不会真发。
+  'sourceStripLookup',
   // 复习词状态标记：预览不显示复习状态（回 null = 不渲染标记）、不打开卡片。
   'srsOpenCard',
   'srsTermStatus',

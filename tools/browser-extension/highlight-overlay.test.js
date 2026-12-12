@@ -158,6 +158,7 @@ function loadAndLookup() {
   sandbox.window.window = sandbox.window;
   sandbox.__wrapperUsed = false;
 
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   loadFushiDictMedia(sandbox);
   vm.runInContext(src, sandbox, { filename: 'content.js' });

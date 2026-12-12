@@ -14,6 +14,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-5402：从媒体服务器浏览页直接串流（没「加入媒体库」）时收藏的视频句，
 /// bookKey 是服务器条目 id、本机没有 `video_books` 行。旧实现在收藏夹里点这一行
@@ -55,7 +56,9 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    appModel = AppModel(testPlatformServices())..wireDatabaseForTesting(db);
+    appModel = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..wirePreferencesForTesting(prefs);
   });
 
   tearDown(() async {
@@ -85,9 +88,11 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
         child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: appModel.navigatorKey,
-            home: const CollectionsPage(),
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: appModel.navigatorKey,
+              home: const CollectionsPage(),
+            ),
           ),
         ),
       ),
@@ -145,9 +150,11 @@ void main() {
         ProviderScope(
           overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
           child: TranslationProvider(
-            child: MaterialApp(
-              navigatorKey: appModel.navigatorKey,
-              home: const CollectionsPage(),
+            child: withShortcutScope(
+              MaterialApp(
+                navigatorKey: appModel.navigatorKey,
+                home: const CollectionsPage(),
+              ),
             ),
           ),
         ),

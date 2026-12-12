@@ -959,3 +959,120 @@ std::vector<TextVariant> text_processor::process(const std::string& src, bool ch
          }) |
          std::ranges::to<std::vector>();
 }
+
+namespace text_processor {
+
+namespace {
+
+bool is_fold_removed(char32_t c) {
+  switch (utf8proc_category(static_cast<utf8proc_int32_t>(c))) {
+    case UTF8PROC_CATEGORY_ZS:
+    case UTF8PROC_CATEGORY_ZL:
+    case UTF8PROC_CATEGORY_ZP:
+    case UTF8PROC_CATEGORY_PC:
+    case UTF8PROC_CATEGORY_PD:
+    case UTF8PROC_CATEGORY_PS:
+    case UTF8PROC_CATEGORY_PE:
+    case UTF8PROC_CATEGORY_PI:
+    case UTF8PROC_CATEGORY_PF:
+    case UTF8PROC_CATEGORY_PO:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// 第 2–3 步：NFKD + 大小写折叠（未合成）。[text] 已是合法 UTF-8。失败（不该发生：
+// 输入已清洗）时返回空，调用方按「原文」处理。
+std::u32string fold_decompose(std::string_view text) {
+  constexpr auto kOptions =
+      static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT | UTF8PROC_CASEFOLD);
+  const auto* str = reinterpret_cast<const utf8proc_uint8_t*>(text.data());
+  const auto len = static_cast<utf8proc_ssize_t>(text.size());
+  std::u32string out(text.size() + 8, U'\0');
+  for (int attempt = 0; attempt < 2; attempt++) {
+    const utf8proc_ssize_t n = utf8proc_decompose(str, len, reinterpret_cast<utf8proc_int32_t*>(out.data()),
+                                                  static_cast<utf8proc_ssize_t>(out.size()), kOptions);
+    if (n < 0) return utf8::utf8to32(text);
+    if (static_cast<size_t>(n) <= out.size()) {
+      out.resize(static_cast<size_t>(n));
+      return out;
+    }
+    out.assign(static_cast<size_t>(n), U'\0');
+  }
+  return utf8::utf8to32(text);
+}
+
+// NFC 合成（就地）。
+void fold_compose(std::u32string& text) {
+  if (text.empty()) return;
+  const utf8proc_ssize_t n =
+      utf8proc_normalize_utf32(reinterpret_cast<utf8proc_int32_t*>(text.data()),
+                               static_cast<utf8proc_ssize_t>(text.size()),
+                               static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_COMPOSE));
+  if (n >= 0) text.resize(static_cast<size_t>(n));
+}
+
+void append_utf8(std::string& out, const std::u32string& text) {
+  utf8::utf32to8(text.begin(), text.end(), std::back_inserter(out));
+}
+
+}  // namespace
+
+std::string headword_fold(std::string_view key, bool* fell_back) {
+  if (fell_back) *fell_back = false;
+  // ASCII 快路：NFKC / 去变音 / 假名对 ASCII 都是恒等，只剩大小写与删 Z* / P*（类别
+  // 仍问 utf8proc，与慢路同一判据）。大词典里几十万条拉丁键走这里，省掉 utf8proc 往返。
+  const bool ascii = std::all_of(key.begin(), key.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; });
+  if (ascii) {
+    std::string out;
+    out.reserve(key.size());
+    for (char c : key) {
+      if (is_fold_removed(static_cast<unsigned char>(c))) continue;
+      out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    if (!out.empty() || key.empty()) return out;
+    if (fell_back) *fell_back = true;
+    out.reserve(key.size());
+    for (char c : key) out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    return out;
+  }
+
+  // 1. 非法字节 → U+FFFD。
+  std::string valid;
+  if (!utf8::is_valid(key.begin(), key.end())) {
+    utf8::replace_invalid(key.begin(), key.end(), std::back_inserter(valid), 0xFFFD);
+    key = valid;
+  }
+  // 2–3. NFKD + 大小写折叠。
+  const std::u32string decomposed = fold_decompose(key);
+  // 4. 删 Mn（保留 U+3099 / U+309A），NFC。
+  std::u32string text;
+  text.reserve(decomposed.size());
+  for (char32_t c : decomposed) {
+    if (c != 0x3099 && c != 0x309A &&
+        utf8proc_category(static_cast<utf8proc_int32_t>(c)) == UTF8PROC_CATEGORY_MN) {
+      continue;
+    }
+    text.push_back(c);
+  }
+  fold_compose(text);
+  // 5. 片假名 → 平假名。
+  text = katakana_to_hiragana(text);
+  // 6. 删 Z* / P*。
+  std::erase_if(text, [](char32_t c) { return is_fold_removed(c); });
+
+  std::string out;
+  if (!text.empty()) {
+    append_utf8(out, text);
+    return out;
+  }
+  // 7. 全是标点：退回 1–3 步（NFKC + 大小写折叠）。
+  if (fell_back) *fell_back = true;
+  std::u32string base = decomposed;
+  fold_compose(base);
+  append_utf8(out, base);
+  return out;
+}
+
+}  // namespace text_processor

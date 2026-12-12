@@ -13,9 +13,12 @@ void main() {
       final String source = maskComments(
         File('windows/runner/flutter_window.cpp').readAsStringSync(),
       );
-      final int start = source.indexOf('call.method_name() == "setFullscreen"');
+      // 方法分发由生成的 fushi_channels::DispatchWindow 做，处理体是成员函数。
+      final int start = source.indexOf(
+        'void FlutterWindow::WindowSetFullscreen(',
+      );
       final int end = source.indexOf(
-        'call.method_name() == "isFullscreen"',
+        'void FlutterWindow::WindowIsFullscreen(',
         start,
       );
       expect(start, isNonNegative);

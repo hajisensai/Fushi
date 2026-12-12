@@ -7,7 +7,7 @@ import 'sync_settings_schema_source_corpus.dart';
 ///
 ///  ① 「测试连接」拿**全局** token 测所有对端：多对端时全局键被最后配对那台覆写，
 ///     第一台恒被误报失败；全局键为空时更是整体早退，哪怕各地址行都自带 per-peer
-///     token。修法：逐地址 `interconnectTokenFor`（行上凭据优先、回落全局键），
+///     token。修法：逐地址 `interconnectTokenFor`（行内凭据），
 ///     与全部真实同步消费点的 BUG-1550 规则一致。顺带拆掉入口那句 `_saveToken()`
 ///     ——它带着「清全部 per-peer token」的显式覆盖语义，把测试变成凭据改写。
 ///  ② 「用互联做备份后端」失败弹裸 `e.toString()`：改走 [friendlySyncErrorDetail]
@@ -26,10 +26,10 @@ void main() {
     final String body = methodBody(corpus, '  Future<void> _testAll() async');
 
     expect(
-      containsCodeLine(body, 'interconnectTokenFor(u, globalToken)'),
+      containsCodeLine(body, 'interconnectTokenFor(u)'),
       isTrue,
       reason:
-          '凭据必须按候选取（行上 per-peer token 优先、回落全局键），'
+          '凭据必须按候选取（行内 per-peer token；v185 起没有全局回落键），'
           '否则配对第二台后全局键被覆写，第一台恒被误报失败',
     );
     expect(

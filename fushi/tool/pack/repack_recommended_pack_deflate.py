@@ -26,12 +26,12 @@ Publishing both packs (one release in hajisensai/fushi-pack, one manifest):
            --input D:/packs/fushi-recommended.fushi.zip \\
            --output D:/packs/deflate/fushi-recommended.deflate.fushi.zip
 2. Slice + manifest the deflate pack on its own (in ``fushi/``):
-       dart run tool/make_download_manifest.dart \\
+       dart tool/make_download_manifest.dart \\
            --input D:/packs/deflate/fushi-recommended.deflate.fushi.zip \\
            --out-dir D:/packs/slices --manifest-out D:/packs/deflate.manifest.json \\
            --whole-url <deflate whole-file url> --part-base-url <release dir> ...
 3. Slice + manifest the STORE pack, embedding step 2's manifest:
-       dart run tool/make_download_manifest.dart \\
+       dart tool/make_download_manifest.dart \\
            --input D:/packs/fushi-recommended.fushi.zip --out-dir D:/packs/slices \\
            --whole-url <store whole-file url> --part-base-url <release dir> ... \\
            --deflate-manifest D:/packs/deflate.manifest.json

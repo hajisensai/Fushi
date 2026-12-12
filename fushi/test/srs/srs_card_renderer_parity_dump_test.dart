@@ -23,7 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_html_card_view.dart';
@@ -39,6 +40,7 @@ import 'package:fushi/src/srs/srs_native_template.dart'
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart'
     show kSrsBuiltinFushiCardKey, kSrsBuiltinLapisKey;
@@ -49,14 +51,30 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_real_card_samples.dart';
+import '../helpers/memory_prefs.dart';
 
 class _App extends AppModel {
-  _App(this.appearance) : super(testPlatformServices());
+  _App(this.appearance) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final SrsCardAppearance appearance;
 
   @override
-  SrsCardAppearance get srsCardAppearance => appearance;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_App] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _AppPrefs extends PreferencesRepository {
+  _AppPrefs(super.base, this._app) : super.sharing();
+
+  final _App _app;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => _app.appearance;
 }
 
 /// 一张样例卡：渲染结果 + 是不是内置 Fushi 卡片。
@@ -377,7 +395,7 @@ String _webDocument(SrsCardFace face, {required bool dark}) {
     theme: _theme(dark: dark),
     appearance: const SrsCardAppearance(),
     labels: srsCardLabels(),
-    mediaUrlPrefix: srsMediaUrlPrefix(customScheme: false),
+    mediaUrlPrefix: SrsCardOrigin.interceptHttps.mediaPrefix,
     themedScrollbar: true,
     fontUrl: (String path) => 'font://$path',
   );

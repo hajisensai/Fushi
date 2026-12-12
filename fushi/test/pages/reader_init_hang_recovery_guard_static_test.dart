@@ -59,13 +59,15 @@ void main() {
       reason: 'try 内应 await _initBookInner',
     );
     expect(
-      bookBody.contains('} catch ('),
+      bookBody.contains('} on Exception catch ('),
       isTrue,
-      reason: '_initBook 必须 catch 任何异常（非仅 FormatException）',
+      reason:
+          '_initBook 必须收住任何运行期失败（Exception，非仅 FormatException）；'
+          '编程错误（Error）照常上抛',
     );
 
     // ③ catch 分支确定性归还加载态：记异常 + toast + pop 退回书架，且 mounted 守卫。
-    final int catchIdx = bookBody.indexOf('} catch (');
+    final int catchIdx = bookBody.indexOf('} on Exception catch (');
     final String catchBody = bookBody.substring(catchIdx);
     expect(
       catchBody.contains('if (!mounted) return;'),

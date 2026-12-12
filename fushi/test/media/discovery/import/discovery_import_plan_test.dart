@@ -199,6 +199,25 @@ void main() {
       ]);
     });
 
+    test('分碟种子按目录先后排,各碟不按文件名交错', () {
+      final TranscribeAudiobookPlan plan =
+          classifyDiscoveryDirectory(DiscoveryMediaKind.audiobook, <String>[
+                '/d/CD2/01.mp3',
+                '/d/CD1/02.mp3',
+                '/d/CD10/01.mp3',
+                '/d/CD1/01.mp3',
+                '/d/CD2/02.mp3',
+              ], subtitleLangCode: 'ja')
+              as TranscribeAudiobookPlan;
+      expect(plan.audioPaths, <String>[
+        '/d/CD1/01.mp3',
+        '/d/CD1/02.mp3',
+        '/d/CD2/01.mp3',
+        '/d/CD2/02.mp3',
+        '/d/CD10/01.mp3',
+      ]);
+    });
+
     test('游戏:无 exe → gameNoExecutable', () {
       expect(
         (classifyDiscoveryDirectory(DiscoveryMediaKind.game, <String>[

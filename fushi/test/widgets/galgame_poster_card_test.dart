@@ -7,10 +7,13 @@ import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/components/galgame_poster_card.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import '../helpers/shortcut_scope.dart';
 
-Widget _host(Widget child) => MaterialApp(
-  home: Scaffold(
-    body: Center(child: SizedBox(width: 160, child: child)),
+Widget _host(Widget child) => withShortcutScope(
+  MaterialApp(
+    home: Scaffold(
+      body: Center(child: SizedBox(width: 160, child: child)),
+    ),
   ),
 );
 
@@ -161,17 +164,19 @@ void main() {
   testWidgets('手柄长按 A 触发 onLongPress（焦点根下）', (WidgetTester tester) async {
     int longPresses = 0;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: FushiFocusRoot(
-            child: Center(
-              child: SizedBox(
-                width: 160,
-                child: GalgamePosterCard(
-                  cover: const ColoredBox(color: Colors.blue),
-                  title: 'G',
-                  onTap: () {},
-                  onLongPress: () => longPresses++,
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: FushiFocusRoot(
+              child: Center(
+                child: SizedBox(
+                  width: 160,
+                  child: GalgamePosterCard(
+                    cover: const ColoredBox(color: Colors.blue),
+                    title: 'G',
+                    onTap: () {},
+                    onLongPress: () => longPresses++,
+                  ),
                 ),
               ),
             ),
@@ -190,16 +195,18 @@ void main() {
 
   testWidgets('无 onLongPress 时长按包装透明（不拦截 intent）', (WidgetTester tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: FushiFocusRoot(
-            child: Center(
-              child: SizedBox(
-                width: 160,
-                child: GalgamePosterCard(
-                  cover: const ColoredBox(color: Colors.blue),
-                  title: 'G',
-                  onTap: () {},
+      withShortcutScope(
+        MaterialApp(
+          home: Scaffold(
+            body: FushiFocusRoot(
+              child: Center(
+                child: SizedBox(
+                  width: 160,
+                  child: GalgamePosterCard(
+                    cover: const ColoredBox(color: Colors.blue),
+                    title: 'G',
+                    onTap: () {},
+                  ),
                 ),
               ),
             ),

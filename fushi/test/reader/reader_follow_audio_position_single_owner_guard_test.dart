@@ -11,8 +11,10 @@ import 'package:test/test.dart';
 /// charOffset=0`）。
 ///
 /// 两个实时读入口（`_refreshProgress` 与退出 / 切后台的
-/// `_syncPositionFromWebViewProgress`）写 `_lastProgress*` 与落库前都必须先过
-/// `_cueOwnsReadingPosition` 这道门；这里按方法体切出源码钉住。
+/// `_syncPositionFromWebViewProgress`）都把 `_cueOwnsReadingPosition` 随视口样本交给
+/// 阅读位置机（`ViewportSampled.cueOwnsPosition`）；为真时位置机只让恢复目标跟随、
+/// 不写可信位置、不落库（行为测：fushi_engine `reading_position_machine_test.dart`
+/// 「BUG-3431」）。这里按方法体切出源码钉住两个入口都带上这道门。
 ///
 /// 门本身必须同时要求「跟读在驱动视口」与「当前句映射得出位置」：只看跟读门时，
 /// 音频停在没有句子的段落（片头、只对齐了部分章节的书）会让两边都不落库。
@@ -29,40 +31,30 @@ void main() {
     return source.substring(start, end);
   }
 
-  test('_refreshProgress leaves the position to the cue while following', () {
-    final String body = methodBody('Future<void> _refreshProgress() async {');
-    final int gate = body.indexOf(
-      'final bool cueOwnsPosition = _cueOwnsReadingPosition;',
-    );
-    expect(gate, isNonNegative, reason: 'owner gate must be read');
-    final int write = body.indexOf('_lastProgressValue = progress;');
-    expect(write, greaterThan(gate), reason: 'cache write comes after gate');
-    expect(
-      body.substring(gate, write),
-      contains('if (!cueOwnsPosition) {'),
-      reason: 'the cached position must not be written while following',
-    );
-    expect(
-      body,
-      contains('if (!cueOwnsPosition) _debouncedSavePosition(progress, '),
-      reason: 'the viewport position must not be persisted while following',
-    );
-  });
-
-  test('exit / lifecycle live read leaves the position to the cue', () {
-    final String body = methodBody(
-      'Future<void> _syncPositionFromWebViewProgress() async {',
-    );
-    final int gate = body.indexOf('if (!_cueOwnsReadingPosition) {');
-    expect(gate, isNonNegative, reason: 'owner gate must guard the write');
-    final int write = body.indexOf('_lastProgressValue = snapshot.progress;');
-    expect(write, greaterThan(gate), reason: 'cache write sits inside gate');
-    expect(
-      body.substring(gate, write),
-      isNot(contains('\n    }')),
-      reason: 'the gated block must still be open at the cache write',
-    );
-  });
+  for (final String signature in <String>[
+    'Future<void> _refreshProgress() async {',
+    'Future<void> _syncPositionFromWebViewProgress() async {',
+  ]) {
+    test('$signature hands the cue-ownership gate to the position machine', () {
+      final String body = methodBody(signature);
+      final int sample = body.indexOf('ViewportSampled(');
+      expect(
+        sample,
+        isNonNegative,
+        reason: 'live reads go through the machine',
+      );
+      expect(
+        body.substring(sample),
+        contains('cueOwnsPosition: _cueOwnsReadingPosition,'),
+        reason: 'the viewport must not own the position while following',
+      );
+      expect(
+        body.contains('_persistPosition('),
+        isFalse,
+        reason: 'persistence is scheduled by the machine only',
+      );
+    });
+  }
 
   test('the cue owns the position only when it maps to one', () {
     final int start = source.indexOf('bool get _cueOwnsReadingPosition =>');
@@ -71,7 +63,7 @@ void main() {
     final String gate = source.substring(start, end);
     expect(
       gate,
-      contains('_audiobookController?.shouldRevealCurrentCue == true'),
+      contains('_audiobook.controller?.shouldRevealCurrentCue == true'),
       reason: 'only while following does the cue drive the viewport',
     );
     expect(

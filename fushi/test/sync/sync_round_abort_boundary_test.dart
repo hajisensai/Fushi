@@ -19,8 +19,9 @@ import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/sync/media_link_sync.dart';
-import 'package:fushi_engine/sync/tag_sync.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
@@ -35,11 +36,14 @@ class _ThrowingInterconnect extends InterconnectSyncBackend {
 
   final Exception error;
 
+  /// 合集端点不存在（老 host），标签 / 作品图谱一调就抛。
   @override
-  Future<TagManifest?> getRemoteTagManifest() async => throw error;
-
-  @override
-  Future<MediaLinkManifest?> getRemoteMediaLinkManifest() async => throw error;
+  Future<List<M>?> getLiveManifests<M extends CanonicalJsonManifest>(
+    ManifestKind<M> kind,
+  ) async => switch (kind) {
+    CollectionsManifestKind() => null,
+    _ => throw error,
+  };
 }
 
 /// 云后端：合集命名空间（合集 + 作品图谱云阶段的第一次后端触点）一碰就抛 [error]。
@@ -57,7 +61,7 @@ class _CollectionsThrowingBackend extends FakeSyncBackend {
 
 SyncOrchestrator _orchestrator(
   FushiDatabase db,
-  SyncBackend backend,
+  SyncRemote backend,
   Directory root, {
   void Function(SyncProgress)? onProgress,
 }) => SyncOrchestrator(
@@ -67,12 +71,7 @@ SyncOrchestrator _orchestrator(
   audioDatabaseRoot: root,
   tempDir: root,
   deviceId: 'device-a',
-  syncStats: false,
-  syncAudioBookPosition: false,
-  syncContent: false,
-  syncMangaContent: false,
-  syncAudioBookFiles: false,
-  syncDictionary: false,
+  enabled: const <SyncToggle>{SyncToggle.favorites},
   onProgress: onProgress,
 );
 
@@ -137,10 +136,10 @@ void main() {
     final Map<String, _LiveDimension> dims = <String, _LiveDimension>{
       'tags':
           (SyncOrchestrator o, SyncRunReport r, InterconnectSyncBackend b) =>
-              o.syncTagsLiveForTest(r, b),
+              o.runKinds(r, const <SyncKindId>{SyncKindId.tags}),
       'media links':
           (SyncOrchestrator o, SyncRunReport r, InterconnectSyncBackend b) =>
-              o.syncMediaLinksLiveForTest(r, b),
+              o.runKinds(r, const <SyncKindId>{SyncKindId.mediaLinks}),
     };
 
     final Map<String, Exception> aborting = <String, Exception>{
@@ -168,20 +167,53 @@ void main() {
         });
       }
 
-      test('${dim.key}：403 只记这一维度，带类型进 authFailures', () async {
-        final _ThrowingInterconnect backend = _ThrowingInterconnect(
-          SyncAuthError(
-            'Server refused (403)',
-            kind: SyncAuthFailureKind.forbidden,
-            serverReason: 'HTTPS required',
-          ),
+      // 显式选集（runKinds）的失败就是这次动作的结果：阶段体不自己接住，403 原样抛给
+      // 调用方，报告里不留行。
+      test('${dim.key}：显式选集里的 403 原样抛给调用方', () async {
+        final SyncAuthError refused = SyncAuthError(
+          'Server refused (403)',
+          kind: SyncAuthFailureKind.forbidden,
+          serverReason: 'HTTPS required',
         );
+        final _ThrowingInterconnect backend = _ThrowingInterconnect(refused);
         final SyncRunReport report = SyncRunReport();
-        await dim.value(_orchestrator(db, backend, work), report, backend);
-        expect(report.errors, hasLength(1));
-        expect(report.authFailures.single.kind, SyncAuthFailureKind.forbidden);
+        await expectLater(
+          dim.value(_orchestrator(db, backend, work), report, backend),
+          throwsA(same(refused)),
+        );
+        expect(report.errors, isEmpty);
       });
     }
+
+    // 记录并继续的那条路（全量 sweep / 合集轻量同步）：403 只属于出错的那个维度——
+    // 合集（host 没有那个端点，记对端版本过旧）照常，标签与作品图谱各记一行、带类型进
+    // authFailures，谁也不拦谁，整轮不抛。
+    test('记录并继续：403 只记出错的维度，带类型进 authFailures', () async {
+      final _ThrowingInterconnect backend = _ThrowingInterconnect(
+        SyncAuthError(
+          'Server refused (403)',
+          kind: SyncAuthFailureKind.forbidden,
+          serverReason: 'HTTPS required',
+        ),
+      );
+      final SyncRunReport report = await _orchestrator(
+        db,
+        backend,
+        work,
+      ).runCollectionsOnly();
+      for (final String label in <String>[
+        'tags live sync',
+        'media links live sync',
+      ]) {
+        expect(
+          report.errors.where((String e) => e.startsWith('$label: ')),
+          hasLength(1),
+          reason: '${report.errors}',
+        );
+      }
+      // 同一种鉴权失败在报告里只留一条带类型的记录。
+      expect(report.authFailures.single.kind, SyncAuthFailureKind.forbidden);
+    });
   });
 
   group('整轮 run()：合集 / 作品图谱阶段抛出', () {

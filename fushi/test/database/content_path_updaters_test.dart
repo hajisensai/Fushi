@@ -18,7 +18,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: '/old/fushi_books/Bk/original.epub',
-          extractDir: '/old/fushi_books/Bk',
+          extractDir: rootRegistry.toStored('/old/fushi_books/Bk'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -29,13 +29,16 @@ void main() {
       await db.updateEpubBookContentPaths(
         'Bk',
         epubPath: '/new/fushi_books/Bk/original.epub',
-        extractDir: '/new/fushi_books/Bk',
+        extractDir: rootRegistry.toStored('/new/fushi_books/Bk'),
         coverPath: '/new/fushi_books/Bk/cover.jpg',
       );
 
       final row = await db.getEpubBook('Bk');
       expect(row!.epubPath, '/new/fushi_books/Bk/original.epub');
-      expect(row.extractDir, '/new/fushi_books/Bk');
+      expect(
+        rootRegistry.resolveNullable(row.extractDir),
+        '/new/fushi_books/Bk',
+      );
       expect(row.coverPath, '/new/fushi_books/Bk/cover.jpg');
       expect(row.title, 'Bk', reason: 'non-path columns untouched');
     });
@@ -47,7 +50,7 @@ void main() {
           bookKey: 'Bk',
           title: 'Bk',
           epubPath: '/old/Bk.epub',
-          extractDir: '/old/Bk',
+          extractDir: rootRegistry.toStored('/old/Bk'),
           chapterCount: 1,
           chaptersJson: '["c"]',
           importedAt: 0,
@@ -59,36 +62,12 @@ void main() {
 
       final row = await db.getEpubBook('Bk');
       expect(row!.epubPath, '/new/Bk.epub');
-      expect(row.extractDir, '/old/Bk', reason: 'null → unchanged');
+      expect(
+        rootRegistry.resolveNullable(row.extractDir),
+        '/old/Bk',
+        reason: 'null → unchanged',
+      );
       expect(row.coverPath, '/old/cover.jpg', reason: 'null → unchanged');
-    });
-  });
-
-  group('updateAudiobookPaths (full-data backup restore)', () {
-    test('rewrites audioRoot/audioPathsJson/alignmentPath', () async {
-      final db = await _openDb();
-      await db.upsertAudiobook(
-        AudiobooksCompanion.insert(
-          bookKey: 'Bk',
-          alignmentFormat: 'srt',
-          alignmentPath: '/old/audiobooks/h/align.srt',
-          audioRoot: const Value('/old/audiobooks/h'),
-          audioPathsJson: const Value('["/old/audiobooks/h/a.mp3"]'),
-        ),
-      );
-
-      await db.updateAudiobookPaths(
-        'Bk',
-        audioRoot: '/new/audiobooks/h',
-        audioPathsJson: '["/new/audiobooks/h/a.mp3"]',
-        alignmentPath: '/new/audiobooks/h/align.srt',
-      );
-
-      final row = await db.getAudiobookByBookKey('Bk');
-      expect(row!.audioRoot, '/new/audiobooks/h');
-      expect(row.audioPathsJson, '["/new/audiobooks/h/a.mp3"]');
-      expect(row.alignmentPath, '/new/audiobooks/h/align.srt');
-      expect(row.alignmentFormat, 'srt', reason: 'non-path column untouched');
     });
   });
 }

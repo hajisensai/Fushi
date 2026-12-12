@@ -17,16 +17,14 @@ import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_local_log_dialog.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -94,9 +92,7 @@ Widget _packScaffold({
   Object? replayKey,
 }) {
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  final double inset = isGlassDesign(context)
-      ? GlassSettingsRenderer.detailHorizontalInset(context)
-      : tokens.spacing.page;
+  final double inset = settingsDetailHorizontalInset(context);
   return SettingsKitScaffold(
     title: title,
     leadingIcon: FushiIcons.voice,
@@ -143,7 +139,8 @@ class IrodoriVoicePackPage extends ConsumerStatefulWidget {
       _IrodoriVoicePackPageState();
 }
 
-class _IrodoriVoicePackPageState extends ConsumerState<IrodoriVoicePackPage> {
+class _IrodoriVoicePackPageState extends ConsumerState<IrodoriVoicePackPage>
+    with StateResourceScope<IrodoriVoicePackPage> {
   IrodoriLocalEngine get _engine => widget.services.localIrodori;
   late final IrodoriVoicePackStore _store =
       widget.store ?? irodoriVoicePackStoreFor(ref.read(appProvider));
@@ -153,12 +150,7 @@ class _IrodoriVoicePackPageState extends ConsumerState<IrodoriVoicePackPage> {
   void initState() {
     super.initState();
     _engine.addListener(_onEngine);
-  }
-
-  @override
-  void dispose() {
-    _engine.removeListener(_onEngine);
-    super.dispose();
+    onTeardown(() => _engine.removeListener(_onEngine));
   }
 
   void _onEngine() {

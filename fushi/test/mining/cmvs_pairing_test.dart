@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/test/fixtures/galhook/**
+
 import 'dart:convert';
 import 'dart:io';
 

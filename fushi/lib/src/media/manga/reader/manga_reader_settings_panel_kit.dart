@@ -22,19 +22,18 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 一个可选项：值 + 标签 + 可选图标 / 取舍说明 / 是否可选。
 @immutable
@@ -297,23 +296,27 @@ class MangaPanelChoiceRow<T> extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AdaptiveSettingsPickerRow<T>(
-        title: title,
-        icon: icon,
-        showIcon: icon != null,
-        options: <AdaptiveSettingsPickerOption<T>>[
-          for (final MangaPanelOption<T> option in options)
-            AdaptiveSettingsPickerOption<T>(
-              value: option.value,
-              label: option.label,
-            ),
-        ],
-        selected: selected,
-        onChanged: (T value) => onChanged?.call(value),
-      );
-    }
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+
+  Widget _buildApple(BuildContext context) {
+    return AdaptiveSettingsPickerRow<T>(
+      title: title,
+      icon: icon,
+      showIcon: icon != null,
+      options: <AdaptiveSettingsPickerOption<T>>[
+        for (final MangaPanelOption<T> option in options)
+          AdaptiveSettingsPickerOption<T>(
+            value: option.value,
+            label: option.label,
+          ),
+      ],
+      selected: selected,
+      onChanged: (T value) => onChanged?.call(value),
+    );
+  }
+
+  Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     return AdaptiveSettingsRow(
       title: title,
@@ -454,10 +457,7 @@ class _MangaPanelRadioContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color accent = glass
-        ? appleColorsOf(context).accent
-        : theme.colorScheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     final String? description = option.description?.trim();
     final Duration duration = fushiMotionDuration(context, FushiMotion.medium);
     final Widget body = Padding(
@@ -676,9 +676,7 @@ class MangaPanelColorSwatches extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final Color ring = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : scheme.primary;
+    final Color ring = FushiRoleColors.of(context).accent;
     return Wrap(
       spacing: 10,
       runSpacing: 10,
@@ -846,12 +844,11 @@ class MangaPanelFilterPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final double radius = isGlassDesign(context) ? 14 : 20;
     return Semantics(
       label: t.manga_reader_filter_preview,
       image: true,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: fushiPreviewBorderRadius(context),
         child: AspectRatio(
           aspectRatio: 16 / 9,
           child: Stack(

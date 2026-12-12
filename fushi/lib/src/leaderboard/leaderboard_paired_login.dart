@@ -14,13 +14,16 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:fushi_engine/leaderboard/leaderboard_device_link.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/sync/interconnect_post_transport.dart';
+import 'package:fushi/src/sync/interconnect_host_fanout.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -84,17 +87,17 @@ class LeaderboardPairedLogin {
   LeaderboardPairedLogin({
     required LeaderboardService service,
     required SyncRepository repository,
-    InterconnectPostTransport Function()? transport,
+    InterconnectHostFanout Function()? transport,
     int Function()? clockMs,
   }) : _service = service,
        _repo = repository,
        _transport =
-           transport ?? (() => InterconnectPostTransport(repo: repository)),
+           transport ?? (() => InterconnectHostFanout(repo: repository)),
        _clockMs = clockMs ?? _systemClockMs;
 
   final LeaderboardService _service;
   final SyncRepository _repo;
-  final InterconnectPostTransport Function() _transport;
+  final InterconnectHostFanout Function() _transport;
   final int Function() _clockMs;
 
   static int _systemClockMs() => DateTime.now().millisecondsSinceEpoch;
@@ -108,7 +111,8 @@ class LeaderboardPairedLogin {
   int? get nextAttemptAt => _nextAttemptAt;
 
   /// 条件满足就试一次；成功返回对端信息，其余（条件不满足 / 退避中 / 失败）返回 null。
-  /// 失败只记日志、不抛。并发调用合并成同一次。
+  /// 除原生库加载失败（[NativeLibraryUnavailableError]，原样上抛、不退避）外，其余失败只记日志、
+  /// 不抛。并发调用合并成同一次。
   Future<LeaderboardPairedLoginSuccess?> maybeRun() =>
       _running ??= _maybeRun().whenComplete(() => _running = null);
 
@@ -117,7 +121,15 @@ class LeaderboardPairedLogin {
       final int now = _clockMs();
       final int? next = _nextAttemptAt;
       if (next != null && now < next) return null;
-      if (!await _repo.isLeaderboardFollowPairedLoginEnabled()) return null;
+      // 开关在互联页「使用主机的能力」区，随本机是不是互联 client 显隐；运行时读同一个判据
+      // （[kInterconnectClientApplicability]）：互联关着 / 没有已配对的 host 时存着的开关不起作用。
+      if (!kInterconnectClientApplicability.effective<bool>(
+        await loadSyncApplicabilityInputs(_repo),
+        stored: await _repo.isLeaderboardFollowPairedLoginEnabled(),
+        inert: false,
+      )) {
+        return null;
+      }
       if (!await _service.canFollowPairedLogin()) return null;
       // 没有已启用的配对对端：不算失败，也不退避（只读了本地配置）。
       if (!(await _repo.getFushiClientUrls()).any(
@@ -126,6 +138,10 @@ class LeaderboardPairedLogin {
         return null;
       }
       return await _attempt();
+    } on NativeLibraryUnavailableError {
+      // 签名身份（`LeaderboardIdentity`）走原生 p256，加载失败是硬依赖缺失，原样上抛，不记成一次
+      // 「配对登录失败」再退避（BUG-5822）。其余兜底待收窄成 `on Exception`（BUG-5816）。
+      rethrow;
     } catch (e, st) {
       ErrorLogService.instance.log('LeaderboardPairedLogin', e, st);
       _backoff(
@@ -150,6 +166,8 @@ class LeaderboardPairedLogin {
           // host 还要再打一次排行榜服务（自身 30 秒超时）。
           timeout: const Duration(seconds: 45),
           authErrorMessage: 'Paired device login rejected',
+          // host 替本机向排行榜服务签发登录：不重发。
+          idempotent: false,
           onRejectedResponse: (int status, Map<String, dynamic>? json) {
             final Object? code = json?['error'];
             rejections.add(code is String ? code : 'http_$status');

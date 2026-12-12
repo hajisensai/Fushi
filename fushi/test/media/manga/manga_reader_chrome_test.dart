@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/manga/reader/manga_fushi_page.dart'
+import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart'
     show mangaSelectionRectFromPayload;
 import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';

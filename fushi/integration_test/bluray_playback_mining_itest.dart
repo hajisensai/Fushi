@@ -49,11 +49,11 @@ void main() {
         ]) {
       expect(File(path).existsSync(), isTrue);
       final String uid = 'video/itest-bluray-$name';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value(uid),
           title: Value(name),
-          videoPath: Value(path),
+          videoPath: Value(rootRegistry.toStored(path)),
         ),
       );
       unawaited(

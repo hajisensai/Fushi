@@ -7,7 +7,7 @@
 /// - 每轮用全新的临时缓存（冷启动，不吃上一轮的结果）。
 ///
 /// 用法（在 packages/fushi_engine 下）：
-///   dart run tool/bench/tts_multivoice_bench.dart --text <utf8 文本> \
+///   dart tool/bench/tts_multivoice_bench.dart --text <utf8 文本> \
 ///     [--sentences 100] [--concurrency 1,2,3] [--speeds 2,3,4] \
 ///     [--narrator ja-JP-NanamiNeural] [--voices ja-JP-KeitaNeural,ja-JP-AoiNeural]
 ///

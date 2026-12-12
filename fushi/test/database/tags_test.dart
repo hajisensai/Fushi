@@ -27,7 +27,7 @@ Future<String> _insertBook(FushiDatabase db, String title) async {
       bookKey: title,
       title: title,
       epubPath: '/tmp/$title.epub',
-      extractDir: '/tmp/$title',
+      extractDir: rootRegistry.toStored('/tmp/$title'),
       chapterCount: 1,
       chaptersJson: '[]',
       importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -161,7 +161,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt/1',
           title: 'Audiobook',
-          srtPath: '/tmp/a.srt',
+          srtPath: rootRegistry.toStored('/tmp/a.srt'),
           importedAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
@@ -172,7 +172,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value('video/1'),
           title: const Value('Video'),
-          videoPath: const Value('/abs/v.mp4'),
+          videoPath: Value(rootRegistry.toStored('/abs/v.mp4')),
         ),
       );
       await db.addTagToVideoBook('video/1', tagId);

@@ -231,8 +231,39 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-fn is_ruby_annotation(tag: &str) -> bool {
+/// ruby 注释：振假名 `rt`、括号 `rp`、注释容器 `rtc`。[is_non_body_text] 的一类；ruby 读音轨
+/// 另要分辨它（[plain_text] 从 `rt` 收读音）。
+pub(super) fn is_ruby_annotation(tag: &str) -> bool {
     tag == "rt" || tag == "rp" || tag == "rtc"
+}
+
+/// 从不渲染的元素：HTML 规范 UA 样式表里 `display: none` 的带文字元素（`script` / `style` /
+/// `template` / `title` / `noembed` / `noframes` / `datalist`），加上脚本开着时的 `noscript`
+/// （WebView 一律开脚本，[super::html5lib] 也按开脚本把它解析成原始文本）。清洗链不按标签
+/// 白名单删元素，body 里的这些元素会原样进 DOM。JS 侧对应 `selection.js` 的
+/// `unrenderedSelector`。
+pub(super) fn is_unrendered(tag: &str) -> bool {
+    matches!(
+        tag,
+        "script"
+            | "style"
+            | "noscript"
+            | "template"
+            | "title"
+            | "noembed"
+            | "noframes"
+            | "datalist"
+    )
+}
+
+/// 这个元素的子树**不算正文**——「哪些文本算正文」的唯一判据：ruby 注释
+/// （[is_ruby_annotation]）与从不渲染的元素（[is_unrendered]，它们的文字不显示）。章节纯文本（[plain_text]：有声书匹配器的 `EpubSection.text`、
+/// 学习字数、TTS）、目录锚点偏移、插图位置、全书搜索文本与章节坐标映射表的文本节点序列
+/// （[reader_text_nodes]）都只问它；JS 侧逐字对应 `fushi/assets/reader_engine/selection.js`
+/// 的 `isNonBodyText`（`nonBodyTextSelector`）。两边差一个标签，映射表就与 DOM、匹配器口径
+/// 失步。
+pub(super) fn is_non_body_text(tag: &str) -> bool {
+    is_ruby_annotation(tag) || is_unrendered(tag)
 }
 
 /// `EpubBook.backgroundImageUrlPattern`：
@@ -373,8 +404,8 @@ impl<'a> Walker<'a> {
             }
         }
         let tag = tree.name(i).unwrap_or("");
-        if is_ruby_annotation(tag) {
-            if tag == "rp" {
+        if is_non_body_text(tag) {
+            if !is_ruby_annotation(tag) || tag == "rp" {
                 return;
             }
             if let Some(reading) = self.reading.as_mut() {
@@ -505,7 +536,7 @@ fn anchor_offsets(tree: &Tree, body: Option<usize>, wanted: &[Vec<u16>]) -> Vec<
                 return;
             }
             Kind::Element { name, .. } => {
-                if is_ruby_annotation(name) {
+                if is_non_body_text(name) {
                     return;
                 }
                 let id = utf16(tree.id(i));
@@ -627,7 +658,7 @@ fn shares_block_with_text(tree: &Tree, element: usize) -> bool {
             Kind::Text(t) => return !trim(t).is_empty(),
             Kind::Element { name, .. } if i != block => {
                 let tag = lower(name);
-                if is_ruby_annotation(&tag) || IMAGE_BLOCK_TAGS.contains(&tag.as_str()) {
+                if is_non_body_text(&tag) || IMAGE_BLOCK_TAGS.contains(&tag.as_str()) {
                     return false;
                 }
             }
@@ -665,7 +696,7 @@ fn scan_images(tree: &Tree, body: Option<usize>) -> ImageScan {
             }
             Kind::Element { name, .. } => {
                 let tag = lower(name);
-                if is_ruby_annotation(&tag) {
+                if is_non_body_text(&tag) {
                     return;
                 }
                 let id = tree.id(i);
@@ -758,24 +789,47 @@ pub mod flags {
     pub const IMAGES: u32 = 8;
     /// 整份文档的图片引用（纯图片章判定用）。
     pub const IMAGE_REFS: u32 = 16;
-    /// 全书搜索用的原始文本：body 内文本节点按文档序直接拼接，只跳过 `rt` / `rp`
-    /// 子树（`rtc` 本身的文字保留），不折叠空白——与 JS TreeWalker 同一坐标系。
+    /// 全书搜索用的原始文本：[reader_text_nodes] 序列直接拼接（跳过非正文子树，见
+    /// [is_non_body_text]），不折叠空白——与 JS TreeWalker 同一坐标系。
     pub const SEARCH_TEXT: u32 = 32;
 }
 
-fn search_text(tree: &Tree, i: usize, out: &mut Vec<u16>) {
-    match &tree.nodes[i].kind {
-        Kind::Text(t) => out.extend_from_slice(t),
-        Kind::Element { name, .. } => {
-            if name == "rt" || name == "rp" {
-                return;
+/// 阅读器 DOM 的文本节点序列：`document.body` 下的文本节点按文档序，跳过非正文子树
+/// （[is_non_body_text]：ruby 注释与 `script` / `style` 等从不渲染的元素）。这是 JS 引擎 `createWalker`
+/// （`isNonBodyText`）
+/// 走的同一个序列，全书搜索文本（[flags::SEARCH_TEXT]）与章节坐标映射表
+/// （[super::text_map]）都只从这里取，不各写一份遍历规则。
+///
+/// 显式栈：畸形输入可以嵌套很深，这里不递归。
+fn reader_text_nodes(tree: &Tree, body: Option<usize>) -> Vec<&[u16]> {
+    let mut out: Vec<&[u16]> = Vec::new();
+    let Some(body) = body else {
+        return out;
+    };
+    let mut stack: Vec<usize> = vec![body];
+    while let Some(i) = stack.pop() {
+        match &tree.nodes[i].kind {
+            Kind::Text(t) => out.push(t.as_slice()),
+            Kind::Element { name, .. } => {
+                if is_non_body_text(name) {
+                    continue;
+                }
+                stack.extend(tree.nodes[i].children.iter().rev().copied());
             }
-            for &c in &tree.nodes[i].children {
-                search_text(tree, c, out);
-            }
+            Kind::Document => stack.extend(tree.nodes[i].children.iter().rev().copied()),
+            Kind::Other => {}
         }
-        _ => {}
     }
+    out
+}
+
+/// 解析 [html]，返回 [reader_text_nodes] 序列（[super::text_map] 用）。
+pub(super) fn parse_reader_text_nodes(html: &str) -> Result<Vec<Vec<u16>>, html5lib::ParseFailure> {
+    let tree = Tree::parse(html)?;
+    Ok(reader_text_nodes(&tree, tree.body())
+        .into_iter()
+        .map(<[u16]>::to_vec)
+        .collect())
 }
 
 struct Out(Vec<u16>);
@@ -819,17 +873,18 @@ pub unsafe extern "C" fn ffc_parse_epub_chapter(
     out_ptr: *mut *mut u16,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null()
-        || out_len.is_null()
-        || (html_len > 0 && html.is_null())
-        || (wanted_len > 0 && wanted.is_null())
-    {
-        return status::NULL_ARGUMENT;
-    }
-    if request & flags::RUBY != 0 && request & flags::TEXT == 0 {
-        return status::INVALID_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || (html_len > 0 && html.is_null())
+            || (wanted_len > 0 && wanted.is_null())
+        {
+            return status::NULL_ARGUMENT;
+        }
+        if request & flags::RUBY != 0 && request & flags::TEXT == 0 {
+            return status::INVALID_ARGUMENT;
+        }
+
         let bytes: &[u8] = if html_len == 0 {
             &[]
         } else {
@@ -985,10 +1040,7 @@ fn scan_tree(tree: &Tree, request: u32, wanted: &[Vec<u16>]) -> Vec<u16> {
         }
     }
     if request & flags::SEARCH_TEXT != 0 {
-        let mut text = Vec::new();
-        if let Some(b) = body {
-            search_text(tree, b, &mut text);
-        }
+        let text: Vec<u16> = reader_text_nodes(tree, body).concat();
         out.str(&text);
     }
     out.0
@@ -1087,11 +1139,109 @@ mod tests {
         assert_eq!(&out[..5], &[1, 0, 1, 0, u16::from(b'x')]);
     }
 
+    /// 跨语言共享章节坐标夹具（JS 引擎 install 对账、Dart 映射表测试、这里的两条 Rust 测试读
+    /// 同一份）的唯一 Rust 读法：按 JSON 解析，每例恰好 `body` / `matchableLength` / `name` /
+    /// `studyUnits` 四个字段、类型正确、`name` 不重复，用例数与夹具原文里的 `"name":` 条目数
+    /// 精确相等（cases 之外再藏一组、或某例被解析丢掉都会红，不静默跳过）。
+    struct FixtureCase {
+        body: String,
+        study_units: u32,
+        matchable_length: usize,
+    }
+
+    fn shared_fixture_cases() -> Vec<FixtureCase> {
+        let raw = include_str!("../../../../test/js/fixtures/chapter_text_map_cases.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture is JSON");
+        let entries = fixture["cases"]
+            .as_array()
+            .expect("fixture.cases is an array");
+        let mut cases = Vec::new();
+        let mut names = std::collections::BTreeSet::new();
+        for entry in entries {
+            let obj = entry.as_object().expect("case is an object");
+            let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+            keys.sort_unstable();
+            assert_eq!(
+                keys,
+                ["body", "matchableLength", "name", "studyUnits"],
+                "{entry}"
+            );
+            let name = obj["name"].as_str().expect("name is a string");
+            assert!(names.insert(name.to_string()), "duplicate case {name}");
+            cases.push(FixtureCase {
+                body: obj["body"].as_str().expect("body is a string").to_string(),
+                study_units: u32::try_from(obj["studyUnits"].as_u64().expect("studyUnits"))
+                    .unwrap(),
+                matchable_length: usize::try_from(
+                    obj["matchableLength"].as_u64().expect("matchableLength"),
+                )
+                .unwrap(),
+            });
+        }
+        assert_eq!(cases.len(), raw.matches("\"name\":").count());
+        assert!(!cases.is_empty());
+        cases
+    }
+
+    /// 有声书匹配器在章节纯文本（[plain_text]，即 `EpubSection.text`）上归一化出 fragment 的
+    /// `normCharStart/End`，章节坐标映射表在 [reader_text_nodes] 序列上归一化：两边的可匹配
+    /// 文本必须逐码元相同，否则 `studySpanOfMatchable` 换出来的学习单位区间整体错位。用例取
+    /// 跨语言共享夹具（[shared_fixture_cases]），外加几种只影响纯文本排版的写法。
     #[test]
-    fn template_contents_are_children() {
-        assert_eq!(
-            text("<body><template><p>内</p></template><p>外</p></body>"),
-            "内外"
+    fn plain_text_and_text_map_agree_on_matchable_text() {
+        let mut bodies: Vec<String> = shared_fixture_cases().into_iter().map(|c| c.body).collect();
+        bodies.extend(
+            [
+                "<p>a</p>\n<hr/>\n<p>b</p>",
+                "<div><p>  前  </p><ruby>東<rp>（</rp><rt>とう</rt><rp>）</rp></ruby></div>",
+                "<p><ruby>漢<rtc>注<rt>ちゅう</rt></rtc><rt>かん</rt></ruby>字</p>",
+            ]
+            .map(String::from),
         );
+        for body in &bodies {
+            let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
+            let tree = Tree::parse(&html).unwrap();
+            let pt = plain_text(&tree, tree.body());
+            let mut folded = vec![0u16; pt.text.len()];
+            let n = super::super::fold::fold_utf16(&pt.text, &mut folded, None);
+            folded.truncate(n);
+            let map = super::super::text_map::chapter_text_map(&html).unwrap();
+            assert_eq!(
+                String::from_utf16_lossy(&map.matchable),
+                String::from_utf16_lossy(&folded),
+                "{body}"
+            );
+        }
+    }
+
+    /// 共享夹具里每例的两个总数直接由 Rust 映射表对账（Dart 映射表测试与 JS 引擎 install 对账读
+    /// 同一份）：上面那条只比纯文本与映射表两条 Rust 路径是否一致，[is_non_body_text] 少认 / 多认
+    /// 一个标签时两条路一起变、它照样绿；这里拿夹具的期望值钉住每个标签。
+    #[test]
+    fn text_map_totals_match_shared_fixture() {
+        for case in shared_fixture_cases() {
+            let body = &case.body;
+            let html = format!("<!DOCTYPE html><html><head></head><body>{body}</body></html>");
+            let map = super::super::text_map::chapter_text_map(&html).unwrap();
+            assert_eq!(
+                (map.study_total, map.matchable.len()),
+                (case.study_units, case.matchable_length),
+                "{body}"
+            );
+        }
+    }
+
+    /// 树里 template 的内容仍是它的子节点（`package:html` 的建树方式，不另立 content 片段），
+    /// 但它从不渲染（浏览器把内容放进 `template.content`，正文遍历看不到）：不算正文
+    /// （[is_unrendered]）。
+    #[test]
+    fn template_contents_are_children_but_not_text() {
+        let html = "<body><template><p>内</p></template><p>外</p></body>";
+        let tree = Tree::parse(html).unwrap();
+        let body = tree.body().unwrap();
+        let template = tree.nodes[body].children[0];
+        assert_eq!(tree.name(template), Some("template"));
+        assert!(!tree.nodes[template].children.is_empty());
+        assert_eq!(text(html), "外");
     }
 }

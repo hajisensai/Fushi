@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// 视频库整理命令（app 侧路由见 `fushi/lib/src/ops/ctl_video_organize_routes.dart`）：
 /// 作品明细、手动指定季集、合集分栏、按刮削资料整理文件名、把文件搬到点名的位置。

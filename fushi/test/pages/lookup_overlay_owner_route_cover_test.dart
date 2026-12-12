@@ -6,14 +6,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// BUG-3685（反馈 5yWS2o6U6q）：视频页查词浮层压在之后推入的整页之上。
 ///
@@ -32,10 +39,56 @@ import '../helpers/test_platform_services.dart';
 /// （不跟随路由时页面确实点不动、点击被 barrier 吃掉），第二条钉死修复后的行为；最后一组
 /// 源码守卫钉视频页的三处接线（这些在 widget 层跑不到：需要真 media_kit 播放器）。
 class _CoverTestAppModel extends AppModel {
-  _CoverTestAppModel() : super(testPlatformServices());
+  _CoverTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    themeNotifier = _CoverTestAppModelTheme();
+  }
 
   @override
   int get maximumTerms => 10;
+
+  @override
+  List<String> get enabledAudioSources => const <String>[];
+
+  @override
+  void addToDictionaryHistory({required DictionarySearchResult result}) {}
+
+  @override
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
+
+  @override
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
+    bool useCache = true,
+    bool allowRemoteLookup = true,
+  }) async {
+    return DictionarySearchResult(
+      searchTerm: query.rawTerm,
+      entries: <DictionaryEntry>[
+        DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
+      ],
+    );
+  }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _CoverTestAppModelPrefs
+            ? prefsRepo
+            : _CoverTestAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_CoverTestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _CoverTestAppModelPrefs extends PreferencesRepository {
+  _CoverTestAppModelPrefs(super.base) : super.sharing();
 
   @override
   double get popupMaxWidth => 360;
@@ -48,37 +101,12 @@ class _CoverTestAppModel extends AppModel {
 
   @override
   bool get popupBottomDocked => false;
+}
 
+/// [_CoverTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _CoverTestAppModelTheme extends Fake implements ThemeNotifier {
   @override
   double get appUiScale => 1.0;
-
-  @override
-  List<String> get enabledAudioSources => const <String>[];
-
-  @override
-  void addToDictionaryHistory({required DictionarySearchResult result}) {}
-
-  @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
-
-  @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
-    bool useCache = true,
-    bool allowRemoteLookup = true,
-  }) async {
-    return DictionarySearchResult(
-      searchTerm: searchTerm,
-      entries: <DictionaryEntry>[
-        DictionaryEntry(word: '語', reading: 'ご', meaning: 'word'),
-      ],
-    );
-  }
 }
 
 const Key _kBarrierKey = ValueKey<String>('cover_test_barrier');
@@ -97,6 +125,14 @@ class _CoverHostPage extends ConsumerStatefulWidget {
 
 class _CoverHostPageState extends ConsumerState<_CoverHostPage>
     with DictionaryPageMixin {
+  // 测试宿主不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  // 测试宿主不因查词暂停播放，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
+
   final DictionaryPopupController controller = DictionaryPopupController(
     lowMemory: false,
   );
@@ -219,10 +255,12 @@ Future<_CoverHostPageState> _pumpHost(
   required bool followRoute,
 }) async {
   final GlobalKey<_CoverHostPageState> key = GlobalKey<_CoverHostPageState>();
+  final _CoverTestAppModel hostApp = _CoverTestAppModel();
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
     ProviderScope(
       overrides: <Override>[
-        appProvider.overrideWith((Ref ref) => _CoverTestAppModel()),
+        appProvider.overrideWith((Ref ref) => hostApp),
         ...popupMiningTargetTestOverrides(),
       ],
       child: TranslationProvider(
@@ -266,6 +304,8 @@ Future<void> _pushFeedbackLikePage(
 }
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
 
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -333,7 +373,15 @@ void main() {
       final String body = src.substring(at, src.indexOf('}', at));
       expect(body, contains('_videoFullscreenActive'));
       expect(body, contains('_videoFullscreenRoute'));
-      expect(body, contains('ModalRoute.of(context)'));
+      // 本页路由在 didChangeDependencies 缓存（失活帧里不往上找祖先），getter 只读缓存。
+      expect(body, contains('_ownerRoute'));
+      expect(body, isNot(contains('ModalRoute.of(context)')));
+      final int deps = src.indexOf('void didChangeDependencies()');
+      expect(deps, greaterThan(0));
+      expect(
+        src.substring(deps, src.indexOf('\n  }\n', deps)),
+        contains('_ownerRoute = ModalRoute.of(context);'),
+      );
     });
 
     test('窗口与全屏两条路由里都挂了栈顶探针', () {
@@ -351,7 +399,9 @@ void main() {
         'if (lookupOwnerRouteCovered) return 0;',
         at,
       );
-      final int pause = src.indexOf('controller.pause()', at);
+      // 查词暂停 = 在本页的 PlaybackHoldSet 里按住（H6）。
+      final int pause = src.indexOf('_pauseForLookup(', at);
+      expect(pause, greaterThan(at));
       final int push = src.indexOf('pushNestedPopup(', at);
       expect(gate, greaterThan(at));
       expect(gate, lessThan(pause), reason: '门控必须在暂停之前');
@@ -370,9 +420,18 @@ void main() {
         final String src = File(page).readAsStringSync();
         final int at = src.indexOf('get lookupOwnerRoute');
         expect(at, greaterThan(0), reason: '必须覆写 lookupOwnerRoute');
+        // 本页路由在 didChangeDependencies（element 仍 active）里取进 _ownerRoute：浮层在
+        // 自己的 build 里读 lookupOwnerRoute，那时本页可能已失活，不能再从本页 context 往上找。
         expect(
           src.substring(at, src.indexOf(';', at)),
-          contains('ModalRoute.of(context)'),
+          contains('_ownerRoute'),
+        );
+        final int deps = src.indexOf('void didChangeDependencies() {');
+        expect(deps, greaterThan(0));
+        expect(
+          src.substring(deps, src.indexOf('\n  }', deps)),
+          contains('_ownerRoute = ModalRoute.of(context);'),
+          reason: '本页路由必须在 didChangeDependencies 里取',
         );
         final int build = src.indexOf('Widget build(BuildContext context) {');
         expect(build, greaterThan(0));

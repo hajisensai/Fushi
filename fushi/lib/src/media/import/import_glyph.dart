@@ -8,40 +8,9 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-
-/// glyph 的形状：MD3 按 [seed] 哈希挑一个 M3E 多边形（同 seed 恒同形）；Apple
-/// 是圆角方块（与发现页来源块同一套语言）。
-ShapeBorder importGlyphShape(
-  BuildContext context,
-  String seed,
-  double size, {
-  BorderSide side = BorderSide.none,
-}) {
-  if (isGlassDesign(context)) {
-    return RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(size * 0.3),
-      side: side,
-    );
-  }
-  return MaterialShapeBorder(
-    side: side,
-    shape: switch (fushiTitleHash(seed) % 8) {
-      0 => MaterialShapes.cookie4Sided,
-      1 => MaterialShapes.cookie6Sided,
-      2 => MaterialShapes.cookie9Sided,
-      3 => MaterialShapes.clover4Leaf,
-      4 => MaterialShapes.pentagon,
-      5 => MaterialShapes.sunny,
-      6 => MaterialShapes.gem,
-      _ => MaterialShapes.softBurst,
-    },
-  );
-}
 
 /// 块内的多边形 glyph：底是块的前景色，图标是块的底色（稿 `.glyph`）。纯装饰，
 /// 不进语义树（名称在旁边另有一份）。
@@ -116,7 +85,7 @@ class _ImportGlyphState extends State<ImportGlyph>
       child: DecoratedBox(
         decoration: ShapeDecoration(
           color: widget.colors.onContainer,
-          shape: importGlyphShape(context, widget.seed, size),
+          shape: fushiSeededGlyphShape(context, widget.seed, size),
         ),
         child: Center(
           child: FushiIcon(

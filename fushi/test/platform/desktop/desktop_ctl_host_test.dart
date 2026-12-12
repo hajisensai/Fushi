@@ -18,6 +18,18 @@ void main() {
       expect(classify('fushi://lookup?word=猫').kind, CtlOpenKind.lookup);
     });
 
+    test('其余 fushi:// 链接走统一分类，与 argv / 单实例转交认同一组', () {
+      expect(
+        classify(
+          'fushi://subtitles/generate?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dabc',
+        ).kind,
+        CtlOpenKind.link,
+      );
+      expect(classify('fushi://leaderboard/user/abc').kind, CtlOpenKind.link);
+      expect(classify('fushi://source?v=1').kind, CtlOpenKind.sourceUrl);
+      expect(classify('fushi://unknown/x').accepted, isFalse);
+    });
+
     test('存在的视频文件', () {
       expect(classify('/v/ep01.mkv').kind, CtlOpenKind.video);
     });

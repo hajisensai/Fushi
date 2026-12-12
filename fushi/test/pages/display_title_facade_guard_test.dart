@@ -49,9 +49,6 @@ void main() {
   final String chromePart = read(
     'lib/src/pages/implementations/reader_fushi/chrome.part.dart',
   );
-  final String navigationPart = read(
-    'lib/src/pages/implementations/reader_fushi/navigation.part.dart',
-  );
   final String readerPage = read(
     'lib/src/pages/implementations/reader_fushi_page.dart',
   );
@@ -250,16 +247,17 @@ void main() {
   });
 
   group('身份面反向断言（统计聚合键 / 落库快照恒 raw）', () {
-    test('reader 阅读统计时钟（navigation.part.dart）title 快照恒 raw', () {
+    test('reader 阅读统计时钟（主壳装配 createClock）title 快照恒 raw', () {
       // v92：统计落库走 StudyClock，title 快照在建时钟时取一次（study_segments
       // 按 mediaKey 分组，title 只是回退显示）——仍必须是 raw 书名，禁过门面。
+      // G6：建时钟的工厂由主壳交给 ReaderStudyClockController。
       final String fn = slice(
-        navigationPart,
-        'StudyClock _ensureStudyClock()',
-        'Future<void> _flushReadingStats()',
-        where: '_ensureStudyClock',
+        readerPage,
+        'createClock: () => StudyClock(',
+        'startMode:',
+        where: 'createClock',
       );
-      expect(fn, contains('title: _book?.title ?? widget.bookKey,'));
+      expect(fn, contains('title: _session.book?.title ?? widget.bookKey,'));
       expect(fn, contains('mediaKey: widget.bookKey,'));
       expect(
         fn,
@@ -275,7 +273,7 @@ void main() {
         'Future<void> _recordMinedSentence(',
         where: '_recordMined',
       );
-      expect(fn, contains("title: _book?.title ?? '',"));
+      expect(fn, contains("title: _session.book?.title ?? '',"));
       expect(
         fn,
         isNot(contains('displayTitleFor')),
@@ -295,7 +293,7 @@ void main() {
         'Future<String?> _prepareSentenceAudioCuesJson()',
         where: '_recordMinedSentence',
       );
-      expect(fn, contains('documentTitle: _book?.title,'));
+      expect(fn, contains('documentTitle: _session.book?.title,'));
       expect(
         fn,
         isNot(contains('documentTitle: context.documentTitle')),
@@ -304,14 +302,14 @@ void main() {
     });
 
     test('收藏句落库快照（chrome.part.dart）bookTitle 恒 raw', () {
-      expect(chromePart, contains('bookTitle: _book!.title,'));
+      expect(chromePart, contains('bookTitle: _session.book!.title,'));
       expect(chromePart, isNot(contains('displayTitleFor')));
     });
 
     test('查词计数身份（reader_fushi_page.dart lookupBookIdentity）恒 raw', () {
       expect(
         readerPage,
-        contains('(bookKey: widget.bookKey, title: _book?.title);'),
+        contains('(bookKey: widget.bookKey, title: _session.book?.title);'),
       );
     });
   });

@@ -93,8 +93,8 @@ void main() {
       endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
     );
     final GalAttachedTextController attachedText = GalAttachedTextController(
-      preferenceReader: (_) => null,
-      preferenceWriter: (_, __) async {},
+      profileReader: (_) => null,
+      profileWriter: (_, __) async {},
       surfacePort: _RiskPendingSurfacePort(),
     );
     addTearDown(() async {
@@ -185,8 +185,8 @@ void main() {
         endpointStatusLoader: () => const <TexthookerEndpointStatus>[],
       );
       final GalAttachedTextController attachedText = GalAttachedTextController(
-        preferenceReader: (_) => null,
-        preferenceWriter: (_, __) async {},
+        profileReader: (_) => null,
+        profileWriter: (_, __) async {},
         surfacePort: _RiskPendingSurfacePort(),
       );
       final _RecordingNavigatorObserver observer =

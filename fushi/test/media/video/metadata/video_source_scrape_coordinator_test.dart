@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
+import 'package:fushi_engine/media/video/media_image_user_store.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
@@ -57,7 +58,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: const Value<String>('Same title'),
-            videoPath: Value<String>(video.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
             sourceId: Value<int?>(sourceId),
           ),
         );
@@ -235,7 +236,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('e1'),
         title: const Value<String>('Show S01E01'),
-        videoPath: Value<String>(episode1.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(episode1.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -243,7 +244,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('ncop'),
         title: const Value<String>('Show NCOP'),
-        videoPath: Value<String>(ncop.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(ncop.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -251,7 +252,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('e2'),
         title: const Value<String>('Show S01E02'),
-        videoPath: Value<String>(episode2.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(episode2.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -672,7 +673,9 @@ void main() {
         provider: VideoMetadataProviderKind.anidb,
       );
       final VideoBookRow book = (await db.getVideoBookByBookUid('movie-book'))!;
-      final File nfo = File(p.setExtension(book.videoPath, '.nfo'));
+      final File nfo = File(
+        p.setExtension(rootRegistry.localPathOrEmpty(book.videoPath), '.nfo'),
+      );
       await nfo.writeAsString('''
 <movie>
   <title>Movie</title>
@@ -926,7 +929,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('year-boundary-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -986,7 +989,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>('himouto-${index + 8}'),
           title: Value<String>(p.basenameWithoutExtension(names[index])),
-          videoPath: Value<String>(video.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1064,7 +1067,7 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>(p.basenameWithoutExtension(video.path)),
-          videoPath: Value<String>(video.path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -1083,7 +1086,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('re0-pv-1'),
         title: Value<String>(p.basenameWithoutExtension(pv.path)),
-        videoPath: Value<String>(pv.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(pv.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -1162,8 +1165,10 @@ void main() {
         VideoBooksCompanion(
           bookUid: Value<String>(uid),
           title: Value<String>('Unknown Show E$number'),
-          videoPath: Value<String>(
-            p.join(seasonDir.path, 'Unknown Show S01E0$number.mkv'),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(
+              p.join(seasonDir.path, 'Unknown Show S01E0$number.mkv'),
+            ),
           ),
           sourceId: Value<int?>(sourceId),
         ),
@@ -1301,6 +1306,92 @@ void main() {
     );
   });
 
+  // v187 段 8 来源锁：用户在「横幅…」里给作品选的横幅（media_images.user_chosen）不被
+  // 重刮覆盖；移除（解锁）后下一次刮削照常写回刮削背景。
+  test('重刮保留用户选的横幅；移除后重刮写回刮削背景', () async {
+    final Future<void> Function(File) hostEvict = evictImageCacheForFile;
+    evictImageCacheForFile = (File _) async {};
+    addTearDown(() => evictImageCacheForFile = hostEvict);
+    final SourceLibraryRow source = await _createMovieSource(
+      db,
+      root,
+      provider: VideoMetadataProviderKind.anidb,
+    );
+    await db.upsertVideoSourceScrapeSettings(
+      VideoSourceScrapeSettingsCompanion.insert(
+        sourceId: Value<int>(source.id),
+        providerOverride: const Value<String?>('anidb'),
+        writeNfo: const Value<bool>(false),
+        writeImages: const Value<bool>(true),
+        // 覆盖策略：每次重刮都真的写回图组（默认「只补缺失」第二次起整组跳过，
+        // 锁就没被走到）。
+        imagePolicy: const Value<String>('overwrite'),
+        fanartEnabled: const Value<bool>(false),
+        updatedAt: 2,
+      ),
+    );
+    VideoSourceScrapeCoordinator coordinator() => VideoSourceScrapeCoordinator(
+      primaryProvider: VideoMetadataProviderKind.anidb,
+      database: db,
+      config: const VideoSourceScrapeGlobalConfig(),
+      registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
+        _ImageAniDbProvider(),
+        _TwoBackdropTmdbProvider(),
+      ]),
+      assetDownloader: _RecordingAssetDownloader(),
+    );
+    Future<void> scrape() async {
+      final SourceScrapeReport report = await coordinator().scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+      expect(report.succeededWorks, 1, reason: '${report.errors}');
+    }
+
+    Future<List<MediaImageRow>> backdrops() async => <MediaImageRow>[
+      for (final MediaImageRow row in await db.getMediaImagesForBook(
+        'movie-book',
+      ))
+        if (row.kind == MediaImageKind.backdrop.dbValue) row,
+    ];
+
+    // 先刮一次：刮削背景落进附加图组（对照：没有锁时刮削确实会写这一种）。
+    await scrape();
+    expect((await backdrops()).single.userChosen, isFalse);
+
+    final Directory userDir = Directory(p.join(root.path, 'user_images'));
+    final MediaImageUserStore store = MediaImageUserStore(
+      db,
+      videosDirectory: userDir,
+      collectionsDirectory: userDir,
+    );
+    final File pick = File(p.join(root.path, 'pick.gif'))
+      ..writeAsBytesSync(<int>[
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0, 0, 0, 0x3B, //
+      ]);
+    const MediaImageOwner movie = MediaImageOwner.book('movie-book');
+    final String dest = await store.setUserImageFromFile(
+      movie,
+      MediaImageKind.backdrop,
+      pick,
+      sourceUrl: 'https://images.test/user-pick.jpg',
+    );
+
+    await scrape();
+    final MediaImageRow kept = (await backdrops()).single;
+    expect(rootRegistry.localPathOrEmpty(kept.path), dest);
+    expect(kept.userChosen, isTrue);
+    expect(kept.sourceUrl, 'https://images.test/user-pick.jpg');
+    expect(File(dest).existsSync(), isTrue);
+
+    await store.clearUserImage(movie, MediaImageKind.backdrop);
+    await scrape();
+    final MediaImageRow rescraped = (await backdrops()).single;
+    expect(rescraped.userChosen, isFalse);
+    expect(rootRegistry.localPathOrEmpty(rescraped.path), isNot(dest));
+  });
+
   // 拍板台 gtpgyff3l7-oneshot-scrape 方案 b：「仅此一次」导入扫完删掉临时来源行后，
   // 视频的 sourceId 归 NULL。它们走与来源视频同一条刮削链：计划器出单元、协调器
   // 写 NFO，运行记录与 sidecar 记账的 source_id 记 NULL（不写不存在的来源 id）。
@@ -1313,7 +1404,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('loose-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
     final VideoSourceScrapeCoordinator coordinator =
@@ -1338,7 +1429,9 @@ void main() {
     expect(await File(nfo).exists(), isTrue, reason: '${report.warnings}');
     expect(await File(nfo).readAsString(), contains('主源电影'));
     final VideoSidecarArtifactRow? artifact = await db
-        .getVideoSidecarArtifactByPath(p.normalize(p.absolute(nfo)));
+        .getVideoSidecarArtifactByPath(
+          rootRegistry.toStored(p.normalize(p.absolute(nfo))),
+        );
     expect(artifact, isNotNull);
     expect(artifact!.sourceId, isNull);
     final List<VideoSourceScrapeRunRow> runs = await db
@@ -1359,7 +1452,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('loose-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       ),
     );
     final VideoSourceScrapeCoordinator coordinator =
@@ -1434,7 +1527,7 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>(uid),
             title: Value<String>(p.basenameWithoutExtension(file.path)),
-            videoPath: Value<String>(file.path),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
           ),
         );
       }
@@ -1510,7 +1603,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('temp-movie'),
         title: const Value<String>('Movie'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
         sourceId: Value<int?>(tempId),
       ),
     );
@@ -1607,7 +1700,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value<String>('liz'),
         title: const Value<String>('Liz'),
-        videoPath: Value<String>(video.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );
@@ -1654,7 +1747,12 @@ void main() {
     final SourceScrapeReport wrong = await bindTo('1');
     expect(wrong.succeededWorks, 1, reason: '${wrong.errors}');
     expect(await poster.readAsString(), 'IMG https://images.test/1.jpg');
-    expect((await db.getVideoBookByBookUid('liz'))?.coverPath, poster.path);
+    expect(
+      rootRegistry.resolveNullable(
+        (await db.getVideoBookByBookUid('liz'))?.coverPath,
+      ),
+      poster.path,
+    );
     expect(evicted, isEmpty, reason: '首次写入没有旧解码可清');
     // 用户手改过的 NFO：不是 Fushi 未改动的生成物，换身份也不能动它。
     await nfo.writeAsString('<movie><title>my notes</title></movie>');
@@ -1668,7 +1766,12 @@ void main() {
       reason: '旧身份写下的 poster 必须被换掉，否则库页封面永远是错的那张',
     );
     expect(evicted, contains(poster.path));
-    expect((await db.getVideoBookByBookUid('liz'))?.coverPath, poster.path);
+    expect(
+      rootRegistry.resolveNullable(
+        (await db.getVideoBookByBookUid('liz'))?.coverPath,
+      ),
+      poster.path,
+    );
     expect(await nfo.readAsString(), '<movie><title>my notes</title></movie>');
     expect(fixed.protectedArtifacts, 1);
   });
@@ -2450,6 +2553,353 @@ void main() {
       expect(report.pendingConfirmations, 1);
     });
   });
+
+  group('0-based 分集对齐（[00]..[11] <-> 1..12）', () {
+    test('0-based OAD [00]..[11] 自动对齐 TMDB 1..12 并同步写库、NFO、标题与字幕通知', () async {
+      final Directory oadDir = Directory(
+        p.join(
+          root.path,
+          'kiss×sis OAD (2008)',
+          '[VCB-Studio] kiss×sis OAD [1080p]',
+        ),
+      );
+      await oadDir.create(recursive: true);
+
+      final int sourceId = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'OAD source',
+          mediaKind: 'video',
+          rootPath: root.path,
+          createdAt: 1,
+        ),
+      );
+      final int collectionId = await db.createMediaCollection(
+        '[VCB-Studio] kiss×sis OAD [1080p]',
+        collectionType: 'playlist',
+      );
+      final List<String> bookUids = <String>[];
+      for (int i = 0; i < 12; i++) {
+        final String idx = i.toString().padLeft(2, '0');
+        final String stem = '[VCB-Studio] kiss×sis OAD [$idx][1080p]';
+        final File video = File(p.join(oadDir.path, '$stem.mkv'));
+        await video.writeAsBytes(const <int>[0]);
+        final String uid = 'video/$stem';
+        bookUids.add(uid);
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(uid),
+            title: Value<String>(stem),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
+            sourceId: Value<int?>(sourceId),
+          ),
+        );
+        await db.addToCollection(collectionId, MediaKind.video, uid);
+      }
+      await db.upsertVideoSourceScrapeSettings(
+        VideoSourceScrapeSettingsCompanion.insert(
+          sourceId: Value<int>(sourceId),
+          providerOverride: const Value<String?>('tmdb'),
+          writeNfo: const Value<bool>(true),
+          writeImages: const Value<bool>(false),
+          fanartEnabled: const Value<bool>(false),
+          updatedAt: 1,
+        ),
+      );
+
+      final List<VideoScrapedWorkNotice> notices = <VideoScrapedWorkNotice>[];
+      final VideoSourceScrapeCoordinator coordinator =
+          VideoSourceScrapeCoordinator(
+            primaryProvider: VideoMetadataProviderKind.tmdb,
+            database: db,
+            config: const VideoSourceScrapeGlobalConfig(),
+            registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
+              _ZeroBasedOadTmdbProvider(),
+            ]),
+            onWorkScraped: (VideoScrapedWorkNotice notice) async {
+              notices.add(notice);
+            },
+          );
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final SourceScrapeReport report = await coordinator.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+
+      expect(
+        report.succeededWorks,
+        1,
+        reason: report.errors
+            .map((SourceScrapeIssue issue) => issue.message)
+            .join('\n'),
+      );
+      final VideoMetadataWorkRow? work = await db
+          .getVideoMetadataWorkByCollection(collectionId);
+      expect(work, isNotNull);
+      final VideoMetadataSeasonRow season1 = (await db.getVideoMetadataSeasons(
+        work!.id,
+      )).singleWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 1);
+      final List<VideoMetadataEpisodeRow> episodes = await db
+          .getVideoMetadataEpisodes(season1.id);
+      expect(episodes, hasLength(12));
+      for (int i = 0; i < 12; i++) {
+        expect(episodes[i].episodeNumber, i + 1);
+        expect(episodes[i].bookUid, bookUids[i]);
+        final VideoBookRow? book = await db.getVideoBookByBookUid(bookUids[i]);
+        expect(book?.title, '第$i話OADタイトル');
+        final VideoScrapeMetaRow? meta = await db.getVideoScrapeMeta(
+          bookUids[i],
+        );
+        expect(meta?.episodeNumber, i + 1);
+        expect(meta?.title, '第$i話OADタイトル');
+      }
+
+      final String nfo00 = await File(
+        p.join(oadDir.path, '[VCB-Studio] kiss×sis OAD [00][1080p].nfo'),
+      ).readAsString();
+      final String nfo11 = await File(
+        p.join(oadDir.path, '[VCB-Studio] kiss×sis OAD [11][1080p].nfo'),
+      ).readAsString();
+      expect(nfo00, contains('<episode>1</episode>'));
+      expect(nfo00, contains('第0話OADタイトル'));
+      expect(nfo11, contains('<episode>12</episode>'));
+      expect(nfo11, contains('第11話OADタイトル'));
+
+      expect(notices, hasLength(1));
+      expect(notices.single.episodeOverrides, <String, (int, int)>{
+        for (int i = 0; i < 12; i++) bookUids[i]: (1, i + 1),
+      });
+    });
+
+    test('已存在旧错位绑定（1..11 -> [01]..[11]，12 -> null）时指定身份重刮可全部纠偏', () async {
+      final Directory oadDir = Directory(
+        p.join(
+          root.path,
+          'kiss×sis (2010)',
+          '[VCB-Studio] kiss×sis OAD [1080p]',
+        ),
+      );
+      await oadDir.create(recursive: true);
+
+      final int sourceId = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'OAD rescrape source',
+          mediaKind: 'video',
+          rootPath: root.path,
+          createdAt: 1,
+        ),
+      );
+      final int collectionId = await db.createMediaCollection(
+        '[VCB-Studio] kiss×sis OAD [1080p]',
+        collectionType: 'playlist',
+      );
+      final List<String> bookUids = <String>[];
+      for (int i = 0; i < 12; i++) {
+        final String idx = i.toString().padLeft(2, '0');
+        final String stem = '[VCB-Studio] kiss×sis OAD [$idx][1080p]';
+        final File video = File(p.join(oadDir.path, '$stem.mkv'));
+        await video.writeAsBytes(const <int>[0]);
+        final String uid = 'video/$stem';
+        bookUids.add(uid);
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(uid),
+            title: Value<String>(i == 0 ? stem : '第${i - 1}話OADタイトル'),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
+            sourceId: Value<int?>(sourceId),
+          ),
+        );
+        await db.addToCollection(collectionId, MediaKind.video, uid);
+        if (i >= 1) {
+          await db.upsertVideoScrapeMeta(
+            VideoScrapeMetaCompanion.insert(
+              bookUid: uid,
+              source: 'tmdb',
+              subjectId: 'ep-${i - 1}',
+              title: '第${i - 1}話OADタイトル',
+              episodeNumber: Value<int?>(i),
+              scrapedAt: DateTime(2026),
+            ),
+          );
+        }
+      }
+      // 预置旧版错误绑定：episode 1..11 错绑在 [01]..[11]，episode 12 悬空。
+      final int workId = await db.upsertVideoMetadataWork(
+        VideoMetadataWorksCompanion.insert(
+          collectionId: Value<int?>(collectionId),
+          mediaType: 'tv',
+          title: 'Kiss×sis OAD',
+          updatedAt: 1,
+        ),
+      );
+      await db.replaceVideoMetadataProviderIdentities(
+        workId: workId,
+        identities: <VideoMetadataProviderIdentitiesCompanion>[
+          VideoMetadataProviderIdentitiesCompanion.insert(
+            identityKey: 'work:$workId:tmdb',
+            provider: 'tmdb',
+            externalId: '253007',
+            isPrimary: const Value<bool>(true),
+            updatedAt: 1,
+          ),
+        ],
+      );
+      await db
+          .replaceVideoMetadataSeasons(workId, <VideoMetadataSeasonsCompanion>[
+            VideoMetadataSeasonsCompanion.insert(
+              workId: workId,
+              seasonNumber: 1,
+              title: const Value<String?>('Season 1'),
+              updatedAt: 1,
+            ),
+          ]);
+      final int oldSeasonId = (await db.getVideoMetadataSeasons(
+        workId,
+      )).single.id;
+      await db.replaceVideoMetadataEpisodes(
+        oldSeasonId,
+        <VideoMetadataEpisodesCompanion>[
+          for (int ep = 1; ep <= 12; ep++)
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: oldSeasonId,
+              bookUid: Value<String?>(ep <= 11 ? bookUids[ep] : null),
+              episodeNumber: ep,
+              title: Value<String?>('第${ep - 1}話OADタイトル'),
+              updatedAt: 1,
+            ),
+        ],
+      );
+      await db.upsertVideoSourceScrapeSettings(
+        VideoSourceScrapeSettingsCompanion.insert(
+          sourceId: Value<int>(sourceId),
+          providerOverride: const Value<String?>('tmdb'),
+          writeNfo: const Value<bool>(true),
+          writeImages: const Value<bool>(false),
+          fanartEnabled: const Value<bool>(false),
+          updatedAt: 1,
+        ),
+      );
+
+      final VideoSourceScrapeCoordinator coordinator =
+          VideoSourceScrapeCoordinator(
+            primaryProvider: VideoMetadataProviderKind.tmdb,
+            database: db,
+            config: const VideoSourceScrapeGlobalConfig(),
+            registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
+              _ZeroBasedOadTmdbProvider(),
+            ]),
+          );
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final SourceScrapeReport report = await coordinator
+          .rescrapeWorkWithLookup(
+            source: source,
+            workTitle: '[VCB-Studio] kiss×sis OAD [1080p]',
+            workStableKey: 'collection:$collectionId',
+            lookup: const VideoMetadataLookup(
+              provider: VideoMetadataProviderKind.tmdb,
+              externalId: '253007',
+              mediaKind: VideoMetadataMediaKind.tv,
+            ),
+            cancellationToken: VideoSourceScrapeCancellationToken(),
+            onProgress: (_) {},
+          );
+
+      expect(report.succeededWorks, 1);
+      final VideoMetadataSeasonRow newSeason1 =
+          (await db.getVideoMetadataSeasons(
+            workId,
+          )).singleWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 1);
+      final List<VideoMetadataEpisodeRow> episodes = await db
+          .getVideoMetadataEpisodes(newSeason1.id);
+      for (int i = 0; i < 12; i++) {
+        expect(episodes[i].episodeNumber, i + 1);
+        expect(episodes[i].bookUid, bookUids[i]);
+        final VideoBookRow? book = await db.getVideoBookByBookUid(bookUids[i]);
+        expect(book?.title, '第$i話OADタイトル');
+      }
+      final String nfo11 = await File(
+        p.join(oadDir.path, '[VCB-Studio] kiss×sis OAD [11][1080p].nfo'),
+      ).readAsString();
+      expect(nfo11, contains('<episode>12</episode>'));
+      expect(nfo11, contains('第11話OADタイトル'));
+    });
+
+    test('13 个文件 [00]..[12] 刮削 12 集正片 + 序章时不会把 [00] 顶替第 1 集', () async {
+      final Directory showDir = Directory(p.join(root.path, 'Witch'));
+      await showDir.create(recursive: true);
+
+      final int sourceId = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'Witch source',
+          mediaKind: 'video',
+          rootPath: root.path,
+          createdAt: 1,
+        ),
+      );
+      final int collectionId = await db.createMediaCollection(
+        'Witch',
+        collectionType: 'playlist',
+      );
+      final List<String> bookUids = <String>[];
+      for (int i = 0; i <= 12; i++) {
+        final String idx = i.toString().padLeft(2, '0');
+        final String stem = 'Witch [$idx]';
+        final File video = File(p.join(showDir.path, '$stem.mkv'));
+        await video.writeAsBytes(const <int>[0]);
+        final String uid = 'video/$stem';
+        bookUids.add(uid);
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value<String>(uid),
+            title: Value<String>(stem),
+            videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
+            sourceId: Value<int?>(sourceId),
+          ),
+        );
+        await db.addToCollection(collectionId, MediaKind.video, uid);
+      }
+      await db.upsertVideoSourceScrapeSettings(
+        VideoSourceScrapeSettingsCompanion.insert(
+          sourceId: Value<int>(sourceId),
+          providerOverride: const Value<String?>('tmdb'),
+          writeNfo: const Value<bool>(false),
+          writeImages: const Value<bool>(false),
+          fanartEnabled: const Value<bool>(false),
+          updatedAt: 1,
+        ),
+      );
+
+      final VideoSourceScrapeCoordinator coordinator =
+          VideoSourceScrapeCoordinator(
+            primaryProvider: VideoMetadataProviderKind.tmdb,
+            database: db,
+            config: const VideoSourceScrapeGlobalConfig(),
+            registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
+              _PrologueWith12EpisodesTmdbProvider(),
+            ]),
+          );
+      final SourceLibraryRow source = (await db.getMediaSourceById(sourceId))!;
+      final SourceScrapeReport report = await coordinator.scrapeSource(
+        source,
+        cancellationToken: VideoSourceScrapeCancellationToken(),
+        onProgress: (_) {},
+      );
+
+      expect(report.succeededWorks, 1);
+      final VideoMetadataWorkRow? work = await db
+          .getVideoMetadataWorkByCollection(collectionId);
+      final VideoMetadataSeasonRow season1 = (await db.getVideoMetadataSeasons(
+        work!.id,
+      )).singleWhere((VideoMetadataSeasonRow s) => s.seasonNumber == 1);
+      final List<VideoMetadataEpisodeRow> episodes = await db
+          .getVideoMetadataEpisodes(season1.id);
+      expect(episodes, hasLength(12));
+      for (int ep = 1; ep <= 12; ep++) {
+        expect(episodes[ep - 1].episodeNumber, ep);
+        expect(episodes[ep - 1].bookUid, bookUids[ep]);
+      }
+    });
+  });
 }
 
 class _FakeAiAdvisor implements AiVideoIdentityAdvisor {
@@ -2498,7 +2948,9 @@ Future<({int collectionId, SourceLibraryRow source})> _createContinuationSource(
     VideoBooksCompanion(
       bookUid: const Value<String>('s2e1'),
       title: const Value<String>('Show S02E01'),
-      videoPath: Value<String>(p.join(seasonDir.path, 'Show S02E01.mkv')),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored(p.join(seasonDir.path, 'Show S02E01.mkv')),
+      ),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -2506,7 +2958,9 @@ Future<({int collectionId, SourceLibraryRow source})> _createContinuationSource(
     VideoBooksCompanion(
       bookUid: const Value<String>('s2e2'),
       title: const Value<String>('Show S02E02'),
-      videoPath: Value<String>(p.join(seasonDir.path, 'Show S02E02.mkv')),
+      videoPath: Value<StoredPath?>(
+        rootRegistry.toStored(p.join(seasonDir.path, 'Show S02E02.mkv')),
+      ),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -2551,7 +3005,7 @@ Future<SourceLibraryRow> _createMovieSource(
     VideoBooksCompanion(
       bookUid: const Value<String>('movie-book'),
       title: const Value<String>('Movie'),
-      videoPath: Value<String>(video.path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
       sourceId: Value<int?>(sourceId),
     ),
   );
@@ -3624,6 +4078,140 @@ class _UrlEchoAssetDownloader extends VideoMetadataAssetDownloader {
         extension: '.jpg',
         contentType: 'image/jpeg',
       );
+
+  @override
+  void close() {}
+}
+
+class _ZeroBasedOadTmdbProvider implements VideoMetadataProvider {
+  @override
+  VideoMetadataProviderKind get providerKind => VideoMetadataProviderKind.tmdb;
+
+  @override
+  bool get isAvailable => true;
+
+  VideoMetadataWork get _work => VideoMetadataWork(
+    provider: providerKind,
+    kind: VideoMetadataMediaKind.tv,
+    title: 'Kiss×sis OAD',
+    year: 2008,
+    episodeCount: 12,
+    ids: const <VideoMetadataId>[
+      VideoMetadataId(type: 'tmdb', value: '253007', isDefault: true),
+    ],
+    seasons: <VideoMetadataSeason>[
+      VideoMetadataSeason(
+        seasonNumber: 1,
+        title: 'シーズン1',
+        episodeCount: 12,
+        episodes: <VideoMetadataEpisode>[
+          for (int ep = 1; ep <= 12; ep++)
+            VideoMetadataEpisode(
+              seasonNumber: 1,
+              episodeNumber: ep,
+              title: '第${ep - 1}話OADタイトル',
+              ids: <VideoMetadataId>[
+                VideoMetadataId(type: 'tmdb', value: 'ep-${ep - 1}'),
+              ],
+            ),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Future<List<VideoMetadataWork>> search(
+    VideoMetadataSearchRequest request,
+  ) async => <VideoMetadataWork>[_work];
+
+  @override
+  Future<VideoMetadataWork?> fetchWork(VideoMetadataLookup lookup) async =>
+      _work;
+
+  @override
+  Future<List<VideoMetadataSeason>> fetchSeasons(
+    VideoMetadataLookup lookup,
+  ) async => _work.seasons;
+
+  @override
+  Future<List<VideoMetadataEpisode>> fetchEpisodes(
+    VideoMetadataLookup lookup, {
+    required int seasonNumber,
+  }) async => seasonNumber == 1
+      ? _work.seasons.single.episodes
+      : const <VideoMetadataEpisode>[];
+
+  @override
+  void close() {}
+}
+
+class _PrologueWith12EpisodesTmdbProvider implements VideoMetadataProvider {
+  @override
+  VideoMetadataProviderKind get providerKind => VideoMetadataProviderKind.tmdb;
+
+  @override
+  bool get isAvailable => true;
+
+  VideoMetadataWork get _work => VideoMetadataWork(
+    provider: providerKind,
+    kind: VideoMetadataMediaKind.tv,
+    title: 'Witch',
+    year: 2022,
+    episodeCount: 12,
+    ids: const <VideoMetadataId>[
+      VideoMetadataId(type: 'tmdb', value: '200001', isDefault: true),
+    ],
+    seasons: <VideoMetadataSeason>[
+      VideoMetadataSeason(
+        seasonNumber: 0,
+        title: 'Specials',
+        episodeCount: 1,
+        episodes: <VideoMetadataEpisode>[
+          VideoMetadataEpisode(
+            seasonNumber: 0,
+            episodeNumber: 1,
+            title: 'PROLOGUE',
+          ),
+        ],
+      ),
+      VideoMetadataSeason(
+        seasonNumber: 1,
+        title: 'Season 1',
+        episodeCount: 12,
+        episodes: <VideoMetadataEpisode>[
+          for (int ep = 1; ep <= 12; ep++)
+            VideoMetadataEpisode(
+              seasonNumber: 1,
+              episodeNumber: ep,
+              title: 'Episode Title $ep',
+            ),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Future<List<VideoMetadataWork>> search(
+    VideoMetadataSearchRequest request,
+  ) async => <VideoMetadataWork>[_work];
+
+  @override
+  Future<VideoMetadataWork?> fetchWork(VideoMetadataLookup lookup) async =>
+      _work;
+
+  @override
+  Future<List<VideoMetadataSeason>> fetchSeasons(
+    VideoMetadataLookup lookup,
+  ) async => _work.seasons;
+
+  @override
+  Future<List<VideoMetadataEpisode>> fetchEpisodes(
+    VideoMetadataLookup lookup, {
+    required int seasonNumber,
+  }) async => _work.seasons
+      .where((VideoMetadataSeason s) => s.seasonNumber == seasonNumber)
+      .expand((VideoMetadataSeason s) => s.episodes)
+      .toList(growable: false);
 
   @override
   void close() {}

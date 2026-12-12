@@ -281,27 +281,94 @@ void main() {
       expect(FushiPageTitleMetrics.isCompact(context), isFalse);
     });
 
-    testWidgets('nav rail defaults to collapsed, user choice still wins', (
+    testWidgets('nav layout defaults to collapsed, user choice still wins', (
       WidgetTester tester,
     ) async {
       BuildContext context = await _pumpHost(tester, size: _phoneLandscape);
       expect(
-        adaptiveNavRailExtended(context, sizeClass: WindowSizeClass.expanded),
-        isFalse,
+        resolveAdaptiveNavLayout(context, sizeClass: WindowSizeClass.expanded),
+        AdaptiveNavLayout.railCollapsed,
       );
       expect(
-        adaptiveNavRailExtended(
+        resolveAdaptiveNavLayout(
           context,
           sizeClass: WindowSizeClass.expanded,
           userExpanded: true,
         ),
-        isTrue,
+        AdaptiveNavLayout.railExpanded,
       );
 
       context = await _pumpHost(tester, size: const Size(1280, 800));
       expect(
-        adaptiveNavRailExtended(context, sizeClass: WindowSizeClass.expanded),
-        isTrue,
+        resolveAdaptiveNavLayout(context, sizeClass: WindowSizeClass.expanded),
+        AdaptiveNavLayout.railExpanded,
+      );
+    });
+
+    testWidgets('Apple：横屏手机恒窄条、宽窗口侧栏 ↔ 标签栏跟收展记忆', (WidgetTester tester) async {
+      BuildContext context = await _pumpHost(
+        tester,
+        size: _phoneLandscape,
+        apple: true,
+      );
+      for (final bool? userExpanded in <bool?>[null, true, false]) {
+        expect(
+          resolveAdaptiveNavLayout(
+            context,
+            sizeClass: WindowSizeClass.expanded,
+            userExpanded: userExpanded,
+          ),
+          AdaptiveNavLayout.railCollapsed,
+          reason: 'userExpanded=$userExpanded',
+        );
+      }
+
+      context = await _pumpHost(
+        tester,
+        size: const Size(1280, 800),
+        apple: true,
+      );
+      expect(
+        resolveAdaptiveNavLayout(context, sizeClass: WindowSizeClass.expanded),
+        AdaptiveNavLayout.appleSidebar,
+      );
+      expect(
+        resolveAdaptiveNavLayout(
+          context,
+          sizeClass: WindowSizeClass.expanded,
+          userExpanded: true,
+        ),
+        AdaptiveNavLayout.appleSidebar,
+      );
+      expect(
+        resolveAdaptiveNavLayout(
+          context,
+          sizeClass: WindowSizeClass.expanded,
+          userExpanded: false,
+        ),
+        AdaptiveNavLayout.appleTabBar,
+      );
+      // 窄窗（medium 档）恒窄条：Apple 侧栏没有展开钮，不看记忆。
+      expect(
+        resolveAdaptiveNavLayout(
+          context,
+          sizeClass: WindowSizeClass.medium,
+          userExpanded: true,
+        ),
+        AdaptiveNavLayout.railCollapsed,
+      );
+      // 标题栏缩进与外壳同源：标签栏态左边没有侧栏，侧栏态是玻璃侧栏宽。
+      expect(
+        adaptiveNavLeadingWidth(context, AdaptiveNavLayout.appleTabBar),
+        0,
+      );
+      expect(
+        adaptiveNavLeadingWidth(context, AdaptiveNavLayout.appleSidebar),
+        kGlassNavSidebarWidth,
+      );
+      expect(
+        adaptiveNavLeadingWidth(context, AdaptiveNavLayout.railCollapsed),
+        kAdaptiveNavRailWidth,
       );
     });
   });

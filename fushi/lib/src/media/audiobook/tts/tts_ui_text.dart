@@ -157,9 +157,14 @@ String ttsChoiceLabel(String providerId, String key, String value) => switch ((
     OpenAiCompatibleTtsDescriptor.providerId,
     OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey,
   ) =>
-    value == OpenAiCompatibleTtsDescriptor.deliveryOff
-        ? t.audiobook_tts_param_delivery_instructions_off
-        : t.audiobook_tts_param_delivery_instructions_on,
+    switch (OpenAiDeliveryInstructionsMode.parse(value)) {
+      OpenAiDeliveryInstructionsMode.auto =>
+        t.audiobook_tts_param_delivery_instructions_auto,
+      OpenAiDeliveryInstructionsMode.on =>
+        t.audiobook_tts_param_delivery_instructions_on,
+      OpenAiDeliveryInstructionsMode.off =>
+        t.audiobook_tts_param_delivery_instructions_off,
+    },
   (UnslothStudioTtsDescriptor.providerId, _) => _unslothLanguageLabel(value),
   _ => ttsLanguageLabel(value),
 };
@@ -320,6 +325,12 @@ String ttsFailureText(
         TtsFailureCode.rejected => t.audiobook_tts_failure_rejected,
         TtsFailureCode.busy => t.audiobook_tts_failure_busy,
         TtsFailureCode.unsupported => t.audiobook_tts_failure_unsupported,
+        TtsFailureCode.unsupportedParameter =>
+          (failure.param != null && failure.param!.isNotEmpty)
+              ? t.audiobook_tts_failure_unsupported_parameter_named(
+                  param: failure.param!,
+                )
+              : t.audiobook_tts_failure_unsupported_parameter,
         TtsFailureCode.cancelled => t.audiobook_tts_failure_cancelled,
       };
 

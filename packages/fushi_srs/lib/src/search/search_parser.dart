@@ -134,10 +134,10 @@ class _Parser {
       pos = save;
       inner = text();
     }
-    if (inner is _Op) {
-      throw fail(input.substring(start), 'cannot negate AND / OR');
-    }
-    return SrsSearchNot(inner as SrsSearchNode);
+    return switch (inner) {
+      final SrsSearchNode node => SrsSearchNot(node),
+      _ => throw fail(input.substring(start), 'cannot negate AND / OR'),
+    };
   }
 
   SrsSearchNode group() {

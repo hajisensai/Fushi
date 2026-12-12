@@ -17,13 +17,13 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 包里算「一本书」的条目扩展名（带点、小写）。
 ///
@@ -150,7 +150,7 @@ Future<bool> looksLikeBookArchive(
   if (isBookArchiveDecidedAfterUnpack(path)) return true;
   final String ext = _ext(path);
   if (ext == '.zip') {
-    final List<String>? names = await Isolate.run<List<String>?>(
+    final List<String>? names = await runIsolateWithRoots<List<String>?>(
       () => zipEntryNamesSync(path),
       debugName: 'book-archive-probe',
     );

@@ -49,7 +49,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/anime',
         title: 'アニメ',
-        videoPath: '/v/anime.mkv',
+        videoPath: rootRegistry.toStored('/v/anime.mkv'),
       ),
     );
   });

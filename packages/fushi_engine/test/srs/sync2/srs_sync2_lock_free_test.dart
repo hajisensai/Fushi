@@ -1,9 +1,9 @@
 // 同步 v2 的只读命令不进本机写锁（srs_kernel_op_policy.dart 的 `lockFree`）：写锁被占着（复习作答 / 收一批段）
 // 时，状态、状态摘要（全库扫描，手机上一两秒）照样跑完；反过来，同步跑摘要的时候作答也不用排在它后面——以前
 // 摘要在写锁里，每轮同步都可能让「按下评分键」等一两秒才出下一张。改投影 / 写发件水位的命令仍然排队。
-import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'dart:async';
 
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';

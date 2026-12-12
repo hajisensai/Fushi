@@ -12,6 +12,7 @@ import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
 import 'advanced_mining_test_host.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 「高级制卡」打码：拖动 → 归一化区域的换算、画布框选交互，以及对话框里
 /// 「打码 → 编辑页框选 / 撤销 / 完成 → 确认」一路产出的覆盖项。
@@ -168,14 +169,12 @@ void main() {
 
     /// 编辑页从字节读尺寸是真异步（引擎解码），在真实时间里等它摆出画布。
     Future<void> waitForCanvas(WidgetTester tester) async {
-      for (int i = 0; i < 50; i++) {
-        if (find.byType(MiningMosaicCanvas).evaluate().isNotEmpty) return;
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump();
-      }
-      fail('mosaic canvas never appeared');
+      await pumpRealUntil(
+        tester,
+        () => find.byType(MiningMosaicCanvas).evaluate().isNotEmpty,
+        what: '马赛克画布出现',
+        realStep: const Duration(milliseconds: 20),
+      );
     }
 
     Rect canvasImageRect(WidgetTester tester) {

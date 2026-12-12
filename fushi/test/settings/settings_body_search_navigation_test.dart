@@ -32,7 +32,6 @@ class _RendererPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final SettingsContext settingsContext = SettingsContext(
       context: context,
-      appModel: appModel,
       ref: ref,
       readerSource: ReaderFushiSource.instance,
       refresh: () {},
@@ -63,8 +62,9 @@ void main() {
         final SettingsExpansionState expansion = SettingsExpansionState();
         await expansion.load();
         final AppModel appModel = AppModel(testPlatformServices());
+        // 夹具用不挂模块的分类 id：分类的模块门由 id 派生，这里的 AppModel 没装载偏好。
         final SettingsDestination leaf = SettingsDestination(
-          id: SettingsDestinationId.services,
+          id: SettingsDestinationId.general,
           title: 'Account configuration',
           icon: Icons.settings,
           sections: const <SettingsSection>[],
@@ -122,7 +122,7 @@ void main() {
           );
           expectedPath.insert(0, hop);
           root = SettingsDestination(
-            id: SettingsDestinationId.services,
+            id: SettingsDestinationId.general,
             title: 'Level $level',
             icon: Icons.folder,
             sections: <SettingsSection>[
@@ -138,6 +138,9 @@ void main() {
             GlobalKey<NavigatorState>();
         await tester.pumpWidget(
           ProviderScope(
+            overrides: <Override>[
+              appProvider.overrideWith((Ref ref) => appModel),
+            ],
             child: MaterialApp(
               navigatorKey: navigatorKey,
               home: _RendererPage(
@@ -174,11 +177,13 @@ void main() {
         SettingsSearchReveal.pendingItemId = entry.hasRevealTarget
             ? entry.item.id
             : null;
-        for (final SettingsNavigationItem hop in entry.subPagePath) {
+        for (final SettingsItem hop in entry.subPagePath) {
           navigatorKey.currentState!.push<void>(
             MaterialPageRoute<void>(
-              builder: (_) =>
-                  _RendererPage(destination: hop.child!(), appModel: appModel),
+              builder: (_) => _RendererPage(
+                destination: hop.subPage!(),
+                appModel: appModel,
+              ),
             ),
           );
           await tester.pumpAndSettle();

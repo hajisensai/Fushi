@@ -5,14 +5,17 @@ part of '../video_fushi_page.dart';
 /// 提示条外观与黑闪提示条同一套（中性浮层面 + 单色图标、可点按钮），挂在同一个
 /// controls Stack 里，窗口 / 全屏共用。
 extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
-  /// controller 通知时喂一次缓冲态（只在流式原盘会话里挂）。
+  /// controller 通知时喂一次缓冲态（只在流式原盘会话里挂，
+  /// [_RemoteDiscPlayerDriver.attachPlaybackListeners]）。
   void _onRemoteDiscBufferingChanged() {
     final VideoPlayerController? controller = _controller;
-    if (!mounted || controller == null || widget.remoteDisc == null) return;
+    if (!mounted || controller == null) return;
     if (!_videoReadyToShow) return; // 开盘前的建连缓冲不算。
     final bool suggest = _remoteDiscBufferingMonitor.update(
       buffering: controller.isBuffering,
       now: DateTime.now(),
+      playing: controller.isPlaying,
+      seeking: controller.seekInFlight,
     );
     if (!suggest) return;
     if (appModel.prefsRepo.videoDiscRemoteBufferingNoticeSuppressed) return;
@@ -30,11 +33,10 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
     );
   }
 
-  /// 「下载到本机」：整盘排进下载队列；当前会话照常继续播（不强制切换）。
-  void _downloadRemoteDiscFromNotice() {
+  /// 「下载到本机」：整盘 [disc] 排进下载队列；当前会话照常继续播（不强制切换）。
+  void _downloadRemoteDiscFromNotice(RemoteDiscMenuSource disc) {
     _dismissRemoteDiscBufferingNotice();
-    final Future<void> Function()? download =
-        widget.remoteDisc?.downloadToDevice;
+    final Future<void> Function()? download = disc.downloadToDevice;
     if (download == null) return;
     unawaited(
       download().catchError((Object error, StackTrace stack) {
@@ -48,10 +50,10 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
     );
   }
 
-  Widget _buildRemoteDiscBufferingNoticeOverlay() {
-    if (widget.remoteDisc == null) return const SizedBox.shrink();
+  /// 流式原盘 [disc] 的提示条（[_RemoteDiscPlayerDriver.bufferingNoticeOverlay]）。
+  Widget _buildRemoteDiscBufferingNoticeOverlay(RemoteDiscMenuSource disc) {
     final ColorScheme cs = _videoChromeColorScheme(context);
-    final bool canDownload = widget.remoteDisc?.downloadToDevice != null;
+    final bool canDownload = disc.downloadToDevice != null;
     return Positioned(
       top: 0,
       left: 0,
@@ -138,8 +140,10 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
                                           key: const ValueKey<String>(
                                             'video-remote-disc-buffering-download',
                                           ),
-                                          onPressed:
-                                              _downloadRemoteDiscFromNotice,
+                                          onPressed: () =>
+                                              _downloadRemoteDiscFromNotice(
+                                                disc,
+                                              ),
                                           child: Text(
                                             t.video_disc_remote_buffering_download,
                                           ),

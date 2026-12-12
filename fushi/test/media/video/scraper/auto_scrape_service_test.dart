@@ -49,7 +49,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(bookUid),
         title: Value<String>(bookUid),
-        videoPath: Value<String>(videoPath),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(videoPath)),
         sourceId: Value<int?>(sourceId),
       ),
     );

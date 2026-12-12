@@ -98,7 +98,9 @@ class TtsTextRulesStore {
   Stream<TtsTextRuleKind> get changes => _changes.stream;
 
   List<TtsPronunciationRule> load(TtsTextRuleKind kind) {
-    final Object? raw = _prefs.getPref(kind.prefKey, defaultValue: '');
+    // 没存（null）与存了空串都是「没有规则」：调用点不另写默认值，键也没有登记默认值，
+    // 两处默认值无从漂开（`preference_keys_guard_test` 拦「成员作键 + 字面量默认值」）。
+    final Object? raw = _prefs.getPref(kind.prefKey);
     if (raw is! String || raw.isEmpty) return const <TtsPronunciationRule>[];
     try {
       final Object? decoded = jsonDecode(raw);

@@ -66,7 +66,7 @@ if [ -n "$PREBUILT" ]; then
   fi
 fi
 
-FUSHI_ANKI_SYNC_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERE/Cargo.toml" | head -n1)"
+FUSHI_ANKI_SYNC_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$HERE/Cargo.toml" | sed -n 1p)"
 export FUSHI_ANKI_SYNC_VERSION
 
 if [ -n "$PREBUILT" ]; then

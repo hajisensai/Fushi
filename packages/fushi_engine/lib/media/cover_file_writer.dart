@@ -12,10 +12,14 @@
 /// `existsSync`，坏文件会在每次重建时反复解码反复报错。判据放在写侧唯一入口
 /// （[isDecodableImageBytes]），所有写入方——内存字节、拷文件、外部进程 staged
 /// 文件——都过同一道门，而不是每个调用点各写一遍校验（那正是漏掉三处的形状）。
+///
+/// 封面是数据目录里的受管文件：三个写入口先过存储只读门（[ManagedFileWrites]，与库的
+/// 写语句同一个判据）。
 library;
 
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show ManagedFileWrites;
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
 
 int _temporarySerial = 0;
@@ -135,6 +139,8 @@ Future<void> publishStagedCoverFile({
   required String destPath,
 }) async {
   try {
+    // 封面是数据目录里的受管文件：与库同一道只读门（拒绝时 staged 一样删掉）。
+    ManagedFileWrites.ensureWritable('cover $destPath');
     if (!await isDecodableImageFile(staged)) {
       throw CoverImageInvalidException(
         'staged cover ${staged.path} is not a complete decodable image',
@@ -154,6 +160,8 @@ Future<void> writeCoverBytesAtomically({
   required List<int> bytes,
   required String destPath,
 }) async {
+  // 封面是数据目录里的受管文件：与库同一道只读门。
+  ManagedFileWrites.ensureWritable('cover $destPath');
   if (!isDecodableImageBytes(bytes)) {
     throw CoverImageInvalidException(
       '${bytes.length} bytes for $destPath are not a complete decodable image',
@@ -176,6 +184,8 @@ Future<void> copyCoverFileAtomically({
   required File source,
   required String destPath,
 }) async {
+  // 封面是数据目录里的受管文件：与库同一道只读门。
+  ManagedFileWrites.ensureWritable('cover $destPath');
   if (!await isDecodableImageFile(source)) {
     throw CoverImageInvalidException(
       'source ${source.path} is not a complete decodable image',

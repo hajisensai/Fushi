@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart' show DatabaseWorkCancelledException;
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_protocol.dart';
 
 class ErrorLogEntry {
   ErrorLogEntry({
@@ -16,11 +17,29 @@ class ErrorLogEntry {
     required this.source,
     required this.error,
     this.stackTrace,
+    this.seq = 0,
+    this.kind = RemoteDebugLogKind.diagnostic,
   });
   final DateTime timestamp;
   final String source;
   final String error;
   final String? stackTrace;
+
+  /// 进程内单调序号（错误与诊断两个环共用一条序列），远程调试分页的游标；
+  /// 不进日志文件。0 = 不参与远程调试（数据位置取证环、旧运行读回的条目）。
+  final int seq;
+
+  /// 远程调试里的种类。
+  final RemoteDebugLogKind kind;
+
+  RemoteDebugLogRecord toRemoteDebugRecord() => RemoteDebugLogRecord(
+    seq: seq,
+    at: timestamp,
+    kind: kind,
+    source: source,
+    message: error,
+    stack: stackTrace,
+  );
 
   String format() {
     final buf = StringBuffer()
@@ -50,6 +69,31 @@ class ErrorLogService extends ChangeNotifier
 
   final List<ErrorLogEntry> _entries = [];
   List<ErrorLogEntry> get entries => List.unmodifiable(_entries);
+
+  /// 远程调试（拍板台 Q-VhIhw-1v）：本次运行的标识与最近发出的序号。错误环与诊断环
+  /// 共用一条序列，分页按它把两个环合成一条时间线（[readRemoteDebugLog]）。
+  final String remoteDebugEpoch = newRemoteDebugEpoch();
+  int _seq = 0;
+
+  /// 本机日志一页（远程调试拉 / 推都经它）。两个环里还留着的条目就是全部可给的；被挤掉
+  /// 的按序号空缺计进 [RemoteDebugLogPage.dropped]。
+  RemoteDebugLogPage readRemoteDebugLog({
+    required int after,
+    String? clientEpoch,
+    int? limit,
+  }) => pageRemoteDebugLog(
+    <RemoteDebugLogRecord>[
+      for (final ErrorLogEntry e in _entries)
+        if (e.seq > 0) e.toRemoteDebugRecord(),
+      for (final ErrorLogEntry e in _diagnosticEntries)
+        if (e.seq > 0) e.toRemoteDebugRecord(),
+    ],
+    epoch: remoteDebugEpoch,
+    latestSeq: _seq,
+    after: after,
+    clientEpoch: clientEpoch,
+    limit: limit,
+  );
 
   /// TODO-1083：诊断/取证条目（**不是**用户可见的「报错」）。与 [_entries] 分列：
   /// 瞬时网络探测失败摘要、WGC 帧捕获生命周期取证（BUG-209）等既非应用错误、又不该
@@ -474,6 +518,8 @@ class ErrorLogService extends ChangeNotifier
       source: source,
       error: error.toString(),
       stackTrace: stack?.toString(),
+      seq: ++_seq,
+      kind: RemoteDebugLogKind.error,
     );
     _entries.add(entry);
     if (_entries.length > _maxEntries) {
@@ -488,7 +534,7 @@ class ErrorLogService extends ChangeNotifier
   /// 混进「错误日志」页用户可见错误计数/正文、但仍有排障与上传价值的信息：
   /// * 更新检查多镜像 failover 的**瞬时网络探测失败**摘要（连不上某个 gh 镜像是预期路径，
   ///   全失败才是真失败，中途每个镜像不可达都是噪声，不该当应用错误刷进报错日志）。
-  /// * WGC 帧捕获生命周期取证（BUG-209，见 [WgcCaptureLog.foldIntoErrorLog]）。
+  /// * WGC 帧捕获生命周期取证（BUG-209，`diag_channels.dart` 的 `wgcCaptureChannel`）。
   ///
   /// 进入 [_diagnosticEntries]（独立于 [_entries]）：不计入错误计数、不进用户可见错误
   /// 列表、不写持久化文件；但仍纳入 [getFullLog] 的「诊断/取证」段，随复制/分享/上传带走
@@ -499,6 +545,7 @@ class ErrorLogService extends ChangeNotifier
       timestamp: DateTime.now(),
       source: source,
       error: info.toString(),
+      seq: ++_seq,
     );
     _diagnosticEntries.add(entry);
     if (_diagnosticEntries.length > _maxDiagnosticEntries) {
@@ -677,6 +724,8 @@ class ErrorLogService extends ChangeNotifier
       source: source,
       error: error.toString(),
       stackTrace: stack?.toString(),
+      seq: ++_seq,
+      kind: RemoteDebugLogKind.fatal,
     );
     _entries.add(entry);
     if (_entries.length > _maxEntries) {
@@ -780,9 +829,9 @@ void recordLookupStackDepth(int depth, String? topTerm) {
 /// ② 返回给用户看的**简短 toast 文案**（带后端带回的简短原因，无原因则降级到
 ///    通用文案）。
 ///
-/// 单一真相源：5 个调用点（dictionary_page_mixin / reader_fushi_page /
-/// floating_dict_page / video_fushi_page / app_model）都走这里，避免「记日志 +
-/// 文案」逻辑被复制 5 份后各自漂移。[outcome] 应满足 `result == MineResult.error`。
+/// 单一真相源：4 个调用点（dictionary_page_mixin / reader_fushi_page /
+/// video_fushi_page / app_model）都走这里，避免「记日志 +
+/// 文案」逻辑被复制 4 份后各自漂移。[outcome] 应满足 `result == MineResult.error`。
 String logMineFailure(MineOutcome outcome) {
   logMineOutcomeDiagnostics(outcome);
   return mineFailureMessage(outcome);
@@ -949,9 +998,9 @@ String? localizeAnkiMineError(String? code) {
 
 /// 把一次制卡结果映射成「给用户看的消息 + 是否成功 + 是否应计入制卡统计」的单一真相。
 ///
-/// 此前这套四分支 switch（success/duplicate/notConfigured/error）在 5 个调用点
+/// 此前这套四分支 switch（success/duplicate/notConfigured/error）在各调用点
 /// （dictionary_page_mixin / reader_fushi_page / video_fushi_page /
-/// floating_dict_page / app_model）各复制一份，新增 outcome 类型或改文案要改 5 处。
+/// app_model）各复制一份，新增 outcome 类型或改文案要改多处。
 /// 收口于此后各调用点只决定**怎么展示**（toast / OSD）与**是否记账/返回 bool**。
 ///
 /// - error 分支内调 [logMineFailure]（写日志 + 取简短文案，单一来源）。

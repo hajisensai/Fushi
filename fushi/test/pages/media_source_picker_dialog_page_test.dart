@@ -6,12 +6,15 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/types/reader_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/media_source_picker_dialog_page.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 
 class PickerTestAppModel extends AppModel {
   PickerTestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
     populateMediaTypes();
     populateMediaSources();
   }
@@ -25,10 +28,21 @@ class PickerTestAppModel extends AppModel {
   }
 
   @override
-  void setCurrentSourceForMediaType({
-    required MediaType mediaType,
-    required MediaSource mediaSource,
-  }) {}
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _PickerTestPrefs ? prefsRepo : _PickerTestPrefs(prefsRepo),
+      );
+}
+
+/// 选来源只记一笔偏好；替身接的是只读出厂值视图，写入在这里是空操作。
+class _PickerTestPrefs extends PreferencesRepository {
+  _PickerTestPrefs(super.base) : super.sharing();
+
+  @override
+  Future<void> setCurrentSourceKey(
+    String mediaTypeKey,
+    String sourceKey,
+  ) async {}
 }
 
 void main() {

@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
 // 源码守卫：阅读器里把音频交给 ffmpeg 的地方（句子音频制卡、片段导出）必须经
 // `AudiobookPlayerController.trackInputFor`，并把它给的鉴权头一起传下去。
 //

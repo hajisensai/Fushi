@@ -14,15 +14,16 @@
 /// 目录布局与云盘的集合根相同（`<文件夹>/fushi-srs/<profileUid>/v2/`），所以归档位置随时能改成同步位置直接用。
 library;
 
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:io';
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:path/path.dart' as p;
+
 import 'srs_media_sync.dart';
 import 'srs_location_crypto.dart';
 import 'srs_location_store.dart';
 import 'srs_sync2_round.dart';
-import 'package:path/path.dart' as p;
 
 /// 一个文件夹位置的配置（设备本地：路径只在这台设备上有意义）。
 class SrsFolderLocation {

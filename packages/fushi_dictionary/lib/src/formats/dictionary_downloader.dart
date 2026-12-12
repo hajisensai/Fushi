@@ -1150,11 +1150,7 @@ class DictionaryDownloader {
     final String fileName = dictionaryDownloadFileName(url);
     final String destPath = path.join(tempDir.path, fileName);
     if (!path.isWithin(tempDir.path, destPath)) {
-      throw ArgumentError.value(
-        url,
-        'url',
-        'download file name escapes tempDir',
-      );
+      throw FormatException('download file name escapes tempDir', url);
     }
     final List<String> candidates = dictionaryDownloadCandidates(url);
     return _downloadCandidates(

@@ -240,6 +240,45 @@ class DictionaryPopupEntry {
   final GlobalKey<DictionaryPopupRealmState> webViewKey;
 }
 
+/// 一层查词弹窗 WebView 由谁登记为查词弹窗动作（上 / 下一个词条、制卡、发音）的执行体
+/// （[DictionaryPopupGamepadRegistry]，键盘与手柄共用，BUG-5968）。
+///
+/// 弹窗动作只认登记处：不登记的弹窗在屏上时键盘 / 手柄都够不到它。此前只有
+/// [DictionaryPopupController] 登记，不经 controller 直接挂弹窗的宿主（游戏串流查词面板
+/// ……）就整块漏掉。现在每个 `DictionaryPopupWebView` 默认自己登记（[webView]），
+/// 新宿主想漏也漏不掉；只有两种情况显式换掉默认值，源码守卫
+/// `popup_host_registration_guard_test.dart` 按构造点守着：
+enum DictionaryPopupShortcutRouting {
+  /// 默认：本 WebView 挂载且在台上（`TickerMode` 开着，没被别的整页路由盖住）时自己
+  /// 登记，动作落在它自己身上；宿主没接回传桥（`onHostInputToken`）时，弹窗持焦按下的
+  /// 弹窗键也由它自己交给登记处。给不经 controller、一次只有一层的宿主。
+  webView,
+
+  /// 所在弹窗栈的 [DictionaryPopupController] 登记（取栈顶可见层），本层不重复登记。
+  /// 只给 controller 管的层（含停驻 realm 层）：栈里多层同时在屏上时，谁在顶只有
+  /// controller 知道。
+  stack,
+
+  /// 不接弹窗动作：不是查词弹窗（首页查词页的结果区），或这块弹窗的输入归另一条通道
+  /// （串流副屏面板由串流页经命令转发驱动）。守卫要求每个这样的构造点写明理由。
+  none,
+}
+
+/// 由一层查词弹窗 WebView（[target]）构造登记处钩子：controller（栈顶可见层）与独立
+/// 弹窗 WebView（它自己）共用这一份，动作一律点弹窗里既有的按钮。
+DictionaryPopupGamepadHooks dictionaryPopupRealmHooks({
+  required bool Function() hasVisiblePopup,
+  required DictionaryPopupRealmState? Function() target,
+  required Listenable visibilityChanges,
+}) => DictionaryPopupGamepadHooks(
+  hasVisiblePopup: hasVisiblePopup,
+  entryMove: (bool forward) async => target()?.focusEntryMove(forward),
+  mineFirstEntry: () async => target()?.mineFirstVisibleEntry(),
+  playFirstAudio: () async => target()?.playFirstVisibleAudio(),
+  scrollBy: (double dy) async => target()?.scrollContentBy(dy),
+  visibilityChanges: visibilityChanges,
+);
+
 /// 与 UI 无关的查词弹窗**栈原语**：书内（base_source_page）、视频、首页查词 tab、
 /// 安卓独立查词窗共用同一份栈操作（消除「同一个 bug 两处各修一遍」的根因）。
 ///
@@ -261,20 +300,15 @@ class DictionaryPopupController extends ChangeNotifier {
     // 正文静态层的唯一收口：所有栈 / 可见性 / 搜索占位变化都经 notifyListeners，
     // 这里统一折成「弹窗是否在屏上」交给闸门（去重在闸门里）。
     addListener(_syncBodyStaticLayer);
-    // 手柄重设计 P2：每个弹窗栈 controller 把自己登记为 dictionaryPopup scope 手柄
-    // 动作的执行体（GamepadService 在页面 Actions 未消费后按可见性取用）。7 个宿主
-    // （书内/漫画/视频/首页词典/独立查词/歌词浮窗/texthooker）由此免逐个接线。
+    // 手柄重设计 P2：每个弹窗栈 controller 把自己登记为 dictionaryPopup scope 动作
+    // （键盘 + 手柄）的执行体，指向栈顶可见层。栈里各层 WebView 以
+    // [DictionaryPopupShortcutRouting.stack] 挂载、不各自登记（层序只有 controller
+    // 知道）。可见性随本 controller 的通知翻转（[DictionaryPopupGamepadRegistry.visible]）。
     // 纯回调对象，不引入 UI 依赖，controller 保持纯逻辑可测。
-    _gamepadHooks = DictionaryPopupGamepadHooks(
+    _gamepadHooks = dictionaryPopupRealmHooks(
       hasVisiblePopup: () => hasVisiblePopup,
-      entryMove: (bool forward) async =>
-          _topVisibleWebViewState?.focusEntryMove(forward),
-      mineFirstEntry: () async =>
-          _topVisibleWebViewState?.mineFirstVisibleEntry(),
-      playFirstAudio: () async =>
-          _topVisibleWebViewState?.playFirstVisibleAudio(),
-      scrollBy: (double dy) async =>
-          _topVisibleWebViewState?.scrollContentBy(dy),
+      target: () => _topVisibleWebViewState,
+      visibilityChanges: this,
     );
     DictionaryPopupGamepadRegistry.push(_gamepadHooks);
   }

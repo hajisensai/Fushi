@@ -2,7 +2,7 @@
 //
 // `EpubBook.images` 逐章同步读文件 + html_parser 整章解析。歌词模式自动恢复时
 // `_prepareLyricsIllustrations` 与插图册入口 `_openGallery` 曾在 UI isolate 上直接读它，
-// 长篇书卡界面上百毫秒到秒级。现在两处都经 `_loadBookImagesOffUiIsolate` 在后台
+// 长篇书卡界面上百毫秒到秒级。现在两处都经 `OpenedEpubBook.images()` 在后台
 // isolate 建好、`EpubBook.adoptImages` 回填缓存。
 //
 // 层级理由：两处入口在挂 WebView 的阅读器页面里，能落地的最强一层是源码扫描；
@@ -27,10 +27,10 @@ void main() {
         isFalse,
         reason:
             '$path reads book.images synchronously; use '
-            '_loadBookImagesOffUiIsolate',
+            'OpenedEpubBook.images()',
       );
       expect(
-        RegExp(r'_loadBookImagesOffUiIsolate\(\s*book,').hasMatch(src),
+        RegExp(r'await opened\.images\(\)').hasMatch(src),
         isTrue,
         reason: '$path must load the illustration list off the UI isolate',
       );

@@ -57,7 +57,7 @@ void main() {
         uid: const Value(uid),
         title: '书A',
         epubPath: '/fake/book-a.epub',
-        extractDir: '/fake/book-a',
+        extractDir: rootRegistry.toStored('/fake/book-a'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,

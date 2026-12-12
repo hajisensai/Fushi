@@ -5,7 +5,7 @@
 /// 与「跳过特典」只在这里拼一次。**键值冻结**（存量持久化名）。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_core/fushi_core.dart' show MediaSourceRow, rawPrefAccess;
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart';
 
@@ -25,8 +25,13 @@ const String kAiVideoDownloadSubtitleLanguagePref =
 /// 下载进受管视频来源时跳过特典。
 const String kVideoDownloadSkipExtrasPref = 'video_download_skip_extras';
 
-String _string(PrefStore prefs, String key) =>
-    prefs.getPref(key, defaultValue: '') as String;
+/// 「下载时跳过特典」（默认关：整颗种子全下）。下载运行时每轮现读、AI 下视频会话
+/// 开场读、设置页读写都走这一份解码。
+bool readVideoDownloadSkipExtras(PrefStore prefs) =>
+    prefs.prefOf<bool>(kVideoDownloadSkipExtrasPref, false);
+
+@rawPrefAccess
+String _string(PrefStore prefs, String key) => prefs.prefOf<String>(key, '');
 
 /// 开一场会话时的默认值。[defaultSourceId] 为 0 / null = 没选默认目标来源；
 /// [locale] 是**说话那个人**的界面语言。
@@ -50,8 +55,7 @@ VideoAcquisitionDefaults readVideoAcquisitionDefaults(
   ],
   defaultSourceId: (defaultSourceId ?? 0) == 0 ? null : defaultSourceId,
   locale: locale,
-  skipExtras:
-      prefs.getPref(kVideoDownloadSkipExtrasPref, defaultValue: false) as bool,
+  skipExtras: readVideoDownloadSkipExtras(prefs),
 );
 
 /// 「以后默认」勾选写回的偏好键。

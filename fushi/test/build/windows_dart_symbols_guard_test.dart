@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 Directory? _findFlutterRoot() {
   final String? env = Platform.environment['FLUTTER_ROOT'];
   if (env != null && Directory('$env/packages/flutter_tools').existsSync()) {
@@ -106,18 +108,15 @@ void main() {
   group('BUG-5568 runner 把 Dart AOT 镜像记进 dump', () {
     test('user stream 类型 runner 与还原工具一致', () {
       final String header = _read('windows/runner/dart_aot_image.h');
-      final String lib = _read('tool/windows_dump/windows_dump_lib.dart');
       final RegExp native = RegExp(
         r'kDartAotImageStreamType = (0x[0-9A-Fa-f]+);',
       );
-      final RegExp dart = RegExp(
-        r'const int kDartAotImageStreamType = (0x[0-9A-Fa-f]+);',
-      );
+      // 还原工具是 Dart：按语法树取初值（注释掉的诱饵声明不算）。
+      final String dart = DartSource.file(
+        'tool/windows_dump/windows_dump_lib.dart',
+      ).initializer('kDartAotImageStreamType').toSource();
       expect(native.firstMatch(header)?[1], isNotNull);
-      expect(
-        dart.firstMatch(lib)?[1]?.toLowerCase(),
-        native.firstMatch(header)![1]!.toLowerCase(),
-      );
+      expect(dart.toLowerCase(), native.firstMatch(header)![1]!.toLowerCase());
     });
 
     test('每份 minidump 都带这条 stream，hang 日志也记一行', () {

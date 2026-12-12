@@ -1,3 +1,4 @@
+// tests-for-changes: tool/ffmpeg-unified/patches/ffmpeg/**
 // Guard: on Windows the player (libmpv-2.dll) and card mining (ffmpeg.exe /
 // ffprobe.exe) run on ONE FFmpeg - the unified FFmpeg of tool/ffmpeg-unified,
 // renamed to private fbd*.dll inside the vendored libmpv runtime archive.

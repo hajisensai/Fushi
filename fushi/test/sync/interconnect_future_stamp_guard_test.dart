@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
@@ -7,6 +8,8 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import '../helpers/interconnect_legacy_host_scope.dart';
+
+import '../helpers/video_progress_fields.dart';
 
 /// 互联书籍进度没接未来时间戳防护：host 上一条超限毒戳（时钟走快的设备写下的）
 /// 在 client 抬戳（`毒戳 + 1`）与对齐（直接按戳取胜者）里永远胜出，被写进本端
@@ -45,7 +48,7 @@ class _RecordingBackend extends InterconnectSyncBackend
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => video;
 
   @override
@@ -53,7 +56,7 @@ class _RecordingBackend extends InterconnectSyncBackend
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     videoPuts.add((positionMs: positionMs, updatedAtMs: updatedAtMs));
   }
@@ -65,7 +68,7 @@ Future<EpubBookRow> _seedBook(FushiDatabase db) async {
       bookKey: _bookKey,
       title: _bookKey,
       epubPath: '/tmp/$_bookKey.epub',
-      extractDir: '/tmp/$_bookKey',
+      extractDir: rootRegistry.toStored('/tmp/$_bookKey'),
       chapterCount: 3,
       chaptersJson: '["a","b","c"]',
       importedAt: 1,
@@ -97,14 +100,8 @@ RemoteBookProgress _progress(int section, int offset, int at) =>
     );
 
 Future<void> _setLocalVideo(FushiDatabase db, PlaybackPosition p) async {
-  await db.setPrefTyped<int>(
-    videoRemotePositionPrefKey(_videoKey),
-    p.positionMs,
-  );
-  await db.setPrefTyped<int>(
-    videoRemotePositionAtPrefKey(_videoKey),
-    p.updatedAtMs,
-  );
+  await setTestVideoPositionMs(db, _videoKey, p.positionMs);
+  await setTestVideoPositionAt(db, _videoKey, p.updatedAtMs);
 }
 
 /// applyRemote 用真实当前时刻截戳：上界在断言时取，而不是测试开头的 `now`。
@@ -223,10 +220,7 @@ void main() {
       );
 
       expect(localChanged, isFalse);
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionAtPrefKey(_videoKey), 0),
-        now - 60000,
-      );
+      expect(await testVideoPositionAt(db, _videoKey), now - 60000);
       expect(backend.videoPuts, <PlaybackPosition>[
         (positionMs: 5000, updatedAtMs: now - 60000),
       ]);
@@ -251,12 +245,9 @@ void main() {
       ), local: local);
 
       expect(landed, isTrue);
+      expect(await testVideoPositionMs(db, _videoKey), 9000);
       expect(
-        await db.getPrefTyped<int>(videoRemotePositionPrefKey(_videoKey), 0),
-        9000,
-      );
-      expect(
-        await db.getPrefTyped<int>(videoRemotePositionAtPrefKey(_videoKey), 0),
+        await testVideoPositionAt(db, _videoKey),
         lessThanOrEqualTo(_capNow()),
       );
     });

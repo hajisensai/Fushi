@@ -212,6 +212,12 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("profile_purge"),
     op("profile_merge_commit"),
     gone("profile_merge_mark", NO_P3_MERGE),
+    // 独立复习库并进共享复习库（组合阶段 5，`cmd/collection_merge.rs`；新代才有的命令）：预览、整份并入、
+    // 读 / 删并入墓碑。
+    op("collection_merge_preview"),
+    op("collection_merge"),
+    op("collection_merges"),
+    op("collection_merge_done"),
     // 同步一轮（G8-7，`cmd/sync.rs`）
     op("location_root"),
     op("plan"),

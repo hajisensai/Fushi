@@ -80,11 +80,6 @@
     "POST /api/admin/library/curate/links/music",
     "GET /api/admin/library/agent/map",
     "POST /api/admin/library/agent/changes",
-    "GET /api/admin/dictionary-pack",
-    "POST /api/admin/dictionary-pack/download",
-    "POST /api/admin/dictionary-pack/cancel",
-    "DELETE /api/admin/dictionary-pack",
-    "POST /api/admin/dictionary-pack/import",
     "GET /api/admin/dictionaries",
     "PUT /api/admin/dictionaries/:name",
     "DELETE /api/admin/dictionaries/:name",
@@ -107,6 +102,8 @@
     "POST /api/admin/anki/pending/discard-failed",
     "POST /api/admin/anki/pending/:id/retry",
     "DELETE /api/admin/anki/pending/:id",
+    "GET /api/admin/dictionaries/headwords",
+    "GET /api/admin/dictionaries/article",
     "GET /api/admin/settings",
     "GET /api/admin/settings/:key",
     "PUT /api/admin/settings/:key",
@@ -164,6 +161,12 @@
     "GET /api/admin/tasks",
     "GET /api/admin/tasks/:id",
     "POST /api/admin/tasks/:id/cancel",
+    "GET /api/admin/profiles/:id/combo",
+    "POST /api/admin/profiles/:id/combo/split",
+    "POST /api/admin/profiles/:id/combo/restore",
+    "GET /api/admin/works/:book/combo",
+    "POST /api/admin/works/:book/combo/split",
+    "POST /api/admin/works/:book/combo/restore",
     "POST /api/admin/appearance/page-backdrop/image",
     "GET /api/admin/backups",
     "GET /api/admin/backups/info",
@@ -172,24 +175,6 @@
     "POST /api/admin/backups/restore",
     "GET /api/admin/sync",
     "POST /api/admin/sync/run",
-    "GET /api/admin/downloads",
-    "GET /api/admin/downloads/:id",
-    "POST /api/admin/downloads",
-    "POST /api/admin/downloads/:id/cancel",
-    "POST /api/admin/downloads/:id/retry",
-    "POST /api/admin/downloads/:id/resume",
-    "POST /api/admin/downloads/:id/priority",
-    "GET /api/admin/downloads/:id/details",
-    "GET /api/admin/download-targets",
-    "DELETE /api/admin/downloads/:id",
-    "GET /api/admin/subscriptions",
-    "GET /api/admin/subscriptions/:id",
-    "GET /api/admin/subscriptions/:id/items",
-    "POST /api/admin/subscriptions/check",
-    "POST /api/admin/subscriptions/:id/check",
-    "POST /api/admin/subscriptions/:id/enable",
-    "PUT /api/admin/subscriptions/:id",
-    "DELETE /api/admin/subscriptions/:id",
     "GET /api/admin/media-servers",
     "GET /api/admin/media-servers/:id/items",
     "GET /api/admin/media-servers/:id/search",
@@ -206,6 +191,28 @@
     "GET /api/admin/storage/migrate",
     "GET /api/admin/storage/root",
     "GET /api/admin/storage/usage",
+    "GET /api/admin/downloads",
+    "GET /api/admin/download-targets",
+    "GET /api/admin/downloads/:id/details",
+    "GET /api/admin/downloads/:id/subtitles",
+    "GET /api/admin/downloads/:id",
+    "POST /api/admin/downloads",
+    "POST /api/admin/downloads/:id/cancel",
+    "POST /api/admin/downloads/:id/retry",
+    "POST /api/admin/downloads/:id/resume",
+    "POST /api/admin/downloads/:id/priority",
+    "DELETE /api/admin/downloads/:id",
+    "POST /api/admin/downloads/:id/relocate",
+    "POST /api/admin/downloads/:id/import-early",
+    "GET /api/admin/subscriptions",
+    "GET /api/admin/subscriptions/:id",
+    "GET /api/admin/subscriptions/:id/items",
+    "POST /api/admin/subscriptions",
+    "POST /api/admin/subscriptions/check",
+    "POST /api/admin/subscriptions/:id/check",
+    "POST /api/admin/subscriptions/:id/enable",
+    "PUT /api/admin/subscriptions/:id",
+    "DELETE /api/admin/subscriptions/:id",
     "GET /api/admin/restore-points",
     "GET /api/admin/auto-backup/status",
     "POST /api/admin/auto-backup/run",
@@ -283,9 +290,6 @@
     "POST /api/admin/video/regroup",
     "GET /api/admin/video/works/:id/sections",
     "POST /api/admin/video/sections",
-    "GET /api/admin/video/discovery/search",
-    "GET /api/admin/video/discovery/works/:id/resources",
-    "POST /api/admin/video/discovery/acquire",
     "GET /api/admin/video/player",
     "POST /api/admin/video/player/volume",
     "GET /api/admin/video/player/audio-tracks",
@@ -313,6 +317,9 @@
     "POST /api/admin/video/subtitle-fill",
     "GET /api/admin/video/subtitle-fill",
     "POST /api/admin/video/subtitle-fill-undo",
+    "GET /api/admin/video/discovery/search",
+    "GET /api/admin/video/discovery/works/:id/resources",
+    "POST /api/admin/video/discovery/acquire",
     "GET /api/admin/game/games",
     "POST /api/admin/game/launch",
     "GET /api/admin/game/windows",
@@ -359,6 +366,7 @@
     "GET /api/admin/game/lookup-profile",
     "POST /api/admin/game/lookup-calibrate",
     "POST /api/admin/game/screenshot",
+    "PUT /api/admin/game/ocr/paused",
     "GET /api/admin/game/hook-codes",
     "POST /api/admin/game/hook-codes/export",
     "POST /api/admin/game/hook-codes/import",
@@ -432,6 +440,13 @@
     "POST /api/admin/tts/manga-packages/import",
     "GET /api/admin/tts/manga-packages/tasks/:id",
     "POST /api/admin/tts/manga-packages/tasks/:id/cancel",
+    "GET /api/admin/tts/studio/voices",
+    "GET /api/admin/tts/studio/books/:key",
+    "GET /api/admin/tts/studio/books/:key/status",
+    "GET /api/admin/tts/studio/books/:key/unvoiced",
+    "POST /api/admin/tts/studio/books/:key/render",
+    "POST /api/admin/tts/studio/books/:key/render/cancel",
+    "POST /api/admin/tts/studio/books/:key/render/retry",
     "GET /api/admin/book/scrape",
     "GET /api/admin/book/scrape/:source/:id",
     "GET /api/admin/book/scrape/:source/:id/volumes",
@@ -475,8 +490,13 @@
     "POST /api/admin/feedback",
     "GET /api/admin/leaderboard",
     "POST /api/admin/leaderboard/recovery-code",
-    "GET /api/admin/anime-downloads",
-    "POST /api/admin/anime-downloads/:id/import-now",
+    "GET /api/admin/debug/remote",
+    "POST /api/admin/debug/remote/open",
+    "POST /api/admin/debug/remote/close",
+    "GET /api/admin/debug/remote/host/status",
+    "GET /api/admin/debug/remote/host/logs",
+    "GET /api/admin/debug/remote/peers",
+    "GET /api/admin/debug/remote/peers/:peer/logs",
     "POST /api/admin/ai/agent/ask",
     "GET /api/admin/ai/agent/sessions/:id",
     "POST /api/admin/ai/agent/sessions/:id/answer",
@@ -488,53 +508,6 @@
     "POST /api/admin/ops/call"
   ],
   "ops": {
-    "anime.plan.import-now": {
-      "describe": {
-        "id": "anime.plan.import-now",
-        "summary": "Add a still-downloading anime plan to the video library now (\"Play while downloading\"): episodes not downloaded yet show as missing until the download fills them in.",
-        "method": "POST",
-        "path": "/api/admin/anime-downloads/:id/import-now",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "id",
-            "type": "string",
-            "description": "Plan id from anime.plan.list.",
-            "required": true,
-            "inPath": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Plan id from anime.plan.list."
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "needsConfirmation": true
-    },
-    "anime.plan.list": {
-      "describe": {
-        "id": "anime.plan.list",
-        "summary": "Anime download plans (series, torrent, status, imported early, failure reason).",
-        "method": "GET",
-        "path": "/api/admin/anime-downloads",
-        "risk": "read",
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": false
-    },
     "anki.deck.list": {
       "describe": {
         "id": "anki.deck.list",
@@ -1365,7 +1338,7 @@
     "book.art.clear": {
       "describe": {
         "id": "book.art.clear",
-        "summary": "Remove the fetched per-volume covers (and banners no book uses any more) from every local book of a collection, including series the user pinned earlier. The user's own cover overrides are untouched. Works offline (no online-services gate).",
+        "summary": "Remove the fetched per-volume covers and the banner the fetch put on each book's backdrop from every local book of a collection, including series the user pinned earlier. The user's own cover overrides and backdrops from other sources are untouched. Works offline (no online-services gate).",
         "method": "DELETE",
         "path": "/api/admin/book/collections/:id/scrape-art",
         "risk": "write",
@@ -1429,7 +1402,7 @@
     "book.art.scrape": {
       "describe": {
         "id": "book.art.scrape",
-        "summary": "Fetch per-volume covers and a banner for the local books of a collection: MangaBaka first (sharpest image wins), Bangumi tankobon covers as fallback; only replaces a volume when the new image is sharper than the embedded cover. Stored apart from the user's own cover override. Series with no confident match come back as needsConfirm with options; call again with seriesKey + source + seriesId to use one (remembered for later runs). Never replaces an already fetched cover of the same series with a smaller one. dryRun returns the same plan without downloading or writing. Show \"Data from MangaBaka\" when any image comes from MangaBaka.",
+        "summary": "Fetch per-volume covers and a banner for the local books of a collection: MangaBaka first (sharpest image wins), Bangumi tankobon covers as fallback; banner from MangaBaka, else from AniList (by the AniList id MangaBaka links, or the one AniList entry with the exact same title and kind); only replaces a volume when the new image is sharper than the embedded cover. Stored apart from the user's own cover override. The series banner becomes each book's backdrop (the one the book page, home and the collection page show), except on books that already have a backdrop from another source, which is kept. Series with no confident match come back as needsConfirm with options; call again with seriesKey + source + seriesId to use one (remembered for later runs). Never replaces an already fetched cover of the same series with a smaller one. dryRun returns the same plan without downloading or writing. Show \"Data from MangaBaka\" when any image comes from MangaBaka.",
         "method": "POST",
         "path": "/api/admin/book/collections/:id/scrape-art",
         "risk": "write",
@@ -1793,6 +1766,203 @@
       },
       "needsConfirmation": false
     },
+    "debug.remote.close": {
+      "describe": {
+        "id": "debug.remote.close",
+        "summary": "Close the remote debug window now. User only.",
+        "method": "POST",
+        "path": "/api/admin/debug/remote/close",
+        "risk": "irreversible",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "debug.remote.host-logs": {
+      "describe": {
+        "id": "debug.remote.host-logs",
+        "summary": "One page of the connected host's log, if its remote debug window is open.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/host/logs",
+        "risk": "read",
+        "params": [
+          {
+            "name": "after",
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "after": {
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.host-status": {
+      "describe": {
+        "id": "debug.remote.host-status",
+        "summary": "Read-only status of the connected interconnect host, if its remote debug window is open.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/host/status",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.open": {
+      "describe": {
+        "id": "debug.remote.open",
+        "summary": "Open the remote debug window for N hours: paired devices may read this device's logs until it closes by itself. User only.",
+        "method": "POST",
+        "path": "/api/admin/debug/remote/open",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "hours",
+            "type": "integer",
+            "description": "How long the window stays open (1-24 hours).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "hours": {
+            "type": "integer",
+            "description": "How long the window stays open (1-24 hours)."
+          }
+        },
+        "required": [
+          "hours"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "debug.remote.peer-logs": {
+      "describe": {
+        "id": "debug.remote.peer-logs",
+        "summary": "One page of the log a paired device pushed to this host.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/peers/:peer/logs",
+        "risk": "read",
+        "params": [
+          {
+            "name": "peer",
+            "type": "string",
+            "description": "Device id from the peers list.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "after",
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          {
+            "name": "epoch",
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "peer": {
+            "type": "string",
+            "description": "Device id from the peers list."
+          },
+          "after": {
+            "type": "integer",
+            "description": "Cursor: the \"next\" value of the previous page (0 = from the oldest kept record)."
+          },
+          "epoch": {
+            "type": "string",
+            "description": "The \"epoch\" of the previous page. If the source restarted since, the cursor is ignored and reading starts over."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max records in this page (default 200, max 500)."
+          }
+        },
+        "required": [
+          "peer"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.peers": {
+      "describe": {
+        "id": "debug.remote.peers",
+        "summary": "Paired devices that pushed their logs to this host while their remote debug window was open.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote/peers",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
+    "debug.remote.status": {
+      "describe": {
+        "id": "debug.remote.status",
+        "summary": "This device's remote debug window (open or not, expiry), whether it is pushing to the connected host, and how many devices pushed logs here.",
+        "method": "GET",
+        "path": "/api/admin/debug/remote",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
     "dict.import": {
       "describe": {
         "id": "dict.import",
@@ -1962,155 +2132,6 @@
             ]
           }
         },
-        "required": []
-      },
-      "needsConfirmation": false
-    },
-    "dict.pack.cancel": {
-      "describe": {
-        "id": "dict.pack.cancel",
-        "summary": "Pause the recommended pack download (the partial file is kept). Undo resumes it.",
-        "method": "POST",
-        "path": "/api/admin/dictionary-pack/cancel",
-        "risk": "write",
-        "undoable": true,
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": false
-    },
-    "dict.pack.discard": {
-      "describe": {
-        "id": "dict.pack.discard",
-        "summary": "Delete the paused, partially downloaded recommended pack file from disk.",
-        "method": "DELETE",
-        "path": "/api/admin/dictionary-pack",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "confirm",
-            "type": "boolean",
-            "description": "User confirmed deleting the partial download.",
-            "userGate": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
-        "required": []
-      },
-      "needsConfirmation": true
-    },
-    "dict.pack.download": {
-      "describe": {
-        "id": "dict.pack.download",
-        "summary": "Start (or resume) downloading the recommended pack in the background; poll dict.pack.status. Undo cancels the download (the partial file is kept for resuming).",
-        "method": "POST",
-        "path": "/api/admin/dictionary-pack/download",
-        "risk": "write",
-        "undoable": true,
-        "params": [
-          {
-            "name": "wait",
-            "type": "boolean",
-            "description": "Block until the download finishes (can take hours)."
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "wait": {
-            "type": "boolean",
-            "description": "Block until the download finishes (can take hours)."
-          }
-        },
-        "required": []
-      },
-      "needsConfirmation": false
-    },
-    "dict.pack.import": {
-      "describe": {
-        "id": "dict.pack.import",
-        "summary": "Import the downloaded recommended pack (a Fushi backup) by merging or replacing data; the app restarts when done.",
-        "method": "POST",
-        "path": "/api/admin/dictionary-pack/import",
-        "risk": "irreversible",
-        "params": [
-          {
-            "name": "mode",
-            "type": "string",
-            "description": "merge keeps existing data; replace overwrites it.",
-            "required": true,
-            "enum": [
-              "merge",
-              "replace"
-            ]
-          },
-          {
-            "name": "categories",
-            "type": "stringList",
-            "description": "Backup categories to import; default all in the pack."
-          },
-          {
-            "name": "importSettings",
-            "type": "boolean",
-            "description": "Also import settings from the pack."
-          },
-          {
-            "name": "confirm",
-            "type": "boolean",
-            "description": "User confirmed importing the pack.",
-            "userGate": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "mode": {
-            "type": "string",
-            "description": "merge keeps existing data; replace overwrites it.",
-            "enum": [
-              "merge",
-              "replace"
-            ]
-          },
-          "categories": {
-            "type": "array",
-            "description": "Backup categories to import; default all in the pack.",
-            "items": {
-              "type": "string"
-            }
-          },
-          "importSettings": {
-            "type": "boolean",
-            "description": "Also import settings from the pack."
-          }
-        },
-        "required": [
-          "mode"
-        ]
-      },
-      "needsConfirmation": true
-    },
-    "dict.pack.status": {
-      "describe": {
-        "id": "dict.pack.status",
-        "summary": "Status of the recommended pack (dictionaries + pronunciation audio, about 9.5 GB): download stage, progress, whether it is ready to import.",
-        "method": "GET",
-        "path": "/api/admin/dictionary-pack",
-        "risk": "read",
-        "params": []
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {},
         "required": []
       },
       "needsConfirmation": false
@@ -2387,6 +2408,137 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "dictionary.article.get": {
+      "describe": {
+        "id": "dictionary.article.get",
+        "summary": "Full entry for one headword of one dictionary: every record under that key, as plain text with markup stripped (optionally the HTML too). The key must match exactly; find it with dictionary.headwords.search.",
+        "method": "GET",
+        "path": "/api/admin/dictionaries/article",
+        "risk": "read",
+        "params": [
+          {
+            "name": "dictionary",
+            "type": "string",
+            "description": "Dictionary name (from dictionary.headwords.search).",
+            "required": true
+          },
+          {
+            "name": "headword",
+            "type": "string",
+            "description": "Exact headword key as returned by dictionary.headwords.search.",
+            "required": true
+          },
+          {
+            "name": "maxChars",
+            "type": "integer",
+            "description": "Cap on returned text, all records together (default 4000, max 50000)."
+          },
+          {
+            "name": "html",
+            "type": "boolean",
+            "description": "Also return each record's raw HTML (not truncated)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "dictionary": {
+            "type": "string",
+            "description": "Dictionary name (from dictionary.headwords.search)."
+          },
+          "headword": {
+            "type": "string",
+            "description": "Exact headword key as returned by dictionary.headwords.search."
+          },
+          "maxChars": {
+            "type": "integer",
+            "description": "Cap on returned text, all records together (default 4000, max 50000)."
+          },
+          "html": {
+            "type": "boolean",
+            "description": "Also return each record's raw HTML (not truncated)."
+          }
+        },
+        "required": [
+          "dictionary",
+          "headword"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "dictionary.headwords.search": {
+      "describe": {
+        "id": "dictionary.headwords.search",
+        "summary": "Search the headword lists of imported dictionaries (like the dictionary browse view): per dictionary, the matching headwords in dictionary order with a total count. Only dictionaries whose headword index is ready are searched; \"notReady\" lists the rest. Read the full entry with dictionary.article.get.",
+        "method": "GET",
+        "path": "/api/admin/dictionaries/headwords",
+        "risk": "read",
+        "params": [
+          {
+            "name": "query",
+            "type": "string",
+            "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\".",
+            "required": true
+          },
+          {
+            "name": "match",
+            "type": "string",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "enum": [
+              "prefix",
+              "exact",
+              "suffix",
+              "contains"
+            ]
+          },
+          {
+            "name": "dictionaries",
+            "type": "stringList",
+            "description": "Dictionary names to search, in this order. Omit for every enabled term dictionary in the user's order. In an HTTP query string, give one value with the names separated by newlines."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Headwords per dictionary (default 20, max 200)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\"."
+          },
+          "match": {
+            "type": "string",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "enum": [
+              "prefix",
+              "exact",
+              "suffix",
+              "contains"
+            ]
+          },
+          "dictionaries": {
+            "type": "array",
+            "description": "Dictionary names to search, in this order. Omit for every enabled term dictionary in the user's order. In an HTTP query string, give one value with the names separated by newlines.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Headwords per dictionary (default 20, max 200)."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "needsConfirmation": false
     },
     "disc.list": {
       "describe": {
@@ -2931,7 +3083,7 @@
     "downloads.job.add": {
       "describe": {
         "id": "downloads.job.add",
-        "summary": "Queue a download: magnet link, absolute .torrent path, or http(s) direct link (needs mediaKind). Finished files are imported into the library. Undo cancels the job and deletes its downloaded files.",
+        "summary": "Queue a download: magnet link, absolute .torrent path, or http(s) direct link (needs mediaKind). Finished files are imported into the library. Undo cancels the job and deletes its partial data (a finished download is kept).",
         "method": "POST",
         "path": "/api/admin/downloads",
         "risk": "write",
@@ -2952,7 +3104,7 @@
           {
             "name": "title",
             "type": "string",
-            "description": "Job title (default from link)."
+            "description": "Job / work title (used for organizing and scraping; default: the magnet's dn or the torrent's name)."
           },
           {
             "name": "device",
@@ -2967,7 +3119,12 @@
           {
             "name": "subtitlePolicy",
             "type": "string",
-            "description": "Subtitle handling for video torrents."
+            "description": "Subtitle fetching policy for video tasks.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           {
             "name": "files",
@@ -2982,17 +3139,17 @@
           {
             "name": "year",
             "type": "integer",
-            "description": "Work year (identity hint)."
+            "description": "Work year (identity hint for video tasks)."
           },
           {
             "name": "metadataProvider",
             "type": "string",
-            "description": "Metadata provider of externalId (tmdb, anidb…)."
+            "description": "Identity provider of externalId (anidb, mal, tmdb; case-insensitive), given together with externalId."
           },
           {
             "name": "externalId",
             "type": "string",
-            "description": "Work id at metadataProvider."
+            "description": "Positive integer id at metadataProvider."
           }
         ]
       },
@@ -3009,7 +3166,7 @@
           },
           "title": {
             "type": "string",
-            "description": "Job title (default from link)."
+            "description": "Job / work title (used for organizing and scraping; default: the magnet's dn or the torrent's name)."
           },
           "device": {
             "type": "string",
@@ -3021,7 +3178,12 @@
           },
           "subtitlePolicy": {
             "type": "string",
-            "description": "Subtitle handling for video torrents."
+            "description": "Subtitle fetching policy for video tasks.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           "files": {
             "type": "array",
@@ -3036,15 +3198,15 @@
           },
           "year": {
             "type": "integer",
-            "description": "Work year (identity hint)."
+            "description": "Work year (identity hint for video tasks)."
           },
           "metadataProvider": {
             "type": "string",
-            "description": "Metadata provider of externalId (tmdb, anidb…)."
+            "description": "Identity provider of externalId (anidb, mal, tmdb; case-insensitive), given together with externalId."
           },
           "externalId": {
             "type": "string",
-            "description": "Work id at metadataProvider."
+            "description": "Positive integer id at metadataProvider."
           }
         },
         "required": [
@@ -3065,7 +3227,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3081,7 +3243,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3097,7 +3259,7 @@
     "downloads.job.detail": {
       "describe": {
         "id": "downloads.job.detail",
-        "summary": "Torrent details of a local job: files, torrent snapshot and where it is saved.",
+        "summary": "Torrent details of a job: files, torrent snapshot and where it is saved.",
         "method": "GET",
         "path": "/api/admin/downloads/:id/details",
         "risk": "read",
@@ -3105,9 +3267,14 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         ]
       },
@@ -3116,7 +3283,11 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         },
         "required": [
@@ -3136,7 +3307,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3152,7 +3323,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3165,10 +3336,41 @@
       },
       "needsConfirmation": false
     },
+    "downloads.job.import-early": {
+      "describe": {
+        "id": "downloads.job.import-early",
+        "summary": "Play while downloading: add a still-downloading video job to the library now. Its files are organized into the video source and imported; episodes not downloaded yet show as missing until the download fills them in, and subtitles and metadata follow once it finishes. Only downloading video-library jobs whose torrent metadata is ready.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/import-early",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Download job id (see `dl ls`).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Download job id (see `dl ls`)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
+    },
     "downloads.job.list": {
       "describe": {
         "id": "downloads.job.list",
-        "summary": "List download center jobs (magnet / torrent / http direct links) with progress, or the jobs of an interconnect host.",
+        "summary": "List download jobs (magnet / torrent; on the app also http direct links) with lifecycle, stage and progress, plus whether this host can download.",
         "method": "GET",
         "path": "/api/admin/downloads",
         "risk": "read",
@@ -3195,7 +3397,7 @@
     "downloads.job.priority": {
       "describe": {
         "id": "downloads.job.priority",
-        "summary": "Change the queue priority of a queued / running local torrent job. Undo restores the old priority.",
+        "summary": "Change the queue priority of a queued / running torrent job. Undo restores the old priority.",
         "method": "POST",
         "path": "/api/admin/downloads/:id/priority",
         "risk": "write",
@@ -3204,15 +3406,20 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
           {
             "name": "priority",
             "type": "integer",
-            "description": "1 high, 0 normal, -1 low.",
+            "description": "Queue priority: 1 high, 0 normal, -1 low.",
             "required": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         ]
       },
@@ -3221,11 +3428,15 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "priority": {
             "type": "integer",
-            "description": "1 high, 0 normal, -1 low."
+            "description": "Queue priority: 1 high, 0 normal, -1 low."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
           }
         },
         "required": [
@@ -3234,6 +3445,64 @@
         ]
       },
       "needsConfirmation": false
+    },
+    "downloads.job.relocate": {
+      "describe": {
+        "id": "downloads.job.relocate",
+        "summary": "Rename or move what a completed download job downloaded, through the download engine so seeding keeps working; library entries follow the new paths. Either moveTo (folder), or fileIndex + name (one file). Only completed video jobs whose torrent is still in its client.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/relocate",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Download job id (see `dl ls`).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "moveTo",
+            "type": "string",
+            "description": "Move the whole task to this folder on this device (absolute path). Give either moveTo, or fileIndex + name."
+          },
+          {
+            "name": "fileIndex",
+            "type": "integer",
+            "description": "Rename: index of the file inside the torrent (`dl detail`)."
+          },
+          {
+            "name": "name",
+            "type": "string",
+            "description": "Rename: new path of that file inside the torrent (`/`-separated, may add sub-folders; cannot leave the torrent)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Download job id (see `dl ls`)."
+          },
+          "moveTo": {
+            "type": "string",
+            "description": "Move the whole task to this folder on this device (absolute path). Give either moveTo, or fileIndex + name."
+          },
+          "fileIndex": {
+            "type": "integer",
+            "description": "Rename: index of the file inside the torrent (`dl detail`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Rename: new path of that file inside the torrent (`/`-separated, may add sub-folders; cannot leave the torrent)."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": true
     },
     "downloads.job.remove": {
       "describe": {
@@ -3246,7 +3515,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3258,12 +3527,12 @@
           {
             "name": "deleteFiles",
             "type": "boolean",
-            "description": "Also delete the downloaded files (default keep)."
+            "description": "Also delete the downloaded files (default: the host keeps them on the app, deletes them on the headless server)."
           },
           {
             "name": "confirm",
             "type": "boolean",
-            "description": "User confirmed removing the job.",
+            "description": "The user confirmed this irreversible operation in the app.",
             "userGate": true
           }
         ]
@@ -3273,7 +3542,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3281,7 +3550,7 @@
           },
           "deleteFiles": {
             "type": "boolean",
-            "description": "Also delete the downloaded files (default keep)."
+            "description": "Also delete the downloaded files (default: the host keeps them on the app, deletes them on the headless server)."
           }
         },
         "required": [
@@ -3293,7 +3562,7 @@
     "downloads.job.resume": {
       "describe": {
         "id": "downloads.job.resume",
-        "summary": "Resume a paused local torrent job. Undo pauses it again.",
+        "summary": "Resume a paused torrent job. Undo pauses it again.",
         "method": "POST",
         "path": "/api/admin/downloads/:id/resume",
         "risk": "write",
@@ -3302,39 +3571,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
-            "required": true,
-            "inPath": true
-          }
-        ]
-      },
-      "modelSchema": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "needsConfirmation": false
-    },
-    "downloads.job.retry": {
-      "describe": {
-        "id": "downloads.job.retry",
-        "summary": "Retry a failed (or cancelled direct-link) job. Undo cancels it again.",
-        "method": "POST",
-        "path": "/api/admin/downloads/:id/retry",
-        "risk": "write",
-        "undoable": true,
-        "params": [
-          {
-            "name": "id",
-            "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\").",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
             "required": true,
             "inPath": true
           },
@@ -3350,7 +3587,88 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Job id from downloads.job.list (direct-link jobs start with \"direct:\")."
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "downloads.job.retry": {
+      "describe": {
+        "id": "downloads.job.retry",
+        "summary": "Retry a failed job (or a cancelled app direct-link job). Undo cancels it again.",
+        "method": "POST",
+        "path": "/api/admin/downloads/:id/retry",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
+          },
+          "device": {
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "downloads.job.subtitles": {
+      "describe": {
+        "id": "downloads.job.subtitles",
+        "summary": "List the subtitle files fetched for one download job.",
+        "method": "GET",
+        "path": "/api/admin/downloads/:id/subtitles",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\").",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "device",
+            "type": "string",
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Job id from the matching list operation (app direct-link jobs start with \"direct:\")."
           },
           "device": {
             "type": "string",
@@ -3390,9 +3708,15 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "Destructive-action consent.",
+            "userGate": true
           }
         ]
       },
@@ -3401,7 +3725,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3417,7 +3741,14 @@
         "method": "POST",
         "path": "/api/admin/subscriptions/check",
         "risk": "irreversible",
-        "params": []
+        "params": [
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "Destructive-action consent.",
+            "userGate": true
+          }
+        ]
       },
       "modelSchema": {
         "type": "object",
@@ -3425,6 +3756,204 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "downloads.subscription.create": {
+      "describe": {
+        "id": "downloads.subscription.create",
+        "summary": "Create a subscription that auto-downloads matching releases on this host (the host picks the download backend and target library). Undo deletes it.",
+        "method": "POST",
+        "path": "/api/admin/subscriptions",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "title",
+            "type": "string",
+            "description": "Work title.",
+            "required": true
+          },
+          {
+            "name": "searchQuery",
+            "type": "string",
+            "description": "Query sent to the resource provider.",
+            "required": true
+          },
+          {
+            "name": "mediaKind",
+            "type": "string",
+            "description": "movie or tv.",
+            "required": true,
+            "enum": [
+              "movie",
+              "tv"
+            ]
+          },
+          {
+            "name": "resourceProvider",
+            "type": "string",
+            "description": "Resource provider: a persisted provider id or a value from providerOptions of the subscription list.",
+            "required": true
+          },
+          {
+            "name": "subscriptionId",
+            "type": "string",
+            "description": "Stable id for the work (same work subscribed again updates the same row); omitted = derived from the content identity."
+          },
+          {
+            "name": "mode",
+            "type": "string",
+            "description": "oneShot or ongoing (default: movie oneShot, tv ongoing).",
+            "enum": [
+              "oneShot",
+              "ongoing"
+            ]
+          },
+          {
+            "name": "identityJson",
+            "type": "string",
+            "description": "Discovery identity snapshot (JSON) for title / id matching."
+          },
+          {
+            "name": "metadataProvider",
+            "type": "string",
+            "description": "Identity provider of externalId as given by discovery (anidb, mal, tmdb, anilist, bangumi…), given together with externalId."
+          },
+          {
+            "name": "externalId",
+            "type": "string",
+            "description": "Id at metadataProvider."
+          },
+          {
+            "name": "discoveryCategory",
+            "type": "string",
+            "description": "Discovery category of the work."
+          },
+          {
+            "name": "year",
+            "type": "integer",
+            "description": "Release year."
+          },
+          {
+            "name": "season",
+            "type": "integer",
+            "description": "Season number."
+          },
+          {
+            "name": "coverUrl",
+            "type": "string",
+            "description": "Cover image address shown in the subscription list."
+          },
+          {
+            "name": "filterJson",
+            "type": "string",
+            "description": "Release filter rules (JSON object)."
+          },
+          {
+            "name": "startAfterEpisode",
+            "type": "integer",
+            "description": "Only fetch episodes after this one."
+          },
+          {
+            "name": "subtitlePolicy",
+            "type": "string",
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Work title."
+          },
+          "searchQuery": {
+            "type": "string",
+            "description": "Query sent to the resource provider."
+          },
+          "mediaKind": {
+            "type": "string",
+            "description": "movie or tv.",
+            "enum": [
+              "movie",
+              "tv"
+            ]
+          },
+          "resourceProvider": {
+            "type": "string",
+            "description": "Resource provider: a persisted provider id or a value from providerOptions of the subscription list."
+          },
+          "subscriptionId": {
+            "type": "string",
+            "description": "Stable id for the work (same work subscribed again updates the same row); omitted = derived from the content identity."
+          },
+          "mode": {
+            "type": "string",
+            "description": "oneShot or ongoing (default: movie oneShot, tv ongoing).",
+            "enum": [
+              "oneShot",
+              "ongoing"
+            ]
+          },
+          "identityJson": {
+            "type": "string",
+            "description": "Discovery identity snapshot (JSON) for title / id matching."
+          },
+          "metadataProvider": {
+            "type": "string",
+            "description": "Identity provider of externalId as given by discovery (anidb, mal, tmdb, anilist, bangumi…), given together with externalId."
+          },
+          "externalId": {
+            "type": "string",
+            "description": "Id at metadataProvider."
+          },
+          "discoveryCategory": {
+            "type": "string",
+            "description": "Discovery category of the work."
+          },
+          "year": {
+            "type": "integer",
+            "description": "Release year."
+          },
+          "season": {
+            "type": "integer",
+            "description": "Season number."
+          },
+          "coverUrl": {
+            "type": "string",
+            "description": "Cover image address shown in the subscription list."
+          },
+          "filterJson": {
+            "type": "string",
+            "description": "Release filter rules (JSON object)."
+          },
+          "startAfterEpisode": {
+            "type": "integer",
+            "description": "Only fetch episodes after this one."
+          },
+          "subtitlePolicy": {
+            "type": "string",
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
+          }
+        },
+        "required": [
+          "title",
+          "searchQuery",
+          "mediaKind",
+          "resourceProvider"
+        ]
+      },
+      "needsConfirmation": false
     },
     "downloads.subscription.edit": {
       "describe": {
@@ -3438,7 +3967,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           },
@@ -3450,12 +3979,17 @@
           {
             "name": "startAfterEpisode",
             "type": "integer",
-            "description": "Only episodes after this number are downloaded."
+            "description": "Only episodes after this number are downloaded; null clears it."
           },
           {
             "name": "subtitlePolicy",
             "type": "string",
-            "description": "Subtitle policy token, as shown by subscription get."
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           {
             "name": "source",
@@ -3489,7 +4023,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           },
           "searchQuery": {
             "type": "string",
@@ -3497,11 +4031,16 @@
           },
           "startAfterEpisode": {
             "type": "integer",
-            "description": "Only episodes after this number are downloaded."
+            "description": "Only episodes after this number are downloaded; null clears it."
           },
           "subtitlePolicy": {
             "type": "string",
-            "description": "Subtitle policy token, as shown by subscription get."
+            "description": "Subtitle policy.",
+            "enum": [
+              "none",
+              "bestEffort",
+              "required"
+            ]
           },
           "source": {
             "type": "integer",
@@ -3553,7 +4092,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           }
@@ -3564,7 +4103,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3584,7 +4123,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           }
@@ -3595,7 +4134,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3607,7 +4146,7 @@
     "downloads.subscription.list": {
       "describe": {
         "id": "downloads.subscription.list",
-        "summary": "List video download subscriptions (query, enabled, next check, per-episode counts) and whether the download backend supports them.",
+        "summary": "List video download subscriptions (query, enabled, next check, per-episode counts), whether this host can run them and the resource providers it offers.",
         "method": "GET",
         "path": "/api/admin/subscriptions",
         "risk": "read",
@@ -3623,7 +4162,7 @@
     "downloads.subscription.remove": {
       "describe": {
         "id": "downloads.subscription.remove",
-        "summary": "Delete a subscription and its episode history (queued downloads and files stay). There is no route to recreate it, so the user confirms.",
+        "summary": "Delete a subscription and its episode history (queued downloads and files stay). It cannot be recreated as it was, so the user confirms.",
         "method": "DELETE",
         "path": "/api/admin/subscriptions/:id",
         "risk": "irreversible",
@@ -3631,7 +4170,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           },
@@ -3648,7 +4187,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           }
         },
         "required": [
@@ -3660,7 +4199,7 @@
     "downloads.subscription.set-enabled": {
       "describe": {
         "id": "downloads.subscription.set-enabled",
-        "summary": "Enable or disable a subscription. Undo restores the previous state.",
+        "summary": "Enable or pause a subscription. Undo restores the previous state.",
         "method": "POST",
         "path": "/api/admin/subscriptions/:id/enable",
         "risk": "write",
@@ -3669,14 +4208,14 @@
           {
             "name": "id",
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list.",
+            "description": "subscriptionId from the subscription list.",
             "required": true,
             "inPath": true
           },
           {
             "name": "enabled",
             "type": "boolean",
-            "description": "true = on.",
+            "description": "true = enabled, false = paused.",
             "required": true
           }
         ]
@@ -3686,11 +4225,11 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "subscriptionId from downloads.subscription.list."
+            "description": "subscriptionId from the subscription list."
           },
           "enabled": {
             "type": "boolean",
-            "description": "true = on."
+            "description": "true = enabled, false = paused."
           }
         },
         "required": [
@@ -4827,6 +5366,37 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "game.ocr.pause": {
+      "describe": {
+        "id": "game.ocr.pause",
+        "summary": "Pause or resume recognition of the running OCR capture session (e.g. while the game shows menus or battles instead of dialogue). Resuming re-reads the current dialogue box; the same line is not emitted twice.",
+        "method": "PUT",
+        "path": "/api/admin/game/ocr/paused",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "paused",
+            "type": "boolean",
+            "description": "true = pause recognition (no captures, no new lines, no lookup boxes on the game); false = resume.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "description": "true = pause recognition (no captures, no new lines, no lookup boxes on the game); false = resume."
+          }
+        },
+        "required": [
+          "paused"
+        ]
+      },
+      "needsConfirmation": false
     },
     "game.ocr.region.set": {
       "describe": {
@@ -8097,7 +8667,7 @@
     "library.item.scrape-meta.set": {
       "describe": {
         "id": "library.item.scrape-meta.set",
-        "summary": "Set scrape details and/or a landscape backdrop / logo for a book, manga, audiobook or game (drives the series block on the shelf and game library). Fields not given are kept unless replace=true. Values given here are written even on user-locked fields; the lock stays.",
+        "summary": "Set scrape details and/or a landscape backdrop / logo for a book, manga, audiobook or game (drives the series block on the shelf and game library). Fields not given are kept unless replace=true. Values given here are written even on user-locked fields; the lock stays. A backdrop / logo set here counts as user-chosen: later scrapes keep it.",
         "method": "PUT",
         "path": "/api/admin/library/items/:key/scrape-meta",
         "risk": "write",
@@ -9026,11 +9596,12 @@
           {
             "name": "kind",
             "type": "string",
-            "description": "Only sources of this kind: book, video, manga.",
+            "description": "Only sources of this kind: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         ]
@@ -9044,11 +9615,12 @@
           },
           "kind": {
             "type": "string",
-            "description": "Only sources of this kind: book, video, manga.",
+            "description": "Only sources of this kind: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         },
@@ -9074,12 +9646,13 @@
           {
             "name": "kind",
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "required": true,
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         ]
@@ -9093,11 +9666,12 @@
           },
           "kind": {
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         },
@@ -9119,11 +9693,12 @@
           {
             "name": "kind",
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         ]
@@ -9133,11 +9708,12 @@
         "properties": {
           "kind": {
             "type": "string",
-            "description": "book, video or manga.",
+            "description": "One of: book, video, manga, audiobook.",
             "enum": [
               "book",
               "video",
-              "manga"
+              "manga",
+              "audiobook"
             ]
           }
         },
@@ -13523,6 +14099,240 @@
       },
       "needsConfirmation": false
     },
+    "profile.combo.restore": {
+      "describe": {
+        "id": "profile.combo.restore",
+        "summary": "Make a node inherit from the default combo again on a (non-default) combo, dropping its separate values (like \"Restore inheritance\"). Undo puts the separate values back.",
+        "method": "POST",
+        "path": "/api/admin/profiles/:id/combo/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "id",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.combo.show": {
+      "describe": {
+        "id": "profile.combo.show",
+        "summary": "One combo’s settings tree: for every node whether it is inherited from the default combo or set separately here, whether it can be set separately, and its effective values.",
+        "method": "GET",
+        "path": "/api/admin/profiles/:id/combo",
+        "risk": "read",
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`.",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`."
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.combo.split": {
+      "describe": {
+        "id": "profile.combo.split",
+        "summary": "Set a node separately on a (non-default) combo, copying the values in effect now; later changes to those settings only affect this combo (like \"Set separately\" in the combo editor).",
+        "method": "POST",
+        "path": "/api/admin/profiles/:id/combo/split",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "id",
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`.",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Profile (combo) id, see `profile ls`."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "id",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.work-combo.restore": {
+      "describe": {
+        "id": "profile.work-combo.restore",
+        "summary": "Make a node of this work inherit again (drops the work-only combo when nothing is set separately any more). Undo puts it back.",
+        "method": "POST",
+        "path": "/api/admin/works/:book/combo/restore",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "book",
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix)."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "book",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.work-combo.show": {
+      "describe": {
+        "id": "profile.work-combo.show",
+        "summary": "Effective settings of one work: every settings-tree leaf with its value and the layer / combo it comes from (work → media type → language → default), splits ignored at their layer, and whether the work can be edited directly (work-only combo).",
+        "method": "GET",
+        "path": "/api/admin/works/:book/combo",
+        "risk": "read",
+        "params": [
+          {
+            "name": "book",
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix)."
+          }
+        },
+        "required": [
+          "book"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "profile.work-combo.split": {
+      "describe": {
+        "id": "profile.work-combo.split",
+        "summary": "Set a node separately for this work only (creates the work-only combo on first use, copying the values in effect for the work now). Refused when the work is bound to a shared combo.",
+        "method": "POST",
+        "path": "/api/admin/works/:book/combo/split",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "book",
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "node",
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "book": {
+            "type": "string",
+            "description": "Work key: the book key / subtitle-book uid / video uid the reader opens it with (`library ls` keys without the kind prefix)."
+          },
+          "node": {
+            "type": "string",
+            "description": "Settings-tree node id: a leaf (e.g. `mining.deck`) or a group (splits / restores every leaf under it), see `combo show`. The review-library node `srs.library` is not changed here."
+          }
+        },
+        "required": [
+          "book",
+          "node"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "settings.ai.default.set": {
       "describe": {
         "id": "settings.ai.default.set",
@@ -17864,6 +18674,330 @@
       },
       "needsConfirmation": false
     },
+    "tts.studio.book": {
+      "describe": {
+        "id": "tts.studio.book",
+        "summary": "Audiobook studio overview of an EPUB book: chapters (section number, title, sentence and character counts, whether it has audio), the book's audiobook (none / generated: renders merge by chapter / imported: a render replaces it), the chapters a render does when none are given, the voice and options a render uses when not given (the last run's choices), the online voices such a render would call, the number of unvoiced lines and the latest render job.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.cancel": {
+      "describe": {
+        "id": "tts.studio.cancel",
+        "summary": "Cancel the queued / running render of a book. Chapters already encoded are kept for a later retry. Undo queues it again.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/render/cancel",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.render": {
+      "describe": {
+        "id": "tts.studio.render",
+        "summary": "Queue a text-to-speech audiobook render of an EPUB book, like Start in the Audiobook studio (same checks). Online voices send every line to that provider (may be billed). When the job finishes, a generated audiobook keeps the chapters this run left out and gets the rendered ones (merge by chapter); an imported audiobook is replaced whole by this run's chapters. Refused while a job of the book is queued or running. Options not given keep the last run's choices. tts.studio.cancel stops it.",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/render",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "sections",
+            "type": "stringList",
+            "description": "Chapters to render: section numbers from tts.studio.book. Omit for the studio default: the chapters without audio when the book has a generated audiobook, else every chapter (defaultSections in tts.studio.book)."
+          },
+          {
+            "name": "voice",
+            "type": "string",
+            "description": "Default voice id (tts.studio.voices) for lines without a cast assignment. Omit for the default shown by tts.studio.book."
+          },
+          {
+            "name": "verify",
+            "type": "boolean",
+            "description": "Check the result with on-device speech recognition and flag lines that sound wrong (default on where supported)."
+          },
+          {
+            "name": "pause",
+            "type": "string",
+            "description": "Pause style between sentences / paragraphs / scenes.",
+            "enum": [
+              "none",
+              "standard",
+              "literary",
+              "brisk"
+            ]
+          },
+          {
+            "name": "loudness",
+            "type": "boolean",
+            "description": "Normalize loudness when encoding."
+          },
+          {
+            "name": "onlineConcurrency",
+            "type": "integer",
+            "description": "Online voices: parallel requests, 1, 2 or 4 (omit = the last run's choice, else the voice preset's own setting)."
+          },
+          {
+            "name": "sentenceGapMs",
+            "type": "integer",
+            "description": "Online voices: wait after each request, milliseconds (0..2000)."
+          },
+          {
+            "name": "onRateLimit",
+            "type": "string",
+            "description": "Online voices on HTTP 429: waitRetry (back off and continue) or pause (stop the job; retry resumes).",
+            "enum": [
+              "waitRetry",
+              "pause"
+            ]
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "User agreed to start the render (online voices may be billed; the finished render replaces the audio of the chapters it renders, or the whole audiobook when it was imported).",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "sections": {
+            "type": "array",
+            "description": "Chapters to render: section numbers from tts.studio.book. Omit for the studio default: the chapters without audio when the book has a generated audiobook, else every chapter (defaultSections in tts.studio.book).",
+            "items": {
+              "type": "string"
+            }
+          },
+          "voice": {
+            "type": "string",
+            "description": "Default voice id (tts.studio.voices) for lines without a cast assignment. Omit for the default shown by tts.studio.book."
+          },
+          "verify": {
+            "type": "boolean",
+            "description": "Check the result with on-device speech recognition and flag lines that sound wrong (default on where supported)."
+          },
+          "pause": {
+            "type": "string",
+            "description": "Pause style between sentences / paragraphs / scenes.",
+            "enum": [
+              "none",
+              "standard",
+              "literary",
+              "brisk"
+            ]
+          },
+          "loudness": {
+            "type": "boolean",
+            "description": "Normalize loudness when encoding."
+          },
+          "onlineConcurrency": {
+            "type": "integer",
+            "description": "Online voices: parallel requests, 1, 2 or 4 (omit = the last run's choice, else the voice preset's own setting)."
+          },
+          "sentenceGapMs": {
+            "type": "integer",
+            "description": "Online voices: wait after each request, milliseconds (0..2000)."
+          },
+          "onRateLimit": {
+            "type": "string",
+            "description": "Online voices on HTTP 429: waitRetry (back off and continue) or pause (stop the job; retry resumes).",
+            "enum": [
+              "waitRetry",
+              "pause"
+            ]
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.retry": {
+      "describe": {
+        "id": "tts.studio.retry",
+        "summary": "Retry the failed or cancelled render of a book, resuming after the chapters already encoded (same voice and options). Like render: online voices are called again and the finished job replaces the audio of the chapters it renders (an imported audiobook whole).",
+        "method": "POST",
+        "path": "/api/admin/tts/studio/books/:key/render/retry",
+        "risk": "irreversible",
+        "longRunning": true,
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.studio.status": {
+      "describe": {
+        "id": "tts.studio.status",
+        "summary": "Latest render job of a book (null = none): status, phase, progress, error code, lines left unvoiced; plus the unvoiced line count.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/status",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.unvoiced": {
+      "describe": {
+        "id": "tts.studio.unvoiced",
+        "summary": "Lines a render left unvoiced (silence placeholders in the audiobook): line id (<section>:<offset>), text, last failure code, attempts.",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/books/:key/unvoiced",
+        "risk": "read",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "offset",
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          {
+            "name": "limit",
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Book key book:<bookKey> (see library ls; EPUB books only)."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Skip this many lines (paging)."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Lines per page (default 100, at most 500)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "tts.studio.voices": {
+      "describe": {
+        "id": "tts.studio.voices",
+        "summary": "Voices usable for a novel audiobook render (voice presets and voice-pack reference groups): id, name, engine, whether it is an online service (requests may be billed by the provider) and whether it is usable now (missing settings are listed).",
+        "method": "GET",
+        "path": "/api/admin/tts/studio/voices",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": false
+    },
     "tts.voices": {
       "describe": {
         "id": "tts.voices",
@@ -17883,7 +19017,7 @@
     "url.import": {
       "describe": {
         "id": "url.import",
-        "summary": "Import a video URL into the video library like the import dialog (streamed on open; YouTube re-resolved each time; nothing is downloaded). Returns the new item key. Undo removes the item. Importing a direct / HLS link fetches that address to grab a cover frame, so the user confirms the address first.",
+        "summary": "Import a video URL into the video library like the import dialog (streamed on open; YouTube re-resolved each time; nothing is downloaded). Returns the item key; a video already in the library (same URL, or any YouTube link to the same video) reuses its item (`created` is false) instead of adding a duplicate, and any subtitle / Referer / User-Agent given this time is merged into that item (`specUpdated`). Undo removes the item if this call created it, otherwise restores the merged-in settings. Importing a direct / HLS link fetches that address to grab a cover frame, so the user confirms the address first.",
         "method": "POST",
         "path": "/api/admin/url-import",
         "risk": "write",
@@ -17981,7 +19115,7 @@
     "video.discovery.acquire": {
       "describe": {
         "id": "video.discovery.acquire",
-        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Undo cancels the job.",
+        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job.",
         "method": "POST",
         "path": "/api/admin/video/discovery/acquire",
         "risk": "write",
@@ -18041,7 +19175,7 @@
     "video.discovery.resources": {
       "describe": {
         "id": "video.discovery.resources",
-        "summary": "Search downloadable resources (torrents) for a discovered work. Returns opaque resource ids for video.discovery.acquire, valid during this app run only. Each resource carries burnedInSubtitles (subtitles hard-coded into the picture, e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the original track); those are listed last. For language learning, do not recommend them: prefer original-language releases with soft (embedded track / external) subtitles, and only offer a flagged one when nothing else exists, saying why.",
+        "summary": "Search downloadable resources (torrents) for a discovered work. Returns opaque resource ids for video.discovery.acquire, valid during this app run only. Each resource carries what is needed to pick one: size, seeders / leechers / completed, resolution, release group, indexer trusted / remake flags, info hash, publish time and the episode scope parsed from its title (episodes.kind: single, range, season or unknown; pack = several episodes). Each resource also carries burnedInSubtitles (subtitles hard-coded into the picture, e.g. 内嵌 / 硬字幕 / HardSub) and dubOnly (dubbed audio without the original track); those are listed last. For language learning, do not recommend them: prefer original-language releases with soft (embedded track / external) subtitles, and only offer a flagged one when nothing else exists, saying why.",
         "method": "GET",
         "path": "/api/admin/video/discovery/works/:id/resources",
         "risk": "read",
@@ -18057,6 +19191,21 @@
             "name": "q",
             "type": "string",
             "description": "Override the search text."
+          },
+          {
+            "name": "episode",
+            "type": "integer",
+            "description": "Only keep resources that cover this episode (single releases of that episode, ranges / season packs that include it, and releases whose title names no episode)."
+          },
+          {
+            "name": "pack",
+            "type": "string",
+            "description": "batch = only multi-episode packs (episode range or season pack), single = only single-episode or unnumbered releases, all (default).",
+            "enum": [
+              "all",
+              "batch",
+              "single"
+            ]
           }
         ]
       },
@@ -18070,6 +19219,19 @@
           "q": {
             "type": "string",
             "description": "Override the search text."
+          },
+          "episode": {
+            "type": "integer",
+            "description": "Only keep resources that cover this episode (single releases of that episode, ranges / season packs that include it, and releases whose title names no episode)."
+          },
+          "pack": {
+            "type": "string",
+            "description": "batch = only multi-episode packs (episode range or season pack), single = only single-episode or unnumbered releases, all (default).",
+            "enum": [
+              "all",
+              "batch",
+              "single"
+            ]
           }
         },
         "required": [
@@ -18095,7 +19257,7 @@
           {
             "name": "category",
             "type": "string",
-            "description": "anime, tv, movie or all.",
+            "description": "anime, tv, movie or all (default all).",
             "enum": [
               "anime",
               "tv",
@@ -18119,7 +19281,7 @@
           },
           "category": {
             "type": "string",
-            "description": "anime, tv, movie or all.",
+            "description": "anime, tv, movie or all (default all).",
             "enum": [
               "anime",
               "tv",

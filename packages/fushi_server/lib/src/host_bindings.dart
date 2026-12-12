@@ -14,6 +14,7 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
+import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
 import 'package:fushi_engine/media/audio/flac_encoder.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
@@ -21,12 +22,13 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart'
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_config.dart';
-import 'package:fushi_server/src/native_libs.dart';
+import 'package:fushi_ffi_view/native_library.dart';
 import 'package:fushi_server/src/ocr_session_factory.dart';
 import 'package:fushi_server/src/server_gpu_budget.dart';
 import 'package:fushi_server/src/server_log.dart';
 import 'package:fushi_server/src/server_paths.dart';
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_server/src/server_pdfium.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 服务端这一侧的引擎装配：每个钩子都要在这里明说（接了 / 不适用），新增钩子时这里编不过。
 EngineHostBindings serverEngineHostBindings({
@@ -59,9 +61,8 @@ EngineHostBindings serverEngineHostBindings({
     ffmpegRemoteInputRoute: const HostNotApplicable('服务端没有在线视频源的本机中继：远端输入直连'),
     // 服务端不受商店合规门约束（iOS 上没有服务端）。
     aacsDecryptionAvailable: true,
-    pdfTextSections: const HostNotApplicable(
-      '服务端没有 PDFium：PDF 有声书的字幕照常落库，只是没有正文定位',
-    ),
+    // PDF（导入 / 栅格化 / 文本层）在引擎里，服务端只交 PDFium 的加载（bundle/lib 里的那份）。
+    pdfium: const HostProvided<PdfiumInitializer>(initServerPdfium),
     // 漫画 OCR 整卷任务的后台 isolate：FFI ONNX Runtime 工厂 + ORT 库路径引导。
     ocrSessionFactory: const HostProvided<OcrSessionFactory Function()>(
       buildServerOcrSessionFactory,
@@ -203,5 +204,12 @@ String? resolveOrtLibraryPath(ServerConfig config) {
   if (configured != null && configured.trim().isNotEmpty) {
     return configured.trim();
   }
-  return locateBundledLibrary(onnxRuntimeLibraryName());
+  return NativeLibraryLoader.locateBundled(onnxRuntimeLibraryName());
+}
+
+/// 各平台 onnxruntime 裸库名（与 asr_onnx_ffi 的 `OrtRuntime.defaultLibraryFileName` 同）。
+String onnxRuntimeLibraryName() {
+  if (Platform.isWindows) return 'onnxruntime.dll';
+  if (Platform.isMacOS) return 'libonnxruntime.dylib';
+  return 'libonnxruntime.so';
 }

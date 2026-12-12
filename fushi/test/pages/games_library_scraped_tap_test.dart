@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 游戏库点卡（2026-11-16 所有者：与小说同规则）：刮削过的游戏先进详情页
 /// （「启动游戏」在那里），没刮削的照旧直接启动、不进详情页。
@@ -75,9 +76,11 @@ void main() {
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((_) => appModel)],
         child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navKey,
-            home: const FushiFocusRoot(child: GamesLibraryPage()),
+          child: withShortcutScope(
+            MaterialApp(
+              navigatorKey: navKey,
+              home: const FushiFocusRoot(child: GamesLibraryPage()),
+            ),
           ),
         ),
       ),

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
@@ -22,16 +23,24 @@ void main() {
       expect(ShortcutAction.globalExternalLookup.key, 'global_external_lookup');
     });
 
-    test('globalExternal is its own co-active group', () {
-      expect(ShortcutScope.globalExternal.coactiveScopes, const <ShortcutScope>[
+    test('globalExternal 是每个界面的抢占层（键盘 / 手柄），页面自己不解析它', () {
+      expect(ShortcutSurface.globalExternal.resolvedScopes, <ShortcutScope>[
         ShortcutScope.globalExternal,
       ]);
-      for (final ShortcutScope other in ShortcutScope.values) {
-        if (other == ShortcutScope.globalExternal) continue;
+      for (final ShortcutSurface surface in ShortcutSurface.values) {
+        if (surface == ShortcutSurface.globalExternal) continue;
         expect(
-          other.coactiveScopes.contains(ShortcutScope.globalExternal),
-          isFalse,
+          surface.resolvedScopes,
+          isNot(contains(ShortcutScope.globalExternal)),
+          reason: '$surface 不该在页内解析 app 外查词',
         );
+        final ScopeLayer preempt = surface.layers.first;
+        expect(preempt.scope, ShortcutScope.globalExternal);
+        expect(preempt.dispatch, ShortcutLayerDispatch.preempt);
+        expect(preempt.channels, <ShortcutChannel>{
+          ShortcutChannel.keyboard,
+          ShortcutChannel.gamepad,
+        });
       }
     });
   });
@@ -171,7 +180,7 @@ void main() {
       expect(controllerSrc.contains('addListener(_onRegistryChanged)'), isTrue);
     });
 
-    // globalExternal 的动作**不经 resolveKeyboard / 页面派发**，执行体只在
+    // globalExternal 的动作**不经 resolve / 页面派发**，执行体只在
     // GlobalLookupController 的 _osHotKeyActions 表里登记。漏登记的表现是设置页
     // 照样渲染出可改键行、用户照样能录键保存，按下去什么都不发生——这是本仓
     // 反复出现的那类病，故按 scope 枚举正向核对，不逐个写死动作名。

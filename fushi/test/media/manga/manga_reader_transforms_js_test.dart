@@ -75,7 +75,7 @@ const assert=require('node:assert/strict');
 const source={style:{}};
 const page={dataset:{pw:'1000',ph:'600',spreadPages:'1'},style:{},
   __crop:{x:100,y:50,width:800,height:500},
-  querySelector:()=>source,
+  querySelector:(selector)=>selector==='.manga-source'?source:null,
   getBoundingClientRect:()=>({left:20,top:30,width:500,height:800})};
 const window={innerWidth:1000,innerHeight:800};
 const document={querySelector:()=>page};
@@ -105,7 +105,7 @@ assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
     () async {
       final String inspect = section(
         '  function _layoutSource(page){',
-        "  document.querySelectorAll('.manga-page').forEach(function(page){",
+        '  var _pagesLaidOut = false;',
       );
       await runJs('''
 const assert=require('node:assert/strict');
@@ -113,7 +113,10 @@ let pixels=new Uint8ClampedArray(10*10*4).fill(255);
 for(let y=2;y<8;y++)for(let x=2;x<8;x++){
   const i=(y*10+x)*4;pixels[i]=pixels[i+1]=pixels[i+2]=0;
 }
-const image={complete:true,naturalWidth:10,naturalHeight:10};
+const image={complete:true,naturalWidth:10,naturalHeight:10,attrs:{},
+  getAttribute(k){return k in this.attrs?this.attrs[k]:null;},
+  setAttribute(k,v){this.attrs[k]=String(v);},removeAttribute(k){delete this.attrs[k];}};
+let ZOOM=1;
 const source={style:{}};
 const page={dataset:{pw:'1000',ph:'600',spreadPages:'1'},style:{},
   querySelector:(selector)=>selector==='img'?image:source};
@@ -164,7 +167,8 @@ const assert=require('node:assert/strict');
 function mk(prev, gap){
   const source={style:{}};
   return {dataset:{pw:'720',ph:'3001',spreadPages:'1'},style:{},
-    previousElementSibling:prev,__gap:gap,querySelector:()=>source,source};
+    previousElementSibling:prev,__gap:gap,
+    querySelector:(selector)=>selector==='.manga-source'?source:null,source};
 }
 const window={innerWidth:393,innerHeight:852,devicePixelRatio:2.75};
 function getComputedStyle(el){return {marginBottom:el.__gap?'12px':'0px'};}
@@ -248,11 +252,14 @@ const assert=require('node:assert/strict');
 function mk(prev, slots){
   const source={style:{}};
   return {dataset:{pw:'1003',ph:'1427',spreadPages:slots},style:{},
-    previousElementSibling:prev,querySelector:()=>source,source};
+    previousElementSibling:prev,
+    querySelector:(selector)=>selector==='.manga-source'?source:null,source};
 }
 // 反馈截图的窗口：2221 CSS px 宽，125% 缩放。
 const window={innerWidth:2221,innerHeight:1157,devicePixelRatio:1.25};
 function _refitPage(){}
+function _updateCrisp(){}
+function _viewportReady(){ return true; }
 const ROTATE_WIDE=false,IS_WEBTOON=false,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
 const SPREAD_GUTTER=$gutter;
 $layout

@@ -16,9 +16,9 @@
 ///   文件名——猜出来的路径可能是别人的封面。
 /// * **必须严格落在自有封面目录的第一层**（`p.isWithin` + 直接父目录相等）：目录
 ///   外 = 用户自己放的图，`collections/` 子目录 = 合集自有封面，两者都在射程外。
-/// * **不删文件**：只清 DB 列 + `cover_meta.json` 记录，孤儿文件由既有
-///   `VideoStorage.gcOrphanCovers` 回收（它保留全库 `video_books.cover_path`、且
-///   非递归所以 `collections/` 天然免疫）。少一个删除动作就少一整类误删。
+/// * **不删文件**：只清 DB 列 + `cover_meta.json` 记录；列一清，库触发器释放这份文件
+///   在受管文件账本里的引用，别的行都不再引用时由唯一回收器 `ManagedFileKeeper` 删
+///   （第 3 批 D3）。少一个删除动作就少一整类误删。
 library;
 
 import 'dart:io';
@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/video/video_cover_extractor.dart'
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MediaCollectionRow, VideoBookRow;
+    show MediaCollectionRow, VideoBookRow, rootRegistry;
 import 'package:path/path.dart' as p;
 
 /// 一条存量清理动作：把 [bookUid] 这个子篇身上的作品海报摘掉。
@@ -126,7 +126,8 @@ List<MemberCoverCleanup> planMemberCoverCleanup({
 ///    [MediaCoverService.applyCoverFile]：原子 `.tmp`+rename + 双键驱逐）——用户
 ///    要的是「作品海报归合集封面」，不是「作品海报消失」；
 /// 2. 清成员 `cover_path` 列 + 删它的 `cover_meta.json` 记录（回落到「无记录 =
-///    autoFrame」，视频页的 `_maybeBackfillCovers` 下一轮会补一张真正的抽帧图）。
+///    autoFrame」，`cover_path` 清空这次写入让入库后增强队列对账入列，worker 补一张真正
+///    的抽帧图）。
 ///
 /// 单条失败只记日志继续：判据幂等，下次进页面重跑。
 ///
@@ -174,11 +175,12 @@ Future<int> _runMemberCoverCleanupUnlocked({
     multiMemberCollectionIdByVideoUid: memberCollectionIds,
     coverMetaByUid: await coverMeta.all(),
     coverPathByUid: <String, String?>{
-      for (final VideoBookRow b in books) b.bookUid: b.coverPath,
+      for (final VideoBookRow b in books)
+        b.bookUid: rootRegistry.tryResolveNullable(b.coverPath),
     },
     collectionsWithOwnCover: <int>{
       for (final MediaCollectionRow c in collections)
-        if ((c.coverPath ?? '').isNotEmpty) c.id,
+        if (c.coverPath != null) c.id,
     },
     coversDirectoryPath: covers.path,
   );
@@ -203,7 +205,7 @@ Future<int> _runMemberCoverCleanupUnlocked({
           );
           await repo.updateMediaCollectionCoverPath(
             action.collectionId,
-            destPath,
+            rootRegistry.toStoredNullable(destPath),
           );
         }
       }

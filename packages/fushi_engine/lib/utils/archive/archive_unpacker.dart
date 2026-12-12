@@ -15,12 +15,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 export 'package:fushi_engine/utils/archive/archive_passwords.dart';
 
@@ -212,6 +212,12 @@ class ArchiveUnpacker {
         archivePath,
         e.failure.name,
       );
+    } on FileSystemException catch (e) {
+      throw ArchiveUnpackException(
+        ArchiveUnpackFailure.corrupt,
+        archivePath,
+        'io: ${e.message}',
+      );
     }
   }
 
@@ -308,14 +314,21 @@ class ArchiveUnpacker {
               ArchiveUnpackFailure.missingVolume,
               archivePath,
             ),
-            FfcArchiveFailure.corrupt ||
-            FfcArchiveFailure.io ||
-            FfcArchiveFailure.cancelled => ArchiveUnpackException(
+            FfcArchiveFailure.corrupt => ArchiveUnpackException(
               ArchiveUnpackFailure.corrupt,
               archivePath,
               e.failure.name,
             ),
           };
+        } on FileSystemException catch (e) {
+          // 原生解包读写失败（ioError 经 NativeCalls.classify 定性成 NativeIoFailure，是
+          // FileSystemException）：对用户仍是「解压失败」，原因带进 detail。本入口不传取消旗标，
+          // 不会有 NativeCallCancelled。
+          throw ArchiveUnpackException(
+            ArchiveUnpackFailure.corrupt,
+            archivePath,
+            'io: ${e.message}',
+          );
         }
       },
     );
@@ -678,7 +691,7 @@ String? sanitizeArchiveEntryPath(String entryName) {
 }
 
 Future<FfcArchiveInfo> _probeInBackground(String archivePath) =>
-    Isolate.run(() => ffcArchiveProbeSync(archivePath));
+    runIsolateWithRoots(() => ffcArchiveProbeSync(archivePath));
 
 Future<FfcArchiveExtractStats> _extractInBackground(
   String archivePath,
@@ -687,7 +700,7 @@ Future<FfcArchiveExtractStats> _extractInBackground(
   Set<String> includeExtensions = const <String>{},
   int maxTotalBytes = 0,
   int maxEntries = 0,
-}) => Isolate.run(
+}) => runIsolateWithRoots(
   () => ffcArchiveExtractSync(
     archivePath,
     destDir,

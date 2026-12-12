@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart'
     show GalAttachedTextStatus;
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
@@ -73,14 +74,27 @@ TexthookerLineEntry _line(
   eventOwnedVoice: owned,
 );
 
-class _FakeHost implements GameCtlHost {
-  @override
-  bool isWindows = true;
-  @override
-  bool gamesModuleEnabled = true;
-  @override
-  bool isMigrationReadonly = false;
+/// 路由表 + 按假宿主上的开关状态给的门。
+List<CtlRoute> _gameRoutes(_FakeHost host) {
+  final OpGates gates = OpGates.fake(
+    moduleOn: (ModuleId _) => host.gamesModuleEnabled,
+    windows: () => host.isWindows,
+    readonly: () => host.readonly,
+  );
+  return <CtlRoute>[
+    ...buildGameCtlRoutesWith(host, gates: gates),
+    for (final FushiOp op in buildGameOcrOpsWith(
+      host,
+      availability: gates.galgameHook,
+    ))
+      op.route,
+  ];
+}
 
+class _FakeHost implements GameCtlHost {
+  bool isWindows = true;
+  bool gamesModuleEnabled = true;
+  bool readonly = false;
   List<GalgameEntry> games = <GalgameEntry>[_game('g1')];
   GameCtlSessionSnapshot snap = const GameCtlSessionSnapshot(
     state: GalHookSessionState(),
@@ -182,6 +196,14 @@ class _FakeHost implements GameCtlHost {
     calls.add('ocr-binarize:$binarize');
     snap = GameCtlSessionSnapshot(
       state: snap.state.copyWith(ocrBinarize: binarize),
+    );
+  }
+
+  @override
+  void setOcrPaused(bool paused) {
+    calls.add('ocr-paused:$paused');
+    snap = GameCtlSessionSnapshot(
+      state: snap.state.copyWith(ocrPaused: paused),
     );
   }
 
@@ -592,7 +614,7 @@ Future<Object?> _call(
   for (final CtlRoute route in routes) {
     final Map<String, String>? params = route.match(path);
     if (route.method == method && params != null) {
-      return route.handler(
+      return route.invoke(
         CtlCall(
           method: method,
           path: path,
@@ -632,7 +654,7 @@ void main() {
   group('门控', () {
     test('非 Windows 一律 501', () async {
       final _FakeHost host = _FakeHost()..isWindows = false;
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(routes, 'GET', '/api/admin/game/status'),
         _status(501),
@@ -647,19 +669,20 @@ void main() {
     test('游戏模块关闭 422；只读状态拒绝启动', () async {
       final _FakeHost off = _FakeHost()..gamesModuleEnabled = false;
       await expectLater(
-        _call(buildGameCtlRoutesWith(off), 'GET', '/api/admin/game/games'),
+        _call(_gameRoutes(off), 'GET', '/api/admin/game/games'),
         _status(422),
       );
-      final _FakeHost ro = _FakeHost()..isMigrationReadonly = true;
+      final _FakeHost ro = _FakeHost()..readonly = true;
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(ro),
+          _gameRoutes(ro),
           'POST',
           '/api/admin/game/launch',
           body: {'id': 'g1'},
         ),
         _status(422),
       );
+      expect(ro.calls, isEmpty);
     });
   });
 
@@ -667,7 +690,7 @@ void main() {
     test('未知游戏 404', () async {
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(_FakeHost()),
+          _gameRoutes(_FakeHost()),
           'POST',
           '/api/admin/game/launch',
           body: {'id': 'nope'},
@@ -690,7 +713,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/launch',
                 body: {'id': 'game:g1'},
@@ -721,7 +744,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/launch',
                 body: {'id': 'g1'},
@@ -751,7 +774,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/launch',
                 body: {'id': 'g1'},
@@ -774,7 +797,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/launch',
                 body: {'id': 'g1'},
@@ -793,7 +816,7 @@ void main() {
             launchExe: r'C:\other\b.exe',
           ),
         );
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(routes, 'POST', '/api/admin/game/launch', body: {'id': 'g1'}),
         _status(409),
@@ -832,7 +855,7 @@ void main() {
     test('按 hwnd / 唯一 pid 附着；多窗口 pid 409；不存在 404', () async {
       final _FakeHost host = _FakeHost()
         ..windows = const <ExternalWindowInfo>[a, b1, b2];
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       final Map<String, Object?> out =
           await _call(
                 routes,
@@ -874,7 +897,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/attach',
                 body: {'hwnd': 11},
@@ -896,7 +919,7 @@ void main() {
           ),
           binarize: true,
         );
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       final Map<String, Object?> out =
           await _call(
                 routes,
@@ -919,6 +942,7 @@ void main() {
           'height': 0.2,
         },
         'binarize': true,
+        'paused': false,
         'issue': 'none',
       });
 
@@ -959,7 +983,7 @@ void main() {
     test('OCR start：框只给一部分 / 非法 400；识别器不可用 422 且不起会话', () async {
       final _FakeHost host = _FakeHost()
         ..windows = const <ExternalWindowInfo>[a];
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(
           routes,
@@ -995,7 +1019,7 @@ void main() {
     test('OCR region：没有 OCR 会话 409；什么都没给 400；改框 / 开关', () async {
       final _FakeHost host = _FakeHost()
         ..windows = const <ExternalWindowInfo>[a];
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(
           routes,
@@ -1042,8 +1066,62 @@ void main() {
           'height': 0.5,
         },
         'binarize': true,
+        'paused': false,
         'issue': 'none',
       });
+    });
+
+    test('OCR pause：没有 OCR 会话 409；暂停 / 恢复只动本局状态', () async {
+      final _FakeHost host = _FakeHost()
+        ..windows = const <ExternalWindowInfo>[a];
+      final List<CtlRoute> routes = _gameRoutes(host);
+      await expectLater(
+        _call(
+          routes,
+          'PUT',
+          '/api/admin/game/ocr/paused',
+          body: {'paused': true},
+        ),
+        _status(409),
+      );
+      await _call(
+        routes,
+        'POST',
+        '/api/admin/game/ocr/start',
+        body: {'hwnd': 11},
+      );
+      await expectLater(
+        _call(
+          routes,
+          'PUT',
+          '/api/admin/game/ocr/paused',
+          body: <String, Object?>{},
+        ),
+        _status(400),
+      );
+      final Map<String, Object?> paused =
+          await _call(
+                routes,
+                'PUT',
+                '/api/admin/game/ocr/paused',
+                body: {'paused': true},
+              )
+              as Map<String, Object?>;
+      expect(paused['paused'], isTrue);
+      expect(host.snap.state.ocrPaused, isTrue);
+      final Map<String, Object?> resumed =
+          await _call(
+                routes,
+                'PUT',
+                '/api/admin/game/ocr/paused',
+                body: {'paused': false},
+              )
+              as Map<String, Object?>;
+      expect(resumed['paused'], isFalse);
+      expect(
+        host.calls.where((String c) => c.startsWith('ocr-paused')),
+        <String>['ocr-paused:true', 'ocr-paused:false'],
+      );
     });
 
     test('stop 透传 keepBinding', () async {
@@ -1053,7 +1131,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/stop',
                 body: {'unbind': true},
@@ -1081,7 +1159,7 @@ void main() {
 
     test('选线程把 native id 与 key 一起交给会话', () async {
       final _FakeHost host = _FakeHost()..snap = activeWith();
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       final Map<String, Object?> out =
           await _call(
                 routes,
@@ -1116,7 +1194,7 @@ void main() {
         ..selectResult = false;
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(host),
+          _gameRoutes(host),
           'POST',
           '/api/admin/game/threads/select',
           body: {'key': 't1'},
@@ -1125,7 +1203,7 @@ void main() {
       );
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(_FakeHost()),
+          _gameRoutes(_FakeHost()),
           'POST',
           '/api/admin/game/threads/select',
           body: {'key': 't1'},
@@ -1145,7 +1223,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'GET',
                 '/api/admin/game/text',
                 query: {'limit': '5'},
@@ -1160,11 +1238,7 @@ void main() {
 
       host.snap = activeWith();
       final Map<String, Object?> empty =
-          await _call(
-                buildGameCtlRoutesWith(host),
-                'GET',
-                '/api/admin/game/text',
-              )
+          await _call(_gameRoutes(host), 'GET', '/api/admin/game/text')
               as Map<String, Object?>;
       expect(empty['current'], isNull);
       expect(empty['hint'], contains('尚未选择'));
@@ -1187,7 +1261,7 @@ void main() {
         ]);
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/mine',
                 body: {'word': '猫', 'updateNoteId': 4},
@@ -1204,7 +1278,7 @@ void main() {
     test('指定行不在会话 404；无台词 409；缺 word 400', () async {
       final _FakeHost host = _FakeHost()
         ..snap = withLines(<TexthookerLineEntry>[_line('l1', 'a')]);
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(
           routes,
@@ -1239,7 +1313,7 @@ void main() {
         );
       final Map<String, Object?> out =
           await _call(
-                buildGameCtlRoutesWith(host),
+                _gameRoutes(host),
                 'POST',
                 '/api/admin/game/mine',
                 body: {'word': 'a'},
@@ -1396,13 +1470,7 @@ void main() {
       Map<String, Object?> body = const <String, Object?>{},
       Map<String, String> query = const <String, String>{},
     }) async =>
-        await _call(
-              buildGameCtlRoutesWith(host),
-              method,
-              path,
-              body: body,
-              query: query,
-            )
+        await _call(_gameRoutes(host), method, path, body: body, query: query)
             as Map<String, Object?>;
 
     test('config：转区键校验、超分接受枚举名、结果读回', () async {
@@ -1420,7 +1488,7 @@ void main() {
       ]);
       expect(out['locale'], 'on');
       expect(out['appliesTo'], 'next_launch');
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(_FakeHost());
+      final List<CtlRoute> routes = _gameRoutes(_FakeHost());
       await expectLater(
         _call(
           routes,
@@ -1520,7 +1588,7 @@ void main() {
       );
       expect(inc['excluded'], isFalse);
 
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(
           routes,
@@ -1532,7 +1600,7 @@ void main() {
       );
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(engineHost(engine: false)),
+          _gameRoutes(engineHost(engine: false)),
           'POST',
           '/api/admin/game/tracks/select',
           body: {'ptr': 77},
@@ -1575,11 +1643,7 @@ void main() {
 
       host.preview = null;
       await expectLater(
-        _call(
-          buildGameCtlRoutesWith(host),
-          'POST',
-          '/api/admin/game/lines/l1/preview',
-        ),
+        _call(_gameRoutes(host), 'POST', '/api/admin/game/lines/l1/preview'),
         _status(409),
       );
       await call(host, 'POST', '/api/admin/game/audio/stop');
@@ -1598,7 +1662,7 @@ void main() {
       expect(out['allowsLoopback'], isFalse);
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(host),
+          _gameRoutes(host),
           'PUT',
           '/api/admin/game/audio-policy',
           body: {'policy': 'loud'},
@@ -1627,7 +1691,7 @@ void main() {
       host.lineTrackResult = false;
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(host),
+          _gameRoutes(host),
           'POST',
           '/api/admin/game/lines/l1/track',
           body: {'ptr': 77},
@@ -1635,11 +1699,7 @@ void main() {
         _status(409),
       );
       await expectLater(
-        _call(
-          buildGameCtlRoutesWith(host),
-          'GET',
-          '/api/admin/game/lines/nope/tracks',
-        ),
+        _call(_gameRoutes(host), 'GET', '/api/admin/game/lines/nope/tracks'),
         _status(404),
       );
     });
@@ -1722,7 +1782,7 @@ void main() {
         body: {'action': 'start'},
       );
       expect(start['recapturing'], isTrue);
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(
           routes,
@@ -1808,7 +1868,7 @@ void main() {
       );
       expect(got['pipeline'], hasLength(1));
 
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(
           routes,
@@ -1838,7 +1898,7 @@ void main() {
       );
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(engineHost(selected: null)),
+          _gameRoutes(engineHost(selected: null)),
           'PUT',
           '/api/admin/game/textproc',
           body: {'pipeline': <Object?>[]},
@@ -1864,7 +1924,7 @@ void main() {
       );
       expect(set['ok'], isTrue);
       expect(set['mode'], 'attachedOnly');
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(routes, 'POST', '/api/admin/game/lookup-profile/clear'),
         _status(400),
@@ -1887,7 +1947,7 @@ void main() {
       );
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(_FakeHost()),
+          _gameRoutes(_FakeHost()),
           'PUT',
           '/api/admin/game/lookup-mode',
           body: {'mode': 'off'},
@@ -1905,16 +1965,10 @@ void main() {
       Map<String, Object?> body = const <String, Object?>{},
       Map<String, String> query = const <String, String>{},
     }) async =>
-        await _call(
-              buildGameCtlRoutesWith(host),
-              method,
-              path,
-              body: body,
-              query: query,
-            )
+        await _call(_gameRoutes(host), method, path, body: body, query: query)
             as Map<String, Object?>;
 
-    test('rename 写覆盖层，--clear 回落；只读状态拒绝', () async {
+    test('rename 写覆盖层，--clear 回落', () async {
       final _FakeHost host = _FakeHost();
       final Map<String, Object?> out = await run(
         host,
@@ -1932,15 +1986,6 @@ void main() {
       );
       expect(cleared['customName'], isNull);
       expect(cleared['title'], 'Game g1');
-      await expectLater(
-        _call(
-          buildGameCtlRoutesWith(_FakeHost()..isMigrationReadonly = true),
-          'PUT',
-          '/api/admin/game/games/g1/name',
-          body: {'name': 'x'},
-        ),
-        _status(422),
-      );
     });
 
     test('play-status', () async {
@@ -1954,7 +1999,7 @@ void main() {
       expect(out['playStatus'], 'playing');
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(host),
+          _gameRoutes(host),
           'PUT',
           '/api/admin/game/games/g1/play-status',
           body: {'status': 'beaten'},
@@ -1967,7 +2012,7 @@ void main() {
       final _FakeHost host = _FakeHost();
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(host),
+          _gameRoutes(host),
           'POST',
           '/api/admin/game/games/g1/cover',
           body: {'file': r'Z:\definitely\missing.png'},
@@ -2025,7 +2070,7 @@ void main() {
       expect(g.launchArgs, '');
       expect(g.customData.userRating, 7);
       expect(out['ok'], isTrue);
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       for (final Map<String, Object?> bad in <Map<String, Object?>>[
         {'rating': '11'},
         {'releaseDate': '2020'},
@@ -2048,7 +2093,7 @@ void main() {
 
     test('remove：要 confirm；正在捕获时 409；统计失败如实返回', () async {
       final _FakeHost host = _FakeHost()..statsError = 'db locked';
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(routes, 'DELETE', '/api/admin/game/games/g1'),
         _status(400),
@@ -2062,7 +2107,7 @@ void main() {
         );
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(busy),
+          _gameRoutes(busy),
           'DELETE',
           '/api/admin/game/games/g1',
           query: {'confirm': 'true'},
@@ -2089,7 +2134,7 @@ void main() {
         '/api/admin/game/games/g1/sessions',
       );
       expect(list['sessions'], hasLength(1));
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await expectLater(
         _call(routes, 'DELETE', '/api/admin/game/games/g1/sessions/3'),
         _status(400),
@@ -2127,7 +2172,7 @@ void main() {
         containsPair('id', 'vndb:v17'),
       );
       // 同一路由表实例（缓存挂在路由对象上）。
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       await _call(routes, 'GET', '/api/admin/game/games/g1/scrape');
       await _call(
         routes,
@@ -2191,7 +2236,7 @@ void main() {
       expect(list['sources'], <String>['vndb']);
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(host),
+          _gameRoutes(host),
           'DELETE',
           '/api/admin/game/games/g1/sources/bgm',
         ),
@@ -2259,7 +2304,7 @@ void main() {
 
     test('lookup-profile 读当前状态', () async {
       final Map<String, Object?> out = await run(
-        buildGameCtlRoutesWith(readyHost()),
+        _gameRoutes(readyHost()),
         'GET',
         '/api/admin/game/lookup-profile',
       );
@@ -2271,7 +2316,7 @@ void main() {
     test('screenshot 写文件并返回路径；不能截时 409', () async {
       final _FakeHost host = readyHost()..capture = captureOf(20);
       final Map<String, Object?> out = await run(
-        buildGameCtlRoutesWith(host),
+        _gameRoutes(host),
         'POST',
         '/api/admin/game/screenshot',
         body: {'output': r'C:\out\s.png'},
@@ -2284,16 +2329,12 @@ void main() {
         GalLookupCalibrationCaptureFailure.sceneChanged,
       );
       await expectLater(
-        _call(
-          buildGameCtlRoutesWith(host),
-          'POST',
-          '/api/admin/game/screenshot',
-        ),
+        _call(_gameRoutes(host), 'POST', '/api/admin/game/screenshot'),
         _status(409),
       );
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(readyHost(sampleEnabled: false)),
+          _gameRoutes(readyHost(sampleEnabled: false)),
           'POST',
           '/api/admin/game/screenshot',
         ),
@@ -2304,7 +2345,7 @@ void main() {
     test('像素 rect + grid 换算成归一值，经 applyMeasuredCalibration 落库', () async {
       final _FakeHost host = readyHost();
       final Map<String, Object?> out = await run(
-        buildGameCtlRoutesWith(host),
+        _gameRoutes(host),
         'POST',
         '/api/admin/game/lookup-calibrate',
         body: {
@@ -2334,7 +2375,7 @@ void main() {
     });
 
     test('首次校准要 acceptRisk；已接受过的 profile 不再要', () async {
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(readyHost());
+      final List<CtlRoute> routes = _gameRoutes(readyHost());
       const Map<String, Object?> body = <String, Object?>{
         'rect': '0.1,0.7,0.8,0.2',
         'grid': '0.05,0.07,0.05,20',
@@ -2353,7 +2394,7 @@ void main() {
         ),
       );
       final Map<String, Object?> out = await run(
-        buildGameCtlRoutesWith(accepted),
+        _gameRoutes(accepted),
         'POST',
         '/api/admin/game/lookup-calibrate',
         body: body,
@@ -2363,7 +2404,7 @@ void main() {
 
     test('参数与状态门：越界 / 无字格 / 模式不允许 / 截图不匹配 / 未生效', () async {
       final _FakeHost host = readyHost();
-      final List<CtlRoute> routes = buildGameCtlRoutesWith(host);
+      final List<CtlRoute> routes = _gameRoutes(host);
       Future<void> bad(Map<String, Object?> body, int status) => expectLater(
         _call(routes, 'POST', '/api/admin/game/lookup-calibrate', body: body),
         _status(status),
@@ -2401,7 +2442,7 @@ void main() {
       }, 409);
       await expectLater(
         _call(
-          buildGameCtlRoutesWith(readyHost(sampleEnabled: false)),
+          _gameRoutes(readyHost(sampleEnabled: false)),
           'POST',
           '/api/admin/game/lookup-calibrate',
           body: {

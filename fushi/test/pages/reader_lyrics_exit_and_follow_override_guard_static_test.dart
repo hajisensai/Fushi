@@ -57,7 +57,7 @@ void main() {
         reason: '阶梯不带退书旗标，面板「退出」等显式退书会被截成关弹窗',
       );
       expect(
-        RegExp(r'if \(_lyricsMode').hasMatch(popScope),
+        RegExp(r'if \(_lyrics\.mode').hasMatch(popScope),
         isFalse,
         reason: 'PopScope 不许再自己拦歌词层：系统返回在歌词模式下直接回书架',
       );
@@ -77,7 +77,7 @@ void main() {
         reason: 'Esc 不许先掀开歌词层回正文：歌词模式下一次就回书架',
       );
       expect(
-        RegExp(r'_lyricsMode\b').hasMatch(body),
+        RegExp(r'_lyrics\.mode\b').hasMatch(body),
         isFalse,
         reason: 'Esc 的退书判定不看歌词模式（退书也不关歌词层，BUG-785）',
       );
@@ -144,22 +144,22 @@ void main() {
       final String dispose = slice(
         read(pagePath),
         'void dispose() {',
-        '_syncChromePlaybackListener();',
+        '_audiobook.dispose();',
       );
       final int revert = dispose.indexOf('setReaderDetached(false)');
-      final int unbind = dispose.indexOf('_audiobookController = null;');
+      final int unbind = dispose.indexOf('_audiobook.unbind();');
       expect(revert, greaterThanOrEqualTo(0), reason: 'dispose 必须撤脱开');
       expect(
         unbind,
         greaterThan(revert),
-        reason: '撤脱开必须发生在 `_audiobookController = null` 之前',
+        reason: '撤脱开必须发生在 `_audiobook.unbind()` 之前',
       );
     });
 
     test('换接控制器时旧控制器撤、新控制器补挂', () {
       final String source = read(audiobookPath);
       expect(
-        source.contains('if (_lyricsMode) old.setReaderDetached(false);'),
+        source.contains('if (_lyrics.mode) old.setReaderDetached(false);'),
         isTrue,
       );
       expect(

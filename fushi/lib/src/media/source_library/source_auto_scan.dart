@@ -26,9 +26,9 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceLibraryScanner, SourceScanSummary;
+import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi/src/media/source_library/source_scan_activity.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 
 /// 两次自动扫描同一来源的最小间隔。
@@ -56,17 +56,6 @@ enum SourceAutoScanOutcome {
 /// 扫描一个来源；由持有页面级依赖（有声书转录端口、视频刮削任务控制器）的调用方实现。
 typedef SourceAutoScanRunner =
     Future<SourceAutoScanOutcome> Function(SourceLibraryRow source);
-
-/// 来源种类所属的功能模块；模块关掉时它的来源不自动扫描。未知种类返回 null。
-ModuleId? sourceLibraryKindModule(String mediaKind) =>
-    switch (SourceLibraryKind.tryParse(mediaKind)) {
-      SourceLibraryKind.book => ModuleId.books,
-      SourceLibraryKind.manga => ModuleId.manga,
-      SourceLibraryKind.video => ModuleId.video,
-      SourceLibraryKind.music => ModuleId.music,
-      SourceLibraryKind.game => ModuleId.games,
-      null => null,
-    };
 
 /// 自动扫描调度器：每次 [trigger] 把「开着自动扫描、到期、没在扫」的来源排进队列，
 /// 再逐个串行扫。
@@ -202,7 +191,7 @@ class SourceAutoScanScheduler {
 }
 
 /// 自动扫描的候选过滤：库「已迁移只读」时一个都不扫；所属模块关掉的来源不扫；未知
-/// 种类不扫。
+/// 种类与 app 上没接的种类不扫（模块取自 [sourceKindUiOf]）。
 List<SourceLibraryRow> autoScanEligibleSources(
   Iterable<SourceLibraryRow> rows, {
   required bool readonly,
@@ -235,7 +224,7 @@ Future<SourceAutoScanOutcome> runAutoSourceScan(
   required Future<void> Function(SourceScanSummary summary) onVideoScanCreated,
   required void Function() onVideoScanNoNew,
 }) async {
-  if (source.mediaKind != SourceLibraryKind.video.dbValue) {
+  if (sourceKindUiOfDbValue(source.mediaKind)?.videoScrape != true) {
     await scan();
     return SourceAutoScanOutcome.scanned;
   }

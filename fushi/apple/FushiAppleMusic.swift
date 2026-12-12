@@ -29,8 +29,8 @@ import MusicKit
 ///
 /// 失败一律 `FlutterError` 回 Dart，不装成功。
 final class FushiAppleMusic: NSObject, FlutterStreamHandler {
-  static let channelName = "app.fushi.reader/apple_music"
-  static let eventChannelName = "app.fushi.reader/apple_music/events"
+  static let channelName = FushiChannelName.appleMusic
+  static let eventChannelName = FushiChannelName.appleMusicEvents
 
   /// channel 的 handler 闭包持有它；静态再留一份，防止被释放。
   private static var instance: FushiAppleMusic?

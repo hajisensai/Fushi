@@ -9,11 +9,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
     show hostOwnsWebViewHoverLookup;
@@ -54,6 +55,7 @@ import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 /// 一个标签页的网页视图：持有该标签页的 `InAppWebView` 与控制器生命周期，把页面
 /// 状态全部写进 [WebBrowserTab]（进度、地址、标题、图标、前进后退、失败、全屏）。
@@ -97,6 +99,7 @@ class WebBrowserTabView extends ConsumerStatefulWidget {
 }
 
 class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
+    with StateResourceScope<WebBrowserTabView>
     implements SrsCardLookupSurface, PopupBodyWebViewProvider {
   late final WebViewDeathGuard _deathGuard = WebViewDeathGuard(
     surface: 'web-browser-tab',
@@ -172,7 +175,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   WebBrowserTab get _tab => widget.tab;
 
   /// initState 里取一次：dispose 期间不能再经 ref 往上查（Riverpod 禁止）。
-  late final PreferencesRepository _prefs = ref.read(appProvider).prefsRepo;
+  late final PreferencesRepository _prefs = ref.read(
+    preferencesRepositoryProvider,
+  );
   bool get _mobile =>
       _platform == TargetPlatform.android || _platform == TargetPlatform.iOS;
 
@@ -210,8 +215,8 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         ),
       );
     }
-    _tab.addListener(_onTabChanged);
-    _prefs.addListener(_onPrefsChanged);
+    listenTo(_tab, _onTabChanged);
+    listenTo(_prefs, _onPrefsChanged);
     if (WebBrowserTabView.debugWebViewBuilder == null) {
       _settings = _buildSettings();
       if (_mobile) {
@@ -271,8 +276,8 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   @override
   void dispose() {
     _closed = true;
-    _tab.removeListener(_onTabChanged);
-    _prefs.removeListener(_onPrefsChanged);
+    // 监听在摘控制器（会 notify 标签页）之前撤掉。
+    releaseResources();
     _lookup?.unregister(this);
     _recorder?.flush();
     // 插件的前后台 / 关闭回调只由标签控制器（WebBrowserTabsController）发：视图被
@@ -316,7 +321,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   bool _readFullscreenTakeover() {
     try {
       return webBrowserFullscreenTakeover(_prefs);
-    } on Object {
+    } on Exception {
       return kWebBrowserFullscreenTakeoverDefault;
     }
   }
@@ -329,7 +334,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   bool _readForceDark() {
     try {
       return webBrowserForceDark(_prefs);
-    } on Object {
+    } on Exception {
       return false;
     }
   }
@@ -769,14 +774,18 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
 
   // ── 新窗口 ───────────────────────────────────────────────────────────
 
-  Future<bool> _onCreateWindow(CreateWindowAction action) async {
+  Future<bool> _onCreateWindow(
+    InAppWebViewController controller,
+    CreateWindowAction action,
+  ) async {
     final String? origin = _originOf(_tab.url);
     if (origin != null &&
         WebBrowserSiteSettings(
               _prefs,
             ).decision(origin, WebBrowserSitePermission.popups) ==
             WebBrowserPermissionDecision.block) {
-      return false;
+      // 不开：false 在 Android 以外会把地址载进当前标签页（BUG-5963）。
+      return declineWebViewNewWindow(controller, action);
     }
     final WebUri? raw = action.request.url;
     widget.host.openTab(
@@ -949,21 +958,19 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       ocrAvailable: ocr,
     );
     if (items.isEmpty) return;
-    final RenderBox? overlay =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final Offset at =
+    // 没有指针坐标（键盘 / 手柄唤出）时锚在网页视图（或本页）中央；窗口坐标到菜单
+    // 路由 Overlay 的换算由 showFushiContextMenu 做。
+    final RenderObject? fallbackBox = _webViewBox ?? context.findRenderObject();
+    final Offset? at =
         globalPosition ??
-        (_webViewBox?.localToGlobal(_webViewBox!.size.center(Offset.zero)) ??
-            overlay.size.center(Offset.zero));
-    final Offset local = overlay.globalToLocal(at);
+        (fallbackBox is RenderBox && fallbackBox.hasSize
+            ? fallbackBox.localToGlobal(fallbackBox.size.center(Offset.zero))
+            : null);
+    if (at == null) return;
     final WebBrowserContextMenuItem? picked =
-        await showFushiMenu<WebBrowserContextMenuItem>(
+        await showFushiContextMenu<WebBrowserContextMenuItem>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromLTWH(local.dx, local.dy, 0, 0),
-            Offset.zero & overlay.size,
-          ),
+          globalPosition: at,
           items: <PopupMenuEntry<WebBrowserContextMenuItem>>[
             for (final WebBrowserContextMenuItem item in items)
               FushiPopupMenuItem<WebBrowserContextMenuItem>(
@@ -1100,7 +1107,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         bytes,
         language: _prefs.screenOcrLanguage,
       );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebBrowserTabView.ocr', error, stack);
       FushiToast.show(
         msg: t.floating_ball_ocr_failed,
@@ -1439,8 +1446,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
                 _pendingHttpStatus = response.statusCode;
               }
             },
-        onCreateWindow: (InAppWebViewController _, CreateWindowAction action) =>
-            _onCreateWindow(action),
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction action) =>
+                _onCreateWindow(controller, action),
         onCloseWindow: (InAppWebViewController _) => widget.host.closeTab(_tab),
         onZoomScaleChanged:
             (InAppWebViewController _, double oldScale, double newScale) =>

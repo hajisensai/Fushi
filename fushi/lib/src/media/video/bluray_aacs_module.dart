@@ -7,6 +7,7 @@ import 'package:ffi/ffi.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_library.dart';
 import 'package:path/path.dart' as p;
 
 /// The bundled `native/fushi_aacs` module that libbluray loads as libaacs.
@@ -24,84 +25,65 @@ abstract interface class BlurayAacsModule {
 /// Bumped together with FUSHI_AACS_ABI_VERSION in native/fushi_aacs.
 const int kFushiAacsAbiVersion = 1;
 
-/// File name each platform's libbluray resolves (see native/fushi_aacs), keyed
-/// by [Platform.operatingSystem]. Android ships an APK-safe name whose soname is
-/// `libaacs.so.0`; loading it here first lets bionic satisfy libbluray's later
-/// `dlopen("libaacs.so.0")`.
+/// The bundled module's spec (registry entry `fushi_aacs`, native/crates.json;
+/// loading rules in [NativeLibraryLoader]). The file names are what each
+/// platform's libbluray resolves (see native/fushi_aacs). Android ships an
+/// APK-safe name whose soname is `libaacs.so.0`; loading it here first lets
+/// bionic satisfy libbluray's later `dlopen("libaacs.so.0")`.
 ///
-/// This is the registry's `fushi_aacs.platforms` (native/crates.json), entry
-/// for entry — `native_crate_registry_guard_test.dart` compares the two. A
-/// platform the registry does not list has no bundled module and never loads
-/// one (Linux uses the system libmpv/libbluray and whatever libaacs that
-/// system provides); a platform it does list requires it.
-const Map<String, String> kFushiAacsLibraryNames = <String, String>{
-  'windows': 'libaacs.dll',
-  'macos': 'libaacs.dylib',
-  'android': 'libfushi_aacs.so',
-};
+/// A platform without a file name has no bundled module and never loads one
+/// (Linux uses the system libmpv/libbluray and whatever libaacs that system
+/// provides; iOS has no libbluray); a platform with one requires it, and a
+/// load failure throws [NativeLibraryUnavailableError] — a packaging defect to
+/// report, never "this platform has no module". The spec equals the registry
+/// entry for entry (native_library_spec_registry_guard_test.dart).
+const NativeLibrarySpec kFushiAacsSpec = NativeLibrarySpec(
+  name: 'fushi_aacs',
+  envVar: 'FUSHI_AACS_LIB',
+  windows: 'libaacs.dll',
+  macos: 'libaacs.dylib',
+  linux: null,
+  android: 'libfushi_aacs.so',
+  iosLinked: false,
+  abiSymbol: 'fushi_aacs_abi_version',
+  abiVersion: kFushiAacsAbiVersion,
+  commonSymbols: <String>['fushi_aacs_set_disc_key'],
+  buildHint:
+      'native/fushi_aacs is built by the platform build (CMake / Xcode / Gradle)',
+);
 
 /// The bundled module's file name on this platform; null = not bundled here.
-String? fushiAacsLibraryName() =>
-    kFushiAacsLibraryNames[Platform.operatingSystem];
+String? fushiAacsLibraryName() => kFushiAacsSpec.fileName;
 
-/// Whether this platform bundles the module (see [kFushiAacsLibraryNames]).
+/// Whether this platform bundles the module (see [kFushiAacsSpec]).
 bool blurayAacsModuleBundled() => fushiAacsLibraryName() != null;
-
-/// The bundled module could not be loaded: the file is missing or damaged, a
-/// symbol is absent, or its ABI is not [kFushiAacsAbiVersion]. fushi_aacs is a
-/// hard dependency wherever the registry lists it, so this is a packaging
-/// defect to report, never "this platform has no module".
-final class FushiAacsUnavailableError extends Error {
-  FushiAacsUnavailableError(this.library, this.reason);
-
-  final String library;
-  final String reason;
-
-  @override
-  String toString() =>
-      'FushiAacsUnavailableError: cannot load $library (fushi_aacs): $reason';
-}
 
 BlurayAacsModule? _module;
 
 /// The process-wide module. Call it only where [blurayAacsModuleBundled];
-/// throws [FushiAacsUnavailableError] when the bundled library does not load.
+/// throws [NativeLibraryUnavailableError] when the bundled library does not
+/// load.
 BlurayAacsModule loadBlurayAacsModule() {
   final BlurayAacsModule? loaded = _module;
   if (loaded != null) return loaded;
-  final String? name = fushiAacsLibraryName();
-  if (name == null) {
+  if (!blurayAacsModuleBundled()) {
     throw UnsupportedError(
       'fushi_aacs is not bundled on ${Platform.operatingSystem}',
     );
   }
-  try {
-    return _module = _FfiBlurayAacsModule(name, DynamicLibrary.open(name));
-  } on ArgumentError catch (e) {
-    // DynamicLibrary.open / lookupFunction: file or symbol not found.
-    throw FushiAacsUnavailableError(name, '$e');
-  }
+  return _module = _FfiBlurayAacsModule(
+    NativeLibraryLoader.instance(kFushiAacsSpec).library,
+  );
 }
 
 typedef _SetDiscKeyNative = Int32 Function(Pointer<Uint8>, Pointer<Uint8>);
 typedef _SetDiscKeyDart = int Function(Pointer<Uint8>, Pointer<Uint8>);
 
 final class _FfiBlurayAacsModule implements BlurayAacsModule {
-  _FfiBlurayAacsModule(String name, DynamicLibrary library)
+  _FfiBlurayAacsModule(DynamicLibrary library)
     : _setDiscKey = library.lookupFunction<_SetDiscKeyNative, _SetDiscKeyDart>(
         'fushi_aacs_set_disc_key',
-      ) {
-    final int version = library
-        .lookupFunction<Int32 Function(), int Function()>(
-          'fushi_aacs_abi_version',
-        )();
-    if (version != kFushiAacsAbiVersion) {
-      throw FushiAacsUnavailableError(
-        name,
-        'ABI $version != $kFushiAacsAbiVersion',
       );
-    }
-  }
 
   final _SetDiscKeyDart _setDiscKey;
 

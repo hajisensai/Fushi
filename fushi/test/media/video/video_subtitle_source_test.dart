@@ -14,6 +14,15 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/unified_ffmpeg.dart';
 
+/// 「持久化值能否按路径直接重放」（原 `isImportedExternalSubtitlePath`）：
+/// [SubtitleTrackFile] 且扩展名可解析。
+bool replayableSubtitleFile(String? persisted) =>
+    switch (SubtitleTrackRef.parse(persisted)) {
+      SubtitleTrackFile(:final bool hasParseableExtension) =>
+        hasParseableExtension,
+      _ => false,
+    };
+
 void main() {
   // B（浏览器扩展加载外挂字幕文件）：server 端点把用户上传的 srt/ass/vtt 文本解析成扩展
   // 面板可消费的 cue JSON。纯函数（parseSubtitleContent 无 IO），复用 app 内已测的 parser。
@@ -901,40 +910,36 @@ hello async vtt
     });
   });
 
-  group('isImportedExternalSubtitlePath (BUG-132)', () {
+  group('replayableSubtitleFile (BUG-132)', () {
     test('app 文档目录里的导入字幕路径 → true（应直接按路径恢复）', () {
       expect(
-        isImportedExternalSubtitlePath(
+        replayableSubtitleFile(
           '/data/app/docs/video_subtitles/Show S01E01.ja.srt',
         ),
         isTrue,
       );
       expect(
-        isImportedExternalSubtitlePath('C:/docs/video_subtitles/movie.ass'),
+        replayableSubtitleFile('C:/docs/video_subtitles/movie.ass'),
         isTrue,
       );
     });
 
     test('内嵌轨指针 embedded:<n> → false（不按路径恢复，走内封枚举）', () {
-      expect(isImportedExternalSubtitlePath('embedded:0'), isFalse);
-      expect(isImportedExternalSubtitlePath('embedded:3'), isFalse);
+      expect(replayableSubtitleFile('embedded:0'), isFalse);
+      expect(replayableSubtitleFile('embedded:3'), isFalse);
     });
 
     test('空 / 非字幕扩展名 → false', () {
-      expect(isImportedExternalSubtitlePath(''), isFalse);
-      expect(isImportedExternalSubtitlePath('/x/video.mkv'), isFalse);
-      expect(isImportedExternalSubtitlePath('/x/cover.png'), isFalse);
+      expect(replayableSubtitleFile(''), isFalse);
+      expect(replayableSubtitleFile('/x/video.mkv'), isFalse);
+      expect(replayableSubtitleFile('/x/cover.png'), isFalse);
     });
 
     test('四种受支持字幕扩展名都识别（大小写不敏感）', () {
       for (final String ext in <String>['srt', 'ass', 'ssa', 'vtt']) {
+        expect(replayableSubtitleFile('/d/sub.$ext'), isTrue, reason: ext);
         expect(
-          isImportedExternalSubtitlePath('/d/sub.$ext'),
-          isTrue,
-          reason: ext,
-        );
-        expect(
-          isImportedExternalSubtitlePath('/d/SUB.${ext.toUpperCase()}'),
+          replayableSubtitleFile('/d/SUB.${ext.toUpperCase()}'),
           isTrue,
           reason: ext,
         );

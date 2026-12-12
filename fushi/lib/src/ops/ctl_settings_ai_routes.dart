@@ -77,7 +77,7 @@ Map<String, Object?> _listProviders(OpContext context) {
   final PreferencesRepository prefs = _prefs(context);
   final AiFeatureAssignments assignments = prefs.storedAiFeatureAssignments;
   return <String, Object?>{
-    'moduleEnabled': context.appModel.moduleEnabled(ModuleId.ai),
+    'moduleEnabled': context.appModel.prefsRepo.moduleEnabled(ModuleId.ai),
     'defaultProviderId': assignments.defaultProviderId,
     'providers': <Map<String, Object?>>[
       for (final AiProviderConfig provider in prefs.aiProviders)
@@ -286,7 +286,7 @@ Map<String, Object?> _listFeatures(OpContext context) {
   }
 
   return <String, Object?>{
-    'moduleEnabled': context.appModel.moduleEnabled(ModuleId.ai),
+    'moduleEnabled': context.appModel.prefsRepo.moduleEnabled(ModuleId.ai),
     'defaultProviderId': assignments.defaultProviderId,
     'defaultProvider': nameOf(assignments.defaultProviderId),
     'features': <Map<String, Object?>>[

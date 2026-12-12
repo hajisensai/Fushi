@@ -25,7 +25,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/native_registry.dart';
-import '../helpers/source_guard.dart';
 
 /// 登记表里 Windows 上 `required: always`、且不是从 prebuilt 打包（`bundled_by` 不是 `app`）的库：
 /// 库名 → `platforms.windows.artifact`。经 `tool/native_crates.py` 读（登记表的唯一读取实现）。
@@ -117,14 +116,19 @@ void main() {
       reason: 'Windows 侧应当加载 .dll，登记表写的是 $dllName',
     );
 
-    // 加载器：Windows 分支返回的就是登记表的名字（只看库名函数的函数体，注释里的不算）。
-    final String nameFn = methodBody(
-      bindingsFile.readAsStringSync(),
-      'String fushiDictsLibraryFileName()',
+    // 加载器：spec 的 Windows 文件名就是登记表的名字（只看 spec 的声明体，注释里的不算）。
+    final String bindings = bindingsFile.readAsStringSync();
+    final int specStart = bindings.indexOf(
+      'const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec(',
+    );
+    expect(specStart, greaterThanOrEqualTo(0), reason: '找不到 kFushiDictsSpec');
+    final String spec = bindings.substring(
+      specStart,
+      bindings.indexOf(');', specStart),
     );
     expect(
-      nameFn,
-      contains("if (Platform.isWindows) return '$dllName';"),
+      spec,
+      contains("windows: '$dllName',"),
       reason:
           'fushidicts_ffi_bindings.dart 的 Windows 库名与登记表的 $dllName 不一致：'
           '安装包按登记表的名字带库，加载器却去开另一个名字，app 起不来',

@@ -44,11 +44,10 @@ String? onboardingPrimaryLanguageSubtag(String? tag) {
 /// 选出练习句子用哪种语言。
 ///
 /// 依次取：已安装词典里**第一个**有练习句子的词头语言（列表顺序 = 用户词典排序）；
-/// 没有可用词典语言时，勾了推荐包（日语词典）就用日语；否则用英语——查词流水线本身
+/// 没有可用词典语言时用英语——查词流水线本身
 /// 语言无关，句子只是给用户一个能点的东西，猜错语言也只是「查不到」，不会出错。
 String onboardingSampleLanguage({
   required Iterable<String?> dictionarySourceLanguages,
-  required bool recommendedPackSelected,
 }) {
   for (final String? raw in dictionarySourceLanguages) {
     final String? primary = onboardingPrimaryLanguageSubtag(raw);
@@ -56,17 +55,15 @@ String onboardingSampleLanguage({
       return primary;
     }
   }
-  return recommendedPackSelected ? 'ja' : 'en';
+  return 'en';
 }
 
 /// [onboardingSampleLanguage] 对应的句子。
 String onboardingSampleSentence({
   required Iterable<String?> dictionarySourceLanguages,
-  required bool recommendedPackSelected,
 }) {
   final String language = onboardingSampleLanguage(
     dictionarySourceLanguages: dictionarySourceLanguages,
-    recommendedPackSelected: recommendedPackSelected,
   );
   return kOnboardingSampleSentences[language]!;
 }

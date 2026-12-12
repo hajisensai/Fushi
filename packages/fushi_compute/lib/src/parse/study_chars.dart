@@ -27,16 +27,16 @@ typedef _PrefixesDart =
 /// `ffc_parse_study_char_class` / `ffc_parse_study_chars_utf16`）。
 ///
 /// 这是该口径**唯一**的运行时实现：没有 Dart 回退。原生库或符号缺失时 [instance]
-/// 抛 [FushiComputeUnavailableError]（说明缺什么、怎么指定库），不返回 null、不静默算出别的数。
+/// 抛 [NativeLibraryUnavailableError]（说明缺什么、怎么指定库），不返回 null、不静默算出别的数。
 ///
 /// 每个 isolate 各持一份实例与一块复用的原生暂存区（[NativeScratch]：随 isolate 存活，
 /// 退出时由 finalizer 释放）。
 final class StudyCharsNative implements Finalizable {
   StudyCharsNative._(this._classOf, this._countUtf16, this._prefixes);
 
-  final _ClassOfDart _classOf;
-  final _CountUtf16Dart _countUtf16;
-  final _PrefixesDart _prefixes;
+  final NativeFn<_ClassOfDart> _classOf;
+  final NativeFn<_CountUtf16Dart> _countUtf16;
+  final NativeFn<_PrefixesDart> _prefixes;
 
   /// 固定槽：count（u64）+ inWord（u8）。
   final NativeScratch _slots = NativeScratch.fixed(16);
@@ -49,20 +49,25 @@ final class StudyCharsNative implements Finalizable {
 
   static StudyCharsNative _load() {
     final FushiCompute compute = FushiCompute.require();
-    // lookup 名写成字符串字面量：verify_abi.sh 从绑定源码抓期望符号集。
+    // 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
     try {
       return StudyCharsNative._(
-        compute.library.lookupFunction<_ClassOfC, _ClassOfDart>(
+        NativeFn(
           'ffc_parse_study_char_class',
-          isLeaf: true,
+          (String s) => compute.library.lookupFunction<_ClassOfC, _ClassOfDart>(
+            s,
+            isLeaf: true,
+          ),
         ),
-        compute.library.lookupFunction<_CountUtf16C, _CountUtf16Dart>(
+        NativeFn(
           'ffc_parse_study_chars_utf16',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_CountUtf16C, _CountUtf16Dart>(s, isLeaf: true),
         ),
-        compute.library.lookupFunction<_PrefixesC, _PrefixesDart>(
+        NativeFn(
           'ffc_parse_study_char_prefixes',
-          isLeaf: true,
+          (String s) => compute.library
+              .lookupFunction<_PrefixesC, _PrefixesDart>(s, isLeaf: true),
         ),
       );
     } on ArgumentError catch (e) {
@@ -73,7 +78,7 @@ final class StudyCharsNative implements Finalizable {
   /// 码点 [codePoint] 的分类：0 断词不计 / 1 透明 / 2 每码点计 1 / 3 连续串计 1。
   int classOf(int codePoint) {
     if (codePoint < 0 || codePoint > 0x10FFFF) return 0;
-    return _classOf(codePoint);
+    return _classOf.fn(codePoint);
   }
 
   /// 从 ([count], [inWord]) 状态接着数 [text]，返回新状态。语义见
@@ -90,12 +95,11 @@ final class StudyCharsNative implements Finalizable {
     final Pointer<Uint8> inWordSlot = _slots.pointer + 8;
     countSlot.value = count;
     inWordSlot.value = inWord ? 1 : 0;
-    final int status = _countUtf16(buffer, length, countSlot, inWordSlot);
-    if (status != FfcStatus.ok) {
-      throw StateError(
-        'ffc_parse_study_chars_utf16 failed with status $status',
-      );
-    }
+
+    FushiCompute.require().calls.check(
+      _countUtf16,
+      (f) => f(buffer, length, countSlot, inWordSlot),
+    );
     return (count: countSlot.value, inWord: inWordSlot.value != 0);
   }
 
@@ -120,12 +124,11 @@ final class StudyCharsNative implements Finalizable {
     offsetsPtr.asTypedListOutOfLine(n).setAll(0, offsets);
     final Pointer<Uint64> outPtr = (base + textBytes + offsetBytes)
         .cast<Uint64>();
-    final int status = _prefixes(unitsPtr, length, offsetsPtr, n, outPtr);
-    if (status != FfcStatus.ok) {
-      throw StateError(
-        'ffc_parse_study_char_prefixes failed with status $status',
-      );
-    }
+
+    FushiCompute.require().calls.check(
+      _prefixes,
+      (f) => f(unitsPtr, length, offsetsPtr, n, outPtr),
+    );
     return List<int>.of(outPtr.asTypedListOutOfLine(n));
   }
 }

@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import '../../pages/reader_history_source_corpus.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
@@ -24,6 +23,7 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
+import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// deleteBook 必须带 AppModel（清 override 封面要它的 thumbnails 目录，BUG-4979）。
@@ -219,14 +219,14 @@ void main() {
   });
 
   group('MediaSource preference cache invalidation', () {
-    test('refreshPreferencesFromDb drops keys deleted from the DB '
+    test('reloadSharedPreferences drops keys deleted from the DB '
         '(profile switch with no custom value restores default)', () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // Profile A: a custom shortcut binding is persisted.
       await source.setPreference<String>(
@@ -244,7 +244,7 @@ void main() {
       // Switching to Profile B (no custom shortcuts): applyProfile deletes the
       // pref row that is absent from the new profile.
       await db.deletePref('src:reader_fushi:shortcut_bindings_json');
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // The stale Profile A value must not survive in the in-memory cache.
       expect(
@@ -272,6 +272,7 @@ void main() {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       MediaSource.setDatabase(db);
+      await MediaSource.reloadSharedPreferences();
 
       final source = ReaderFushiSource.instance;
 
@@ -281,13 +282,13 @@ void main() {
         value: false,
       );
 
-      // 阅读器页面遗留的全局静态快照仍停在另一个 profile 的 true（视频页从不刷新它）。
-      final ReaderSettings staleReaderSnapshot = ReaderSettings(db);
-      await staleReaderSnapshot.refreshFromDb();
-      // 把快照强制改回 true，模拟"最后一次打开阅读器的 profile"自动阅读=开。
-      if (!staleReaderSnapshot.autoReadOnLookup) {
-        await staleReaderSnapshot.toggleAutoReadOnLookup();
-      }
+      // 阅读器页面遗留的全局静态对象停在一份固定快照上（另一个 profile 的 true）：
+      // 只有显式 applyPrefsSnapshot 的阅读器设置才会与连接上的偏好缓存脱钩。
+      final ReaderSettings staleReaderSnapshot = ReaderSettings(db)
+        ..applyPrefsSnapshot(<String, String>{
+          'src:reader_fushi:auto_read_on_lookup': PrefCodec.encode(true),
+        });
+      expect(staleReaderSnapshot.autoReadOnLookup, isTrue);
       ReaderFushiSource.readerSettings = staleReaderSnapshot;
 
       // 视频字幕查词读 source.autoReadOnLookup：必须反映当前 profile 的真实设置(false)，
@@ -300,14 +301,14 @@ void main() {
     });
 
     test(
-      'profile 切换(refreshPreferencesFromDb)后 autoReadOnLookup 立即跟随',
+      'profile 切换(reloadSharedPreferences)后 autoReadOnLookup 立即跟随',
       () async {
         final db = FushiDatabase.forTesting(NativeDatabase.memory());
         addTearDown(db.close);
         MediaSource.setDatabase(db);
 
         final source = ReaderFushiSource.instance;
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
 
         // Profile A: 关闭自动阅读并落 DB。
         await source.setPreference<bool>(
@@ -319,7 +320,7 @@ void main() {
         // 模拟切到 Profile B(自动阅读=开)：applyProfile 写穿 DB，refreshPrefCache
         // 重载每个 source 的 _preferences。
         await db.setPref('src:reader_fushi:auto_read_on_lookup', 'true');
-        await source.refreshPreferencesFromDb();
+        await MediaSource.reloadSharedPreferences();
         expect(source.autoReadOnLookup, isTrue);
       },
     );
@@ -330,7 +331,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // 默认 true。
       expect(source.autoReadOnLookup, isTrue);
@@ -370,17 +371,17 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       await source.setPreference<bool>(
         key: 'enable_swipe_to_close',
         value: true,
       );
 
-      final ReaderSettings staleReaderSnapshot = ReaderSettings(db);
-      await staleReaderSnapshot.refreshFromDb();
-      if (staleReaderSnapshot.enableSwipeToClose) {
-        await staleReaderSnapshot.setEnableSwipeToClose(false);
-      }
+      final ReaderSettings staleReaderSnapshot = ReaderSettings(db)
+        ..applyPrefsSnapshot(<String, String>{
+          'src:reader_fushi:enable_swipe_to_close': PrefCodec.encode(false),
+        });
+      expect(staleReaderSnapshot.enableSwipeToClose, isFalse);
       ReaderFushiSource.readerSettings = staleReaderSnapshot;
 
       expect(
@@ -407,7 +408,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // Default: 756a behavior (Shift required), hover-auto OFF.
       expect(source.hoverAutoLookup, isFalse);
@@ -423,18 +424,18 @@ void main() {
       expect(await db.getPref('src:reader_fushi:hover_auto_lookup'), 'b:false');
     });
 
-    test('profile switch (refreshPreferencesFromDb) is reflected', () async {
+    test('profile switch (reloadSharedPreferences) is reflected', () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       expect(source.hoverAutoLookup, isFalse);
 
       // Simulate switching to a profile that enabled hover-auto.
       await db.setPref('src:reader_fushi:hover_auto_lookup', 'b:true');
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
       expect(source.hoverAutoLookup, isTrue);
     });
   });
@@ -454,7 +455,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       // Default = false (现有行为：左=上一句、右=下一句)。
       expect(source.invertAudiobookSkipDirection, isFalse);
@@ -476,7 +477,7 @@ void main() {
       MediaSource.setDatabase(db);
 
       final source = ReaderFushiSource.instance;
-      await source.refreshPreferencesFromDb();
+      await MediaSource.reloadSharedPreferences();
 
       final ReaderSettings perBook = ReaderSettings(db);
       await perBook.refreshFromDb();
@@ -507,7 +508,7 @@ void main() {
         title: key,
         author: author == null ? const Value.absent() : Value(author),
         epubPath: '/tmp/$key.epub',
-        extractDir: '/tmp/$key',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -677,7 +678,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: '/tmp/$key.epub',
-        extractDir: '/tmp/$key',
+        extractDir: rootRegistry.toStored('/tmp/$key'),
         chapterCount: 1,
         chaptersJson: '["ch1"]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -693,7 +694,11 @@ void main() {
         await db.insertEpubBook(epubBook('Kokoro'));
 
         final DeleteBookResult result = await ReaderFushiSource.instance
-            .deleteBook(db: db, appModel: _app, bookKey: 'Kokoro');
+            .deleteBook(
+              db: db,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
+              bookKey: 'Kokoro',
+            );
 
         expect(result.deleted, isTrue);
         expect(result.failureReason, isNull);
@@ -737,7 +742,7 @@ void main() {
         final DeleteBookResult result = await ReaderFushiSource.instance
             .deleteBook(
               db: db,
-              appModel: _app,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
               bookKey: key,
               scope: DeleteScope.syncEverywhere,
             );
@@ -794,13 +799,13 @@ void main() {
 
       await ReaderFushiSource.instance.deleteBook(
         db: db,
-        appModel: _app,
+        thumbnailsDirectory: _app.thumbnailsDirectory,
         bookKey: 'Kept',
       );
       final DeleteBookResult wiped = await ReaderFushiSource.instance
           .deleteBook(
             db: db,
-            appModel: _app,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
             bookKey: 'Wiped',
             deleteStatistics: true,
           );
@@ -842,11 +847,19 @@ void main() {
       // TODO-1359：失败结果必须携带原因（供 toast 展示 + 已写入 ErrorLogService），
       // 不能只回一个信息全无的 bool。
       final DeleteBookResult emptyKeyResult = await ReaderFushiSource.instance
-          .deleteBook(db: db, appModel: _app, bookKey: '');
+          .deleteBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            bookKey: '',
+          );
       expect(emptyKeyResult.deleted, isFalse);
       expect(emptyKeyResult.failureReason, isNotNull);
       final DeleteBookResult missingKeyResult = await ReaderFushiSource.instance
-          .deleteBook(db: db, appModel: _app, bookKey: 'no-such-book');
+          .deleteBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            bookKey: 'no-such-book',
+          );
       expect(missingKeyResult.deleted, isFalse);
       expect(missingKeyResult.failureReason, contains('no-such-book'));
     });
@@ -857,7 +870,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: uid,
           title: uid,
-          srtPath: '/tmp/$uid.srt',
+          srtPath: rootRegistry.toStored('/tmp/$uid.srt'),
           importedAt: 0,
           bookKey: Value(bookKey),
         );
@@ -876,7 +889,7 @@ void main() {
         final DeleteBookResult result = await ReaderFushiSource.instance
             .deleteSrtShelfBook(
               db: db,
-              appModel: _app,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
               book: book,
               scope: scope,
             );
@@ -913,7 +926,7 @@ void main() {
       final DeleteBookResult first = await ReaderFushiSource.instance
           .deleteSrtShelfBook(
             db: db,
-            appModel: _app,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
             book: book,
             scope: DeleteScope.syncEverywhere,
           );
@@ -927,7 +940,11 @@ void main() {
       );
 
       final DeleteBookResult again = await ReaderFushiSource.instance
-          .deleteSrtShelfBook(db: db, appModel: _app, book: book);
+          .deleteSrtShelfBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            book: book,
+          );
       expect(again.deleted, isFalse);
       expect(again.failureReason, contains('srt/lonely'));
     });
@@ -984,7 +1001,7 @@ void main() {
             bookKey: 'LockedBook',
             title: 'LockedBook',
             epubPath: '/tmp/LockedBook.epub',
-            extractDir: extractDir.path,
+            extractDir: rootRegistry.toStored(extractDir.path),
             chapterCount: 1,
             chaptersJson: '["ch1"]',
             importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -992,7 +1009,11 @@ void main() {
         );
 
         final DeleteBookResult result = await ReaderFushiSource.instance
-            .deleteBook(db: db, appModel: _app, bookKey: 'LockedBook');
+            .deleteBook(
+              db: db,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
+              bookKey: 'LockedBook',
+            );
 
         // The DB row (source of truth) is gone → this book is deleted for the
         // user; a leaked on-disk dir must not be reported as a delete failure.
@@ -1007,9 +1028,9 @@ void main() {
       },
     );
 
-    // 源码守卫（跨平台确定性）：磁盘/偏好清理必须被一个只记日志、不翻转结果的
-    // try/catch 包住，且位于 deleteEpubBook 之后、成功返回之前。撤掉这层 wrapper 会
-    // 让 deleteBookDir 抛出的异常重新冒泡到最外层 catch → 又回到「删不掉」。
+    // 源码守卫（跨平台确定性）：删行之后的磁盘尾活（派生插图表缓存、勾选时的原始音频）
+    // 必须被一个只记日志、不翻转结果的 try/catch 包住，且位于 deleteEpubBook 之后、成功
+    // 返回之前。解压目录与有声书持久目录不在这里删（行的受管文件，归回收器，BUG-5825）。
     test('post-DB on-disk cleanups are wrapped in a tolerant try/catch', () {
       final String src = File(
         'lib/src/media/sources/reader_fushi_source.dart',
@@ -1027,7 +1048,7 @@ void main() {
       final int cleanupCatch = body.indexOf(
         "'ReaderFushiSource.deleteBook.cleanup'",
       );
-      final int diskCleanup = body.indexOf('EpubStorage.deleteBookDir(');
+      final int diskCleanup = body.indexOf('await deleteEpubImageIndexCache(');
       final int vacuum = body.indexOf(
         'if (compactDatabase) await compactAfterBookDeleteBestEffort(db);',
       );
@@ -1067,7 +1088,11 @@ void main() {
         MediaSource.setDatabase(db);
 
         final DeleteBookResult result = await ReaderFushiSource.instance
-            .deleteBook(db: db, appModel: _app, bookKey: 'ghost-shelf-entry');
+            .deleteBook(
+              db: db,
+              thumbnailsDirectory: _app.thumbnailsDirectory,
+              bookKey: 'ghost-shelf-entry',
+            );
         expect(result.deleted, isFalse);
         expect(result.failureReason, isNotNull);
         expect(result.failureReason!, isNotEmpty);
@@ -1179,7 +1204,7 @@ void main() {
           bookKey: key,
           title: androidsTitle,
           epubPath: '/tmp/x.epub',
-          extractDir: '/tmp/$key',
+          extractDir: rootRegistry.toStored('/tmp/$key'),
           chapterCount: 1,
           chaptersJson: '["ch1"]',
           importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -1204,7 +1229,11 @@ void main() {
       // Delete path: deleteBook(parsedKey) must actually remove it and report
       // success (not the false / "删不掉" dead-end).
       final DeleteBookResult delResult = await ReaderFushiSource.instance
-          .deleteBook(db: db, appModel: _app, bookKey: parsed);
+          .deleteBook(
+            db: db,
+            thumbnailsDirectory: _app.thumbnailsDirectory,
+            bookKey: parsed,
+          );
       expect(delResult.deleted, isTrue);
       expect(await db.getEpubBook(key), isNull);
     });

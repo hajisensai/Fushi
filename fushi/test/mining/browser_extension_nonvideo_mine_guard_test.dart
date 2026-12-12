@@ -52,7 +52,10 @@ void main() {
 
         // 2. 门控判的是「必须回放才拿得到媒体」（mode:queue），不是站点名。
         expect(
-          src.contains("if (!(ctx && ctx.clip && ctx.clip.mode === 'queue'))"),
+          // 页面正文里的词（pageOrigin，b4598387b2）也走即时制卡：没有字幕可录。
+          src.contains(
+            "if (pageOrigin || !(ctx && ctx.clip && ctx.clip.mode === 'queue'))",
+          ),
           isTrue,
           reason: '$root bridge-shim.js 未按可裁媒体能力分支即时制卡',
         );
@@ -98,7 +101,7 @@ void main() {
         //    锚点取只在代码里出现的整串：注释里若含同样的片段，indexOf 会先命中注释，
         //    顺序断言就变成恒真的空转。
         final int gate = src.indexOf(
-          "if (!(ctx && ctx.clip && ctx.clip.mode === 'queue'))",
+          "if (pageOrigin || !(ctx && ctx.clip && ctx.clip.mode === 'queue'))",
         );
         final int enqueue = src.indexOf(
           'window.fushiEnqueue(args[0], sentence)',

@@ -16,6 +16,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart';
+import 'package:fushi/src/srs/srs_card_user_activation.dart';
+import 'package:fushi/src/webview/webview_bridge_capability.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/node_runtime.dart';
@@ -81,6 +83,8 @@ async function outcome(el){
   try { await el.play(); return 'played'; }
   catch (e) { return e.name; }
 }
+// 外壳里闸门之前装的用户激活判据（闸门的「手势」用它，不自己判）。
+$kSrsCardUserActivationScript
 $kSrsCardAutoplayGateScript
 (async () => {
 $body
@@ -188,6 +192,21 @@ assert.equal(await outcome(media('VIDEO')), 'played');
       );
     });
 
+    test('关：手势判据只认外壳的用户激活判据，页面覆盖 / 篡改不了', () async {
+      await runJs(
+        harness(r'''
+window.__fushiSrsSetAutoplay(false);
+// 模板脚本试图把判据换成恒真：属性不可写、不可重配置，闸门也早已取下原函数。
+try { window.__fushiSrsInGesture = function(){ return true; }; } catch (e) {}
+try { Object.defineProperty(window, '__fushiSrsInGesture', { value: () => true }); } catch (e) {}
+assert.equal(await outcome(media('VIDEO')), 'NotAllowedError');
+let ok = null;
+fire('click', true, () => { ok = outcome(media('VIDEO')); });
+assert.equal(await ok, 'played');
+'''),
+      );
+    });
+
     test('脚本重复注入（外壳重放）不重复包装 play', () async {
       await runJs(
         harness('''
@@ -264,6 +283,10 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
       final int gate = shell.indexOf(kSrsCardAutoplayGateScript);
       expect(gate, greaterThanOrEqualTo(0));
       expect(gate, lessThan(shell.indexOf(kSrsCardShellScript)));
+      // 闸门的「手势」取自用户激活判据：判据必须先装好（闸门装的那一刻就取下它）。
+      final int criterion = shell.indexOf(kSrsCardUserActivationScript);
+      expect(criterion, greaterThanOrEqualTo(0));
+      expect(criterion, lessThan(gate));
       final String full = d.fullCardScript;
       final int at = full.indexOf(srsCardSetAutoplayScript(autoplay: false));
       expect(at, greaterThanOrEqualTo(0));
@@ -275,6 +298,7 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
       skip: browserRuntime.skipReason,
       () async {
         final String node = browserRuntime.requireNode();
+        final WebViewBridgeCapability capability = WebViewBridgeCapability();
         final Directory temp = Directory.systemTemp.createTempSync(
           'srs-autoplay-',
         );
@@ -288,6 +312,19 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
                 'on': doc(autoplay: true).fullCardScript,
                 // 下一张卡（换卡停掉上一张页内所有在响的媒体，N-JACNGS-K）。
                 'next': doc(autoplay: true, body: '<b>Next</b>').fullCardScript,
+                // 能力网关（BUG-5962）：文档起始脚本，跑手把 "__DOC__" 换成它起的外壳地址。
+                'core': capability.script(
+                  documentUrl: '__DOC__',
+                  gates: kSrsCardGates,
+                  keys: const WebViewBridgeKeys(
+                    handler: 'onSrsReviewKey',
+                    keys: kSrsReviewBridgeKeys,
+                  ),
+                  gateGlobal: kSrsCardGateGlobal,
+                  keysGlobal: kSrsCardKeysGlobal,
+                  armedGlobal: kSrsCardCapabilityArmedGlobal,
+                ),
+                'secret': capability.secret,
               }),
             );
           final ProcessResult result = await Process.run(
@@ -304,7 +341,7 @@ assert.deepEqual(log, ['native:VIDEO'], '只包一层');
             0,
             reason: '${result.stdout}\n${result.stderr}',
           );
-          expect(result.stdout, contains('PASS 28 browser checks'));
+          expect(result.stdout, contains('PASS 33 browser checks'));
         } finally {
           temp.deleteSync(recursive: true);
         }
