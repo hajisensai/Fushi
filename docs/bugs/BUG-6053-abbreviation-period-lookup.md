@@ -22,8 +22,13 @@
   - `fushi/test/lookup/space_delimited_letter_parity_test.dart`：四份取词脚本的字母集与 `spaceDelimitedLetterClass` 逐字相同。
   - BUG-1773 / 2056 / 3453 三份取词 harness 里以 `.` 收尾的夹具期望值带上该点（各自钉的空格桥接 / 撇号桥接与词首回退 / cue 缝终止语义不变）。
 - **备注**：
-  - **存量 MDX 迁移**：见上「存量 MDX 自动补记」。未决：v1 存量里 StarDict / DSL / v1 时代 Yomitan 与 MDX 在磁盘上分不出，键序恰按 strip 形排的这类词典也会被补记成 StripKey（多出忽略标点空白的命中，不丢原有命中）；是否收窄由维护者拍板。补记前及补记失败（读不了 / 只读卷）时按原键匹配，与修复前相同，不会变坏。`headwords.index` 格式未变；StripKey 词典缺 `headwords.index` 时 `query_stripped` 跳过它，照旧按原键匹配。
-  - 只差 ASCII 符号（`$+<=>^`|~`）的键互相找不到（如 `C` 与 `C++`）：MDict 会删掉这些符号，`headword_fold` 却保留，按 fold 定位候选时找不到对方。未修：fold v1 是翻阅检索的规格（spec 2026-12-10-mdx-browse-mode §3.2），让 fold 也删 ASCII 符号会改翻阅检索的用户可见行为（查 `C++` 会定位到 `c`）并让全部存量 `headwords.index` 重建；另一条路是给 StripKey 词典另建按 strip 形排序的候选表（新磁盘文件）。两条都超出本修复范围，待拍板。
-  - 词典翻阅（headword browse）的检索本就按 fold 比较，不受影响。
+  - **存量 MDX 迁移**：见上「存量 MDX 自动补记」。未决：v1 存量里 StarDict / DSL / v1 时代 Yomitan 与 MDX 在磁盘上分不出，键序恰按 strip 形排的这类词典也会被补记成 StripKey（多出忽略标点空白的命中，不丢原有命中）；是否收窄由维护者拍板。补记前及补记失败（读不了 / 只读卷）时按原键匹配，与修复前相同，不会变坏。`headwords.index` 格式未变（折叠规则后来升到 fold v2，见下条）；StripKey 词典缺或只有旧版 `headwords.index` 时 `query_stripped` 跳过它，照旧按原键匹配。
+  - **只差 ASCII 符号的键（`C` / `C++` / `C#`）互相找得到（拍板 mdx-symbol-headword-c-vs-cpp，选 fold：翻阅检索也忽略符号，存量索引重建一次）**：原先 MDict 删这些符号（`$+<=>^`|~` 与控制字符），`headword_fold`（fold v1）却保留，按 fold 定位候选时找不到对方。现把折叠规则升到 fold v2（spec 2026-12-10-mdx-browse-mode §3.2）：
+    - 判据只有一份 `text_processor::mdx_strip_removes`（`text_processor.hpp`），`mdx_key_form` 的 strip 与 `headword_fold` 第 4 步都调它；
+    - fold 第 7 步两级退回：先退回到 `mdx_strip_key` 形，再退回整个键，保证「MDict 形相等且非空 ⇒ fold 相等」（`。` 与 `。!` 也不再漏）；
+    - 纯 ASCII 符号词头（`+` / `...`）MDict 形为空：StripKey 查词不对空形做匹配（只按原样命中自己），fold 保留原形、翻阅里各自独立；
+    - `kHeadwordFoldVersion` 1 → 2：存量 `headwords.index` 头部是 1，被当作失效，启动期维护流程 `ensure_headword_index` 逐本重建一次（之后返回「已是最新」），重建完成前 StripKey 查词按原键匹配、翻阅显示索引未就绪；
+    - 用户可见变化：词典翻阅的检索同样按 fold v2 比较，查 `C++` 的完全一致同时列出 `C` / `C#` / `C++`（逐字节相等的排前）；
+    - 测试：`native/fushidicts/tests/headword_fold_test.cpp`（v2 规则表 + 不变式）、`headword_index_test.cpp` `test_symbol_fold`（真 MDX：互查、纯符号键、v1 存量索引只重建一次且与新导入逐字节相同）、`packages/fushi_dictionary/test/mdx_strip_key_native_test.dart`「只差 ASCII 符号的键」组（真原生引擎端到端，含维护流程）。
   - 词首回退未改：点 `Ph.D.` 的 D 仍从 D 起扫。
   - Yomitan 试转包的 a.m. 键是 `a.m.¹` / `a.m.²`（试转器把同形异义上标拼进了键）：已改试转器（仓库外），不是查询侧问题。
