@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v95（库页/详情页技术规格标注）：新表 `video_file_specs`，缓存 ffprobe 探到的
 /// 分辨率 / HDR 色彩标签 / 编码 / 色深 / 帧率 / 音轨 / 字幕轨。
 ///
@@ -24,13 +26,10 @@ void main() {
     }
   });
 
-  /// 建一个真实的 v94 形状库：当前 schema 建满、塞一行存量视频书，
+  /// 建一个真实的 v94 形状库：v182 发版结构建满、塞一行存量视频书，
   /// 再把新表整个 DROP 掉、版本写回 94。
   Future<void> seedV94() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      dbPath,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(dbPath);
     await fresh.customStatement(
       'INSERT INTO video_books (book_uid, title, video_path, imported_at) '
       "VALUES ('vid-1', '某电影', 'D:\\media\\movie.mkv', 1700000000)",

@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v103：新表 `manga_download_jobs`（漫画章节 / mokuro 卷下载队列，设备本地）。
 ///
 /// 纯新增表，无损：旧库升级后表为空 = 一个任务都没有 = 下载 worker 空转，与升级
@@ -15,10 +17,7 @@ void main() {
   /// 造一个 v102 形态的库：建好全表后把 v103 的产物删掉、版本号写回 102。
   Future<String> seedV102Database(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     await original.insertUpdateFeedEntry(
       UpdateFeedEntriesCompanion.insert(
         entryId: 'mangaChapter|book-1|ch-1',

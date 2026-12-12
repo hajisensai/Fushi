@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v115（排行榜的两个本地事实）：
 ///  ① `epub_books.isbn`（可空）——迁移只加列，存量回填走引擎侧 `backfillEpubIsbns`；
 ///  ② `galgames.completed_at`（可空毫秒）——存量「玩过」(play_status=2) 用该游戏
@@ -17,10 +19,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
 
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     Future<void> game(String id, int status) => original.upsertGalgame(
       GalgamesCompanion.insert(
         id: id,
@@ -46,23 +45,17 @@ void main() {
     await session('played', 9000, 2);
     await session('played', 7000, 1);
     await session('playing', 8000, 1);
-    await original.insertEpubBook(
-      EpubBooksCompanion.insert(
-        bookKey: 'b1',
-        title: 'b1',
-        epubPath: 'b1.epub',
-        extractDir: rootRegistry.toStored('/books/b1'),
-        chapterCount: 1,
-        chaptersJson: '[]',
-        importedAt: 0,
-      ),
-    );
     await original.close();
 
     // 退回 v113 形态：两列都不存在。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('ALTER TABLE epub_books DROP COLUMN isbn');
     raw.execute('ALTER TABLE galgames DROP COLUMN completed_at');
+    raw.execute(
+      'INSERT INTO epub_books (book_key, uid, title, epub_path, extract_dir, '
+      'chapter_count, chapters_json, imported_at) '
+      "VALUES ('b1', 'book-b1', 'b1', 'b1.epub', '/books/b1', 1, '[]', 0)",
+    );
     raw.execute('PRAGMA user_version = 113');
     raw.dispose();
 

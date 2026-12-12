@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v110（AniDB 对齐 Shoko，一文件多集）：`video_metadata_episodes.book_uid`
 /// 去掉列级 UNIQUE——AniDB FILE 的 other episodes（`01-02` 合集文件）要把同一
 /// 个文件绑到两条分集行（Shoko `CrossRef_File_Episode`）。列级 UNIQUE 是内联
@@ -19,10 +21,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     await original.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: Value<String>('show-e1e2'),

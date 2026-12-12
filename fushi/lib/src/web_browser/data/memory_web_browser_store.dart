@@ -254,6 +254,24 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
   }
 
   @override
+  Future<BookmarkRestoreResult> restoreBookmarks(
+    BookmarkRestore snapshot,
+  ) async {
+    final BookmarkRestoreResult? conflict = snapshot.conflict(
+      _bookmarks.values,
+    );
+    if (conflict != null) return conflict;
+    for (final WebBrowserBookmark b in snapshot.tree) {
+      _bookmarks[b.id] = b;
+      if (_nextBookmarkId <= b.id) _nextBookmarkId = b.id + 1;
+    }
+    final WebBrowserBookmark root = snapshot.tree.first;
+    _renumber(root.parentId, pinned: root.id, at: root.position);
+    notifyListeners();
+    return BookmarkRestoreResult.restored;
+  }
+
+  @override
   Future<void> deleteBookmark(int id) async {
     final List<int> stack = <int>[id];
     while (stack.isNotEmpty) {

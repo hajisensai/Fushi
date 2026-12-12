@@ -24,6 +24,13 @@
   var pendingHtml = null;
   var rendered = false;
   var loads = 0;
+  var pendingTheme = null;
+
+  function sendTheme() {
+    if (inner && rendered && pendingTheme) {
+      inner.contentWindow.postMessage({ __fushiDictTheme: 1, theme: pendingTheme }, '*');
+    }
+  }
 
   function num(value) {
     var n = Number(value);
@@ -86,6 +93,7 @@
 
   function onInnerLoad() {
     loads += 1;
+    sendTheme();
     // 第 1 次 = dict-sandbox.html 本身；投递文档后 document.close 完成加载会让 iframe 再
     // load 一次（headless Chromium 实测），所以渲染后额度是 2。超出额度只能是内层被导航走了：
     // 外网地址被本页 frame-src 'self' 在请求前拦下、frame 落成错误页，同样会 load——拆掉。
@@ -105,6 +113,11 @@
 
   function onPortMessage(event) {
     var data = event.data;
+    if (data && data.type === 'theme' && (data.theme === 'dark' || data.theme === 'light')) {
+      pendingTheme = data.theme;
+      sendTheme();
+      return;
+    }
     if (!data || data.type !== 'render' || typeof data.html !== 'string') return;
     if (inner || rendered || pendingHtml !== null) return; // 一个中继只渲染一份文档
     pendingHtml = data.html;

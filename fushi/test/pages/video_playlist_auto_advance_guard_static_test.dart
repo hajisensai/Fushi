@@ -185,6 +185,23 @@ void main() {
     },
   );
 
+  test('弹窗在目标解析或暂停时入栈，都不能被视频页替换', () {
+    final String body = maskComments(
+      methodBody(pageSource, '  Future<void> _switchEpisode('),
+    );
+    final int target = body.indexOf('await _episodeTargetBookUid(index)');
+    final int before = body.indexOf('if (!canNavigate()) return;');
+    final int pause = body.indexOf('await _controller?.pause();');
+    final int after = body.lastIndexOf('if (!canNavigate()) return;');
+    final int replace = body.indexOf('navigator.pushReplacement');
+    expect(target, isNonNegative);
+    expect(before, greaterThan(target));
+    expect(pause, greaterThan(before));
+    expect(after, greaterThan(pause));
+    expect(replace, greaterThan(after));
+    expect(body.substring(after, replace), isNot(contains('await _')));
+  });
+
   test('initial open uses explicit start policy before autoplay', () {
     // 统一合集 Phase 3：每集（含播放列表某一集）都照单视频路径 _loadSingle 加载，显式
     // 起播策略（initialOpen / explicitCue）落在 _loadSingle。
@@ -194,7 +211,16 @@ void main() {
     );
     final String loadFn = methodBody(pageSource, '  Future<void> _applyLoad({');
 
-    expect(loadSingleFn, contains('EpisodeStartIntent.initialOpen'));
+    expect(
+      pageSource,
+      contains('this.initialEpisodeIntent = EpisodeStartIntent.initialOpen'),
+    );
+    expect(pageSource, contains('initialEpisodeIntent: initialEpisodeIntent,'));
+    expect(
+      methodBody(pageSource, '  Future<void> _switchEpisode('),
+      contains('initialEpisodeIntent: intent,'),
+    );
+    expect(loadSingleFn, contains('widget.initialEpisodeIntent'));
     expect(
       loadSingleFn,
       contains('EpisodeStartIntent.explicitCue'),

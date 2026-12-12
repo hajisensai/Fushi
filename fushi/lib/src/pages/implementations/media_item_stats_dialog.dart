@@ -285,17 +285,23 @@ class _MediaItemStatsDialogState extends State<MediaItemStatsDialog> {
 
   Future<void> _openSessions(MediaItemStatsSummary summary) async {
     final FushiDatabase db = widget.database;
-    final bool touched = await showStatSessionsSheet(
+    Future<void> refreshAfter(Future<void> write) async {
+      await write;
+      if (mounted) await _load();
+    }
+
+    await showStatSessionsSheet(
       context,
       title: widget.target.title,
-      sessions: summary.sessions,
+      readSessions: () =>
+          mounted && _error == null ? (_summary ?? summary).sessions : null,
       titleOf: (StudySession s) => s.title,
-      onDelete: (StudySession s) => deleteStudySession(db, s),
+      onDelete: (StudySession s) => refreshAfter(deleteStudySession(db, s)),
       onEdit: (StudySession s, StudySessionEdit edit) =>
-          applyStudySessionEdit(db, s, edit),
-      onClearAll: (List<StudySession> batch) => deleteStudySessions(db, batch),
+          refreshAfter(applyStudySessionEdit(db, s, edit)),
+      onClearAll: (List<StudySession> batch) =>
+          refreshAfter(deleteStudySessions(db, batch)),
     );
-    if (touched && mounted) await _load();
   }
 
   @override

@@ -12,7 +12,7 @@
 library;
 
 import 'package:args/args.dart';
-import 'package:fushi_cli/fushi_cli.dart' show renderCtlTable;
+import 'package:fushi_cli/fushi_cli.dart' show SrsPendingOps, renderCtlTable;
 import 'package:fushi_cli/cli_output.dart';
 
 const String _root = '/api/admin/srs';
@@ -25,6 +25,7 @@ const Set<String> kCtlSrsDataActions = <String>{
   'note',
   'stats',
   'conflicts',
+  'pending-resolve',
   'conflict-delete',
   'conflict-keep',
   'conflict-resolve',
@@ -74,6 +75,14 @@ class CtlSrsRequest {
 /// 往 `ctl` 参数表里补本文件用到的选项（选搜索词复用已有的 `--query` / `-q`）。
 void addCtlSrsOptions(ArgParser parser) {
   parser
+    ..addFlag(
+      'all',
+      negatable: false,
+      help: tr(
+        'srs pending-resolve：选择全部待裁决的删除',
+        'srs pending-resolve: select all pending note deletions',
+      ),
+    )
     ..addOption(
       'srs-profile',
       help: tr(
@@ -183,6 +192,7 @@ fushi_server ctl srs <动作> [参数] [--srs-profile <uid>]
   note <笔记 id>                           一条笔记：全部字段、标签、卡片
   stats [--deck 牌组]                      统计：今日、到期、卡片状态、30 天保留率、连续天数
   conflicts                                冲突中心：被扣住的删除、被覆盖的设置 / 标志、待裁决笔记、疑似重复
+  pending-resolve keep|delete (--all | --note <id>...)  批量保留或删除待裁决的删除冲突
   conflict-delete <冲突 id>                被扣住的删除：以删除为准（墓碑，内容仍在日志里）
   conflict-keep <冲突 id> --yes            被扣住的删除：保留条目（另一台设备的删除作废，不能撤销）
   conflict-resolve <kind> <entity> <key> --keep current|replaced
@@ -207,6 +217,7 @@ fushi_server ctl srs <action> [args] [--srs-profile <uid>]
   note <note id>                           One note: all fields, tags, cards
   stats [--deck name]                      Statistics: today, due, card states, 30-day retention, streak
   conflicts                                Conflict center: held deletions, overwritten settings / flags, pending notes, likely duplicates
+  pending-resolve keep|delete (--all | --note <id>...)  Resolve pending note deletions
   conflict-delete <conflict id>            Held deletion: delete it (a tombstone; the content stays in the log)
   conflict-keep <conflict id> --yes        Held deletion: keep the item (discards the other device's deletion; cannot be undone)
   conflict-resolve <kind> <entity> <key> --keep current|replaced
@@ -364,6 +375,33 @@ CtlSrsRequest? parseCtlSrsDataAction(
         '$_root/conflicts',
         query: query(const <String, String>{}),
         render: _renderConflicts,
+      );
+    case 'pending-resolve':
+      final String? decision = arg(0);
+      final bool all = command['all'] as bool;
+      final List<String> notes = command['note'] as List<String>;
+      if (args.length != 1 ||
+          !SrsPendingOps.decision.enumValues!.contains(decision) ||
+          all == notes.isNotEmpty ||
+          notes.any((String id) => id.trim().isEmpty)) {
+        return usage(
+          'srs pending-resolve keep|delete (--all | --note <id>...)',
+          'srs pending-resolve keep|delete (--all | --note <id>...)',
+        );
+      }
+      return CtlSrsRequest(
+        SrsPendingOps.resolve.method,
+        SrsPendingOps.resolve.pattern,
+        body: body(<String, Object?>{
+          SrsPendingOps.decision.name: decision,
+          if (all) SrsPendingOps.all.name: true,
+          if (!all) SrsPendingOps.notes.name: notes,
+        }),
+        render: (Object? response, StringSink out) {
+          if (response is! Map) return _json(response, out);
+          final Object? n = response['resolved'];
+          out.writeln(tr('已裁决 $n 条待决删除', 'Resolved $n pending note deletions'));
+        },
       );
     case 'conflict-delete':
       final String? id = arg(0);
@@ -717,7 +755,7 @@ void _renderConflicts(Object? response, StringSink out) {
   final Object? pending = response['pendingNotes'];
   if (pending is List && pending.isNotEmpty) {
     parts.add(
-      '${tr('待裁决的笔记（在 app 的笔记编辑页里处理）：', 'Notes waiting for a decision (resolve them in the app\'s note editor):')}\n'
+      '${tr('待裁决的笔记（删除冲突可用 srs pending-resolve keep|delete --all）：', 'Notes waiting for a decision (for deletions use srs pending-resolve keep|delete --all):')}\n'
       '${renderCtlTable(pending, <(String, String)>[(tr('笔记', 'Note'), 'label'), (tr('原因', 'Reason'), 'reason'), ('id', 'id')])}',
     );
   }
@@ -808,6 +846,10 @@ void _renderRetainedDelete(Object? response, StringSink out) {
 
 void _renderHeld(Object? response, StringSink out) {
   if (response is! Map) return _json(response, out);
+  if (response['alreadyResolved'] == true) {
+    out.writeln(tr('冲突已处理，本次没有改动', 'Already resolved. No change made.'));
+    return;
+  }
   final String what = '${response['entityKind']} ${response['entity']}';
   out.writeln(
     response['deleted'] == true

@@ -468,7 +468,7 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
       details: <Widget>[
         buildStatSessionSection(
           context,
-          sessions: _sessions,
+          readSessions: () => mounted && _error == null ? _sessions : null,
           titleOf: _sessionTitle,
           collectionOf: _sessionCollectionName,
           coverOf: _sessionCover,

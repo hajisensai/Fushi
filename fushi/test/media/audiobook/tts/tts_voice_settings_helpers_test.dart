@@ -7,6 +7,41 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
+  test('试听候选声音使用与选中相同的快照，不动当前预设与凭据', () {
+    const UnslothStudioTtsDescriptor descriptor = UnslothStudioTtsDescriptor();
+    const TtsVoicePreset original = TtsVoicePreset(
+      id: 'draft',
+      providerId: 'unsloth',
+      name: 'Original',
+      params: <String, String>{UnslothStudioTtsDescriptor.voiceKey: 'old'},
+      secrets: <String, String>{'token': 'unchanged'},
+    );
+    final TtsVoicePreset sample = ttsPickedVoicePreset(
+      preset: original,
+      descriptor: descriptor,
+      key: UnslothStudioTtsDescriptor.voiceKey,
+      current: 'old',
+      option: const TtsVoice(
+        id: 'new',
+        displayName: 'New',
+        locale: 'ja',
+        attributes: <String, String>{
+          UnslothStudioTtsDescriptor.transcriptAttribute: '今日はいい天気。',
+        },
+      ),
+    );
+    expect(sample.param(UnslothStudioTtsDescriptor.voiceKey), 'new');
+    expect(
+      sample.param(UnslothStudioTtsDescriptor.voiceTranscriptKey),
+      '今日はいい天気。',
+    );
+    expect(sample.param(UnslothStudioTtsDescriptor.voiceLanguageKey), 'ja');
+    expect(sample.secrets, original.secrets);
+    expect(original.params, <String, String>{
+      UnslothStudioTtsDescriptor.voiceKey: 'old',
+    });
+  });
+
   group('ttsApplyPickedOptionParams', () {
     test('选 Unsloth Studio 声音时把文字稿 / 参考语言快照进预设，清空时一起删', () {
       const UnslothStudioTtsDescriptor d = UnslothStudioTtsDescriptor();

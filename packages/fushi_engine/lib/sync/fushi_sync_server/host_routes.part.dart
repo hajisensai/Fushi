@@ -1138,7 +1138,12 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _syncPath(SyncKindId.deletionTombstones),
             f.tombstones,
             (InterconnectRequest r, DeletionTombstoneHost host) =>
-                _handleTombstones(r.upperMethod, host),
+                _handleTombstones(
+                  r.upperMethod,
+                  host,
+                  receiptClock:
+                      r.raw.url.queryParameters['receiptClock'] == '1',
+                ),
           ),
         ],
       ),

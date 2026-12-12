@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "원문 접기",
   "popup_source_text_expand": "원문 펼치기",
   "popup_wheel_speed": "팝업 스크롤 속도",
-  "popup_wheel_speed_hint": "사전 팝업의 마우스 휠 스크롤 속도 (브라우저 확장 프로그램에도 적용됩니다)."
+  "popup_wheel_speed_hint": "사전 팝업의 마우스 휠 스크롤 속도 (브라우저 확장 프로그램에도 적용됩니다).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

@@ -69,6 +69,19 @@ class WidgetSnapshotProfileTest {
     }
 
     @Test
+    fun onlyATapOnAnActuallyRenderedPinSwitchesProfiles() {
+        val pinned = WidgetConfig(profileId = 2)
+        val review = SrsSmallWidget()
+        val rendered = WidgetStore.resolveProfile(snapshot, 2).getJSONObject("profile").getInt("id")
+        assertEquals(2, review.tapProfileOf(pinned, rendered))
+        assertEquals(1, TodayWidget().tapProfileOf(WidgetConfig(profileId = 1), 1))
+        assertNull(review.tapProfileOf(WidgetConfig(), 1))
+        assertNull(review.tapProfileOf(pinned, 1), "deleted pin has fallen back to active")
+        assertNull(review.tapProfileOf(pinned, null), "no snapshot")
+        assertNull(ShelfWidget().tapProfileOf(pinned, rendered))
+    }
+
+    @Test
     fun theProfileChoiceIsDeclaredByTheWidgetAndHonoredOnlyThere() {
         // The settings screen offers what the widget declares; the 1x1 review widget inherits the
         // review widget's choice instead of needing its own entry in a receiver-name list.

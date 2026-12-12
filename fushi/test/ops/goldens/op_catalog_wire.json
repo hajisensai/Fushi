@@ -421,6 +421,11 @@
     "POST /api/admin/srs/notes/batch/card-type",
     "POST /api/admin/srs/notes/batch/set-field",
     "POST /api/admin/srs/notes/batch/find-replace",
+    "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/model/templates",
+    "GET /api/admin/srs/model/styling",
+    "POST /api/admin/srs/model/templates",
+    "POST /api/admin/srs/model/styling",
     "POST /api/admin/srs/import-mined",
     "GET /api/admin/tts/voices",
     "GET /api/admin/tts/manga/:key",
@@ -16648,6 +16653,66 @@
       },
       "needsConfirmation": true
     },
+    "srs.conflict.pending.resolve": {
+      "describe": {
+        "id": "srs.conflict.pending.resolve",
+        "summary": "Resolve pendingNotes with reason=delete. Supply all=true or notes. Already resolved notes and field conflicts are skipped. Undo applies the opposite visibility without reopening the conflict.",
+        "method": "POST",
+        "path": "/api/admin/srs/conflicts/pending/resolve",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "decision",
+            "type": "string",
+            "description": "Keep restores the notes. Delete confirms the deletion.",
+            "required": true,
+            "enum": [
+              "keep",
+              "delete"
+            ]
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Explicitly select all pending note deletions. Omit notes."
+          },
+          {
+            "name": "notes",
+            "type": "stringList",
+            "description": "Selected pending note IDs. Omit all."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Keep restores the notes. Delete confirms the deletion.",
+            "enum": [
+              "keep",
+              "delete"
+            ]
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Explicitly select all pending note deletions. Omit notes."
+          },
+          "notes": {
+            "type": "array",
+            "description": "Selected pending note IDs. Omit all.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "srs.conflicts.list": {
       "describe": {
         "id": "srs.conflicts.list",
@@ -16781,6 +16846,128 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "srs.model.styling": {
+      "describe": {
+        "id": "srs.model.styling",
+        "summary": "Read the stylesheet of a review note type.",
+        "method": "GET",
+        "path": "/api/admin/srs/model/styling",
+        "risk": "read",
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          }
+        },
+        "required": [
+          "modelName"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.styling.update": {
+      "describe": {
+        "id": "srs.model.styling.update",
+        "summary": "Replace the stylesheet of an existing review note type.",
+        "method": "POST",
+        "path": "/api/admin/srs/model/styling",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "model",
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text)."
+          }
+        },
+        "required": [
+          "model"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.templates": {
+      "describe": {
+        "id": "srs.model.templates",
+        "summary": "Read all card templates using field names.",
+        "method": "GET",
+        "path": "/api/admin/srs/model/templates",
+        "risk": "read",
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          }
+        },
+        "required": [
+          "modelName"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.templates.update": {
+      "describe": {
+        "id": "srs.model.templates.update",
+        "summary": "Update existing review templates by name. Unspecified sides are kept.",
+        "method": "POST",
+        "path": "/api/admin/srs/model/templates",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "model",
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text)."
+          }
+        },
+        "required": [
+          "model"
+        ]
+      },
+      "needsConfirmation": false
     },
     "srs.note.get": {
       "describe": {

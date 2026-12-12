@@ -10,6 +10,7 @@ class AnkiSyncNote {
     required this.notetype,
     required this.deck,
     required this.fields,
+    this.fieldNames,
     this.tags = const <String>[],
     this.media = const <(String, String)>[],
     this.allowDuplicate = false,
@@ -21,6 +22,7 @@ class AnkiSyncNote {
     fields: <String>[
       for (final Object? f in json['fields']! as List) f! as String,
     ],
+    fieldNames: (json['fieldNames'] as List?)?.cast<String>(),
     tags: <String>[for (final Object? t in json['tags']! as List) t! as String],
     media: <(String, String)>[
       for (final Object? m in json['media']! as List)
@@ -34,6 +36,30 @@ class AnkiSyncNote {
 
   /// 按笔记类型字段顺序排好的值。
   final List<String> fields;
+
+  /// 与值一一对应的制卡时字段名。只有旧日志没有这份身份信息。
+  final List<String>? fieldNames;
+
+  /// 当前库可能已经整库替换，绝不可拿旧下标直接写入。
+  List<String> orderedFor(List<String> current) {
+    final List<String>? names = fieldNames;
+    if (names == null ||
+        names.length != fields.length ||
+        names.toSet().length != names.length ||
+        current.toSet().length != current.length ||
+        current.isEmpty ||
+        !current.toSet().containsAll(names)) {
+      throw StateError(
+        'Cannot safely match fields for "$notetype". Check the note type in Anki.',
+      );
+    }
+    final Map<String, String> values = Map<String, String>.fromIterables(
+      names,
+      fields,
+    );
+    return <String>[for (final String name in current) values[name] ?? ''];
+  }
+
   final List<String> tags;
 
   /// （Anki 媒体名, 本地源路径）。媒体名按内容哈希，同名即同内容。
@@ -46,6 +72,7 @@ class AnkiSyncNote {
     notetype: notetype,
     deck: deck,
     fields: fields,
+    fieldNames: fieldNames,
     tags: tags,
     media: media,
     allowDuplicate: allowDuplicate,
@@ -55,6 +82,7 @@ class AnkiSyncNote {
     'notetype': notetype,
     'deck': deck,
     'fields': fields,
+    if (fieldNames != null) 'fieldNames': fieldNames,
     'tags': tags,
     'media': <List<String>>[
       for (final (String name, String path) in media) <String>[name, path],
@@ -72,6 +100,7 @@ class AnkiSyncJournalEntry {
     this.noteId,
     this.guid,
     this.lastError,
+    this.mediaOnly = false,
   });
 
   factory AnkiSyncJournalEntry.fromJson(Map<String, Object?> json) =>
@@ -84,6 +113,7 @@ class AnkiSyncJournalEntry {
         noteId: (json['noteId'] as num?)?.toInt(),
         guid: json['guid'] as String?,
         lastError: json['lastError'] as String?,
+        mediaOnly: json['mediaOnly'] == true,
       );
 
   final String id;
@@ -101,6 +131,9 @@ class AnkiSyncJournalEntry {
   /// 最近一次写进本地库失败的原因（下次打开 / 同步时再试）。
   final String? lastError;
 
+  /// 集合已确认，只有附件还需要同步。不得再用此记录重写笔记。
+  final bool mediaOnly;
+
   String get firstField => note.fields.isEmpty ? '' : note.fields.first;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -110,6 +143,7 @@ class AnkiSyncJournalEntry {
     if (noteId != null) 'noteId': noteId,
     if (guid != null) 'guid': guid,
     if (lastError != null) 'lastError': lastError,
+    if (mediaOnly) 'mediaOnly': true,
   };
 }
 
@@ -189,8 +223,38 @@ class AnkiSyncJournal {
 
   Future<int> count() async => (await entries()).length;
 
+  /// 笔记和附件分开确认。原子替换成只等附件的记录，在媒体同步
+  /// 成功前继续持有日志内的附件，换号与登出保护也能看到它。
+  Future<void> confirm(Set<String> confirmed, {required bool mediaSynced}) =>
+      _locked(() async {
+        final List<String> done = <String>[];
+        for (final AnkiSyncJournalEntry entry in await _entries()) {
+          if (entry.mediaOnly) {
+            if (mediaSynced) done.add(entry.id);
+          } else if (confirmed.contains(entry.id)) {
+            if (mediaSynced || entry.note.media.isEmpty) {
+              done.add(entry.id);
+            } else {
+              await _write(
+                AnkiSyncJournalEntry(
+                  id: entry.id,
+                  createdAt: entry.createdAt,
+                  note: entry.note,
+                  noteId: entry.noteId,
+                  guid: entry.guid,
+                  mediaOnly: true,
+                ),
+              );
+            }
+          }
+        }
+        await _remove(done);
+      });
+
   /// 出日志（同步确认 / 加卡失败回滚 / 用户放弃），再清掉没有条目引用的媒体。
-  Future<void> remove(Iterable<String> ids) => _locked(() async {
+  Future<void> remove(Iterable<String> ids) => _locked(() => _remove(ids));
+
+  Future<void> _remove(Iterable<String> ids) async {
     for (final String id in ids) {
       final File f = File(p.join(dir.path, '$id.json'));
       if (f.existsSync()) await f.delete();
@@ -203,7 +267,7 @@ class AnkiSyncJournal {
     for (final FileSystemEntity f in _mediaDir.listSync()) {
       if (f is File && !kept.contains(p.basename(f.path))) await f.delete();
     }
-  });
+  }
 
   Future<List<AnkiSyncJournalEntry>> _entries() async {
     if (!dir.existsSync()) return const <AnkiSyncJournalEntry>[];

@@ -278,12 +278,8 @@
   // rounding at the C++ window boundary) so an on-edge shell counts as covered.
   var COVER_EPS = 0.5;
 
-  // C1 — vertical offset (CSS px) from a frame shell top-left to the popup
-  // CONTENT top. In Fushi the iframe FILLS its shell and the star/audio header
-  // lives INSIDE popup.html body, so popup.js getBoundingClientRect is already
-  // relative to the shell top-left -> offset 0 (hoshi reader-popup-host.js uses a
-  // conditional actionBar(37)+sasayaki(37)=74 band ABOVE the iframe; Fushi has
-  // neither). Named + explicit so the coordinate contract is testable.
+  // C1 — offset of a full-shell iframe. The desktop window controls are
+  // outside the iframe, so those cards reserve one title row instead.
   var FRAME_CONTENT_TOP = 0;
 
   var frames = new Map();
@@ -778,6 +774,21 @@
         // 因为瞬态窗被 native 按 shell 卡矩形做区域裁剪（BUG-749 gap click-through）——
         // 挂在窗口层的角落 grip 会被裁掉不可见/不可点，只有 root 卡区域在裁剪区内。
         // 透明无背景（cursor 提示可拖），避免遮挡卡片文字。
+        '.global-lookup-handle,.global-lookup-pin{' +
+        'position:absolute;top:0;z-index:5;pointer-events:auto;user-select:none;' +
+        'color:rgba(60,60,67,.7);touch-action:none;}' +
+        '.global-lookup-frame-shell[data-theme="dark"] :is(.global-lookup-handle,.global-lookup-pin){' +
+        'color:rgba(235,235,245,.8);}' +
+        '.global-lookup-handle{left:0;right:56px;height:' + TITLE_HEIGHT + 'px;cursor:grab;}' +
+        '.global-lookup-handle:active{cursor:grabbing;}' +
+        '.global-lookup-handle:after{content:"";position:absolute;top:11px;left:50%;width:36px;' +
+        'height:4px;border-radius:4px;background:currentColor;opacity:.38;}' +
+        '.global-lookup-pin{top:2px;right:31px;width:22px;height:22px;border:none;' +
+        'border-radius:50%;padding:3px;background:transparent;cursor:pointer;}' +
+        '.global-lookup-pin:hover{background:rgba(120,120,128,.18);}' +
+        '.global-lookup-pin svg{transform:rotate(35deg);transition:transform 120ms ease-out;}' +
+        '.global-lookup-pin[aria-pressed="true"]{background:rgba(120,120,128,.3);}' +
+        '.global-lookup-pin[aria-pressed="true"] svg{transform:none;}' +
         '.global-lookup-frame-shell .global-lookup-resize-grip{' +
         'position:absolute;right:0;bottom:0;width:16px;height:16px;' +
         'z-index:6;cursor:nwse-resize;pointer-events:auto;}';
@@ -912,7 +923,9 @@
       // A parked physical realm can still finish an old font/bridge Promise.
       // It has no logical frame owner, so forwarding would relabel stale work
       // with whichever monotonic id acquires the realm next.
-      if (!record.active) {
+      if (!record.active || (message && (
+          message.handler === 'pinLookup' || message.handler === 'unpinLookup' ||
+          (lookupPinned && message.handler === 'tapOutside')))) {
         // The frame adapter stores its Promise resolver before postMessage.
         // Settle it locally so standby render/font callbacks do not accumulate
         // forever, while still publishing no host route or native message.
@@ -1030,7 +1043,7 @@
 
   // Convert a child iframe LOCAL rect {x,y,width,height} (CSS px relative to the
   // iframe viewport) into a full-screen CSS px anchor by adding the frame shell
-  // top-left + FRAME_CONTENT_TOP. Returns null when no usable rect. CSS px
+  // top-left and the title row, if present. Returns null for no rect. CSS px
   // throughout (the dpr boundary is C++ window geometry, never here).
   function anchorRectToScreen(record, localRect) {
     if (!localRect || typeof localRect !== 'object') {
@@ -1044,10 +1057,110 @@
     var lh = typeof localRect.height === 'number' ? localRect.height : 0;
     return {
       x: shellLeft + lx,
-      y: shellTop + FRAME_CONTENT_TOP + ly,
+      y: shellTop + (windowControls ? TITLE_HEIGHT : FRAME_CONTENT_TOP) + ly,
       width: lw,
       height: lh,
     };
+  }
+
+  // Only the desktop lookup carries this metadata. A pin belongs to the
+  // whole visible lookup, a position to one logical card (never its iframe).
+  var windowControls = null;
+  var lookupPinned = false;
+  var TITLE_HEIGHT = 26;
+
+  function updatePin(record) {
+    if (!record.pin || !windowControls) return;
+    var label = lookupPinned ? windowControls.unpin : windowControls.pin;
+    record.pin.setAttribute('aria-pressed', String(lookupPinned));
+    record.pin.setAttribute('aria-label', label);
+    record.pin.title = label;
+  }
+
+  function resetCardPosition(record) {
+    record.position = null;
+    record.drag = null;
+  }
+
+  // This is the same CSS-pixel space in which the host sends shellRects.
+  // Never translate just the painted surface: native hit regions, shadows,
+  // and the next word's anchor all depend on the shell's actual left/top.
+  function placeMovedCard(record, height) {
+    var area = windowControls;
+    if (!area || !record.position) return;
+    var style = record.shell.style;
+    var width = parseFloat(style.width) || 0;
+    var bottom = area.top + Math.max(0, area.height - height);
+    var right = area.left + Math.max(0, area.width - width);
+    style.left = Math.max(area.left, Math.min(right, record.position.left)) + 'px';
+    style.top = Math.max(area.top, Math.min(bottom, record.position.top)) + 'px';
+  }
+
+  function syncWindowControls(record) {
+    var shell = record.shell;
+    var iframe = record.iframe;
+    if (!windowControls) {
+      if (record.handle) {
+        record.handle.style.display = 'none';
+        record.pin.style.display = 'none';
+        iframe.style.marginTop = '0';
+        iframe.style.height = '100%';
+        resetCardPosition(record);
+      }
+      return;
+    }
+    if (!record.handle) {
+      var handle = document.createElement('div');
+      handle.className = 'global-lookup-handle';
+      handle.addEventListener('pointerdown', function (event) {
+        if (event.button !== 0 || record.drag || !record.active) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        // The host itself can move as the stack grows. Screen coordinates
+        // avoid feeding that origin change back into the next pointer delta.
+        record.drag = {
+          id: event.pointerId,
+          x: event.screenX - parseFloat(shell.style.left),
+          y: event.screenY - parseFloat(shell.style.top)
+        };
+      });
+      handle.addEventListener('pointermove', function (event) {
+        var drag = record.drag;
+        if (!drag || event.pointerId !== drag.id || !record.active) return;
+        record.position = { left: event.screenX - drag.x, top: event.screenY - drag.y };
+        placeMovedCard(record, parseFloat(shell.style.height) || 0);
+        scheduleMeasure(record.route, true);
+      });
+      function finish(event) {
+        if (record.drag && event.pointerId === record.drag.id) record.drag = null;
+      }
+      handle.addEventListener('pointerup', finish);
+      handle.addEventListener('pointercancel', finish);
+      handle.addEventListener('lostpointercapture', finish);
+      var pin = document.createElement('button');
+      pin.className = 'global-lookup-pin';
+      pin.type = 'button';
+      pin.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">' +
+          '<path d="M7 3h10M9 3v7l-4 5h14l-4-5V3M12 15v7" stroke="currentColor" ' +
+          'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>';
+      pin.addEventListener('click', function () {
+        if (!windowControls || !record.active || !sameRoute(record.route, activeRoute)) return;
+        lookupPinned = !lookupPinned;
+        frames.forEach(updatePin);
+        postToHost(lookupPinned ? 'pinLookup' : 'unpinLookup', [], record.route);
+      });
+      shell.appendChild(handle);
+      shell.appendChild(pin);
+      record.handle = handle;
+      record.pin = pin;
+    }
+    record.handle.style.display = '';
+    record.handle.title = windowControls.drag;
+    record.pin.style.display = '';
+    updatePin(record);
+    iframe.style.marginTop = TITLE_HEIGHT + 'px';
+    iframe.style.height = 'calc(100% - ' + TITLE_HEIGHT + 'px)';
+    placeMovedCard(record, parseFloat(shell.style.height) || 0);
   }
 
   // TODO-1067 (子1) — build the per-shell close-X. Positioned absolutely in the
@@ -1682,6 +1795,7 @@
     resetParkedRealm(record);
     record.active = true;
     record.id = descriptor.id;
+    resetCardPosition(record);
     record.parentIndex = descriptor.parentIndex;
     record.descriptor = descriptor;
     record.route = cloneRoute(activeRoute);
@@ -2529,6 +2643,7 @@
     bindRecordRoute(record, activeRoute);
     applyShellStyle(
         record.shell, descriptor, !contentChanged, logicalDepth);
+    syncWindowControls(record);
     // D1 / TODO-1231 v3 — geometry is placed for this layer, so reveal-ready is
     // eligible. The shell still stays hidden until content-ready also flips (the
     // CSS gate needs BOTH). reveal-ready flips NOW only if the committed window
@@ -2808,6 +2923,8 @@
   // renderStack); only the CONTENT half of the two-flag gate is re-armed.
   function beginLookup(rootId, route, routeEpoch, lookupEpoch) {
     activeRoute = normalizeRoute(route, routeEpoch, lookupEpoch);
+    lookupPinned = false;
+    frames.forEach(resetCardPosition);
     pendingSuffixSwap = null;
     lastBBoxKey = '';
     // BUG-749 — native cleared its shell rects on Hide(); force a re-post even
@@ -3019,6 +3136,8 @@
 
   function renderStack(payload) {
     var popups = (payload && payload.popups) || [];
+    windowControls = activeRoute.source === 'desktop' && payload && payload.windowControls;
+    if (!windowControls || !popups.length) lookupPinned = false;
     if (popups.length) {
       beginLookupPerf(activeRoute);
     }
@@ -3174,6 +3293,7 @@
       var measured = measureContentHeight(
           record, allowCachedMeasurements === true);
       if (measured > 0) {
+        if (windowControls) measured += TITLE_HEIGHT;
         height = plannedHeight > 0 ? Math.min(plannedHeight, measured) : measured;
       }
       // One geometry truth for the promoted iframe surface, per-shell rounded
@@ -3186,6 +3306,11 @@
       }
       // BUG-749 — collect every placed shell (same left/top/height the bbox
       // uses) for the native hit/paint region below.
+      if (record.position) {
+        placeMovedCard(record, height);
+        left = parseFloat(record.shell.style.left) || 0;
+        top = parseFloat(record.shell.style.top) || 0;
+      }
       shellRects.push([left, top, width, height]);
       if (firstShellHeight <= 0 && height > 0) {
         firstShellHeight = height;
@@ -3753,6 +3878,7 @@
   // clicks to popup.js's per-layer path fixes it (SUB5) while the close-X (SUB1)
   // gives the mouse an explicit per-layer affordance.
   function onHostPointerDown(event) {
+    if (lookupPinned) return;
     var t = event && event.target;
     if (t && typeof t.closest === 'function' &&
         t.closest('.global-lookup-frame-shell')) {
@@ -3771,6 +3897,7 @@
   // stack race). Only a click OUTSIDE every shell (true gap) dismisses the root.
   // Returns whether the click hit any shell (C++ uses it for logging).
   function handleGlobalClick(x, y) {
+    if (lookupPinned) return true;
     var frameId = frameIdAtPoint(x, y);
     if (frameId != null) {
       return true; // Card hit: popup.js owns the per-layer decision.

@@ -19,6 +19,22 @@ String _render(String command, Object? data) => _spec(command).render!(data);
 Matcher _usageError() => throwsA(isA<CtlUsageError>());
 
 void main() {
+  test('模板和样式指向同一组操作声明，修改经可撤销入口', () {
+    expect(_spec('model-templates').op, same(SrsModelOps.templates));
+    expect(
+      _build('model-styling', <String>['Lapis']).path,
+      SrsModelOps.styling.pattern,
+    );
+    final CtlRequestSpec request = _build('update-model-styling', <String>[
+      '{"name":"Lapis","css":""}',
+    ]);
+    expect(request.path, kCtlOpsCallPath);
+    expect(request.body!['id'], SrsModelOps.updateStyling.id);
+    expect(
+      () => _build('update-model-templates', <String>['[1]']),
+      _usageError(),
+    );
+  });
   test('srs 组在总表里只注册一次，命令不重名、都有 summary 与 render', () {
     expect(
       kCtlCommandGroups.where((CtlCommandGroup g) => g.name == 'srs'),
@@ -30,6 +46,47 @@ void main() {
       expect(s.summary, isNotEmpty);
       expect(s.render, isNotNull, reason: s.name);
     }
+  });
+
+  test('pending-resolve 只接受明确的单一范围，走可撤销的操作目录', () {
+    expect(_spec('pending-resolve').op, same(SrsPendingOps.resolve));
+    final CtlRequestSpec all = _build('pending-resolve', <String>[
+      'keep',
+      '--all',
+    ]);
+    expect(all.path, kCtlOpsCallPath);
+    expect(all.body, <String, Object?>{
+      'id': SrsPendingOps.resolve.id,
+      'args': <String, Object?>{'decision': 'keep', 'all': true},
+    });
+    expect(
+      _build('pending-resolve', <String>[
+        'delete',
+        '--note',
+        'a',
+        '--note',
+        'b',
+      ]).body!['args'],
+      <String, Object?>{
+        'decision': 'delete',
+        'notes': <String>['a', 'b'],
+      },
+    );
+    for (final List<String> args in <List<String>>[
+      <String>['delete'],
+      <String>['keep', '--all', '--note', 'a'],
+      <String>['bad', '--all'],
+    ]) {
+      expect(() => _build('pending-resolve', args), _usageError());
+    }
+    expect(
+      _render('pending-resolve', <String, Object?>{
+        'decision': 'delete',
+        'resolved': 2,
+        'undoActionId': '123',
+      }),
+      contains('ai undo 123'),
+    );
   });
 
   test('decks / conflicts / stats：只读请求', () {

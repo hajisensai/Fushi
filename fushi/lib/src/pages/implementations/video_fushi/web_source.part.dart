@@ -349,6 +349,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// [_activeBookUid] 此刻代表的那一集的规范地址（[webVideoEpisodeUrl]）；站点入口还没播
   /// 起任何一集时为 null。正在落库的那一集记在 [_webBindingEpisodeUrl]。
   String? _webBoundEpisodeUrl;
+  ({String? url, EpisodeStartIntent intent})? _requestedEpisode;
   String? _webBindingEpisodeUrl;
 
   /// 这一集的书名 / 封面已补全（或补全失败不再重试）的那一集；补全进行中不重入。
@@ -693,7 +694,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         _webResumeSeek = WebVideoResumeSeek.forBook(
           episodeUrl: bound,
           lastPositionMs: row.lastPositionMs,
-          intent: EpisodeStartIntent.initialOpen,
+          intent: _state.widget.initialEpisodeIntent,
           mode: _state.appModel.prefsRepo.videoResumeMode,
         );
       }
@@ -907,12 +908,16 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         : _webNetflixMeta[boundWatchId];
     if (boundMeta != null) unawaited(_linkWebSeries(boundMeta));
     unawaited(_restoreWebGeneratedSubtitle());
+    final requested = _requestedEpisode;
+    _requestedEpisode = null;
     // 换到的这一集以前看过：与开页同一口径续播（2ajU2PuEDA）；制卡重放的恢复在途时让它。
     _webResumeSeek = _webPendingRestore == null
         ? WebVideoResumeSeek.forBook(
             episodeUrl: url,
             lastPositionMs: bound.lastPositionMs,
-            intent: EpisodeStartIntent.listSelect,
+            intent: requested != null && requested.url == url
+                ? requested.intent
+                : EpisodeStartIntent.listSelect,
             mode: _state.appModel.prefsRepo.videoResumeMode,
           )
         : null;
@@ -1419,13 +1424,14 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   /// 剧集面板 / 上下一集 / 自动连播选了第 [index] 集：同一个 WebView 导航过去（站点播放页），
   /// 之后的落书 / 进度 / 字幕由 [_onWebState] 按新地址接上。
-  void _switchWebEpisode(int index) {
+  void _switchWebEpisode(int index, EpisodeStartIntent intent) {
     final WebVideoSession? session = _session;
     final List<_PlaylistEpisodeRef> episodes = _state._episodes;
     final String? url = index < 0 || index >= episodes.length
         ? null
         : _siteUrlOf(episodes[index]);
     if (session == null || url == null) return;
+    _requestedEpisode = (url: webVideoEpisodeUrl(url), intent: intent);
     unawaited(session.loadUrl(url));
   }
 
@@ -1627,31 +1633,16 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       );
       return null;
     }
-    final String applyPath = await _state._copyImportedSubtitleIntoLibrary(
-      path,
-    );
-    final List<AudioCue> cues;
-    _state._showSubtitleLoadingOverlay(origin: VideoSubtitlePickOrigin.player);
-    try {
-      cues = await _state._loadExternalSubtitleCues(
-        applyPath,
-        _state._activeBookUid,
-      );
-    } finally {
-      _state._hideSubtitleLoadingOverlay();
-    }
-    if (!_state.mounted ||
+    final ImportedVideoSubtitle? imported = await _state
+        ._copyImportedSubtitleIntoLibrary(path);
+    if (imported == null ||
+        !_state.mounted ||
         !identical(_state._controller, controller) ||
         _webTrackSel.videoKey != videoKey) {
       return null;
     }
-    if (cues.isEmpty) {
-      _state._showOsd(
-        t.video_subtitle_load_failed(label: p.basename(applyPath)),
-        severity: ToastSeverity.error,
-      );
-      return null;
-    }
+    final String applyPath = imported.path!;
+    final List<AudioCue> cues = imported.result.cues;
     _selectWebLocalSubtitleTrack(applyPath, cues, secondary: secondary);
     _state._showOsd(t.video_subtitle_switched(label: p.basename(applyPath)));
     return applyPath;
@@ -2774,7 +2765,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         !shouldOpenInWebVideoPlayer(_state._episodes[index].path)) {
       return false;
     }
-    _switchWebEpisode(index);
+    _switchWebEpisode(index, intent);
     return true;
   }
 

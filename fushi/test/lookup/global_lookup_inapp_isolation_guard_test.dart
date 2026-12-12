@@ -241,10 +241,51 @@ void main() {
         expect(
           hostJs.contains('var FRAME_CONTENT_TOP = 0;'),
           isTrue,
-          reason:
-              'Fushi iframe fills its shell -> content-top offset is 0 '
-              '(not hoshi 74); explicit + testable per plan section 8',
+          reason: 'no desktop title row means no extra content offset',
         );
+      },
+    );
+
+    test(
+      '#5105: desktop-only title row and pin contract across platform hosts',
+      () {
+        expect(render, contains("if (hostKey == 'desktop')"));
+        expect(render, contains("payloadObj['windowControls']"));
+        expect(
+          hostJs,
+          contains('windowControls ? TITLE_HEIGHT : FRAME_CONTENT_TOP'),
+        );
+        expect(
+          hostJs,
+          contains('if (windowControls) measured += TITLE_HEIGHT;'),
+        );
+        for (final String path in <String>[
+          'windows/runner/global_lookup_window.cpp',
+          'linux/lookup_card/card_overlay.cc',
+          'macos/Runner/GlobalLookupOverlay.swift',
+        ]) {
+          final String native = read(path);
+          final bool swift = path.endsWith('.swift');
+          final String flag = swift ? 'lookupPinned' : 'lookup_pinned_';
+          expect(native, contains('"pinLookup"'), reason: path);
+          expect(native, contains('"unpinLookup"'), reason: path);
+          expect(
+            native,
+            contains(
+              swift
+                  ? 'messageRoute.lookupEpoch == route.lookupEpoch'
+                  : 'lookup_epoch == route',
+            ),
+            reason: path,
+          );
+          expect(native, contains('$flag = false'), reason: path);
+          expect(
+            flag.allMatches(native).length,
+            greaterThanOrEqualTo(4),
+            reason:
+                'Both outside clicks and foreground changes must respect the pin on $path',
+          );
+        }
       },
     );
 

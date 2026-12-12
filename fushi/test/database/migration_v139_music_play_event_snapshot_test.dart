@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v139：`music_play_events` 加播放项快照（path / cue 起止 / 标题 / 艺人 / 专辑 /
 /// 时长 / 封面）与播放来源（source_kind / source_id / source_title / source_cover）。
 /// 在线插件曲目不进 `music_tracks`，最近播放靠快照显示与重播；来源驱动「最近播放的
@@ -33,18 +35,10 @@ void main() {
       row['name'] as String,
   };
 
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.customSelect('SELECT 1').get();
-    await db.close();
-    return path;
-  }
-
   test('v138 → v139 加快照与来源列；存量行保持 NULL；重跑幂等', () async {
     final Directory directory = Directory.systemTemp.createTempSync('music139');
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v138 形态：重建一张只有旧四列的表，带一条存量事件。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -64,10 +58,7 @@ void main() {
     expect(columnsOf(raw), isNot(contains('source_kind')));
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final MusicPlayEventRow old = await migrated
         .select(migrated.musicPlayEvents)
         .getSingle();
@@ -83,7 +74,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(columnsOf(probe), containsAll(newColumns));
     // 重跑 v139 步：列已在，不得报错。

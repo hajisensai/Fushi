@@ -11,6 +11,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_web.dart';
 import 'package:fushi/src/web_browser/data/memory_web_browser_store.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
+import 'package:fushi/src/web_browser/data/web_browser_store_provider.dart';
 import 'package:fushi/src/web_browser/web_browser_sites.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
@@ -46,12 +47,14 @@ class _TestAppModelPrefs extends PreferencesRepository {
 }
 
 class _Ref implements WidgetRef {
-  _Ref(this.model);
+  _Ref(this.model, this.store);
+  final WebBrowserStore store;
 
   final AppModel model;
 
   @override
-  T read<T>(ProviderListenable<T> provider) => model as T;
+  T read<T>(ProviderListenable<T> provider) =>
+      identical(provider, webBrowserStoreProvider) ? store as T : model as T;
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -77,7 +80,7 @@ void main() {
       resolveInput: parseWebBrowserAddress,
       openUrl: (Uri url) async {},
     );
-    final OpContext context = OpContext(ref: _Ref(_TestAppModel()));
+    final OpContext context = OpContext(ref: _Ref(_TestAppModel(), store));
     catalog = OpCatalog.build(
       routes,
       describeWebOps(OpDescribeKit(context, routes)),
@@ -214,6 +217,45 @@ void main() {
       ]);
       expect(await undo(deleted), OpUndoStatus.done);
       expect(await tree(), before);
+    });
+
+    test('两个目录原本有同址书签，撤销仅恢复被删除的那一条', () async {
+      final int a = await store.addFolder(title: 'A');
+      final int b = await store.addFolder(title: 'B');
+      final Uri url = Uri.parse('https://same.example/');
+      final int id = await store.addBookmark(
+        title: 'first',
+        url: url,
+        parentId: a,
+      );
+      await store.addBookmark(title: 'other', url: url, parentId: b);
+      final List<String> before = await tree();
+      final OpInvocation deleted = await run(
+        'web.bookmark.delete',
+        <String, Object?>{'id': '$id'},
+      );
+      expect(await undo(deleted), OpUndoStatus.done);
+      expect(await tree(), before);
+    });
+
+    test('先删子再删目录，倒序撤销后子项仍能找到原来的父级', () async {
+      final int parent = await store.addFolder(title: 'parent');
+      final int child = await store.addBookmark(
+        title: 'child',
+        url: Uri.parse('https://a.example/'),
+        parentId: parent,
+      );
+      final OpInvocation removed = await run(
+        'web.bookmark.delete',
+        <String, Object?>{'id': '$child'},
+      );
+      final OpInvocation folder = await run(
+        'web.bookmark.delete',
+        <String, Object?>{'id': '$parent'},
+      );
+      expect(await undo(folder), OpUndoStatus.done);
+      expect(await undo(removed), OpUndoStatus.done);
+      expect((await store.bookmarks(parentId: parent)).single.id, child);
     });
 
     test('删书签后同一网址又被加回 → superseded、不重复建', () async {

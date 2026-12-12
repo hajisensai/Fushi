@@ -2609,30 +2609,39 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
   }
 
-  /// 解决一项冲突：[delete] = 以删除为准，否则保留。在 [undoable] 里时把写下的删除 / 恢复记进撤销凭据。
-  Future<void> sync2Resolve(String conflictId, {required bool delete}) =>
-      runExclusive(() async {
-        final _SrsUndoRecorder? recorder = _undoRecorder;
-        if (recorder != null) {
-          for (final Map<String, Object?> c in await sync2Conflicts()) {
-            final SrsEntityKind? kind = SrsEntityKind.tryParse(
-              c['entityKind'] as String?,
-            );
-            if (c['id'] == conflictId && kind != null) {
-              await recorder.noteBefore(<(SrsEntityKind, String, String)>[
-                (kind, c['entity']! as String, SrsFieldKeys.deleted),
-              ]);
-            }
-          }
-        }
-        final Map<String, Object?> r = await _sync2Write(
-          SrsKernelOp.resolve,
-          <String, Object?>{'conflict': conflictId, 'delete': delete},
-        );
-        recorder?.noteWritten(
-          (r['edits'] as List<Object?>?) ?? const <Object?>[],
-        );
-      });
+  /// 已在别处处理的冲突幂等跳过。检查与裁决在同一写锁内，不能让同步在两步之间消掉目标。
+  Future<void> sync2Resolve(String conflictId, {required bool delete}) async {
+    await resolveHeldIfPresent(conflictId, delete: delete);
+  }
+
+  /// 返回实际裁决的条目，便于控制通道区分已处理和本次写入，避免报告并未发生的删除。
+  Future<Map<String, Object?>?> resolveHeldIfPresent(
+    String conflictId, {
+    required bool delete,
+  }) => runExclusive(() async {
+    final Map<String, Object?>? held = (await sync2Conflicts())
+        .where((Map<String, Object?> c) => c['id'] == conflictId)
+        .firstOrNull;
+    if (held == null) return null;
+    final _SrsUndoRecorder? recorder = _undoRecorder;
+    if (recorder != null) {
+      final SrsEntityKind? kind = SrsEntityKind.tryParse(
+        held['entityKind'] as String?,
+      );
+      if (kind == null) {
+        throw StateError('Unknown held entity kind: ${held['entityKind']}');
+      }
+      await recorder.noteBefore(<(SrsEntityKind, String, String)>[
+        (kind, held['entity']! as String, SrsFieldKeys.deleted),
+      ]);
+    }
+    final Map<String, Object?> r = await _sync2Write(
+      SrsKernelOp.resolve,
+      <String, Object?>{'conflict': conflictId, 'delete': delete},
+    );
+    recorder?.noteWritten((r['edits'] as List<Object?>?) ?? const <Object?>[]);
+    return held;
+  });
 
   /// 彻底清除一批同类实体（设计 §10.5；界面已二次确认）：内核的一条命令、一笔——每个实体仍是「删除 + 清除」
   /// 两条操作，按 [entityIds] 的顺序。空的一批不发命令。一笔的大小由调用方定（[srsPurgeNotesNow] 分块）。
@@ -5035,96 +5044,97 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 值（普通本机写入），被别人动过的保留现值、列进 [SrsEditUndoResult.kept]。裁决与写回在同一个写锁独占区里，
   /// 中间插不进别的写入（本机写、收段投递）。
   @override
-  Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo) => runExclusive(
-    () async {
-      if (undo.isEmpty) return SrsEditUndoResult.none;
-      final List<SrsEditUndoItem> checked = <SrsEditUndoItem>[
-        for (final SrsEditUndoItem i in undo.items)
-          if (!i.isTags) i,
-      ];
-      final List<SrsEditUndoItem> tags = <SrsEditUndoItem>[
-        for (final SrsEditUndoItem i in undo.items)
-          if (i.isTags) i,
-      ];
-      final List<SrsFieldChange> writes = <SrsFieldChange>[];
-      final List<SrsEditUndoKept> kept = <SrsEditUndoKept>[];
-      int reverted = 0;
-      if (checked.isNotEmpty) {
-        final Map<String, Object?> r = await _sync2(
-          SrsKernelOp.undoCheck,
-          <String, Object?>{
-            'items': <Map<String, Object?>>[
-              for (final SrsEditUndoItem i in checked)
-                <String, Object?>{
-                  'k': i.kind.wire,
-                  'e': i.entityId,
-                  'f': i.key,
-                  'w': ?i.writer,
-                  's': ?i.seq,
-                  'v': i.after,
-                },
-            ],
-          },
-        );
-        final List<Object?> verdicts = r['r']! as List<Object?>;
-        for (int n = 0; n < checked.length; n++) {
-          final SrsEditUndoItem i = checked[n];
-          final Map<Object?, Object?> v = verdicts[n]! as Map<Object?, Object?>;
-          if (v['ok'] == true) {
-            writes.add(SrsFieldChange(i.kind, i.entityId, i.key, i.before));
-            reverted++;
-          } else {
-            kept.add(
-              SrsEditUndoKept(
-                kind: i.kind,
-                entityId: i.entityId,
-                key: i.key,
-                current: v['cur'],
-              ),
-            );
-          }
-        }
-      }
-      if (tags.isNotEmpty) {
-        // 只要现在的标签：读笔记缓存行，不物化笔记（BUG-6013：撤销一次全选改标签要整批物化）。
-        final Map<String, SrsNoteState> states = await noteStates(<String>{
-          for (final SrsEditUndoItem i in tags) i.entityId,
-        });
-        for (final SrsEditUndoItem i in tags) {
-          final SrsNoteState? n = states[i.entityId];
-          if (n == null) {
-            kept.add(
-              SrsEditUndoKept(
-                kind: i.kind,
-                entityId: i.entityId,
-                key: i.key,
-                current: null,
-              ),
-            );
-            continue;
-          }
-          final List<String> next = srsRevertTagDelta(
-            current: n.tags,
-            before: _stringList(i.before),
-            after: _stringList(i.after),
-          );
-          if (next.join('\u0001') != n.tags.join('\u0001')) {
-            writes.add(
-              SrsFieldChange(
-                SrsEntityKind.note,
-                i.entityId,
-                SrsFieldKeys.noteTags,
-                next,
-              ),
-            );
-          }
+  Future<SrsEditUndoResult> revertEdits(
+    SrsEditUndo undo, {
+    String? requestId,
+  }) => runExclusive(() async {
+    if (undo.isEmpty) return SrsEditUndoResult.none;
+    final List<SrsEditUndoItem> checked = <SrsEditUndoItem>[
+      for (final SrsEditUndoItem i in undo.items)
+        if (!i.isTags) i,
+    ];
+    final List<SrsEditUndoItem> tags = <SrsEditUndoItem>[
+      for (final SrsEditUndoItem i in undo.items)
+        if (i.isTags) i,
+    ];
+    final List<SrsFieldChange> writes = <SrsFieldChange>[];
+    final List<SrsEditUndoKept> kept = <SrsEditUndoKept>[];
+    int reverted = 0;
+    if (checked.isNotEmpty) {
+      final Map<String, Object?> r = await _sync2(
+        SrsKernelOp.undoCheck,
+        <String, Object?>{
+          'items': <Map<String, Object?>>[
+            for (final SrsEditUndoItem i in checked)
+              <String, Object?>{
+                'k': i.kind.wire,
+                'e': i.entityId,
+                'f': i.key,
+                'w': ?i.writer,
+                's': ?i.seq,
+                'v': i.after,
+              },
+          ],
+        },
+      );
+      final List<Object?> verdicts = r['r']! as List<Object?>;
+      for (int n = 0; n < checked.length; n++) {
+        final SrsEditUndoItem i = checked[n];
+        final Map<Object?, Object?> v = verdicts[n]! as Map<Object?, Object?>;
+        if (v['ok'] == true) {
+          writes.add(SrsFieldChange(i.kind, i.entityId, i.key, i.before));
           reverted++;
+        } else {
+          kept.add(
+            SrsEditUndoKept(
+              kind: i.kind,
+              entityId: i.entityId,
+              key: i.key,
+              current: v['cur'],
+            ),
+          );
         }
       }
-      if (writes.isNotEmpty) await editFieldsBatch(writes);
-      return SrsEditUndoResult(reverted: reverted, kept: kept);
-    },
-  );
+    }
+    if (tags.isNotEmpty) {
+      // 只要现在的标签：读笔记缓存行，不物化笔记（BUG-6013：撤销一次全选改标签要整批物化）。
+      final Map<String, SrsNoteState> states = await noteStates(<String>{
+        for (final SrsEditUndoItem i in tags) i.entityId,
+      });
+      for (final SrsEditUndoItem i in tags) {
+        final SrsNoteState? n = states[i.entityId];
+        if (n == null) {
+          kept.add(
+            SrsEditUndoKept(
+              kind: i.kind,
+              entityId: i.entityId,
+              key: i.key,
+              current: null,
+            ),
+          );
+          continue;
+        }
+        final List<String> next = srsRevertTagDelta(
+          current: n.tags,
+          before: _stringList(i.before),
+          after: _stringList(i.after),
+        );
+        if (next.join('\u0001') != n.tags.join('\u0001')) {
+          writes.add(
+            SrsFieldChange(
+              SrsEntityKind.note,
+              i.entityId,
+              SrsFieldKeys.noteTags,
+              next,
+            ),
+          );
+        }
+        reverted++;
+      }
+    }
+    if (writes.isNotEmpty) await editFieldsBatch(writes);
+    return SrsEditUndoResult(reverted: reverted, kept: kept);
+  });
 
   static List<String> _stringList(Object? raw) => <String>[
     if (raw is List)
@@ -5486,20 +5496,23 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 撤销一条评分；它已不是该卡最后一条有效日志（别的设备同步来了更新的复习）时返回 false。
   @override
-  Future<bool> undo(String cardId, String logId) => runExclusive(
-    () async =>
-        (await _schedLocal(<Map<String, Object?>>[
-          <String, Object?>{'a': 'undo', 'card': cardId, 'log': logId},
-        ])).blocked ==
-        0,
-  );
+  Future<bool> undo(String cardId, String logId, {String? requestId}) =>
+      runExclusive(
+        () async =>
+            (await _schedLocal(<Map<String, Object?>>[
+              <String, Object?>{'a': 'undo', 'card': cardId, 'log': logId},
+            ])).blocked ==
+            0,
+      );
 
   /// 设为新卡（单卡入口：已经是新卡也照写一条）。
   @override
-  Future<void> resetCard(String cardId) => runExclusive(() async {
-    await _schedLocal(<Map<String, Object?>>[
+  Future<String?> resetCard(String cardId) => runExclusive(() async {
+    final _SchedOutcome result = await _schedLocal(<Map<String, Object?>>[
       <String, Object?>{'a': 'reset', 'card': cardId},
     ]);
+    // 只认本次内核命令写出的日志。另读卡片行会把并发评分误认成重置。
+    return result.logs.isEmpty ? null : result.logs.single.id;
   });
 
   Future<void> setDueDay(String cardId, int dueDay) => runExclusive(() async {

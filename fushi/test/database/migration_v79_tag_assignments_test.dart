@@ -3,7 +3,7 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v79 迁移（五张标签映射表合一，2026-08 数据层重构·用户拍板）：
 /// book/srt/video/collection/galgame *_tag_mappings → tag_assignments。
@@ -21,17 +21,8 @@ void main() {
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
-          rawDb.execute('''
-CREATE TABLE book_tags (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE,
-  color_value INTEGER NOT NULL DEFAULT 0xFF9E9E9E,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-)
-''');
-          // srt_books 在 v76–v78 没被台阶动过：v78 形状就是 v75 的真实定义。
-          seedRealV75Schema(rawDb, tables: <String>['srt_books']);
+          seedV182Schema(rawDb);
+          rawDb.execute('DROP TABLE tag_assignments');
           rawDb.execute('''
 CREATE TABLE book_tag_mappings (
   id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
@@ -215,15 +206,8 @@ CREATE TABLE galgame_tag_mappings (
           // 刻意 FK ON——与生产连接一致，别让 fixture 遮住 FK 崩（review5-2
           // 点名旧 fixture 的 OFF 是结构性盲区）。
           rawDb.execute('PRAGMA foreign_keys = ON');
-          rawDb.execute('''
-CREATE TABLE book_tags (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL UNIQUE,
-  color_value INTEGER NOT NULL DEFAULT 0xFF9E9E9E,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL
-)
-''');
+          seedV182Schema(rawDb);
+          rawDb.execute('DROP TABLE tag_assignments');
           rawDb.execute('''
 CREATE TABLE galgame_tag_mappings (
   id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,

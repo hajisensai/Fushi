@@ -657,9 +657,9 @@ class LnReaderManager extends ChangeNotifier
       if (clearData) {
         await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
       }
+      await runtime.forget(plugin.id);
       await store.deletePlugin(plugin.id, clearStorage: clearData);
       await _reload();
-      await runtime.forget(plugin.id);
       // 登记已删，插件算卸掉了：删代码文件只尽力（下次装同一插件会覆盖）。
       await deleteHostLeftover(
         pluginFile(plugin.id),
@@ -769,9 +769,16 @@ class LnReaderManager extends ChangeNotifier
   /// 重试即可，不会出现「显示已清除、盘上还有 token」。
   Future<void> clearData(LnReaderInstalledPlugin plugin) async {
     await _requireImported();
-    await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
-    await store.clearStorage(plugin.id);
-    await runtime.forget(plugin.id);
+    _claim(plugin.id);
+    try {
+      await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
+      // 先让旧闭包失效并等已开始的写入结束，再删表。期间禁止重新装载旧快照。
+      await runtime.forget(plugin.id);
+      await store.clearStorage(plugin.id);
+    } finally {
+      _busy.remove(plugin.id);
+      _notify();
+    }
   }
 
   Future<void> _update(Future<void> Function() write) async {
@@ -786,17 +793,19 @@ class LnReaderManager extends ChangeNotifier
   ///
   /// 旧状态没导入时不装：插件的存储还在旧文件里，带着空存储起插件的话，它第一次
   /// `storage.set` 就把登录态 / token 整份盖掉。
-  Future<LnReaderPluginInfo> load(LnReaderInstalledPlugin plugin) =>
-      _runtime.ensureLoaded(plugin.id, () async {
-        await _requireImported();
-        final String? code = await readAtomicallyWrittenTextFileIfExists(
-          pluginFile(plugin.id),
-        );
-        if (code == null) {
-          throw LnReaderPluginException('Plugin file missing: ${plugin.id}');
-        }
-        return (code: code, storage: await store.readStorage(plugin.id));
-      });
+  Future<LnReaderPluginInfo> load(LnReaderInstalledPlugin plugin) async {
+    if (_busy.contains(plugin.id)) throw ExtensionBusyException(plugin.id);
+    return _runtime.ensureLoaded(plugin.id, () async {
+      await _requireImported();
+      final String? code = await readAtomicallyWrittenTextFileIfExists(
+        pluginFile(plugin.id),
+      );
+      if (code == null) {
+        throw LnReaderPluginException('Plugin file missing: ${plugin.id}');
+      }
+      return (code: code, storage: await store.readStorage(plugin.id));
+    });
+  }
 
   /// 运行时回调：插件写了 `@libs/storage`（整份快照），一个事务替换该插件的存储行。
   Future<void> persistStorage(

@@ -53,6 +53,9 @@ abstract interface class WebBrowserStore implements Listenable {
   /// 删文件夹连同其下全部内容。
   Future<void> deleteBookmark(int id);
 
+  /// 本机撤销删除。整棵树原子恢复，保留本机 id，让更早的操作仍能找到原节点。
+  Future<BookmarkRestoreResult> restoreBookmarks(BookmarkRestore snapshot);
+
   // ── 标签页会话 ─────────────────────────────────────────────────────
   /// 整份覆盖（非无痕标签页，按顺序）。
   Future<void> saveSession(WebBrowserSession session);
@@ -76,6 +79,33 @@ abstract interface class WebBrowserStore implements Listenable {
   /// 最新开始的在前。
   Future<List<WebBrowserDownload>> downloads();
   Future<void> deleteDownload(int id);
+}
+
+enum BookmarkRestoreResult { restored, superseded, missingParent }
+
+/// [tree] 按先父后子排列，position 为原来的同级下标。
+/// 保留删除前已存在的同网址条目，只有后来新增的同址书签才会阻止重复恢复。
+class BookmarkRestore {
+  const BookmarkRestore(this.tree, this.existingSameUrl);
+
+  final List<WebBrowserBookmark> tree;
+  final Set<int> existingSameUrl;
+
+  BookmarkRestoreResult? conflict(Iterable<WebBrowserBookmark> current) {
+    final WebBrowserBookmark root = tree.first;
+    final Set<int> restoring = tree.map((WebBrowserBookmark b) => b.id).toSet();
+    bool parentFound = root.parentId == null;
+    for (final WebBrowserBookmark b in current) {
+      if (restoring.contains(b.id) ||
+          (root.url != null &&
+              b.url == root.url &&
+              !existingSameUrl.contains(b.id))) {
+        return BookmarkRestoreResult.superseded;
+      }
+      if (b.id == root.parentId && b.isFolder) parentFound = true;
+    }
+    return parentFound ? null : BookmarkRestoreResult.missingParent;
+  }
 }
 
 @immutable

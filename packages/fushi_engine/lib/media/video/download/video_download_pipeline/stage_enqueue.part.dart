@@ -11,6 +11,23 @@ final class _EnqueueStage extends _VideoDownloadStage {
   Future<void> run(VideoDownloadJobRow job) async {
     _pipeline._ensureLeaseHeld();
     final VideoDownloadBackendBinding binding = await _pipeline._binding(job);
+    // 回执已持久化但检查点没完成（失败 / 重启）：重做检查点即可。
+    // 不拿候选 hash 认领，未完成过交接的选择性任务仍走下方拒绝接管路径。
+    final String? accepted = job.backendTaskId?.trim();
+    final DownloadEmbeddedCheckpoint? checkpoint =
+        _pipeline.hooks.embeddedCheckpoint.valueOrNull;
+    if (checkpoint != null && accepted != null && accepted.isNotEmpty) {
+      final TorrentSnapshot? held = await findTorrentByHash(
+        binding.backend,
+        accepted,
+      );
+      _pipeline._ensureLeaseHeld();
+      if (held != null) {
+        await _finishHandoff(job, accepted, checkpoint);
+        return;
+      }
+      await _updateHandle(job, null);
+    }
     final String category = job.category ?? '';
     if (category.isEmpty || !await binding.backend.prepareCategory(category)) {
       throw const VideoDownloadBackendRejected(
@@ -96,8 +113,36 @@ final class _EnqueueStage extends _VideoDownloadStage {
       // 整颗重新投递会让后端丢掉此前写的特典 skip 优先级：下一轮观察重新写。
       _pipeline._stagesFor(job).afterTorrentReadded(job.jobId);
     }
-    final Future<void> Function(VideoDownloadJobRow job)? checkpoint =
-        _pipeline.hooks.embeddedCheckpoint.valueOrNull;
+    // 先把后端接受回执与任务绑定起来。即使检查点失败，用户也能暂停或移除
+    // 已经在下载的种子。没有检查点时由下面的阶段 CAS 一次完成两项写入。
+    if (checkpoint != null) await _updateHandle(job, hash);
+    await _finishHandoff(job, hash, checkpoint);
+  }
+
+  Future<void> _updateHandle(VideoDownloadJobRow job, String? hash) async {
+    await _pipeline.database.transaction(() async {
+      final VideoDownloadJobRow? current = await _pipeline.database
+          .getVideoDownloadJob(job.jobId);
+      _pipeline._ensureLeaseHeld();
+      if (current == null ||
+          current.lifecycle != VideoDownloadJobLifecycle.active ||
+          current.stage != VideoDownloadJobStage.enqueue ||
+          current.claimedBy != _pipeline.workerId) {
+        throw const VideoDownloadLeaseLost();
+      }
+      await _pipeline.database.updateVideoDownloadJob(
+        job.jobId,
+        VideoDownloadJobsCompanion(backendTaskId: Value<String?>(hash)),
+      );
+    });
+    _pipeline._ensureLeaseHeld();
+  }
+
+  Future<void> _finishHandoff(
+    VideoDownloadJobRow job,
+    String hash,
+    DownloadEmbeddedCheckpoint? checkpoint,
+  ) async {
     if (checkpoint != null) {
       await checkpoint(job);
       _pipeline._ensureLeaseHeld();

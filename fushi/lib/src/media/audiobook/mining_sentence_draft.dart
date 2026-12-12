@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 
@@ -24,11 +27,13 @@ class MiningDraftSentence {
   const MiningDraftSentence({
     required this.sentence,
     this.audioRange,
+    this.rubySpans = const <FushiRubySpan>[],
     this.editedSentence,
     this.removed = false,
   });
 
   final String sentence;
+  final List<FushiRubySpan> rubySpans;
   final AudioPlaybackRange? audioRange;
 
   /// 用户手改后的文本；null = 没改过，用 [sentence]。
@@ -54,6 +59,7 @@ class MiningDraftSentence {
   MiningDraftSentence withEditedSentence(String? edited) => MiningDraftSentence(
     sentence: sentence,
     audioRange: audioRange,
+    rubySpans: rubySpans,
     editedSentence: edited,
     removed: removed,
   );
@@ -62,6 +68,7 @@ class MiningDraftSentence {
   MiningDraftSentence withRemoved(bool value) => MiningDraftSentence(
     sentence: sentence,
     audioRange: audioRange,
+    rubySpans: rubySpans,
     editedSentence: editedSentence,
     removed: value,
   );
@@ -257,15 +264,76 @@ class MiningSentenceDraft {
 
   /// 把「上 N 句 + 当前句 + 下 N 句」按阅读顺序合成最终 sentence 字段文本。
   /// [currentSentence] 是制卡时弹窗里正查的那一句（夹在上下文中间）。
-  String composeText(String currentSentence) {
-    final List<String> all = <String>[
-      for (final MiningDraftSentence entry in _prev)
-        if (!entry.removed) entry.effectiveSentence,
-      _currentEdit ?? currentSentence,
-      for (final MiningDraftSentence entry in _next)
-        if (!entry.removed) entry.effectiveSentence,
-    ];
-    return joinMinedSentences(all);
+  String composeText(String currentSentence) => joinMinedSentences(<String>[
+    for (final MiningDraftSentence entry in _sentences(currentSentence))
+      entry.effectiveSentence,
+  ]);
+
+  Iterable<MiningDraftSentence> _sentences(
+    String currentSentence, [
+    List<FushiRubySpan> spans = const <FushiRubySpan>[],
+  ]) sync* {
+    yield* _prev.where((MiningDraftSentence e) => !e.removed);
+    yield MiningDraftSentence(
+      sentence: currentSentence,
+      rubySpans: spans,
+      editedSentence: _currentEdit,
+    );
+    yield* _next.where((MiningDraftSentence e) => !e.removed);
+  }
+
+  /// 与正文同序合并。手改过的句子原位置已经失效，只保留其新正文。
+  /// 两种格式都只用来源标注。未注音的基字原样保留，全篇无标注则留空。
+  ({String furigana, String reading}) composeRuby(
+    String currentSentence,
+    List<FushiRubySpan> currentRuby,
+  ) {
+    final List<String> furigana = <String>[];
+    final List<String> readings = <String>[];
+    bool annotated = false;
+    String escape(String text) => const HtmlEscape(
+      HtmlEscapeMode.element,
+    ).convert(text).replaceAll('[', '&#91;').replaceAll(']', '&#93;');
+    for (final MiningDraftSentence entry in _sentences(
+      currentSentence,
+      currentRuby,
+    )) {
+      final String text = entry.effectiveSentence;
+      if (text.trim().isEmpty) continue;
+      final StringBuffer marked = StringBuffer();
+      final StringBuffer reading = StringBuffer();
+      int start = 0;
+      if (text == entry.sentence) {
+        for (final FushiRubySpan span in entry.rubySpans) {
+          if (span.start < start ||
+              span.end <= span.start ||
+              span.end > text.length ||
+              span.reading.trim().isEmpty) {
+            continue;
+          }
+          final String base = text.substring(span.start, span.end);
+          if (RegExp(r'\s').hasMatch(base)) continue;
+          final String prefix = escape(text.substring(start, span.start));
+          final String rt = escape(span.reading);
+          marked.write(prefix);
+          if (span.start > 0 && text[span.start - 1].trim().isNotEmpty) {
+            marked.write(' ');
+          }
+          marked.write('${escape(base)}[$rt]');
+          reading
+            ..write(prefix)
+            ..write(rt);
+          annotated = true;
+          start = span.end;
+        }
+      }
+      final String rest = escape(text.substring(start));
+      furigana.add('$marked$rest'.trim());
+      readings.add('$reading$rest'.trim());
+    }
+    return annotated
+        ? (furigana: furigana.join('<br>'), reading: readings.join('<br>'))
+        : (furigana: '', reading: '');
   }
 
   /// 把「上 N 句区间 + 当前句区间 + 下 N 句区间」按阅读顺序合并成一个区间。

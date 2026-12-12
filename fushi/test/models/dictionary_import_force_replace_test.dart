@@ -3,6 +3,9 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as path;
@@ -14,7 +17,7 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 ///
 /// 普通导入（force=false）：完全同名 → alreadyUpToDate（跳过，现有行为不破）。
 /// 更新（force=true）：完全同名 → replaceExact（走现成 replaceOldVersion 链路：
-/// 删旧目录 + 删旧 meta + 保留 order/hidden/collapsed + 重导带新 revision）。
+/// 暂存旧目录 + 事务切换元数据 + 保留 order/hidden/collapsed + 重导带新 revision）。
 /// 不同日期版本（base 名同、全名不同）→ replaceOldVersion（与 force 无关，旧行为）。
 /// 全新词典 → newDictionary。
 ///
@@ -39,6 +42,8 @@ Dictionary _dict({
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  LocaleSettings.setLocale(AppLocale.en);
   group('DictionaryImportManager.decideUpdate', () {
     test('force=false + 完全同名 → alreadyUpToDate（跳过，不破旧行为）', () {
       expect(
@@ -210,187 +215,231 @@ void main() {
     });
   });
 
-  group('BUG-1595: resolveAndRemoveReplaced（显式替换目标的旧本清理）', () {
-    late Directory resourceDir;
+  group('BUG-1595 / BUG-6083 / BUG-6086：词典发布事务', () {
+    late Directory root;
     late FushiDatabase db;
     late DictionaryRepository repo;
-    late DictionaryImportManager manager;
 
-    /// 建一本已导入词典的磁盘目录（放一个占位文件，断言删除时连内容一起没了）。
-    Directory dirFor(String name) {
-      final Directory d = Directory(path.join(resourceDir.path, name))
-        ..createSync(recursive: true);
-      File(path.join(d.path, 'term_bank_1.json')).writeAsStringSync('[]');
+    File entry(String name) => File(path.join(root.path, name, 'blobs.bin'));
+
+    Future<Dictionary> seed(String name, int order) async {
+      final Dictionary d = _dict(
+        name: name,
+        order: order,
+        hiddenLanguages: <String>['en'],
+        collapsedLanguages: <String>['zh'],
+      );
+      await repo.persistDictionary(d);
+      entry(name)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(name);
       return d;
     }
 
+    Future<void> install(
+      String name, {
+      Dictionary? target,
+      bool force = false,
+      bool broken = false,
+    }) async {
+      final ValueNotifier<String> message = ValueNotifier<String>('');
+      addTearDown(message.dispose);
+      await _Importer(
+        dictRepo: repo,
+        resourceDirectory: root,
+        name: name,
+        broken: broken,
+      ).importFromFile(
+        file: File(path.join(root.path, 'example.mdx')),
+        progressNotifier: message,
+        onImportSuccess: () {},
+        lowMemoryMode: false,
+        forceReplaceExisting: force,
+        replaceTarget: target,
+      );
+    }
+
+    Future<void> restart() async {
+      repo.dispose();
+      repo = DictionaryRepository(db);
+      await repo.loadFromDb();
+      await repo.recoverDictionaryInstall(root);
+    }
+
     setUp(() async {
-      resourceDir = Directory.systemTemp.createTempSync('fushi_replace_');
+      root = Directory.systemTemp.createTempSync('dict_install_');
       db = FushiDatabase.forTesting(
         DatabaseConnection(NativeDatabase.memory()),
       );
       repo = DictionaryRepository(db);
       await repo.loadFromDb();
-      manager = DictionaryImportManager(
-        dictRepo: repo,
-        resourceDirectory: resourceDir,
-        formats: const <String, DictionaryFormat>{},
-      );
     });
 
     tearDown(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
       repo.dispose();
       await db.close();
-      if (resourceDir.existsSync()) resourceDir.deleteSync(recursive: true);
+      root.deleteSync(recursive: true);
     });
 
-    test('异名替换（用户症状原型）：新包标题版本号变化仍替换被点击词典，继承设置', () async {
-      const String oldName = 'OALDPEX En-Cn 精装版 V2026.08.11';
-      const String newName = 'OALDPEX En-Cn 精装版 V2026.08.13';
-      final Dictionary old = _dict(
-        name: oldName,
-        order: 3,
-        hiddenLanguages: <String>['en'],
-        collapsedLanguages: <String>['zh'],
-      );
-      await repo.persistDictionary(old);
-      final Directory oldDir = dirFor(oldName);
+    test('异名升级撞另一本：发布后只保留新本，继承被点击本的设置', () async {
+      final Dictionary old = await seed('OALD V1', 3);
+      await seed('OALD V2', 7);
+      await install('OALD V2', target: old);
+      await restart();
+      final Dictionary current = repo.dictionaries.single;
+      expect(current.name, 'OALD V2');
+      expect(current.order, 3);
+      expect(current.hiddenLanguages, <String>['en']);
+      expect(current.collapsedLanguages, <String>['zh']);
+      expect(entry(old.name).existsSync(), isFalse);
+      expect(entry(current.name).readAsStringSync(), 'new');
+    });
 
-      // 旧的按 title 决策对这个形状确实误判 newDictionary——这就是两版并存根因。
+    test('同名强制替换、日期更新和旧目录缺失', () async {
+      final Dictionary old = await seed('JMdict [2026-05-17]', 4);
+      await install(old.name, force: true);
+      expect(entry(old.name).readAsStringSync(), 'new');
+      await install('JMdict [2026-05-19]');
+      expect(repo.dictionaries.single.name, 'JMdict [2026-05-19]');
+      expect(entry(old.name).existsSync(), isFalse);
+      entry(repo.dictionaries.single.name).parent.deleteSync(recursive: true);
+      await install('JMdict', target: repo.dictionaries.single);
+      expect(repo.dictionaries.single.order, 4);
+    });
+
+    test('带前导空格的原生目录直接发布，重启和重导都不多套一层', () async {
+      const String name = ' 辞書';
+      await install(name);
+      await restart();
+      expect(repo.dictionaries.single.name, name);
+      expect(entry(name).readAsStringSync(), 'new');
+      await install(name, force: true);
       expect(
-        DictionaryImportManager.decideUpdate(
-          hasExactName: repo.hasDictionaryNamed(newName),
-          hasUpdatableVersion: repo.findUpdatable(newName) != null,
-          force: true,
-        ),
-        UpdateDecision.newDictionary,
+        File(path.join(root.path, name, 'key.index')).existsSync(),
+        isTrue,
       );
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: newName,
-        decision: UpdateDecision.replaceExact,
-        replaceTarget: old,
-      );
-
-      // 继承来源就是被点击的旧本（order/hidden/collapsed 供新词典落库时保留）。
-      expect(preserved, isNotNull);
-      expect(preserved!.name, oldName);
-      expect(preserved.order, 3);
-      expect(preserved.hiddenLanguages, <String>['en']);
-      expect(preserved.collapsedLanguages, <String>['zh']);
-      // 旧本已删干净：meta 不在、磁盘目录不在 → 不会两版并存。
-      expect(repo.hasDictionaryNamed(oldName), isFalse);
-      expect(oldDir.existsSync(), isFalse);
+      expect(repo.dictionaries.length, 1);
     });
 
-    test('同名替换（在线更新 title 不变）：与 replaceExact 同待遇', () async {
-      const String name = 'JMdict';
-      final Dictionary old = _dict(name: name, order: 7);
-      await repo.persistDictionary(old);
-      final Directory oldDir = dirFor(name);
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: name,
-        decision: UpdateDecision.replaceExact,
-        replaceTarget: old,
+    test('缺少索引不发布，原目录与行都保留', () async {
+      final Dictionary old = await seed('A', 1);
+      await expectLater(
+        install('B', target: old, broken: true),
+        throwsA(isA<DictionaryImportException>()),
       );
-
-      expect(preserved!.order, 7);
-      expect(repo.hasDictionaryNamed(name), isFalse);
-      expect(oldDir.existsSync(), isFalse);
+      expect(entry('A').readAsStringSync(), 'A');
+      expect(repo.dictionaries.single.name, 'A');
     });
 
-    test('撞名收尾：新包 title 恰好等于另一本已存词典 → 两本都删、设置继承自目标', () async {
-      final Dictionary target = _dict(name: '旧标题词典', order: 2);
-      final Dictionary colliding = _dict(name: '新标题词典', order: 5);
-      await repo.persistDictionary(target);
-      await repo.persistDictionary(colliding);
-      final Directory targetDir = dirFor(target.name);
-      final Directory collidingDir = dirFor(colliding.name);
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: colliding.name,
-        decision: UpdateDecision.replaceExact,
-        replaceTarget: target,
-      );
-
-      // 继承的是被点击的目标（order=2），不是撞名的那本。
-      expect(preserved!.name, target.name);
-      expect(preserved.order, 2);
-      // 两本旧的都删干净——发布/upsert 不会留下指向被覆盖目录的孤儿 meta。
-      expect(repo.hasDictionaryNamed(target.name), isFalse);
-      expect(repo.hasDictionaryNamed(colliding.name), isFalse);
-      expect(targetDir.existsSync(), isFalse);
-      expect(collidingDir.existsSync(), isFalse);
-    });
-
-    test('无显式目标：replaceExact 按精确同名反查（TODO-609 旧行为不变）', () async {
-      final Dictionary old = _dict(name: 'Pixiv', order: 4);
-      await repo.persistDictionary(old);
-      final Directory oldDir = dirFor('Pixiv');
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: 'Pixiv',
-        decision: UpdateDecision.replaceExact,
-        replaceTarget: null,
-      );
-
-      expect(preserved!.name, 'Pixiv');
-      expect(preserved.order, 4);
-      expect(repo.hasDictionaryNamed('Pixiv'), isFalse);
-      expect(oldDir.existsSync(), isFalse);
-    });
-
-    test('无显式目标：replaceOldVersion 走 findUpdatable（日期尾缀旧行为不变）', () async {
-      final Dictionary old = _dict(name: 'JMdict [2026-05-17]', order: 1);
-      await repo.persistDictionary(old);
-      final Directory oldDir = dirFor(old.name);
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: 'JMdict [2026-05-19]',
-        decision: UpdateDecision.replaceOldVersion,
-        replaceTarget: null,
-      );
-
-      expect(preserved!.name, 'JMdict [2026-05-17]');
-      expect(repo.hasDictionaryNamed(old.name), isFalse);
-      expect(oldDir.existsSync(), isFalse);
-    });
-
-    test('非替换类决策：不删任何东西、返 null', () async {
-      final Dictionary old = _dict(name: 'KANJIDIC', order: 6);
-      await repo.persistDictionary(old);
-      final Directory oldDir = dirFor('KANJIDIC');
-
-      for (final UpdateDecision decision in <UpdateDecision>[
-        UpdateDecision.newDictionary,
-        UpdateDecision.alreadyUpToDate,
-      ]) {
-        final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-          newName: 'KANJIDIC',
-          decision: decision,
-          replaceTarget: null,
+    for (final bool partial in <bool>[false, true]) {
+      test('发布失败回滚，已有部分复制 = $partial', () async {
+        await seed('A', 3);
+        await seed('B', 7);
+        await expectLater(
+          repo.installDictionary(
+            root: root,
+            dictionary: _dict(name: 'B'),
+            previous: 'A',
+            publish: (Directory destination) async {
+              expect(entry('A').existsSync(), isFalse);
+              expect(destination.existsSync(), isFalse);
+              if (partial) {
+                entry('B')
+                  ..createSync(recursive: true)
+                  ..writeAsStringSync('partial');
+              }
+              throw const FileSystemException('publish failed');
+            },
+          ),
+          throwsA(isA<FileSystemException>()),
         );
-        expect(preserved, isNull, reason: '$decision');
-      }
-      expect(repo.hasDictionaryNamed('KANJIDIC'), isTrue);
-      expect(oldDir.existsSync(), isTrue);
-    });
+        await restart();
+        expect(entry('A').readAsStringSync(), 'A');
+        expect(entry('B').readAsStringSync(), 'B');
+        expect(repo.dictionaries.map((Dictionary d) => d.order), <int>[3, 7]);
+      });
+    }
 
-    test('目标目录已不存在（只剩 meta）：容忍缺目录，仍删 meta', () async {
-      final Dictionary old = _dict(name: 'GhostDict', order: 9);
-      await repo.persistDictionary(old);
-      // 故意不建磁盘目录。
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: 'GhostDict V2',
-        decision: UpdateDecision.replaceExact,
-        replaceTarget: old,
+    test('事务中删除旧行后 upsert 失败，两行与两个目录都恢复', () async {
+      final Dictionary old = await seed('A', 3);
+      await seed('B', 7);
+      await db.customStatement(
+        "CREATE TRIGGER refuse_insert BEFORE INSERT ON dictionary_metadata BEGIN SELECT RAISE(ABORT,'injected'); END",
       );
-
-      expect(preserved!.name, 'GhostDict');
-      expect(repo.hasDictionaryNamed('GhostDict'), isFalse);
+      await expectLater(
+        install('B', target: old),
+        throwsA(isA<DictionaryImportException>()),
+      );
+      await restart();
+      expect(entry('A').readAsStringSync(), 'A');
+      expect(entry('B').readAsStringSync(), 'B');
+      expect(repo.dictionaries.map((Dictionary d) => d.order), <int>[3, 7]);
     });
+
+    for (final bool committed in <bool>[false, true]) {
+      test('同名覆盖中断，重启按事务戳恢复，已提交 = $committed', () async {
+        final Dictionary old = await seed('A', 3);
+        final DictionaryInstall plan = await DictionaryInstall.prepare(
+          root,
+          'A',
+          'A',
+        );
+        await plan.saveOriginals();
+        entry('A')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('new');
+        if (committed) {
+          await repo.persistDictionary(
+            old.copyWith(
+              metadata: <String, String>{
+                DictionaryInstall.stampKey: plan.stamp,
+              },
+            ),
+          );
+        }
+        await restart();
+        await repo.recoverDictionaryInstall(root);
+        expect(entry('A').readAsStringSync(), committed ? 'new' : 'A');
+        expect(plan.holding.existsSync(), isFalse);
+      });
+    }
   });
+}
+
+class _Importer extends DictionaryImportManager {
+  _Importer({
+    required super.dictRepo,
+    required super.resourceDirectory,
+    required this.name,
+    required this.broken,
+  }) : super(formats: const <String, DictionaryFormat>{});
+
+  final String name;
+  final bool broken;
+
+  @override
+  Future<FushiImportResult> nativeImport({
+    required String zipPath,
+    required String outputDir,
+    required String breadcrumbDir,
+  }) async {
+    final Directory dir = Directory(path.join(outputDir, name))..createSync();
+    File(path.join(dir.path, 'index.json')).writeAsStringSync('{}');
+    File(path.join(dir.path, 'blobs.bin')).writeAsStringSync('new');
+    if (!broken) {
+      File(path.join(dir.path, 'key.index')).writeAsStringSync('index');
+    }
+    return FushiImportResult(
+      success: true,
+      title: name,
+      termCount: 1,
+      metaCount: 0,
+      freqCount: 0,
+      pitchCount: 0,
+      mediaCount: 0,
+      kanjiCount: 0,
+      detectedType: 'term',
+      error: '',
+    );
+  }
 }

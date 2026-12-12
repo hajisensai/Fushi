@@ -43,6 +43,7 @@ bool ttsFailureIsPerLine(Object error) =>
     error is TtsFailure &&
     error.code != TtsFailureCode.cancelled &&
     error.code != TtsFailureCode.rateLimited &&
+    error.code != TtsFailureCode.quotaExceeded &&
     error.code != TtsFailureCode.unsupportedParameter;
 
 /// 记进账本的失败码：引擎失败用 `TtsFailureCode.name`，声音解析失败用制作的错误码。

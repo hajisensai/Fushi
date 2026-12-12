@@ -99,61 +99,68 @@ final class MihonSourceSession
   Future<OnlineBrowsePageResult<MihonCatalogueEntry>> fetch(
     OnlineBrowseQuery query,
     int page,
-  ) async {
+  ) => bindQuery(query)(page);
+
+  @override
+  OnlinePageLoader<MihonCatalogueEntry> bindQuery(OnlineBrowseQuery query) {
     final MihonSourceContext context = this.context;
-    final List<MihonFilter> filters = List<MihonFilter>.of(this.filters);
-    switch (manager.kind) {
-      case MihonMediaKind.manga:
-        final MihonRuntime runtime = manager._catalogueRuntime;
-        final MihonMangaPage response = switch (query.listingId) {
-          null => await runtime.search(
-            context.extension,
-            context.source,
-            page: page,
-            query: query.text,
-            filters: filters,
-            preferences: context.preferences,
-          ),
-          latestListing => await runtime.getLatest(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-          _ => await runtime.getPopular(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-        };
-        return (items: response.items, hasNextPage: response.hasNextPage);
-      case MihonMediaKind.anime:
-        final AnimeMihonRuntime runtime = manager._animeCatalogueRuntime;
-        final MihonAnimePage response = switch (query.listingId) {
-          null => await runtime.searchAnime(
-            context.extension,
-            context.source,
-            page: page,
-            query: query.text,
-            filters: filters,
-            preferences: context.preferences,
-          ),
-          latestListing => await runtime.getLatestAnime(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-          _ => await runtime.getPopularAnime(
-            context.extension,
-            context.source,
-            page: page,
-            preferences: context.preferences,
-          ),
-        };
-        return (items: response.items, hasNextPage: response.hasNextPage);
-    }
+    final List<MihonFilter> filters = List<MihonFilter>.unmodifiable(
+      this.filters,
+    );
+    return (int page) async {
+      switch (manager.kind) {
+        case MihonMediaKind.manga:
+          final MihonRuntime runtime = manager._catalogueRuntime;
+          final MihonMangaPage response = switch (query.listingId) {
+            null => await runtime.search(
+              context.extension,
+              context.source,
+              page: page,
+              query: query.text,
+              filters: filters,
+              preferences: context.preferences,
+            ),
+            latestListing => await runtime.getLatest(
+              context.extension,
+              context.source,
+              page: page,
+              preferences: context.preferences,
+            ),
+            _ => await runtime.getPopular(
+              context.extension,
+              context.source,
+              page: page,
+              preferences: context.preferences,
+            ),
+          };
+          return (items: response.items, hasNextPage: response.hasNextPage);
+        case MihonMediaKind.anime:
+          final AnimeMihonRuntime runtime = manager._animeCatalogueRuntime;
+          final MihonAnimePage response = switch (query.listingId) {
+            null => await runtime.searchAnime(
+              context.extension,
+              context.source,
+              page: page,
+              query: query.text,
+              filters: filters,
+              preferences: context.preferences,
+            ),
+            latestListing => await runtime.getLatestAnime(
+              context.extension,
+              context.source,
+              page: page,
+              preferences: context.preferences,
+            ),
+            _ => await runtime.getPopularAnime(
+              context.extension,
+              context.source,
+              page: page,
+              preferences: context.preferences,
+            ),
+          };
+          return (items: response.items, hasNextPage: response.hasNextPage);
+      }
+    };
   }
 
   @override

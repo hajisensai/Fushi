@@ -41,6 +41,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
     show CardSourceLink, FushiCardBlock;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_media_store.dart' show SrsMediaStore;
 import 'package:fushi_engine/srs/srs_card_tts.dart'
     show SrsTtsSound, srsIsTtsSoundName;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -135,8 +136,9 @@ import 'package:fushi/src/srs/srs_review_freshness.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/srs/srs_answer_timer.dart';
 import 'package:fushi/src/stats/study_clock_run_gate.dart';
-import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
-    show showImageZoomViewer;
+import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
+import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
+    show dispatchClaimedMouseAction;
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -181,7 +183,18 @@ class _PrefetchedCard {
 typedef _CardContext = ({SrsDeckView? audioOwner, SrsShownCardStamp stamp});
 
 /// 卡片菜单动作。
-enum _CardAction { edit, suspend, bury, flag, move, reset, deleteNote }
+enum _CardAction {
+  edit(ShortcutAction.srsReviewEditNote),
+  deleteNote(ShortcutAction.srsReviewDeleteNote),
+  flag(ShortcutAction.srsReviewFlag),
+  bury(ShortcutAction.srsReviewBury),
+  suspend(ShortcutAction.srsReviewSuspend),
+  move(ShortcutAction.srsReviewMove),
+  reset(ShortcutAction.srsReviewReset);
+
+  const _CardAction(this.shortcut);
+  final ShortcutAction shortcut;
+}
 
 class SrsReviewPage extends ConsumerStatefulWidget {
   const SrsReviewPage({
@@ -393,6 +406,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 自定义学习会话的进度（[SrsStudyState.custom]，随每次排队更新）。
   SrsCustomStudyProgress? _customProgress;
   int _reviewedThisSession = 0;
+  final Object _ratingSession = Object();
 
   /// 撤销栈挂在 store 上（[SrsReviewUndoStack]），退出复习页再进来照样能撤上一次评分
   /// （反馈 gvyN7EzzDD；以前是本 State 的字段，dispose 即丢）。
@@ -1239,7 +1253,13 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           return;
         }
         SrsReviewPage.debugPhase?.call('answer:done');
-        _pushUndo(SrsReviewUndoStep(cardId: detail.card.id, logId: out.log.id));
+        _pushUndo(
+          SrsReviewUndoStep(
+            cardId: detail.card.id,
+            logId: out.log.id,
+            ratingSession: _ratingSession,
+          ),
+        );
         _reviewedThisSession++;
         _lastRated = SrsRatedFeedback(
           serial: ++_ratedSerial,
@@ -1322,28 +1342,27 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     if (store == null || !_canUndo) return;
     unawaited(
       _guarded('undo', () async {
-        final SrsReviewUndoStep? step = SrsReviewUndoStack.of(store).pop();
-        if (step == null) return;
+        final SrsReviewUndoOutcome? result = await SrsReviewUndoStack.of(
+          store,
+        ).undoLast();
+        if (result == null || !mounted) return;
+        final SrsReviewUndoStep step = result.step;
         _lastRated = null;
-        if (step.logId != null) {
-          final bool ok = await store.undo(step.cardId, step.logId!);
-          if (!ok) {
-            FushiToast.show(
-              msg: t.srs_review_undo_blocked,
-              severity: ToastSeverity.warning,
-            );
-            return;
-          }
-          if (_reviewedThisSession > 0) _reviewedThisSession--;
-        } else {
-          final SrsEditUndoResult r = await store.revertEdits(step.edits!);
-          if (!r.complete) {
-            // 之后被别人（同步拉进来的别的设备 / AI / 别处）改过的字段保留了现值。
-            FushiToast.show(
-              msg: t.srs_undo_kept_changed(n: r.kept.length),
-              severity: ToastSeverity.warning,
-            );
-          }
+        if (result.blocked) {
+          FushiToast.show(
+            msg: t.srs_review_undo_blocked,
+            severity: ToastSeverity.warning,
+          );
+          return;
+        }
+        if (identical(step.ratingSession, _ratingSession)) {
+          _reviewedThisSession--;
+        }
+        if (result.kept > 0) {
+          FushiToast.show(
+            msg: t.srs_undo_kept_changed(n: result.kept),
+            severity: ToastSeverity.warning,
+          );
         }
         await _loadNext(cardId: step.cardId);
       }),
@@ -1460,9 +1479,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         );
         if (!ok || !mounted) return;
         await _guarded('reset', () async {
-          await store.resetCard(card.id);
-          // 重置也是一条日志：撤销 = 撤这条日志。
-          final String? logId = (await store.cardRow(card.id))?.lastLogId;
+          final String? logId = await store.resetCard(card.id);
           if (logId != null) {
             _pushUndo(SrsReviewUndoStep(cardId: card.id, logId: logId));
           }
@@ -1997,6 +2014,19 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   bool _executeShortcut(ShortcutAction action) {
     // 改了键的翻面 / 评分键不在 guardKey 的固定吞键表里：弹窗开着时在这里吞掉。
     if (_lookup.isOpen && _flipsOrRates(action)) return true;
+    // 卡片菜单与改绑后的键盘、卡面桥和手柄共用确认、写入与撤销路径。
+    for (final _CardAction item in _CardAction.values) {
+      if (item.shortcut != action) continue;
+      if (_lookup.isOpen ||
+          _busy ||
+          _detail == null ||
+          _error != null ||
+          ModalRoute.of(context)?.isCurrent != true) {
+        return true;
+      }
+      unawaited(_onCardAction(item));
+      return true;
+    }
     switch (action) {
       case ShortcutAction.srsReviewPrimary:
         _primary();
@@ -2132,7 +2162,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   /// WebView 卡面里点了图片（[SrsCardFace.onImageTap]）：页内地址换回媒体名，用原生卡
   /// 那个可缩放的全屏查看；关掉后焦点回复习页（WebView 拿走过 OS 焦点）。
-  void _viewCardImage(String src) {
+  void _viewCardImage(String src, [Offset? menuAt]) {
     final Uri? url = src.startsWith('data:') ? null : Uri.tryParse(src);
     final String? requested = url == null ? src : srsMediaNameFromUrl(url);
     if (requested == null) return;
@@ -2140,15 +2170,33 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     final String name =
         _rendered?.mediaAliases.storedNameOf(requested) ?? requested;
     srsRunLogged('SrsReview.viewCardImage', () async {
+      final int generation = _shownGeneration;
+      final SrsMediaStore? store = await ref.read(srsMediaStoreProvider.future);
+      if (!mounted || generation != _shownGeneration) return;
+      final ImageProvider<Object>? provider = srsCardImageProvider(name, store);
       final Widget? picture = srsCardImageWidget(
         name,
-        await ref.read(srsMediaStoreProvider.future),
+        store,
         fit: BoxFit.contain,
       );
-      if (picture == null || !mounted) return;
+      if (picture == null || provider == null) return;
       _lookup.closeAll();
-      await showImageZoomViewer(context, picture);
-      if (mounted) _focusOwnership.reclaim(FocusReclaimCause.overlayClosed);
+      Future<void> zoom() async {
+        if (!mounted || generation != _shownGeneration) return;
+        await showSrsImageViewer(context, picture, provider);
+        if (mounted) _focusOwnership.reclaim(FocusReclaimCause.overlayClosed);
+      }
+
+      if (menuAt == null) {
+        await zoom();
+      } else {
+        await showSrsImageMenu(
+          context,
+          menuAt,
+          provider: provider,
+          zoom: () => unawaited(zoom()),
+        );
+      }
     });
   }
 
@@ -2218,7 +2266,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         key: const ValueKey<String>('srs_review_edit'),
         icon: FushiIcons.edit,
         label: t.srs_note_edit,
-        onPressed: () => unawaited(_onCardAction(_CardAction.edit)),
+        tooltip: _withKeyHint(t.srs_note_edit, _CardAction.edit.shortcut),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.edit)),
       ),
   ];
 
@@ -2286,19 +2337,28 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         key: const ValueKey<String>('srs_review_flag'),
         icon: FushiIcons.flag,
         label: t.srs_card_flag,
-        onPressed: () => unawaited(_onCardAction(_CardAction.flag)),
+        tooltip: _withKeyHint(t.srs_card_flag, _CardAction.flag.shortcut),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.flag)),
       ),
       FushiToolbarItem(
         key: const ValueKey<String>('srs_review_bury'),
         icon: FushiIcons.schedule,
         label: t.srs_card_bury,
-        onPressed: () => unawaited(_onCardAction(_CardAction.bury)),
+        tooltip: _withKeyHint(t.srs_card_bury, _CardAction.bury.shortcut),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.bury)),
       ),
       FushiToolbarItem(
         key: const ValueKey<String>('srs_review_suspend'),
         icon: FushiIcons.pause,
         label: t.srs_card_suspend,
-        onPressed: () => unawaited(_onCardAction(_CardAction.suspend)),
+        tooltip: _withKeyHint(t.srs_card_suspend, _CardAction.suspend.shortcut),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.suspend)),
       ),
       FushiToolbarItem(
         key: const ValueKey<String>('srs_review_browse'),
@@ -2323,19 +2383,31 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         key: const ValueKey<String>('srs_review_move'),
         icon: FushiIcons.moveFile,
         label: t.srs_card_move,
-        onPressed: () => unawaited(_onCardAction(_CardAction.move)),
+        tooltip: _withKeyHint(t.srs_card_move, _CardAction.move.shortcut),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.move)),
       ),
       FushiToolbarItem(
         key: const ValueKey<String>('srs_review_reset'),
         icon: FushiIcons.restart,
         label: t.srs_card_reset,
-        onPressed: () => unawaited(_onCardAction(_CardAction.reset)),
+        tooltip: _withKeyHint(t.srs_card_reset, _CardAction.reset.shortcut),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.reset)),
       ),
       FushiToolbarItem(
         key: const ValueKey<String>('srs_review_delete'),
         icon: FushiIcons.delete,
         label: t.srs_note_delete,
-        onPressed: () => unawaited(_onCardAction(_CardAction.deleteNote)),
+        tooltip: _withKeyHint(
+          t.srs_note_delete,
+          _CardAction.deleteNote.shortcut,
+        ),
+        onPressed: _busy
+            ? null
+            : () => unawaited(_onCardAction(_CardAction.deleteNote)),
       ),
     ];
   }
@@ -2494,14 +2566,17 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     }
   }
 
-  /// 鼠标右键（卡面已关掉 WebView 自带右键菜单，复习页上右键别无他用）：切换悬浮顶栏。
+  /// 图片、视频先认领，未消费的右键才切换悬浮顶栏。
   void _onPagePointerDown(PointerDownEvent event) {
     if (event.kind != PointerDeviceKind.mouse ||
         (event.buttons & kSecondaryMouseButton) == 0 ||
         _lookup.isOpen) {
       return;
     }
-    _toggleChrome();
+    dispatchClaimedMouseAction(event, () {
+      _toggleChrome();
+      return true;
+    });
   }
 
   Widget _buildTopBar(BuildContext context) {
@@ -2911,6 +2986,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       // 「卡面图片大小」随主题原地下发（不重放卡片）；Fushi 卡片的原生图片读同一设置。
       hostCss: hostCss,
       onImageTap: _viewCardImage,
+      onImageMenu: _viewCardImage,
+      onMenuMiss: () {
+        if (!_lookup.isOpen) _toggleChrome();
+      },
       // 卡面页内自己出声的媒体（视频制卡的同步片段等）同样服从牌组的自动播放开关
       // （BUG-3546）；`[sound:]` 由 [_autoplayAudio] 按同一开关处理。
       autoplayMedia: _autoplayEnabled,

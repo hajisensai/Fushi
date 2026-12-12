@@ -307,6 +307,15 @@ enum SrsCollectionOp<Req, Res> {
     _nullFrom,
     write: true,
   ),
+  // 原 resetCard 的回包冻结为 null。新客户端只请求带回执的版本，不分两次读写。
+  resetCardWithReceipt<String, String?>(
+    'resetCardWithReceipt',
+    _cardArgs,
+    _cardReq,
+    _asIs,
+    _receiptFrom,
+    write: true,
+  ),
   resetCards<List<String>, List<SrsReviewLog>>(
     'resetCards',
     _cardsArgs,
@@ -964,7 +973,11 @@ Object? _asIs(Object? v) => v;
 Never _treeOnly(Object? _) =>
     throw InvariantError('SrsCollectionOp: this result decodes in a deck tree');
 
-bool _boolFrom(Object? json) => json == true;
+String? _receiptFrom(Object? json) =>
+    json == null ? null : SrsRemoteWire.stringFrom(json);
+
+bool _boolFrom(Object? json) =>
+    json is bool ? json : throw const SrsRemoteWireError('result');
 
 List<String>? _optStringsFrom(Object? json) =>
     json == null ? null : SrsRemoteWire.stringsFrom(json);
@@ -1055,5 +1068,15 @@ SrsEditUndo _undoFrom(Object? json) =>
     _J.guard('result', () => SrsEditUndo.fromJson(json));
 
 Object? _undoResultRes(SrsEditUndoResult r) => r.toJson();
-SrsEditUndoResult _undoResultFrom(Object? json) =>
-    _J.guard('result', () => SrsEditUndoResult.fromJson(json));
+SrsEditUndoResult _undoResultFrom(Object? json) {
+  // 本地历史的容错解析会把坏回包读成空结果；撤销栈需要明确的写入结果才能消费凭据。
+  final Map<String, Object?> data = _J.map(json, 'result');
+  final int reverted = _J.integer(data['reverted'], 'result.reverted');
+  final List<Object?> kept = _J.list(data['kept'], 'result.kept');
+  final SrsEditUndoResult result = _J.guard(
+    'result',
+    () => SrsEditUndoResult.fromJson(data),
+  );
+  if (reverted < 0 || result.kept.length != kept.length) _J.bad('result');
+  return result;
+}

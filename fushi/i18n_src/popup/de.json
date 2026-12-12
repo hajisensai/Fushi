@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Quelltext einklappen",
   "popup_source_text_expand": "Quelltext ausklappen",
   "popup_wheel_speed": "Popup-Scrollgeschwindigkeit",
-  "popup_wheel_speed_hint": "Mausrad-Scrollgeschwindigkeit für das Wörterbuch-Popup (gilt auch für die Browser-Erweiterung)."
+  "popup_wheel_speed_hint": "Mausrad-Scrollgeschwindigkeit für das Wörterbuch-Popup (gilt auch für die Browser-Erweiterung).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
+import 'package:fushi/src/srs/srs_fushi_card_fields.dart' show srsIsVideoName;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart'
     show
@@ -31,7 +32,11 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         kAnkiTypeAnswerInputId;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/srs/srs_web_inspector.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show kReaderWebViewCreationFailedSentinel;
@@ -112,6 +117,8 @@ class SrsCardFace {
     this.onCardGesture,
     this.gestureArming = SrsCardGestureArming.none,
     this.onImageTap,
+    this.onImageMenu,
+    this.onMenuMiss,
     this.onEditSelection,
     this.onVisibleSounds,
     this.pageWindow,
@@ -212,6 +219,8 @@ class SrsCardFace {
   /// 卡面正文里点了图片（`src` 是页内地址：媒体库虚拟域 / 自定义 scheme / `data:`）：
   /// 宿主据此全屏查看（[srsMediaNameFromUrl] 换回媒体名）。null = 图片点击不拦。
   final void Function(String src)? onImageTap;
+  final void Function(String src, Offset point)? onImageMenu;
+  final VoidCallback? onMenuMiss;
 
   /// 复习时编辑（复习页「允许复习时直接编辑」开着时给出）：卡面上选中了文字（原生区经 SelectionArea，
   /// WebView 经页内 `selectionchange` 脚本 [kSrsCardEditSelectionScript]）。null = 不上报。
@@ -279,6 +288,8 @@ class SrsCardFace {
     onCardGesture: onCardGesture,
     gestureArming: gestureArming,
     onImageTap: onImageTap,
+    onImageMenu: onImageMenu,
+    onMenuMiss: onMenuMiss,
     onEditSelection: onEditSelection,
     onVisibleSounds: onVisibleSounds,
     pageWindow: pageWindow,
@@ -312,6 +323,8 @@ class SrsCardFace {
     onCardGesture: onCardGesture,
     gestureArming: gestureArming,
     onImageTap: onImageTap,
+    onImageMenu: onImageMenu,
+    onMenuMiss: onMenuMiss,
     onEditSelection: onEditSelection,
     onVisibleSounds: onVisibleSounds,
     pageWindow: pageWindow,
@@ -568,15 +581,21 @@ enum SrsCardLayout {
 typedef SrsCardFaceBuilder =
     Widget Function(BuildContext context, SrsCardFace face);
 
+bool get srsWebInspectorSupported => isMacOSPlatform || isIOSPlatform;
+
 /// 生产实现：WebView 卡面。测试覆写成纯文本。
 final Provider<SrsCardFaceBuilder> srsCardFaceBuilderProvider =
-    Provider<SrsCardFaceBuilder>(
-      (Ref ref) =>
-          (BuildContext context, SrsCardFace face) => SrsWebCardFace(
-            key: const ValueKey<String>('srs-card-face-webview'),
-            face: face,
-          ),
-    );
+    Provider<SrsCardFaceBuilder>((Ref ref) {
+      // WKWebView 创建时读取 isInspectable，开关切换时重建整只卡面及其桥。
+      final bool inspect =
+          srsWebInspectorSupported && ref.watch(srsWebInspectorProvider);
+      return (BuildContext context, SrsCardFace face) => SrsWebCardFace(
+        key: ValueKey<String>(
+          inspect ? 'srs-card-face-inspector' : 'srs-card-face-webview',
+        ),
+        face: face,
+      );
+    });
 
 /// WebView 持焦时要交回 Dart 的键（token 名与 `KeyboardEvent.code` 同名）。
 const List<String> kSrsReviewBridgeKeys = <String>[
@@ -917,8 +936,137 @@ const String kSrsCardImageTapScript =
     if (!img) return;
     var src = img.currentSrc || img.src || '';
     if (!src) return;
+    // 内置模板也带有给 Anki 用的简易灯箱。宿主已接手，关闭原灯箱，
+    // 否则从全屏看图返回时还得再关一层。
+    if (t.closest('.fc-media, .fc-def-media') && document.querySelectorAll) {
+      document.querySelectorAll('.fc-lightbox--open').forEach(function(box){
+        box.classList.remove('fc-lightbox--open');
+      });
+    }
     gatedCall('onSrsImageTap', src);
   });
+})();
+''';
+
+/// Chromium 的视频「更多」是浏览器弹窗，不在 Flutter 的缩放画布内。桌面复习
+/// 保留原播放、音量、进度及全屏控件，把更多操作交给与原生卡面相同的菜单。
+/// 以卡面视口比例在 CSS 像素与 RenderBox 之间换算，避免叠乘缩放和 DPR。
+const String kSrsVideoOptionsHandler = 'onSrsVideoOptions';
+
+const String kSrsDesktopMediaScript =
+    r'''
+(function(){
+  if (window.__fushiReviewMedia) return;
+''' +
+    kSrsGatedCallJs +
+    r'''
+  var current, seq = 0, hovered;
+  // Chromium 的内置更多菜单在缩放画布外，关闭它自己提供的菜单项，
+  // 并记住模板本身是否允许画中画。保留原控件的播放、拖动和音量。
+  var pipAllowed = new WeakSet();
+  function prepare(){
+    document.querySelectorAll('.card video[controls]').forEach(function(el){
+      if (el.controlsList) el.controlsList.add('nodownload','noplaybackrate','noremoteplayback');
+      if (!el.disablePictureInPicture && el.requestPictureInPicture) {
+        pipAllowed.add(el);
+        el.disablePictureInPicture = true;
+      }
+    });
+  }
+  prepare();
+  var style = document.createElement('style');
+  style.textContent = '.card video::-webkit-media-controls-overflow-button{display:none!important}';
+  document.head.appendChild(style);
+  var more = document.createElement('button');
+  more.type = 'button';
+  more.textContent = '⋮';
+  more.style.cssText = 'position:fixed;z-index:2147483647;display:none;padding:0;margin:0;' +
+    'border:0;background:rgba(0,0,0,.68);color:white;border-radius:50%;font:700 24px/48px sans-serif;' +
+    'width:48px;height:48px;cursor:pointer';
+  document.body.appendChild(more);
+  function place(){
+    if (!hovered || !hovered.isConnected || !hovered.controls) {
+      more.style.display = 'none';
+      return;
+    }
+    var r = hovered.getBoundingClientRect();
+    more.style.left = Math.max(r.left,r.right-54) + 'px';
+    more.style.top = (r.top+6) + 'px';
+    more.style.display = r.width >= 48 && r.height >= 48 ? 'block' : 'none';
+  }
+  function track(e){
+    if (e.target === more) return;
+    hovered = e.target && e.target.tagName === 'VIDEO' && e.target.closest('.card') ? e.target : null;
+    place();
+  }
+  document.addEventListener('pointerover',track,true);
+  document.addEventListener('focusin',track,true);
+  document.addEventListener('scroll',place,true);
+  window.addEventListener('resize',place);
+  new MutationObserver(function(records){
+    // 只在视频控件装入或切换时更新，不跟随单词高亮、打字等无关 DOM 变动。
+    if (records.some(function(change){
+      return change.type === 'attributes' || Array.from(change.addedNodes).some(function(node){
+        return node.nodeType === 1 && (node.tagName === 'VIDEO' || node.querySelector('video'));
+      });
+    })) prepare();
+    if (current && !current.isConnected) current = null;
+    if (hovered && !hovered.isConnected) { hovered = null; place(); }
+  }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['controls']});
+  function describe(el){
+    if (!el || !el.closest('.card')) return null;
+    var src = el.currentSrc || el.src || '';
+    if (!src) return null;
+    if (el.tagName === 'IMG') return {kind:'image',src:src};
+    if (el.tagName !== 'VIDEO') return null;
+    current = el;
+    return {kind:'video',src:src,seq:++seq,
+      pip:!!(document.pictureInPictureEnabled && pipAllowed.has(el))};
+  }
+  more.addEventListener('click',function(e){
+    if (!e.isTrusted || !hovered || !hovered.isConnected) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var info = describe(hovered);
+    if (!info) return;
+    var r = more.getBoundingClientRect();
+    info.x = (r.left + r.width/2) / window.innerWidth;
+    info.y = (r.top + r.height/2) / window.innerHeight;
+    gatedCall('onSrsVideoOptions',info);
+  });
+  window.__fushiReviewMedia = {
+    label:function(label){more.title=label;more.setAttribute('aria-label',label);},
+    at:function(x,y){
+      var el = document.elementFromPoint(x * window.innerWidth, y * window.innerHeight);
+      if (el === more) el = hovered;
+      return describe(el);
+    },
+    run:function(id,action){
+      var video = current;
+      if (id !== seq || !video || !video.isConnected) return null;
+      if (typeof action === 'number') video.playbackRate = action;
+      if (action === 'pip') {
+        if (document.pictureInPictureElement === video) document.exitPictureInPicture();
+        else if (pipAllowed.has(video)) {
+          video.disablePictureInPicture = false;
+          video.addEventListener('leavepictureinpicture',function(){
+            video.disablePictureInPicture = true;
+          },{once:true});
+          video.requestPictureInPicture().catch(function(){video.disablePictureInPicture = true;});
+        }
+      }
+      if (action === 'expand') video.requestFullscreen();
+      if (action === 'frame') {
+        if (!video.videoWidth || !video.videoHeight) return null;
+        var c = document.createElement('canvas');
+        c.width = video.videoWidth;
+        c.height = video.videoHeight;
+        c.getContext('2d').drawImage(video,0,0);
+        return c.toDataURL('image/png');
+      }
+      return true;
+    }
+  };
 })();
 ''';
 
@@ -973,6 +1121,7 @@ const Map<String, WebViewBridgeGate> kSrsCardGates =
       kSrsCardLinkHandler: WebViewBridgeGate.activationIfExternal,
       kSrsSourceLinkHandler: WebViewBridgeGate.activation,
       kSrsImageTapHandler: WebViewBridgeGate.recentInput,
+      kSrsVideoOptionsHandler: WebViewBridgeGate.recentInput,
       kSrsEditSelectionHandler: WebViewBridgeGate.recentInput,
       kSrsGestureHandler: WebViewBridgeGate.recentInput,
     };
@@ -3042,6 +3191,90 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
     ]);
   }
 
+  /// DOM 只报告媒体引用，磁盘路径只从自己的媒体库取得，菜单在 Flutter 画。
+  void _webMenu(Offset point) {
+    final RenderBox? box = _box;
+    final InAppWebViewController? controller = _controller;
+    if (box == null || box.size.isEmpty || controller == null) return;
+    final Offset local = box.globalToLocal(point);
+    final String id = widget.face.cardId;
+    final bool back = widget.face.showingAnswer;
+    unawaited(() async {
+      Object? info;
+      try {
+        info = await controller.evaluateJavascript(
+          source:
+              'window.__fushiReviewMedia?.at(${local.dx / box.size.width},${local.dy / box.size.height})',
+        );
+      } catch (e, stack) {
+        ErrorLogService.instance.log('SrsWebCardFace.menu', e, stack);
+      }
+      if (!mounted ||
+          controller != _controller ||
+          id != widget.face.cardId ||
+          back != widget.face.showingAnswer) {
+        return;
+      }
+      if (info is! Map<Object?, Object?>) {
+        widget.face.onMenuMiss?.call();
+        return;
+      }
+      _showMediaOptions(info, point);
+    }());
+  }
+
+  void _showMediaOptions(Map<Object?, Object?> info, Offset point) {
+    final Object? raw = info['src'];
+    if (raw is! String || raw.isEmpty) return;
+    final String src = _origin?.canonicalString(raw) ?? raw;
+    if (info['kind'] == 'image') {
+      widget.face.onImageMenu?.call(src, point);
+      return;
+    }
+    final Object? seq = info['seq'];
+    final InAppWebViewController? controller = _controller;
+    if (seq is! int || info['kind'] != 'video' || controller == null) return;
+    final Uri? url = Uri.tryParse(src);
+    final String? requested = url == null ? null : srsMediaNameFromUrl(url);
+    final String? name = requested == null
+        ? null
+        : widget.face.mediaAliases.storedNameOf(requested) ?? requested;
+    final File? file = name == null || !srsIsVideoName(name)
+        ? null
+        : ref.read(srsMediaStoreProvider).valueOrNull?.resolve(name);
+    Future<Object?> run(Object action) async {
+      if (!mounted || controller != _controller) return null;
+      return controller.evaluateJavascript(
+        source: 'window.__fushiReviewMedia?.run($seq,${jsonEncode(action)})',
+      );
+    }
+
+    unawaited(
+      showSrsVideoMenu(
+        context,
+        point,
+        file: file,
+        frame: () async {
+          final Object? data = await run('frame');
+          return data is String && data.startsWith('data:image/png;base64,')
+              ? UriData.parse(data).contentAsBytes()
+              : null;
+        },
+        expand: () async {
+          await run('expand');
+        },
+        speed: (double rate) async {
+          await run(rate);
+        },
+        pip: info['pip'] == true
+            ? () async {
+                await run('pip');
+              }
+            : null,
+      ),
+    );
+  }
+
   Future<void> _injectBridge(InAppWebViewController controller) async {
     try {
       // 外壳 `<head>` 已装好桥；这里重放只刷新键表（脚本幂等，listener 只装一次）。
@@ -3056,6 +3289,13 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       await controller.evaluateJavascript(source: kSrsCardLinkScript);
       if (widget.face.onImageTap != null) {
         await controller.evaluateJavascript(source: kSrsCardImageTapScript);
+        if (isDesktopPlatform && widget.face.onImageMenu != null) {
+          await controller.evaluateJavascript(source: kSrsDesktopMediaScript);
+          await controller.evaluateJavascript(
+            source:
+                'window.__fushiReviewMedia.label(${jsonEncode(t.item_menu_more)})',
+          );
+        }
       }
       if (widget.face.onEditSelection != null) {
         await controller.evaluateJavascript(
@@ -3115,6 +3355,8 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
           ),
         ]),
         initialSettings: InAppWebViewSettings(
+          isInspectable:
+              srsWebInspectorSupported && ref.read(srsWebInspectorProvider),
           javaScriptEnabled: true,
           supportZoom: false,
           // 触屏端用系统选区菜单（复制 / 全选 / 分享…，cQFqqg193s）：长按选词后这是唯一的复制
@@ -3273,6 +3515,40 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
             callback: (List<dynamic> arguments) {
               final Object? raw = arguments.isEmpty ? null : arguments.first;
               if (raw is String && mounted) _onEditSelection(raw);
+              return null;
+            },
+          );
+          controller.addJavaScriptHandler(
+            handlerName: _capability.handlerName(kSrsVideoOptionsHandler),
+            callback: (List<dynamic> arguments) {
+              if (!mounted ||
+                  arguments.isEmpty ||
+                  !isDesktopPlatform ||
+                  widget.face.onImageMenu == null) {
+                return null;
+              }
+              final Object? payload = arguments.first;
+              final RenderBox? box = _box;
+              if (payload is! Map<Object?, Object?> ||
+                  box == null ||
+                  payload['kind'] != 'video') {
+                return null;
+              }
+              final Object? x = payload['x'];
+              final Object? y = payload['y'];
+              if (x is num &&
+                  y is num &&
+                  x >= 0 &&
+                  x <= 1 &&
+                  y >= 0 &&
+                  y <= 1) {
+                _showMediaOptions(
+                  payload,
+                  box.localToGlobal(
+                    Offset(box.size.width * x, box.size.height * y),
+                  ),
+                );
+              }
               return null;
             },
           );
@@ -3444,7 +3720,13 @@ class _SrsWebCardFaceState extends ConsumerState<SrsWebCardFace>
       onPointerUp: _pointerTrack.up,
       onPointerCancel: _pointerTrack.cancel,
       onPointerHover: hostOwnsWebViewHoverLookup ? _onHostHover : null,
-      child: webView,
+      child: ContextMenuTrigger(
+        surface: ShortcutSurface.srsReview,
+        onInvoke: isDesktopPlatform && widget.face.onImageMenu != null
+            ? _webMenu
+            : null,
+        child: webView,
+      ),
     );
   }
 }

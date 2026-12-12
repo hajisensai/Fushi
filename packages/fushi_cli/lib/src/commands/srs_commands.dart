@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/cli_output.dart' show jsonLine;
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
+import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 
 /// `fushi_cli srs …`：复习：牌组 / 笔记 / 统计 / 冲突 / 重复笔记合并（路由在 engine `packages/fushi_engine/lib/srs/srs_ctl_routes.dart`，app 侧装配见 `fushi/lib/src/ops/ctl_srs_routes.dart`）。
 ///
@@ -45,6 +49,47 @@ const List<CtlCommandGroup> srsCommandGroups = <CtlCommandGroup>[
         summary: '冲突中心：被扣住的删除、被覆盖的设置 / 标志、待裁决笔记、疑似重复',
         build: _buildConflicts,
         render: _renderConflicts,
+      ),
+      CtlCommandSpec(
+        name: 'model-templates',
+        summary: '读取复习笔记类型的正反面模板',
+        usage: '<笔记类型名>',
+        op: SrsModelOps.templates,
+        call: _readModel,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'model-styling',
+        summary: '读取复习笔记类型的 CSS',
+        usage: '<笔记类型名>',
+        op: SrsModelOps.styling,
+        call: _readModel,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'update-model-templates',
+        summary: '按模板名修改正反面，可撤销',
+        usage: '<AnkiConnect model JSON（name、templates）>',
+        op: SrsModelOps.updateTemplates,
+        call: _writeModel,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'update-model-styling',
+        summary: '替换笔记类型 CSS，可撤销',
+        usage: '<AnkiConnect model JSON（name、css）>',
+        op: SrsModelOps.updateStyling,
+        call: _writeModel,
+        render: renderCtlJson,
+      ),
+      CtlCommandSpec(
+        name: 'pending-resolve',
+        summary: '批量保留或删除待裁决的删除冲突，跳过字段冲突和已处理项，写入可撤销记录',
+        usage: 'keep|delete (--all | --note <id>...)',
+        op: SrsPendingOps.resolve,
+        configure: _configurePending,
+        call: _callPending,
+        render: _renderPending,
       ),
       CtlCommandSpec(
         name: 'conflict-delete',
@@ -441,7 +486,7 @@ String _renderConflicts(Object? data) {
   final Object? pending = data['pendingNotes'];
   if (pending is List && pending.isNotEmpty) {
     parts.add(
-      '待裁决的笔记（在 app 的笔记编辑页里处理）：\n'
+      '待裁决的笔记（删除冲突可用 srs pending-resolve keep|delete --all，字段冲突在笔记编辑页处理）：\n'
       '${renderCtlTable(pending, const <(String, String)>[('笔记', 'label'), ('原因', 'reason'), ('id', 'id')])}',
     );
   }
@@ -484,8 +529,47 @@ CtlRequestSpec _buildHeldKeep(CtlCommandContext c) {
   );
 }
 
+void _configurePending(ArgParser parser) {
+  parser
+    ..addFlag('all', negatable: false, help: '选择全部待裁决的删除冲突')
+    ..addMultiOption('note', help: '笔记 id，可重复');
+}
+
+CtlOpCall _callPending(CtlCommandContext c) {
+  final String decision = c.positional(0, 'keep|delete');
+  final bool all = c.flag('all');
+  final List<String> notes = c.multiOption('note');
+  if (c.rest.length != 1 ||
+      !SrsPendingOps.decision.enumValues!.contains(decision) ||
+      all == notes.isNotEmpty ||
+      notes.any((String id) => id.trim().isEmpty)) {
+    throw const CtlUsageError(
+      '用法：srs pending-resolve keep|delete (--all | --note <id>...)',
+    );
+  }
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      SrsPendingOps.decision.name: decision,
+      if (all) SrsPendingOps.all.name: true,
+      if (!all) SrsPendingOps.notes.name: notes,
+    },
+  );
+}
+
+String _renderPending(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? id = data[kCtlOpsUndoActionIdKey];
+  final String action = data['decision'] == 'delete' ? '删除' : '保留';
+  final String undo = id == null || data['resolved'] == 0
+      ? ''
+      : '；撤销：fushi_cli ai undo $id';
+  return '已$action ${data['resolved']} 条，跳过 ${data['skipped'] ?? 0} 条$undo';
+}
+
 String _renderHeld(Object? data) {
   if (data is! Map) return renderCtlJson(data);
+  if (data['alreadyResolved'] == true) return '冲突已处理，本次没有改动';
   return data['deleted'] == true
       ? '已按删除处理：${data['entityKind']} ${data['entity']}'
       : '已保留：${data['entityKind']} ${data['entity']}';
@@ -690,4 +774,30 @@ String _renderNoteBatch(Object? data) {
     }
   }
   return out.toString();
+}
+
+CtlOpCall _readModel(CtlCommandContext c) {
+  if (c.rest.length != 1) throw const CtlUsageError('请指定一个笔记类型名');
+  return CtlOpCall(
+    args: <String, Object?>{
+      SrsModelOps.modelName.name: c.positional(0, '笔记类型名'),
+    },
+  );
+}
+
+CtlOpCall _writeModel(CtlCommandContext c) {
+  if (c.rest.length != 1) throw const CtlUsageError('请提供单个 model JSON 对象');
+  final Object? model;
+  try {
+    model = jsonDecode(c.positional(0, 'model JSON'));
+  } on FormatException {
+    throw const CtlUsageError('model 不是有效 JSON');
+  }
+  if (model is! Map<String, Object?> || model['name'] is! String) {
+    throw const CtlUsageError('model 必须是含 name 的 JSON 对象');
+  }
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{SrsModelOps.model.name: model},
+  );
 }

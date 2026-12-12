@@ -326,6 +326,23 @@ Set<String> managedLedgerAreaIds() => <String>{
     if (kind.derivedDir case final ManagedDerivedDir derived) derived.areaId,
 };
 
+/// 视频收件箱扫描成功才有这个标记。没有标记的批次仍要续导，不能回收。
+const String kInboxBatchImportedMarker = '.fushi_inbox_imported';
+
+/// 只有视频批次内的文件才提升到目录键，不能把域目录或区域本身误登记成批次。
+ManagedFileKey? _inboxBatch(ManagedArea area, ManagedFileKey file) {
+  if (area.id != kInboxImportsArea || !area.contains(file.rel)) return null;
+  final List<String> parts = file.rel
+      .substring(area.relativePath.length + 1)
+      .split('/');
+  if (parts.length < 3 ||
+      parts.first != 'video' ||
+      parts.any((String part) => part.isEmpty || part == '.' || part == '..')) {
+    return null;
+  }
+  return ManagedFileKey(file.root, '${area.relativePath}/video/${parts[1]}');
+}
+
 /// 库侧账本（见库文档）。
 final class ManagedFileLedger {
   /// [areas] 是宿主的受管区域表；[now] 只给测试。
@@ -537,9 +554,17 @@ final class ManagedFileLedger {
         report.outsideArea++;
         continue;
       }
-      out.add(
-        _Wanted(ManagedFileKey(stored.root, stored.rel), area.id, spec.isDir),
-      );
+      final ManagedFileKey key = ManagedFileKey(stored.root, stored.rel);
+      if (area.id == kInboxImportsArea) {
+        final ManagedFileKey? batch = _inboxBatch(area, key);
+        if (batch == null) {
+          report.outsideArea++;
+          continue;
+        }
+        out.add(_Wanted(batch, area.id, true));
+      } else {
+        out.add(_Wanted(key, area.id, spec.isDir));
+      }
     }
     return out;
   }
@@ -622,6 +647,48 @@ final class ManagedFileLedger {
       if (!column.ledger!.releaseOnChange) ...column.ledger!.areas,
   };
 
+  bool _checkedInboxMembers = false;
+
+  /// BUG-5882：旧版只登记了视频文件。在第一次回收前把既有成员（包括已经
+  /// 待删的）整体换成目录键，用当前视频行重建引用。只读账本，不从目录猜属主。
+  /// 删除旧行时其文件引用随外键级联，不触碰磁盘。
+  Future<void> _promoteInboxMembers() async {
+    final ManagedArea? area = areas.byId[kInboxImportsArea];
+    if (area == null) return;
+    final List<QueryRow> rows = await _db
+        .customSelect(
+          'SELECT root_id, rel_path FROM managed_files WHERE area_id = ? AND is_dir = 0',
+          variables: <Variable<Object>>[Variable<String>(area.id)],
+        )
+        .get();
+    final Map<ManagedFileKey, ManagedFileKey> migrated =
+        <ManagedFileKey, ManagedFileKey>{};
+    for (final QueryRow row in rows) {
+      final StorageRootId? root = _rootOf(row.read<String>('root_id'));
+      if (root == null) continue;
+      final ManagedFileKey file = ManagedFileKey(
+        root,
+        row.read<String>('rel_path'),
+      );
+      final ManagedFileKey? batch = _inboxBatch(area, file);
+      if (batch != null) migrated[file] = batch;
+    }
+    if (migrated.isEmpty) return;
+    await adoptOrphans(
+      migrated.values.toSet().map((ManagedFileKey key) => (key, area.id)),
+      isDir: true,
+    );
+    await _db.batch((Batch b) {
+      for (final ManagedFileKey file in migrated.keys) {
+        b.customStatement(
+          'DELETE FROM managed_files WHERE root_id = ? AND rel_path = ? AND is_dir = 0',
+          <Object>[file.root.name, file.rel],
+        );
+      }
+    });
+    await _syncOwners(ManagedFileOwnerKind.videoBook, null);
+  }
+
   /// 排空待分类队列 `managed_file_intake`（属主表触发器在写属主行的同一个事务里入队，见
   /// `managed_file_triggers.dart`）：每批 [batch] 条一个事务——
   ///
@@ -633,6 +700,10 @@ final class ManagedFileLedger {
   ///
   /// 返回处理的队列行数。
   Future<int> drainIntake({int batch = 500}) async {
+    if (!_checkedInboxMembers && areas.byId.containsKey(kInboxImportsArea)) {
+      await _db.transaction(_promoteInboxMembers);
+      _checkedInboxMembers = true;
+    }
     int total = 0;
     while (true) {
       final int n = await _db.transaction(() => _drainIntakeBatch(batch));
@@ -896,6 +967,30 @@ final class ManagedFileLedger {
   /// [keys] 复活为 `live`（回收前核对发现仍被引用）。引用由队列排空 / 对账补登记；字节与
   /// 核对时刻清掉，由下一轮测量补（释放之后盘上可能已是别的内容）。
   Future<void> revive(Iterable<ManagedFileKey> keys) async {
+    // 存量触发器按列值全等释放。只改封面也可能释放路径列里并未逐字出现的
+    // 批次目录键，目录经权威核对仍被引用时要一起接回属主，避免下次删除漏收。
+    final ManagedArea? inbox = areas.byId[kInboxImportsArea];
+    if (inbox != null &&
+        keys.any(
+          (ManagedFileKey key) => areas.areaOf(key.root, key.rel) == inbox,
+        )) {
+      final List<QueryRow> rows = await _db
+          .customSelect(
+            'SELECT book_uid FROM video_books WHERE instr(video_path, ?) > 0 '
+            'OR instr(playlist_json, ?) > 0',
+            variables: <Variable<Object>>[
+              Variable<String>('/${inbox.relativePath}/video/'),
+              Variable<String>('/${inbox.relativePath}/video/'),
+            ],
+          )
+          .get();
+      if (rows.isNotEmpty) {
+        await _syncOwners(
+          ManagedFileOwnerKind.videoBook,
+          rows.map((QueryRow row) => row.read<String>('book_uid')).toList(),
+        );
+      }
+    }
     final int now = _now();
     await _db.batch((Batch b) {
       for (final ManagedFileKey key in keys) {

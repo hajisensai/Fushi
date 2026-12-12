@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v136：AI 助手的对话存档 `ai_agent_sessions` 与操作记录 `ai_agent_actions`
 /// （docs/specs/2026-10-26-ai-operations-agent-design.md §5.3 / D3 / D5）。设备本地；
 /// 迁移只建表 + 索引、重跑幂等；操作记录不挂外键（会话过期删除后记录仍保留）；
@@ -51,9 +53,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('ai_agent_v136');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags();
-    await db.close();
+    createV182File(path);
 
     sqlite.Database raw = sqlite.sqlite3.open(path);
     for (final String t in tables) {
@@ -63,10 +63,7 @@ void main() {
     raw.execute('PRAGMA user_version = 135');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await saveSession(migrated, 's1', 10);
     final int actionId = await migrated.insertAiAgentAction(action('s1', 11));
     await migrated.close();
@@ -74,7 +71,7 @@ void main() {
     raw = sqlite.sqlite3.open(path);
     expect(
       raw.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     for (final String t in tables) {
       expect(tableExists(raw, t), isTrue, reason: t);

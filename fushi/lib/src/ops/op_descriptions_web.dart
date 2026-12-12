@@ -2,13 +2,15 @@ import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/ops/ctl_web_routes.dart' show kWebCtlClearRanges;
 import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/web_browser/data/web_browser_store.dart';
+import 'package:fushi/src/web_browser/data/web_browser_store_provider.dart';
 
 /// 内置浏览器（书签 / 历史 / 打开网址）与网页广告拦截的操作描述（spec §4）。
 ///
-/// 撤销只拼现有路由：
+/// 撤销复用现有路由及书签存储：
 /// - 加书签 / 文件夹 = 删掉刚建的那一项（之后被改过、或文件夹里又放了东西 = superseded）；
 /// - 改书签（标题 / 网址 / 移动 / 排序）= 执行前快照写回（之后又被手改 = superseded）；
-/// - 删书签 / 文件夹 = 按执行前抓的整棵子树重建回原父目录、原顺序（id 会变）；之后同一
+/// - 删书签 / 文件夹 = 按执行前抓的整棵子树重建回原父目录、原顺序（保留本机 id）；之后同一
 ///   网址又被加回书签 = superseded；
 /// - 广告拦截总开关 / 订阅列表 / 白名单（整份设置、加一个、删一个站点）= 快照写回。
 ///
@@ -134,41 +136,15 @@ Map<String, Object?> _bookmarkState(Map<String, Object?>? row) => row == null
         'index': row['index'] is num ? (row['index'] as num).toInt() : null,
       };
 
-/// 按快照子树（[rows] 里 [rootId] 及其子孙，原顺序）在 [parentId] 下重建；返回新 id。
-Future<int?> _recreate(
-  OpDescribeKit kit,
-  List<Map<String, Object?>> rows,
-  Map<String, Object?> node,
-  Object? parentId,
-) async {
-  final bool folder = node['folder'] == true;
-  final Object? created = await kit.callRoute(
-    'POST',
-    _bookmarks,
-    body: <String, Object?>{
-      'type': folder ? 'folder' : 'bookmark',
-      'title': node['title'],
-      if (!folder) 'url': node['url'],
-      'parent': ?parentId,
-    },
-  );
-  final Object? newId = created is Map ? created['id'] : null;
-  if (newId == null || !folder) return newId is num ? newId.toInt() : null;
-  final List<Map<String, Object?>> children =
-      rows
-          .where(
-            (Map<String, Object?> r) => '${r['parentId']}' == '${node['id']}',
-          )
-          .toList()
-        ..sort(
-          (Map<String, Object?> a, Map<String, Object?> b) =>
-              ((a['index'] as num?) ?? 0).compareTo((b['index'] as num?) ?? 0),
-        );
-  for (final Map<String, Object?> child in children) {
-    await _recreate(kit, rows, child, newId);
-  }
-  return (newId as num).toInt();
-}
+WebBrowserBookmark _storedBookmark(Map<String, Object?> row) =>
+    WebBrowserBookmark(
+      id: row['id']! as int,
+      title: row['title']! as String,
+      url: row['url'] == null ? null : Uri.parse(row['url']! as String),
+      parentId: row['parentId'] as int?,
+      position: row['index']! as int,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(row['createdAt']! as int),
+    );
 
 List<OpDescription> _describeBookmarkOps(OpDescribeKit kit) => <OpDescription>[
   OpDescription(
@@ -322,7 +298,17 @@ List<OpDescription> _describeBookmarkOps(OpDescribeKit kit) => <OpDescription>[
             subtree.add(row);
           }
         }
-        return <String, Object?>{'id': id, 'subtree': subtree};
+        final Object? url = _byId(subtree, id)?['url'];
+        return <String, Object?>{
+          'id': id,
+          'subtree': subtree,
+          if (url != null)
+            'existingSameUrl': <int>[
+              for (final Map<String, Object?> row in rows)
+                if (row['url'] == url && '${row['id']}' != id)
+                  row['id']! as int,
+            ],
+        };
       },
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           before,
@@ -334,27 +320,24 @@ List<OpDescription> _describeBookmarkOps(OpDescribeKit kit) => <OpDescription>[
         ];
         final Map<String, Object?>? node = _byId(subtree, payload['id']);
         if (node == null) return const OpUndoOutcome.failed('没有快照');
-        final List<Map<String, Object?>> now = await _allBookmarks(kit);
-        final Object? url = node['url'];
-        if (url != null &&
-            now.any((Map<String, Object?> r) => r['url'] == url)) {
-          return const OpUndoOutcome.superseded('这个网址已经又加回书签');
-        }
-        final Object? parentId = node['parentId'];
-        if (parentId != null && _byId(now, parentId) == null) {
-          return const OpUndoOutcome.failed('原来的父文件夹已不存在');
-        }
-        final int? newId = await _recreate(kit, subtree, node, parentId);
-        final Object? index = node['index'];
-        if (newId != null && index is num) {
-          await kit.callRoute(
-            'PUT',
-            '$_bookmarks/:id',
-            params: <String, String>{'id': '$newId'},
-            body: <String, Object?>{'index': index.toInt()},
-          );
-        }
-        return const OpUndoOutcome.done();
+        // 先过原操作的模块门，再在一次存储事务内判冲突、写整棵子树。
+        await _allBookmarks(kit);
+        final BookmarkRestore snapshot = BookmarkRestore(
+          subtree.map(_storedBookmark).toList(),
+          (payload['existingSameUrl'] as List? ?? const <int>[])
+              .cast<int>()
+              .toSet(),
+        );
+        final BookmarkRestoreResult result = await kit.context.ref
+            .read(webBrowserStoreProvider)
+            .restoreBookmarks(snapshot);
+        return switch (result) {
+          BookmarkRestoreResult.restored => const OpUndoOutcome.done(),
+          BookmarkRestoreResult.superseded => const OpUndoOutcome.superseded(),
+          BookmarkRestoreResult.missingParent => const OpUndoOutcome.failed(
+            '原来的父文件夹已不存在',
+          ),
+        };
       },
     ),
   ),

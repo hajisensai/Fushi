@@ -134,6 +134,8 @@ final class LocalAudioSourceLibraryHost extends _LibraryHostModule
   Future<void> deleteLocalAudio(String key) async {
     _assertSafeName(key);
     if (!isLocalAudioContentId(key)) return;
-    await _runExclusive(() => _removeLocalAudioEntry(key));
+    await _runDeletion(
+      (PeerDeleteOperation? operation) => _removeLocalAudioEntry(key),
+    );
   }
 }

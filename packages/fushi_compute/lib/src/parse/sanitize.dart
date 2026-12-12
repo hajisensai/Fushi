@@ -82,6 +82,9 @@ final class ReaderSanitizeNative implements Finalizable {
   /// 阅读器 head 注入（`<head…>` 后 / `</head>` 前）。
   static const int stepReaderHead = 8;
 
+  /// 下发 HTML 文档时保留已有 doctype，缺失则补 HTML5 声明。
+  static const int stepDocument = 0x10;
+
   /// 输入是 Dart `String` 编出来的 UTF-8（已解码文本）而不是磁盘字节：开头的 U+FEFF 是
   /// 正文的一部分、不当 BOM 去掉（磁盘字节按 `utf8.decode` 的规则去掉开头一个 BOM）。
   static const int inputIsText = 0x100;
@@ -208,15 +211,15 @@ final class ReaderSanitizeNative implements Finalizable {
   }
 
   /// 一章的 [ChapterTextMap]，章节还没下发过时用（有声书跨章换算、TTS 朗读计划、后台
-  /// 重定位、字幕书正文重建时的锚点迁移）。[chapterHtml] 是已解码的章节文本，走下发链里
-  /// 唯一会改变 body 文本的那一步（XHTML 自闭合展开）后建表：其余几步不产生文本节点，
+  /// 重定位、字幕书正文重建时的锚点迁移）。[chapterHtml] 是已解码的章节文本，和下发链一样
+  /// 先处理文档声明及 XHTML 自闭合展开，再建表。其余几步不产生文本节点，
   /// 映射表与下发出去的那份逐项相同（Rust 侧 `text_map_comes_from_the_served_html` 钉住）。
   /// 输出解析不了时返回 null。app 的 `ReaderResourceSanitizer.chapterTextMap` 委托这里，
   /// 引擎（无 Flutter）直接调本方法，口径只有这一份。
   ChapterTextMap? chapterTextMapOfText(String chapterHtml) => this
       .chapterHtml(
         chapterHtml.isEmpty ? Uint8List(0) : utf8.encode(chapterHtml),
-        steps: stepXhtml | inputIsText,
+        steps: stepXhtml | stepDocument | inputIsText,
         withTextMap: true,
       )
       .textMap;

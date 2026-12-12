@@ -289,7 +289,7 @@ void main() {
       await _close(tester, env);
     });
 
-    testWidgets('[$ds] d6njR3G6zE 列表里的冲突已在别处解决：点「保留」报错后整页重读，'
+    testWidgets('[$ds] d6njR3G6zE 列表里的冲突已在别处解决：点「保留」幂等跳过并整页重读，'
         '那条从列表消失（不再每点一次报一次）', (WidgetTester tester) async {
       final _Env env = await _open(tester);
       await _pump(tester, env.b, apple: apple);
@@ -312,7 +312,7 @@ void main() {
       );
       await _pumpUntil(tester, find.text(t.srs_conflicts_empty));
       expect(card, findsNothing);
-      expect(_keepErrors(), errorsBefore + 1, reason: '写失败照常记录（不吞），但列表随即以库为准');
+      expect(_keepErrors(), errorsBefore, reason: '已由别处裁决，无需再写或报错');
       await _close(tester, env);
     });
 

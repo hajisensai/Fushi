@@ -10,6 +10,9 @@ name: Build Android APK
 on:
   pull_request:
     branches: ['main', 'develop']
+    # BUG-6000：叠层 PR 只把最上层改投 develop，按整个差异跑一次。改 base 不必有新提交，
+    # 因此在默认三种事件外监听 edited。纯改标题 / 正文时所有入口和汇总都跳过，不写 gate。
+    types: [opened, synchronize, reopened, edited]
     # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
     # ci-required 汇总要每个 PR 都上报（develop ruleset 必过的 gate status 由它绿后
     # 的 gate-status 写，本机门也能写；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
@@ -25,7 +28,8 @@ permissions:
 # runs on pull_request / workflow_dispatch now -- see the TODO-1208 note above --
 # so there is no push-to-main/develop run to protect from cancellation.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 纯编辑也会先进入 workflow 级并发队列。用独立组，不能取消或替换正在等槽的真正检查。
+  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -50,6 +54,7 @@ jobs:
   # import 闭包选会选中 1400～3000 个测试文件，等于全量，所以不做）。这类回归由合并后
   # develop 上的 release.yml 全量兜住，红了按根因修。
   plan:
+    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -278,6 +283,7 @@ jobs:
   # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
   # 这里和下游 job 都不列库名。
   host-test-libs:
+    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -297,6 +303,7 @@ jobs:
   # 漂移随批量合并进了 develop，到合并后的全量才由 Dart 字节守卫报红。毫秒级、零依赖的
   # 检查不许排在几十分钟、会被别的失败跳过的 job 后面：单独成 job，每个 PR 都当场出结论。
   browser-extension:
+    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
     runs-on: ubuntu-latest
     # 实测两步合计 < 1 分钟（171 个 node:test 用例 + 镜像字节比对），上限只兜卡死。
     timeout-minutes: 10
@@ -1215,7 +1222,7 @@ jobs:
   # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
   # push 之后才打的，重跑本 run 或跑本机门即可。
   merge-permission:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 两次 API 调用；上限只兜卡死。
     timeout-minutes: 5
@@ -1295,7 +1302,7 @@ jobs:
   # fushi/test/build/pr_tiered_gate_guard_test.dart）。
   ci-required:
     needs: [plan, host-test-libs, browser-extension, build, unit-plan, unit-tests, units-green, affected-tests, merge-permission]
-    if: ${{ always() }}
+    if: ${{ always() && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 只读 needs 的结论，秒级；上限只兜卡死。
     timeout-minutes: 5

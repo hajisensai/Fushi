@@ -62,6 +62,39 @@ void main() {
     expect(c.currentCue?.startMs, 3000);
   });
 
+  test('连按下一句及反向上句都从最近意图推进，旧回执不改变高亮', () async {
+    final (AudiobookPlayerController c, GatedAudioPlayer player) =
+        await loadGatedController(platform, cues());
+    player.holdSeeks = true;
+    final List<Future<void>> jumps = <Future<void>>[
+      c.skipToNextCue(),
+      c.skipToNextCue(),
+      c.skipToPrevCue(),
+    ];
+    await Future<void>.delayed(Duration.zero);
+    expect(player.seeks.reversed.take(3), <int>[1000, 2000, 1000]);
+    for (int i = 0; i < jumps.length; i++) {
+      expect(c.currentCue?.startMs, 0);
+      player.landNextSeek();
+      await jumps[i];
+    }
+    expect(c.currentCue?.startMs, 1000);
+  });
+
+  test('试听末句超过末轨时长，completed 后只回原位一次', () async {
+    final (AudiobookPlayerController c, GatedAudioPlayer player) =
+        await loadGatedController(platform, cues());
+    await c.restoreToFileOffset(fileIndex: 0, positionMs: 700);
+    await c.playCueOnce(gatedTestCue(99500));
+    await Future<void>.delayed(Duration.zero);
+    final int before = player.seeks.length;
+    player.emit(state: ProcessingStateMessage.completed, positionMs: 100000);
+    await Future<void>.delayed(Duration.zero);
+    expect(c.coordinator.cueOncePreview, isNull);
+    expect(player.seeks.skip(before), <int>[700]);
+    expect(c.isPlaying, isFalse);
+  });
+
   test('被新 seek 顶替的旧 seek 晚落地，收不掉新的那条', () async {
     final (AudiobookPlayerController c, GatedAudioPlayer player) =
         await loadGatedController(platform, cues());

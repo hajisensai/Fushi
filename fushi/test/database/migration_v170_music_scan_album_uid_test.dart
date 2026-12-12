@@ -6,6 +6,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v170：`music_tracks.scan_album_uid`——扫描时按标签算出的专辑 uid（归组前的原始归属，
 /// HBK-AUDIT-027）。同一张 CD 只有部分曲目写了专辑艺人时（BUG-5164）的「同目录同名」
 /// 并组改写的是生效专辑 `album_uid`，原始归属不动，组里艺人变了能退回。
@@ -17,10 +19,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     await original.writeMusicScanBatch(_splitCd());
     await original.close();
 
@@ -39,7 +38,7 @@ void main() {
     );
     raw.dispose();
 
-    FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
+    FushiDatabase migrated = openThroughV182(path);
     Future<void> expectGrouped(FushiDatabase db) async {
       final MusicTrackRow h1 = (await db.getMusicTrack('h1'))!;
       final MusicTrackRow h2 = (await db.getMusicTrack('h2'))!;

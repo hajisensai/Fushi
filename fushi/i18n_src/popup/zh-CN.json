@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "折叠原文",
   "popup_source_text_expand": "展开原文",
   "popup_wheel_speed": "弹窗滚轮速度",
-  "popup_wheel_speed_hint": "查词弹窗的鼠标滚轮滚动速度（浏览器扩展弹窗同样生效）。"
+  "popup_wheel_speed_hint": "查词弹窗的鼠标滚轮滚动速度（浏览器扩展弹窗同样生效）。",
+  "popup_window_drag": "拖动此窗口",
+  "popup_window_pin": "固定查词窗口",
+  "popup_window_unpin": "取消固定查词窗口"
 }

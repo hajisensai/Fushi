@@ -446,8 +446,9 @@ class SrsRemoteStore implements SrsCollection {
   /// 写操作：请求 id 只生成一次，连接层失败（回包丢了）用同一个 id 重发一次——主机按 id 去重，不会写两遍。
   Future<Object?> _send<Req, Res>(
     SrsCollectionOp<Req, Res> op,
-    Req request,
-  ) async {
+    Req request, {
+    String? requestId,
+  }) async {
     if (!supports(op)) {
       // 握手时主机没列这个操作：不发，直接按主机会回的那个码报。
       throw const InterconnectHostError(
@@ -456,7 +457,7 @@ class SrsRemoteStore implements SrsCollection {
       );
     }
     final Map<String, Object?> args = op.encodeRequest(request);
-    final String? id = op.write ? _newRequestId() : null;
+    final String? id = op.write ? (requestId ?? _newRequestId()) : null;
     Future<Map<String, dynamic>> post() => _client.call(
       op,
       args: args,
@@ -487,9 +488,10 @@ class SrsRemoteStore implements SrsCollection {
   /// （信封已吸收，树标签是这次回包的）。
   Future<Res> _invoke<Req, Res>(
     SrsCollectionOp<Req, Res> op,
-    Req request,
-  ) async {
-    final Object? json = await _send(op, request);
+    Req request, {
+    String? requestId,
+  }) async {
+    final Object? json = await _send(op, request, requestId: requestId);
     final SrsDeckTree? tree = op.needsTree ? await _currentTree() : null;
     return _parse(op.wire, () => op.decodeResult(json, tree: tree));
   }
@@ -1064,9 +1066,12 @@ class SrsRemoteStore implements SrsCollection {
   }
 
   @override
-  Future<bool> undo(String cardId, String logId) {
+  Future<bool> undo(String cardId, String logId, {String? requestId}) {
     _bases.remove(cardId);
-    return _invoke(SrsCollectionOp.undo, (card: cardId, log: logId));
+    return _invoke(SrsCollectionOp.undo, (
+      card: cardId,
+      log: logId,
+    ), requestId: requestId);
   }
 
   @override
@@ -1078,9 +1083,9 @@ class SrsRemoteStore implements SrsCollection {
   }
 
   @override
-  Future<void> resetCard(String cardId) {
+  Future<String?> resetCard(String cardId) {
     _bases.remove(cardId);
-    return _invoke(SrsCollectionOp.resetCard, cardId);
+    return _invoke(SrsCollectionOp.resetCardWithReceipt, cardId);
   }
 
   @override
@@ -1302,11 +1307,11 @@ class SrsRemoteStore implements SrsCollection {
 
   /// 撤销在主机的写锁里按主机库的修改记录裁决（撤销凭据里的 dot 是主机内核分配的）。
   @override
-  Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo) {
+  Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo, {String? requestId}) {
     _forgetCardBases(<(SrsEntityKind, String)>[
       for (final SrsEditUndoItem i in undo.items) (i.kind, i.entityId),
     ]);
-    return _invoke(SrsCollectionOp.revertEdits, undo);
+    return _invoke(SrsCollectionOp.revertEdits, undo, requestId: requestId);
   }
 
   @override

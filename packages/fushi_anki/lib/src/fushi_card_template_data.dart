@@ -79,7 +79,7 @@ const String kFushiCardFrontTemplate = r'''<!--
 
 /// Fushi 卡片模板 · 背面。
 const String kFushiCardBackTemplate = r'''<!--
-  Fushi 卡片 · 背面。字段名与 Lapis 逐字一致；唯一的扩展字段 SentenceTranslation（为空时整块不出现）。
+  Fushi 卡片 · 背面。扩展字段 SentenceTranslation 和 IPA（为空时整块不出现）。
   版式按卡面宽度自适应：窄（手机）单栏、宽（≥720px，电脑 / 平板横屏）左栏词条 + 例句、右栏释义
   （宿主可用 fushi-srs-layout-wide / -narrow 强制）。
   脚本只做六件事：音调图、释义按词典分组 / 去重、词频明细按词典合并、折叠与版式随外观 / 宽度更新、图片放大、汉字笔顺格（KanjiVG，CC BY-SA 3.0）；脚本不跑时卡面照常可读。
@@ -92,6 +92,7 @@ const String kFushiCardBackTemplate = r'''<!--
         <div class="fc-term" data-fc-block="term">{{#TermFurigana}}{{furigana:TermFurigana}}{{/TermFurigana}}{{^TermFurigana}}{{Term}}{{/TermFurigana}}</div>
         <div class="fc-reading-row" data-fc-block="reading">
           <span class="fc-reading">{{#TermFurigana}}{{kana:TermFurigana}}{{/TermFurigana}}{{^TermFurigana}}{{TermReading}}{{/TermFurigana}}</span>
+          {{#IPA}}<div class="fc-ipa">{{IPA}}</div>{{/IPA}}
           {{#PitchPosition}}<span class="fc-pitch-tags">{{PitchPosition}}</span>{{/PitchPosition}}
           {{#TermAudio}}<span class="fc-audio">{{TermAudio}}</span>{{/TermAudio}}
           {{#FrequencyRank}}<span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span>{{/FrequencyRank}}
@@ -1064,6 +1065,15 @@ const String kFushiCardStylingCss = r'''/*
   align-items: center;
   gap: 8px 10px;
   margin-top: 6px;
+}
+
+.fc-ipa ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 .fc-reading {

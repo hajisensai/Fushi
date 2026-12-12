@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v119（视频字幕 AI 校对，spec 2026-10-19-video-asr-llm-subtitle-pipeline 第 3 节 S0）：
 /// ① `video_metadata_characters.original_name`（角色日文原名，存量行 NULL）；
 /// ② 新表 `video_subtitle_glossaries`（作品级专名表）。
@@ -21,10 +23,10 @@ void main() {
     <Object?>[table],
   ).isNotEmpty;
 
-  /// 建当前 schema 的库写入一条存量角色行，再退回 v118 形态（去列、删表）。
+  /// 建 v182 库写入一条存量角色行，再退回 v118 形态（去列、删表）。
   Future<String> createV118Db(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     await db.upsertVideoMetadataCharacters(<VideoMetadataCharactersCompanion>[
       VideoMetadataCharactersCompanion.insert(
         characterKey: 'character:mal:7',
@@ -57,10 +59,7 @@ void main() {
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await createV118Db(directory);
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final VideoMetadataCharacterRow? character = await migrated
         .getVideoMetadataCharacter('character:mal:7');
     expect(character?.name, 'Hirasawa, Yui');
@@ -111,7 +110,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(
       columnsOf(probe, 'video_metadata_characters'),

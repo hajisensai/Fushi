@@ -365,6 +365,53 @@ void main() {
     expect(again.bookUid, first.single.admittedOrThrow.bookUid);
   });
 
+  test('重扫跨季同名集：逐路径增删、复用旧行，搬家认回带后缀的实际 uid', () async {
+    final String s1 = _touch(p.join(temp.path, 'S1', '01.mkv')).path;
+    final File s2File = _touch(p.join(temp.path, 'old', 'Show', 'S2', '01.mkv'))
+      ..writeAsBytesSync(List<int>.filled(75, 3));
+    final String s2 = s2File.path;
+    PlaylistEntry episode(String path) => PlaylistEntry(title: '', path: path);
+    final SplitPlaylistImportResult result = await intake.admitSplitPlaylist(
+      collectionName: 'Show',
+      entries: <PlaylistEntry>[episode(s1)],
+      reuseExistingPaths: true,
+    );
+    Future<({int added, int removed})> rescan(List<String> paths) =>
+        VideoLibraryIntake(db).reconcileSplitPlaylist(
+          collectionId: result.collectionId,
+          entries: paths.map(episode).toList(),
+        );
+    Future<Set<String>> members() async => <String>{
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(
+        result.collectionId,
+      ))
+        item.entryKey,
+    };
+
+    expect(await rescan(<String>[s1, s2, s2]), (added: 1, removed: 0));
+    expect(await members(), <String>{'video/01', 'video/01 (2)'});
+    await VideoProgressStore.of(db).putPosition(
+      const VideoProgressKey('video/01 (2)'),
+      positionMs: 5300,
+      at: 1,
+    );
+    expect(await rescan(<String>[s2]), (added: 0, removed: 1));
+    expect(await members(), <String>{'video/01 (2)'});
+    expect(await db.allVideoBooks(), hasLength(2));
+    expect(await rescan(<String>[s1]), (added: 1, removed: 1));
+    expect(await members(), <String>{'video/01'});
+    expect(await rescan(<String>[s1, s2]), (added: 1, removed: 0));
+    final String moved = p.join(temp.path, 'new', 'Show', 'S2', '01.mkv');
+    Directory(p.dirname(moved)).createSync(recursive: true);
+    s2File.renameSync(moved);
+    expect(await rescan(<String>[s1, moved]), (added: 0, removed: 0));
+    expect(await members(), <String>{'video/01', 'video/01 (2)'});
+    expect(await db.allVideoBooks(), hasLength(2));
+    final VideoBookRow row = (await db.getVideoBookByBookUid('video/01 (2)'))!;
+    expect(rootRegistry.resolveNullable(row.videoPath), moved);
+    expect(row.lastPositionMs, 5300);
+  });
+
   test('拆集清单：复用同路径、记本次真新建；重扫对账先加后删', () async {
     final String e1 = _touch(p.join(temp.path, 'S', 'E01.mkv')).path;
     final String e2 = _touch(p.join(temp.path, 'S', 'E02.mkv')).path;

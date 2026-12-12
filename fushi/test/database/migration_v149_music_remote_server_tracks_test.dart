@@ -5,22 +5,13 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v149（反馈 se3Fw8HmOX）：`music_remote_tracks` 新增 `cover_ref` / `album_id` /
 /// `artist_refs` 三列——收 Jellyfin / Subsonic 服务器曲目（只存服务器配置身份 + 服务器侧
 /// 条目 id + 元数据，封面只存服务器侧引用），并补插件曲目的艺人引用与专辑 id。可空新增、
 /// 无回填：v148 的存量行原样保留、三列为 NULL；建表时已带这些列的库幂等跳过。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw) => <String>{
     for (final sqlite.Row r in raw.select(
       'PRAGMA table_info(music_remote_tracks)',
@@ -33,7 +24,7 @@ void main() {
       'musremotev149',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v148 的表形状（没有三列），放一行 v148 写的 YouTube 曲目。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -108,12 +99,9 @@ void main() {
       'musremotev149idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.addMusicRemoteTrackToLibrary(
       const MusicRemoteTracksCompanion(
         trackUid: Value<String>('plg-1'),

@@ -71,7 +71,11 @@ CtlFailure _unavailable(ServerSrs srs) => switch (srs.upgradeRefusal) {
 /// `/api/admin/srs/*` 里复习库内容那一组端点：把请求拼成 [CtlCall] 交给 engine 路由。
 class AdminSrsCtl {
   AdminSrsCtl(ServerSrs? Function() srs)
-    : routes = srsCtlRoutes(serverSrsCtlHost(srs));
+    : routes = srsCtlRoutes(
+        serverSrsCtlHost(srs),
+        idPrefix: 'server.',
+        scopeParams: const <OpParam>[_profileParam],
+      );
 
   final List<CtlRoute> routes;
 
@@ -108,20 +112,27 @@ const OpParam _profileParam = OpParam.string(
 ({List<CtlRoute> routes, List<OpDescription> descriptions})
 buildServerSrsCtlOps(ServerSrs? Function() srs) {
   final SrsCtlHost host = serverSrsCtlHost(srs);
+  OpAvailability availability() {
+    final ServerSrs? s = srs();
+    if (s?.readyProfiles.isNotEmpty ?? false) {
+      return const OpAvailability.available();
+    }
+    return OpAvailability.unavailable(
+      s?.upgradeRefusal?.reason ?? 'srs_unavailable',
+    );
+  }
+
   return (
-    routes: srsCtlRoutes(host),
+    routes: srsCtlRoutes(
+      host,
+      idPrefix: 'server.',
+      availability: availability,
+      scopeParams: const <OpParam>[_profileParam],
+    ),
     descriptions: srsCtlOpDescriptions(
       host,
       idPrefix: 'server.',
-      availability: () {
-        final ServerSrs? s = srs();
-        if (s?.readyProfiles.isNotEmpty ?? false) {
-          return const OpAvailability.available();
-        }
-        return OpAvailability.unavailable(
-          s?.upgradeRefusal?.reason ?? 'srs_unavailable',
-        );
-      },
+      availability: availability,
       scopeParams: const <OpParam>[_profileParam],
     ),
   );

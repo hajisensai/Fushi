@@ -331,7 +331,7 @@ class _DownloadOverlay extends StatelessWidget {
   final ValueNotifier<String?> notice;
   final ValueNotifier<UpdateDownloadDiagnostics?> diagnostics;
   final VoidCallback onHide;
-  final VoidCallback onCancel;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -423,10 +423,11 @@ class _DownloadOverlay extends StatelessWidget {
                       children: <Widget>[
                         // 取消（逃生口·TODO-738）：全死源串行回退期间用户可主动中断，
                         // 不必盯着「正在连接更新源…」干等几分钟。
-                        FushiTextButton(
-                          onPressed: onCancel,
-                          child: Text(t.update_cancel),
-                        ),
+                        if (onCancel != null)
+                          FushiTextButton(
+                            onPressed: onCancel,
+                            child: Text(t.update_cancel),
+                          ),
                         FushiTextButton(
                           onPressed: onHide,
                           child: Text(t.update_hide),

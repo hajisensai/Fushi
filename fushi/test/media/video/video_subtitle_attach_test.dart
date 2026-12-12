@@ -85,6 +85,75 @@ void main() {
     },
   );
 
+  test('并发附加同名外挂相互隔离，损坏的同名字幕不会覆盖已绑定的文件', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final Map<String, File> sources = <String, File>{};
+    for (final String uid in <String>['A', 'B']) {
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value(uid),
+          title: Value(uid),
+          videoPath: Value(rootRegistry.toStored(p.join(tmp.path, '$uid.mp4'))),
+        ),
+      );
+      await Directory(p.join(tmp.path, uid)).create();
+      sources[uid] = await writeSrt(
+        p.join(uid, '01.srt'),
+        '1\n00:00:00,000 --> 00:00:01,000\n$uid\n',
+      );
+    }
+    Future<SubtitleAttachOutcome> attach(String uid) async =>
+        (await attachSubtitleToVideoBook(
+          repo: repo,
+          book: (await repo.getByBookUid(uid))!,
+          subtitlePath: sources[uid]!.path,
+          destDirOverride: destDir,
+        )).outcome;
+    expect(
+      await Future.wait(sources.keys.map(attach)),
+      everyElement(SubtitleAttachOutcome.attached),
+    );
+    await sources['B']!.writeAsString('broken');
+    expect(await attach('B'), SubtitleAttachOutcome.cueLoadFailed);
+
+    final Set<String> paths = <String>{};
+    for (final String uid in sources.keys) {
+      final VideoBookRow row = (await repo.getByBookUid(uid))!;
+      final String path = localSubtitleFileOf(row.subtitleSource)!;
+      expect(paths.add(path), isTrue);
+      final SubtitleCueLoadResult reloaded =
+          await loadExternalSubtitleCueResult(path, uid);
+      expect(reloaded.cues.single.text, uid);
+      expect((await repo.loadCues(uid)).single.text, uid);
+    }
+    expect(await Directory(destDir).list().length, 2);
+  });
+
+  test('重拉同一轨道落库失败，恢复原档案', () async {
+    final File file = await writeSrt('episode.srt', 'original');
+    final Directory incoming = await Directory(
+      p.join(tmp.path, 'new'),
+    ).create();
+    final File source = File(p.join(incoming.path, 'episode.srt'));
+    await source.writeAsString('1\n00:00:00,000 --> 00:00:01,000\nnew\n');
+    await expectLater(
+      importVideoSubtitleCopy(
+        source.path,
+        'episode',
+        replaceCurrentPath: file.path,
+        destDirOverride: tmp.path,
+        bind: (String path, SubtitleCueLoadResult result) async {
+          throw StateError('save failed');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(await file.readAsString(), 'original');
+  });
+
   test(
     'playlist card: does NOT persist, asks to attach per-episode in player',
     () async {

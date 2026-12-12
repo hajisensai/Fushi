@@ -142,6 +142,7 @@ enum TtsFailureCode {
   network,
   timeout,
   unauthorized,
+  quotaExceeded,
   rateLimited,
   serverError,
   badResponse,

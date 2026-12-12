@@ -164,6 +164,7 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.rotate => const SrsKernelOpPolicy(),
     SrsKernelOp.locationSealed => const SrsKernelOpPolicy(),
     SrsKernelOp.locationSeal => const SrsKernelOpPolicy(),
+    SrsKernelOp.locationRename => const SrsKernelOpPolicy(),
     SrsKernelOp.digest => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.locationForget => const SrsKernelOpPolicy(),
     SrsKernelOp.ingestBegin => const SrsKernelOpPolicy(),

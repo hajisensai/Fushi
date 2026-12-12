@@ -233,6 +233,14 @@ Future<int> srsResolveNoteDeleteConflicts(
   List<String> noteIds, {
   required bool delete,
 }) async {
+  if (noteIds.isEmpty) return 0;
+  if (store is SrsDbStore) {
+    return (await srsDecidePendingDeletes(
+      store,
+      ids: noteIds.toSet(),
+      delete: delete,
+    )).entityCount;
+  }
   int touched = 0;
   await store.forEachNoteViews(noteIds, (
     Map<String, SrsNoteView?> notes,
@@ -251,3 +259,39 @@ Future<int> srsResolveNoteDeleteConflicts(
   });
   return touched;
 }
+
+/// 写锁内一次读待决索引、一次批量写。null 表示调用方明确选择全部，空集不操作。
+/// 只保存真实写出的 dot。裁决是新记录，不能重造旧冲突。撤销确认删除应复活笔记，
+/// 即使裁决前也已显示为删除态；撤销保留则用原来的删除时间恢复删除态。
+Future<SrsEditUndo> srsDecidePendingDeletes(
+  SrsDbStore store, {
+  required Set<String>? ids,
+  required bool delete,
+}) => store.runExclusive(() async {
+  if (ids != null && ids.isEmpty) return SrsEditUndo.empty;
+  final List<SrsNoteCacheRow> pending = await store.notesPendingDecision();
+  final int? deleted = delete ? store.now().$1 : null;
+  final SrsEditUndo receipt = await store.editFieldsUndoable(<SrsFieldChange>[
+    for (final SrsNoteCacheRow row in pending)
+      if (srsIsNoteDeleteConflict(row) && (ids == null || ids.contains(row.id)))
+        SrsFieldChange(
+          SrsEntityKind.note,
+          row.id,
+          SrsFieldKeys.deleted,
+          deleted,
+        ),
+  ]);
+  if (!delete) return receipt;
+  return SrsEditUndo(<SrsEditUndoItem>[
+    for (final SrsEditUndoItem item in receipt.items)
+      SrsEditUndoItem(
+        kind: item.kind,
+        entityId: item.entityId,
+        key: item.key,
+        before: null,
+        after: item.after,
+        writer: item.writer,
+        seq: item.seq,
+      ),
+  ]);
+});

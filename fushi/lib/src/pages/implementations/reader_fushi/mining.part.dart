@@ -31,6 +31,10 @@ extension _ReaderMining on _ReaderFushiPageState {
     // 写入卡片 sentence 字段；草稿为空时等价于原来的单句（joinMinedSentences 单句
     // 直接 trim 返回）。音频区间同理合并（跨章/跨音频文件退化为只合文本）。
     final String sentence = _mining.draft.composeText(currentSentence);
+    final ({String furigana, String reading}) ruby = _mining.draft.composeRuby(
+      currentSentence,
+      _selection.rubyForSentence(currentSentence),
+    );
 
     // TODO-1388 / BUG-703：制卡封面解析必须与书架网格 (_resolveCoverUrl) 对称。
     // 旧逻辑只有裸 File(p.join(_session.extractDir!, coverHref)).existsSync()，对大小写不
@@ -276,6 +280,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
       sentenceOffset: snapshotSentenceOffset,
+      sentenceFurigana: ruby.furigana,
+      sentenceReading: ruby.reading,
       // TODO-115: 书籍来源 → 卡片追加 `book` 分类标签（reader 不走 DictionaryPageMixin）。
       source: AnkiMiningSource.book,
       // TODO-681 / BUG-393：「自动添加书名到标签」开启时追加书名标签。reader 弹窗制卡

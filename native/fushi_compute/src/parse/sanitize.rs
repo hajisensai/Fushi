@@ -2,13 +2,14 @@
 //!
 //! 原实现是 `fushi/lib/src/reader/reader_resource_sanitizer.dart`（Dart 正则 +
 //! `replaceAllMapped`），在首屏、翻章、每次样式变更时于 UI isolate 上跑。这里是它的**唯一**
-//! 运行时实现，输出与旧实现逐字节一致（用旧实现对全部真书章节 / CSS 冻结的哈希向量验过，
-//! 见 `fushi/test/reader/reader_resource_sanitizer_native_test.dart` 的摘要用例）。
+//! 运行时实现，原有步骤的输出与旧实现逐字节一致（用旧实现对全部真书章节 / CSS 冻结的哈希向量验过，
+//! 见 `packages/fushi_compute/test/sanitize_test.dart` 的摘要用例）。
 //!
 //! ## 整条链一次过界
 //! [sanitize_chapter] 按 `steps` 依次跑（顺序固定，与旧 `_buildSanitizedChapterHtml` 一致）：
 //! 1. UTF-8 宽松解码（= Dart `utf8.decode(allowMalformed: true)`，非法序列按
 //!    WHATWG「最大子段」规则各换一个 U+FFFD，开头的一个 BOM 去掉——Dart 解码器就是这样）；
+//!    [STEP_DOCUMENT] 单独保留原书文档声明，缺失时给下发章节补 HTML5 doctype。
 //! 2. [STEP_XHTML] 自闭合非 void 元素展开成成对标签（BUG-079 / BUG-737）；
 //! 3. [STEP_STRIP_IMAGE_LOADING] 去掉正文 `<img>` 的 `loading` 属性（插图一律 eager）；
 //! 4. [STEP_BODY_IMAGES] 合并前导插图插到 `<body …>` 之后（TODO-1174）；
@@ -43,7 +44,10 @@ pub const STEP_STRIP_IMAGE_LOADING: u32 = 2;
 pub const STEP_BODY_IMAGES: u32 = 4;
 /// 阅读器 head 注入（旧 `injectReaderHead`）。
 pub const STEP_READER_HEAD: u32 = 8;
-const ALL_STEPS: u32 = STEP_XHTML | STEP_STRIP_IMAGE_LOADING | STEP_BODY_IMAGES | STEP_READER_HEAD;
+/// 章节作为 text/html 文档下发。仅处理声明，原有单步转换不改变行为。
+pub const STEP_DOCUMENT: u32 = 0x10;
+const ALL_STEPS: u32 =
+    STEP_XHTML | STEP_STRIP_IMAGE_LOADING | STEP_BODY_IMAGES | STEP_READER_HEAD | STEP_DOCUMENT;
 /// 输入是 Dart `String` 编出来的 UTF-8（已解码过的文本，不是磁盘字节）：开头的 U+FEFF 是正文
 /// 的一部分，不当 BOM 去掉。只给单步 String 入口用；生产路径的磁盘字节不置这一位。
 pub const INPUT_IS_TEXT: u32 = 0x100;
@@ -435,15 +439,42 @@ pub fn inject_images_after_body_open<'a>(s: &'a [u8], images: &[u8]) -> Cow<'a, 
     Cow::Owned(out)
 }
 
-/// 旧 `injectReaderHead`。
-pub fn inject_reader_head(
+/// 只认出现在 HTML 开头、空白 / 注释 / XML 声明之后的 doctype。不能用全篇 contains：
+/// 注释、样例代码或脚本也可能提到它。旧式 PUBLIC / SYSTEM 声明按原样保留。
+/// 返回前缀末端，让缺少 head / body 的回退注入同样发生在声明之后。
+fn declared_doctype_end(s: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    loop {
+        while matches!(s.get(i), Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0c)) {
+            i += 1;
+        }
+        if s[i..].starts_with(b"<!--") {
+            i += 4;
+            i += s[i..].windows(3).position(|w| w == b"-->")? + 3;
+        } else if s[i..].starts_with(b"<?") {
+            i = find_byte(s, i + 2, b'>')? + 1;
+        } else if starts_with_ci(s, i, b"<!doctype") {
+            return find_byte(s, i + 9, b'>').map(|end| end + 1);
+        } else {
+            return None;
+        }
+    }
+}
+
+const HTML5_DOCTYPE: &[u8] = b"<!DOCTYPE html>\n";
+
+/// 把声明与 head 注入写进同一个输出缓冲区，避免整章的二次分配和复制。
+fn inject_reader_head(
     s: &[u8],
     head_start: &[u8],
     head_end: &[u8],
+    prefix: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let open = first_open_tag_end(s, b"head");
     let close = first_head_close_start(s);
-    let mut out = Vec::with_capacity(s.len() + head_start.len() + head_end.len() + 3);
+    let mut out =
+        Vec::with_capacity(prefix.len() + s.len() + head_start.len() + head_end.len() + 3);
+    out.extend_from_slice(prefix);
     match (open, close) {
         (Some(open), Some(close)) => {
             if close < open {
@@ -487,7 +518,16 @@ pub fn sanitize_chapter(
     head_end: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let decoded = decode_lossy(input, steps);
-    let mut html: Cow<'_, [u8]> = Cow::Borrowed(decoded.as_bytes());
+    let bytes = decoded.as_bytes();
+    let (prefix, content) = if steps & STEP_DOCUMENT != 0 {
+        // 原书无声明时把 doctype 放在第一字节（XML 声明仍原样保留，HTML 按注释处理）。
+        declared_doctype_end(bytes)
+            .map(|end| bytes.split_at(end))
+            .unwrap_or((HTML5_DOCTYPE, bytes))
+    } else {
+        (&b""[..], bytes)
+    };
+    let mut html: Cow<'_, [u8]> = Cow::Borrowed(content);
     if steps & STEP_XHTML != 0 {
         if let Some(v) = changed(sanitize_xhtml(&html)) {
             html = Cow::Owned(v);
@@ -504,9 +544,13 @@ pub fn sanitize_chapter(
         }
     }
     if steps & STEP_READER_HEAD != 0 {
-        return inject_reader_head(&html, head_start, head_end);
+        return inject_reader_head(&html, head_start, head_end, prefix);
     }
-    Ok(html.into_owned())
+    if prefix.is_empty() {
+        Ok(html.into_owned())
+    } else {
+        Ok([prefix, &html].concat())
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -750,7 +794,26 @@ pub unsafe extern "C" fn ffc_parse_sanitize_css(
 mod tests {
     use super::*;
 
-    const ALL: u32 = ALL_STEPS;
+    const LEGACY_STEPS: u32 = ALL_STEPS & !STEP_DOCUMENT;
+
+    #[test]
+    fn served_document_doctype_is_before_reader_injections() {
+        let document = |html: &[u8]| sanitize_chapter(html, ALL_STEPS, b"", b"S", b"E").unwrap();
+        let input = b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!-- <!DOCTYPE html> --><html><head></head><body><p/></body></html>";
+        assert_eq!(document(input), b"<!DOCTYPE html>\n<?xml version=\"1.0\"?>\n<!-- <!DOCTYPE html> --><html><head>\nS\nE\n</head><body><p></p></body></html>");
+        let declared = b"<?xml version=\"1.0\"?>\n<!--intro--> <!DoCtYpE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"xhtml11.dtd\">";
+        let input = [&declared[..], b"<body>txt</body>"].concat();
+        assert_eq!(
+            document(&input),
+            [&declared[..], b"S\nE\n<body>txt</body>"].concat()
+        );
+        assert_eq!(document(b"x"), b"<!DOCTYPE html>\nS\nE\nx");
+        let once = sanitize_chapter(input.as_slice(), STEP_DOCUMENT, b"", b"", b"").unwrap();
+        assert_eq!(once, input);
+        let (html, map) = chapter_with_map(b"<body>abc</body>", STEP_DOCUMENT, b"", b"");
+        assert_eq!(html, b"<!DOCTYPE html>\n<body>abc</body>");
+        assert_eq!(map, chapter_with_map(&html, STEP_DOCUMENT, b"", b"").1);
+    }
 
     fn x(s: &str) -> String {
         String::from_utf8(sanitize_xhtml(s.as_bytes()).into_owned()).unwrap()
@@ -839,7 +902,7 @@ mod tests {
     fn head_and_body_injection() {
         let out = sanitize_chapter(
             b"<html><head></head><body><p/></body></html>",
-            ALL,
+            LEGACY_STEPS,
             b"IMG",
             b"S",
             b"E",
@@ -850,10 +913,10 @@ mod tests {
             "<html><head>\nS\nE\n</head><body>\nIMG\n<p></p></body></html>"
         );
         assert_eq!(
-            sanitize_chapter(b"<head </head>", ALL, b"", b"S", b"E"),
+            sanitize_chapter(b"<head </head>", LEGACY_STEPS, b"", b"S", b"E"),
             Err(HeadOrderError)
         );
-        let out = sanitize_chapter(b"x", ALL, b"", b"S", b"E").unwrap();
+        let out = sanitize_chapter(b"x", LEGACY_STEPS, b"", b"S", b"E").unwrap();
         assert_eq!(out, b"S\nE\nx");
     }
 
@@ -897,7 +960,7 @@ mod tests {
             ffc_parse_sanitize_chapter(
                 input.as_ptr(),
                 input.len(),
-                16,
+                0x20, // 尚未分配的步骤位
                 std::ptr::null(),
                 0,
                 std::ptr::null(),
@@ -992,9 +1055,9 @@ mod tests {
         let tm =
             crate::parse::text_map::chapter_text_map(std::str::from_utf8(&html).unwrap()).unwrap();
         assert_eq!(String::from_utf16(&tm.matchable).unwrap(), "猫犬");
-        // 去 loading、插图合并、head 注入都不产生 body 文本：只跑 XHTML 一步得到同一张表
-        // （`ReaderResourceSanitizer.chapterTextMap` 给还没下发的章建表就走这一步）。
-        let (_, text_only) = chapter_with_map(input, STEP_XHTML, b"", b"");
+        // 去 loading、插图合并、head 注入都不产生 body 文本：同样处理文档声明和 XHTML 即可
+        // （`ReaderResourceSanitizer.chapterTextMap` 给还没下发的章建表就走这两步）。
+        let (_, text_only) = chapter_with_map(input, STEP_XHTML | STEP_DOCUMENT, b"", b"");
         assert_eq!(text_only, map);
         // 不展开时 DOM 不同，映射表也不同。
         let (_, raw) = chapter_with_map(input, 0, b"", b"");

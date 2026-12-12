@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v144：`ai_agent_sessions` 加 `origin_peer_id`（远端会话由哪台已配对设备发起，
 /// BUG-4067）。
 ///
@@ -24,23 +26,12 @@ void main() {
     <Object?>[kOriginIndex],
   ).isNotEmpty;
 
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   test('v143 → v144：存量远端会话读成「认不出发起设备」，不进任何设备的历史列表', () async {
     final Directory directory = Directory.systemTemp.createTempSync(
       'aiorigin144',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP INDEX $kOriginIndex');
@@ -126,7 +117,7 @@ void main() {
       'aiorigin144idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute(

@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Collapse source text",
   "popup_source_text_expand": "Expand source text",
   "popup_wheel_speed": "Popup scroll speed",
-  "popup_wheel_speed_hint": "Mouse-wheel scroll speed for the dictionary popup (also applies to the browser extension)."
+  "popup_wheel_speed_hint": "Mouse-wheel scroll speed for the dictionary popup (also applies to the browser extension).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

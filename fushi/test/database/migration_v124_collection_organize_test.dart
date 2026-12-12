@@ -22,7 +22,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('organize_v124');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     final int folder = await db.createMediaCollection('Folder');
     await db.createMediaCollection('Mine');
     await db.close();

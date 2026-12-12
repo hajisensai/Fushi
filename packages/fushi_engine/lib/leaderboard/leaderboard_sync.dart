@@ -747,11 +747,14 @@ class _ShelfSyncRun {
     List<String> remove = const <String>[],
     List<DailyCharsUpload> daily = const <DailyCharsUpload>[],
   }) async {
-    for (int attempt = 0; ; attempt++) {
+    int conflicts = 0;
+    int progress = 0;
+    bool takeOwnership = claim && reset;
+    while (true) {
       try {
         final ShelfUploadResult result = await client.uploadShelfDelta(
           reset: reset,
-          claim: claim && reset,
+          claim: takeOwnership,
           put: <ShelfEntryUpload>[
             for (final LocalShelfEntry e in put) e.upload,
           ],
@@ -761,7 +764,20 @@ class _ShelfSyncRun {
         accepted = true;
         return result;
       } on LeaderboardApiException catch (e) {
-        if (!_isConflict(e) || attempt >= kLeaderboardConflictRetries) rethrow;
+        // 旧架太大，服务端只提交了一批清理（含接管），尚未接收 put / daily。
+        // 丢弃旧映射，保证此后即使限流、断网或重启也从 reset 续传。
+        // 后续不重复抢占上传权。每次必须至少移除一行旧架。
+        if (reset && e.status == 409 && e.code == 'reset_progress') {
+          accepted = true;
+          current = LeaderboardSyncState.empty;
+          takeOwnership = false;
+          if (++progress > kLeaderboardMaxShelfRows) rethrow;
+          continue;
+        }
+        if (!_isConflict(e) || conflicts >= kLeaderboardConflictRetries) {
+          rethrow;
+        }
+        conflicts++;
       }
     }
   }
@@ -835,6 +851,10 @@ class _ShelfSyncRun {
       shelfCount: result.shelfCount,
       coverVotes: Map<String, CoverVoteRecord>.unmodifiable(votes),
     );
+    // 服务端只保留最后一批覆盖值。批次号仅在本轮有效，须在下一次 await
+    // 前把所有待补组标脏，避免中途失败时 partialState 错记整组已同步。
+    // 整组补发成功时上面会一次恢复全部成员的真实 hash。
+    _markSplitGroupsDirty();
   }
 
   /// 本次发过、但成员分散在不同批（或有成员没随它发）的作品，按本地顺序整组返回。
@@ -874,9 +894,11 @@ class _ShelfSyncRun {
         _applyPut(batch, await _upload(put: put));
       }
     }
+  }
+
+  void _markSplitGroupsDirty() {
     final List<List<LocalShelfEntry>> left = _splitGroups();
     if (left.isEmpty) return;
-    // 仍劈开：记空 hash，下次同步按 state 整组重传。
     final Map<String, SyncedEntry> entries = Map<String, SyncedEntry>.of(
       current.entries,
     );

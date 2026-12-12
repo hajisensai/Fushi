@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v109（AniDB 对齐 Shoko，集级）：`anidb_file_identities` 加
 /// `episode_aired_at`——UDP `EPISODE` 返回的集播出日（UTC 零点毫秒），供
 /// AniDB 集 → TMDB 集按「播出日 + 标题」逐集链接；存量行 null，sweep 时补问回填。
@@ -20,10 +22,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       // drift 惰性打开：不发一条查询库文件根本不会创建。
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();
@@ -130,10 +129,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();
 
@@ -184,10 +180,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();
       final sqlite.Database raw = sqlite.sqlite3.open(path);

@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v120（BUG-3543）：srs_field_edits 加前身链接的部分覆盖索引
 /// `idx_srs_field_edits_history_from`。只加索引、不动数据；重跑幂等。
 ///
@@ -28,12 +30,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await fresh.customSelect('SELECT 1').get();
-    await fresh.close();
+    createV182File(path);
 
     // 退回 v119 形态：建出 v117 的老 SRS 表（不带 v120 索引），放两行修改记录（一条前身链接、
     // 一条普通字段）。
@@ -52,10 +49,7 @@ void main() {
     raw.execute('PRAGMA user_version = 119');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     // 与 SrsDbStore 的后继查询同一句 WHERE：读出前身链接，且计划走部分索引（不全表扫描）。
     final List<QueryRow> rows = await migrated
         .customSelect(
@@ -84,7 +78,7 @@ void main() {
     addTearDown(probe.dispose);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(indexesOf(probe), contains(index));
     expect(

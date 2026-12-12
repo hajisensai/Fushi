@@ -5509,6 +5509,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 卡片静态封面是否合成选中的主副字幕。与手动截图快捷键独立。
+  bool get videoMiningScreenshotSubtitles =>
+      prefOf<bool>('video_mining_screenshot_subtitles', false);
+
+  Future<void> setVideoMiningScreenshotSubtitles(bool value) async {
+    await setPref('video_mining_screenshot_subtitles', value);
+    notifyListeners();
+  }
+
   // 静图（截图）**编码格式**，与上面两轴正交：模式选「用不用动图 / 静态帧取哪一帧」，
   // 本项选「那帧用什么编码」。默认由 [MiningStillFormat.fromWireName] 对 null 给出（= jpg，
   // 现状零破坏），不写在这里：解析未知历史值与「从没设过」走同一条路径。

@@ -255,6 +255,47 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
   }
 
   @override
+  Future<BookmarkRestoreResult> restoreBookmarks(
+    BookmarkRestore snapshot,
+  ) async {
+    final BookmarkRestoreResult result = await _write(
+      () => _db.transaction(() async {
+        final BookmarkRestoreResult? conflict = snapshot.conflict(
+          (await _db.getAllWebBrowserBookmarks()).map(_bookmark),
+        );
+        if (conflict != null) return conflict;
+        final int now = _nowMs;
+        for (final WebBrowserBookmark b in snapshot.tree) {
+          // 本机引用继续有效。跨端仍按新建处理，旧 uid 的删除墓碑继续生效。
+          await _db
+              .into(_db.webBrowserBookmarks)
+              .insert(
+                WebBrowserBookmarksCompanion.insert(
+                  id: Value(b.id),
+                  uid: _newUid(),
+                  title: b.title,
+                  url: Value(b.url?.toString()),
+                  parentId: Value(b.parentId),
+                  position: Value(b.position),
+                  createdAt: b.createdAt.millisecondsSinceEpoch,
+                  updatedAt: now,
+                ),
+              );
+        }
+        final WebBrowserBookmark root = snapshot.tree.first;
+        await _db.updateWebBrowserBookmark(
+          root.id,
+          moveTo: (parentId: root.parentId, position: root.position),
+          now: now,
+        );
+        return BookmarkRestoreResult.restored;
+      }),
+    );
+    if (result == BookmarkRestoreResult.restored) _notify();
+    return result;
+  }
+
+  @override
   Future<void> deleteBookmark(int id) async {
     await _write(() => _db.deleteWebBrowserBookmarkTree(id, deletedAt: _nowMs));
     _notify();

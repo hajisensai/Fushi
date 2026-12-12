@@ -602,7 +602,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
       details: <Widget>[
         buildStatSessionSection(
           context,
-          sessions: _sessions,
+          readSessions: () => mounted && _error == null ? _sessions : null,
           titleOf: _sessionTitle,
           collectionOf: _sessionCollectionName,
           coverOf: _sessionCover,
@@ -1432,24 +1432,20 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
   /// 反查不到就没有会话——legacy 日行本来也没有会话）。
   Future<void> _showBookSessions(_BookData book) async {
     final String? bookKey = book.bookKey ?? _bookKeyByTitle[book.title];
-    final List<StudySession> sessions = bookKey == null
+    List<StudySession> readSessions() => bookKey == null
         ? const <StudySession>[]
         : _sessions.where((StudySession s) => s.mediaKey == bookKey).toList();
-    final bool deleted = await showStatSessionsSheet(
+    await showStatSessionsSheet(
       context,
       title: _bookDisplayTitle(book),
-      sessions: sessions,
+      readSessions: () => mounted && _error == null ? readSessions() : null,
       titleOf: _sessionTitle,
       collectionOf: _sessionCollectionName,
       coverOf: _sessionCover,
-      onDelete: (StudySession s) =>
-          deleteStudySession(appModelNoUpdate.database, s),
-      onEdit: (StudySession s, StudySessionEdit edit) =>
-          applyStudySessionEdit(appModelNoUpdate.database, s, edit),
-      onClearAll: (List<StudySession> batch) =>
-          deleteStudySessions(appModelNoUpdate.database, batch),
+      onDelete: _deleteSession,
+      onEdit: _editSession,
+      onClearAll: _clearSessions,
     );
-    if (deleted && mounted) await _loadFromDatabase();
   }
 
   /// 「按书」一行（游戏页同款 [buildStatMediaRow]）：字数 · 会话数 · 速度 / 查词 ·

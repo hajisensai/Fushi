@@ -652,25 +652,36 @@ try {
     passed++;
   }
   step('16');
-  // 16. 沙箱文档跟随宿主（app）明暗，不跟系统：prefers-color-scheme 按宿主 data-theme 求值
-  //     （CSS 媒体查询与脚本里的 matchMedia 两条路都要对），<html data-theme> 也带进沙箱。
-  //     词条两条色带：A 靠 CSS @media，B 靠脚本 matchMedia；深色 = 红、浅色 = 蓝（默认绿）。
-  //     宿主 dark / light 各跑一遍：系统实际是哪个都不影响结果。
+  // BUG-6003 / BUG-6023：主文档、用户 CSS、词典沙箱同色，原位切换不重跑脚本。
   {
-    const content = '<style>.a,.b{height:30px;background:rgb(0,200,0)}' +
-      '@media (prefers-color-scheme: dark){.a{background:rgb(255,0,0)}}' +
-      '@media (prefers-color-scheme: light){.a{background:rgb(0,0,255)}}' +
-      'html[data-theme="dark"] .c{background:rgb(255,0,0)}.c{height:30px;background:rgb(0,0,255)}</style>' +
-      '<div class="a"></div><div class="b"></div><div class="c"></div>' +
-      '<script>document.querySelector(".b").style.background=' +
-      'matchMedia("(prefers-color-scheme: dark)").matches?"rgb(255,0,0)":"rgb(0,0,255)";</script>';
+    const palette = (selector, property) =>
+      '@media (prefers-color-scheme: dark){' + selector + '{' + property + ':rgb(255,0,0)}}' +
+      '@media (prefers-color-scheme: light){' + selector + '{' + property + ':rgb(0,0,255)}}';
+    const dict = palette('.a', 'background') +
+      'html[data-theme="dark"] .c{background:rgb(255,0,0)}.c{background:rgb(0,0,255)}';
+    const content = '<style>.a,.b,.c,.d,.e{height:30px}.d{background:rgb(0,0,255)}</style>' +
+      '<style media="(prefers-color-scheme:dark)">.d{background:rgb(255,0,0)}</style>' +
+      '<div class="a"></div><div class="b"></div><div class="c"></div><div class="d"></div><div class="e"></div>' +
+      '<script>const q=matchMedia("(prefers-color-scheme: dark)");' +
+      'function paint(){document.querySelector(".b").style.background=q.matches?"rgb(255,0,0)":"rgb(0,0,255)"}' +
+      'paint(); q.addEventListener("change",paint);' +
+      'const added=document.createElement("style"); added.textContent=' + JSON.stringify(palette('.e', 'background')) +
+      ';document.head.appendChild(added);</script>';
     for (const theme of ['dark', 'light']) {
-      const rect = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const rect = await driver.evalOnPage(page(LOCKED, {D: dict}), `(async () => {
         document.body.replaceChildren();
         document.documentElement.setAttribute('data-theme', '${theme}');
         document.body.style.margin = '0';
         document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
           definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        const sample = document.createElement('div');
+        sample.dataset.dictionary = 'D';
+        sample.innerHTML = '<span class="a static"></span><span class="c static"></span>';
+        sample.appendChild(dictHtmlFragment('<style media="(prefers-color-scheme: dark)">.probe{color:red}</style>' +
+          '<picture><source media="(prefers-color-scheme: dark)"></picture>', 'D'));
+        document.body.appendChild(sample);
+        window.customDictCSS = { D: ${JSON.stringify(palette(".static", "color"))} };
+        applyCustomCSS();
         await ${SETTLE};
         for (const deadline = Date.now() + 8000; Date.now() < deadline &&
           [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
@@ -679,11 +690,27 @@ try {
         const box = document.querySelector('iframe').getBoundingClientRect();
         return { x: box.left, y: box.top, width: box.width };
       })()`);
-      const expected = theme === 'dark' ? [255, 0, 0] : [0, 0, 255];
-      for (const [index, name] of ['CSS media query', 'matchMedia', 'html[data-theme]'].entries()) {
-        const pixel = await centrePixel({ x: rect.x, y: rect.y + index * 30 + 5, width: 20, height: 20 });
-        assert.deepEqual([...pixel].slice(0, 3), expected,
-          `host ${theme}: sandbox ${name} must follow the host theme (got rgb(${pixel}))`);
+      for (const next of [theme, theme === 'dark' ? 'light' : 'dark']) {
+        const colors = await driver.evalHere(`(async () => {
+          document.documentElement.setAttribute('data-theme', '${next}');
+          await ${SETTLE};
+          const media = [...document.querySelectorAll('[data-dictionary] [media]')];
+          if (media.length < 2 || media.some(node => matchMedia(node.media).matches !== ('${next}' === 'dark'))) {
+            throw new Error('static media attribute mismatch');
+          }
+          return [...document.querySelectorAll('.static')].flatMap(node => {
+            const computed = getComputedStyle(node);
+            return [computed.backgroundColor, computed.color];
+          });
+        })()`);
+        const expected = next === 'dark' ? [255, 0, 0] : [0, 0, 255];
+        assert.deepEqual(colors, Array(4).fill('rgb(' + expected.join(', ') + ')'),
+          'host ' + next + ': static and custom CSS');
+        for (const [index, name] of ['CSS media query', 'matchMedia', 'html[data-theme]', 'media attribute', 'dynamic CSS'].entries()) {
+          const pixel = await centrePixel({ x: rect.x, y: rect.y + index * 30 + 5, width: 20, height: 20 });
+          assert.deepEqual([...pixel].slice(0, 3), expected,
+            'host ' + next + ': sandbox ' + name + ' must follow the host theme (got rgb(' + pixel + '))');
+        }
       }
     }
     passed++;

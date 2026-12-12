@@ -15,6 +15,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -621,6 +622,19 @@ StackRenderScript buildStackRenderScript({
     popups.add(map);
   }
   final Map<String, Object?> payloadObj = <String, Object?>{'popups': popups};
+  // #5105：桌面覆盖窗的各层可单独移动。边界与卡片同为相对光标的 CSS 像素，
+  // 不用随拖动而伸缩的窗口矩形作限制。游戏内卡片与剪贴板面板各自管理位置。
+  if (hostKey == 'desktop') {
+    payloadObj['windowControls'] = <String, Object>{
+      'left': -selectionScreenOffset.dx,
+      'top': -selectionScreenOffset.dy,
+      'width': screenWidth,
+      'height': screenHeight,
+      'pin': t.popup_window_pin,
+      'unpin': t.popup_window_unpin,
+      'drag': t.popup_window_drag,
+    };
+  }
   // TODO-1345 (BUG-583 深层根因续) — reserve cascade headroom toward the screen
   // interior so an up/left child lands INSIDE the window origin committed at the
   // first reveal; the host's measureAndReport then never moves the origin when the

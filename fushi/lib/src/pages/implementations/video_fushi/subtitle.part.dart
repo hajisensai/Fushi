@@ -793,7 +793,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// `off:` 哨兵（TODO-818 三态：非空=具体源 / `off:`=显式关闭 / `null`=无偏好→
   /// 下次起播自动选默认），也**不**置 [_episode.remoteSubtitleUserDismissed]——用户没有表达
   /// 「不要字幕」。落库形状与各自的关闭路径逐项对齐：单视频 cue + 指针原子写
-  /// （BUG-081）、播放列表只写指针、远端经 [AppModel.setRemoteSubtitleSource]。
+  /// （BUG-081）、播放列表写指针并清旧 cue、远端经 [AppModel.setRemoteSubtitleSource]。
   Future<void> _forgetDeletedSubtitleSelection(
     VideoPlayerController controller,
   ) async {
@@ -2036,10 +2036,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     // 复制到 video_subtitles/ 持久目录再应用：远端选择按文件路径持久化（见
     // _applyRemoteSubtitle），见 [_copyImportedSubtitleIntoLibrary]。
-    final String applyPath = await _copyImportedSubtitleIntoLibrary(path);
+    final ImportedVideoSubtitle? imported =
+        await _copyImportedSubtitleIntoLibrary(path);
+    if (imported == null) return false;
+    final String applyPath = imported.path!;
     // BUG-1861：与远端 Jimaku 下载同理，导入的档案要在字幕轨列表里有自己的行。
     _registerImportedSubtitleSource(applyPath);
-    final bool applied = await _applyRemoteSubtitle(controller, applyPath);
+    final bool applied = await _applyRemoteSubtitle(
+      controller,
+      applyPath,
+      importedCues: imported.result.cues,
+    );
     // 用户给远端视频导入的字幕同步到 host，成为这一集在所有设备上的默认字幕。
     if (applied) await _uploadRemoteSubtitleToHost(applyPath);
     return applied;
@@ -2148,6 +2155,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<bool> _applyRemoteSubtitle(
     VideoPlayerController controller,
     String path, {
+    List<AudioCue>? importedCues,
     String? selectedSource,
     String? label,
     Future<bool> Function()? onEmptyCues,
@@ -2158,7 +2166,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     _showSubtitleLoadingOverlay(origin: origin);
     final List<AudioCue> cues;
     try {
-      cues = await _loadExternalSubtitleCues(path, _activeBookUid);
+      cues =
+          importedCues ?? await _loadExternalSubtitleCues(path, _activeBookUid);
     } finally {
       _hideSubtitleLoadingOverlay();
     }
@@ -2440,6 +2449,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<void> _applyRemoteSecondarySubtitle(
     VideoPlayerController controller,
     String path, {
+    List<AudioCue>? importedCues,
     String? selectedSource,
     String? label,
   }) async {
@@ -2449,7 +2459,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     _showSubtitleLoadingOverlay(origin: VideoSubtitlePickOrigin.player);
     final List<AudioCue> cues;
     try {
-      cues = await _loadExternalSubtitleCues(path, _activeBookUid);
+      cues =
+          importedCues ?? await _loadExternalSubtitleCues(path, _activeBookUid);
     } finally {
       _hideSubtitleLoadingOverlay();
     }
@@ -2580,27 +2591,42 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    final String applyPath = await _copyImportedSubtitleIntoLibrary(path);
+    final ImportedVideoSubtitle? imported =
+        await _copyImportedSubtitleIntoLibrary(path);
+    if (imported == null) return;
+    final String applyPath = imported.path!;
     // BUG-1861：与远端主字幕导入同理，档案要在**副**字幕轨列表里有自己的行。
     _registerImportedSubtitleSource(applyPath);
-    await _applyRemoteSecondarySubtitle(controller, applyPath);
+    await _applyRemoteSecondarySubtitle(
+      controller,
+      applyPath,
+      importedCues: imported.result.cues,
+    );
   }
 
-  /// 把用户挑的字幕文件 [path] 拷进 app 自己的 `video_subtitles/` 目录，返回拷贝路径（远端 /
-  /// 网页档的导入共用）：原始 pick 可能是 SAF 临时缓存，退出后失效，拷进 app 拥有的目录才能
-  /// 按路径重放。拷贝失败退回原路径（尽力而为：本次照样能用，只是可能不持久）。
-  Future<String> _copyImportedSubtitleIntoLibrary(String path) async {
+  /// 校验并发布独立的受管副本，直接交给播放器已解析的同一份 cue。
+  Future<ImportedVideoSubtitle?> _copyImportedSubtitleIntoLibrary(
+    String path,
+  ) async {
+    final VideoEpisodeSession session = _episodeSlot.current;
     try {
-      final Directory destDir = await AppPaths.videoSubtitlesDirectory();
-      await destDir.create(recursive: true);
-      final String dest = p.join(destDir.path, p.basename(path));
-      if (!p.equals(path, dest)) {
-        await File(path).copy(dest);
+      final ImportedVideoSubtitle imported = await importVideoSubtitleCopy(
+        path,
+        _activeBookUid,
+      );
+      if (!mounted || !session.isCurrent) return null;
+      if (imported.path != null) return imported;
+      _showOsd(
+        _subtitleFailureMessage(imported.result.failure!, p.basename(path)),
+        severity: ToastSeverity.error,
+      );
+    } on FileSystemException catch (e) {
+      debugPrint('[video-playback] subtitle import failed: $e');
+      if (mounted && session.isCurrent) {
+        _showOsd(t.video_subtitle_import_failed, severity: ToastSeverity.error);
       }
-      return dest;
-    } catch (_) {
-      return path;
     }
+    return null;
   }
 
   /// 远端模式：关闭副字幕（清副层 + 带戳「显式清除」）。清除也走带戳写（值空 +
@@ -3679,20 +3705,27 @@ extension _VideoSubtitle on _VideoFushiPageState {
       autoFetchAudio: autoFetchAudio,
     );
     if (!context.mounted || !identical(_controller, controller)) return;
+    int studioPositionMs(int delayMs) => effectiveSubtitlePositionMs(
+      controller.subtitleClockMs?.sinkMs ?? 0,
+      delayMs,
+    );
     await openVideoSubtitleStudioPage(
       context: context,
       reference: VideoSubtitleStudioReference(
-        listenable: controller.positionMsListenable,
+        // BUG-6126：跳句前导期的真实落点常在上一句。表格高亮、跟随和两轨对照
+        // 与字幕渲染共同使用跳句快照；暂停时位置可能不动，仍要响应换句和调轴。
+        listenable: Listenable.merge(<Listenable>[
+          controller.positionMsListenable,
+          controller,
+        ]),
         primaryCues: () => controller.cues,
+        exportSourcePath: () => session.isCurrent
+            ? _currentExternalSubtitleSelection() ?? _currentVideoPath
+            : null,
         secondaryCues: () => controller.secondaryCues,
-        primaryPositionMs: () => effectiveSubtitlePositionMs(
-          controller.positionMs ?? 0,
-          controller.delayMs,
-        ),
-        secondaryPositionMs: () => effectiveSubtitlePositionMs(
-          controller.positionMs ?? 0,
-          controller.effectiveSecondaryDelayMs,
-        ),
+        primaryPositionMs: () => studioPositionMs(controller.delayMs),
+        secondaryPositionMs: () =>
+            studioPositionMs(controller.effectiveSecondaryDelayMs),
         primaryLanguage: () {
           final List<AudioCue> now = controller.cues;
           if (!identical(now, languageCues)) {
@@ -5155,26 +5188,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
       );
       return;
     }
-    // TODO-1236：经 AppPaths 解析（跟随桌面自定义数据根），与迁移白名单 `video_subtitles`
-    // 一致；导入字幕副本落数据根而非平台 Documents。
-    final Directory destDir = await AppPaths.videoSubtitlesDirectory();
-    await destDir.create(recursive: true);
-    final String dest = p.join(destDir.path, p.basename(srcPath));
-    if (!p.equals(srcPath, dest)) {
-      try {
-        await File(srcPath).copy(dest);
-      } catch (_) {
-        if (!mounted) return;
-        _showOsd(t.video_subtitle_import_failed, severity: ToastSeverity.error);
-        return;
-      }
-    }
-    if (!isCurrent()) return;
+    final ImportedVideoSubtitle? imported =
+        await _copyImportedSubtitleIntoLibrary(srcPath);
+    if (!isCurrent() || imported == null) return;
+    final String dest = imported.path!;
     final SubtitleSource source = SubtitleSource.external(
       externalPath: dest,
       label: p.basename(dest),
     );
-    await _selectSubtitleSource(controller, source);
+    await _selectSubtitleSource(controller, source, imported: imported.result);
     if (!isCurrent()) return;
     // BUG-1329：导入的新外挂字幕档当场并入字幕轨列表（不再等「下次进入字幕分类」重枚举）。
     _registerImportedSubtitleSource(dest);
@@ -5215,6 +5237,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<bool> _selectSubtitleSource(
     VideoPlayerController controller,
     SubtitleSource source, {
+    SubtitleCueLoadResult? imported,
     VideoSubtitlePickOrigin origin = VideoSubtitlePickOrigin.player,
   }) async {
     if (_discLearningBlocked ||
@@ -5233,6 +5256,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         controller,
         remoteDiscExternal,
         label: source.label,
+        importedCues: imported?.cues,
         origin: origin,
       );
     }
@@ -5338,6 +5362,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
           _rebuild(() => _primaryEmbeddedFullLoad = null);
         }
       }
+    } else if (imported != null) {
+      result = imported;
     } else {
       // 外挂文件解析很快：沿用加载状态（锁菜单的时间可以忽略）。
       _showSubtitleLoadingOverlay(origin: origin);
@@ -5396,8 +5422,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     // BUG-081: 单视频把解析出的 cue 落库，重进时 `_loadSingle` 的 `loadCues`
     // 直接命中，无需用户再手动加载。cue 与字幕源指针**原子**写入（事务），避免
-    // 半落库导致下次恢复内容与源标签不一致。合集里的一集（`_episodes` 非空）只写
-    // 源指针、不存 cue：重进时 `_loadSingle` 兜底链 ① 的 `_restorePersistedSubtitle`
+    // 半落库导致下次恢复内容与源标签不一致。合集里的一集（`_episodes` 非空）写
+    // 源指针并清旧 cue：重进时 `_loadSingle` 兜底链 ① 的 `_restorePersistedSubtitle`
     // 按源指针从磁盘重新解析；同合集里还没选过字幕的集按这次选择沿用（BUG-5464）。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
     await _savePrimarySubtitle(
@@ -5438,8 +5464,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     await controller.selectSubtitleTrack(SubtitleTrack.no());
     if (!current()) return;
     // BUG-081: 关字幕也要清掉单视频已落库的 cue，否则重进时 `loadCues` 命中旧
-    // cue 又把字幕显示回来。cue 与源指针原子写入（事务）。播放列表不入 cue，只
-    // 写源指针。
+    // cue 又把字幕显示回来。cue 与源指针原子写入（事务）。播放列表也随指针清旧 cue。
     // 卡片片段回看中暂存、继续观看时补存（BUG-3490）。
     await _savePrimarySubtitle(
       _progressKeyOf(generation),
@@ -6212,7 +6237,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       ),
       loadSegment: _loadSubtitleWaveformSegment,
     );
-    final int anchorMs = controller.subtitleClockMs?.sinkMs ?? 0;
+    // 波形首段加载和面板播放头取同一字幕时钟。
+    int? waveformPositionMs() => controller.subtitleClockMs?.sinkMs;
+    final int anchorMs = waveformPositionMs() ?? 0;
     final bool ready = await segments.ensureSegmentAt(anchorMs);
     if (!mounted || !ready) {
       segments.dispose();
@@ -6274,7 +6301,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
             },
             positionListenable: controller,
             // positionMs 可空（未就绪）；与快速设置面板路径同用 -1 哨兵 = 不画播放头。
-            currentPositionMs: () => controller.subtitleClockMs?.sinkMs ?? -1,
+            currentPositionMs: () => waveformPositionMs() ?? -1,
           ),
         ),
       );

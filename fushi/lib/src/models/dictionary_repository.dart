@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 
+import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
@@ -957,15 +960,66 @@ class DictionaryRepository {
     }
   }
 
+  /// 启动时只由主进程在首次装载引擎前调用，辅助弹窗不能回滚主进程在途的导入。
+  Future<void> recoverDictionaryInstall(Directory root) => _writeMetadata(
+    () => DictionaryInstall.recover(root, (String name) {
+      for (final Dictionary d in _dictionariesCache) {
+        if (d.name == name) return d.metadata[DictionaryInstall.stampKey];
+      }
+      return null;
+    }),
+  );
+
+  /// 文件切换和元数据写入占同一条队列。先释放映射但不删行，DB 成功
+  /// 才切换缓存。失败时即使从未提交元数据也要重新装回引擎。
+  Future<void> installDictionary({
+    required Directory root,
+    required Dictionary dictionary,
+    required String? previous,
+    required Future<void> Function(Directory destination) publish,
+  }) => _writeMetadata(() async {
+    final Dictionary snapshot = _copyDictionary(dictionary);
+    await withDictionaryMappingsReleased<void>(() async {
+      bool committed = false;
+      try {
+        final DictionaryInstall plan = await DictionaryInstall.prepare(
+          root,
+          snapshot.name,
+          previous,
+        );
+        snapshot.metadata[DictionaryInstall.stampKey] = plan.stamp;
+        try {
+          await plan.saveOriginals();
+          await publish(plan.destination);
+          await _commitDictionaries(
+            <Dictionary>[snapshot],
+            replacing: previous,
+            onCommitted: () => committed = true,
+          );
+        } finally {
+          await plan.finish(committed: committed);
+        }
+      } finally {
+        // 创建日志本身也可能因磁盘满失败，此时同样需要重新装载。
+        if (!committed) rebuildEngine();
+      }
+    });
+  });
+
   /// 元数据的唯一提交点：本机词典整行 upsert、服务器词典只写配置拥有的两列
   /// （[remote]），**同一个事务**——管理页一次混排重编号要么两张表一起落，要么都不落。
   /// 服务器词典不在本机引擎里：只有本机词典变了才重载引擎、清查词缓存。
   Future<void> _commitDictionaries(
     List<Dictionary> dictionaries, {
     List<RemoteDictionary> remote = const <RemoteDictionary>[],
+    String? replacing,
+    VoidCallback? onCommitted,
   }) async {
     if (dictionaries.isEmpty && remote.isEmpty) return;
     await _db.transaction(() async {
+      if (replacing != null && replacing != dictionaries.single.name) {
+        await _db.deleteDictionaryMeta(replacing);
+      }
       for (final Dictionary dictionary in dictionaries) {
         await _db.upsertDictionaryMeta(_dictionaryToCompanion(dictionary));
       }
@@ -984,6 +1038,10 @@ class DictionaryRepository {
         }
       }
     });
+    onCommitted?.call();
+    if (replacing != null) {
+      _dictionariesCache.removeWhere((Dictionary d) => d.name == replacing);
+    }
     if (remote.isNotEmpty) _publishRemoteDictionaries(remote);
     if (dictionaries.isNotEmpty) {
       _publishDictionaries(dictionaries);

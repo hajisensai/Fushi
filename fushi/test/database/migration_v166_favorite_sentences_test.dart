@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v166：收藏句从偏好 `favorite_sentences` 的整段 JSON 搬进 `favorite_sentences` 表
 /// （拍板台 design-nmv-stats-main-isolate）。字段原样、同 id 不同内容的旧数据
 /// （BUG-494）改名保留、缺必填字段的坏条目跳过、整段坏 JSON 不动偏好、重跑不重复。
@@ -17,9 +19,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v166_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
   });
 
   tearDown(() {
@@ -103,7 +103,7 @@ void main() {
 
   test('重跑 v166（表已在、偏好又出现同一批）不重复搬', () async {
     downgradeTo165(prefValue: jsonEncode(legacy));
-    FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    FushiDatabase db = openThroughV182(path);
     expect(await db.getAllFavoriteSentenceRows(), hasLength(3));
     await db.close();
 

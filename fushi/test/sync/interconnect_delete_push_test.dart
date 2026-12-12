@@ -43,7 +43,31 @@ class _LegacyHostWithoutVideoDelete implements FushiLibraryHostService {
       throw UnimplementedError('${invocation.memberName} not needed here');
 }
 
+class _PartialDeleteBackend extends InterconnectSyncBackend {
+  _PartialDeleteBackend()
+    : super.withProbe((String url, String token) async => true);
+
+  final Map<String, int> calls = <String, int>{};
+  @override
+  Future<bool> deleteRemoteVideo(String id) async {
+    final int count = calls.update(
+      id,
+      (int value) => value + 1,
+      ifAbsent: () => 1,
+    );
+    if (count == 1 && id == 'video/retry') {
+      throw const SocketException('not delivered');
+    }
+    final bool supported = await super.deleteRemoteVideo(id);
+    if (count == 1 && id == 'video/lost') {
+      throw const SocketException('lost response after commit');
+    }
+    return supported;
+  }
+}
+
 Future<InterconnectSyncBackend> _buildClientBackend({
+  InterconnectSyncBackend? instance,
   required String base,
   required String token,
 }) async {
@@ -54,9 +78,9 @@ Future<InterconnectSyncBackend> _buildClientBackend({
     FushiClientUrl(url: base, enabled: true),
   ]);
   await repo.applyManualFushiClientToken(token);
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
-    (String u, String t) async => true,
-  );
+  final InterconnectSyncBackend backend =
+      instance ??
+      InterconnectSyncBackend.withProbe((String u, String t) async => true);
   await backend.restoreAuth(repo);
   await backend.authenticate(repo: repo);
   return backend;
@@ -272,6 +296,59 @@ void main() {
       (await hostDb.allVideoBooks()).length,
       1,
       reason: '基线之下的旧墓碑不该反复删掉 host 上重新加回来的条目',
+    );
+  });
+
+  test('部分成功、未送达、丢回包：同键重新导入后只删除未送达的一项', () async {
+    final FushiDatabase local = _memDb();
+    addTearDown(local.close);
+    final _PartialDeleteBackend backend = _PartialDeleteBackend();
+    await _buildClientBackend(base: base, token: token, instance: backend);
+    Future<void> add(String id, {bool fresh = false}) async {
+      await hostDb.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: id,
+          title: fresh ? 'new' : 'old',
+          videoPath: rootRegistry.toStored(hostOwnVideo.path),
+          // 旧时刻下仍须靠回执去重，不能只依赖时钟。
+          localAddedAt: const Value<int?>(1),
+        ),
+      );
+    }
+
+    final int at = DateTime.now().millisecondsSinceEpoch - 1000;
+    for (final String id in <String>['video/ok', 'video/lost', 'video/retry']) {
+      await add(id);
+      await local.writeSyncDeletionTombstone(
+        SyncTombstoneKind.video.dbValue,
+        id,
+        at,
+      );
+    }
+    Future<SyncRunReport> run() async {
+      final SyncRunReport report = SyncRunReport();
+      await _orchestrator(
+        db: local,
+        backend: backend,
+        tmp: work,
+      ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
+      return report;
+    }
+
+    expect((await run()).errors, isNotEmpty);
+    expect((await hostDb.allVideoBooks()).single.bookUid, 'video/retry');
+    await add('video/ok', fresh: true);
+    await add('video/lost', fresh: true);
+    expect((await run()).errors, isEmpty);
+    expect((await run()).errors, isEmpty);
+    expect(backend.calls, <String, int>{
+      'video/ok': 1,
+      'video/lost': 2,
+      'video/retry': 2,
+    });
+    expect(
+      (await hostDb.allVideoBooks()).map((VideoBookRow row) => row.bookUid),
+      unorderedEquals(<String>['video/ok', 'video/lost']),
     );
   });
 

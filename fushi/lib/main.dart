@@ -765,6 +765,28 @@ void main([List<String> args = const <String>[]]) {
 
       StartupTimeline.mark('runApp');
 
+      await _initialiseMain(container, binding);
+    },
+    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
+      /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
+      /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
+      ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
+    }),
+    // 卡顿黑匣子的深度归因（默认关）：在登记回调时记调用点、执行时计时。钩子常驻、
+    // 关着时只多一次判断；开关即时生效（slow_task_tracer.dart）。
+    zoneSpecification: SlowTaskTracer.zoneSpecification(),
+  );
+}
+
+/// runApp 后到第一次 await 之间只登记步骤，不执行异步装配。加载看门狗、
+/// 错误页的重试与冷启动共用 AppModel.initialise 的同一条在飞任务。
+Future<void> _initialiseMain(
+  ProviderContainer container,
+  WidgetsBinding binding,
+) async {
+  final AppModel appModel = container.read(appProvider);
+  appModel.startupPreparation
+    ..add(() async {
       /// Initialise error log service.
       await ErrorLogService.instance.init();
       // 错误钩子在错误日志就绪后立刻装，早于首帧构建与 AppModel 初始化：首帧（根组件
@@ -824,38 +846,40 @@ void main([List<String> args = const <String>[]]) {
       // 下面几步都只依赖错误日志已就绪、彼此独立（各自读写自己的文件 / 通道 / 资源），
       // 并发跑；串行 await 这些小 IO 是首帧之前的纯等待（实测串行时统计诊断 15-21 ms、
       // 变形表 17-29 ms 各自白等一轮）。
-      await Future.wait<void>(<Future<void>>[
-        StudyDiagLog.instance.init(),
-        // 去屈折规则表（随包资源）：之后新建的词典引擎实例才装得上，须先于
-        // AppModel.initialise()。
-        FushiDicts.preloadTransforms(),
-        // 阅读器 JS 引擎源码（assets/reader_engine）：阅读器、查词弹窗、漫画、卡面、
-        // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
-        ReaderEngineAssets.preload(),
-        DebugLogService.instance.init(),
-        // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时只剩黑匣子的轻量档。
-        StatusMonitor.instance.init(),
-        // 用户 2026-11-29：卡顿黑匣子（默认开）。常驻轻量采样 + 操作轨迹，卡顿落盘到
-        // jank_log.txt 并随反馈附带（jank_black_box.dart）。
-        JankBlackBox.instance.init(),
-        // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
-        // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
-        VideoDiagLog.instance.init(),
-        // 原生证据通道（Windows；Linux 只有登记了缓存目录路径的看门狗，BUG-5625）：WGC 帧捕获
-        // 生命周期（BUG-209）、present 楔死（BUG-772）、
-        // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
-        // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
-        // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
-        foldNativeEvidence(),
-        // 上次进程「怎么没的」：会话标记（全平台）+ Android ApplicationExitInfo /
-        // onTrimMemory、Windows 崩溃摘要、macOS .ips、iOS MetricKit 的摘要折进错误
-        // 日志，随反馈日志上传（Dart 接不到的原生崩溃 / 被系统杀）。
-        PreviousExitLog.foldIntoErrorLog(),
-        // BUG-5576：这里曾经调 flutter_logs 插件的 initLogs。它在 Android 上把
-        // 「导出目录」解析成 getExternalFilesDir 根本身，每 3 天冷启动对它
-        // deleteRecursively，连外部书库 files/data 一起删光。已整个移除该插件，
-        // 错误日志统一走 ErrorLogService；守卫 test/build/no_flutter_logs_guard_test.dart。
-      ]);
+    })
+    ..parallel(<Future<void> Function()>[
+      () => StudyDiagLog.instance.init(),
+      // 去屈折规则表（随包资源）：之后新建的词典引擎实例才装得上，须先于
+      // AppModel.initialise()。
+      () => FushiDicts.preloadTransforms(),
+      // 阅读器 JS 引擎源码（assets/reader_engine）：阅读器、查词弹窗、漫画、卡面、
+      // 浏览器拼 HTML / 注入脚本都同步读它，须在任何 WebView 宿主建起来之前装好。
+      () => ReaderEngineAssets.preload(),
+      () => DebugLogService.instance.init(),
+      // 状态监测（设置 › 诊断）：只读悬浮小窗偏好；小窗关着时只剩黑匣子的轻量档。
+      () => StatusMonitor.instance.init(),
+      // 用户 2026-11-29：卡顿黑匣子（默认开）。常驻轻量采样 + 操作轨迹，卡顿落盘到
+      // jank_log.txt 并随反馈附带（jank_black_box.dart）。
+      () => JankBlackBox.instance.init(),
+      // 用户 2026-09-22：视频卡顿 / 查词卡的分析日志。默认关闭（开关在设置 › 诊断），
+      // init 只读一次偏好 + 解析日志文件位置，关着时后续全链路零开销。
+      () => VideoDiagLog.instance.init(),
+      // 原生证据通道（Windows；Linux 只有登记了缓存目录路径的看门狗，BUG-5625）：WGC 帧捕获
+      // 生命周期（BUG-209）、present 楔死（BUG-772）、
+      // 主线程停泵看门狗（BUG-2588）、智能应用控制 / WDAC 拦截（BUG-5484）……上次运行
+      // 留下的记录读后清、按登记表的严重度折进错误日志，随反馈上传。新增一种原生证据只在
+      // `diag_channels.dart` 的 kNativeEvidenceChannels 加一项。
+      () => foldNativeEvidence(),
+      // 上次进程「怎么没的」：会话标记（全平台）+ Android ApplicationExitInfo /
+      // onTrimMemory、Windows 崩溃摘要、macOS .ips、iOS MetricKit 的摘要折进错误
+      // 日志，随反馈日志上传（Dart 接不到的原生崩溃 / 被系统杀）。
+      () => PreviousExitLog.foldIntoErrorLog(),
+      // BUG-5576：这里曾经调 flutter_logs 插件的 initLogs。它在 Android 上把
+      // 「导出目录」解析成 getExternalFilesDir 根本身，每 3 天冷启动对它
+      // deleteRecursively，连外部书库 files/data 一起删光。已整个移除该插件，
+      // 错误日志统一走 ErrorLogService；守卫 test/build/no_flutter_logs_guard_test.dart。
+    ])
+    ..add(() async {
       StudyClock.trace = (String line) =>
           StudyDiagLog.instance.add('clock', line);
       // BUG-4075：周期内存采样写进会话标记（进程 RSS + SRS 原生内核计数），下次启动的
@@ -916,14 +940,16 @@ void main([List<String> args = const <String>[]]) {
       // 上次死在初始化完成之前（启动即闪退）：这次的初始化多半还会死、首页出不来，
       // 闪退报告的提示必须在初始化之前出现——在加载页上问、等用户选完再往下走。
       StartupTimeline.mark('flutter-logs');
+    })
+    ..add(() async {
       await runCrashReportStartupGate(CrashReporter.instance);
-
+    })
+    ..add(() async {
       /// Run the heavy initialisation after the first frame has been scheduled.
       /// [AppModel.isInitialised] will flip to true and notify listeners when
       /// done, causing [FushiReaderApp] to navigate from [LoadingPage] to
       /// [HomePage].
       StartupTimeline.mark('crash-gate');
-      final appModel = container.read(appProvider);
       // 「制卡提示」过滤器是进程级接线，装在这里（与弹窗入口对称），不挂在根组件的
       // State 上。闭包每次现读：此刻偏好还没装载，当场读 prefsRepo 会抛
       // PrefsNotLoadedError（BUG-6040）；制卡结果只在初始化完成后才会出现。
@@ -1009,10 +1035,14 @@ void main([List<String> args = const <String>[]]) {
             openPendingCards: () =>
                 openPendingMinesPage(appModel.navigatorKey.currentState),
           );
+    })
+    ..add(() async {
       appModel.ankiRepositoryReader = () =>
           container.read(ankiRepositoryProvider);
       appModel.hostMiningRepositoryReader = () =>
           container.read(hostMiningAnkiRepositoryProvider);
+    })
+    ..add(() async {
       // BUG-3439：原生 TtsChannelHandler 随 Activity 重建（引擎被保留），新 handler
       // 的本地音频库是空的；它挂上时会通知这里重推。必须在 initialise() 之前装。
       TtsChannel.onNativeHandlerAttached(
@@ -1173,17 +1203,8 @@ void main([List<String> args = const <String>[]]) {
       }
 
       appModel.runAfterFirstInitialise(wireAfterInitialised);
-      await appModel.initialise();
-    },
-    topLevelZoneErrorHandler((Object exception, StackTrace stack) {
-      /// Log the error. UncaughtZone 是致命级（zone 顶层未捕获），同步 flush 落盘
-      /// （TODO-607 P0-1）——这条之后进程往往就终止了，异步 append 来不及写盘。
-      ErrorLogService.instance.logFatal('UncaughtZone', exception, stack);
-    }),
-    // 卡顿黑匣子的深度归因（默认关）：在登记回调时记调用点、执行时计时。钩子常驻、
-    // 关着时只多一次判断；开关即时生效（slow_task_tracer.dart）。
-    zoneSpecification: SlowTaskTracer.zoneSpecification(),
-  );
+    });
+  await appModel.initialise();
 }
 
 /// Encapsulates theming, spacing and other configurable options pertaining to
@@ -1284,6 +1305,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 语法），冷启动排队同上。
   late final WidgetLinkQueue _widgetLinks = WidgetLinkQueue(
     isActive: () => mounted,
+    prepare: (WidgetLink link) => prepareWidgetProfile(link, ref),
     run: _runWidgetLink,
   );
 
@@ -1408,11 +1430,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// BUG-772：present-watchdog 超时（比 20s 裸加载看门狗更长，确认是硬故障而非 IO 慢）。
   static const Duration _presentWatchdogTimeout = Duration(seconds: 30);
 
-  /// BUG-772：present 层死锁兜底看门狗（仅 Windows arm）。UI-isolate 看门狗的逃生 UI 在
-  /// raster/present 楔死时也送不上屏，故用「首帧是否 rasterize 过」这个不依赖 present 的
-  /// 判据兜底。启动推进后置 null（只清一次 marker）。
-  PresentWatchdog? _presentWatchdog;
-
   /// 守卫：Windows 安装器 handoff marker 只在拿到真实 Navigator 后 reconcile 一次。
   bool _windowsUpdateHandoffChecked = false;
 
@@ -1453,12 +1470,20 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     // libmpv/ANGLE/WGC churn 污染进程共享 D3D device），落盘取证 + 一次性自动重启。
     // 这是 UI-isolate 看门狗（逃生 UI 同样送不上屏）够不着的 present 层兜底。
     if (Platform.isWindows) {
-      _presentWatchdog = PresentWatchdog(
+      final PresentWatchdog watchdog = PresentWatchdog(
         timeout: _presentWatchdogTimeout,
         isFirstFrameRasterized: () =>
             WidgetsBinding.instance.firstFrameRasterized,
         onStall: _onPresentStall,
-      )..arm();
+      );
+      watchdog.watchFirstFrame(
+        WidgetsBinding.instance.waitUntilFirstFrameRasterized,
+        () {
+          final File? marker = PresentStallLog.resolveMarkerFile();
+          if (marker != null) PresentStallLog.clearRestartMarker(marker);
+        },
+      );
+      onTeardown(watchdog.disarm);
     }
     // 桌面端监听原生窗口关闭：配合 main() 里的 setPreventClose(true)，在引擎拆除前
     // 停掉 Bonsoir mDNS 事件源（TODO-036）。
@@ -3092,14 +3117,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         appModel.dataRootMigrationActive ||
         appModel.backupImportActive) {
       _cancelLoadingWatchdog();
-      // BUG-772：启动已推进（首帧早已 rasterize）→ 撤 present-watchdog 并清自动重启
-      // marker（只跑一次：置 null 后不再进），让下次再遇 present 楔死还能自动重启一次。
-      if (_presentWatchdog != null) {
-        _presentWatchdog!.disarm();
-        _presentWatchdog = null;
-        final File? marker = PresentStallLog.resolveMarkerFile();
-        if (marker != null) PresentStallLog.clearRestartMarker(marker);
-      }
     }
     // Fields like locales/theme are late and only available after
     // initialise() completes. Keep the platform startup surface visible while
@@ -3563,9 +3580,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
               timedOut: _loadingTimedOut,
               colorScheme: cs,
               onRetry: () {
-                // 复位看门狗，让重试触发的新一轮加载重新计时。retryInitialise 先退回
-                // 默认根（Layer 1 的 2s 超时降级）再重跑 init，通常即成功。
-                _cancelLoadingWatchdog();
+                // 前置步骤与加载模型共用在飞任务。即使重试只是等待，也要重新计时。
+                setState(_cancelLoadingWatchdog);
                 appModel.retryInitialise();
               },
             ),

@@ -22,6 +22,40 @@ void main() {
       }
     });
 
+    test(
+      'complete cache hit cancelled before handoff never resolves successfully',
+      () async {
+        final List<int> payload = _payload();
+        final UpdateAsset asset = _asset(payload);
+        final UpdateDownloadPaths paths = UpdateDownloadPaths.forAsset(
+          updatesDir,
+          asset,
+        );
+        await paths.file.writeAsBytes(payload, flush: true);
+        await _writeMetadata(
+          paths.metadataFile,
+          asset,
+          sizeBytes: payload.length,
+        );
+        final UpdateDownloadCancellation token = UpdateDownloadCancellation();
+        await expectLater(
+          downloadUpdateAsset(
+            asset: asset,
+            version: '1.2.0',
+            updatesDir: updatesDir,
+            candidateUrls: <String>[asset.url],
+            cancellation: token,
+            onProgress: (double value) {
+              if (value == 1) token.cancel();
+            },
+            openUrl: (_, __) async => fail('cache hit must not use network'),
+          ),
+          throwsA(isA<UpdateDownloadCancelledException>()),
+        );
+        expect(await paths.file.readAsBytes(), payload);
+      },
+    );
+
     test('reuses a complete package when metadata and digest match', () async {
       final List<int> payload = _payload();
       final UpdateAsset asset = _asset(payload);

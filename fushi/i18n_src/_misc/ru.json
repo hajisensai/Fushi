@@ -477,6 +477,8 @@
   "handlebar_selected_glossary": "Выбранный глоссарий",
   "handlebar_sentence": "Предложение",
   "handlebar_sentence_audio": "Sentence Audio",
+  "handlebar_sentence_furigana": "Sentence with source furigana",
+  "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "Ссылка на источник",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "Агрегация частот слов",

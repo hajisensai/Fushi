@@ -46,6 +46,9 @@ void main() {
           AnkiSyncNote(
             notetype: 'Basic',
             deck: 'Fushi::Mining',
+            fieldNames: meta.notetypes
+                .singleWhere((AnkiSyncNotetype n) => n.name == 'Basic')
+                .fields,
             fields: <String>[word, '[sound:fushi_audio_e2e.mp3]'],
             tags: const <String>['fushi'],
             media: <(String, String)>[('fushi_audio_e2e.mp3', audio.path)],

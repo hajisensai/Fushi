@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "طي النص المصدر",
   "popup_source_text_expand": "توسيع النص المصدر",
   "popup_wheel_speed": "سرعة التمرير في النافذة المنبثقة",
-  "popup_wheel_speed_hint": "سرعة تمرير عجلة الماوس في نافذة القاموس المنبثقة (ينطبق أيضاً على إضافة المتصفح)."
+  "popup_wheel_speed_hint": "سرعة تمرير عجلة الماوس في نافذة القاموس المنبثقة (ينطبق أيضاً على إضافة المتصفح).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

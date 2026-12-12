@@ -43,6 +43,8 @@ Future<void> _putSegment(
   int chars = 0,
   int pages = 0,
   int updatedAt = 1000,
+  String? dateKey,
+  int? hour,
 }) => db.upsertStudySegment(
   StudySegmentsCompanion.insert(
     uid: uid,
@@ -52,8 +54,8 @@ Future<void> _putSegment(
     title: 'T',
     startAt: start.millisecondsSinceEpoch,
     endAt: end.millisecondsSinceEpoch,
-    dateKey: _kCal.dateKeyOf(start),
-    hour: start.hour,
+    dateKey: dateKey ?? _kCal.dateKeyOf(start),
+    hour: hour ?? start.hour,
     durationMs: Value(ms),
     chars: Value(chars),
     pages: Value(pages),
@@ -304,14 +306,58 @@ void main() {
     );
   });
 
-  // ⚠ 本组里「纯时长游戏会话」的两条现在是**红的**，红在生产代码上，不是测试写错：
-  // `applyStudySessionEdit`（lib/src/stats/study_sessions.dart:117）对
-  // `db.getStudySegmentsByUids` 的返回值直接 `sort`，而该 DAO 在 uid 集为空时返回
-  // `const <StudySegmentRow>[]`（packages/fushi_core/.../database_statistics.part.dart:388）
-  // ——不可变列表，`sort` 直接抛 `Unsupported operation: Cannot modify an unmodifiable
-  // list`。而「一条字数段都没有」正是纯时长游玩会话的常态，也正是 chars-only 段特例
-  // 存在的理由：这条路径现在是 100% 崩的。修法二选一（生产侧）：DAO 空集返回可增长
-  // 空列表，或入口先 `List.of(...)` 再排。红着比绿着有用，别把这两条删掉或 skip。
+  test('只改字数，日界变化和异地同步都不改变记录的统计日、小时和时长', () async {
+    final FushiDatabase db = await _openDb();
+    for (final bool remote in <bool>[false, true]) {
+      await _putSegment(
+        db,
+        remote ? 'remote' : 'local',
+        start: DateTime(2026, 12, 10, 2, remote ? 15 : 0),
+        end: DateTime(2026, 12, 10, 2, remote ? 30 : 15),
+        ms: 900000,
+        chars: 100,
+        dateKey: remote ? '2026-12-09' : null,
+        hour: remote ? 22 : null,
+      );
+    }
+    await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(4));
+    final Map<String, StudySegmentRow> before = await _rowsByUid(db);
+    await applyStudySessionEdit(
+      db,
+      (await _sessions(db)).single,
+      const StudySessionEdit(chars: 202),
+    );
+    final Map<String, StudySegmentRow> after = await _rowsByUid(db);
+    for (final String uid in before.keys) {
+      final StudySegmentRow old = before[uid]!;
+      expect(after[uid]!.chars, 101);
+      expect(after[uid]!.dateKey, old.dateKey);
+      expect(after[uid]!.hour, old.hour);
+      expect(after[uid]!.startAt, old.startAt);
+      expect(after[uid]!.endAt, old.endAt);
+      expect(after[uid]!.durationMs, old.durationMs);
+    }
+  });
+
+  test('纯时长游戏会话补字数时保留原游玩时长的统计日', () async {
+    final FushiDatabase db = await _openDb();
+    await _putGame(db, 'g');
+    await db.insertGalgameSession(
+      gameId: 'g',
+      startMs: DateTime(2026, 12, 10, 2).millisecondsSinceEpoch,
+      endMs: DateTime(2026, 12, 10, 3).millisecondsSinceEpoch,
+      durationSeconds: 3600,
+    );
+    await db.setPref(kStatDayResetHourPrefKey, PrefCodec.encode(4));
+    await applyStudySessionEdit(
+      db,
+      (await _sessions(db)).single,
+      const StudySessionEdit(chars: 100),
+    );
+    expect((await db.getRecentGalgameSessions()).single.dateKey, '2026-12-10');
+    expect((await _sessions(db)).single.chars, 100);
+  });
+
   group('游戏会话', () {
     test('骨架行跟着平移（起止 + dateKey），吸收的字数段同量平移', () async {
       final FushiDatabase db = await _openDb();
@@ -400,6 +446,36 @@ void main() {
       expect(after.single.chars, 4200);
       expect(after.single.durationMs, 3600 * 1000);
     });
+
+    for (final bool editAgain in <bool>[false, true]) {
+      test('重聚合取回新增游戏段，连续编辑 $editAgain 后删除无残留', () async {
+        final FushiDatabase db = await _openDb();
+        await _putGame(db, 'g');
+        await db.insertGalgameSession(
+          gameId: 'g',
+          startMs: DateTime(2026, 9, 8, 20).millisecondsSinceEpoch,
+          endMs: DateTime(2026, 9, 8, 21).millisecondsSinceEpoch,
+          durationSeconds: 3600,
+        );
+        for (final int chars in <int>[100, if (editAgain) 200]) {
+          await applyStudySessionEdit(
+            db,
+            (await _sessions(db)).single,
+            StudySessionEdit(chars: chars),
+          );
+          expect((await db.getStudySegments()).single.chars, chars);
+          expect((await _sessions(db)).single.chars, chars);
+        }
+        await deleteStudySession(db, (await _sessions(db)).single);
+        expect(await _sessions(db), isEmpty);
+        expect(
+          (await db.getStudySegments()).where(
+            (StudySegmentRow r) => r.chars != 0,
+          ),
+          isEmpty,
+        );
+      });
+    }
 
     test('纯时长游戏会话只改日期：不凭空造字数段', () async {
       final FushiDatabase db = await _openDb();

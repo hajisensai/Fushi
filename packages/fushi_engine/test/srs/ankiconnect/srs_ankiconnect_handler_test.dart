@@ -108,6 +108,73 @@ void main() {
       );
     });
 
+    test('读取、按名称更新模板和样式，分步撤销还原原卡面', () async {
+      const Map<String, Object?> query = <String, Object?>{
+        'modelName': 'Lapis',
+      };
+      final Map<String, Object?> before =
+          ((await h.ok('modelTemplates', query))! as Map)
+              .cast<String, Object?>();
+      final String card = before.keys.first;
+      final Object? css = await h.ok('modelStyling', query);
+      const String front = '<b>{{Expression}}</b>';
+      await h.ok('updateModelTemplates', <String, Object?>{
+        'model': <String, Object?>{
+          'name': 'Lapis',
+          'templates': <String, Object?>{
+            card: <String, String>{'Front': front},
+          },
+        },
+      });
+      final Map<Object?, Object?> updated =
+          (await h.ok('modelTemplates', query))! as Map;
+      expect(updated[card], <String, Object?>{
+        'Front': front,
+        'Back': (before[card]! as Map)['Back'],
+      });
+      await h.ok('updateModelStyling', <String, Object?>{
+        'model': <String, Object?>{
+          'name': 'Lapis',
+          'css': '.card { color: teal; }',
+        },
+      });
+      expect(await h.ok('modelStyling', query), <String, String>{
+        'css': '.card { color: teal; }',
+      });
+      await h.ok('fushiUndoModelUpdate');
+      expect(await h.ok('modelStyling', query), css);
+      expect(await h.ok('modelTemplates', query), updated);
+      await h.ok('fushiUndoModelUpdate');
+      expect(await h.ok('modelTemplates', query), before);
+      expect((await h.call('fushiUndoModelUpdate'))['error'], isNotNull);
+    });
+
+    test('模板名错误或引用不存在的字段时整体拒绝写入', () async {
+      const Map<String, Object?> query = <String, Object?>{
+        'modelName': 'Lapis',
+      };
+      final Map<Object?, Object?> before =
+          (await h.ok('modelTemplates', query))! as Map;
+      final String card = before.keys.first as String;
+      for (final Map<String, Object?> updates in <Map<String, Object?>>[
+        <String, Object?>{
+          card: <String, String>{'Front': '{{Expression}}'},
+          'missing': <String, String>{'Back': 'x'},
+        },
+        <String, Object?>{
+          card: <String, String>{'Front': '{{no_such_field}}'},
+        },
+      ]) {
+        expect(
+          (await h.call('updateModelTemplates', <String, Object?>{
+            'model': <String, Object?>{'name': 'Lapis', 'templates': updates},
+          }))['error'],
+          isNotNull,
+        );
+        expect(await h.ok('modelTemplates', query), before);
+      }
+    });
+
     test('modelNames / modelNamesAndIds / modelFieldNames', () async {
       expect(await h.ok('modelNames'), <String>['Fushi Card', 'Lapis']);
       final Map<String, Object?> m = ((await h.ok('modelNamesAndIds'))! as Map)

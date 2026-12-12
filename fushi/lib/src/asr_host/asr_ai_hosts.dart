@@ -40,9 +40,15 @@ class AsrProofreadHost {
 /// 云端转录服务的 app 装配：提供商取「云端语音转录」指派，ffmpeg 走本仓后端。
 CloudWhisperTranscriptionService createAppCloudTranscriptionService(
   PreferencesRepository prefs,
+) => buildCloudTranscriptionService(
+  () => prefs.resolveAiFeatureProvider(AiFeature.cloudTranscription),
+);
+
+/// 弹层按需读当前指派，跨集任务则传入开跑时已向用户展示的提供商。
+CloudWhisperTranscriptionService buildCloudTranscriptionService(
+  AiProviderConfig? Function() resolveProvider,
 ) => CloudWhisperTranscriptionService(
-  resolveProvider: () =>
-      prefs.resolveAiFeatureProvider(AiFeature.cloudTranscription),
+  resolveProvider: resolveProvider,
   ffmpeg: const FushiAsrFfmpegBackend(),
 );
 

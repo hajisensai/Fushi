@@ -8,6 +8,8 @@ import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v171：作品级「上锁」标记表 `media_locked_flags`（拍板台 qiqSbvdxrk）。
 ///
 /// 迁移只建表、不动数据，重跑幂等；读写 API 与私密 / NSFW 标记同一套 LWW 时钟语义
@@ -28,9 +30,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-      await db.getAllTags(); // 触发建库
-      await db.close();
+      createV182File(path);
 
       final sqlite.Database raw = sqlite.sqlite3.open(path);
       raw.execute('DROP TABLE media_locked_flags');
@@ -38,10 +38,7 @@ void main() {
       raw.execute('PRAGMA user_version = 170');
       raw.dispose();
 
-      final FushiDatabase migrated = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase migrated = openThroughV182(path);
       await migrated.setMediaLocked(TagHostKind.video, 'v1', true, at: 10);
       await migrated.setMediaLockCredential('digest', at: 10);
       await migrated.close();
@@ -49,7 +46,7 @@ void main() {
       final sqlite.Database probe = sqlite.sqlite3.open(path);
       expect(
         probe.select('PRAGMA user_version').first.values.first,
-        kFushiDbSchemaVersion,
+        legacyLadderVersion,
       );
       expect(tableExists(probe, 'media_locked_flags'), isTrue);
       expect(tableExists(probe, 'media_lock_credentials'), isTrue);

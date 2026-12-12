@@ -21,6 +21,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/video/video_episode_start_policy.dart';
+import 'package:fushi/src/media/video/video_resume.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
@@ -103,13 +106,18 @@ void main() {
     }
   });
 
-  Widget wrap(Widget page) => ProviderScope(
+  Widget wrap(
+    Widget page, {
+    List<NavigatorObserver> observers = const <NavigatorObserver>[],
+  }) => ProviderScope(
     overrides: <Override>[
       platformServicesProvider.overrideWithValue(platformServices),
       ankiRepositoryProvider.overrideWithValue(ankiRepository),
       appProvider.overrideWith((ref) => appModel),
     ],
-    child: TranslationProvider(child: MaterialApp(home: page)),
+    child: TranslationProvider(
+      child: MaterialApp(home: page, navigatorObservers: observers),
+    ),
   );
 
   String video(String uid) => p.join(storeDir.path, 'Show - $uid.mkv');
@@ -192,6 +200,73 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     return loaded!;
   }
+
+  testWidgets('本地合集连播仅替换视频页，弹窗在前时挂起并保留起播意图', (WidgetTester tester) async {
+    final int id = await seedSeries(tester);
+    await tester.runAsync(
+      () => seedVideoProgress(db, 'ep2', positionMs: 480000, playedAt: 1000),
+    );
+    final _EpisodeObserver observer = _EpisodeObserver();
+    await tester.pumpWidget(
+      wrap(
+        VideoFushiPage(
+          bookUid: 'ep1',
+          repo: VideoBookRepository(db),
+          playlistCollectionId: id,
+        ),
+        observers: <NavigatorObserver>[observer],
+      ),
+    );
+    final Finder page = find.byType(VideoFushiPage);
+    final VideoFushiTestHooks hooks = tester.state(page) as VideoFushiTestHooks;
+    await pumpRealUntil(
+      tester,
+      () => hooks.debugLoadFailed,
+      what: 'first episode initialized',
+      pumpStep: const Duration(milliseconds: 20),
+    );
+    final BuildContext context = tester.element(page);
+    final Route<Object?>? firstRoute = ModalRoute.of(context);
+    final Future<void> closing = showAppDialog<void>(
+      context: context,
+      builder: (BuildContext _) => const Text('queue'),
+    );
+    await tester.pump();
+    hooks.debugHandlePlaybackEnded(positionMs: 1200000, durationMs: 1200000);
+    await tester.pump(
+      const Duration(seconds: kAutoPlayNextCountdownSeconds + 1),
+    );
+    expect(find.text('queue'), findsOneWidget);
+    expect(observer.replaced, isEmpty);
+    Navigator.of(tester.element(find.text('queue'))).pop();
+    await tester.pumpAndSettle();
+    await closing;
+    await tester.pump(const Duration(seconds: kAutoPlayNextCountdownSeconds));
+    await tester.pump(const Duration(seconds: 1));
+    await pumpRealUntil(
+      tester,
+      () =>
+          page.evaluate().length == 1 &&
+          tester.widget<VideoFushiPage>(page).bookUid == 'ep2' &&
+          (tester.state(page) as VideoFushiTestHooks).debugLoadFailed,
+      what: 'second episode initialized',
+      pumpStep: const Duration(milliseconds: 20),
+    );
+    expect(observer.replaced, <Route<dynamic>?>[firstRoute]);
+    final VideoFushiPage next = tester.widget<VideoFushiPage>(page);
+    expect(next.initialEpisodeIntent, EpisodeStartIntent.autoAdvance);
+    expect(
+      resolveVideoStart(
+        intent: next.initialEpisodeIntent,
+        savedPositionMs: 480000,
+        durationMs: 1200000,
+        mode: VideoResumeMode.all,
+      ),
+      0,
+    );
+    expect(Navigator.of(tester.element(page)).canPop(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   Future<String?> ep2RowSubtitle(WidgetTester tester) async {
     String? source;
@@ -280,4 +355,12 @@ void main() {
     final ({String? source, int cueCount}) loaded = await openEp2(tester, id);
     expect(loaded.source, isNot(const SubtitleTrackOff().persisted));
   });
+}
+
+class _EpisodeObserver extends NavigatorObserver {
+  final List<Route<dynamic>?> replaced = <Route<dynamic>?>[];
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    replaced.add(oldRoute);
+  }
 }

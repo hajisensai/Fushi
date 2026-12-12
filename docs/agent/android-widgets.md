@@ -465,8 +465,10 @@ Pure logic and tests: `widget_progress.dart`, `test/platform/widget_snapshot_tes
   `ProfileRepository.loadSettingsView`); the native side replaces those top-level keys with the
   pinned profile's `blocks` before resolving `rollover` (`WidgetStore.resolveProfile` /
   `FushiWidgetSnapshot.pinned(to:)`). A pinned profile that no longer exists falls back to the
-  active one. Not per profile: the stat day boundary and week start come from the active profile
-  (process-wide `StatWindow`). Taps do not switch the app's profile.
+  active one. Each profile uses its own stat day boundary and week start. Pinned Fushi links
+  carry `profile=<id>`, including nested category links and settings. The app waits for that
+  profile to be applied before routing. A stale tap for a deleted profile is discarded until the
+  next snapshot restores follow mode. Direct launches of AnkiDroid stay outside Fushi.
 - There is no per-widget language selection: Fushi has no target-language setting and vocabulary
   tables carry no language / profile column.
 - Audiobook listening time is stored as book time (`format=epub`), so it is

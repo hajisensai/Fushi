@@ -4436,7 +4436,9 @@ function dictHtmlFragment(html, dictName) {
     root.querySelectorAll(DICT_HTML_BLOCKED_SELECTOR).forEach(node => node.remove());
     root.querySelectorAll('*').forEach(sanitizeDictElementAttributes);
     rewriteDictLinksInTree(root, dictName);
-    return document.importNode(root, true);
+    const fragment = document.importNode(root, true);
+    applyDictTreeTheme(fragment, __dictSandboxHostTheme());
+    return fragment;
 }
 
 // 沙箱 iframe 里的 HTML（序列化后进 srcdoc——在沙箱里重新解析无所谓，那边本来就
@@ -5096,27 +5098,111 @@ function __dictSandboxHostTheme(host) {
     }
 }
 
-// 把 (prefers-color-scheme: dark|light) 按宿主明暗换成恒真 (min-width:0px) / 恒假 (min-width:1000000px)。
-const DICT_SANDBOX_SCHEME_RE = /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi;
-function __dictSandboxRewriteScheme(text, theme) {
-    if (!theme) return `${text}`;
-    return `${text}`.replace(DICT_SANDBOX_SCHEME_RE, (_, v) =>
-        v.toLowerCase() === theme ? '(min-width:0px)' : '(min-width:1000000px)');
+// 沙箱独立运行。只接收父 frame 的明暗枚举；保留词典脚本状态和原始规则，
+// 新插入的样式与 media 属性也能在后续主题变化时重新求值。
+function __dictSandboxThemeRuntime(theme, rewrite) {
+    const originals = new WeakMap();
+    function apply(node) {
+        const style = node.localName === 'style';
+        const text = style ? node.textContent : null;
+        const media = node.getAttribute('media');
+        const before = originals.get(node) || {};
+        const raw = text === before.text ? before.raw : text;
+        const query = media === before.media ? before.query : media;
+        const nextText = raw && rewrite(raw, theme);
+        const nextMedia = query && rewrite(query, theme);
+        originals.set(node, { raw, query, text: nextText, media: nextMedia });
+        if (style && text !== nextText) node.textContent = nextText;
+        if (media !== nextMedia) node.setAttribute('media', nextMedia);
+    }
+    function scan(root) {
+        if (root.nodeType !== 1) return;
+        if (root.matches('style,[media]')) apply(root);
+        root.querySelectorAll('style,[media]').forEach(apply);
+    }
+    scan(document.documentElement);
+    new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            const node = m.type === 'characterData' ? m.target.parentElement : m.target;
+            if (node && (node.localName === 'style' || m.type === 'attributes')) apply(node);
+            for (const added of m.addedNodes) scan(added);
+        }
+    }).observe(document.documentElement, {
+        childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['media'],
+    });
+
+    // CSSOM 的 insertRule / replace 不产生 DOM 变更。保存媒体规则对象，
+    // 切换时只改条件，不重建样式表（词典脚本可能持有其它规则的引用）。
+    const conditions = new Map();
+    function bindRules(rules) {
+        for (const rule of rules) {
+            if (rule.media && /prefers-color-scheme/i.test(rule.media.mediaText)) {
+                conditions.set(rule, rule.media.mediaText);
+                rule.media.mediaText = rewrite(rule.media.mediaText, theme);
+            }
+            if (rule.cssRules) bindRules(rule.cssRules);
+        }
+    }
+    for (const method of ['insertRule', 'replaceSync', 'replace']) {
+        const original = CSSStyleSheet.prototype[method];
+        if (!original) continue;
+        CSSStyleSheet.prototype[method] = function(...args) {
+            const value = original.apply(this, args);
+            if (/prefers-color-scheme/i.test(args[0])) {
+                if (method === 'replace') return value.then(sheet => { bindRules(sheet.cssRules); return sheet; });
+                bindRules(method === 'insertRule' ? [this.cssRules[value]] : this.cssRules);
+            }
+            return value;
+        };
+    }
+
+    const nativeMatch = window.matchMedia.bind(window);
+    const queries = new Set();
+    window.matchMedia = function(query) {
+        const raw = String(query);
+        if (!/prefers-color-scheme/i.test(raw)) return nativeMatch(raw);
+        const listener = new EventTarget();
+        let current = nativeMatch(rewrite(raw, theme));
+        function notify() {
+            const event = new MediaQueryListEvent('change', { media: raw, matches: current.matches });
+            listener.dispatchEvent(event);
+            if (typeof listener.onchange === 'function') listener.onchange(event);
+        }
+        Object.defineProperties(listener, {
+            media: { value: raw }, matches: { get: () => current.matches },
+            addListener: { value: fn => listener.addEventListener('change', fn) },
+            removeListener: { value: fn => listener.removeEventListener('change', fn) },
+        });
+        current.addListener(notify);
+        queries.add(() => {
+            const before = current.matches;
+            current.removeListener(notify);
+            current = nativeMatch(rewrite(raw, theme));
+            current.addListener(notify);
+            if (before !== current.matches) notify();
+        });
+        return listener;
+    };
+    window.addEventListener('message', (event) => {
+        if (event.source !== parent || !event.data || event.data.__fushiDictTheme !== 1) return;
+        const next = event.data.theme;
+        if ((next !== 'dark' && next !== 'light') || next === theme) return;
+        theme = next;
+        document.documentElement.setAttribute('data-theme', theme);
+        scan(document.documentElement);
+        for (const [rule, raw] of conditions) rule.media.mediaText = rewrite(raw, theme);
+        for (const update of [...queries]) update();
+    });
 }
 
-function __dictSandboxRewriteInlineStyles(html, theme) {
-    if (!theme) return html;
-    return `${html}`.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi,
-        (_, open, css, close) => open + __dictSandboxRewriteScheme(css, theme) + close);
-}
-
-function __dictSandboxMatchMediaShim(theme) {
-    if (!theme) return '';
-    return '<script>(function(){var t=' + JSON.stringify(theme) + ';var o=window.matchMedia;' +
-        'if(typeof o!=="function")return;' +
-        'var re=/\\(\\s*prefers-color-scheme\\s*:\\s*(dark|light)\\s*\\)/gi;' +
-        'window.matchMedia=function(q){return o.call(window,String(q).replace(re,function(_,v){' +
-        'return v.toLowerCase()===t?"(min-width:0px)":"(min-width:1000000px)";}));};})();</script>';
+const __dictExtensionThemePorts = new WeakMap();
+function __dictSendTheme(frame, theme) {
+    if (!theme || !frame.isConnected) return;
+    const port = __dictExtensionThemePorts.get(frame);
+    if (port) port.postMessage({ type: 'theme', theme });
+    else if (__dictSandboxFrames.has(frame)) {
+        frame.contentWindow.postMessage({ __fushiDictTheme: 1, theme }, '*');
+    }
 }
 
 function __dictSandboxDocument(bodyHtml, dictName, host) {
@@ -5128,9 +5214,7 @@ function __dictSandboxDocument(bodyHtml, dictName, host) {
         color = computed.color;
         font = `${computed.fontSize} ${computed.fontFamily}`;
     } catch (_) { /* 宿主未挂载时用浏览器默认 */ }
-    const dictCss = __dictSandboxRewriteScheme(
-        stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? ''), theme);
-    bodyHtml = __dictSandboxRewriteInlineStyles(bodyHtml, theme);
+    const dictCss = stripDictCssRemoteRefs(window.dictionaryStyles?.[dictName] ?? '');
     const escapeStyle = (css) => `${css}`.replace(/<\/style/gi, '<\\/style');
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
         '><head><meta charset="utf-8">' +
@@ -5138,7 +5222,8 @@ function __dictSandboxDocument(bodyHtml, dictName, host) {
         '<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(dictCss)}</style>` +
-        __dictSandboxMatchMediaShim(theme) +
+        '<script>(' + __dictSandboxThemeRuntime.toString() + ')(' +
+        JSON.stringify(theme) + ',' + rewriteDictScheme.toString() + ');</script>' +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -5212,7 +5297,9 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
             // targetOrigin 钉扩展源：frame 若已被换成别的页面，port 与文档都投不过去。
             frame.contentWindow.postMessage(
                 { __fushiDictFrame: 1, type: 'connect' }, frameOrigin, [channel.port2]);
+            __dictExtensionThemePorts.set(frame, port);
             port.postMessage({ type: 'render', html: documentHtml });
+            __dictSendTheme(frame, __dictSandboxHostTheme(frame));
         });
         frame.src = frameUrl;
         __dictSandboxExtensionFrames.add(frame);
@@ -5253,7 +5340,10 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         let loads = 0;
         frame.addEventListener('load', () => {
             loads += 1;
-            if (loads < 2) return;
+            if (loads < 2) {
+                __dictSendTheme(frame, __dictSandboxHostTheme(frame));
+                return;
+            }
             __dictSandboxFrames.delete(frame);
             frame.remove();
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
@@ -8227,6 +8317,27 @@ function autoExpandCount(totalDicts) {
 // 词典样式 < 用户自定义 CSS（applyCustomCSS 追加在末尾）——所以同一容器里若已有
 // `style.fushi-custom-css`，新样式插在它前面，否则追加到末尾。
 const __fushiDictStyleNodes = new Map();
+const __fushiDictStyleSources = new WeakMap();
+let __fushiLastDictTheme;
+function __fushiRefreshDictTheme() {
+    const theme = __dictSandboxHostTheme();
+    if (theme === __fushiLastDictTheme) return;
+    __fushiLastDictTheme = theme;
+    applyDictTreeTheme(__fushiOverlayParent(), theme, true);
+    for (const [name, node] of __fushiDictStyleNodes) {
+        const source = __fushiDictStyleSources.get(node);
+        if (!node.isConnected || !source || !source.dictStyle) continue;
+        const text = source.base + '\n' + hostedDictCss(stripDictCssRemoteRefs(source.dictStyle), name, theme);
+        if (node.textContent !== text) node.textContent = text;
+    }
+    applyCustomCSS();
+    for (const frames of [__dictSandboxFrames, __dictSandboxExtensionFrames]) {
+        for (const frame of frames) {
+            if (!frame.isConnected) frames.delete(frame);
+            else __dictSendTheme(frame, __dictSandboxHostTheme(frame));
+        }
+    }
+}
 function __fushiDictStyleParent() {
     return window.__fushiRoot || document.head || document.body;
 }
@@ -8239,6 +8350,8 @@ function __fushiFirstCustomCssNode(parent) {
     return null;
 }
 function ensureDictionaryStyle(dictName, styleText) {
+    // 静态词条也会独立渲染，不能依赖稍后的 M3E 后处理才订阅明暗。
+    __fushiObserveM3eToneHosts();
     const parent = __fushiDictStyleParent();
     let node = __fushiDictStyleNodes.get(dictName);
     if (node && node.parentNode !== parent) {
@@ -8458,10 +8571,12 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
             ${compactCss}
         }
     `.trim();
+    const base = styleText;
     if (dictStyle) {
-        styleText += '\n' + constructDictCss(stripDictCssRemoteRefs(dictStyle), dictName);
+        styleText += '\n' + hostedDictCss(stripDictCssRemoteRefs(dictStyle), dictName, __dictSandboxHostTheme());
     }
     ensureDictionaryStyle(dictName, styleText);
+    __fushiDictStyleSources.set(__fushiDictStyleNodes.get(dictName), { base, dictStyle });
 
     const termTags = [...new Set(parseTags(contents[0]?.termTags))];
     const renderContent = (parent, content) => {
@@ -8995,6 +9110,7 @@ function __fushiObserveM3eToneHosts() {
             if (pending || typeof requestAnimationFrame !== 'function') return;
             pending = requestAnimationFrame(() => {
                 pending = 0;
+                __fushiRefreshDictTheme();
                 const dark = __fushiM3eDarkSurface();
                 // 明暗没变且当前也没有调过色的节点：无事可做。
                 if (dark === __fushiM3eLastDark && !(dark && __fushiM3eTonedNodes && __fushiM3eTonedNodes.size)) return;
@@ -9483,6 +9599,7 @@ function __fushiDesiredCustomCss() {
 function applyCustomCSS() {
     const parent = __fushiOverlayParent();
     const desired = __fushiDesiredCustomCss();
+    const theme = __dictSandboxHostTheme();
     const current = __fushiCustomCssNodes;
     // 原位更新的前提：同一组键、同一顺序、节点都还挂在当前 realm 根下。任一不满足就
     // 整批重建（键集合变化 = 用户改了设置，罕见），保持「全局在前」的层叠顺序不变。
@@ -9494,11 +9611,10 @@ function applyCustomCSS() {
     if (inPlace) {
         for (let i = 0; i < desired.length; i++) {
             const node = current[i];
-            if (node.raw === desired[i].raw) continue;
+            if (node.raw === desired[i].raw && node.theme === theme) continue;
             node.raw = desired[i].raw;
-            node.style.textContent = desired[i].dictName === null
-                ? desired[i].raw
-                : constructDictCss(desired[i].raw, desired[i].dictName);
+            node.theme = theme;
+            node.style.textContent = hostedDictCss(node.raw, desired[i].dictName, theme);
         }
         return;
     }
@@ -9510,9 +9626,9 @@ function applyCustomCSS() {
     __fushiCustomCssNodes = desired.map((d) => {
         const style = document.createElement('style');
         style.className = 'fushi-custom-css';
-        style.textContent = d.dictName === null ? d.raw : constructDictCss(d.raw, d.dictName);
+        style.textContent = hostedDictCss(d.raw, d.dictName, theme);
         parent.appendChild(style);
-        return { key: d.key, raw: d.raw, style: style };
+        return { key: d.key, raw: d.raw, style: style, theme };
     });
 }
 

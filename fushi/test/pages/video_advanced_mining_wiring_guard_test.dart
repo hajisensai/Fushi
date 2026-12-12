@@ -134,10 +134,12 @@ void main() {
       src,
       'Future<AdvancedMiningSections> _buildAdvancedMiningSectionsImpl(',
     );
-    _expectBeforeFirstAwait(
-      body,
-      'controller.screenshot()',
-      '锁帧必须在任何试听之前（同步前缀里）启动',
+    _expectBeforeFirstAwait(body, '.screenshot(', '锁帧必须在任何试听之前（同步前缀里）启动');
+    expect(
+      compactCode(maskComments(body)),
+      contains(
+        'controller.screenshot(includePlayerSubtitles:_prefs.videoMiningScreenshotSubtitles',
+      ),
     );
     _expectBeforeFirstAwait(
       body,

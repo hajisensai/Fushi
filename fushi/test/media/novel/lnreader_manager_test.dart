@@ -281,6 +281,28 @@ void main() {
     expect(runtime.forgotten, <String>['yomou.syosetu']);
   });
 
+  test('清除与卸载清除都先等写回排空，再删存储，期间不装载旧快照', () async {
+    final _DrainingRuntime runtime = _DrainingRuntime();
+    final LnReaderManager m = await ready(runtime: runtime);
+    await m.install(m.available.first);
+    final LnReaderInstalledPlugin plugin = m.installed.single;
+    for (final bool uninstall in <bool>[false, true]) {
+      runtime.onForget = () async {
+        await expectLater(
+          m.load(plugin),
+          throwsA(isA<ExtensionBusyException>()),
+        );
+        await m.persistStorage(plugin.id, <String, Object?>{'token': 'queued'});
+      };
+      if (uninstall) {
+        await m.uninstallExtension(plugin, clearData: true);
+      } else {
+        await m.clearData(plugin);
+      }
+      expect(await store.readStorage(plugin.id), isEmpty);
+    }
+  });
+
   test('插件存储随装载送进运行时；插件 id 不能逃出根目录', () async {
     final FakeLnReaderRuntime runtime = FakeLnReaderRuntime();
     final LnReaderManager m = await ready(runtime: runtime);
@@ -967,4 +989,14 @@ class _UndeletableFile implements File {
   dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
     'undeletable file: ${invocation.memberName} must not be called',
   );
+}
+
+class _DrainingRuntime extends FakeLnReaderRuntime {
+  Future<void> Function()? onForget;
+
+  @override
+  Future<void> forget(String pluginId) async {
+    await onForget?.call();
+    await super.forget(pluginId);
+  }
 }

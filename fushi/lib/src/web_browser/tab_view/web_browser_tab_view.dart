@@ -143,9 +143,6 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   late final TargetPlatform _platform = defaultTargetPlatform;
   String? _defaultUserAgent;
 
-  /// 第一次建 WebView 用 `onCreateWindow` 给的窗口 id；之后（死亡守卫重建）按地址。
-  bool _windowConsumed = false;
-
   /// 主框架 HTTP 4xx / 5xx 候选（加载结束按页面是否空白决定是否显示失败页）。
   int? _pendingHttpStatus;
 
@@ -1355,7 +1352,6 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
     _adblock?.onWebViewCreated(controller);
     _menuDismiss.attach(controller);
     _registerHandlers(controller);
-    _windowConsumed = true;
     _controller = controller;
     _lookup?.bodyWebViewChanged(this);
     _tab.attachController(controller);
@@ -1375,7 +1371,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
     if (stub != null) return stub(context, _tab);
     final WebAdblockWiring? adblock = _adblock;
     if (!_environmentReady || adblock == null) return const FushiLoadingView();
-    final int? windowId = _windowConsumed ? null : _tab.windowId;
+    final int? windowId = _tab.windowId;
     final Uri? initial = windowId != null ? null : _tab.url;
     // 具名 Profile 挂在设置**实例**上（adblock 给的是副本），所以对真正交给
     // WebView 的这份再接一次。

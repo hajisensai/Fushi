@@ -253,6 +253,20 @@ void main() {
       expect(platform.player?.loadCalls ?? 0, 0);
     });
 
+    test('冷载入有全书刻度时，手动输入时间可定位尚未解码的当前音轨', () async {
+      _installHangingAudioPlatform();
+      final AudiobookPlayerController controller = AudiobookPlayerController();
+      addTearDown(controller.dispose);
+      controller.setAllBookCues(<AudioCue>[_cue(11500)]);
+      await controller.load(
+        audiobook: _audiobook(),
+        audioFiles: <File>[File('${Directory.systemTemp.path}/jump-cold.mp3')],
+      );
+      expect(controller.duration, Duration.zero);
+      await controller.seekGlobalMs(6500);
+      expect(bestKnownMs(controller.currentFilePosition), 6500);
+    });
+
     test('skipToCue works before audio duration is known', () async {
       _installHangingAudioPlatform();
 
@@ -278,6 +292,72 @@ void main() {
 
       expect(controller.currentCue, same(cue));
       expect(controller.currentCueIdx, 0);
+    });
+
+    for (final bool preview in <bool>[false, true]) {
+      test('跨轨${preview ? "试听" : "跳句"}使用目标文件的时长，未解码时也不套用旧轨时长', () async {
+        final _HangingJustAudioPlatform platform = _installHangingAudioPlatform(
+          ready: true,
+        );
+        final AudiobookPlayerController controller =
+            AudiobookPlayerController();
+        addTearDown(controller.dispose);
+        await controller.load(
+          audiobook: _audiobook(),
+          audioFiles: <File>[
+            File('${Directory.systemTemp.path}/source-short.mp3'),
+            File('${Directory.systemTemp.path}/source-long.mp3'),
+          ],
+        );
+        await controller.play();
+        await controller.pause();
+        final AudioCue cue = _cue(45000)..audioFileIndex = 1;
+        for (final bool known in <bool>[false, true]) {
+          if (known) {
+            await controller.restoreToFileOffset(fileIndex: 0, positionMs: 0);
+          }
+          expect(controller.duration, const Duration(seconds: 2));
+          if (preview) {
+            await controller.playCueOnce(cue);
+            await controller.pause();
+          } else {
+            await controller.skipToCue(cue);
+          }
+          final SeekRequest request = platform.player!.seeks.last;
+          expect(request.index, 1);
+          expect(request.position, const Duration(seconds: 45));
+        }
+      });
+    }
+
+    test('末句试听越过轨尾时退出同步事件分发再暂停并回位一次', () async {
+      final _HangingJustAudioPlatform platform = _installHangingAudioPlatform(
+        ready: true,
+      );
+      final AudiobookPlayerController controller = AudiobookPlayerController();
+      addTearDown(controller.dispose);
+      await controller.load(
+        audiobook: _audiobook(),
+        audioFiles: <File>[
+          File('${Directory.systemTemp.path}/source-short.mp3'),
+          File('${Directory.systemTemp.path}/source-long.mp3'),
+        ],
+      );
+      await controller.play();
+      await controller.pause();
+      await controller.restoreToFileOffset(fileIndex: 0, positionMs: 400);
+      await controller.playCueOnce(_cue(1000)..endMs = 2300);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.isPlaying, isTrue);
+      final _HangingAudioPlayer player = platform.player!;
+      final int before = player.seeks.length;
+      player.emitPosition(1, Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.isPlaying, isFalse);
+      expect(controller.coordinator.cueOncePreview, isNull);
+      final SeekRequest back = player.seeks.skip(before).single;
+      expect(back.index, 0);
+      expect(back.position, const Duration(milliseconds: 400));
     });
 
     test(

@@ -14,6 +14,7 @@ import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -1310,14 +1311,14 @@ String readerColorToCssRgba(Color c, {double? alphaOverride}) {
 /// - [charCounts]：每章字符数（`_chapterCharCounts`）。
 /// - 找最后一个起始累积 `<= globalOffset` 的章作为目标章；用 `(offset - 章起始)
 ///   / 章长` 得章内进度，章长为 0 时进度 0；进度 clamp 到 [0,1]。
-/// 与旧内联实现逐字节一致：空表返回 (0, 0)（调用壳另行处理空表早退）。
+/// 精确跳转直接用章内偏移，分数只作为兼容锚。空表由调用侧提前返回。
 ChapterProgressTarget resolveChapterProgressForGlobalOffset(
   List<int> cumulativeChars,
   List<int> charCounts,
   int globalOffset,
 ) {
   if (cumulativeChars.isEmpty) {
-    return const ChapterProgressTarget(chapter: 0, progress: 0.0);
+    return const ChapterProgressTarget(chapter: 0, offset: 0, chapterLength: 0);
   }
   int targetChapter = 0;
   for (int i = 0; i < cumulativeChars.length; i++) {
@@ -1329,21 +1330,29 @@ ChapterProgressTarget resolveChapterProgressForGlobalOffset(
   }
   final int chapterStart = cumulativeChars[targetChapter];
   final int chapterLen = charCounts[targetChapter];
-  final double progress = chapterLen > 0
-      ? (globalOffset - chapterStart) / chapterLen
-      : 0;
   return ChapterProgressTarget(
     chapter: targetChapter,
-    progress: progress.clamp(0.0, 1.0),
+    offset: (globalOffset - chapterStart).clamp(0, chapterLen),
+    chapterLength: chapterLen,
   );
 }
 
-/// [resolveChapterProgressForGlobalOffset] 的结果：目标章节索引 + 已 clamp 到
-/// [0,1] 的章内进度。
+/// 全书字数跳转的章内落点。以整数为真值，避免长段落内的精确位置丢失。
 class ChapterProgressTarget {
-  const ChapterProgressTarget({required this.chapter, required this.progress});
+  const ChapterProgressTarget({
+    required this.chapter,
+    required this.offset,
+    required this.chapterLength,
+  });
   final int chapter;
-  final double progress;
+  final int offset;
+  final int chapterLength;
+
+  double get progress => chapterLength > 0 ? offset / chapterLength : 0.0;
+
+  /// 总字数位置是末字之后（可能还有尾图），没有对应字符；无文字的章也只走分数。
+  /// 其他位置一律走字符锚，不能把末尾 1% 当成后退跨章的「章末」。
+  int? get charOffset => offset < chapterLength ? offset : null;
 }
 
 /// 收藏句列表「阅读位置百分比」：由 (章节索引, 章内绝对可匹配字符偏移) 求全书进度分数
@@ -4591,6 +4600,7 @@ $liveConfigJs
     final parsed = ReaderSelectionScripts.surroundingSentencesFromResult(raw);
     MiningDraftSentence toEntry(SurroundingSentence s) => MiningDraftSentence(
       sentence: s.sentence,
+      rubySpans: s.sentenceRubySpans,
       audioRange: _sentenceAudioRangeFor(
         sentence: s.sentence,
         normOffset: s.normOffset,

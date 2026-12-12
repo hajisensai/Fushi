@@ -15,11 +15,13 @@ typedef CueStudyRangeOf = StudySpan? Function(SubtitleRematchFragment fragment);
 /// 坐标：两者在章内有标点 / 空白 / ruby / 插图时逐渐偏离，越往章尾错得越多。所以每句先经
 /// [studyRangeOf] 换成学习区间再比；换算不出的 cue 不参与比较——拿可匹配区间顶替就是
 /// 跨口径比较（BUG-2333 那一类），类型上也写不出来。
+/// 书签 / 收藏传 [requireCoverage]，只接受真正包含落点的句子，不吸附到邻句。
 AudioCue? audioCueNearStudyOffset(
   Iterable<AudioCue> cues, {
   required int section,
   required StudyOffset studyOffset,
   required CueStudyRangeOf studyRangeOf,
+  bool requireCoverage = false,
 }) {
   AudioCue? after;
   StudyOffset afterStart = const StudyOffset(0);
@@ -31,10 +33,11 @@ AudioCue? audioCueNearStudyOffset(
     );
     if (frag == null || frag.sectionIndex != section) continue;
     final StudySpan? study = studyRangeOf(frag);
-    if (study == null) continue;
+    if (study == null || study.length <= 0) continue;
     final StudyOffset start = study.offset;
     final StudyOffset end = study.offset + study.length;
     if (start <= studyOffset && end > studyOffset) return cue;
+    if (requireCoverage) continue;
     if (start > studyOffset && (after == null || start < afterStart)) {
       after = cue;
       afterStart = start;

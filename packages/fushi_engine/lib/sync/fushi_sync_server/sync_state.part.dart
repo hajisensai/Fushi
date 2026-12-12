@@ -325,9 +325,20 @@ extension _FushiSyncServerSyncState on FushiSyncServer {
   /// getRemoteDeletionTombstones 已优雅降级（不崩、跳过删除墓碑消费）。
   Future<shelf.Response> _handleTombstones(
     String method,
-    DeletionTombstoneHost host,
-  ) async {
+    DeletionTombstoneHost host, {
+    required bool receiptClock,
+  }) async {
     if (method != 'GET') return shelf.Response(405);
+    if (receiptClock && host is PeerDeletionReceiptHost) {
+      return shelf.Response(
+        204,
+        headers: <String, String>{
+          PeerDeleteOperation.clockHeader: DateTime.now().millisecondsSinceEpoch
+              .toString(),
+          'Cache-Control': 'no-store',
+        },
+      );
+    }
     final List<({String mediaType, String itemKey, int deletedAt})> rows =
         await host.listDeletionTombstones();
     final List<Map<String, Object?>> body = <Map<String, Object?>>[

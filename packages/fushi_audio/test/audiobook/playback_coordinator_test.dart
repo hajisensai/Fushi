@@ -94,10 +94,37 @@ void main() {
         )),
       ),
       _Case(
+        '单句试听：未到延迟后的句尾就已换轨，立即停播且不重复回位',
+        arrange: (_H h) {
+          h.playing = true;
+          h.coord.beginCueOnce(
+            fileIndex: 0,
+            stopAtMs: 10300,
+            returnTo: (fileIndex: 0, positionMs: 700),
+          );
+          h.coord.tick(9900);
+          expect(h.coord.cueOncePreview, isNotNull);
+          h.commands.clear();
+        },
+        act: (_H h) {
+          h.facts.fileIndex = 1;
+          h.coord.tick(0);
+          h.coord.finishCueOnceIfReached(fileIndex: 1, completed: true);
+        },
+        commands: const <PlaybackCommand>[
+          SavePlaybackPosition(),
+          PauseMainPlayer(),
+          SeekMainPlayer(fileIndex: 0, positionMs: 700),
+          NotifyCueListeners(),
+        ],
+        check: (_H h) => expect(h.coord.cueOncePreview, isNull),
+      ),
+      _Case(
         '单句试听：播到停止点 → 暂停、回原位、通知（回原位的跳转由控制器下发时登记）',
         arrange: (_H h) {
           h.playing = true;
           h.coord.beginCueOnce(
+            fileIndex: 0,
             stopAtMs: 2000,
             returnTo: (fileIndex: 0, positionMs: 700),
           );
@@ -517,6 +544,7 @@ void main() {
           h.playing = true;
           h.coord.onPlayRequested();
           h.coord.beginCueOnce(
+            fileIndex: 0,
             stopAtMs: 9000,
             returnTo: (fileIndex: 0, positionMs: 0),
           );

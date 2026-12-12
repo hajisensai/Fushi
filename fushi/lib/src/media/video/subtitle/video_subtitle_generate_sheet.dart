@@ -370,6 +370,8 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
   AppVideoSubtitleService get _service => widget.service;
   AppVideoSubtitleTarget get _target => widget.target;
 
+  // 每次新任务默认本机识别。只在接回已有任务时沿用它的引擎。
+  bool _cloud = false;
   late bool _proofread = widget.prefs.proofread;
   late bool _frames = widget.prefs.frames;
   late VideoSubtitleSegmenterMode _segmenter = widget.prefs.segmenter;
@@ -520,6 +522,7 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
     if (latest != null) {
       _attach(latest);
       _language = latest.options.language;
+      _cloud = latest.options.cloudTranscription;
       _languageTouched = true;
       _saveBeside = true;
     } else if (!_target.isMusic) {
@@ -842,7 +845,8 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
           language: _language,
           frames: frames,
           pinnedEvidence: widget.pinnedEvidence,
-          audioProfile: _audioProfile,
+          cloudTranscription: _cloud,
+          audioProfile: _cloud ? null : _audioProfile,
         ),
       );
       setState(() => _attach(job));
@@ -854,7 +858,9 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
             title: refused.activeJob?.target.title ?? '',
           ),
           AppVideoSubtitleStartProblem.noProvider =>
-            t.video_subtitle_ai_no_provider,
+            _cloud && _service.settings.cloudTranscriptionProvider == null
+                ? t.audiobook_transcribe_engine_cloud_unset
+                : t.video_subtitle_ai_no_provider,
           AppVideoSubtitleStartProblem.noLocalEpisodes =>
             t.video_subtitle_ai_no_local_episodes,
           AppVideoSubtitleStartProblem.nothingToRerun =>
@@ -881,7 +887,7 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
         if (!_target.isMusic)
           (t.video_subtitle_ai_language_label, _languageControl()),
         (t.video_subtitle_ai_model_label, _modelSection(context)),
-        (t.video_subtitle_ai_segmenter_label, _segmenterControl()),
+        if (!_cloud) (t.video_subtitle_ai_segmenter_label, _segmenterControl()),
       ],
       (t.video_subtitle_ai_proofread_label, _proofreadControl()),
     ];
@@ -1088,6 +1094,53 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
 
   /// 模型一节：音乐先给「先分离人声」开关，再是模型就绪 / 下载。
   Widget _modelSection(BuildContext context) {
+    final AiProviderConfig? provider = _cloud
+        ? _service.settings.cloudTranscriptionProvider
+        : null;
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Expanded(child: Text(t.audiobook_transcribe_engine_cloud)),
+            SizedBox(width: tokens.spacing.gap),
+            KeyedSubtree(
+              key: const ValueKey<String>('video-subtitle-cloud'),
+              child: adaptiveSwitch(
+                context: context,
+                value: _cloud,
+                onChanged: _running
+                    ? null
+                    : (bool value) => setState(() {
+                        _cloud = value;
+                        _startError = null;
+                      }),
+              ),
+            ),
+          ],
+        ),
+        if (!_cloud)
+          _deviceModelSection(context)
+        else if (provider == null) ...<Widget>[
+          _hint(t.audiobook_transcribe_engine_cloud_unset, error: true),
+          FushiFilledButton.tonalIcon(
+            key: const ValueKey<String>('video-subtitle-cloud-settings'),
+            icon: const FushiIcon(FushiIcons.ai, size: 18),
+            label: Text(t.video_subtitle_ai_open_settings),
+            onPressed: () => unawaited(_openAiSettings()),
+          ),
+        ] else
+          _hint(
+            t.audiobook_transcribe_engine_cloud_hint(
+              name: provider.displayName,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _deviceModelSection(BuildContext context) {
     if (!_target.isMusic) return _modelStatus(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1628,7 +1681,9 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
 
   List<Widget> _footerButtons(BuildContext context) {
     final AppVideoSubtitleJob? job = _job;
-    final bool modelReady = _modelReady ?? false;
+    final bool modelReady = _cloud
+        ? _service.settings.cloudTranscriptionProvider != null
+        : _modelReady ?? false;
     final bool providerMissing =
         _proofread && _service.proofreadProvider == null;
     final List<Widget> buttons = <Widget>[

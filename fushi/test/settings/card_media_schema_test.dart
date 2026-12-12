@@ -26,6 +26,10 @@ import '../helpers/test_platform_services.dart';
 /// 没有手写正文、没有手工搜索登记、ctl 正文页里没有第二份；原 ctl 键经别名解析到
 /// schema 行。
 void main() {
+  // 新增的行不曾有旧 ctl 键。
+  const String subtitleId =
+      'card_creation.anki.video_mining_screenshot_subtitles';
+
   /// 子页的全部行（手写面板的原始行序）。
   const List<String> ids = <String>[
     'card_creation.anki.mining_image_quality',
@@ -43,6 +47,7 @@ void main() {
     'card_creation.anki.video_mining_animated_format',
     'card_creation.anki.mining_animated_play_once',
     'card_creation.anki.video_mining_still_format',
+    subtitleId,
     'card_creation.anki.video_online_mining_mode',
     'card_creation.anki.gal_mining_image_mode',
     'card_creation.anki.gal_mining_clip_format',
@@ -121,7 +126,7 @@ void main() {
       for (final CtlBodyPage page in buildCtlBodyPages())
         for (final SettingsItem item in page.items) item.id,
     };
-    for (final String id in ids) {
+    for (final String id in ids.where((String id) => id != subtitleId)) {
       final String legacy = id.replaceFirst(
         'card_creation.anki.',
         'card_creation.anki.cli.',
@@ -134,7 +139,7 @@ void main() {
   testWidgets('旧 ctl 键与新键在设置索引里落到同一行', (WidgetTester tester) async {
     await captureContext(tester);
     final Map<String, SettingsIndexEntry> index = buildSettingsIndex(settings);
-    for (final String id in ids) {
+    for (final String id in ids.where((String id) => id != subtitleId)) {
       final SettingsIndexEntry entry = requireSettingsIndexEntry(index, id);
       expect(
         requireSettingsIndexEntry(
@@ -145,6 +150,22 @@ void main() {
         reason: id,
       );
     }
+  });
+
+  testWidgets('视频制卡截图字幕默认关闭，设置经 schema 开启并持久化', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await memoryPrefs(tester);
+    await captureContext(tester, prefs: prefs);
+    final SettingsSwitchItem item = rows(mediaPage())
+        .whereType<SettingsSwitchItem>()
+        .singleWhere((SettingsSwitchItem row) => row.id == subtitleId);
+    expect(
+      requireSettingsIndexEntry(buildSettingsIndex(settings), subtitleId),
+      isNotNull,
+    );
+    expect(item.value(settings), isFalse);
+    await tester.runAsync(() => prefs.setVideoMiningScreenshotSubtitles(true));
+    await tester.runAsync(prefs.loadFromDb);
+    expect(item.value(settings), isTrue);
   });
 
   testWidgets('galgame 六行只在 Windows 可见', (WidgetTester tester) async {

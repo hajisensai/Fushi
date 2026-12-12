@@ -334,6 +334,22 @@ List<FushiRubySpan> musicLyricsRubySpans(
   return spans;
 }
 
+/// 全行歌词制卡：时间窗去掉了两端空白，先核对音节与正文，再平移原文注音。
+List<FushiRubySpan> musicLyricSentenceRubySpans(
+  List<LyricSyllable> syllables,
+  String sentence,
+) {
+  final String source = syllables.map((LyricSyllable s) => s.text).join();
+  if (source.trim() != sentence || sentence.isEmpty) {
+    return const <FushiRubySpan>[];
+  }
+  return musicLyricsRubySpans(
+    syllables,
+    source.length - source.trimLeft().length,
+    termLength: sentence.length,
+  );
+}
+
 /// 截一段音频（制卡句子音频）。生产 = ffmpeg（[TtsChannel.extractAudioSegment]）；widget
 /// 测试换成不起子进程的替身。失败返回 null，原因经 [onFailure] 带出。
 ///
@@ -1158,8 +1174,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         index,
         trackDurationMs: trackDurationMs,
       );
+      final String sentence = w?.text ?? t.lines[index].text.trim();
       return MiningDraftSentence(
-        sentence: w?.text ?? t.lines[index].text.trim(),
+        sentence: sentence,
+        rubySpans: musicLyricSentenceRubySpans(
+          t.lines[index].syllables,
+          sentence,
+        ),
         audioRange: w == null ? null : _musicLineRange(w),
       );
     }
@@ -1324,6 +1345,21 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
+    final MusicLyricLineWindow? current = _lookupWindow;
+    final LyricTimeline? timeline = _timeline;
+    final ({String furigana, String reading}) ruby =
+        current == null ||
+            timeline == null ||
+            window == null ||
+            window.text != sentence
+        ? (furigana: '', reading: '')
+        : _miningDraft.composeRuby(
+            current.text,
+            musicLyricSentenceRubySpans(
+              timeline.lines[current.lineIndex].syllables,
+              current.text,
+            ),
+          );
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
@@ -1437,6 +1473,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       final AnkiMiningContext miningContext = AnkiMiningContext(
         sentence: sentence,
         cueSentence: audioPath != null && sentence.isNotEmpty ? sentence : null,
+        sentenceFurigana: ruby.furigana,
+        sentenceReading: ruby.reading,
         documentTitle: item?.title,
         coverPath: cover,
         sentenceAudioPath: audioPath,
@@ -1884,6 +1922,14 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       context: _themedContext,
       reference: VideoSubtitleStudioReference(
         listenable: _engine,
+        exportSourcePath: () {
+          final MusicPlayItem? current = _engine.current;
+          return current != null &&
+                  current.trackUid == _loadedUid &&
+                  musicLyricsTrackRefOf(current).isLocalFile
+              ? current.path
+              : null;
+        },
         primaryCues: () {
           _refreshStudioCues();
           return _studioPrimary;

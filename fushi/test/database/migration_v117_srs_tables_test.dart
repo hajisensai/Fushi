@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v117（Fushi SRS，docs/specs/2026-10-14-fushi-srs-design.md）：
 /// `profiles.uid`（profile 全局身份，存量行回填 UUIDv7）+ 八张 `srs_*` 表
 /// （三张同步事件表 + 不认识事件表 + 本机元信息 / 状态 + 两张可重建缓存）+ 索引。
@@ -43,13 +45,12 @@ void main() {
     'idx_srs_cards_cache_queue',
   ];
 
-  Future<String> createDbAt(Directory directory) async {
+  Future<String> createDbAt(Directory directory, {bool fresh = false}) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    // 触发 onCreate，建出当前 schema。
+    final FushiDatabase original = fresh
+        ? FushiDatabase.atFile(path, isMainProcess: false)
+        : createV182Database(path);
+    // 确保库已经打开。
     await original.customSelect('SELECT 1').get();
     await original.close();
     return path;
@@ -98,17 +99,14 @@ void main() {
       final String path = await createDbAt(directory);
       downgradeToV116(path);
 
-      final FushiDatabase migrated = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase migrated = openThroughV182(path);
       await migrated.customSelect('SELECT 1').get();
       await migrated.close();
 
       final sqlite.Database probe = sqlite.sqlite3.open(path);
       expect(
         probe.select('PRAGMA user_version').first.values.first,
-        kFushiDbSchemaVersion,
+        legacyLadderVersion,
       );
       expect(columnsOf(probe, 'profiles'), contains('uid'));
       final Map<String, String> uidsByName = <String, String>{
@@ -230,7 +228,7 @@ void main() {
         'srs117new',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = await createDbAt(directory, fresh: true);
       final sqlite.Database probe = sqlite.sqlite3.open(path);
       addTearDown(probe.dispose);
       expect(
@@ -249,7 +247,7 @@ void main() {
         'srs117lazy',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = await createDbAt(directory, fresh: true);
 
       final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
       addTearDown(db.close);

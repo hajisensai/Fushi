@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show fushiPlayKeyStyle;
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
@@ -202,17 +203,31 @@ class AudiobookPlayBar extends StatelessWidget {
         ),
       ],
     );
+    // 时间与字幕跳转放进可横滚区，窄屏仍完整保留传输与跟随键。
+    final bool hasJumps =
+        controller.totalDuration > Duration.zero ||
+        controller.allBookCuesSnapshot.isNotEmpty ||
+        controller.chapterCueCount > 0;
     final List<Widget> barItems = <Widget>[
       playbackControls,
       SizedBox(width: tokens.spacing.gap / 2),
       // 2026-10 体验优化：trailing（底栏槽位按钮 + 状态读数）原本是定宽 Row
       // 紧跟 Spacer，360dp 下拖进 3 颗以上按钮整条 bar 就溢出。改成占满剩余
       // 宽度、贴着跟随键对齐、放不下时横向滚动——三联键与跟随键永远完整可点。
-      if (trailing != null || trailingStatus != null) ...<Widget>[
+      if (hasJumps || trailing != null || trailingStatus != null) ...<Widget>[
         Expanded(
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
-              final Widget? buttons = trailing;
+              final Widget? buttons = hasJumps
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (!reversed) ?trailing,
+                        AudiobookJumpActions(controller: controller, color: fg),
+                        if (reversed) ?trailing,
+                      ],
+                    )
+                  : trailing;
               final Widget? status = trailingStatus;
               final double statusGap = buttons != null && status != null
                   ? tokens.spacing.gap / 2

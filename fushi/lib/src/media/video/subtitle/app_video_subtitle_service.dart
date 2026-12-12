@@ -26,7 +26,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/asr_host/asr_ai_hosts.dart'
+    show buildCloudTranscriptionService;
 import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -131,6 +134,9 @@ abstract interface class AppVideoSubtitleSettings {
   /// 「字幕校对」功能当前指派的提供商；null = 没指派 / AI 模块关闭。
   AiProviderConfig? get proofreadProvider;
 
+  /// 云端转录和文本校对独立指派，不能互相代用。
+  AiProviderConfig? get cloudTranscriptionProvider;
+
   /// 专名表生成时抓百科页用的站点（空 = 只用刮削数据）。
   List<WebKnowledgeSite> get webKnowledgeSites;
 
@@ -154,6 +160,10 @@ class PrefsVideoSubtitleSettings implements AppVideoSubtitleSettings {
   @override
   AiProviderConfig? get proofreadProvider =>
       prefs.resolveAiFeatureProvider(AiFeature.subtitleProofread);
+
+  @override
+  AiProviderConfig? get cloudTranscriptionProvider =>
+      prefs.resolveAiFeatureProvider(AiFeature.cloudTranscription);
 
   @override
   List<WebKnowledgeSite> get webKnowledgeSites => prefs.aiWebKnowledgeSites;
@@ -283,6 +293,7 @@ class VideoBookSubtitleSink implements AppSubtitleOutputSink {
 class AppVideoSubtitleOptions {
   const AppVideoSubtitleOptions({
     this.proofread = false,
+    this.cloudTranscription = false,
     this.segmenter = VideoSubtitleSegmenterMode.auto,
     this.mossBackend = MossBackendPreference.auto,
     this.regenerateGlossary = false,
@@ -293,6 +304,9 @@ class AppVideoSubtitleOptions {
   });
 
   final bool proofread;
+
+  /// 按任务显式选择。默认不上传音频，不写入全局偏好。
+  final bool cloudTranscription;
 
   /// 转录素材：生成面板按它查过 / 下过模型，任务就按它跑（两边判定之间内存变了也
   /// 不会跑成另一种、撞上没下的模型）。null = 开跑时由
@@ -316,6 +330,7 @@ class AppVideoSubtitleOptions {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'proofread': proofread,
+    if (cloudTranscription) 'cloudTranscription': true,
     'segmenter': segmenter.name,
     'mossBackend': mossBackend.name,
     'language': language.tag,
@@ -330,7 +345,7 @@ enum AppVideoSubtitleStartProblem {
   /// 已有任务在跑（[AppVideoSubtitleStartRefused.activeJob]）。
   busy,
 
-  /// 开了 AI 校对却没指派「字幕校对」的提供商：一个请求都不发。
+  /// 选择云转录或 AI 校对却缺对应指派：一个请求都不发。
   noProvider,
 
   /// 目标里没有本机可处理的视频文件。
@@ -578,6 +593,41 @@ Future<Directory> defaultVideoSubtitleJobsRoot() async =>
     completer: AiChatTextCompleter(client: client, provider: provider),
     close: client.close,
   );
+}
+
+/// Whisper 与设备端复用抽轨、暂停和带词时间的 SRT 回读流程。只共享输入音轨，
+/// 不共享识别稿和下游缓存。只重跑写法统一时传 null，不因缺稿自动发起付费上传。
+class _CloudSubtitleRecognizer extends SlidingWindowVideoSubtitleRecognizer {
+  _CloudSubtitleRecognizer({
+    required this.id,
+    required VideoSubtitleLanguage language,
+    required AiProviderConfig? provider,
+  }) : super(
+         language: language,
+         serviceFactory: (AsrAudioProfile _) {
+           if (provider == null) {
+             throw VideoSubtitleRecognizeFailure(
+               t.video_subtitle_ai_nothing_to_rerun,
+             );
+           }
+           return buildCloudTranscriptionService(() => provider);
+         },
+       );
+
+  @override
+  final String id;
+
+  static final RegExp recordedId = RegExp(r'^cloud_whisper_[0-9a-f]{64}$');
+}
+
+/// 管线识别稿按提供商、端点和模型分开；文件名和任务状态不含配置原文。
+String cloudVideoSubtitleRecognizerId(AiProviderConfig provider) {
+  final String key = jsonEncode(<String>[
+    provider.id,
+    provider.baseUrl.toString(),
+    provider.model.trim(),
+  ]);
+  return 'cloud_whisper_${sha256.convert(utf8.encode(key))}';
 }
 
 Future<VideoSubtitleRecognizerChoice> _defaultResolver({
@@ -1549,7 +1599,11 @@ class AppVideoSubtitleService {
     final AiProviderConfig? provider = options.proofread
         ? _settings.proofreadProvider
         : null;
-    if (options.proofread && provider == null) {
+    final AiProviderConfig? cloud = options.cloudTranscription
+        ? _settings.cloudTranscriptionProvider
+        : null;
+    if ((options.cloudTranscription && cloud == null) ||
+        (options.proofread && provider == null)) {
       throw const AppVideoSubtitleStartRefused(
         AppVideoSubtitleStartProblem.noProvider,
       );
@@ -1566,11 +1620,15 @@ class AppVideoSubtitleService {
     )..onCancel = job.cancel;
     _active = job;
     _latestByTarget[target.key] = job;
-    unawaited(_run(job, provider));
+    unawaited(_run(job, provider, cloud));
     return job;
   }
 
-  Future<void> _run(AppVideoSubtitleJob job, AiProviderConfig? provider) async {
+  Future<void> _run(
+    AppVideoSubtitleJob job,
+    AiProviderConfig? provider,
+    AiProviderConfig? cloud,
+  ) async {
     ({AiTextCompleter completer, void Function() close})? ai;
     WebKnowledgeClient? web;
     WebSearchClient? search;
@@ -1582,6 +1640,9 @@ class AppVideoSubtitleService {
       VideoSubtitleSegmenterMode mode = job.options.segmenter;
       AsrAudioProfile? audioProfile = job.options.audioProfile;
       bool wantFrames = job.options.frames;
+      String? cloudId = cloud == null
+          ? null
+          : cloudVideoSubtitleRecognizerId(cloud);
       if (job.consistencyOnly) {
         final List<String> rerun = <String>[];
         String? recognizerId;
@@ -1613,15 +1674,31 @@ class AppVideoSubtitleService {
             ? VideoSubtitleSegmenterMode.window
             : VideoSubtitleSegmenterMode.moss;
         audioProfile = _recognizerAudioProfile(recognizerId);
+        if (recognizerId != null &&
+            _CloudSubtitleRecognizer.recordedId.hasMatch(recognizerId)) {
+          cloudId = recognizerId;
+        }
       }
-      audioProfile ??= await asrAudioProfileFor(target, language);
+      final VideoSubtitleRecognizerChoice choice;
+      if (cloudId != null) {
+        choice = VideoSubtitleRecognizerChoice(
+          recognizer: _CloudSubtitleRecognizer(
+            id: cloudId,
+            language: language,
+            provider: cloud,
+          ),
+        );
+      } else {
+        audioProfile ??= await asrAudioProfileFor(target, language);
+        throwIfSubtitleCancelled(job._cancel);
+        choice = await _resolveRecognizer(
+          mode: mode,
+          mossBackend: job.options.mossBackend,
+          language: language,
+          audioProfile: audioProfile,
+        );
+      }
       throwIfSubtitleCancelled(job._cancel);
-      final VideoSubtitleRecognizerChoice choice = await _resolveRecognizer(
-        mode: mode,
-        mossBackend: job.options.mossBackend,
-        language: language,
-        audioProfile: audioProfile,
-      );
       final String? mossReason = choice.mossUnavailableReason;
       job
         ..recognizerId = choice.recognizer.id
@@ -1743,6 +1820,9 @@ class AppVideoSubtitleService {
       job._finish(AppVideoSubtitleJobStatus.succeeded);
     } on SubtitlePipelineCancelled {
       job._finish(AppVideoSubtitleJobStatus.cancelled);
+    } on AiChatFailure catch (failure) {
+      job.aiFailure = SubtitleAiRequestFailure(failure.message);
+      job._finish(AppVideoSubtitleJobStatus.pausedAiFailure);
     } on SubtitleAiRequestFailure catch (failure) {
       job.aiFailure = failure;
       job._finish(AppVideoSubtitleJobStatus.pausedAiFailure);

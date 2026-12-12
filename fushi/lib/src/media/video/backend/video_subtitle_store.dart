@@ -2,7 +2,7 @@
 ///
 /// 原先播放页每个字幕例程自己判「现在是哪种后端」再挑落点：远端写偏好键
 /// （`video_remote_subtitle` / `video_remote_subtitle_files`）并把副字幕经同步通道上报 host，
-/// 本机库书写库行（单视频 cue 与指针原子写、合集里的一集只写指针），流式原盘会话只放内存。
+/// 本机库书写库行（指针与 cue 原子写，合集不保留旧 cue），流式原盘会话只放内存。
 /// 同一个三岔判断散在主字幕选择 / 关闭 / 删除后清回、副字幕选择 / 关闭、本机档登记 / 恢复
 /// 十几处。
 ///
@@ -61,7 +61,7 @@ final class VideoSubtitleStoreDeps {
   final PreferencesRepository prefs;
 
   /// 取这份策略时是单视频（不是合集里的一集）：本机单视频把 cue 与指针原子落库，重进
-  /// 直接命中；合集里的一集只写指针、重进按指针重新解析（BUG-081）。
+  /// 直接命中；合集里的一集写指针并清旧 cue、重进按指针重新解析（BUG-081）。
   final bool singleVideo;
 }
 
@@ -117,15 +117,13 @@ final class LibraryVideoSubtitleStore extends VideoSubtitleStore {
     RemoteSubtitleChoiceDescriptor? descriptor,
   }) async {
     final StoredSubtitleSource? source = _stored(ref);
-    if (replaceStoredCues || _deps.singleVideo) {
-      await _deps.library.saveSubtitleSelection(
-        bookUid: key.uid,
-        subtitleSource: source,
-        cues: cues,
-      );
-    } else {
-      await _deps.library.updateSubtitleSource(key.uid, source);
-    }
+    // 合集面板批量指派和单视频模式都能留下 cue。源变更后若只写指针，
+    // 重开时会把已删档案（或上一条轨）的台词当成当前源的缓存。
+    await _deps.library.saveSubtitleSelection(
+      bookUid: key.uid,
+      subtitleSource: source,
+      cues: replaceStoredCues || _deps.singleVideo ? cues : const <AudioCue>[],
+    );
   }
 
   @override

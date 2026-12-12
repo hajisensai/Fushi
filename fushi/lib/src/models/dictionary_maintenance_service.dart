@@ -308,8 +308,7 @@ class DictionaryMaintenanceService {
     } finally {
       // BUG-1492：词典集合变了，已经渲染在屏上的查词结果还停在旧集合上。缓存失效由
       // _dictRepo 的写/删路径负责，这里只负责把「重查一次」推给已打开的查词页/弹窗，
-      // 与 delete / reorder 路径对称（BUG-355）。放 finally：覆盖导入失败时旧词典可能
-      // 已被删掉，那种半状态同样必须让 UI 重查，不能停在更旧的结果上。
+      // 与 delete / reorder 路径对称（BUG-355）。失败回滚也会重装引擎，旧查询结果需要重查。
       _host.requestDictionarySearchAgain();
     }
   }

@@ -26,6 +26,7 @@ class ReaderSelectionData {
     this.carriesLyricsCueContext = false,
     this.lyricsCueContext,
     this.rubySpans = const <FushiRubySpan>[],
+    this.sentenceRubySpans = const <FushiRubySpan>[],
     this.rubySnapTap,
   });
 
@@ -63,6 +64,9 @@ class ReaderSelectionData {
         carriesLyricsCueContext: json.containsKey('lyricsCueContext'),
         lyricsCueContext: _readStringKeyedMap(json['lyricsCueContext']),
         rubySpans: FushiRubySpan.listFromWire(json['rubyReadings']),
+        sentenceRubySpans: FushiRubySpan.listFromWire(
+          json['sentenceRubyReadings'],
+        ),
         rubySnapTap: RubySnapTap.fromWire(json['rubySnap']),
       ),
     );
@@ -73,6 +77,9 @@ class ReaderSelectionData {
   /// Cue identity from the rendered DOM, independent of study-unit offsets.
   final String? audioCuePayload;
   final String sentence;
+
+  /// 来源整句上的注音，与取词窗口的 [rubySpans] 分属不同坐标系。
+  final List<FushiRubySpan> sentenceRubySpans;
   final Map<String, double>? rect;
 
   /// 被点那个字的视口矩形（WebView 视口 CSS 像素）。

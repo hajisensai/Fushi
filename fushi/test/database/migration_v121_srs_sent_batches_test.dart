@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v121（原定 v119，先后因并行合入的视频字幕 AI 校对（v119）与 SRS 批量修复的索引步（v120）占用而顺延）：
 /// SRS 多目录同步的「本机已冻结批次留存」`srs_sent_batches`
 /// （profile_uid / writer_id / batch_no / bytes，三列主键）。
@@ -16,13 +18,12 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 /// 2026-10-23 起 SRS 表归 Rust 的 srs.db：新建的主库没有这张表；迁移阶梯上带老 SRS 表的库仍按
 /// 当年的形状补上它（`kLegacySrsTableDdl`），好让一次性搬迁原样搬走。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
+  Future<String> createDbAt(Directory directory, {bool fresh = false}) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    // 触发 onCreate，建出当前 schema。
+    final FushiDatabase original = fresh
+        ? FushiDatabase.atFile(path, isMainProcess: false)
+        : createV182Database(path);
+    // 确保库已经打开。
     await original.customSelect('SELECT 1').get();
     await original.close();
     return path;
@@ -49,7 +50,7 @@ void main() {
       'srssent121fresh',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = await createDbAt(directory, fresh: true);
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     addTearDown(probe.dispose);
     expect(columnsOf(probe), isEmpty);

@@ -28,6 +28,8 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show SrsCardCacheRow, SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_browse.dart';
+import 'package:fushi_engine/srs/srs_ctl_ops.dart'
+    show srsPendingResolveOp, srsModelOps;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
@@ -106,8 +108,27 @@ Future<SrsCtlTarget> srsCtlOpen(SrsCtlHost host, CtlCall call) async =>
 String? srsCtlProfileOf(CtlCall call) => _targetByCall[call]?.profile;
 
 /// 路由表：宿主依赖按 [host] 注入，已包关库映射（[srsCtlMapClosedStore]）。
-List<CtlRoute> srsCtlRoutes(SrsCtlHost host) =>
-    srsCtlMapClosedStore(_srsCtlRouteTable(host));
+List<CtlRoute> srsCtlRoutes(
+  SrsCtlHost host, {
+  String idPrefix = '',
+  List<OpParam> scopeParams = const <OpParam>[],
+  OpAvailability Function()? availability,
+}) => srsCtlMapClosedStore(<CtlRoute>[
+  ..._srsCtlRouteTable(host),
+  srsPendingResolveOp(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ).route,
+  for (final FushiOp op in srsModelOps(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ))
+    op.route,
+]);
 
 /// 复习控制路由（[kSrsCtlRoot] 下）的关库映射：执行途中库被关（换库 / 切 profile，[SrsCoreClosedException]：
 /// Dart 侧已关与内核报 `CLOSED` 同一个类型）或副本已作废（[SrsStoreUnusableError]）一律回 409 conflict（稍后重试），不落成 500 internal，也不由个别
@@ -380,12 +401,14 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
   CtlRoute.post('$kSrsCtlRoot/conflicts/held/:id/delete', (CtlCall call) async {
     final SrsCtlTarget target = await srsCtlOpen(host, call);
     final SrsDbStore store = target.store;
-    final Map<String, Object?> held = await _requireHeld(store, call);
+    final String id = _heldId(call);
+    final (Map<String, Object?>? held, SrsEditUndo undo) = await store.undoable(
+      () => store.resolveHeldIfPresent(id, delete: true),
+    );
+    srsCtlUndo[call] = undo;
+    if (held == null) return _alreadyResolved(id);
     final SrsEntityKind kind = _heldKind(held);
     final String entity = held['entity'] as String? ?? '';
-    srsCtlUndo[call] = (await store.undoable(
-      () => store.sync2Resolve(held['id']! as String, delete: true),
-    )).$2;
     return <String, Object?>{
       'conflict': held['id'],
       'entityKind': kind.wire,
@@ -401,13 +424,17 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
   CtlRoute.post('$kSrsCtlRoot/conflicts/held/:id/keep', (CtlCall call) async {
     final SrsCtlTarget target = await srsCtlOpen(host, call);
     final SrsDbStore store = target.store;
-    final Map<String, Object?> held = await _requireHeld(store, call);
+    final String id = _heldId(call);
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest(
         '「保留」会让另一台设备的删除作废、冲突项不再出现，需要确认（confirm: true / --yes）',
       );
     }
-    await store.sync2Resolve(held['id']! as String, delete: false);
+    final Map<String, Object?>? held = await store.resolveHeldIfPresent(
+      id,
+      delete: false,
+    );
+    if (held == null) return _alreadyResolved(id);
     return <String, Object?>{
       'conflict': held['id'],
       'entityKind': held['entityKind'],
@@ -765,16 +792,19 @@ String _resolveDeck(SrsDeckTree tree, String raw) {
   throw CtlFailure.notFound('没有这个牌组：$raw（srs decks 查看）');
 }
 
-Future<Map<String, Object?>> _requireHeld(
-  SrsDbStore store,
-  CtlCall call,
-) async {
+String _heldId(CtlCall call) {
   final String id = call.params['id']!;
-  for (final Map<String, Object?> c in await store.sync2Conflicts()) {
-    if (c['id'] == id) return c;
+  // 内核 conflict_id 是 32 个小写十六进制字符。拼错格式的路径仍报 404。
+  if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
+    throw CtlFailure.notFound('没有这项被扣住的删除：$id（srs conflicts 查看）');
   }
-  throw CtlFailure.notFound('没有这项被扣住的删除：$id（srs conflicts 查看）');
+  return id;
 }
+
+Map<String, Object?> _alreadyResolved(String id) => <String, Object?>{
+  'conflict': id,
+  'alreadyResolved': true,
+};
 
 SrsEntityKind _heldKind(Map<String, Object?> held) =>
     SrsEntityKind.tryParse(held['entityKind'] as String?) ??

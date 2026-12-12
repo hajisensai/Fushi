@@ -462,6 +462,15 @@
   margin-top: 6px;
 }
 
+.fc-ipa ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 .fc-reading {
   font-size: var(--fc-size-reading);
   line-height: 1.5;

@@ -140,6 +140,7 @@ class SubdlSubtitleRecord {
     this.episode,
     this.episodeFrom,
     this.episodeEnd,
+    this.fullSeason = false,
     this.hearingImpaired = false,
     this.fps,
     this.aiTranslated = false,
@@ -160,18 +161,21 @@ class SubdlSubtitleRecord {
   /// 整季 / 多集包的集号区间（服务端 `episode_from` / `episode_end`，0 归 null）。
   final int? episodeFrom;
   final int? episodeEnd;
+  final bool fullSeason;
   final bool hearingImpaired;
   final double? fps;
   final bool aiTranslated;
 
-  /// 多集包：有区间且区间跨度大于一集。
+  /// https://subdl.com/api-doc 的季包样例同时有 episode=1 与 1..10 区间。
+  /// 此时 episode 是首集，不能拿它过滤掉后续集，或把整包标成第一集的字幕。
   bool get isMultiEpisodePack =>
-      episodeFrom != null && episodeEnd != null && episodeEnd! > episodeFrom!;
+      fullSeason ||
+      (episodeFrom != null && episodeEnd != null && episodeEnd! > episodeFrom!);
 
   /// 这条字幕能否服务 [wanted] 集：单集条目按 `episode` 相等；多集包按区间；
   /// 没标集号的（剧场版 / 整季单文件）不排除，留给用户判断（与 AJATT 同语义）。
   bool coversEpisode(int wanted) {
-    if (episode != null) return episode == wanted;
+    if (!isMultiEpisodePack && episode != null) return episode == wanted;
     if (episodeFrom != null && episodeEnd != null) {
       return wanted >= episodeFrom! && wanted <= episodeEnd!;
     }
@@ -264,6 +268,7 @@ SubdlSearchPage parseSubdlSearchResponse(String body) {
         episode: _positive(raw['episode']),
         episodeFrom: _positive(raw['episode_from']),
         episodeEnd: _positive(raw['episode_end']),
+        fullSeason: raw['full_season'] == true || raw['full_season'] == 1,
         hearingImpaired: hi == true || hi == 1,
         fps: _double(raw['fps']),
         aiTranslated: raw['ai_translated'] == true,
@@ -292,12 +297,16 @@ List<SubdlExtractedSubtitle> extractSubdlSubtitles(
   providerId: kSubdlSubtitleProviderId,
 );
 
-/// 多文件包里挑出要用的那一个：SubDL 的包已由服务端按集号区间圈过，匹配不到
-/// 退回第一个（[pickArchivedSubtitle] 的 `fallbackToFirst` 档）。
+/// 普通上传保留单集回退。明确标为多集包时，不能用首集代替缺失的目标集。
 SubdlExtractedSubtitle? pickSubdlSubtitle(
   List<SubdlExtractedSubtitle> files, {
   int? episode,
-}) => pickArchivedSubtitle(files, episode: episode);
+  bool multiEpisodePack = false,
+}) => pickArchivedSubtitle(
+  files,
+  episode: episode,
+  fallbackToFirst: !multiEpisodePack,
+);
 
 class SubdlClient implements VideoSubtitleProvider {
   SubdlClient({
@@ -459,19 +468,23 @@ class SubdlClient implements VideoSubtitleProvider {
       final SubdlExtractedSubtitle? picked = pickSubdlSubtitle(
         files,
         episode: candidate.wantedEpisode,
+        multiEpisodePack: candidate.record.isMultiEpisodePack,
       );
       if (picked == null) {
         throw const ExternalProviderFailure(
           providerId: kSubdlSubtitleProviderId,
           operation: 'download',
           kind: ExternalProviderFailureKind.invalidResponse,
-          message: 'SubDL archive contained no text subtitle',
+          message: 'SubDL archive contained no matching text subtitle',
         );
       }
       return VideoSubtitleDownload(
         bytes: picked.bytes,
         fileName: picked.fileName,
         language: candidate.language,
+        archiveEntries: candidate.record.isMultiEpisodePack
+            ? files
+            : const <ArchivedSubtitle>[],
       );
     } on Exception catch (error) {
       throw _failure('download', error);
@@ -661,7 +674,10 @@ class _SubdlCandidate extends VideoSubtitleCandidate {
          providerPriority: providerPriority,
          releaseName: record.releaseName,
          season: season,
-         episode: record.episode,
+         episode: record.isMultiEpisodePack ? null : record.episode,
+         archiveFormat: record.isMultiEpisodePack
+             ? subtitleArchiveFormatForName(record.url)
+             : null,
          hearingImpaired: record.hearingImpaired,
          fps: record.fps,
          collectionId: work == null ? null : '${work.sdId}',

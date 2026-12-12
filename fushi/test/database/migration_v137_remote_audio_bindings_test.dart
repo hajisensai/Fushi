@@ -4,23 +4,13 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v137：字幕书与远端（流式）音频的绑定表 `remote_audio_bindings`（设备本地）。
 ///
 /// 迁移只做 `createTable`，`_tableExists` 守卫幂等：v135 库升级后表存在且列形状
 /// 正确；表已存在（mid-ladder / 重复升级）时既有行原样保留、不抛异常。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    // 触发 onCreate，建出当前 schema。
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Map<String, sqlite.Row> columnsOf(sqlite.Database raw) {
     return <String, sqlite.Row>{
       for (final sqlite.Row row in raw.select(
@@ -37,7 +27,7 @@ void main() {
         'remoteaudio137',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = createV182In(directory);
 
       // 退回 v135 形态：没有这张表。
       final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -107,7 +97,7 @@ void main() {
         'remoteaudio137idem',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = createV182In(directory);
 
       // 表已在（fresh createAll / 重复升级），只把版本号退回 135。
       final sqlite.Database raw = sqlite.sqlite3.open(path);

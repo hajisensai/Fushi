@@ -81,12 +81,12 @@ function rewriteDictLinksInTree(root, dictName) {
     });
 }
 
-/* 词典 CSS 作用域化的结果**只由** (css, dictName, scopePrefix) 决定——纯函数，
+/* 词典 CSS 作用域化的结果**只由** (css, dictName, scopePrefix, theme) 决定——纯函数，
    同输入必同输出。但它的调用点是 createGlossarySection，即「每个词条的每个词典块」
    各调一次：N 条词条 × M 本词典就是 N×M 次把同一本词典那份（Yomitan 词典动辄几十 KB
    的）CSS 重新做一遍逐字符扫描（下面的 while 循环对空白字符是一个字符 push 一次数组）。
    查一次词就白烧几十上百遍完全相同的解析。
-   这里按三元组做 memo：外层用 css 串本身分桶（内容变了自然落到新桶，无需失效钩子，
+   这里按四元组做 memo：外层用 css 串本身分桶（内容变了自然落到新桶，无需失效钩子，
    也就不存在「换词典集后拿到旧作用域 CSS」的风险），内层用 dictName+scopePrefix。
    递归分支走未缓存的实现，避免把每个 at-block 的子串都塞进缓存。 */
 const __dictCssCache = new Map();
@@ -96,7 +96,48 @@ const __dictCssCache = new Map();
 // 清最久没用的，而不是把还在用的一起清空。
 const __dictCssCacheMaxBuckets = 256;
 
-function constructDictCss(css, dictName, scopePrefix) {
+// BUG-6023：宿主决定词典配色。独立纯函数，沙箱也加载同一份实现。
+// theme 为空时保留原文（特别是 Anki 导出，求值交给目标设备）。
+function rewriteDictScheme(text, theme) {
+    if (!theme) return text;
+    return text.replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi,
+        (_, value) => value.toLowerCase() === theme ? '(min-width:0px)' : '(min-width:1000000px)');
+}
+
+// 静态释义中的内联样式和 picture/source 都可带 media。只重写词典
+// 生成的节点，热切换从原文重算，不能把首次生成的恒真/恒假当成原文。
+const __dictInlineSources = new WeakMap();
+function applyDictMediaTheme(node, theme, refresh) {
+    let source = __dictInlineSources.get(node);
+    if (!source) {
+        if (refresh) return;
+        const text = node.localName === 'style' ? node.textContent : '';
+        const media = node.getAttribute ? node.getAttribute('media') : '';
+        if (!/prefers-color-scheme/i.test(text) && !/prefers-color-scheme/i.test(media)) return;
+        source = { text, media };
+        __dictInlineSources.set(node, source);
+    }
+    if (source.text) {
+        const text = rewriteDictScheme(source.text, theme);
+        if (node.textContent !== text) node.textContent = text;
+    }
+    if (source.media) {
+        const media = rewriteDictScheme(source.media, theme);
+        if (node.getAttribute('media') !== media) node.setAttribute('media', media);
+    }
+}
+
+function applyDictTreeTheme(root, theme, refresh = false) {
+    root.querySelectorAll('style,[media]').forEach(node => applyDictMediaTheme(node, theme, refresh));
+}
+
+function hostedDictCss(css, dictName, theme) {
+    return dictName === null
+        ? rewriteDictScheme(css, theme)
+        : constructDictCss(css, dictName, undefined, theme);
+}
+
+function constructDictCss(css, dictName, scopePrefix, theme) {
     if (!css) return '';
     let byScope = __dictCssCache.get(css);
     if (byScope === undefined) {
@@ -109,16 +150,16 @@ function constructDictCss(css, dictName, scopePrefix) {
         __dictCssCache.delete(css); // 命中：挪到队尾（最近使用）
     }
     __dictCssCache.set(css, byScope);
-    const key = JSON.stringify([dictName || '', scopePrefix || '']);
+    const key = JSON.stringify([dictName || '', scopePrefix || '', theme || '']);
     let out = byScope.get(key);
     if (out === undefined) {
-        out = constructDictCssUncached(css, dictName, scopePrefix);
+        out = constructDictCssUncached(rewriteDictScheme(css, theme), dictName, scopePrefix, theme);
         byScope.set(key, out);
     }
     return out;
 }
 
-function constructDictCssUncached(css, dictName, scopePrefix) {
+function constructDictCssUncached(css, dictName, scopePrefix, theme) {
     if (!css) return '';
     const prefix = scopePrefix || `[data-dictionary="${dictName}"]`;
     const parts = [];
@@ -177,7 +218,7 @@ function constructDictCssUncached(css, dictName, scopePrefix) {
             parts.push(selectorPart, ' {');
             if (isConditionalGroup) {
                 // Recurse so inner style rules get the prefix; the prelude stays raw.
-                parts.push(constructDictCssUncached(atBlockContent, dictName, scopePrefix));
+                parts.push(constructDictCssUncached(atBlockContent, dictName, scopePrefix, theme));
             } else {
                 // @font-face / @keyframes / @page: body is declarations or
                 // keyframe selectors — emit verbatim, never prefixed.
@@ -190,6 +231,13 @@ function constructDictCssUncached(css, dictName, scopePrefix) {
             const trimmed = s.trim();
             if (!trimmed) return '';
             if (trimmed.startsWith('&')) return s;
+            // html 在词典块外（扩展里甚至在 shadow root 外）。把宿主条件
+            // 折到当前词典前缀上，保留原条件的 specificity 与作用范围。
+            const host = theme && trimmed.match(/^(?:html|:root)\[data-theme\s*=\s*["']?(dark|light)["']?\]/i);
+            if (host) {
+                const condition = host[1].toLowerCase() === theme ? ':is(*,' + host[0] + ')' : ':not(*)';
+                return prefix + condition + trimmed.slice(host[0].length);
+            }
             return `${prefix} ${trimmed}`;
         });
         parts.push(selectors.join(', '), ' {');
@@ -230,7 +278,7 @@ function constructDictCssUncached(css, dictName, scopePrefix) {
                 }
             }
             parts.push(properties);
-            if (nestedRules) parts.push(constructDictCssUncached(nestedRules, dictName, scopePrefix));
+            if (nestedRules) parts.push(constructDictCssUncached(nestedRules, dictName, scopePrefix, theme));
         } else {
             parts.push(blockContent);
         }

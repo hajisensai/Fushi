@@ -70,6 +70,12 @@ SrsFieldInfo srsFieldInfoOf(FushiFieldRole role) => switch (role) {
     example: 'たべる',
     suggestedSize: SrsVisualSize.small,
   ),
+  FushiFieldRole.ipa => SrsFieldInfo(
+    role: role,
+    aiDescription: 'dictionary pronunciation in IPA',
+    example: '[ˈdɪkʃənəri]',
+    suggestedSize: SrsVisualSize.small,
+  ),
   FushiFieldRole.termAudio => SrsFieldInfo(
     role: role,
     aiDescription: 'headword audio',
@@ -183,6 +189,7 @@ String? srsKnownFieldLabel(
   FushiFieldRole.term => t.srs_field_info_expression_name,
   FushiFieldRole.termFurigana => t.srs_field_info_expression_furigana_name,
   FushiFieldRole.termReading => t.srs_field_info_expression_reading_name,
+  FushiFieldRole.ipa => t.srs_field_info_ipa_name,
   FushiFieldRole.termAudio => t.srs_field_info_expression_audio_name,
   FushiFieldRole.lookupSelection => t.srs_field_info_selection_text_name,
   FushiFieldRole.mainDefinition => t.srs_field_info_main_definition_name,
@@ -215,6 +222,7 @@ String? srsKnownFieldDescription(
   FushiFieldRole.term => t.srs_field_info_expression_desc,
   FushiFieldRole.termFurigana => t.srs_field_info_expression_furigana_desc,
   FushiFieldRole.termReading => t.srs_field_info_expression_reading_desc,
+  FushiFieldRole.ipa => t.srs_field_info_ipa_desc,
   FushiFieldRole.termAudio => t.srs_field_info_expression_audio_desc,
   FushiFieldRole.lookupSelection => t.srs_field_info_selection_text_desc,
   FushiFieldRole.mainDefinition => t.srs_field_info_main_definition_desc,

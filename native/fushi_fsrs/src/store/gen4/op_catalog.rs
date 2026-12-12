@@ -231,6 +231,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("rotate"),
     op("location_sealed"),
     op("location_seal"),
+    op("location_rename"),
     op("digest"),
     // 移除位置（G8-7c，`cmd/sync.rs` `location_forget`；新代才有的命令）
     op("location_forget"),

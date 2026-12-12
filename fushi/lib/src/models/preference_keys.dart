@@ -1043,6 +1043,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'video_mining_audio_source',
   'video_mining_clip_format',
   'video_mining_image_mode',
+  'video_mining_screenshot_subtitles',
   'video_mining_still_format',
   'video_mpv_config',
   'video_mpv_shader_dir',

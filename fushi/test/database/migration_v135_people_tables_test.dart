@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v135：作品图谱 L5 的三张表（docs/specs/2026-10-24-cross-media-links.md §5 / §6）——
 /// `game_voice_casts`（设备本地缓存，无外键）、`person_identity_bridges`、
 /// `adaptation_progress_anchors`。迁移只建表、重跑幂等；manual 桥两端按字典序规范化；
@@ -23,9 +25,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('people_v135');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags();
-    await db.close();
+    createV182File(path);
 
     sqlite.Database raw = sqlite.sqlite3.open(path);
     for (final String t in tables) {
@@ -34,10 +34,7 @@ void main() {
     raw.execute('PRAGMA user_version = 134');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.upsertGameVoiceCast(
       GameVoiceCastsCompanion.insert(
         gameId: 'g',
@@ -51,7 +48,7 @@ void main() {
     raw = sqlite.sqlite3.open(path);
     expect(
       raw.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     for (final String t in tables) {
       expect(tableExists(raw, t), isTrue, reason: t);

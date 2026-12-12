@@ -617,6 +617,13 @@ enum ShortcutSurface {
     ShortcutSurface.srsReview => const <ScopeLayer>[
       ScopeLayer(ShortcutScope.srsReview),
       _universal,
+      // 复习媒体菜单由卡面自身按指针位置触发，不能等事件冒泡到 app 根。
+      // ContextMenuTrigger 只查本页的 resolvedLayers，键盘和手柄仍按原来的顺序分派。
+      ScopeLayer(
+        ShortcutScope.global,
+        only: <ShortcutAction>{ShortcutAction.globalContextMenu},
+        channels: <ShortcutChannel>{ShortcutChannel.mouse},
+      ),
       _dictionaryPopupOverlay,
     ],
     ShortcutSurface.controllerLookup => const <ScopeLayer>[

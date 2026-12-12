@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Comprimi testo originale",
   "popup_source_text_expand": "Espandi testo originale",
   "popup_wheel_speed": "Velocità di scorrimento popup",
-  "popup_wheel_speed_hint": "Velocità di scorrimento con la rotella del mouse per il popup del dizionario (si applica anche all'estensione browser)."
+  "popup_wheel_speed_hint": "Velocità di scorrimento con la rotella del mouse per il popup del dizionario (si applica anche all'estensione browser).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

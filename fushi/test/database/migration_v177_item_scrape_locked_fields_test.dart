@@ -4,6 +4,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v177：`item_scrape_meta.locked_fields`——条目资料的字段锁（书的简介手填后条目
 /// 刮削不再覆盖，BUG-5111）。纯加列，存量 NULL = 无锁；按列存在性守卫，重跑幂等。
 void main() {
@@ -17,12 +19,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
+    createV182File(path);
 
     // 退回 v176 的样子：没有 locked_fields 列，有一行存量刮削资料。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -36,7 +33,7 @@ void main() {
     expect(hasColumn(raw, 'item_scrape_meta', 'locked_fields'), isFalse);
     raw.dispose();
 
-    FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
+    FushiDatabase migrated = openThroughV182(path);
     ItemScrapeMetaRow row = (await migrated.getItemScrapeMeta(
       MediaKind.epub,
       'b1',

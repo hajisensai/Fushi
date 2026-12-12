@@ -2,10 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/ai/ai_provider_config.dart' show AiWireProtocol;
-import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/ops/ctl_settings_routes.dart' show profileWriteUndo;
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 设置域其余路由：Profile、统计、快捷键、模块排序、设置记录列表、AI 提供商、
@@ -87,7 +86,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     params: const <OpParam>[
       OpParam.string('name', description: 'Profile name.', required: true),
     ],
-    undo: _createdProfileUndo(kit, switchesActive: true),
+    undo: profileWriteUndo(kit.context),
   ),
   OpDescription(
     id: 'settings.profile.import',
@@ -113,7 +112,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
         description: 'User approved overwriting an existing profile.',
       ),
     ],
-    undo: _profileImportUndo(kit),
+    undo: profileWriteUndo(kit.context),
   ),
   OpDescription(
     id: 'settings.profile.activate',
@@ -175,7 +174,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
       _profileRef,
       OpParam.string('name', description: 'Name of the copy.', required: true),
     ],
-    undo: _createdProfileUndo(kit, switchesActive: false),
+    undo: profileWriteUndo(kit.context),
   ),
   const OpDescription(
     id: 'settings.profile.delete',
@@ -278,10 +277,6 @@ class _ProfileList {
   final Object? activeId;
   final List<Map<Object?, Object?>> rows;
 
-  Set<String> get ids => <String>{
-    for (final Map<Object?, Object?> row in rows) '${row['id']}',
-  };
-
   /// 与路由同一口径：整数优先按 id，其次唯一名字。
   Map<Object?, Object?> resolve(String ref) {
     for (final Map<Object?, Object?> row in rows) {
@@ -311,141 +306,6 @@ Object? _resultProfileId(Object? result) =>
     result is Map && result['profile'] is Map
     ? (result['profile'] as Map)['id']
     : null;
-
-/// 新建 / 复制出来的 Profile 的撤销：删掉它（新建会切过去，先切回原来的）。
-/// 结果里的 id 执行前就存在（复制没真建出来）时拒绝撤销，绝不删原 Profile。
-OpUndo _createdProfileUndo(OpDescribeKit kit, {required bool switchesActive}) =>
-    OpUndo(
-      capture: (CtlCall call) async {
-        final _ProfileList list = await _profiles(kit);
-        return <String, Object?>{
-          'activeId': list.activeId,
-          'ids': list.ids.toList(),
-        };
-      },
-      record: (CtlCall call, Map<String, Object?> before, Object? result) {
-        final Object? created = _resultProfileId(result);
-        final bool isNew =
-            created != null &&
-            !((before['ids'] as List?) ?? const <Object?>[]).contains(
-              '$created',
-            );
-        return OpUndoRecord(
-          payload: <String, Object?>{
-            'id': isNew ? '$created' : null,
-            'activeId': switchesActive ? before['activeId'] : null,
-          },
-          after: created == null ? null : 'profile $created',
-        );
-      },
-      revert: (Map<String, Object?> payload) => _guardUndo(() async {
-        final Object? id = payload['id'];
-        if (id == null) return const OpUndoOutcome.failed('这次没有建出新 Profile');
-        final _ProfileList list = await _profiles(kit);
-        if (!list.ids.contains(id)) {
-          return const OpUndoOutcome.superseded('Profile 已被删除');
-        }
-        final Object? previous = payload['activeId'];
-        if (previous != null &&
-            '$previous' != '$id' &&
-            list.ids.contains('$previous')) {
-          await kit.callRoute(
-            'POST',
-            '/api/admin/profiles/:id/activate',
-            params: <String, String>{'id': '$previous'},
-          );
-        }
-        await kit.callRoute(
-          'DELETE',
-          '/api/admin/profiles/:id',
-          params: <String, String>{'id': '$id'},
-          body: const <String, Object?>{'confirm': true},
-        );
-        return const OpUndoOutcome.done();
-      }),
-    );
-
-/// 导入 Profile 的撤销：新建的删掉；覆盖的执行前先经导出路由抓一份原内容，撤销时
-/// 再经导入路由覆盖回去（与配置管理页导出 / 导入同一对方法）。
-OpUndo _profileImportUndo(OpDescribeKit kit) => OpUndo(
-  capture: (CtlCall call) async {
-    final _ProfileList list = await _profiles(kit);
-    final Object? into = call.body['into'];
-    String? targetId;
-    String? content;
-    if (into != null) {
-      targetId = '${list.resolve('$into')['id']}';
-      final Directory dir = await createScratchTemp('fushi_ai_undo_');
-      try {
-        final String path = p.join(dir.path, 'profile.json');
-        await kit.callRoute(
-          'POST',
-          '/api/admin/profiles/:id/export',
-          params: <String, String>{'id': targetId},
-          body: <String, Object?>{'path': path},
-        );
-        content = await File(path).readAsString();
-      } finally {
-        await dir.delete(recursive: true);
-      }
-    }
-    return <String, Object?>{
-      'ids': list.ids.toList(),
-      'targetId': targetId,
-      'content': content,
-    };
-  },
-  record: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Object? written = _resultProfileId(result);
-    return OpUndoRecord(
-      payload: <String, Object?>{
-        'writtenId': written == null ? null : '$written',
-        'ids': before['ids'],
-        'targetId': before['targetId'],
-        'content': before['content'],
-      },
-      after: written == null ? null : 'profile $written',
-    );
-  },
-  revert: (Map<String, Object?> payload) => _guardUndo(() async {
-    final Object? targetId = payload['targetId'];
-    final Object? content = payload['content'];
-    if (targetId != null && content is String) {
-      final Directory dir = await createScratchTemp('fushi_ai_undo_');
-      try {
-        final String path = p.join(dir.path, 'profile.json');
-        await File(path).writeAsString(content);
-        await kit.callRoute(
-          'POST',
-          '/api/admin/profiles/import',
-          body: <String, Object?>{
-            'path': path,
-            'into': '$targetId',
-            'confirm': true,
-          },
-        );
-      } finally {
-        await dir.delete(recursive: true);
-      }
-      return const OpUndoOutcome.done();
-    }
-    final Object? written = payload['writtenId'];
-    final List<Object?> before = (payload['ids'] as List?) ?? const <Object?>[];
-    if (written == null || before.contains(written)) {
-      return const OpUndoOutcome.failed('这次没有建出新 Profile');
-    }
-    if (!(await _profiles(kit)).ids.contains(written)) {
-      return const OpUndoOutcome.superseded('Profile 已被删除');
-    }
-    await kit.callRoute(
-      'DELETE',
-      '/api/admin/profiles/:id',
-      params: <String, String>{'id': '$written'},
-      body: const <String, Object?>{'confirm': true},
-    );
-    return const OpUndoOutcome.done();
-  }),
-);
 
 /// 绑定表（`GET /api/admin/profiles/bindings` 同形）里 [params] 指的那一行的 profileId。
 Object? _bindingOf(Object? listed, Map<String, String> params) {

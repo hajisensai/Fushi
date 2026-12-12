@@ -254,6 +254,44 @@ void main() {
       )
       .onPressed;
 
+  testWidgets('云端转录独立指派，配置后显示计费提示，免本地模型和分段', (WidgetTester tester) async {
+    tester.view
+      ..physicalSize = const Size(900, 1400)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final _PerLanguageAsr asr = _PerLanguageAsr();
+    await asr.japanese.close();
+    settings.provider = testProvider();
+    final AppVideoSubtitleService service = buildService(asrModelPort: asr);
+    await pumpSheet(tester, service, _FakePrefs());
+    const ValueKey<String> cloud = ValueKey<String>('video-subtitle-cloud');
+    expect(startPressed(tester), isNull);
+    await tester.tap(find.byKey(cloud));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.audiobook_transcribe_engine_cloud_unset),
+      findsOneWidget,
+    );
+    expect(startPressed(tester), isNull);
+    expect(find.text(t.video_subtitle_ai_segmenter_label), findsNothing);
+    final AiProviderConfig provider = testProvider();
+    settings.cloudTranscriptionProvider = provider;
+    await tester.tap(
+      find.byKey(const ValueKey<String>('video-subtitle-cloud-settings')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        t.audiobook_transcribe_engine_cloud_hint(name: provider.displayName),
+      ),
+      findsOneWidget,
+    );
+    expect(startPressed(tester), isNotNull);
+    await tester.tap(find.byKey(cloud));
+    await tester.pumpAndSettle();
+    expect(startPressed(tester), isNull);
+  });
+
   testWidgets('重开弹层接回进行中的模型下载：显示进度、下载钮不再可点（不另起写者）', (
     WidgetTester tester,
   ) async {

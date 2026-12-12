@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "ย่อข้อความต้นฉบับ",
   "popup_source_text_expand": "ขยายข้อความต้นฉบับ",
   "popup_wheel_speed": "ความเร็วเลื่อนป๊อปอัป",
-  "popup_wheel_speed_hint": "ความเร็วเลื่อนล้อเมาส์สำหรับป๊อปอัปพจนานุกรม (ใช้กับส่วนขยายเบราว์เซอร์ด้วย)"
+  "popup_wheel_speed_hint": "ความเร็วเลื่อนล้อเมาส์สำหรับป๊อปอัปพจนานุกรม (ใช้กับส่วนขยายเบราว์เซอร์ด้วย)",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

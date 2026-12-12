@@ -47,6 +47,7 @@ const List<(String, String)> kDataRoutes = <(String, String)>[
   ('GET', 'srs/notes/n1'),
   ('GET', 'srs/stats'),
   ('GET', 'srs/conflicts'),
+  ('POST', 'srs/conflicts/pending/resolve'),
   ('POST', 'srs/conflicts/held/c1/delete'),
   ('POST', 'srs/conflicts/held/c1/keep'),
   ('POST', 'srs/conflicts/fields/resolve'),
@@ -252,7 +253,11 @@ void main() {
       (code, body) = await request(
         method,
         path,
-        body: method == 'POST' ? const <String, Object?>{} : null,
+        body: path == 'srs/conflicts/pending/resolve'
+            ? const <String, Object?>{'decision': 'keep', 'all': true}
+            : method == 'POST'
+            ? const <String, Object?>{}
+            : null,
       );
       expect(code, 409, reason: '$method $path');
       expect(body['reason'], 'profile_required', reason: '$method $path');
@@ -507,6 +512,13 @@ void main() {
       expect(await ctl(<String>['srs', 'not-duplicate', rainA, rainB]), 0);
       expect(await store(kJa).duplicateNoteGroups(), isEmpty);
 
+      expect(await ctl(<String>['srs', 'pending-resolve', 'delete']), 64);
+      expect(await ctl(<String>['srs', 'pending-resolve', 'keep', '--all']), 0);
+      expect(
+        await ctl(<String>['srs', 'pending-resolve', 'delete', '--note', fish]),
+        0,
+      );
+      expect((await store(kJa).note(fish))!.deletedAt, isNull);
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1']), 64);
       expect('$err', contains('--yes'));
       expect(await ctl(<String>['srs', 'conflict-keep', 'c1', '--yes']), 1);
@@ -535,6 +547,11 @@ void main() {
 
   group('AI 操作目录', () {
     const List<String> kDataOps = <String>[
+      'server.srs.conflict.pending.resolve',
+      'server.srs.model.templates',
+      'server.srs.model.styling',
+      'server.srs.model.templates.update',
+      'server.srs.model.styling.update',
       'server.srs.retained.status',
       'server.srs.retained.delete',
       'server.srs.decks.list',

@@ -1876,7 +1876,7 @@ base class FushiDatabase extends _$FushiDatabase
 
   /// v97：把 v52 / v57 / v87 / v88 四级台阶里「加列 / 改列名」的幂等语句重放一次，
   /// 补齐漂移库（版本号先于这些台阶被写高的库）。每条都先查 `_columnExists`，
-  /// 正常库全部 no-op。语句与原台阶逐字相同，避免两处定义出现分叉。
+  /// 正常库全部 no-op。只改当时存在的列，后续台阶各自补齐新增列。
   Future<void> _replayColumnStepsForDriftedSchema(Migrator m) async {
     // v52：合集级音轨 / 调轴记忆。
     if (await _tableExists('media_collections')) {
@@ -1911,42 +1911,20 @@ base class FushiDatabase extends _$FushiDatabase
         !await _columnExists('galgames', 'language')) {
       await m.addColumn(galgames, galgames.language);
     }
-    // v57：墓碑表 removed_at → deleted_at（表重建，FK OFF/ON 夹住，与 v57 同款）。
-    final bool renameCollection =
-        await _tableExists('collection_member_tombstones') &&
-        await _columnExists('collection_member_tombstones', 'removed_at') &&
-        !await _columnExists('collection_member_tombstones', 'deleted_at');
-    final bool renameTag =
-        await _tableExists('book_tag_membership_tombstones') &&
-        await _columnExists('book_tag_membership_tombstones', 'removed_at') &&
-        !await _columnExists('book_tag_membership_tombstones', 'deleted_at');
-    if (renameCollection || renameTag) {
-      await customStatement('PRAGMA foreign_keys = OFF');
-      try {
-        if (renameCollection) {
-          await m.alterTable(
-            TableMigration(
-              collectionMemberTombstones,
-              columnTransformer: {
-                collectionMemberTombstones.deletedAt:
-                    const CustomExpression<int>('removed_at'),
-              },
-            ),
-          );
-        }
-        if (renameTag) {
-          await m.alterTable(
-            TableMigration(
-              bookTagMembershipTombstones,
-              columnTransformer: {
-                bookTagMembershipTombstones.deletedAt:
-                    const CustomExpression<int>('removed_at'),
-              },
-            ),
-          );
-        }
-      } finally {
-        await customStatement('PRAGMA foreign_keys = ON');
+    // BUG-6129：v57 的两张墓碑表只需改列名。按当前表定义重建会尝试从旧库
+    // 读取 v124、v126、v186 才增加的列，并丢掉另一条迁移史的扩展列。
+    // SQLite 原位改名会更新关联索引，保留约束与额外列，无需改动外键开关。
+    for (final String table in const <String>[
+      'collection_member_tombstones',
+      'book_tag_membership_tombstones',
+    ]) {
+      // 两列并存时沿用既有 deleted_at，不能让过期的旧列覆盖新值。
+      if (await _tableExists(table) &&
+          await _columnExists(table, 'removed_at') &&
+          !await _columnExists(table, 'deleted_at')) {
+        await customStatement(
+          'ALTER TABLE $table RENAME COLUMN removed_at TO deleted_at',
+        );
       }
     }
   }
@@ -4291,9 +4269,8 @@ base class FushiDatabase extends _$FushiDatabase
       if (due(186)) {
         // v186：collection_member_tombstones.auto_pruned——合集级删除哨兵是存量清理删的
         // 「没人动过的媒体服务器剧名合集」（BUG-5601），视频库临时分组不被它挡下。纯加
-        // 列、存量 0（全是用户 / 整理器删的）。按列存在性守卫：同一趟阶梯里更早的台阶
-        // 按当前表定义重建过这张表（removed_at → deleted_at 的 alterTable）时已带着这一
-        // 列。清理本身不在迁移里做（要读多张表、写同步墓碑，见
+        // 列、存量 0（全是用户 / 整理器删的）。按列存在性守卫，重复升级时保留已有值。
+        // 清理本身不在迁移里做（要读多张表、写同步墓碑，见
         // pruneUnusedRemoteSeriesCollections）。
         if (!await _columnExists(
           'collection_member_tombstones',

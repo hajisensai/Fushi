@@ -993,6 +993,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     ];
     await _studyClock.whilePaused(
       () => runAudiobookSubtitleExport(
+        editorContext: context,
         cues: cues,
         audioPaths: audioPaths,
         title: _session.book?.title ?? '',
@@ -1076,6 +1077,19 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 .lyricsControlLayoutFor(compact: !wide)
                 .itemsIn(LyricsControlSlot.overflow))
           ?_lyricsControlMenuAction(item, ctrl, menuAnchor, wide: wide),
+      if (ctrl != null && ctrl.totalDuration > Duration.zero)
+        ReaderHeaderAction(
+          icon: FushiIcons.schedule,
+          label: t.audiobook_jump_time,
+          onPressed: () => unawaited(showAudiobookTimeJump(context, ctrl)),
+        ),
+      if (ctrl != null &&
+          (ctrl.allBookCuesSnapshot.isNotEmpty || ctrl.chapterCueCount > 0))
+        ReaderHeaderAction(
+          icon: FushiIcons.subtitles,
+          label: t.video_subtitle_list,
+          onPressed: () => unawaited(showAudiobookCueList(context, ctrl)),
+        ),
       // 「跳转记录」是布局里的一颗歌词按钮（[LyricsControlItem.jumpHistory]，出厂
       // 在「更多」），不再另外追加，免得 ⋯ 里出现两条。
       for (final ReaderControlItem item in lyricsOverlayMenuItems(
