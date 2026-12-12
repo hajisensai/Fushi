@@ -116,8 +116,13 @@ private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
 /// file://) so the host document and its popup.html iframes share ONE origin
 /// (the host scripts the iframes' chrome.webview bridge) without any
 /// file-access preference.
+///
+/// Content-Type comes from Dart's per-file manifest sent with "prepare"
+/// (fushi/lib/src/lookup/overlay_resource_reply.dart popupAssetContentTypes);
+/// nothing is guessed from the file name here. A file Dart did not list is 404.
 final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
   var assetsDir: String = ""
+  var assetContentTypes: [String: String] = [:]
 
   func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
     guard let url = urlSchemeTask.request.url else {
@@ -128,7 +133,8 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     let relative = url.path.hasPrefix("/") ? String(url.path.dropFirst()) : url.path
     let file = root.appendingPathComponent(relative).standardizedFileURL
     // Never serve outside the assets folder (the URL is page-controlled).
-    guard file.path.hasPrefix(root.path),
+    guard file.path.hasPrefix(root.path + "/"),
+          let contentType = assetContentTypes[String(file.path.dropFirst(root.path.count + 1))],
           let data = FileManager.default.contents(atPath: file.path)
     else {
       urlSchemeTask.didReceive(
@@ -137,7 +143,7 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
       return
     }
     let headers = [
-      "Content-Type": GlobalLookupAssetSchemeHandler.contentType(forExtension: file.pathExtension),
+      "Content-Type": contentType,
       "Content-Length": String(data.count),
       "Access-Control-Allow-Origin": "*",
     ]
@@ -148,36 +154,17 @@ final class GlobalLookupAssetSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
-
-  static func contentType(forExtension ext: String) -> String {
-    switch ext.lowercased() {
-    case "html", "htm": return "text/html; charset=utf-8"
-    case "js", "mjs": return "text/javascript; charset=utf-8"
-    case "css": return "text/css; charset=utf-8"
-    case "json": return "application/json; charset=utf-8"
-    case "png": return "image/png"
-    case "jpg", "jpeg": return "image/jpeg"
-    case "gif": return "image/gif"
-    case "webp": return "image/webp"
-    case "svg": return "image/svg+xml"
-    case "woff": return "font/woff"
-    case "woff2": return "font/woff2"
-    case "ttf": return "font/ttf"
-    case "otf": return "font/otf"
-    case "mp3": return "audio/mpeg"
-    case "ogg", "oga": return "audio/ogg"
-    case "wav": return "audio/wav"
-    default: return "application/octet-stream"
-    }
-  }
 }
 
 /// image:// (gaiji / <img>) and dictmedia:// (dictionary <link> stylesheets +
 /// their fonts) — routed to the main Dart engine over the channel's reverse
 /// `getMedia` call, exactly like the Windows WebResourceRequested handler.
-/// Content-Type mirrors global_lookup_window.cpp MediaContentTypeHeader.
+/// Dart answers with the bytes AND their Content-Type (the in-app
+/// DictionaryMediaRequest.contentType); nothing is guessed from the URL.
 final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
-  typealias Resolver = (_ url: String, _ respond: @escaping (Data?) -> Void) -> Void
+  typealias Resolver = (
+    _ url: String, _ respond: @escaping (_ data: Data?, _ contentType: String?) -> Void
+  ) -> Void
   var resolver: Resolver?
   private var live = Set<ObjectIdentifier>()
 
@@ -188,20 +175,23 @@ final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
     }
     let id = ObjectIdentifier(urlSchemeTask)
     live.insert(id)
-    let contentType = GlobalLookupMediaSchemeHandler.contentType(for: url)
-    resolver(url.absoluteString) { [weak self] data in
+    resolver(url.absoluteString) { [weak self] data, contentType in
       guard let self = self, self.live.contains(id) else { return }
       self.live.remove(id)
       let bytes = data ?? Data()
-      let status = bytes.isEmpty ? 404 : 200
-      let headers = [
-        "Content-Type": contentType,
-        "Content-Length": String(bytes.count),
+      let type = contentType ?? ""
+      let found = !bytes.isEmpty && !type.isEmpty
+      var headers = [
+        "Content-Length": String(found ? bytes.count : 0),
         "Access-Control-Allow-Origin": "*",
       ]
+      if found {
+        headers["Content-Type"] = type
+      }
       urlSchemeTask.didReceive(
-        HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!)
-      if !bytes.isEmpty {
+        HTTPURLResponse(
+          url: url, statusCode: found ? 200 : 404, httpVersion: "HTTP/1.1", headerFields: headers)!)
+      if found {
         urlSchemeTask.didReceive(bytes)
       }
       urlSchemeTask.didFinish()
@@ -210,25 +200,6 @@ final class GlobalLookupMediaSchemeHandler: NSObject, WKURLSchemeHandler {
 
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
     live.remove(ObjectIdentifier(urlSchemeTask))
-  }
-
-  static func contentType(for url: URL) -> String {
-    if url.scheme?.lowercased() == "dictmedia" {
-      return "text/css"
-    }
-    let ext = (url.path as NSString).pathExtension
-    switch ext.lowercased() {
-    case "png": return "image/png"
-    case "jpg", "jpeg": return "image/jpeg"
-    case "gif": return "image/gif"
-    case "webp": return "image/webp"
-    case "svg": return "image/svg+xml"
-    // BUG-6136: sandboxed dictionary scripts load their own .js / .css from
-    // the hierarchical image://dict/<dict>/<path> resource root.
-    case "js", "mjs": return "text/javascript"
-    case "css": return "text/css"
-    default: return "application/octet-stream"
-    }
   }
 }
 
@@ -300,11 +271,16 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         respond(nil)
         return
       }
+      // Dart answers {data: Uint8List, contentType: String} or nil
+      // (fushi/lib/src/lookup/overlay_resource_reply.dart OverlayResourceReply).
       self.channel.invokeMethod("getMedia", arguments: ["url": url]) { reply in
-        if let typed = reply as? FlutterStandardTypedData {
-          respond(typed.data)
+        if let map = reply as? [String: Any],
+           let typed = map["data"] as? FlutterStandardTypedData,
+           let contentType = map["contentType"] as? String
+        {
+          respond(typed.data, contentType)
         } else {
-          respond(nil)
+          respond(nil, nil)
         }
       }
     }
@@ -336,6 +312,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     case "prepare":
       assetsDir = args["assetsDir"] as? String ?? ""
       assetHandler.assetsDir = assetsDir
+      assetHandler.assetContentTypes = args["assetContentTypes"] as? [String: String] ?? [:]
       result(nil)
     case "prewarmWebView":
       prewarm(width: intArg(args, "width", 420), height: intArg(args, "height", 600))

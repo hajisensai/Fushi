@@ -52,14 +52,22 @@ class GlobalLookupWindow {
     int64_t lookup_epoch = 0;
   };
 
-  // Resolves the bytes for a custom-scheme resource request (image://...).
+  // Dart's answer for one intercepted resource: the bytes AND the Content-Type
+  // Dart picked (review-overlay-mime-single-source: the type has ONE source,
+  // fushi/lib/src/lookup/overlay_resource_reply.dart; native never guesses it
+  // from the URL). Empty bytes or an empty type -> 404.
+  struct MediaReply {
+    std::vector<uint8_t> bytes;
+    std::string content_type;
+  };
+  // Resolves a custom-scheme resource request (image://...).
   // Asynchronous on purpose: the bytes come from the main Dart engine over a
   // MethodChannel whose reply is delivered on the platform thread, so blocking
   // here would deadlock the message loop. The window hands the resolver a
   // |respond| continuation that completes the WebView2 deferral once Dart
-  // replies (empty bytes -> 404).
+  // replies.
   using MediaResolver = std::function<void(
-      const std::string& url, std::function<void(std::vector<uint8_t>)> respond)>;
+      const std::string& url, std::function<void(MediaReply)> respond)>;
   // Receives raw JSON sent by popup JS via window.chrome.webview.postMessage.
   using MessageCallback =
       std::function<void(const std::string& json, const RouteContext& route)>;

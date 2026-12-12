@@ -339,15 +339,6 @@ bool ScriptResultIsTrue(HRESULT error_code, LPCWSTR result_json) {
          std::wstring(result_json) == L"true";
 }
 
-// Picks the HTTP Content-Type header for a resolved custom-scheme resource,
-// mirroring the in-app dictionary_webview_media.dart logic so the app-external
-// overlay serves the SAME content-type the in-app InAppWebView does:
-//   - dictmedia:// (dictionary <link> stylesheets) -> text/css (matches the
-//     in-app dictmedia branch which hardcodes text/css).
-//   - image:// and everything else -> by file extension (png/jpg/gif/webp/svg),
-//     defaulting to application/octet-stream.
-// The page only references dictmedia:// for the dictionary's own <link>
-// stylesheets, so text/css is the faithful type; image:// covers gaiji/<img>.
 // 大结果词条的取回地址（Dart `GlobalLookupEntriesStore.urlPrefix`，两处字面量由
 // fushi/test/lookup/global_lookup_entries_fetch_test.dart 钉成一致）。卡片 iframe 的
 // 文档在 https://hibiki.popup，这是跨源 fetch：响应必须带
@@ -359,40 +350,17 @@ bool IsGlobalLookupEntriesUrl(const std::string& url) {
   return url.rfind(kGlobalLookupEntriesUrlPrefix, 0) == 0;
 }
 
-std::wstring MediaContentTypeHeader(const std::string& url) {
+// Response headers for an intercepted resource. The Content-Type is whatever
+// Dart sent with the bytes (review-overlay-mime-single-source); this side only
+// adds the transport policy of the entries url (cross-origin fetch from the
+// card iframe, one-shot bytes never cached).
+std::wstring MediaResponseHeaders(const std::string& url,
+                                  const std::string& content_type) {
+  std::wstring headers = L"Content-Type: " + Utf8ToWide(content_type);
   if (IsGlobalLookupEntriesUrl(url)) {
-    return L"Content-Type: application/json; charset=utf-8\r\n"
-           L"Access-Control-Allow-Origin: *\r\n"
-           L"Cache-Control: no-store";
+    headers += L"\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store";
   }
-  const bool is_dictmedia = url.rfind("dictmedia://", 0) == 0;
-  if (is_dictmedia) {
-    return L"Content-Type: text/css";
-  }
-  // Extension is taken from the part before any '?' query.
-  std::string path = url;
-  size_t q = path.find('?');
-  if (q != std::string::npos) {
-    path = path.substr(0, q);
-  }
-  size_t dot = path.find_last_of('.');
-  std::string ext;
-  if (dot != std::string::npos) {
-    ext = path.substr(dot + 1);
-    for (char& c : ext) {
-      c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
-    }
-  }
-  if (ext == "png") return L"Content-Type: image/png";
-  if (ext == "jpg" || ext == "jpeg") return L"Content-Type: image/jpeg";
-  if (ext == "gif") return L"Content-Type: image/gif";
-  if (ext == "webp") return L"Content-Type: image/webp";
-  if (ext == "svg") return L"Content-Type: image/svg+xml";
-  // BUG-6136: dictionary scripts in the sandbox load their own .js (and
-  // relative .css) from the hierarchical image://dict/<dict>/<path> root.
-  if (ext == "js" || ext == "mjs") return L"Content-Type: text/javascript";
-  if (ext == "css") return L"Content-Type: text/css";
-  return L"Content-Type: application/octet-stream";
+  return headers;
 }
 
 }  // namespace
@@ -3602,22 +3570,22 @@ void GlobalLookupWindow::ConfigureWebView() {
             // the response here is safe.
             wil::com_ptr<ICoreWebView2WebResourceRequestedEventArgs> args_keep =
                 args;
-            // Content-Type is derived from the URL (scheme/extension) so the
-            // overlay serves the SAME type the in-app InAppWebView does — CSS
-            // for dictmedia://, image/* by extension for image:// (a hardcoded
-            // image/png would make WebView2 reject the dictionary stylesheet).
-            std::wstring content_type = MediaContentTypeHeader(url);
+            // Bytes AND Content-Type both come from Dart (the in-app
+            // DictionaryMediaRequest.contentType), never guessed from the URL.
             media_resolver_(
-                url, [this, deferral, args_keep, content_type](
-                         std::vector<uint8_t> bytes) {
+                url, [this, deferral, args_keep, url](MediaReply reply) {
+                  const bool found =
+                      !reply.bytes.empty() && !reply.content_type.empty();
                   wil::com_ptr<IStream> stream = SHCreateMemStream(
-                      bytes.empty() ? nullptr : bytes.data(),
-                      static_cast<UINT>(bytes.size()));
+                      found ? reply.bytes.data() : nullptr,
+                      found ? static_cast<UINT>(reply.bytes.size()) : 0);
+                  const std::wstring headers =
+                      found ? MediaResponseHeaders(url, reply.content_type)
+                            : std::wstring();
                   wil::com_ptr<ICoreWebView2WebResourceResponse> resp;
                   env_->CreateWebResourceResponse(
-                      stream.get(), bytes.empty() ? 404 : 200,
-                      bytes.empty() ? L"Not Found" : L"OK",
-                      content_type.c_str(), &resp);
+                      stream.get(), found ? 200 : 404,
+                      found ? L"OK" : L"Not Found", headers.c_str(), &resp);
                   args_keep->put_Response(resp.get());
                   deferral->Complete();
                 });

@@ -38,6 +38,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart'
     show linuxSessionIsX11;
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -543,7 +544,10 @@ class GlobalLookupController {
   Future<void> _startOverlay(AppModel appModel) async {
     final String assetsDir = _popupAssetsDir();
     glog('start: assetsDir=$assetsDir');
-    await GlobalLookupChannel.prepare(assetsDir);
+    await GlobalLookupChannel.prepare(
+      assetsDir,
+      await popupAssetContentTypes(assetsDir),
+    );
     GlobalLookupChannel.setHandlers(
       onGetMedia: _resolveMedia,
       onJsMessage: _onJsMessage,
@@ -2234,26 +2238,34 @@ class GlobalLookupController {
   /// `dictmedia://<encoded-path>?dictionary=..` (dictionary <link> stylesheets
   /// and their relative font/bg resources). The two schemes carry the media
   /// path in different positions, so parsing is scheme-aware (see
-  /// [resolveGlobalLookupMedia]). The Content-Type is derived natively from the
-  /// URL (see global_lookup_window.cpp MediaContentTypeHeader); this side only
-  /// supplies the bytes (monochrome SVGs recoloured to the URL's `ink`, the
-  /// same [DictionaryMediaRequest.finish] exit the in-app WebView uses).
-  Future<Uint8List> _resolveMedia(String url) async {
+  /// [resolveGlobalLookupMedia]). Bytes AND Content-Type both come from here
+  /// (review-overlay-mime-single-source): the type is the in-app WebView's
+  /// [DictionaryMediaRequest.contentType], the bytes leave through the same
+  /// [DictionaryMediaRequest.finish] exit (monochrome SVGs recoloured to the
+  /// URL's `ink`). Native hosts never guess a type from the URL. Returns null
+  /// when there is nothing to serve (native answers 404).
+  Future<OverlayResourceReply?> _resolveMedia(String url) async {
     // 大结果词条的取回（同一条拦截通道，见 [GlobalLookupEntriesStore]）。地址里带宿主键，
     // 只有登记它的那个宿主的 store 认得。
     for (final GlobalLookupEntriesStore store in _entriesStores.values) {
       final Uint8List? entries = store.bytesFor(url);
-      if (entries != null) return entries;
+      if (entries != null) {
+        return OverlayResourceReply(data: entries, mime: 'application/json');
+      }
     }
     final DictionaryMediaRequest? request = resolveGlobalLookupMedia(url);
-    if (request == null) return Uint8List(0);
+    if (request == null) return null;
     // 引擎命令不包进 try：装不了词典（待装集合在这条命令里结算）不是「这张图取不到」。
     final Uint8List? bytes = await FushiDicts.mediaFile(
       request.dictionary,
       request.path,
     );
-    // 与 app 内同一个出口：单色 SVG 按 URL 上的 ink 重涂。
-    return bytes == null ? Uint8List(0) : request.finish(bytes);
+    if (bytes == null) return null;
+    // 与 app 内同一个出口：单色 SVG 按 URL 上的 ink 重涂，类型同一个 contentType。
+    return OverlayResourceReply(
+      data: request.finish(bytes),
+      mime: request.contentType,
+    );
   }
 
   bool _acceptsRoute(GlobalLookupRoute route) {
