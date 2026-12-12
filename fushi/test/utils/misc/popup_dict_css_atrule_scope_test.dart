@@ -85,7 +85,7 @@ void main() {
     // 子串都塞进缓存。这里钉的不变量没变：条件组 at-rule 必须**递归**，内部规则才
     // 会被加上作用域前缀。
     final int recurse = js.indexOf(
-      'constructDictCssUncached(atBlockContent, dictName, scopePrefix)',
+      'constructDictCssUncached(atBlockContent, dictName, scopePrefix, theme)',
       atBranch,
     );
     expect(

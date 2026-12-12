@@ -485,6 +485,8 @@ class GlobalLookupWindow {
   // 本实例正主动抢前台（自绘右键菜单）：ActivationGuardProc 只放行这一窗口期。
   bool self_activation_allowed_ = false;
   bool visible_ = false;
+  // Pins only suppress implicit dismissal for this desktop lookup.
+  bool lookup_pinned_ = false;
   bool revealed_ = false;
   bool capture_suppressed_ = false;
   bool capture_was_window_visible_ = false;

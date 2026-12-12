@@ -862,6 +862,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
 
   int _lastScrolledIndex = -1;
 
+  late ({int active, int previous, int nearest}) _cueMarker;
+
   /// 上一次的**跟随目标行**（[_followCueIndex] 的结果，非裸 `controller.currentCueIndex`，
   /// BUG-1484）。gap 里裸下标恒为 -1，用它做变化检测会把「从一段静默 seek 到另一段静默」
   /// 判成没变、列表不跟随；跟目标行比才是真的「要滚的行变了吗」。
@@ -1273,20 +1275,44 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     return offset;
   }
 
-  /// 面板「该定位到哪一行」的单一入口（BUG-1484）：跟随开启时静默 gap 回落最近一行，
-  /// 关闭时保持历史「无当前句就不定位」。高亮**不走这里**（gap 里画面没字幕，列表也不该
-  /// 有高亮行），它仍读裸 `controller.currentCueIndex`。
-  int _followCueIndex() => resolveFollowCueIndex(
-    cues: widget.controller.cues,
-    currentCueIndex: widget.controller.currentCueIndex,
-    // 音画延迟校正后的位置：与 controller 求 cue 命中同一根时间轴。
-    positionMs: widget.controller.effectiveSubtitleClockMs?.sinkMs,
-    follow: _autoScroll,
-  );
+  /// 跟随与句间弱高亮共享一次定位。首句之前可以定位第一行，但没有「上一句」。
+  /// 播放中的强高亮与粗体仍只认控制器命中的句子，不影响画面字幕。
+  /// 列表定位与空档判定使用同一条经调轴的字幕时钟。
+  int? get _cuePositionMs => widget.controller.effectiveSubtitleClockMs?.sinkMs;
+
+  ({int active, int previous, int nearest}) _readCueMarker() {
+    final List<AudioCue> cues = widget.controller.cues;
+    final int active = widget.controller.currentCueIndex;
+    final int? position = _cuePositionMs;
+    final int nearest = resolveFollowCueIndex(
+      cues: cues,
+      currentCueIndex: active,
+      positionMs: position,
+      follow: true,
+    );
+    final bool hit = active >= 0 && active < cues.length;
+    final bool afterCue =
+        !hit &&
+        nearest >= 0 &&
+        position != null &&
+        cues[nearest].endMs <= position;
+    return (
+      active: hit ? active : -1,
+      previous: afterCue ? nearest : -1,
+      nearest: nearest,
+    );
+  }
+
+  int _followCueIndex() => _autoScroll ? _cueMarker.nearest : _cueMarker.active;
+
+  bool _isPreviousRow(int rawIndex) =>
+      _cueMarker.previous >= 0 &&
+      rawIndex == _representativeRaw(_cueMarker.previous);
 
   @override
   void initState() {
     super.initState();
+    _cueMarker = _readCueMarker();
     _lastControllerCueIndex = _followCueIndex();
     _lastSubtitleCuesLoading = widget.controller.isSubtitleCuesLoading;
     // BUG-841：当前句可能落在被折叠的重复项上——追踪其**代表行** raw（列表渲染的唯一行），
@@ -1298,7 +1324,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     _retainRowKeyFor(_scrollTargetRawIndex);
     // 滚动控制器在首次 [didChangeDependencies] 里建：初始偏移要按**真实**的行形态
     // （M3E / 经典）与排版环境估算，这些只能从 context 读。
-    listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    _attachPlaybackListeners();
     _listenSearchRequests();
     // PR#1032 审查 B1：挂载即对齐水位线。Ctrl+F 在列表关着时按下，页面会先开列表再立刻 +1，
     // 而面板要到下一帧才 mount —— 那一刻 notifier 上零监听者。只靠 addListener 的边沿
@@ -1411,7 +1437,8 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   void didUpdateWidget(covariant VideoSubtitleJumpPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      listenTo(widget.controller, _onControllerChanged, slot: #controller);
+      _attachPlaybackListeners();
+      _cueMarker = _readCueMarker();
       _lastControllerCueIndex = _followCueIndex();
       _lastSubtitleCuesLoading = widget.controller.isSubtitleCuesLoading;
       _lastScrolledIndex = -1;
@@ -1489,13 +1516,45 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     return null;
   }
 
+  void _attachPlaybackListeners() {
+    listenTo(widget.controller, _onControllerChanged, slot: #controller);
+    listenTo(
+      widget.controller.positionMsListenable,
+      _onPositionChanged,
+      slot: #position,
+    );
+  }
+
+  // 在两个空档之间跳转时，控制器的命中仍是 -1，只有位置推送会到。
+  // 普通播放仍在同一空档时跳过定位，避免每帧扫描整条字幕轨。
+  void _onPositionChanged() {
+    final VideoPlayerController controller = widget.controller;
+    if (controller.currentCueIndex >= 0 || controller.cues.isEmpty) return;
+    final int? ms = _cuePositionMs;
+    final int previous = _cueMarker.previous;
+    final List<AudioCue> cues = controller.cues;
+    if (ms != null) {
+      if (previous < 0 && ms < cues.first.startMs) return;
+      if (previous >= 0 &&
+          previous < cues.length &&
+          ms >= cues[previous].endMs &&
+          (previous + 1 == cues.length || ms < cues[previous + 1].startMs)) {
+        return;
+      }
+    }
+    _onControllerChanged();
+  }
+
   void _onControllerChanged() {
     if (!mounted) return;
+    final marker = _readCueMarker();
+    final bool markerChanged = marker != _cueMarker;
+    _cueMarker = marker;
     final int currentIndex = _followCueIndex();
     final bool cuesLoading = widget.controller.isSubtitleCuesLoading;
     final bool cueChanged = currentIndex != _lastControllerCueIndex;
     final bool loadingChanged = cuesLoading != _lastSubtitleCuesLoading;
-    if (!cueChanged && !loadingChanged) return;
+    if (!markerChanged && !cueChanged && !loadingChanged) return;
     _lastControllerCueIndex = currentIndex;
     _lastSubtitleCuesLoading = cuesLoading;
     setState(() {
@@ -2462,6 +2521,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
             colorScheme: cs,
             selected: selected,
             hovered: hovered,
+            previous: _isPreviousRow(rawIndex),
             favorited: favorited,
             leading: SizedBox(
               width: _timestampColumnWidth,
@@ -3111,10 +3171,12 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       context,
       FushiMotion.medium,
     );
-    // 行平铺在面板上：闲置不画底（面板本身就是表面），只有当前句 / 悬停才出色块。
+    // 句间只保留浅色底，不显示播放标记或加粗。
     final Color hoverSurface = FushiDesignTokens.of(context).surfaces.overlay;
     final Color background = selected
         ? cs.primaryContainer
+        : _isPreviousRow(rawIndex)
+        ? cs.primaryContainer.withValues(alpha: hovered ? 0.55 : 0.32)
         : hovered
         ? hoverSurface
         : hoverSurface.withValues(alpha: 0);

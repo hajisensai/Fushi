@@ -58,6 +58,9 @@ class FakeVideoSubtitleSettings implements AppVideoSubtitleSettings {
   AiProviderConfig? provider;
 
   @override
+  AiProviderConfig? cloudTranscriptionProvider;
+
+  @override
   AiProviderConfig? get proofreadProvider => provider;
 
   @override

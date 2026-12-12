@@ -199,6 +199,8 @@ data class WidgetSnapshot(
      * pinned, see [WidgetStore.resolveProfile]); shown only when the user has more than one profile.
      */
     val profileName: String = "",
+    /** The id after resolveProfile, not the possibly stale id saved in the launcher. */
+    val profileId: Int? = null,
     val profileMulti: Boolean = false,
     /** Every profile (active first) for the per-widget profile choice; empty with a single profile. */
     val profiles: List<WidgetProfileOption> = emptyList(),
@@ -668,6 +670,7 @@ object WidgetStore {
             privacyHideDefinitions = privacy?.optBoolean("hideDefinitions", false) ?: false,
             privacyHideProfile = privacy?.optBoolean("hideProfile", false) ?: false,
             profileName = o.optJSONObject("profile")?.optString("name").orEmpty(),
+            profileId = o.optJSONObject("profile")?.intOrNull("id"),
             profiles = o.optJSONArray("profiles")?.let { a ->
                 (0 until a.length()).mapNotNull { i ->
                     a.optJSONObject(i)?.takeIf { it.has("id") }?.let {

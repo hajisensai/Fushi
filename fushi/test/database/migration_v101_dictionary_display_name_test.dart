@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v101（词典改名）：`dictionary_metadata` 加 `display_name`——用户给词典起的
 /// 显示名。真名 `name` 是主键 + 磁盘目录名 + C++ 引擎装载路径，还被每词典 CSS、
 /// 样式规则、弹窗 `data-dictionary` 选择器、词典媒体 URL、Anki
@@ -28,12 +30,9 @@ void main() {
     }
   });
 
-  /// 建一个真实的 v100 形状库：当前 schema 建满，摘掉 display_name，版本写回 100。
+  /// 建一个真实的 v100 形状库：v182 发版结构建满，摘掉 display_name，版本写回 100。
   Future<void> seedV100() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      dbPath,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(dbPath);
     await fresh.customStatement(
       'INSERT INTO dictionary_metadata (name, format_key, "order", type, '
       'metadata_json, hidden_languages_json, collapsed_languages_json, '

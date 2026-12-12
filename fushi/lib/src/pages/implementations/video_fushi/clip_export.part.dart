@@ -669,10 +669,6 @@ extension _VideoClipExport on _VideoFushiPageState {
     VideoPlayerController controller,
     Uint8List frameBytes,
   ) async {
-    final ({int width, int height})? size = await screenshotFrameSize(
-      frameBytes,
-    );
-    if (size == null || size.width <= 0 || size.height <= 0) return null;
     // 位置未知时按 0 处理：取不到当前时刻就选不出 cue，下面 cues 为空、落回裸帧。
     final int positionMs = controller.positionMs ?? 0;
     final List<ClipSubtitleCue> cues = _clipExportSubtitleCues(
@@ -682,8 +678,55 @@ extension _VideoClipExport on _VideoFushiPageState {
     );
     if (cues.isEmpty) return null;
 
-    final ClipFrameSize frame = ClipFrameSize(size.width, size.height);
+    return _composeSubtitleFrame(
+      frameBytes,
+      cues,
+      _clipExportSubtitleRenderer(),
+    );
+  }
+
+  /// 排队前分别锁定当前画面与字幕起始帧对应的主副轨、时轴和样式。
+  /// 渲染只发生在该帧被实际选作静态封面之后，回调里不再访问页面和控制器。
+  MiningStillOverlay? _snapshotMiningSubtitles(
+    VideoPlayerController controller,
+    int anchorMs,
+  ) {
+    if (!_prefs.videoMiningScreenshotSubtitles) return null;
+    final int? lookupMs =
+        _advancedMiningSessionFor(controller)?.lookupPositionMs ??
+        controller.positionMs;
+    List<ClipSubtitleCue> at(int ms) => _clipExportSubtitleCues(
+      controller: controller,
+      startMs: ms,
+      endMs: ms + 1,
+    );
+    final List<ClipSubtitleCue> anchor = at(anchorMs);
+    final List<ClipSubtitleCue> current = lookupMs == null
+        ? const <ClipSubtitleCue>[]
+        : lookupMs == anchorMs
+        ? anchor
+        : at(lookupMs);
+    if (anchor.isEmpty && current.isEmpty) return null;
     final ClipSubtitleFrameRenderer renderer = _clipExportSubtitleRenderer();
+    return (Uint8List bytes, {required bool currentFrame}) =>
+        _VideoClipExport._composeSubtitleFrame(
+          bytes,
+          currentFrame ? current : anchor,
+          renderer,
+        );
+  }
+
+  static Future<Uint8List?> _composeSubtitleFrame(
+    Uint8List frameBytes,
+    List<ClipSubtitleCue> cues,
+    ClipSubtitleFrameRenderer renderer,
+  ) async {
+    if (cues.isEmpty) return null;
+    final ({int width, int height})? size = await screenshotFrameSize(
+      frameBytes,
+    );
+    if (size == null || size.width <= 0 || size.height <= 0) return null;
+    final ClipFrameSize frame = ClipFrameSize(size.width, size.height);
     final List<Uint8List> layers = <Uint8List>[];
     // 与烧录同一套叠画顺序：后合成的在上，按 ASS Layer 升序（同层原序）。
     for (final ClipSubtitleCue cue in orderClipCuesForBurn(cues)) {

@@ -208,6 +208,7 @@ class CardOverlay {
   Frame frame_;
 
   bool visible_ = false;
+  bool lookup_pinned_ = false;
   bool revealed_ = false;
   bool measuring_ = false;
   int64_t latest_geometry_epoch_ = 0;

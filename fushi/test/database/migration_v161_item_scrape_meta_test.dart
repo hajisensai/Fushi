@@ -6,21 +6,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v161：`item_scrape_meta` / `item_images`——单本书 / 漫画 / 字幕书 / 游戏的刮削资料
 /// 与横版背景图（2026-11-16 所有者：刮削过的条目都走系列色块）。纯新增建表、幂等；
 /// 宿主是逻辑外键，删书 / 删字幕书 / 删游戏在各自事务里清行。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasTable(sqlite.Database raw, String name) => raw.select(
     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
     <Object?>[name],
@@ -43,7 +34,7 @@ void main() {
       'itemscrapev161',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE item_scrape_meta');
@@ -80,12 +71,9 @@ void main() {
       'itemscrapev161idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.upsertItemScrapeMeta(
       meta(MediaKind.game, 'g1', summary: 'kept'),
     );

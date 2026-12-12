@@ -167,13 +167,21 @@ void main() {
       final String importer = _read(
         'lib/src/models/dictionary_import_manager.dart',
       );
-      // 两条导入路径（目录导入 / 文件导入+强制覆盖）各有一处 persistDictionary，
-      // 少继承一处就是「在线更新一次名字打回原形」。
-      expect(
-        'preservedSettings?.displayName'.allMatches(importer).length,
-        greaterThanOrEqualTo(2),
-        reason: '两条导入路径都要继承显示名，否则重导后改名丢失',
-      );
+      // 目录和文件各自解包，再共用一次发布。两条路径都不能绕开设置继承。
+      for (final String entry in <String>[
+        'importFromDirectory',
+        'importFromFile',
+      ]) {
+        final String body = methodBody(importer, 'Future<void> $entry(');
+        expect(body, contains('await _install('), reason: '$entry 必须走统一发布');
+        expect(body, isNot(contains('installDictionary(')));
+        expect(body, isNot(contains('persistDictionary(')));
+      }
+      final String install = methodBody(importer, 'Future<bool> _install(');
+      expect(install, contains('displayName: preservedSettings?.displayName'));
+      expect(install, contains('await _dictRepo.installDictionary('));
+      expect(install, contains('dictionary: dictionary,'));
+      expect(install, contains('previous: preservedSettings?.name'));
     });
 
     // 存储占用的「翻译 label 但 id 保持真名」由行为测试咬住：

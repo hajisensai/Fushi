@@ -56,7 +56,20 @@ class PresentWatchdog {
     onStall();
   }
 
-  /// 首帧出画 / 初始化完成时撤销（之后不再触发）。
+  /// 业务初始化完成只表示可以放行首帧。只有引擎确认光栅化，才算启动成功。
+  /// 超时后迟到的首帧不能清掉这一轮刚认领的自动重启标记。
+  void watchFirstFrame(Future<void> rasterized, void Function() onPresented) {
+    arm();
+    unawaited(
+      rasterized.then((_) {
+        if (_disarmed || _stallReported) return;
+        disarm();
+        onPresented();
+      }),
+    );
+  }
+
+  /// 首帧出画或根组件拆卸时撤销（之后不再触发）。
   void disarm() {
     _disarmed = true;
     _cancel?.call();
@@ -106,7 +119,7 @@ class PresentStallLog {
     }
   }
 
-  /// 成功启动后清除 marker（让下次再遇楔死还能自动重启一次）。生产由 build 启动推进后调用。
+  /// 成功启动后清除 marker（让下次再遇楔死还能自动重启一次）。生产由首帧光栅化完成后调用。
   static void clearRestartMarker(File markerFile) {
     try {
       if (markerFile.existsSync()) markerFile.deleteSync();

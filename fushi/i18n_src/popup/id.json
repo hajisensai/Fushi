@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Ciutkan teks sumber",
   "popup_source_text_expand": "Bentangkan teks sumber",
   "popup_wheel_speed": "Kecepatan gulir popup",
-  "popup_wheel_speed_hint": "Kecepatan gulir roda mouse untuk popup kamus (juga berlaku untuk ekstensi browser)."
+  "popup_wheel_speed_hint": "Kecepatan gulir roda mouse untuk popup kamus (juga berlaku untuk ekstensi browser).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

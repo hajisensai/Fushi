@@ -2050,8 +2050,11 @@ final public class InAppWebView extends InputAwareWebView implements InAppWebVie
     this.channelDelegate = channelDelegate;
   }
 
+  final WebViewDisposalClient disposalClient = new WebViewDisposalClient();
+
   @Override
   public void dispose() {
+    if (!disposalClient.begin(this)) return;
     if (channelDelegate != null) {
       channelDelegate.dispose();
       channelDelegate = null;
@@ -2064,11 +2067,6 @@ final public class InAppWebView extends InputAwareWebView implements InAppWebVie
       WebViewCompat.setWebViewRenderProcessClient(this, null);
     }
     setWebChromeClient(new WebChromeClient());
-    setWebViewClient(new WebViewClient() {
-      public void onPageFinished(WebView view, String url) {
-        destroy();
-      }
-    });
     interceptOnlyAsyncAjaxRequestsPluginScript = null;
     userContentController.dispose();
     if (findInteractionController != null) {
@@ -2115,14 +2113,14 @@ final public class InAppWebView extends InputAwareWebView implements InAppWebVie
       javaScriptBridgeInterface = null;
     }
     plugin = null;
-    loadUrl("about:blank");
+    disposalClient.afterRelease(this);
   }
 
   // Hibiki patch: the named profile this view was attached to (see
   // WebViewProfileManager). Released once, after the view's native side is
   // gone, so that ending an incognito session while its last view is being torn
   // down acts only after that view can no longer write cookies / storage.
-  // dispose() only schedules destroy() (about:blank onPageFinished), and
+  // Disposal completes on about:blank or renderer exit. In both cases
   // Chromium's AwContents.destroy() itself only marks the view destroyed and
   // *posts* destroyNatives() to the UI-thread handler; posting the release to
   // the same (main) looper afterwards queues it behind that message (FIFO).

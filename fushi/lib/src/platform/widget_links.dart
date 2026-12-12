@@ -137,7 +137,10 @@ enum WidgetServerSource {
 /// - `fushi://widget/server?source=<mediaServer|audiobookshelf>&server=<id>&item=<id>`：
 ///   打开首页「继续」里的那条服务器条目（与首页点卡同一落地）。
 sealed class WidgetLink {
-  const WidgetLink();
+  const WidgetLink({this.profileId});
+
+  /// 仅可固定配置的小组件带此参数。未固定的入口始终跟随点击时的激活配置。
+  final int? profileId;
 
   static const String _scheme = 'fushi';
   static const String _host = 'widget';
@@ -167,6 +170,21 @@ sealed class WidgetLink {
     final String action = uri.pathSegments.isEmpty
         ? ''
         : uri.pathSegments.first.toLowerCase();
+    final List<String>? profiles = uri.queryParametersAll['profile'];
+    int? profileId;
+    if (profiles != null) {
+      // 只允许有配置选择器的小组件的落点，非法 / 重复 ID 不能打开错误的复习库。
+      if (profiles.length != 1 ||
+          !const <String>{'srs', 'stats', 'tab', 'settings'}.contains(action)) {
+        return null;
+      }
+      profileId = int.tryParse(profiles.single, radix: 10);
+      if (profileId == null ||
+          profileId <= 0 ||
+          '$profileId' != profiles.single) {
+        return null;
+      }
+    }
     switch (action) {
       case 'continue':
         final WidgetMediaKind? kind = WidgetMediaKind.tryParse(
@@ -178,16 +196,16 @@ sealed class WidgetLink {
           id: uri.queryParameters['id'] ?? '',
         );
       case 'srs':
-        return const WidgetSrsLink();
+        return WidgetSrsLink(profileId: profileId);
       case 'stats':
-        return const WidgetStatsLink();
+        return WidgetStatsLink(profileId: profileId);
       case 'open':
         return const WidgetOpenLink();
       case 'tab':
         final WidgetTab? tab = WidgetTab.tryParse(
           uri.pathSegments.length > 1 ? uri.pathSegments[1] : null,
         );
-        return tab == null ? null : WidgetTabLink(tab);
+        return tab == null ? null : WidgetTabLink(tab, profileId: profileId);
       case 'lookup':
         final String word = (uri.queryParameters['word'] ?? '').trim();
         return word.isEmpty ? null : WidgetLookupLink(word);
@@ -195,7 +213,9 @@ sealed class WidgetLink {
         final WidgetSettingsTarget? target = WidgetSettingsTarget.tryParse(
           uri.pathSegments.length > 1 ? uri.pathSegments[1] : null,
         );
-        return target == null ? null : WidgetSettingsLink(target);
+        return target == null
+            ? null
+            : WidgetSettingsLink(target, profileId: profileId);
       case 'vocab':
         return const WidgetVocabLink();
       case 'music':
@@ -254,11 +274,11 @@ final class WidgetContinueLink extends WidgetLink {
 }
 
 final class WidgetSrsLink extends WidgetLink {
-  const WidgetSrsLink();
+  const WidgetSrsLink({super.profileId});
 }
 
 final class WidgetStatsLink extends WidgetLink {
-  const WidgetStatsLink();
+  const WidgetStatsLink({super.profileId});
 }
 
 final class WidgetOpenLink extends WidgetLink {
@@ -266,15 +286,18 @@ final class WidgetOpenLink extends WidgetLink {
 }
 
 final class WidgetTabLink extends WidgetLink {
-  const WidgetTabLink(this.tab);
+  const WidgetTabLink(this.tab, {super.profileId});
 
   final WidgetTab tab;
 
   @override
-  bool operator ==(Object other) => other is WidgetTabLink && other.tab == tab;
+  bool operator ==(Object other) =>
+      other is WidgetTabLink &&
+      other.tab == tab &&
+      other.profileId == profileId;
 
   @override
-  int get hashCode => tab.hashCode;
+  int get hashCode => Object.hash(tab, profileId);
 
   @override
   String toString() => 'WidgetTabLink($tab)';
@@ -298,16 +321,18 @@ final class WidgetLookupLink extends WidgetLink {
 }
 
 final class WidgetSettingsLink extends WidgetLink {
-  const WidgetSettingsLink(this.target);
+  const WidgetSettingsLink(this.target, {super.profileId});
 
   final WidgetSettingsTarget target;
 
   @override
   bool operator ==(Object other) =>
-      other is WidgetSettingsLink && other.target == target;
+      other is WidgetSettingsLink &&
+      other.target == target &&
+      other.profileId == profileId;
 
   @override
-  int get hashCode => target.hashCode;
+  int get hashCode => Object.hash(target, profileId);
 
   @override
   String toString() => 'WidgetSettingsLink($target)';

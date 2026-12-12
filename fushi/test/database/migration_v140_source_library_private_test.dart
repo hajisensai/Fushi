@@ -4,20 +4,11 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v140：`media_sources` 加隐私来源开关 `is_private`（反馈 kEAgATi1LF）。纯加列、
 /// 存量来源 false（照旧上传排行榜）；列已存在（早期步骤按当前定义建的表）时跳过。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw) => <String>{
     for (final sqlite.Row row in raw.select(
       "PRAGMA table_info('media_sources')",
@@ -30,7 +21,7 @@ void main() {
       'sourceprivate140',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v139 形态：没有 is_private 列，已有一条来源。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -79,7 +70,7 @@ void main() {
       'sourceprivate140idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 139');

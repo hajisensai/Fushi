@@ -951,6 +951,27 @@ void main() {
     );
   });
 
+  testWidgets('词典音标显示在背面词条的读音行', (WidgetTester tester) async {
+    await pump(
+      tester,
+      answer: true,
+      fields: _fields(<String, String>{
+        'Term': 'book',
+        'TermReading': '',
+        'TermFurigana': '',
+        'PitchPosition': '',
+        'IPA': '<ul><li><span>[bʊk]</span></li></ul>',
+      }),
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('srs-fushi-reading-row')),
+        matching: find.text('[bʊk]'),
+      ),
+      findsOne,
+    );
+  });
+
   testWidgets('多个声调：每个声调各画一张声调图，不只画第一个', (WidgetTester tester) async {
     await pump(
       tester,

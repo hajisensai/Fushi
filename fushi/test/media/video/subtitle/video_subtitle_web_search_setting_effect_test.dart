@@ -33,6 +33,9 @@ class _PrefsBackedSettings implements AppVideoSubtitleSettings {
   final PreferencesRepository prefs;
 
   @override
+  AiProviderConfig? get cloudTranscriptionProvider => null;
+
+  @override
   AiProviderConfig? get proofreadProvider => testProvider();
 
   @override

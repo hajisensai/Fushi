@@ -350,10 +350,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   function isGaiji(el) { return el.classList.contains('gaiji') || el.classList.contains('gaiji-line'); }
   function wrapBlock(el) {
     el.classList.add('block-img');
-    var wrapper = document.createElement('div');
-    wrapper.className = 'block-img-wrapper';
-    el.parentNode.insertBefore(wrapper, el);
-    wrapper.appendChild(el);
+    window.__fushiReaderCore.wrapBlockImage(el);
     maybeBlur(el);
   }
   function prepareSvgs(root) {

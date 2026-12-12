@@ -29,6 +29,7 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/peer_delete_operation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart'
     show LivePushStatus;
@@ -326,6 +327,14 @@ abstract class _InterconnectSession extends SyncRemote
   Future<_HostReply> _sendUnbounded(_HostRequest req) => _dispatch(req, null);
 
   Future<_HostReply> _dispatch(_HostRequest req, Duration? limit) async {
+    if (req.method == 'DELETE') {
+      final Object? pin = Zone.current[_pinZoneKey];
+      if (pin is InterconnectHostPin) checkHostPin(pin);
+      final PeerDeleteOperation? operation = PeerDeleteOperation.current;
+      if (operation != null) {
+        req.setHeader(PeerDeleteOperation.header, operation.wire);
+      }
+    }
     final InterconnectHostChannel channel = _requireChannel();
     try {
       return _HostReply(

@@ -11,6 +11,7 @@ class DeferredLinkQueue<T extends Object> {
   DeferredLinkQueue({
     required this.isActive,
     required this.run,
+    this.prepare,
     this.exclusive = false,
   });
 
@@ -19,6 +20,10 @@ class DeferredLinkQueue<T extends Object> {
 
   /// 真正的落地动作。
   final Future<void> Function(T link) run;
+
+  /// 路由前需要独占的准备工作（小组件切配置）。准备期间有更新的点击时丢弃旧落点。
+  /// 与 [exclusive] 分开，因为真正的路由可能要等用户关掉页面才返回。
+  final Future<bool> Function(T link)? prepare;
 
   /// 上一条的 [run] 还没结束时不并发跑下一条：跑完再看队里有没有新的（仍只留最新一条）。
   /// 落地动作本身耗时（如汇总一年数据再开浏览器）的链接用；落地只是切页的链接不用，
@@ -48,18 +53,31 @@ class DeferredLinkQueue<T extends Object> {
       final T? link = _pending;
       _pending = null;
       if (link == null || !isActive()) return;
-      if (!exclusive) {
+      if (!exclusive && prepare == null) {
         unawaited(run(link));
         return;
       }
       _running = true;
       unawaited(
-        run(link).whenComplete(() {
+        _dispatch(link).whenComplete(() {
           _running = false;
           if (isActive()) schedule();
         }),
       );
     });
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _dispatch(T link) async {
+    final Future<bool> Function(T)? before = prepare;
+    if (before != null &&
+        (!await before(link) || _pending != null || !isActive())) {
+      return;
+    }
+    if (exclusive) {
+      await run(link);
+    } else {
+      unawaited(run(link));
+    }
   }
 }

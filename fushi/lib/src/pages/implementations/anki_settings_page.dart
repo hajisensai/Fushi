@@ -2211,6 +2211,8 @@ String _ankiHandlebarBaseLabel(String option) {
     AnkiHandlebar.popupSelectionText => t.handlebar_popup_selection_text,
     AnkiHandlebar.popupSelectionHtml => t.handlebar_popup_selection_html,
     AnkiHandlebar.sentence => t.handlebar_sentence,
+    AnkiHandlebar.sentenceFurigana => t.handlebar_sentence_furigana,
+    AnkiHandlebar.sentenceReading => t.handlebar_sentence_reading,
     AnkiHandlebar.cueSentence => t.handlebar_cue_sentence,
     AnkiHandlebar.primarySubtitle => t.handlebar_primary_subtitle,
     AnkiHandlebar.secondarySubtitle => t.handlebar_secondary_subtitle,

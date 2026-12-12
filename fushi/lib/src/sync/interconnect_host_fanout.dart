@@ -94,6 +94,7 @@ class InterconnectHostFanout {
     FushiClientUrl representative, {
     InterconnectHostBinding? binding,
     InterconnectRowFilter? rowFilter,
+    bool skipUnreachableRoutes = false,
   }) {
     final InterconnectHostChannel channel = InterconnectHostChannel(
       repo: _repo,
@@ -103,6 +104,7 @@ class InterconnectHostFanout {
       pinnedClientFactory: _pinnedClientFactory,
       probe: _probe,
       rowFilter: rowFilter,
+      skipUnreachableRoutes: skipUnreachableRoutes,
     );
     _live.add(channel);
     return channel;
@@ -135,6 +137,9 @@ class InterconnectHostFanout {
   /// [candidateFilter] 在「已启用」之外再筛一道地址行（远端词典查词只发给开着
   /// [FushiClientUrl.lookupEnabled] 的 host）。
   ///
+  /// [skipUnreachableRoutes] 让交互式请求跳过本轮选路已确认网络不通的地址，
+  /// 其余地址及后续 host 仍照常尝试。响应超时、鉴权等结果的语义不变。
+  ///
   /// [idempotent]：这次 POST 重发一遍是否无害（查词、读模板、设成某个值这类）。HTTP
   /// 方法说明不了这件事，所以每个调用方都得明说。幂等的请求在同一台 host 的某条地址
   /// 回 5xx、或请求体写出后断开时换这台 host 的下一条地址（反代 / 隧道地址挂了，局域网
@@ -146,6 +151,7 @@ class InterconnectHostFanout {
     required Duration timeout,
     required String authErrorMessage,
     required bool idempotent,
+    bool skipUnreachableRoutes = false,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
     InterconnectRowFilter? candidateFilter,
@@ -160,6 +166,7 @@ class InterconnectHostFanout {
           authErrorMessage: authErrorMessage,
           idempotent: idempotent,
           onlyCandidate: onlyCandidate,
+          skipUnreachableRoutes: skipUnreachableRoutes,
           bodyFor: bodyFor,
           candidateFilter: candidateFilter,
           onRejectedResponse: onRejectedResponse,
@@ -190,6 +197,7 @@ class InterconnectHostFanout {
     required String authErrorMessage,
     required bool idempotent,
     required Future<T?> Function(Uint8List body) decode,
+    bool skipUnreachableRoutes = false,
     FushiClientUrl? onlyCandidate,
     Map<String, dynamic>? Function(FushiClientUrl candidate)? bodyFor,
     InterconnectRowFilter? candidateFilter,
@@ -198,6 +206,7 @@ class InterconnectHostFanout {
   }) async {
     final _FanoutExchange exchange = await _exchange(
       method: 'POST',
+      skipUnreachableRoutes: skipUnreachableRoutes,
       idempotent: idempotent,
       path: path,
       timeout: timeout,
@@ -250,6 +259,7 @@ class InterconnectHostFanout {
     required String authErrorMessage,
     required Future<Object?> Function(Uint8List body) decode,
     required InterconnectRequestBody? Function(FushiClientUrl host) bodyOf,
+    bool skipUnreachableRoutes = false,
     FushiClientUrl? onlyCandidate,
     InterconnectRowFilter? candidateFilter,
     void Function(int statusCode, Map<String, dynamic>? json)?
@@ -289,6 +299,7 @@ class InterconnectHostFanout {
                 fingerprint: onlyCandidate.fingerprintSha256,
               ),
         rowFilter: candidateFilter,
+        skipUnreachableRoutes: skipUnreachableRoutes,
       );
       final InterconnectChannelResponse response;
       try {

@@ -379,6 +379,19 @@ Future<String> buildAudiobookSubtitleSrt({
   required List<AudioCue> cues,
   required List<String> audioPaths,
   Future<List<int>> Function(List<String> files)? probeDurations,
+}) async => serializeAudioCuesToSrt(
+  await buildAudiobookSubtitleTimeline(
+    cues: cues,
+    audioPaths: audioPaths,
+    probeDurations: probeDurations,
+  ),
+);
+
+/// 导出和逐句校对共用整书时间轴，避免把各音频分卷的局部时间写到同一个文件里。
+Future<List<AudioCue>> buildAudiobookSubtitleTimeline({
+  required List<AudioCue> cues,
+  required List<String> audioPaths,
+  Future<List<int>> Function(List<String> files)? probeDurations,
 }) async {
   if (cues.isEmpty) {
     throw const AudiobookExportFailure('export_failed', 'no subtitles');
@@ -415,9 +428,7 @@ Future<String> buildAudiobookSubtitleSrt({
     }
     durations = await (probeDurations ?? probeAudiobookFileDurationsMs)(files);
   }
-  return serializeAudioCuesToSrt(
-    ttsCuesOnSingleTimeline(sorted, fileDurationsMs: durations),
-  );
+  return ttsCuesOnSingleTimeline(sorted, fileDurationsMs: durations);
 }
 
 int _byFileThenStart(AudioCue a, AudioCue b) {

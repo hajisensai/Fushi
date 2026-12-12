@@ -1,6 +1,6 @@
 /// 内置笔记类型「Fushi 卡片」的定义（Fushi 自己的卡面模板，GPL-3.0）。
 ///
-/// 字段 = Lapis 字段加一个扩展字段 `SentenceTranslation`（例句翻译，Lapis 没有；为空时卡面
+/// 字段 = Lapis 字段加扩展字段 `SentenceTranslation`、`IPA`（Lapis 没有；为空时卡面
 /// 整块不出现）。其中 9 个字段改了名（见 [FushiCardFields]，旧名作别名保留），Lapis 笔记换成
 /// 本类型时按「旧名 → 新名」映射，其余同名直映。
 ///
@@ -34,8 +34,7 @@ class FushiCardNoteType {
   /// 字段：Lapis 的全部字段（同序，其中 9 个改了名）+ 扩展字段，由 [FushiFieldRole] 派生。
   static final List<String> fields = kFushiCardFieldNames;
 
-  /// 字段 → 制卡占位符默认映射：与 Lapis 相同（键用 Fushi 卡片字段名；扩展字段没有对应的
-  /// 制卡内容，留空）。由 [FushiFieldRole.defaultValue] 派生。
+  /// 字段 → 制卡占位符默认映射：与 Lapis 相同（键用 Fushi 卡片字段名；IPA 单独映射，例句翻译留空）。由 [FushiFieldRole.defaultValue] 派生。
   static final Map<String, String> defaultFieldMappings =
       kFushiCardDefaultFieldMappings;
 

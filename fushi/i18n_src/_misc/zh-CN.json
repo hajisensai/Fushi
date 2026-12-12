@@ -477,6 +477,8 @@
   "handlebar_selected_glossary": "释义（仅长按选中的词典）",
   "handlebar_sentence": "例句",
   "handlebar_sentence_audio": "句子音频",
+  "handlebar_sentence_furigana": "句子振假名（来自原文）",
+  "handlebar_sentence_reading": "句子读音（来自原文）",
   "handlebar_source_link": "来源链接",
   "handlebar_video_clip": "视频片段 (GIF)",
   "harmonic_frequency": "词频聚合",

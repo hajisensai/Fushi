@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v141：AI 助手多会话（反馈 uILXKiYRhl）。`ai_agent_sessions` 加 `profile_uid`
 /// （会话所属 Profile 的全局身份），存量存档按迁移时的激活 Profile 回填；会话列表
 /// 按 Profile 过滤、只投影元数据；整场重存不改写标题 / 归属 / 创建时刻，用户改的
@@ -34,14 +36,14 @@ void main() {
         ),
       );
 
-  /// 建一个当前版本的库，按 [prepare] 写好 Profile / 偏好，再把 ai_agent_sessions
+  /// 建一个v182 发版形状的库，按 [prepare] 写好 Profile / 偏好，再把 ai_agent_sessions
   /// 退回 v139 形态（没有 profile_uid 列与它的索引）并塞两行旧存档。
   Future<String> v139Db(
     Directory dir,
     Future<void> Function(FushiDatabase db) prepare,
   ) async {
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     // drift 惰性开库：先跑一句把库真正建出来（[prepare] 可能什么都不写）。
     await db.customSelect('SELECT 1').get();
     await prepare(db);
@@ -73,7 +75,7 @@ void main() {
         await db.setPref(kActiveProfileIdPrefKey, '$b');
       });
 
-      FushiDatabase migrated = FushiDatabase.atFile(path, isMainProcess: false);
+      FushiDatabase migrated = openThroughV182(path);
       List<AiAgentSessionSummary> all = await migrated
           .listAiAgentSessionSummaries();
       expect(
@@ -88,7 +90,7 @@ void main() {
       sqlite.Database raw = sqlite.sqlite3.open(path);
       expect(
         raw.select('PRAGMA user_version').first.values.first,
-        kFushiDbSchemaVersion,
+        legacyLadderVersion,
       );
       expect(columnsOf(raw), contains('profile_uid'));
       expect(indexExists(raw, kAiAgentProfileIndex), isTrue);

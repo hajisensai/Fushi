@@ -163,6 +163,7 @@ class _GatedProfileRepository extends ProfileRepository {
   _GatedProfileRepository(FushiDatabase db) : super(db, FakeAnkiRepository());
 
   int? pausedApplyProfileId;
+  int? activeIdInsideApply;
   final Completer<void> pausedApplyStarted = Completer<void>();
   final Completer<void> continuePausedApply = Completer<void>();
   final Completer<void> deleteStarted = Completer<void>();
@@ -171,6 +172,7 @@ class _GatedProfileRepository extends ProfileRepository {
   @override
   Future<void> applyProfile(int profileId) async {
     if (profileId == pausedApplyProfileId && !pausedApplyStarted.isCompleted) {
+      activeIdInsideApply = await getActiveProfileId();
       pausedApplyStarted.complete();
       await continuePausedApply.future;
     }
@@ -451,7 +453,8 @@ void main() {
         profiles.profileB,
       );
       await repo.pausedApplyStarted.future;
-      expect(await repo.getActiveProfileId(), profiles.profileB);
+      // 应用期间身份只在切换事务内可读，不能从同一连接排另一次查询等待自身。
+      expect(repo.activeIdInsideApply, profiles.profileB);
       expect(latestState.activeProfileId, profiles.profileA);
 
       final Object intermediateScope = coordinator.draftScope;

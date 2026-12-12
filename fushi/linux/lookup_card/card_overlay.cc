@@ -866,6 +866,7 @@ bool CardOverlay::IsShowing() const {
 // (click-outside / foreground change / JS dismiss) and the programmatic
 // between-lookups reset (notify=false) go through here.
 void CardOverlay::Hide(bool notify) {
+  lookup_pinned_ = false;
   const bool was_showing = visible_;
   const RouteContext hidden_route = route_;
   capture_suppressed_ = false;
@@ -1055,7 +1056,8 @@ void CardOverlay::OnRawButtonPress(int x_button) {
     return;
   }
   // 1-3 = left / middle / right, 8 / 9 = back / forward. 4-7 are the wheel.
-  if (!dismiss_armed_ || !visible_ || (x_button >= 4 && x_button <= 7)) {
+  if (!dismiss_armed_ || !visible_ || lookup_pinned_ ||
+      (x_button >= 4 && x_button <= 7)) {
     return;
   }
   double x = 0;
@@ -1088,7 +1090,7 @@ void CardOverlay::OnActiveWindowChanged() {
   }
   // The user switched to another window (the Windows EVENT_SYSTEM_FOREGROUND
   // hook). The card itself is never activated (override-redirect).
-  if (ReadActiveWindow() != armed_active_window_) {
+  if (!lookup_pinned_ && ReadActiveWindow() != armed_active_window_) {
     Hide(true);
   }
 }
@@ -1174,7 +1176,7 @@ gboolean CardOverlay::OnStagePress(GtkWidget*, const GdkEventButton* event,
       event->y_root >= f.y && event->y_root < f.y + f.height) {
     return FALSE;
   }
-  self->Hide(true);
+  if (!self->lookup_pinned_) self->Hide(true);
   return TRUE;
 }
 
@@ -1350,6 +1352,15 @@ void CardOverlay::HandleScriptMessage(std::string body) {
     return;
   }
   const RouteContext message_route = RouteForMessage(message);
+  if (handler == "pinLookup" || handler == "unpinLookup") {
+    if (visible_ && message_route.source == "desktop" &&
+        message_route.source == route_.source &&
+        message_route.route_epoch == route_.route_epoch &&
+        message_route.lookup_epoch == route_.lookup_epoch) {
+      lookup_pinned_ = handler == "pinLookup";
+    }
+    return;
+  }
   if (handler == "shellRects") {
     // Window-region truth for the Win32 HRGN clip. The web view is per-pixel
     // transparent already, so there is nothing to apply (and Windows does not

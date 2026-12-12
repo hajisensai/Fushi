@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
 /// 「界面里的导入 / 导出 / 选文件再做」流程必须进操作目录（CLI / AI / MCP 同一份），
@@ -70,6 +71,8 @@ const Map<String, String> _notRouted = <String, String>{
       'internal: 云同步拉书时由 sync_orchestrator 调用（fushi_cli sync run）',
   'lib/src/reader/font_download_service.dart#importFile':
       'covered: 自定义字体导入的底层，CustomFontLibrary.importFile 经 fushi_cli config fonts 路由调用',
+  'importVideoSubtitleCopy':
+      'covered: fushi_cli video sub-import 经 VideoPlayerRemoteControl.importSubtitle 进入播放页，与界面共用 _copyImportedSubtitleIntoLibrary',
   'lib/src/pages/implementations/video_fushi/playback_remote.part.dart#importSubtitle':
       'covered: VideoPlayerRemoteControl.importSubtitle 的实现，fushi_cli video 字幕导入经接口调到这里',
   'lib/src/pages/implementations/video_fushi/playback_driver.part.dart#importSubtitleFile':
@@ -202,6 +205,67 @@ void main() {
       routed('importFile', 'lib/src/models/local_audio_manager.dart'),
       isFalse,
     );
+  });
+
+  test('video sub-import 的本地、远端和网页档都走界面的字幕副本导入', () {
+    final DartSource route = DartSource(
+      sources['lib/src/ops/ctl_video_player_routes.dart']!,
+    );
+    expect(
+      callsNamed(route.body('importSubtitle'), 'importSubtitle'),
+      isNotEmpty,
+    );
+    final DartSource player = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    );
+    void forwards(String method, String callee, {String? owner}) {
+      expect(
+        callsNamed(player.body(method, owner: owner), callee),
+        isNotEmpty,
+        reason: '$method 应转交 $callee',
+      );
+    }
+
+    forwards('importSubtitle', 'importSubtitleFromRemote');
+    forwards(
+      'importSubtitleFromRemote',
+      '_importSubtitleIntoPlayer',
+      owner: '_PlayerVideoPlaybackDriver',
+    );
+    forwards('_importSubtitleIntoPlayer', 'remoteControlImport');
+    forwards(
+      'remoteControlImport',
+      '_importLibrarySubtitle',
+      owner: '_LibrarySubtitleRoute',
+    );
+    forwards('_importLibrarySubtitle', '_importExternalSubtitle');
+    forwards('_importExternalSubtitle', 'importSubtitleFile');
+    forwards(
+      'importSubtitleFile',
+      '_importExternalSubtitleInner',
+      owner: '_PlayerVideoPlaybackDriver',
+    );
+    forwards(
+      'remoteControlImport',
+      '_importRemoteSubtitle',
+      owner: '_RemoteSubtitleRoute',
+    );
+    forwards('_importRemoteSubtitle', '_importRemoteSubtitleFile');
+    forwards('_importRemoteSubtitle', '_importRemoteSecondarySubtitleFile');
+    forwards(
+      'importSubtitleFromRemote',
+      '_importWebSubtitleFile',
+      owner: '_WebVideoPlaybackController',
+    );
+    for (final String method in <String>[
+      '_importExternalSubtitleInner',
+      '_importRemoteSubtitleFile',
+      '_importRemoteSecondarySubtitleFile',
+      '_importWebSubtitleFile',
+    ]) {
+      forwards(method, '_copyImportedSubtitleIntoLibrary');
+    }
+    forwards('_copyImportedSubtitleIntoLibrary', 'importVideoSubtitleCopy');
   });
 
   test('导入 / 导出 / 选文件流程要么接了路由，要么登记了理由', () {

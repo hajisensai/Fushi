@@ -815,18 +815,11 @@ class BackupRestoreService {
   static String _quoteIdentifier(String value) =>
       '"${value.replaceAll('"', '""')}"';
 
-  /// BUG-816: restores the content-registry preference rows from [localLayerPath] when
-  /// the backup EXCLUDED their owning category, so an overwrite import of a
-  /// books / fonts / localAudio-excluded backup never wipes this device's
-  /// favorites / font registry / local-audio registry to empty. Mirror of
-  /// the export strip ([_stripExcludedContentRegistry] + the `books` table rule
-  /// of `favorite_sentences`, v166). `audio_source_configs` is restored whole
-  /// from bak (the device keeps its own audio setup when localAudio was
-  /// excluded), which subsumes the export-side B-filter. No-op (logged) if bak
-  /// is gone.
+  /// 将未导入的内容登记在暂存主库中原子替换为本机版本。全新安装没有对应的本机行，
+  /// 只移除未导入的登记。回灌出错时中止覆盖，不能把缺失登记的库换进来。
   static Future<void> _reapplyExcludedContentRegistry(
-    String dbDirectory,
-    String localLayerPath, {
+    String stagedDbPath,
+    String? localLayerPath, {
     required bool reapplyFavorites,
     required bool reapplyFonts,
     required bool reapplyLocalAudio,
@@ -839,72 +832,67 @@ class BackupRestoreService {
       ],
       if (reapplyLocalAudio) ...<String>[
         _localAudioDbsPrefKey,
-        _audioSourceConfigsPrefKey,
+        if (localLayerPath != null) _audioSourceConfigsPrefKey,
       ],
     ];
     if (keys.isEmpty) return;
-    if (!File(localLayerPath).existsSync()) {
-      debugPrint(
-        'BackupRestoreService._reapplyExcludedContentRegistry: '
-        'restore-local copy missing — local favorites/fonts/audio registry could '
-        'not be preserved for a category-excluded backup.',
-      );
-      return;
-    }
-    FushiDatabase? db;
+    final FushiDatabase db = FushiDatabase.openFile(
+      stagedDbPath,
+      access: _backupAccess,
+      hostContext: AppDatabaseHostContexts.live,
+    );
     try {
-      db = FushiDatabase.open(
-        dbDirectory,
-        access: _backupAccess,
-        hostContext: AppDatabaseHostContexts.live,
-      );
-      final String safeBak = localLayerPath
-          .replaceAll(r'\', '/')
-          .replaceAll("'", "''");
+      if (localLayerPath != null) {
+        if (!File(localLayerPath).existsSync()) {
+          throw StateError('Missing restore-local database');
+        }
+        await db.customStatement('ATTACH DATABASE ? AS crbak', <Object>[
+          localLayerPath,
+        ]);
+      }
       final String inList = keys
           .map((String k) => "'${k.replaceAll("'", "''")}'")
           .join(', ');
-      await db.customStatement("ATTACH DATABASE '$safeBak' AS crbak");
       await db.transaction(() async {
-        await db!.customStatement(
+        await db.customStatement(
           'DELETE FROM preferences WHERE key IN ($inList)',
         );
+        if (localLayerPath == null) {
+          // 全新设备没有本机音源可回灌，去掉本地登记时保留包内远程音源。
+          if (reapplyLocalAudio) {
+            await BackupService._filterLocalAudioFromAudioSourceConfigs(db);
+          }
+          return;
+        }
         await _copyTableByColumnNames(
-          db!,
+          db,
           schema: 'crbak',
           table: 'preferences',
           where: 'key IN ($inList)',
         );
         // v166 起收藏句是表（偏好键只剩旧库）：整表换回本机的。
         if (reapplyFavorites &&
-            await db!
+            await db
                 .customSelect(
                   'SELECT 1 FROM crbak.sqlite_master '
                   "WHERE type = 'table' AND name = 'favorite_sentences'",
                 )
                 .get()
                 .then((List<QueryRow> r) => r.isNotEmpty)) {
-          await db!.customStatement('DELETE FROM favorite_sentences');
+          await db.customStatement('DELETE FROM favorite_sentences');
           await _reapplyTableFromSnapshot(
-            db!,
+            db,
             schema: 'crbak',
             table: 'favorite_sentences',
           );
         }
       });
-      await db.customStatement('DETACH DATABASE crbak');
-      await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
-    } on Exception catch (e, st) {
-      debugPrint(
-        'BackupRestoreService._reapplyExcludedContentRegistry failed: '
-        '$e\n$st',
-      );
-    } finally {
-      try {
-        await db?.close();
-      } catch (_) {
-        /* db may have failed to open */
+      if (localLayerPath != null) {
+        await db.customStatement('DETACH DATABASE crbak');
       }
+      await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+    } finally {
+      await db.close();
     }
   }
 
@@ -1126,6 +1114,12 @@ class BackupRestoreService {
       // 绝对路径。
       final String stagedDbPath = AppStorageArea.restoreSourceDatabase
           .pathUnder(dbDirectory);
+      final File sidecar = File(
+        AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+      );
+      if (sidecar.existsSync()) {
+        throw StateError('Previous restore is still pending');
+      }
       await _deleteDbFileSet(stagedDbPath);
       final _BackupBlobPaths blobPaths;
       try {
@@ -1195,17 +1189,19 @@ class BackupRestoreService {
             !fullDatabase &&
             (meta?.excludedCategories.contains(BackupCategory.books.name) ??
                 false);
-        final bool backupFontsExcluded = fullDatabase
-            ? !(wants(BackupCategory.fonts) && archiveCarries(_fontsPrefix))
-            : meta?.excludedCategories.contains(BackupCategory.fonts.name) ??
-                  false;
-        final bool backupLocalAudioExcluded = fullDatabase
-            ? !(wants(BackupCategory.localAudio) &&
-                  archiveCarries(_localAudioPrefix))
-            : meta?.excludedCategories.contains(
-                    BackupCategory.localAudio.name,
-                  ) ??
-                  false;
+        // 文件与登记只能使用同一个导入决定。普通备份也要尊重本次取消勾选；
+        // 普通包允许仅含引用模式的发音库或系统字体，整库还原点则只随实际带来的文件换登记。
+        bool restoreFiles(BackupCategory category) =>
+            wants(category) &&
+            (fullDatabase ||
+                !(meta?.excludedCategories.contains(category.name) ?? false));
+        final bool restoreFonts =
+            restoreFiles(BackupCategory.fonts) &&
+            (!fullDatabase ||
+                (fontsRootDirectory != null && archiveCarries(_fontsPrefix)));
+        final bool restoreLocalAudio =
+            restoreFiles(BackupCategory.localAudio) &&
+            (!fullDatabase || _archiveLocalAudioCopyNames(archive).isNotEmpty);
 
         final String? dictionaryReapplyDirectory = dictionaryResourceDirectory;
         List<MapEntry<ArchiveFile, String>>? dictionaryReapplyPlan;
@@ -1237,9 +1233,7 @@ class BackupRestoreService {
         final String? effAudiobooksRoot = wants(BackupCategory.audiobooks)
             ? audiobooksRootDirectory
             : null;
-        final String? effFontsRoot = wants(BackupCategory.fonts)
-            ? fontsRootDirectory
-            : null;
+        final String? effFontsRoot = restoreFonts ? fontsRootDirectory : null;
         final String? effVideosRoot = wants(BackupCategory.videos)
             ? videosRootDirectory
             : null;
@@ -1254,9 +1248,6 @@ class BackupRestoreService {
             ? BackupArchiveTree.srsMedia.directoryIn(treeRoots)
             : null;
 
-        final sidecar = File(
-          AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
-        );
         final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
           dbDirectory,
         );
@@ -1275,6 +1266,14 @@ class BackupRestoreService {
             incomingSources: blobPaths.sources,
           );
         }
+        // 在主库的原子换入之前回灌。即使刚换库就退出，未选择的文件与登记也已成对。
+        await _reapplyExcludedContentRegistry(
+          stagedDbPath,
+          haveCurrent ? localLayerPath : null,
+          reapplyFavorites: backupBooksExcluded,
+          reapplyFonts: !restoreFonts,
+          reapplyLocalAudio: !restoreLocalAudio,
+        );
         // 复习按 profile 归属。配置档案来自备份（全新安装，或勾了导入设置且备份带着档案）时，复习数据落进备份里的那些
         // profile；否则本机档案被保留（bak 回灌），复习数据按 uid / 名字对上本机档案（对不上的新建「（备份）」）。
         final bool srsProfilesFromBackup =
@@ -1317,8 +1316,7 @@ class BackupRestoreService {
         }
 
         // 1) Snapshot the current DB (crash safety) + record what to preserve.
-        //    Skipped on a fresh install (no current DB) → backup applied verbatim,
-        //    so the toggle is moot there.
+        //    Fresh installs have no local layer, but still need an SRS plan.
         Map<String, String> preservedSync = const <String, String>{};
         if (haveCurrent) {
           late final Map<String, dynamic> sidecarPayload;
@@ -1345,6 +1343,12 @@ class BackupRestoreService {
           // recoverable restore before its corresponding snapshot exists.
           await currentDb.copy(bakPath);
           await sidecar.writeAsString(jsonEncode(sidecarPayload), flush: true);
+        } else if (srsPlan != null) {
+          // 全新安装也需要跨库提交；没有本机层可回灌，只有复习计划。
+          await sidecar.writeAsString(
+            jsonEncode(<String, Object?>{'mode': 'prefs', 'srs': srsPlan}),
+            flush: true,
+          );
         }
 
         // Must delete -wal/-shm AFTER reading prefs (step 1 opened+closed a WAL
@@ -1498,7 +1502,7 @@ class BackupRestoreService {
         //     They are extracted file-by-file (never the destructive tree swap). When the
         //     backup carries no localAudio/ prefix the existing local-audio DBs
         //     are left untouched (same preserve-on-absent contract as the trees).
-        if (wants(BackupCategory.localAudio)) {
+        if (restoreLocalAudio) {
           await _reapplyLocalAudioFiles(
             zipPath,
             archive,
@@ -1552,16 +1556,6 @@ class BackupRestoreService {
           deviceLocalTablesReapplied = await _reapplyDeviceLocalTablesFromBak(
             dbDirectory,
             localLayerPath,
-          );
-          // BUG-816: preserve THIS device's content-registry prefs from bak when
-          // the backup excluded their owning category (books/fonts/localAudio) —
-          // runs in both importSettings branches, mirroring the export strip.
-          await _reapplyExcludedContentRegistry(
-            dbDirectory,
-            localLayerPath,
-            reapplyFavorites: backupBooksExcluded,
-            reapplyFonts: backupFontsExcluded,
-            reapplyLocalAudio: backupLocalAudioExcluded,
           );
         }
 
@@ -1672,16 +1666,10 @@ class BackupRestoreService {
           );
         }
       } finally {
-        // 换进主库之前失败（复习备料、快照……）时暂存的包内库还在；换进去之后这里是空操作。
-        await _deleteDbFileSet(stagedDbPath);
-        // 回灌副本只在待恢复标记还在（启动恢复要读它）时留着：成功收尾已删，写标记之前失败
-        // 时它没有主人。
-        if (!File(
-          AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
-        ).existsSync()) {
-          await _deleteDbFileSet(
-            AppStorageArea.restoreLocalLayer.pathUnder(dbDirectory),
-          );
+        // 主库与暂存文件同目录，rename 是唯一提交点。写标记后如 rename 失败，
+        // 不能清除暂存文件，否则启动时会把失败误判为已提交。
+        if (!sidecar.existsSync()) {
+          await _cleanRestoreStaging(dbDirectory);
         }
       }
     } finally {
@@ -2770,36 +2758,42 @@ class BackupRestoreService {
     return true;
   }
 
+  /// 只在没有待处理覆盖标记时清理。暂存复习库只包含本次导入生成的副本，
+  /// 不触及活库、回退副本和旧协议留存的文件。
+  static Future<void> _cleanRestoreStaging(String dbDirectory) async {
+    await _deleteDbFileSet(
+      AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
+    );
+    await _deleteDbFileSet(
+      AppStorageArea.restoreLocalLayer.pathUnder(dbDirectory),
+    );
+    await _discardStagedSrsLibrary(dbDirectory);
+  }
+
   /// Finish a pending import at startup, before any sync code reads prefs.
   /// Handles both: (a) re-applying device-local sync prefs if a full-restore
   /// import crashed mid-way; (b) restoring this device's settings layer for a
   /// keep-settings import. No-op when no sidecar is present.
   static Future<void> recoverPendingRestore(String dbDirectory) async {
-    // MERGE import (TODO-888) leaves its own sidecar. The row merge ran in ONE
-    // Drift transaction, so the live DB is already consistent whether or not we
-    // crashed (the transaction either committed or rolled back) — there is
-    // NOTHING to apply to the DB, only leftover temp files to sweep. Handle it
-    // first + return so a 'merge' marker can never fall through to the legacy
-    // bare-map prefs path and get mis-applied. (recoverMergeRestore is reused by
-    // tests; keep the sweep there.)
-    //
-    // 覆盖导入暂存的包内库（换进主库之前崩掉留下的）不承载任何待恢复状态：先于合并分支
-    // 清掉，合并分支提前返回时也不留下它。
-    await _deleteDbFileSet(
-      AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
-    );
-    if (await recoverMergeRestore(dbDirectory)) return;
-
-    final sidecar = File(
+    // 合并与覆盖有独立标记，清完合并残留后仍要处理覆盖现场。
+    await recoverMergeRestore(dbDirectory);
+    final File sidecar = File(
       AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
     );
-    // 本机旧库的回灌副本（[_prepareLocalLayer]）：所有回灌只读它。没有待恢复标记时它没有
-    // 主人（写标记之前崩掉，或成功收尾删副本之前崩掉），清掉。
     final String localLayerPath = AppStorageArea.restoreLocalLayer.pathUnder(
       dbDirectory,
     );
+    if (File(
+      AppStorageArea.restoreSourceDatabase.pathUnder(dbDirectory),
+    ).existsSync()) {
+      // 暂存主库还在，rename 尚未提交。必须先撤销标记，后清暂存：
+      // 即使清到一半再次退出，也绝不会将这个复习计划重放到旧主库。
+      if (sidecar.existsSync()) await sidecar.delete();
+      await _cleanRestoreStaging(dbDirectory);
+      return;
+    }
     if (!sidecar.existsSync()) {
-      await _deleteDbFileSet(localLayerPath);
+      await _cleanRestoreStaging(dbDirectory);
       return;
     }
     final String bakPath = AppStorageArea.preRestoreSnapshot.pathUnder(
@@ -2813,9 +2807,8 @@ class BackupRestoreService {
     //   不吞、原样上抛，宿主中止这次启动并留下错误，标记与 bak 原样留着等修复——按可重来处理
     //   只会让每次启动都静默卡在同一处，后面的设置回灌与复习库收尾永远不跑。
     //
-    // 回灌副本按「bak + 此刻主库的来源」重做，不沿用内联路径留下的那份：标记先于换库写下，
-    // 崩在换库之前时主库还是本机旧库，来源 id 要按它换（等于不换）；崩在换库之后才按换进来的
-    // 库换。bak 不在时没有可回灌的东西，下面各步按「副本不在」记日志。
+    // 已换库：回灌副本按「bak + 此刻主库的来源」重做，不沿用内联路径留下的那份。
+    // bak 不在时没有可回灌的东西，下面各步按「副本不在」记日志。
     if (File(bakPath).existsSync()) {
       try {
         final _LiveRoots incoming = await _LiveRoots.read(

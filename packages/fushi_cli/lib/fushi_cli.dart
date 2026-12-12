@@ -43,6 +43,8 @@ export 'src/ops/specs/remote_debug_ops.dart';
 export 'src/ops/specs/restore_point_ops.dart';
 export 'src/ops/specs/server_storage_ops.dart';
 export 'src/ops/specs/server_task_ops.dart';
+export 'src/ops/specs/srs_model_ops.dart';
+export 'src/ops/specs/srs_pending_ops.dart';
 export 'src/ops/specs/subscription_ops.dart';
 export 'src/ops/specs/tts_studio_ops.dart';
 export 'src/ops/specs/url_import_ops.dart';

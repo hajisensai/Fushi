@@ -52,7 +52,7 @@ final class ScreenOcrFlowLatch {
     }
 
     /**
-     * 流程结束（或已截到帧）：是否此刻要给 Dart 发回调。不欠就 false；欠但通道不在就
+     * 流程结束：是否此刻要给 Dart 发回调。不欠就 false；欠但通道不在就
      * 记成未送达、返回 false；否则清账并返回 true。
      */
     boolean finish(boolean channelAvailable) {

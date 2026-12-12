@@ -1504,6 +1504,28 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   VideoDownloadLeaseGuard? _activeLease;
   String? _activeJobId;
 
+  // 投递横跨下载器与 Drift，暂停 / 继续 / 删除需等同一任务的交接完成再读库。
+  // 队尾只通知执行结束，异常由各自的调用方处理，不传给下一位。
+  final Map<String, Future<void>> _handoffTails = <String, Future<void>>{};
+
+  Future<void> _withJobHandoff(
+    String jobId,
+    Future<void> Function() action,
+  ) async {
+    final Future<void>? previous = _handoffTails[jobId];
+    final Completer<void> done = Completer<void>();
+    _handoffTails[jobId] = done.future;
+    try {
+      if (previous != null) await previous;
+      await action();
+    } finally {
+      if (identical(_handoffTails[jobId], done.future)) {
+        _handoffTails.remove(jobId);
+      }
+      done.complete();
+    }
+  }
+
   /// 挂着的边下边播请求（jobId → 等结局的请求方）。只在进程内：请求要有人等结果，
   /// 进程没了也就没人等；持久的只有结果（`imported_early_at`）。由下载阶段在自己的
   /// 租约里取走处理（[_takeEarlyImportRequest]），任务离开下载 / 被暂停 / 删除 / 管线
@@ -2089,7 +2111,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     return failures;
   }
 
-  Future<void> _resumeJob(String jobId, _BackendTorrentLookup lookup) async {
+  Future<void> _resumeJob(String jobId, _BackendTorrentLookup lookup) =>
+      _withJobHandoff(jobId, () => _resumeAfterHandoff(jobId, lookup));
+
+  Future<void> _resumeAfterHandoff(
+    String jobId,
+    _BackendTorrentLookup lookup,
+  ) async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {
       throw const VideoDownloadPipelineActionRequired(
@@ -2103,8 +2131,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     }
 
     bool rewindToEnqueue = false;
-    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-        .trim();
+    final String torrentId = _jobTorrentId(job);
     if (torrentId.isNotEmpty) {
       final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
@@ -2165,7 +2192,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// When the original backend supports user pause, its exact task is paused
   /// before the lifecycle CAS so cancellation never leaves an actively
   /// downloading task behind merely because the UI stopped tracking it.
-  Future<void> cancelJob(String jobId) async {
+  Future<void> cancelJob(String jobId) =>
+      _withJobHandoff(jobId, () => _cancelAfterHandoff(jobId));
+
+  Future<void> _cancelAfterHandoff(String jobId) async {
     final VideoDownloadJobRow? job = await database.getVideoDownloadJob(jobId);
     if (job == null) {
       throw const VideoDownloadPipelineActionRequired(
@@ -2178,13 +2208,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         'A completed download job cannot be cancelled',
       );
     }
-    final String? backendTaskId = job.backendTaskId?.trim();
-    if (backendTaskId?.isNotEmpty == true) {
+    final String backendTaskId = _jobTorrentId(job);
+    if (backendTaskId.isNotEmpty) {
       final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
       _validateBackendBinding(job, binding);
       final TorrentBackend backend = binding!.backend;
       if (backend.capabilities.has(TorrentEngineFeature.pause)) {
-        final bool paused = await backend.pauseTorrent(backendTaskId!);
+        final bool paused = await backend.pauseTorrent(backendTaskId);
         if (!paused) {
           throw const VideoDownloadPipelineActionRequired(
             'The original download backend could not pause this task',
@@ -2492,8 +2522,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         'Only completed video download jobs can be renamed or moved',
       );
     }
-    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-        .trim();
+    final String torrentId = _jobTorrentId(job);
     final VideoDownloadBackendBinding? binding = await backendResolver(job);
     _validateBackendBinding(job, binding);
     final TorrentBackend backend = binding!.backend;
@@ -2564,8 +2593,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         .getVideoDownloadJobFiles(jobId);
     final VideoDownloadJobDetails persistedDetails =
         buildPersistedVideoDownloadJobDetails(job, rows);
-    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-        .trim();
+    final String torrentId = _jobTorrentId(job);
 
     TorrentBackend? backend;
     bool backendOnline = false;
@@ -2614,8 +2642,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 会记 ErrorLog**——静默返回 false 意味着「skip 没设上、一会儿种子要停」这件事
   /// 在日志里也查不到。
   Future<bool> skipBackendFile(VideoDownloadJobRow job, int fileIndex) async {
-    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-        .trim();
+    final String torrentId = _jobTorrentId(job);
     if (torrentId.isEmpty) return false;
     try {
       final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
@@ -2697,8 +2724,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     int released = 0;
     for (final VideoDownloadJobRow job in jobs) {
       if (!eligible(job)) continue;
-      final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-          .trim();
+      final String torrentId = _jobTorrentId(job);
       if (torrentId.isEmpty) continue;
       try {
         final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
@@ -2745,6 +2771,19 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     String jobId, {
     required bool deleteFiles,
     bool deleteBackendPayload = true,
+  }) => _withJobHandoff(
+    jobId,
+    () => _deleteAfterHandoff(
+      jobId,
+      deleteFiles: deleteFiles,
+      deleteBackendPayload: deleteBackendPayload,
+    ),
+  );
+
+  Future<void> _deleteAfterHandoff(
+    String jobId, {
+    required bool deleteFiles,
+    required bool deleteBackendPayload,
   }) async {
     _failEarlyImportRequest(
       jobId,
@@ -2778,8 +2817,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
 
-    final String torrentId = (job.backendTaskId ?? job.torrentHash ?? '')
-        .trim();
+    final String torrentId = _jobTorrentId(job);
     final List<VideoDownloadJobFileRow> persistedFiles = await database
         .getVideoDownloadJobFiles(job.jobId);
     final bool selective = _hasUserFileSelection(persistedFiles);
@@ -2848,9 +2886,14 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   //
   // 分类只在**投递**新种子时决定落点（TorrentBackend.addTorrent），不参与认领。
 
-  /// 任务行认领种子用的 info hash（小写；没有 = 空串）。
-  static String _jobTorrentId(VideoDownloadJobRow job) =>
-      (job.backendTaskId ?? job.torrentHash ?? '').trim().toLowerCase();
+  /// 投递前的 torrentHash 只为去重占位，不能据此操作同名的外部种子。
+  /// 已经越过投递阶段的历史行允许只存 hash。
+  static String _jobTorrentId(VideoDownloadJobRow job) {
+    final String? handle =
+        job.backendTaskId ??
+        (job.stage == VideoDownloadJobStage.enqueue ? null : job.torrentHash);
+    return handle?.trim().toLowerCase() ?? '';
+  }
 
   /// 快照总线的绑定键：同一 kind / profile / fingerprint 就是同一个后端。
   static String _snapshotBindingKey(VideoDownloadJobRow job) => <String?>[
@@ -3067,7 +3110,22 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         leaseDurationMs: leaseDuration.inMilliseconds,
       );
       if (job == null) return;
-      await _process(job);
+      if (job.stage == VideoDownloadJobStage.enqueue) {
+        await _withJobHandoff(job.jobId, () async {
+          // claim 可能在用户动作读库之后才返回，不能拿已暂停 / 已删除的旧行投递。
+          final VideoDownloadJobRow? current = await database
+              .getVideoDownloadJob(job.jobId);
+          if (current == null ||
+              current.claimedBy != workerId ||
+              current.lifecycle != VideoDownloadJobLifecycle.active ||
+              current.stage != VideoDownloadJobStage.enqueue) {
+            return;
+          }
+          await _process(current);
+        });
+      } else {
+        await _process(job);
+      }
     }
   }
 

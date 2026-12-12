@@ -868,7 +868,7 @@ void CALLBACK GlobalLookupWindow::ForegroundHookProc(HWINEVENTHOOK, DWORD,
     self->expected_foreground_return_ = nullptr;
     return;
   }
-  if (self->IsShowing() && hwnd != self->hwnd_) {
+  if (!self->lookup_pinned_ && self->IsShowing() && hwnd != self->hwnd_) {
     self->Hide();
   }
 }
@@ -893,6 +893,7 @@ void GlobalLookupWindow::HandleGlobalClick(POINT screen_pt,
   // 菜单自己负责「点菜单外即收起」，这里不能把它当成点卡外去关卡（那会在菜单
   // 命令生效前就把宿主窗口藏掉）。
   if (context_menu_active_) return;
+  if (lookup_pinned_) return;
   // TODO-867 P3c C4/E2 — the window is now the whole nested-stack bounding
   // box (E1): the transparent area BETWEEN cards is inside the HWND rect, so
   // a coarse "PtInRect -> Hide" would wrongly close on a click in that gap.
@@ -2009,6 +2010,7 @@ void GlobalLookupWindow::ApplyBlockCapture() {
 }
 
 void GlobalLookupWindow::Hide(bool notify) {
+  lookup_pinned_ = false;
   // Capture BEFORE clearing: the HiddenCallback must only fire on a transition
   // FROM on-screen (was_showing) so a double dismiss (mouse hook then foreground
   // hook, both fire on one click-outside) does not double-notify Dart.
@@ -3348,6 +3350,16 @@ void GlobalLookupWindow::ConfigureWebView() {
                 return S_OK;
               }
               if (!AuthorizeLockedBridgeMessage(message_source, &body)) {
+                return S_OK;
+              }
+              if (bridge_handler == "pinLookup" || bridge_handler == "unpinLookup") {
+                const RouteContext pin_route = RouteForMessage(body);
+                if (visible_ && pin_route.source == "desktop" &&
+                    pin_route.source == route_context_.source &&
+                    pin_route.route_epoch == route_context_.route_epoch &&
+                    pin_route.lookup_epoch == route_context_.lookup_epoch) {
+                  lookup_pinned_ = bridge_handler == "pinLookup";
+                }
                 return S_OK;
               }
               // Phase C — host-chrome window resize. The client area is fully

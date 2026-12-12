@@ -85,6 +85,44 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
+  test('BUG-6023：只有导出 Anki 保留随目标系统求值的词典 CSS', () {
+    for (final String dir in <String>[
+      'assets/popup',
+      'assets/browser_extension/vendor',
+      '../tools/browser-extension/vendor',
+    ]) {
+      final String popup = File('$dir/popup.js').readAsStringSync();
+      final String media = File('$dir/dict-media.js').readAsStringSync();
+      expect(RegExp(r'\bconstructDictCss\(').allMatches(popup), hasLength(1));
+      expect(
+        popup,
+        contains(r'constructDictCss(stripDictCssRemoteRefs(css), dictName, '),
+      );
+      expect(
+        popup,
+        contains('hostedDictCss(stripDictCssRemoteRefs(dictStyle)'),
+      );
+      expect(
+        popup,
+        contains('hostedDictCss(node.raw, desired[i].dictName, theme)'),
+      );
+      expect(popup, contains('hostedDictCss(d.raw, d.dictName, theme)'));
+      expect(popup, contains('rewriteDictScheme.toString()'));
+      expect(
+        media,
+        contains('constructDictCssUncached(rewriteDictScheme(css, theme)'),
+      );
+    }
+    final String definition = File(
+      'assets/popup/definition.js',
+    ).readAsStringSync();
+    expect(definition, isNot(contains('constructDictCss(')));
+    expect(
+      definition,
+      contains("hostedDictCss(dictCss, dictName, isDark ? 'dark' : 'light')"),
+    );
+  });
+
   test(
     'no dict-media.js mirror executes dictionary scripts in the document',
     () {

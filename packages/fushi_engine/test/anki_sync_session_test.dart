@@ -32,6 +32,17 @@ class _FakeHelper implements FushiAnkiSyncClient {
   int fullDownloadFailures = 0;
   Completer<void>? holdSync;
   static int _nextId = 1;
+  List<String> fieldNames = <String>['Front', 'Back'];
+  List<String>? nextFieldNames;
+  final List<List<String>> written = <List<String>>[];
+
+  @override
+  Future<AnkiSyncMeta> listMeta() async => AnkiSyncMeta(
+    decks: const <String>['Mining'],
+    notetypes: <AnkiSyncNotetype>[
+      AnkiSyncNotetype(name: 'Basic', fields: fieldNames),
+    ],
+  );
 
   List<String> get words => local.values.toList();
 
@@ -69,6 +80,8 @@ class _FakeHelper implements FushiAnkiSyncClient {
   }
 
   void _download() {
+    fieldNames = nextFieldNames ?? fieldNames;
+    nextFieldNames = null;
     local
       ..clear()
       ..addAll(server.notes);
@@ -114,6 +127,7 @@ class _FakeHelper implements FushiAnkiSyncClient {
       }
     }
     final int id = _nextId++;
+    written.add(fields);
     local[id] = fields.first;
     return (id, 'g$id');
   }
@@ -173,6 +187,7 @@ AnkiSyncNote _note(
 }) => AnkiSyncNote(
   notetype: 'Basic',
   deck: 'Mining',
+  fieldNames: const <String>['Front', 'Back'],
   fields: <String>[word, 'meaning'],
   media: media,
   allowDuplicate: allowDuplicate,
@@ -467,6 +482,76 @@ void main() {
     expect(await unsynced(), 0);
   });
 
+  test('附件传输失败跨重启保护媒体，补传不复活已确认后在其他设备删除的笔记', () async {
+    final File audio = File(p.join(root.path, 'tmp.mp3'))
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    await session.signIn(username: 'u', password: 'pw');
+    await session.addNote(
+      _note('猫', media: <(String, String)>[('a.mp3', audio.path)]),
+    );
+    audio.deleteSync();
+    server.nextSync = 'mediaFail';
+    expect((await session.syncNow()).pendingMedia, isTrue);
+    expect(onServer('猫'), 1);
+    final File saved = File(
+      (await journal().entries()).single.note.media.single.$2,
+    );
+    expect(saved.readAsBytesSync(), <int>[1, 2, 3]);
+    await session.close();
+    server.notes.removeWhere((int _, String value) => value == '猫');
+    Directory(p.join(root.path, 'collection')).deleteSync(recursive: true);
+    helper = _FakeHelper(server);
+    session = newSession();
+    expect((await session.refresh()).pendingMedia, isTrue);
+    expect(session.state.unsynced, 1);
+    await expectLater(
+      session.signOut(),
+      throwsA(isA<AnkiSyncHasUnsyncedNotes>()),
+    );
+    await expectLater(
+      session.signIn(username: 'v', password: 'pw'),
+      throwsA(isA<AnkiSyncHasUnsyncedNotes>()),
+    );
+    expect((await session.syncNow()).pendingMedia, isFalse);
+    expect(helper.written, isEmpty);
+    expect(onServer('猫'), 0);
+    expect(
+      File(
+        p.join(root.path, 'collection', 'collection.media', 'a.mp3'),
+      ).readAsBytesSync(),
+      <int>[1, 2, 3],
+    );
+    expect(saved.existsSync(), isFalse);
+    expect(await unsynced(), 0);
+    await session.signOut();
+  });
+
+  test('整库下载后按原字段名称重排，新增字段留空', () async {
+    await session.signIn(username: 'u', password: 'pw');
+    await session.addNote(_note('猫'));
+    helper.nextFieldNames = <String>['Back', 'New', 'Front'];
+    server.nextSync = 'fullDownload';
+    await session.syncNow();
+    expect(helper.written.last, <String>['meaning', '', '猫']);
+    expect(await unsynced(), 0);
+  });
+
+  test('整库下载后无法确认字段身份时保留待处理记录，修复定义再补写', () async {
+    await session.signIn(username: 'u', password: 'pw');
+    await session.addNote(_note('猫'));
+    helper.nextFieldNames = <String>['Front'];
+    server.nextSync = 'fullDownload';
+    expect((await session.syncNow()).failing, 1);
+    helper.fieldNames = <String>['Front', 'Back', 'Back'];
+    expect((await session.syncNow()).failing, 1);
+    expect(helper.written, hasLength(1));
+    expect(onServer('猫'), 0);
+    helper.fieldNames = <String>['Front', 'Back'];
+    await session.syncNow();
+    expect(onServer('猫'), 1);
+    expect(await unsynced(), 0);
+  });
+
   test('整库下载后写回失败的卡：留在日志（带原因），之后补进去，不会被误删', () async {
     await session.signIn(username: 'u', password: 'pw');
     await session.addNote(_note('猫'));
@@ -654,6 +739,31 @@ void main() {
     await session.syncNow();
     expect(onServer('猫'), 1);
     expect(await unsynced(), 0);
+  });
+
+  test('关闭等待不排队的刷新读盘，状态一次提供账号展示信息', () async {
+    await session.signIn(username: 'u', password: 'pw');
+    expect(session.state.identity?.username, 'u');
+    await session.close();
+    final Completer<Directory> directory = Completer<Directory>();
+    session = AnkiSyncSession(
+      root: () => directory.future,
+      startClient: () async => helper,
+    );
+    final Future<AnkiSyncState> reading = session.refresh();
+    final List<String> order = <String>[];
+    final Future<void> readDone = reading.then((AnkiSyncState state) {
+      expect(state.identity?.username, 'u');
+      order.add('read');
+    });
+    final Future<void> closed = session.close().then((_) {
+      order.add('close');
+    });
+    directory.complete(root);
+    await Future.wait<void>(<Future<void>>[readDone, closed]);
+    expect(order, <String>['read', 'close']);
+    expect((await session.refresh()).identity?.username, 'u');
+    session = newSession();
   });
 
   test('关闭等正在进行的同步收尾：返回之后不再写日志（调用方可以立刻删目录）', () async {

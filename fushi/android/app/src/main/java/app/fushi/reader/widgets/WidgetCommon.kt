@@ -14,8 +14,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -69,12 +71,22 @@ import java.util.Locale
 
 internal const val MAIN_ACTIVITY = "app.fushi.reader.MainActivity"
 
+/** The profile actually rendered by this pinned instance, shared by root and nested tap targets. */
+private val LocalPinnedProfile = staticCompositionLocalOf<Int?> { null }
+
 /** Deep link into the app. Same entry as launcher shortcuts: explicit intent to MainActivity. */
-internal fun openLink(context: Context, url: String): Action = actionStartActivity(
-    Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        .setClassName(context.packageName, MAIN_ACTIVITY)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-)
+@Composable
+internal fun openLink(context: Context, url: String): Action {
+    val uri = Uri.parse(url)
+    val target = LocalPinnedProfile.current?.let {
+        uri.buildUpon().appendQueryParameter("profile", it.toString()).build()
+    } ?: uri
+    return actionStartActivity(
+        Intent(Intent.ACTION_VIEW, target)
+            .setClassName(context.packageName, MAIN_ACTIVITY)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}
 
 /** The card's Dart-built link; pre-link snapshots fall back to `continue?kind=&id=`. */
 internal fun mediaUrl(m: WidgetMedia): String =
@@ -274,6 +286,9 @@ abstract class FushiGlanceWidget : GlanceAppWidget() {
     /** The profile this instance shows: its pinned one if it is profile-scoped, else the active one. */
     fun profileOf(cfg: WidgetConfig): Int? = if (WidgetOption.PROFILE in options) cfg.profileId else null
 
+    /** A deleted pin falls back to the active snapshot and must not switch on tap. */
+    fun tapProfileOf(cfg: WidgetConfig, renderedId: Int?): Int? = profileOf(cfg)?.takeIf { it == renderedId }
+
     /** Extra work before the first frame (e.g. reading AnkiDroid off the main thread). */
     protected open suspend fun prepare(context: Context, id: GlanceId) {}
 
@@ -282,7 +297,11 @@ abstract class FushiGlanceWidget : GlanceAppWidget() {
         provideContent {
             val cfg = WidgetConfig.from(currentState<Preferences>())
             FushiTheme(cfg.theme) {
-                Content(context, rememberSnapshot(context, profileOf(cfg)), cfg)
+                val snapshot = rememberSnapshot(context, profileOf(cfg))
+                val target = tapProfileOf(cfg, snapshot?.profileId)
+                CompositionLocalProvider(LocalPinnedProfile provides target) {
+                    Content(context, snapshot, cfg)
+                }
             }
         }
     }

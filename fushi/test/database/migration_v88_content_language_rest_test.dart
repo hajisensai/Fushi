@@ -20,11 +20,10 @@ import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 /// 因此这里**必须**从「真实的 v87 库」出发，而不是从更早的版本：只有 87 这个
 /// 起点能区分「列在 v87 段」和「列在 v88 段」。用更早的起点两种写法都会通过。
 ///
-/// 造 v87 库的办法是「建当前库 → DROP 掉这三列 → user_version 写回 87」，而不是
+/// 造 v87 库的办法是「建 v182 库 → DROP 掉这三列 → user_version 写回 87」，而不是
 /// 手抄三张表的 v87 列集：这三张表列很多，手抄一旦写歪就是在测一条生产不存在的
 /// 形状，而且以后每加一列都要跟着改。DROP 出来的形状按定义就是「v88 减去这三列」。
-/// 阶梯只跑到 v88（[ladderTo]，BUG-5790）：退回去的库带着当前形状，走不过只认真实 v182
-/// 形状的 v183。
+/// 阶梯只跑到 v88（[ladderTo]，BUG-5790）：只断言 v88 刚完成时的语言列。
 void main() {
   late Directory tempDir;
   late String dbPath;
@@ -40,12 +39,9 @@ void main() {
     }
   });
 
-  /// 建一个真实的 v87 形状库：当前 schema 建满，再摘掉 v88 的三列并把版本写回 87。
+  /// 建一个真实的 v87 形状库：v182 发版结构建满，再摘掉 v88 的三列并把版本写回 87。
   Future<void> seedV87() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      dbPath,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(dbPath);
     // 存量行：迁移必须无损带过去。
     await fresh.customStatement(
       'INSERT INTO video_books (book_uid, title, video_path) '

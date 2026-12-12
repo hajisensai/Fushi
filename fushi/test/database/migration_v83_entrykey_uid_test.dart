@@ -5,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v83 迁移（P3 Stage 2）定向测试：shelf_entries / media_collection_items 的
 /// epub 域 entryKey 从 bookKey(=sanitize(title)) 切到 epub_books.uid，
 /// media_collections.cover_source 的 'epub|<key>' 隐藏载体同步换键，
@@ -44,16 +46,18 @@ void main() {
           rawDb.execute('PRAGMA foreign_keys = OFF');
           // v82 真实形状：五张表照 v75 定义（v76–v82 只给 epub_books 加了 uid 列与
           // partial 唯一索引，其余没动过）。
-          seedRealV75Schema(
-            rawDb,
-            tables: <String>[
-              'epub_books',
-              'series',
-              'shelf_entries',
-              'media_collections',
-              'media_collection_items',
-            ],
-          );
+          seedV182Schema(rawDb);
+          const List<String> oldTables = <String>[
+            'epub_books',
+            'series',
+            'shelf_entries',
+            'media_collections',
+            'media_collection_items',
+          ];
+          for (final String table in oldTables) {
+            rawDb.execute('DROP TABLE "$table"');
+          }
+          seedRealV75Schema(rawDb, tables: oldTables);
           rawDb.execute(
             "ALTER TABLE epub_books ADD COLUMN uid TEXT NOT NULL DEFAULT ''",
           );

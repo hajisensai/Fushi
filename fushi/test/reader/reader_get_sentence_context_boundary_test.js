@@ -157,6 +157,37 @@ function record(label, value) {
   console.log('CHAR-RESULT ' + label + ' :: ' + JSON.stringify(value));
 }
 
+// A lookup on the middle particle must retain source readings on both sides,
+// with offsets measured against the trimmed sentence, not the lookup window.
+(function wholeSentenceRuby() {
+  const p = makeElement('p');
+  function addRuby(word, reading) {
+    const ruby = makeElement('ruby');
+    ruby.parentElement = p;
+    p.childNodes.push(ruby);
+    const base = makeText(word, ruby);
+    const rt = makeElement('rt');
+    rt.parentElement = ruby;
+    makeText(reading, rt);
+    ruby.childNodes.push(rt);
+    ruby.firstChild = base;
+    base.nextSibling = rt;
+  }
+  makeText('先。  📖', p);
+  addRuby('本', 'ほん');
+  const middle = makeText('を', p);
+  addRuby('読', 'よ');
+  makeText('む。後。', p);
+  const sel = loadFushiSelection(buildDocument(p));
+  const ctx = sel.getSentenceContext(middle, 0);
+  assert.strictEqual(ctx.sentence, '📖本を読む。');
+  const readings = sel.sentenceRubyReadings(ctx, ctx.sentence);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(readings)), [
+    {s: 2, e: 3, r: 'ほん'}, {s: 4, e: 5, r: 'よ'},
+  ]);
+  assert.strictEqual(sel.sentenceRubyReadings(ctx, '編集後').length, 0);
+})();
+
 let passed = 0;
 
 // CASE 1: bare <div> (NOT a paragraph), one text node, NO delimiter.

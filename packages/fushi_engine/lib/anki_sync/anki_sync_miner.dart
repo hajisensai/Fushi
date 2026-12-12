@@ -159,6 +159,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
         notetype: noteType.name,
         deck: deck.name,
         fields: ordered,
+        fieldNames: noteType.fields,
         tags: buildNoteTags(
           settings.noteTags,
           source: context.source,

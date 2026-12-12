@@ -14,6 +14,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// 宿主平台上「同一个文件」的两种旧拼法（与 Rust 旧扫描器拼出的一致）。
 ({String a, String b}) _twoSpellings(String name) {
   if (p.style == p.Style.windows) {
@@ -82,22 +84,15 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('mus145');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    final int source = await fresh.insertMediaSource(
-      MediaSourcesCompanion.insert(
-        label: 'Music',
-        mediaKind: 'music',
-        rootPath: 'C:/Music',
-        createdAt: 1,
-      ),
-    );
-    await fresh.close();
-
+    createV182File(path);
     final ({String a, String b}) x = _twoSpellings('x.flac');
     final sqlite.Database raw = sqlite.sqlite3.open(path);
+    // 当前插来源的 DAO 会读 v183 的 last_scan_id 并重写路径，旧库保留裸路径。
+    const int source = 1;
+    raw.execute(
+      'INSERT INTO media_sources (id, label, media_kind, root_path, created_at) '
+      "VALUES ($source, 'Music', 'music', 'C:/Music', 1)",
+    );
     raw.execute('DROP INDEX idx_music_tracks_path_key');
     raw.execute('ALTER TABLE music_tracks DROP COLUMN path_key');
     raw.execute('DROP TABLE music_track_uid_aliases');

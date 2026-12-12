@@ -436,14 +436,16 @@ String encodeMusicPlaylistM3u8({
 }) {
   final p.Context ctx = context ?? p.context;
   String location(String path) {
-    if (relativeTo == null || _isUrl(path) || !ctx.isAbsolute(path)) {
-      return path;
-    }
-    if (ctx.rootPrefix(path).toLowerCase() !=
-        ctx.rootPrefix(relativeTo).toLowerCase()) {
-      return path;
-    }
-    return ctx.relative(path, from: relativeTo);
+    final bool relative =
+        relativeTo != null &&
+        !_isUrl(path) &&
+        ctx.isAbsolute(path) &&
+        ctx.rootPrefix(path).toLowerCase() ==
+            ctx.rootPrefix(relativeTo).toLowerCase();
+    final String entry = relative ? ctx.relative(path, from: relativeTo) : path;
+    // M3U 读行先 trim，再把 # 开头的整行当指令或注释。保留原文件名，
+    // 给这类相对路径加当前目录段，包含调用方已传入相对路径的情况。
+    return entry.trimLeft().startsWith('#') ? './$entry' : entry;
   }
 
   String oneLine(String s) => s.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();

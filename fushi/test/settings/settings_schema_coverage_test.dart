@@ -1949,6 +1949,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/mining/remote_mining_animated_format_test.dart',
   'cardCreation/Video card screenshot format':
       'test/mining/mining_still_format_test.dart',
+  // 设置页没有播放器。schema 写穿偏好，视频页按偏好锁帧并提供字幕图层，
+  // 引擎把合成后的静图导入卡片，动图不叠加。
+  'cardCreation/Include subtitles in video card screenshots':
+      'test/settings/card_media_schema_test.dart + '
+      'test/pages/video_advanced_mining_wiring_guard_test.dart + '
+      'test/mining/immersion_mining_engine_test.dart',
   'cardCreation/Galgame card image':
       'test/mining/gal_hook_mining_coordinator_test.dart',
   'cardCreation/Game card animation format':

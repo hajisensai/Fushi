@@ -74,10 +74,15 @@ enum AnkiSyncPhase {
   failed,
 }
 
+/// 状态订阅者只需要账号展示信息，绝不把登录凭据交给状态流。
+typedef AnkiSyncIdentity = ({String username, String? server});
+
 class AnkiSyncState {
   const AnkiSyncState({
     required this.phase,
+    this.identity,
     this.unsynced = 0,
+    this.pendingMedia = false,
     this.failing = 0,
     this.lastError,
     this.lastSyncAt,
@@ -86,9 +91,13 @@ class AnkiSyncState {
   });
 
   final AnkiSyncPhase phase;
+  final AnkiSyncIdentity? identity;
 
   /// 还在日志里、没被同步确认的卡数。
   final int unsynced;
+
+  /// [unsynced] 包括笔记已确认、附件尚待上传的条目。
+  final bool pendingMedia;
 
   /// 其中写进本地库失败、在等下次重试的卡数（例如服务器上的笔记类型被删了）。
   final int failing;
@@ -121,7 +130,16 @@ class AnkiSyncNotSignedIn implements Exception {
 
 /// 还有没同步的卡时换账号 / 退出：先同步，否则那些卡没地方去。
 class AnkiSyncHasUnsyncedNotes implements Exception {
-  const AnkiSyncHasUnsyncedNotes(this.count);
+  const AnkiSyncHasUnsyncedNotes(this.count, {this.pendingMedia = false});
+
+  final bool pendingMedia;
+
+  factory AnkiSyncHasUnsyncedNotes.fromEntries(
+    List<AnkiSyncJournalEntry> entries,
+  ) => AnkiSyncHasUnsyncedNotes(
+    entries.length,
+    pendingMedia: entries.any((AnkiSyncJournalEntry e) => e.mediaOnly),
+  );
 
   final int count;
 
@@ -157,7 +175,8 @@ Duration ankiSyncRateLimitCooldown(
 ///   首字段）确实在本地库里——同步成功意味着本地库里的一切都已在服务器上（或本来就是从
 ///   服务器拉下来的）。不在的（被整库下载冲掉、helper 中途出错、从没写进去）一律重新
 ///   写进本地库再同步；不靠「我以为写进去了」的记账。
-/// - 同步出错（包括 helper 已经整库下载、之后媒体同步才失败）：什么都不出日志，并把
+/// - 集合成功、媒体失败：已确认的笔记不再重放，附件留在日志中等待下次同步。
+/// - 同步命令抛错：什么都不出日志，并把
 ///   本地库当成「需要重开核对」。
 /// - 单条写入失败只标这一条（`lastError`），不挡住会话；加卡失败回滚日志条目。
 /// - helper 死了（panic / 被杀）自动丢弃，下次重新拉起。
@@ -222,15 +241,26 @@ class AnkiSyncSession {
     }
   }
 
+  // 刷新不排在耗时的网络操作后面，但仍归会话拥有，close 需要等它关掉文件句柄。
+  final Set<Future<AnkiSyncState>> _refreshes = <Future<AnkiSyncState>>{};
+
   /// 读盘刷新 [state]。**不排队**：同步 / 下载可能要很久，设置页与服务端 WebUI 的
   /// 状态轮询不能被它堵住。
-  Future<AnkiSyncState> refresh() async {
-    final bool signedIn = await account() != null;
+  Future<AnkiSyncState> refresh() {
+    if (_closed) return Future<AnkiSyncState>.value(_state);
+    final Future<AnkiSyncState> reading = _refresh();
+    _refreshes.add(reading);
+    return reading.whenComplete(() {
+      _refreshes.remove(reading);
+    });
+  }
+
+  Future<AnkiSyncState> _refresh() async {
     // 重启后第一次刷新就要把落盘的限流冷却读回来并发布出去：否则在下一次同步之前，
     // 界面看不到「上次被限流、何时自动重试」，只当一切正常。
     await _loadRateLimit();
     await _publishWith(
-      () => !signedIn
+      (bool signedIn) => !signedIn
           ? AnkiSyncPhase.signedOut
           : (_long ? AnkiSyncPhase.busy : _idleOr()),
     );
@@ -266,7 +296,7 @@ class AnkiSyncSession {
     final bool sameAccount =
         old != null && old.sameServerAndUser(endpoint, username);
     if (pending.isNotEmpty && !sameAccount) {
-      throw AnkiSyncHasUnsyncedNotes(pending.length);
+      throw AnkiSyncHasUnsyncedNotes.fromEntries(pending);
     }
     _long = true;
     // 换账号期间制的卡不能进日志：它们会被重放进新账号的库。
@@ -314,7 +344,7 @@ class AnkiSyncSession {
     final AnkiSyncJournal journal = await _journal();
     final List<AnkiSyncJournalEntry> pending = await journal.entries();
     if (pending.isNotEmpty && !discardUnsynced) {
-      throw AnkiSyncHasUnsyncedNotes(pending.length);
+      throw AnkiSyncHasUnsyncedNotes.fromEntries(pending);
     }
     await journal.remove(<String>[
       for (final AnkiSyncJournalEntry e in pending) e.id,
@@ -389,7 +419,11 @@ class AnkiSyncSession {
       final AnkiSyncJournalEntry entry = await journal.append(note);
       final (int, String) added;
       try {
-        added = await _guard(_add(client, entry.note));
+        final List<String> fields = _orderedFields(
+          entry.note,
+          await _guard(client.listMeta()),
+        );
+        added = await _guard(_add(client, entry.note, fields));
       } catch (_) {
         await journal.remove(<String>[entry.id]);
         rethrow;
@@ -460,7 +494,10 @@ class AnkiSyncSession {
           client,
           write: false,
         )).present;
-        await (await _journal()).remove(confirmed);
+        await (await _journal()).confirm(
+          confirmed,
+          mediaSynced: r.mediaError == null,
+        );
         _lastSyncAt = _clock();
         await _clearRateLimit();
         // 整库下载冲掉的卡：下一轮写回去再推。
@@ -497,6 +534,7 @@ class AnkiSyncSession {
     _opened = false;
     await client?.dispose();
     await _tail;
+    await Future.wait<AnkiSyncState>(_refreshes.toList());
     await _states.close();
   }
 
@@ -626,24 +664,38 @@ class AnkiSyncSession {
     final Set<int> existing = await _guard(
       client.existingNotes(<(int, String)>[
         for (final AnkiSyncJournalEntry e in entries)
-          if (e.noteId != null && e.guid != null) (e.noteId!, e.guid!),
+          if (!e.mediaOnly && e.noteId != null && e.guid != null)
+            (e.noteId!, e.guid!),
       ]),
     );
     final Set<String> present = <String>{};
     int added = 0;
+    // 不跨同步缓存，整库下载前后的字段定义可能不同。
+    AnkiSyncMeta? meta;
     for (final AnkiSyncJournalEntry e in entries) {
+      if (e.mediaOnly) {
+        if (write) await _restorePendingMedia(e);
+        continue;
+      }
       if (e.noteId != null && existing.contains(e.noteId)) {
         present.add(e.id);
         continue;
       }
       if (!write) continue;
       try {
+        // 老日志没有字段名，只能确认原笔记，不能盲写到新定义中。
+        final List<String>? fields = e.note.fieldNames == null
+            ? null
+            : _orderedFields(
+                e.note,
+                meta ??= await _guard<AnkiSyncMeta>(client.listMeta()),
+              );
         // 没有 (note id, guid) 就没法确认它在不在库里：先查重，别盲写出重复卡。
         if ((e.noteId == null || e.guid == null) && !e.note.allowDuplicate) {
           final List<AnkiSyncNoteHit> hits = await _guard(
             client.findNotes(
               notetype: e.note.notetype,
-              firstField: e.firstField,
+              firstField: fields?.first ?? e.firstField,
             ),
           );
           if (hits.isNotEmpty) {
@@ -652,7 +704,14 @@ class AnkiSyncSession {
             continue;
           }
         }
-        final (int noteId, String guid) = await _guard(_add(client, e.note));
+        if (fields == null) {
+          throw StateError(
+            'Cannot replay old Anki journal entry without field names.',
+          );
+        }
+        final (int noteId, String guid) = await _guard(
+          _add(client, e.note, fields),
+        );
         await journal.markAdded(e, noteId, guid);
         present.add(e.id);
         added++;
@@ -664,14 +723,51 @@ class AnkiSyncSession {
     return (present: present, added: added);
   }
 
-  Future<(int, String)> _add(FushiAnkiSyncClient client, AnkiSyncNote note) =>
-      client.addNote(
-        notetype: note.notetype,
-        deck: note.deck,
-        fields: note.fields,
-        tags: note.tags,
-        media: note.media,
+  // 本地 collection 可以被清理后重建。仅补缺失附件，让 helper 的媒体同步
+  // 扫描到它们；不触碰已经在服务器确认的笔记。
+  Future<void> _restorePendingMedia(AnkiSyncJournalEntry entry) async {
+    final Directory dir = Directory(
+      p.join((await _collectionFile()).parent.path, 'collection.media'),
+    );
+    await dir.create(recursive: true);
+    for (final (String name, String source) in entry.note.media) {
+      if (name.isEmpty ||
+          p.basename(name) != name ||
+          name == '.' ||
+          name == '..') {
+        throw StateError('Invalid Anki media name');
+      }
+      final File target = File(p.join(dir.path, name));
+      if (target.existsSync()) continue;
+      final File temp = File(
+        p.join(dir.parent.path, 'pending-${entry.id}.tmp'),
       );
+      await File(source).copy(temp.path);
+      await temp.rename(target.path);
+    }
+  }
+
+  List<String> _orderedFields(AnkiSyncNote note, AnkiSyncMeta meta) {
+    final AnkiSyncNotetype? type = meta.notetypes
+        .where((AnkiSyncNotetype t) => t.name == note.notetype)
+        .singleOrNull;
+    if (type == null) {
+      throw StateError('Missing or ambiguous Anki note type: ${note.notetype}');
+    }
+    return note.orderedFor(type.fields);
+  }
+
+  Future<(int, String)> _add(
+    FushiAnkiSyncClient client,
+    AnkiSyncNote note,
+    List<String> fields,
+  ) => client.addNote(
+    notetype: note.notetype,
+    deck: note.deck,
+    fields: fields,
+    tags: note.tags,
+    media: note.media,
+  );
 
   Future<void> _discardCollection() async {
     final FushiAnkiSyncClient? client = _client;
@@ -690,12 +786,12 @@ class AnkiSyncSession {
   };
 
   Future<void> _publish(AnkiSyncPhase phase, {String? message}) =>
-      _publishWith(() => phase, message: message);
+      _publishWith((_) => phase, message: message);
 
   /// 先把要 await 的都读完，再**同步地**决定阶段并写入——并发的发布者不会拿一个
   /// await 之前算好的旧阶段覆盖别人刚写的新阶段。
   Future<void> _publishWith(
-    AnkiSyncPhase Function() phase, {
+    AnkiSyncPhase Function(bool signedIn) phase, {
     String? message,
   }) async {
     final List<AnkiSyncJournalEntry> entries = await (await _journal())
@@ -704,10 +800,16 @@ class AnkiSyncSession {
       for (final AnkiSyncJournalEntry e in entries)
         if (e.lastError != null) e,
     ];
-    final AnkiSyncPhase next = phase();
+    // 一份状态同时携带账号、媒体和冷却信息；UI 收到事件后无需再异步重读文件。
+    final AnkiSyncAccount? current = await account();
+    final AnkiSyncPhase next = phase(current != null);
     _state = AnkiSyncState(
       phase: next,
+      identity: current == null
+          ? null
+          : (username: current.username, server: current.server),
       unsynced: entries.length,
+      pendingMedia: entries.any((AnkiSyncJournalEntry e) => e.mediaOnly),
       failing: failing.length,
       lastError: failing.isEmpty ? null : failing.first.lastError,
       lastSyncAt: _lastSyncAt,

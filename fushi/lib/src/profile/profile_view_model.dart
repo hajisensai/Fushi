@@ -220,9 +220,8 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
     _profileDraftCoordinator.pendingSwitchTarget.removeListener(
       _onPendingSwitchTargetChanged,
     );
-    _repo.snapshotCurrentSettings(state.activeProfileId).catchError((Object e) {
-      debugPrint('[profile] snapshot on dispose failed: $e');
-    });
+    // 视图销毁不代表离开配置。跨进程重载会让旧视图在新配置已落库后销毁，
+    // 这时按旧视图的 id 快照，会把新配置的设置覆盖到旧配置。
     super.dispose();
   }
 
@@ -240,9 +239,6 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
 
   /// 手动把组合拆出的独立复习库并进共享库（组合阶段 5）；null = 不支持（测试）。
   final SrsLibraryMerger? _libraryMerger;
-
-  Future<T> _whileInvalidatingProfileDrafts<T>(Future<T> Function() action) =>
-      _profileDraftCoordinator.runProfileChange(action);
 
   Future<void> _load() async {
     state = state.copyWith(isLoading: true);
@@ -349,14 +345,7 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
     await _profileDraftCoordinator._runProfileMutation((
       _ProfileDraftMutation mutation,
     ) async {
-      final int? current = await _repo.getFallbackProfileId();
-      if (current == null) return;
-      await _repo.setFallbackProfileId(null);
-      final List<ProfileRow> profiles = await _repo.getAllProfiles();
-      final bool exists = profiles.any((ProfileRow p) => p.id == current);
-      if (exists && current != await _repo.getActiveProfileId()) {
-        await _switchLocked(mutation, current);
-      }
+      await _switchLocked(mutation, fallbackId, restoreFallback: true);
     });
   }
 
@@ -376,7 +365,6 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
       await _profileDraftCoordinator._runProfileMutation((
         _ProfileDraftMutation mutation,
       ) async {
-        await _repo.setFallbackProfileId(null);
         await _switchLocked(mutation, profileId);
       });
     } finally {
@@ -388,22 +376,27 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
   /// 切换激活配置的本体；只能在配置变更锁里调用（[mutation] 就是那把锁的凭据）。
   Future<void> _switchLocked(
     _ProfileDraftMutation mutation,
-    int profileId,
-  ) async {
-    mutation.invalidateDrafts();
-    final int previousActiveId = state.activeProfileId;
-    await _repo.snapshotCurrentSettings(previousActiveId);
-    await _repo.setActiveProfileId(profileId);
-    // state.activeProfileId 只代表「已生效」的配置：应用完成前编辑器草稿、删除判据等仍按
-    // 旧配置走。切换期间要显示目标配置名的地方（悬浮球「切换配置」胶囊）读
-    // [ProfileUiState.displayProfile]，由 [ProfileDraftCoordinator.pendingSwitchTarget] 驱动。
-    try {
+    int profileId, {
+    bool restoreFallback = false,
+  }) async {
+    // 以同一事务内的持久化身份为准，另一个引擎可能已切走。只有整套设置提交
+    // 成功后才发布新状态，切换中的展示由 pendingSwitchTarget 独立承载。
+    final bool switched = await _repo.inProfileTransaction(() async {
+      if (restoreFallback && await _repo.getFallbackProfileId() != profileId) {
+        return false;
+      }
+      await _repo.setFallbackProfileId(null);
+      final int activeId = await _repo.getActiveProfileId();
+      final bool exists = await _repo.getProfileById(profileId) != null;
+      if (restoreFallback && (!exists || activeId == profileId)) return false;
+      if (!exists) throw StateError('Profile $profileId no longer exists');
+      mutation.invalidateDrafts();
+      await _repo.snapshotCurrentSettings(activeId);
+      await _repo.setActiveProfileId(profileId);
       await _repo.applyProfile(profileId);
-    } catch (_) {
-      // 应用失败：落库的激活 id 回到切换前，别停在没真正生效的配置上。
-      await _repo.setActiveProfileId(previousActiveId);
-      rethrow;
-    }
+      return true;
+    });
+    if (!switched) return;
     state = state.copyWith(activeProfileId: profileId);
     await _onProfileApplied();
   }
@@ -421,24 +414,56 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
     return id;
   }
 
-  Future<void> createProfile(String name) =>
-      _whileInvalidatingProfileDrafts(() async {
-        await _repo.snapshotCurrentSettings(state.activeProfileId);
-        final newId = await _repo.createProfile(name);
-        await _repo.snapshotCurrentSettings(newId);
-        await _repo.setActiveProfileId(newId);
-        state = state.copyWith(
-          profiles: await _repo.getListedProfiles(),
-          activeProfileId: newId,
-        );
-      });
+  /// 创建、复制的真实 id 和后态在同一个事务中取得，避免通过列表差集猜新 id。
+  Future<int> writeNewProfile(
+    String name, {
+    int? copyFrom,
+    Map<String, Object?>? undo,
+  }) => _profileDraftCoordinator._runProfileMutation((
+    _ProfileDraftMutation mutation,
+  ) async {
+    if (copyFrom == null) mutation.invalidateDrafts();
+    final int written = await _repo.inProfileTransaction(() async {
+      if (copyFrom == null && undo != null) {
+        undo['previousId'] = await _repo.getActiveProfileId();
+      }
+      final int id = copyFrom == null
+          ? await _createLocked(name)
+          : await _copyLocked(copyFrom, name);
+      if (undo != null) {
+        undo['id'] = id;
+        undo['expected'] = await _repo.profileUndoSignature(id);
+      }
+      return id;
+    });
+    state = state.copyWith(
+      profiles: await _repo.getListedProfiles(),
+      activeProfileId: await _repo.getActiveProfileId(),
+    );
+    return written;
+  });
+
+  Future<void> createProfile(String name) async {
+    await writeNewProfile(name);
+  }
+
+  Future<int> _createLocked(String name) async {
+    await _repo.snapshotCurrentSettings(await _repo.getActiveProfileId());
+    final int id = await _repo.createProfile(name);
+    await _repo.snapshotCurrentSettings(id);
+    await _repo.setActiveProfileId(id);
+    return id;
+  }
 
   Future<void> copyProfile(int sourceId, String newName) async {
-    if (sourceId == state.activeProfileId) {
+    await writeNewProfile(newName, copyFrom: sourceId);
+  }
+
+  Future<int> _copyLocked(int sourceId, String newName) async {
+    if (sourceId == await _repo.getActiveProfileId()) {
       await _repo.snapshotCurrentSettings(sourceId);
     }
-    await _repo.copyProfile(sourceId, newName);
-    state = state.copyWith(profiles: await _repo.getListedProfiles());
+    return _repo.copyProfile(sourceId, newName);
   }
 
   Future<void> renameProfile(int id, String name) async {
@@ -711,9 +736,10 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
   Future<ComboMigrationReport?> comboMigrationReport() =>
       _repo.loadComboMigrationReport();
 
-  Future<void> saveCurrentSettingsToActiveProfile() async {
-    await _repo.snapshotCurrentSettings(state.activeProfileId);
-  }
+  Future<void> saveCurrentSettingsToActiveProfile() =>
+      _repo.inProfileTransaction(() async {
+        await _repo.snapshotCurrentSettings(await _repo.getActiveProfileId());
+      });
 
   /// 把指定 Profile 序列化成可分享的 JSON（凭据已剔除、字体绝对路径已剥离）。
   /// [fontsRootDirectory] 是本机 `custom_fonts/` 根，用于 A1 字体路径剥离。
@@ -732,31 +758,103 @@ class ProfileViewModel extends StateNotifier<ProfileUiState>
     String json, {
     ProfileImportMode mode = ProfileImportMode.createNew,
     int? targetProfileId,
+    Map<String, Object?>? undo,
   }) => _profileDraftCoordinator._runProfileMutation((
     _ProfileDraftMutation mutation,
   ) async {
-    // Do not decide this from [state] before entering the lock: a queued
-    // switch can make [targetProfileId] active before the overwrite runs.
-    final int activeProfileId = await _repo.getActiveProfileId();
-    final bool overwritesActiveProfile =
-        mode == ProfileImportMode.overwrite &&
-        targetProfileId == activeProfileId;
-    if (overwritesActiveProfile) {
-      mutation.invalidateDrafts();
-    }
-
-    final int writtenId = await _repo.importProfileFromJson(
-      json,
-      mode: mode,
-      targetProfileId: targetProfileId,
-    );
+    bool applied = false;
+    final int writtenId = await _repo.inProfileTransaction(() async {
+      final int active = await _repo.getActiveProfileId();
+      if (mode == ProfileImportMode.overwrite &&
+          targetProfileId != null &&
+          undo != null) {
+        undo['content'] = await _repo.exportProfileToJson(targetProfileId);
+      }
+      final int id = await _repo.importProfileFromJson(
+        json,
+        mode: mode,
+        targetProfileId: targetProfileId,
+      );
+      if (mode == ProfileImportMode.overwrite && id == active) {
+        mutation.invalidateDrafts();
+        await _repo.applyProfile(id);
+        applied = true;
+      }
+      if (undo != null) {
+        undo['id'] = id;
+        undo['expected'] = await _repo.profileUndoSignature(id);
+      }
+      return id;
+    });
     state = state.copyWith(profiles: await _repo.getListedProfiles());
-    if (overwritesActiveProfile && writtenId == activeProfileId) {
-      await _repo.applyProfile(writtenId);
-      await _onProfileApplied();
-    }
+    if (applied) await _onProfileApplied();
     return writtenId;
   });
+
+  /// AI 只可撤销它自己留下的状态。检查和写入在同一主库事务，整段还与
+  /// 切换、导入和草稿保存互斥。独立复习库只要已有数据就保留，不执行级联清理。
+  Future<bool> undoProfileWrite(Map<String, Object?> receipt) =>
+      _profileDraftCoordinator._runProfileMutation((
+        _ProfileDraftMutation mutation,
+      ) async {
+        final int id = receipt['id']! as int;
+        final String expected = receipt['expected']! as String;
+        final String? content = receipt['content'] as String?;
+        final int? previous = receipt['previousId'] as int?;
+        if (content == null) {
+          final ProfileRow? target = await _repo.getProfileById(id);
+          if (target == null || await _repo.hostsSharedSrsLibrary(id)) {
+            return false;
+          }
+          final ProfileDeletionImpact? impact = await _deletionCascade
+              ?.impactOf(target);
+          if (impact?.hasSrsData == true) return false;
+        }
+        bool applied = false;
+        final bool restored = await _repo.inProfileTransaction(() async {
+          if (await _repo.profileUndoSignature(id) != expected) return false;
+          final int active = await _repo.getActiveProfileId();
+          if (content != null) {
+            await _repo.importProfileFromJson(
+              content,
+              mode: ProfileImportMode.overwrite,
+              targetProfileId: id,
+            );
+            if (active == id) {
+              mutation.invalidateDrafts();
+              await _repo.applyProfile(id);
+              applied = true;
+            }
+          } else {
+            if ((await _repo.getAllProfiles()).length <= 1 ||
+                await _repo.hostsSharedSrsLibrary(id)) {
+              return false;
+            }
+            if (previous != null) {
+              if (active != id ||
+                  previous == id ||
+                  await _repo.getProfileById(previous) == null) {
+                return false;
+              }
+              mutation.invalidateDrafts();
+              await _repo.setActiveProfileId(previous);
+              await _repo.applyProfile(previous);
+              applied = true;
+            } else if (active == id) {
+              return false;
+            }
+            await _repo.deleteProfile(id);
+          }
+          return true;
+        });
+        if (!restored) return false;
+        state = state.copyWith(
+          profiles: await _repo.getListedProfiles(),
+          activeProfileId: await _repo.getActiveProfileId(),
+        );
+        if (applied) await _onProfileApplied();
+        return true;
+      });
 }
 
 final fushiDatabaseProvider = Provider<FushiDatabase>((ref) {

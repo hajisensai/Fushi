@@ -735,15 +735,38 @@ Future<Object?> _activateProfile(OpContext context, CtlCall call) async {
   return _profileResult(context, '已切换到', target.id);
 }
 
+/// 仅对启用 captureUndo 的单次调用挂载本机回执。快照在实际写操作的配置锁内填充，
+/// 不进参数、HTTP 回包或模型可见结果。
+final Expando<Map<String, Object?>> _profileReceipts =
+    Expando<Map<String, Object?>>();
+
+OpUndo profileWriteUndo(OpContext context) => OpUndo(
+  capture: (CtlCall call) async {
+    final Map<String, Object?> receipt = <String, Object?>{};
+    _profileReceipts[call] = receipt;
+    return receipt;
+  },
+  record: (CtlCall call, Map<String, Object?> receipt, Object? result) =>
+      OpUndoRecord(payload: receipt, after: 'profile ${receipt['id']}'),
+  revert: (Map<String, Object?> receipt) async {
+    if (receipt['expected'] is! String || receipt['id'] is! int) {
+      return const OpUndoOutcome.failed('缺少配置写入后的快照');
+    }
+    final ProfileViewModel viewModel = await _profileViewModel(context);
+    return await viewModel.undoProfileWrite(receipt)
+        ? const OpUndoOutcome.done()
+        : const OpUndoOutcome.superseded('配置已变更');
+  },
+);
+
 Future<Object?> _createProfile(OpContext context, CtlCall call) async {
   final String name = call.requireString('name');
   final ProfileViewModel viewModel = await _profileViewModel(context);
-  await viewModel.createProfile(name);
-  return _profileResult(
-    context,
-    '已新建并切换到',
-    _profileState(context).activeProfileId,
+  final int id = await viewModel.writeNewProfile(
+    name,
+    undo: _profileReceipts[call],
   );
+  return _profileResult(context, '已新建并切换到', id);
 }
 
 Future<Object?> _renameProfile(OpContext context, CtlCall call) async {
@@ -764,21 +787,12 @@ Future<Object?> _copyProfile(OpContext context, CtlCall call) async {
     _profileState(context),
     call.params['id']!,
   );
-  final Set<int> before = <int>{
-    for (final ProfileRow profile in _profileState(context).profiles)
-      profile.id,
-  };
-  await viewModel.copyProfile(source.id, name);
-  final ProfileUiState after = _profileState(context);
-  final ProfileRow? created = after.profiles
-      .where((ProfileRow profile) => !before.contains(profile.id))
-      .firstOrNull;
-  // 找不到新建的那份就如实报错：回退成源 Profile 会让调用方（撤销「删掉复制出的
-  // 那份」）把源 Profile 当成复制结果删掉。
-  if (created == null) {
-    throw CtlFailure.conflict('复制「${source.name}」后没找到新建的 Profile');
-  }
-  return _profileResult(context, '已复制为', created.id);
+  final int id = await viewModel.writeNewProfile(
+    name,
+    copyFrom: source.id,
+    undo: _profileReceipts[call],
+  );
+  return _profileResult(context, '已复制为', id);
 }
 
 Future<Object?> _deleteProfile(OpContext context, CtlCall call) async {
@@ -886,6 +900,7 @@ Future<Object?> _importProfile(OpContext context, CtlCall call) async {
           ? ProfileImportMode.createNew
           : ProfileImportMode.overwrite,
       targetProfileId: targetId,
+      undo: _profileReceipts[call],
     );
   } on ProfileImportException catch (e) {
     throw CtlFailure.badRequest('Profile 文件无效：${e.message}');

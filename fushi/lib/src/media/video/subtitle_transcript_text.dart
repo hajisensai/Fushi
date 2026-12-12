@@ -655,6 +655,7 @@ class SubtitleTranscriptRow extends StatelessWidget {
     this.trailing,
     this.selected = false,
     this.hovered = false,
+    this.previous = false,
     this.favorited = false,
     super.key,
   });
@@ -665,6 +666,9 @@ class SubtitleTranscriptRow extends StatelessWidget {
   final Widget? trailing;
   final bool selected;
   final bool hovered;
+
+  /// 视频侧栏在句间保留的阅读位置，不改变正文样式与交互。
+  final bool previous;
   final bool favorited;
 
   /// 行正文前景色，与 [build] 的当前行底色成对：MD3 当前行 = primaryContainer
@@ -692,8 +696,13 @@ class SubtitleTranscriptRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Color activeColor = _TranscriptRowSkin.of(
+      context,
+    ).background(context, colorScheme);
     final Color background = selected
-        ? _TranscriptRowSkin.of(context).background(context, colorScheme)
+        ? activeColor
+        : previous
+        ? activeColor.withValues(alpha: activeColor.a * (hovered ? 0.55 : 0.32))
         : favorited
         ? colorScheme.tertiaryContainer.withValues(alpha: 0.32)
         : hovered

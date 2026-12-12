@@ -6,9 +6,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show SrsCardCacheRow, SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_ctl_ops.dart';
+import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
@@ -375,6 +378,57 @@ void main() {
       expect(pending.every(srsIsNoteDeleteConflict), isTrue, reason: '前提');
       return (b, notes);
     }
+
+    test('操作目录批量裁决仅作用于待决删除，重复调用幂等，删除与保留都能按凭据撤销', () async {
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(3);
+      final SrsCtlHost host = SrsCtlHost(
+        open: (String? _) async => SrsCtlTarget(b),
+      );
+      final OpInvoker invoker = OpInvoker(
+        OpCatalog.build(srsCtlRoutes(host), srsCtlOpDescriptions(host)),
+      );
+      Future<OpInvocation> decide(Map<String, Object?> args) => invoker.invoke(
+        SrsPendingOps.resolve.id,
+        args,
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      for (final Map<String, Object?> args in <Map<String, Object?>>[
+        <String, Object?>{'decision': 'delete'},
+        <String, Object?>{'decision': 'keep', 'all': true, 'notes': notes},
+        <String, Object?>{'decision': 'bad', 'all': true},
+      ]) {
+        await expectLater(decide(args), throwsA(isA<CtlFailure>()));
+      }
+      final Map<String, Object?> selected = <String, Object?>{
+        'decision': 'delete',
+        'notes': <String>[notes.first, notes.first, 'missing'],
+      };
+      final OpInvocation d = await decide(selected);
+      expect(d.result, <String, Object?>{
+        'decision': 'delete',
+        'resolved': 1,
+        'skipped': 1,
+      });
+      expect(((await decide(selected)).result! as Map)['resolved'], 0);
+      expect((await b.notesPendingDecision()), hasLength(2));
+      final OpInvocation k = await decide(<String, Object?>{
+        'decision': 'keep',
+        'all': true,
+      });
+      expect((k.result! as Map)['resolved'], 2);
+      expect(await b.notesPendingDecision(), isEmpty);
+      expect((await b.note(notes.first))!.deletedAt, isNotNull);
+      expect((await b.note(notes.last))!.deletedAt, isNull);
+      for (final OpInvocation action in <OpInvocation>[k, d]) {
+        final OpUndoOutcome outcome = await action.op.undo!.revert(
+          action.undo!.payload,
+        );
+        expect(outcome.status, OpUndoStatus.done);
+      }
+      expect((await b.note(notes.first))!.deletedAt, isNull);
+      expect((await b.note(notes.last))!.deletedAt, isNotNull);
+    });
 
     test('全部保留：恢复笔记，卡片重新可见、复习记录还在，不再待裁决', () async {
       final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(3);

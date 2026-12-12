@@ -41,6 +41,9 @@ class InertProfileRepository implements ProfileRepository {
   }
 
   @override
+  Future<T> inProfileTransaction<T>(Future<T> Function() action) => action();
+
+  @override
   Future<int> getActiveProfileId() async => _activeProfileId;
 
   @override

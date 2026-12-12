@@ -528,7 +528,7 @@ window.renderDefinition = function(contentJson, dictName, dictCss, fontSize, isD
     container.setAttribute('data-dictionary', dictName);
 
     if (dictCss) {
-        const scopedCss = constructDictCss(dictCss, dictName);
+        const scopedCss = hostedDictCss(dictCss, dictName, isDark ? 'dark' : 'light');
         const styleEl = document.createElement('style');
         styleEl.textContent = scopedCss;
         container.appendChild(styleEl);
@@ -542,6 +542,7 @@ window.renderDefinition = function(contentJson, dictName, dictCss, fontSize, isD
             if (/<[a-z][\s\S]*>/i.test(contentJson)) {
                 const wrapper = document.createElement('div');
                 wrapper.innerHTML = rewriteDictLinks(contentJson, dictName);
+                applyDictTreeTheme(wrapper, isDark ? 'dark' : 'light');
                 container.appendChild(wrapper);
                 reportHeight();
                 return;

@@ -27,16 +27,16 @@ List<FushiOp> buildProfileComboOps(OpContext context) =>
     buildProfileComboOpsFor(
       viewModel: () => context.ref.read(profileViewModelProvider.notifier),
       workContext: (String book) =>
-          resolveBookProfileContext(context.appModel.database, book),
+          resolveWorkProfileContext(context.appModel.database, book),
       workTitle: (String book) => _workTitleOf(context.appModel.database, book),
     );
 
 /// 作品的显示名（作品上第一次拆出的匿名组合用它起名，与书架「作品配置」同一个「作品：<名>」）：
 /// 正文书 / 字幕书 / 视频的标题，都没有时用作品键。
 Future<String> _workTitleOf(FushiDatabase db, String book) async =>
+    (await db.getVideoBookByBookUid(book))?.title ??
     (await db.getEpubBook(book))?.title ??
     (await db.getSrtBookByUid(book))?.title ??
-    (await db.getVideoBookByBookUid(book))?.title ??
     book;
 
 /// 操作本体：视图模型与作品解析入参按回调注入（测试给真库上的视图模型 / 固定入参）。

@@ -572,7 +572,14 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       handedOverClient = page.ownedClient;
       buildPage = page.build;
     }
-    if (!context.mounted) {
+    if (!context.mounted || !_episodeRouteIsCurrent) {
+      if (handedOverClient != null) {
+        closeOwnedRemoteVideoClient(handedOverClient);
+      }
+      throw const VideoRemoteException(409, 'no_video');
+    }
+    await _controller?.pause();
+    if (!context.mounted || !_episodeRouteIsCurrent) {
       if (handedOverClient != null) {
         closeOwnedRemoteVideoClient(handedOverClient);
       }
@@ -590,13 +597,6 @@ extension _VideoRemoteControl on _VideoFushiPageState {
       ownsHandedOverNativeFullscreen: _ownsHandedOverNativeFullscreen,
       hasCurrentRoute: currentRoute != null,
     );
-    await _controller?.pause();
-    if (!context.mounted) {
-      if (handedOverClient != null) {
-        closeOwnedRemoteVideoClient(handedOverClient);
-      }
-      throw const VideoRemoteException(409, 'no_video');
-    }
     final Route<void> route = adaptivePageRoute<void>(
       context: context,
       builder: (_) => buildPage(plan.handOverNativeFullscreen),

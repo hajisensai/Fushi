@@ -533,6 +533,50 @@ describe('并发、上传设备与边界（审查修复回归）', () => {
     expect((await call(env, 'GET', '/v1/me', { key: phone, account: p.id, now: NOW })).data.uploadDevice).toBe(true);
   });
 
+  it('3000 条旧架在默认日预算下跨日换机，清理进度、计分与接管权同批提交', async () => {
+    const env = makeEnv({ autoSnapshot: false });
+    const email = 'large@example.com';
+    const u = await registerUser(env, 'large', { email, now: NOW });
+    const db = env.DB.raw;
+    const old = Array.from({ length: 3000 }, (_, i) => entry('book', [`t:old${i}|`], `old${i}`, { finished: true }));
+    for (let i = 0; i < old.length; i += 500) {
+      expect((await delta(env, u, { put: old.slice(i, i + 500) }, NOW + (i / 500) * DAY)).status).toBe(200);
+    }
+    const phone = await newKey();
+    const now = NOW + 6 * DAY;
+    await call(env, 'POST', '/v1/email/code', { body: { email, purpose: 'login' }, headers: { 'CF-Connecting-IP': nextIp() }, now });
+    await call(env, 'POST', '/v1/login', { key: phone, body: { pubkey: phone.pubkey, email, code: lastCode(env, email) }, now });
+    const { accountIdFromSpki } = await import('../src/auth.js');
+    const p = { key: phone, id: await accountIdFromSpki(phone.spki) };
+    const reset = { reset: true, put: [entry('book', ['t:new|'], 'new', done('2026-09-29'))],
+      daily: [{ date: '2026-09-29', chars: 123 }] };
+    const count = () => db.prepare('SELECT COUNT(*) AS n FROM shelf').get().n;
+    let time = now;
+    let response = await delta(env, p, { ...reset, claim: true }, time);
+    expect(response.data).toEqual({ error: 'reset_progress', remaining: 2500 });
+    expect((await delta(env, u, { put: [] }, time)).data.error).toBe('upload_owned_by_other_device');
+    for (let n = 0; n < 12 && response.status !== 200; n++) {
+      if (response.status === 429) {
+        time += DAY;
+      } else {
+        expect(response.data.error).toBe('reset_progress');
+        expect(count()).toBe(response.data.remaining);
+      }
+      expect(db.prepare('SELECT shelf_count FROM accounts').get().shelf_count).toBe(count());
+      expect(db.prepare('SELECT book FROM account_totals').get().book).toBe(count());
+      const before = count();
+      response = await delta(env, p, reset, time);
+      if (response.status === 429) expect(count()).toBe(before);
+    }
+    expect(time).toBeGreaterThan(now);
+    expect(response.status).toBe(200);
+    expect(response.data.shelfCount).toBe(1);
+    expect(db.prepare('SELECT title FROM shelf').all().map((r) => r.title)).toEqual(['new']);
+    expect(db.prepare('SELECT book, chars FROM account_totals').get()).toMatchObject({ book: 1, chars: 123 });
+    expect(db.prepare('SELECT SUM(readers) AS n FROM works').get().n).toBe(1);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM work_periods').get().n).toBe(2);
+  }, 60000);
+
   it('每日字数只收最近 10 年', () => {
     expect(() => normalizeUpload({ daily: [{ date: '0001-01-01', chars: 1 }] }, NOW)).toThrow(/too_old/);
     expect(() => normalizeUpload({ daily: [{ date: '2020-01-01', chars: 1 }] }, NOW)).not.toThrow();

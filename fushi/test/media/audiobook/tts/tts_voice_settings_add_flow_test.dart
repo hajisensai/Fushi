@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/tts/providers/unsloth_studio_tts_provider.dart';
@@ -30,6 +32,7 @@ Future<void> _pumpPicker(
   required List<FushiChoiceOption<String>> options,
   required Future<String?> Function() onAdd,
   required void Function(String? picked) onResult,
+  TtsPreviewSource? previewSource,
 }) async {
   await tester.pumpWidget(
     TranslationProvider(
@@ -43,6 +46,7 @@ Future<void> _pumpPicker(
                   title: 'Voice',
                   options: options,
                   onAdd: onAdd,
+                  previewSource: previewSource,
                 ),
               ),
               child: const Text('open'),
@@ -62,6 +66,75 @@ void main() {
   const List<FushiChoiceOption<String>> oneVoice = <FushiChoiceOption<String>>[
     FushiChoiceOption<String>(value: 'only', label: 'Only voice'),
   ];
+
+  testWidgets('只有真实声音有试听，添加声音与继承项不触发合成', (WidgetTester tester) async {
+    String? result;
+    await _pumpPicker(
+      tester,
+      options: const <FushiChoiceOption<String>>[
+        FushiChoiceOption<String>(value: '', label: 'Inherit'),
+        FushiChoiceOption<String>(value: 'v', label: 'Voice V'),
+      ],
+      onAdd: () async => fail('未点添加'),
+      onResult: (String? picked) => result = picked,
+      previewSource: (
+        services: TtsServices.of(_MemoryPrefs()),
+        presets: const <TtsVoicePreset>[
+          TtsVoicePreset(id: 'v', providerId: 'edge', name: 'V'),
+        ],
+      ),
+    );
+    expect(find.byKey(const ValueKey<String>('tts-preview-v')), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('tts-preview-')), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('tts-preview-$kTtsVoicePickAddValue')),
+      findsNothing,
+    );
+    await tester.tap(find.text('Voice V'));
+    await tester.pumpAndSettle();
+    expect(result, 'v');
+  });
+
+  testWidgets('试听操作独立于选择，点击后仍可选择其他声音', (WidgetTester tester) async {
+    String? selected;
+    String? previewed;
+    await tester.pumpWidget(
+      TranslationProvider(
+        child: MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: TextButton(
+                onPressed: () async {
+                  selected = await showFushiChoiceDialog<String>(
+                    context: context,
+                    title: 'voice',
+                    options: const <FushiChoiceOption<String>>[
+                      FushiChoiceOption<String>(value: 'a', label: 'Voice A'),
+                      FushiChoiceOption<String>(value: 'b', label: 'Voice B'),
+                    ],
+                    trailingBuilder: (String value) => TextButton(
+                      onPressed: () => previewed = value,
+                      child: Text('preview $value'),
+                    ),
+                  );
+                },
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('preview a'));
+    await tester.pumpAndSettle();
+    expect(previewed, 'a');
+    expect(selected, isNull);
+    await tester.tap(find.text('Voice B'));
+    await tester.pumpAndSettle();
+    expect(selected, 'b');
+  });
 
   testWidgets('只有一个声音时弹窗末尾也有「添加声音」，选它回填新声音', (WidgetTester tester) async {
     int adds = 0;

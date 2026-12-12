@@ -870,6 +870,49 @@ void main() {
       return dir;
     }
 
+    for (final bool all in <bool>[false, true]) {
+      test('同主干不同封装：${all ? '全删清理共享字幕' : '单删保留未选中的共享字幕'}', () async {
+        final FushiDatabase db = FushiDatabase.forTesting(
+          NativeDatabase.memory(),
+        );
+        addTearDown(db.close);
+        final VideoBookRepository repo = VideoBookRepository(db);
+        final Directory dir = await seedEpisodes(<String>[
+          'EP01.mkv',
+          'EP01.mp4',
+          'EP01.ja.srt',
+          'EP01.zh.ass',
+        ]);
+        for (final String ext in <String>['mkv', 'mp4']) {
+          await db.upsertVideoBook(
+            VideoBooksCompanion.insert(
+              bookUid: 'video/$ext',
+              title: ext,
+              videoPath: rootRegistry.toStored(p.join(dir.path, 'EP01.$ext')),
+              subtitleSource: Value(
+                StoredSubtitleSource.file(
+                  rootRegistry.toStored(p.join(dir.path, 'EP01.ja.srt')),
+                ),
+              ),
+            ),
+          );
+        }
+        await repo.deleteVideoBooksAndReclaimAssets(
+          <String>['video/mkv', if (all) 'video/mp4'],
+          deleteLocalFiles: true,
+          compactDatabase: false,
+        );
+        expect(File(p.join(dir.path, 'EP01.mkv')).existsSync(), isFalse);
+        for (final String name in <String>[
+          'EP01.mp4',
+          'EP01.ja.srt',
+          'EP01.zh.ass',
+        ]) {
+          expect(File(p.join(dir.path, name)).existsSync(), !all, reason: name);
+        }
+      });
+    }
+
     test('删视频并勾「同时删除本地文件」→ 同名字幕跟着删，别的集一个不动', () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);

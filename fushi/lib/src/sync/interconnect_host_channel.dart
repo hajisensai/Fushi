@@ -400,6 +400,7 @@ Future<InterconnectCandidateSelection> interconnectRankedCandidates(
   bool Function(FushiClientUrl row, HostIdentityBook<FushiClientUrl> book)?
   member,
   InterconnectAddressProbe? probe,
+  bool skipUnreachableRoutes = false,
 }) async {
   final HostIdentityBook<FushiClientUrl> book = await repo
       .getHostIdentityBook();
@@ -417,12 +418,45 @@ Future<InterconnectCandidateSelection> interconnectRankedCandidates(
   }
 
   final List<FushiClientUrl> members = book.rows.where(keep).toList();
+  // BUG-6128：只看本轮探测真正超时或连不上的地址，不把缓存、证书错误、
+  // 不支持 ping 的旧端点当成离线。路由层仍会先并发探测、尝试 mDNS 和隧道。
+  final Set<String> unreachable = <String>{};
+  Future<bool> checkRoute(FushiClientUrl row, String? hostId) async {
+    void markOffline() => unreachable.add(interconnectPersistedUrl(row.url));
+    if (probe == null) {
+      return defaultInterconnectAddressProbe(
+        row,
+        hostId,
+        onUnreachable: markOffline,
+      );
+    }
+    final bool ok = await probe(row, hostId);
+    if (!ok) markOffline();
+    return ok;
+  }
+
   final InterconnectRankedCandidates ranked =
       await rankInterconnectCandidatesDetailed(
         members,
-        probe: probe ?? defaultInterconnectAddressProbe,
+        probe: skipUnreachableRoutes
+            ? checkRoute
+            : probe ?? defaultInterconnectAddressProbe,
       );
-  return (members: members, ranked: ranked.ranked, withheld: ranked.withheld);
+  if (unreachable.isEmpty) {
+    return (members: members, ranked: ranked.ranked, withheld: ranked.withheld);
+  }
+  final List<FushiClientUrl> candidates = <FushiClientUrl>[
+    for (final FushiClientUrl row in ranked.ranked)
+      if (!unreachable.contains(interconnectPersistedUrl(row.url))) row,
+  ];
+  if (candidates.isEmpty && ranked.ranked.isNotEmpty) {
+    reportInterconnectCandidateUnreachable(ranked.ranked.first);
+  }
+  return (
+    members: members,
+    ranked: candidates,
+    withheld: ranked.withheld + ranked.ranked.length - candidates.length,
+  );
 }
 
 /// 一台 host（+ 会话绑定）的能力表缓存槽（[InterconnectHostChannel.capabilities]）：
@@ -461,6 +495,7 @@ class InterconnectHostChannel {
     http.Client Function(String expectedFingerprint)? pinnedClientFactory,
     InterconnectAddressProbe? probe,
     InterconnectRowFilter? rowFilter,
+    this.skipUnreachableRoutes = false,
     InterconnectDebugTransport? debugTransport,
   }) : _repo = repo,
        _binding = binding,
@@ -495,6 +530,9 @@ class InterconnectHostChannel {
   /// 在「属于这台 host」之外再筛一道地址行（跨 host 逐台 fallback 的调用方只发给
   /// 开着某个开关的地址行）。null = 不筛。
   final InterconnectRowFilter? _rowFilter;
+
+  /// 不再逐条重拨本次选路已经判定连不上的地址。
+  final bool skipUnreachableRoutes;
 
   /// 按规范化指纹缓存的钉扎 client（全部归通道所有）。
   final Map<String, http.Client> _pinned = <String, http.Client>{};
@@ -896,6 +934,7 @@ class InterconnectHostChannel {
                       (host.resolve(book) is HostIdIdentity ||
                           u.fingerprintSha256 == binding.fingerprint))),
           probe: _probe,
+          skipUnreachableRoutes: skipUnreachableRoutes,
         );
     if (_closed) throw _cancelled;
     final List<FushiClientUrl> members = ranked.members;

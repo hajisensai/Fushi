@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v125（SRS 写入路径读放大）：三条索引——
 /// - `idx_srs_field_edits_profile_register`：同步冲突角标按 profile 对 (实体, 字段键) 分组；
 /// - `idx_srs_notes_cache_type`：笔记类型成员查找；
@@ -44,12 +46,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await fresh.customSelect('SELECT 1').get();
-    await fresh.close();
+    createV182File(path);
 
     // 退回 v124 形态：建出老 SRS 表（不带 v125 索引），放几行数据。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -76,10 +73,7 @@ void main() {
     raw.execute('PRAGMA user_version = 124');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final String conflicts = await planOf(
       migrated,
       'SELECT entity_kind, entity_id, field_key FROM srs_field_edits '
@@ -109,7 +103,7 @@ void main() {
     addTearDown(probe.dispose);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(indexesOf(probe), containsAll(indexes));
     expect(

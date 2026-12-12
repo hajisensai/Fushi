@@ -52,6 +52,28 @@ void main() {
     expect(near(19)?.sentenceIndex, 0);
   });
 
+  test('书签和收藏回查猫だ的学习偏移 3，不能选中匹配区间 [0,8) 的前一句', () {
+    // chapter_text_map_test 的 ABC 123𠮷猫だ：猫だ在匹配文本中位于 [8,10)，
+    // 映射到学习单位后为 [3,5)。精确命中与字数跳转的相邻吸附语义不同。
+    final List<AudioCue> chapter = <AudioCue>[
+      _cue(0, ns: 0, ne: 8),
+      _cue(1, ns: 8, ne: 10),
+    ];
+    AudioCue? exact(int offset) => audioCueNearStudyOffset(
+      chapter,
+      section: 0,
+      studyOffset: StudyOffset(offset),
+      studyRangeOf: (SubtitleRematchFragment f) => f.normCharStart == 8
+          ? (offset: const StudyOffset(3), length: 2)
+          : (offset: const StudyOffset(0), length: 3),
+      requireCoverage: true,
+    );
+    expect(exact(2)?.sentenceIndex, 0);
+    expect(exact(3)?.sentenceIndex, 1);
+    expect(exact(4)?.sentenceIndex, 1);
+    expect(exact(5), isNull);
+  });
+
   test('落在两句之间取其后第一句，章尾之后取最后一句', () {
     final List<AudioCue> gapped = <AudioCue>[
       _cue(0, ns: 0, ne: 5),

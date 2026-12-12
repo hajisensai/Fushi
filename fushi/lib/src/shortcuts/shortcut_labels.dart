@@ -339,6 +339,20 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_srs_review_replay_audio;
       case ShortcutAction.srsReviewUndo:
         return t.shortcut_action_srs_review_undo;
+      case ShortcutAction.srsReviewEditNote:
+        return t.srs_note_edit;
+      case ShortcutAction.srsReviewDeleteNote:
+        return t.srs_note_delete;
+      case ShortcutAction.srsReviewFlag:
+        return t.srs_card_flag;
+      case ShortcutAction.srsReviewBury:
+        return t.srs_card_bury;
+      case ShortcutAction.srsReviewSuspend:
+        return t.srs_card_suspend;
+      case ShortcutAction.srsReviewMove:
+        return t.srs_card_move;
+      case ShortcutAction.srsReviewReset:
+        return t.srs_card_reset;
       case ShortcutAction.srsReviewZoomIn:
         return t.shortcut_action_srs_review_zoom_in;
       case ShortcutAction.srsReviewZoomOut:

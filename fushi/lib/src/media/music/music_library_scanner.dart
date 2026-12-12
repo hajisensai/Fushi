@@ -470,10 +470,12 @@ class MusicLibraryScanner {
           };
     // Rust 把「没变」的文件按它的统一拼法报回来，库里存的可能是旧版本的混合分隔符
     // 写法：按路径键（[musicTrackPathKey]）对，不按原文对，否则没变的曲目全被当成消失。
-    final Map<String, List<String>> uidsByPath = <String, List<String>>{};
+    // 只保留尚未确认过的旧文件。一次目录枚举可能同时产出成功文件和错误，
+    // 已经重解析的文件须以新分轨结果为准，不能再靠父目录的错误留住旧分轨。
+    final Map<String, List<String>> pendingByPath = <String, List<String>>{};
     for (final ({String path, int mtimeAt, int size, String trackUid}) k
         in known) {
-      uidsByPath
+      pendingByPath
           .putIfAbsent(musicTrackPathKey(k.path), () => <String>[])
           .add(k.trackUid);
     }
@@ -495,7 +497,7 @@ class MusicLibraryScanner {
           case MusicScanUnchanged(:final String path):
             unchanged++;
             seen.addAll(
-              uidsByPath[musicTrackPathKey(path)] ?? const <String>[],
+              pendingByPath.remove(musicTrackPathKey(path)) ?? const <String>[],
             );
           case MusicScanError():
             errors.add(r);
@@ -528,7 +530,30 @@ class MusicLibraryScanner {
           ),
         );
         for (final MusicScannedTrack t in tracks) {
+          pendingByPath.remove(musicTrackPathKey(t.path));
           seen.add(remapped[t.trackUid] ?? t.trackUid);
+        }
+      }
+    }
+    // 读取失败不能证明文件消失。按完整路径段回溯，既能保护单文件和未完整
+    // 枚举的子树，又不会把同名前缀的兄弟目录一起保留。两张表共用这份判据。
+    bool hasUnreadTracks = false;
+    if (errors.isNotEmpty && pendingByPath.isNotEmpty) {
+      final Set<String> unread = <String>{
+        for (final MusicScanError error in errors)
+          musicTrackPathKey(error.path),
+      };
+      for (final MapEntry<String, List<String>> file in pendingByPath.entries) {
+        String key = file.key;
+        while (true) {
+          if (unread.contains(key)) {
+            seen.addAll(file.value);
+            hasUnreadTracks = true;
+            break;
+          }
+          final String parent = p.dirname(key);
+          if (parent == key) break;
+          key = parent;
         }
       }
     }
@@ -546,7 +571,10 @@ class MusicLibraryScanner {
     // 同一张 CD 只有部分曲目写了专辑艺人时的「同目录同名」并回一张（BUG-5164）不在这里
     // 整源再做：writeMusicScanBatch / softDeleteMissingMusicTracks 各自在同一事务里只对
     // 改动到的目录重算（HBK-AUDIT-027），零变化的增量扫描不读任何归组数据。
-    if (reparseAll) await _db.setPref(revisionKey, revision);
+    // 沿用旧标签的文件还没用新版解析器读过，不能提前推进来源的解析修订号。
+    if (reparseAll && !hasUnreadTracks) {
+      await _db.setPref(revisionKey, revision);
+    }
     final ({int created, int updated}) imported = await _importPlaylists(
       playlists,
       errors,

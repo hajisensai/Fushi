@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v105：统计按 Profile 隔离——`study_segments` / `galgame_sessions` 加 `profile_id`，
 /// `study_segment_tombstones` 主键并入 `profile_id`（重建表），存量行全部归到升级
 /// 那一刻激活的 Profile，legacy 家族的归属记进偏好 `stats_legacy_profile_id`。
@@ -20,10 +22,7 @@ void main() {
     bool withProfiles = true,
   }) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     int activeId = 0;
     int otherId = 0;
     if (withProfiles) {

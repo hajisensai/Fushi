@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
@@ -24,48 +23,25 @@ void main() {
       row['name'] as String,
   };
 
-  /// 建当前 schema 的库并写入三类存量行，再退回 v117 形态（三张表去掉新列）。
-  Future<String> createV117Db(Directory directory) async {
+  /// 按 v117 形态写入三类存量行，避免经当前写入口触发新版进度、音频等关联表。
+  String createV117Db(Directory directory) {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.insertEpubBook(
-      EpubBooksCompanion.insert(
-        bookKey: 'Book',
-        title: 'Book',
-        epubPath: 'b.epub',
-        extractDir: rootRegistry.toStored('/abs/b'),
-        chapterCount: 1,
-        chaptersJson: '[]',
-        importedAt: 1111,
-      ),
-    );
-    await db.upsertSrtBook(
-      SrtBooksCompanion.insert(
-        uid: 'srt-1',
-        title: 'Srt',
-        srtPath: rootRegistry.toStored('/abs/s.srt'),
-        importedAt: 2222,
-      ),
-    );
-    await db.upsertVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value<String>('vid-1'),
-        title: Value<String>('Vid'),
-        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/v.mp4')),
-        importedAt: Value<int?>(3333),
-      ),
-    );
-    await db.upsertVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value<String>('vid-legacy'),
-        title: Value<String>('Legacy'),
-        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/l.mp4')),
-        importedAt: Value<int?>(null),
-      ),
-    );
-    await db.close();
-
+    createV182File(path);
     forgeLegacyVersion(path, 117, (sqlite.Database raw) {
+      raw.execute(
+        'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
+        'chapter_count, chapters_json, imported_at) '
+        "VALUES ('Book', 'Book', 'b.epub', '/abs/b', 1, '[]', 1111)",
+      );
+      raw.execute(
+        'INSERT INTO srt_books (uid, title, srt_path, imported_at) '
+        "VALUES ('srt-1', 'Srt', '/abs/s.srt', 2222)",
+      );
+      raw.execute(
+        'INSERT INTO video_books (book_uid, title, video_path, imported_at) '
+        "VALUES ('vid-1', 'Vid', '/abs/v.mp4', 3333), "
+        "('vid-legacy', 'Legacy', '/abs/l.mp4', NULL)",
+      );
       for (final String t in tables) {
         raw.execute('ALTER TABLE $t DROP COLUMN local_added_at');
         expect(columnsOf(raw, t), isNot(contains('local_added_at')));
@@ -79,7 +55,7 @@ void main() {
       'local_added_at_v118',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createV117Db(directory);
+    final String path = createV117Db(directory);
 
     final FushiDatabase migrated = FushiDatabase.atFile(
       path,

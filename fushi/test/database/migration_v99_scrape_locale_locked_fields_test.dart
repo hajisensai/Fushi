@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v99（刮削 C 二期）：`video_source_scrape_settings.metadata_locale`（来源级资料
 /// 语言覆盖）与 `video_metadata_works.locked_fields`（作品级字段锁）。
 ///
@@ -16,13 +18,10 @@ void main() {
     return rows.any((sqlite3.Row row) => row['name'] == column);
   }
 
-  /// 建一个真实 v98 形状的库：当前 schema 建满 + 存量行，再 DROP 掉 v99 的两列、
+  /// 建一个真实 v98 形状的库：v182 发版结构建满 + 存量行，再 DROP 掉 v99 的两列、
   /// 版本写回 98。
   Future<void> seedV98(String path) async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(path);
     final int sourceId = await fresh
         .into(fresh.mediaSources)
         .insert(

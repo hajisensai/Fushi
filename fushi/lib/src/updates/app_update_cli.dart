@@ -53,7 +53,7 @@ class AppUpdateCliBackend {
 
   final PlatformUpdater updater;
   final Future<HeadlessUpdateCheck?> Function(AppModel appModel) check;
-  final Future<File> Function(
+  final Future<DownloadedUpdate> Function(
     AppModel appModel,
     HeadlessUpdateCheck update,
     UpdateDownloadCancellation cancellation,
@@ -224,6 +224,7 @@ SettingsCliTask startAppUpdateDownloadForCli(
           cancellation,
           (double value) => task.report(progress: value),
         );
+        cancellation.throwIfCancelled();
         _downloaded = AppUpdateDownloaded(version: update.version, file: null);
         return <String, Object?>{
           'updateAvailable': true,
@@ -231,16 +232,20 @@ SettingsCliTask startAppUpdateDownloadForCli(
           'staged': true,
         };
       }
-      final File file = await backend.download(
+      final DownloadedUpdate result = await backend.download(
         appModel,
         update,
         cancellation,
         (double value) => task.report(progress: value),
       );
-      _downloaded = AppUpdateDownloaded(version: update.version, file: file);
+      cancellation.throwIfCancelled();
+      final File file = result.file;
+      final String version = result.target.version;
+      task.detail['version'] = version;
+      _downloaded = AppUpdateDownloaded(version: version, file: file);
       return <String, Object?>{
         'updateAvailable': true,
-        'version': update.version,
+        'version': version,
         'file': file.path,
         'sizeBytes': file.lengthSync(),
       };

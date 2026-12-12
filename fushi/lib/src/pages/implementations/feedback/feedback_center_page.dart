@@ -130,6 +130,14 @@ class _FeedbackCenterPageState extends ConsumerState<FeedbackCenterPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 页面可能比账户文件更早加载完。身份就绪或换号后，原来的匿名 /
+    // 旧账户刷新不能代表当前账户，重新取回本机回执和当前账户的并集。
+    ref.listen<String?>(
+      leaderboardServiceProvider.select(
+        (LeaderboardService s) => s.client?.identity?.accountId,
+      ),
+      (String? previous, String? next) => unawaited(_refresh()),
+    );
     final FeedbackService service = ref.watch(feedbackServiceProvider);
     final List<FeedbackTicket> all = service.tickets;
     // 右栏那条已从本机移除（或刷新后不在清单里）就退回占位。

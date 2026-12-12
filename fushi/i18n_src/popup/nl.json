@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Brontekst inklappen",
   "popup_source_text_expand": "Brontekst uitklappen",
   "popup_wheel_speed": "Popup-scrollsnelheid",
-  "popup_wheel_speed_hint": "Muiswiel-scrollsnelheid voor de woordenboekpopup (geldt ook voor de browserextensie)."
+  "popup_wheel_speed_hint": "Muiswiel-scrollsnelheid voor de woordenboekpopup (geldt ook voor de browserextensie).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

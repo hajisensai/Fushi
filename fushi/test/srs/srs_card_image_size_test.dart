@@ -126,6 +126,64 @@ $body
       }
     }
 
+    test('桌面媒体菜单用视口比例，旧片段操作不会落到新卡', () async {
+      await runJs('''
+(function(){
+const assert = require('node:assert/strict');
+const handlers = {};
+const calls = [];
+const button = {
+  style:{},
+  addEventListener(type, fn){this[type] = fn;},
+  getBoundingClientRect(){return {left:100, top:230,width:40,height:40};},
+  setAttribute(){},
+};
+const style = {};
+const image = {tagName:'IMG', currentSrc:'https://srs.local/media/test.png', closest:()=>true};
+const video = {
+  ...image, tagName:'VIDEO', controls:true, currentSrc:'https://srs.local/media/test.webm',
+  isConnected:true, requestPictureInPicture(){this.pip=true;},
+  getBoundingClientRect(){return {top:10,right:400,left:60,width:340,height:170};},
+};
+globalThis.window = {
+  innerWidth: 600, innerHeight: 500, addEventListener(){},
+  __fushiSrsGated: (name,arg) => calls.push([name,arg]),
+};
+globalThis.document = {
+  head:{appendChild(){}},body:{appendChild(){}},
+  addEventListener(type, fn){handlers[type] = fn;},
+  createElement(tag){return tag==='style' ? style : button;},
+  elementFromPoint(x,y){return x===120 && y===250?image:video;},
+  pictureInPictureEnabled:true,
+  querySelectorAll(){return [video];},
+};
+globalThis.MutationObserver = class {observe(){}};
+$kSrsDesktopMediaScript
+const media = window.__fushiReviewMedia;
+assert.equal(media.at(.2,.5).src, image.currentSrc);
+const old = media.at(.3,.4);
+handlers.pointerover({target:video});
+assert.equal(button.style.display,'block');
+button.click({isTrusted:false});
+assert.equal(calls.length,0);
+button.click({isTrusted:true,preventDefault(){},stopPropagation(){}});
+assert.equal(calls.length,1);
+assert.equal(calls[0][0],'onSrsVideoOptions');
+const opt = calls[0][1];
+assert.equal(opt.x,.2);
+assert.equal(opt.y,.5);
+assert.equal(opt.pip,true);
+assert.equal(media.run(old.seq,2),null);
+media.run(opt.seq,1.5);
+assert.equal(video.playbackRate,1.5);
+video.isConnected=false;
+assert.equal(media.run(opt.seq,.5),null);
+assert.equal(video.playbackRate,1.5);
+
+})();
+''');
+    });
+
     test('卡面里的图回传 currentSrc；模板自己处理的点击不抢；脚本幂等', () async {
       await runJs(r'''
 assert.equal(listeners.length, 1, '注入两次只挂一个监听');

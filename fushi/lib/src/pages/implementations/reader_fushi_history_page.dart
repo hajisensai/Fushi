@@ -2743,6 +2743,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // BUG-992：自动刷新（切回书架重拉远端）期间 future 切成 waiting → data 暂为 null。
     // 缓存上次成功的远端态、waiting 时沿用，避免每次切回远端占位卡 + 书库概览总数闪一
     // 下（仿视频页 _videosCache）。失败态不覆盖缓存（离线时下一次 waiting 仍能顶住旧数据）。
+    final _ShelfDeletes deletes = ref.watch(_shelfDeletesProvider);
     final _RemoteBookState? snapState = remoteSnapshot?.data;
     if (snapState != null && !snapState.failed) {
       _lastRemoteState = snapState;
@@ -2762,7 +2763,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       if (showRemote)
         for (final RemoteBookInfo b in remoteState.books)
           // 对端上锁的书（本次会话未解锁）不出占位卡。
-          if (!_landedRemoteDownloadIds.contains(b.downloadId) &&
+          if (!deletes.hidesBook(remoteState, b) &&
+              !_landedRemoteDownloadIds.contains(b.downloadId) &&
               !visibility.hidesRemoteBook(b) &&
               _matchesShelfSearch(<String>[b.title]))
             b,
@@ -2772,7 +2774,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final List<RemoteAudiobookInfo> remoteSrtBooks = <RemoteAudiobookInfo>[
       if (showRemote)
         for (final RemoteAudiobookInfo b in remoteState.srtAudiobooks)
-          if (!visibility.hidesRemoteAudiobook(b) &&
+          if (!deletes.hidesSrt(remoteState, b) &&
+              !visibility.hidesRemoteAudiobook(b) &&
               _matchesShelfSearch(<String>[b.title ?? b.identity]))
             b,
     ];
@@ -2809,14 +2812,17 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         remoteBooks: <RemoteBookInfo>[
           if (showRemote)
             for (final RemoteBookInfo b in remoteState.books)
-              if (!_landedRemoteDownloadIds.contains(b.downloadId) &&
+              if (!deletes.hidesBook(remoteState, b) &&
+                  !_landedRemoteDownloadIds.contains(b.downloadId) &&
                   !visibility.hidesRemoteBook(b))
                 b,
         ],
         remoteSrtBooks: <RemoteAudiobookInfo>[
           if (showRemote)
             for (final RemoteAudiobookInfo b in remoteState.srtAudiobooks)
-              if (!visibility.hidesRemoteAudiobook(b)) b,
+              if (!deletes.hidesSrt(remoteState, b) &&
+                  !visibility.hidesRemoteAudiobook(b))
+                b,
         ],
       ),
     );
@@ -4262,8 +4268,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final _RemoteBookState? state = _detailRemoteState;
     if (state == null) return null;
     final MediaVisibility visibility = MediaVisibility.of(context);
+    final _ShelfDeletes deletes = ref.read(_shelfDeletesProvider);
     for (final RemoteBookInfo book in state.books) {
-      if (visibility.hidesRemoteBook(book)) continue;
+      if (deletes.hidesBook(state, book) || visibility.hidesRemoteBook(book)) {
+        continue;
+      }
       if (book.downloadId == entryKey) return book;
       final String sanitized = sanitizeTtuFilename(book.title);
       if (sanitized == entryKey || _epubUidByKey[sanitized] == entryKey) {
@@ -4280,8 +4289,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final _RemoteBookState? state = _detailRemoteState;
     if (state == null) return null;
     final MediaVisibility visibility = MediaVisibility.of(context);
+    final _ShelfDeletes deletes = ref.read(_shelfDeletesProvider);
     for (final RemoteAudiobookInfo book in state.srtAudiobooks) {
-      if (visibility.hidesRemoteAudiobook(book)) continue;
+      if (deletes.hidesSrt(state, book) ||
+          visibility.hidesRemoteAudiobook(book)) {
+        continue;
+      }
       if (book.identity == entryKey) return book;
     }
     return null;

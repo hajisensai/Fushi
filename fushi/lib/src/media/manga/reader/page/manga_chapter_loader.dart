@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi/i18n/strings.g.dart';
@@ -337,7 +336,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
         rootRegistry.localPathOrEmpty(row.extractDir),
         row.epubPath,
       ),
-      initialPage: _initialPage,
+      start: _initialPage == null ? null : mangaPageStart(_initialPage),
     );
   }
 
@@ -348,7 +347,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
   /// 页面上的行——在线章传的是 `extractDir` 改成章目录的副本，整卷 OCR
   /// 接回、缓存恢复、卡图路径都据此定位。
   ///
-  /// [initialPage] 非空 = 调用方已定好起始页（在线章按它那一章的进度算好）；null = 本地
+  /// [start] 非空 = 调用方已定好起始页（在线章按它那一章的进度算好）；null = 本地
   /// 卷，按它唯一那一章（[kLocalVolumeChapterKey]）的进度恢复。
   ///
   /// [preparsed]：调用方已读并解析过这份 `manga.json`（已下载判据的产物），直接用，
@@ -356,7 +355,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
   Future<void> _loadLocalPayload({
     required EpubBookRow row,
     required String mangaJsonPath,
-    int? initialPage,
+    MangaChapterStart? start,
     MokuroPayload? preparsed,
   }) async {
     // 锚点是页索引，只对当前这一卷有效；朗读的页号同理：换章 / 重载正文即停。
@@ -399,7 +398,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
         imagesRoot: Directory(imagesDir),
         relativePaths: relativePagePaths,
       ).open(),
-      initialPage: initialPage,
+      start: start,
     );
   }
 
@@ -489,7 +488,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     required String imagesDir,
     required Future<MangaReaderSession> Function(List<String> relativePagePaths)
     openSession,
-    int? initialPage,
+    MangaChapterStart? start,
     bool streaming = false,
   }) async {
     final ({MangaReaderPreferences preferences, bool hasModeOverride})?
@@ -528,7 +527,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     double restoredFraction = 0;
     // 单章作品的书级进度（它唯一那一章的状态）既是恢复来源，也是进度会话的基线（指定
     // 起始页时同样要读：会话得知道库里原本是什么，才能裁决之后的写入与外部落地）。
-    // 章节式作品没有书级进度，起始页由开章方按那一章的状态带来（[initialPage]）。
+    // 章节式作品没有书级进度，起始页由开章方按那一章的状态带来（[start]）。
     final BookProgressShape shape = row.progressShape;
     final bool bookLevel = bookUid != null && shape.hasBookLevel;
     ReaderPosition? saved;
@@ -545,11 +544,14 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       shape: shape,
       opened: saved,
     );
-    if (initialPage != null) {
-      restoredPage = initialPage.clamp(
-        0,
-        math.max(0, payload.images.length - 1),
+    if (start != null) {
+      final MangaChapterStart landing = clampMangaChapterStart(
+        start,
+        pageCount: payload.images.length,
+        continuous: mode.isContinuous,
       );
+      restoredPage = landing.page;
+      restoredFraction = landing.fraction;
     } else if (saved != null &&
         saved.sectionIndex >= 0 &&
         saved.sectionIndex < payload.images.length) {
@@ -707,7 +709,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     // selectChapter 会把唯一那行 reader_positions 清零，上一章位置永久丢失）。
     //
     // 书架在线章**一律显式给页码**（读到一半给 lastPage，其余给 0），不能留
-    // null：`_loadLocalPayload` 在 `initialPage == null` 时会回落到整本**唯一
+    // null：`_loadLocalPayload` 在 `start == null` 时会回落到整本**唯一
     // 那行** `reader_positions`，而那一行装的是**上一章**读到哪。读完第 3 话第
     // 20 页 → 自动换到未读的第 4 话 → 第 4 话从第 20 页开始，整章整章跳过内容。
     // 每章进度的真相源是 `manga_chapter_states`；书级那行只服务单章 / 本地条目。
@@ -727,10 +729,12 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       chapterKey: chapter.key,
     );
     if (!_host.loaderHostAlive) return;
-    int initialPage = landOnLastPage ? kMangaLandOnLastPage : 0;
+    MangaChapterStart start = mangaPageStart(
+      landOnLastPage ? kMangaLandOnLastPage : 0,
+    );
     if (explicitInitialPage != null) {
       // 调用方点名的页（首次装载）：不再按章级进度挑页。
-      initialPage = explicitInitialPage;
+      start = mangaPageStart(explicitInitialPage);
     } else if (!landOnLastPage &&
         kavitaAdoptedPage != null &&
         !isKavitaChapterFinished(
@@ -742,7 +746,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
         )) {
       // 刚采用了服务器进度（别的设备读到这一页）：就从这一页开始。本地章若标着
       // 已读，章级续读点会算成 0（重读语义），把刚采用的页吞掉。
-      initialPage = kavitaAdoptedPage;
+      start = mangaPageStart(kavitaAdoptedPage);
     } else if (!landOnLastPage && row.uid.isNotEmpty) {
       final MangaChapterStateRow? state = await _database.getMangaChapterState(
         bookUid: row.uid,
@@ -751,13 +755,13 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       // 读完过的章怎么开由「重新打开时」偏好决定：跳过读完的章节（furthest）=
       // 从头看（「重读」是明确意图）；最后阅读位置 = 落回上次停下的那一页，停在
       // 末尾才从头。
-      initialPage = resolveMangaChapterResumePoint(
+      start = resolveMangaChapterResumePoint(
         state,
         target: MangaResumeTargetKey.fromKey(_prefs.mangaResumeTarget),
       );
     }
     _host.loaderHostNoteKavitaLanding(
-      initialPage == kMangaLandOnLastPage ? null : initialPage,
+      start.page == kMangaLandOnLastPage ? null : start.page,
     );
     if (!_host.loaderHostAlive) return;
     if (!downloaded) {
@@ -767,7 +771,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
         entry: entry,
         chapter: chapter,
         chapterDir: chapterDir,
-        initialPage: initialPage,
+        start: start,
       )) {
         _progress.markChapterPresented(
           presented: _host.loaderHostAlive && _host.loaderHostPayload != null,
@@ -788,7 +792,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
         extractDir: Value<StoredPath?>(rootRegistry.toStored(chapterDir.path)),
       ),
       mangaJsonPath: mangaJson.path,
-      initialPage: initialPage,
+      start: start,
       preparsed: downloadedPayload,
     );
     _progress.markChapterPresented(
@@ -807,7 +811,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     required OnlineMangaLibraryEntry entry,
     required OnlineMangaChapter chapter,
     required Directory chapterDir,
-    required int initialPage,
+    required MangaChapterStart start,
   }) async {
     OnlineMangaReaderSession? pendingSession;
     try {
@@ -859,7 +863,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
       // 先取落点页：源不可用就在这里失败、退回「本章未下载」态，不留一屏坏图；
       // 顺带拿它的真实比例当全章占位几何（比固定竖版比例更接近，自动阅读模式的
       // 长宽比判定也据此）。其余页的真实尺寸在取到时回写（JS 侧图片 load 时自校正）。
-      final int landing = initialPage.clamp(0, pages.length - 1);
+      final int landing = start.page.clamp(0, pages.length - 1);
       final MangaPageBytes first = await session.page(landing);
       if (!_host.loaderHostAlive) {
         await session.close();
@@ -892,7 +896,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
         payload: payload,
         imagesDir: session.directory.path,
         openSession: (List<String> _) async => session,
-        initialPage: initialPage,
+        start: start,
         streaming: true,
       );
       return true;

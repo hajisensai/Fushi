@@ -358,6 +358,10 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 当前书的元数据（PR4 集成时供外部读取）。
   Audiobook? get audiobook => _audiobook;
 
+  /// 模态跳转入口打开到提交之间可能已换书、停播或销毁。
+  bool canJumpIn(Audiobook? book) =>
+      !_stopRequested && !_teardownDone && identical(book, _audiobook);
+
   /// 当前章 cue 的只读快照（按播放顺序），供按 textFragmentId 查找 cue。
   List<AudioCue> get chapterCuesSnapshot => _coord.chapterCues;
 
@@ -796,7 +800,9 @@ class AudiobookPlayerController extends ChangeNotifier {
       lastFileDurationMs: _knownLastFileDurationMs,
     );
     final int currentIndex = _player.currentIndex ?? 0;
-    if (target.fileIndex == currentIndex) {
+    // 预载关闭时当前音轨尚无解码时长；整书时间轴已有有效边界，按
+    // load 恢复点相同的带下标定位，避免文件内拖动的时长守卫丢掉请求。
+    if (target.fileIndex == currentIndex && duration > Duration.zero) {
       await _seekWithinFile(target.offsetMs);
       return;
     }
@@ -1427,11 +1433,7 @@ class AudiobookPlayerController extends ChangeNotifier {
         reason: 'negative offset',
       );
     }
-    final List<IndexedAudioSource>? sequence = _player.sequence;
-    final Duration? targetDuration =
-        sequence != null && fileIndex < sequence.length
-        ? sequence[fileIndex].duration
-        : null;
+    final Duration? targetDuration = _decodedFileDuration(fileIndex);
     if (targetDuration != null &&
         targetDuration.inMilliseconds > 0 &&
         positionMs > targetDuration.inMilliseconds) {
@@ -1592,7 +1594,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     JumpSource jumpSource = JumpSource.cue,
   }) async {
     _coord.beginSkipToCue(cue, callerPositionsReader: callerPositionsReader);
-    await _loadReady.future;
+    // 已载入时同步登记意图，让同一事件循环内的下一次按键也从本次目标起算。
+    if (!_loadReady.isCompleted) await _loadReady.future;
     final ({int audioFileIndex, int positionMs})? mappedPosition =
         _positionForCue(cue);
     if (mappedPosition == null) {
@@ -1600,7 +1603,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       // tap-to-seek look like it jumped to the start of the audiobook.
       return;
     }
-    final int positionMs = _clampToKnownDuration(mappedPosition.positionMs);
+    final int positionMs = mappedPosition.positionMs;
     _reportAudioJump(
       _globalBaseOfFile(mappedPosition.audioFileIndex) + positionMs,
       jumpSource,
@@ -1635,7 +1638,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (startPosition == null) return;
 
     // 停止点与起点同在音频时基：cue 在音频里真实结束于 endMs + delay。
-    _coord.beginCueOnce(
+    final CueOncePreview preview = _coord.beginCueOnce(
+      fileIndex: startPosition.audioFileIndex,
       stopAtMs: _audioMsForCueMs(cue.endMs),
       // 汇点：试听结束后回原位（发给播放器的命令）。
       returnTo: (
@@ -1643,15 +1647,18 @@ class AudiobookPlayerController extends ChangeNotifier {
         positionMs: _effectiveFilePosition.sinkMs,
       ),
     );
-    final int targetMs = _clampToKnownDuration(startPosition.positionMs);
-    // 单句试听不带目标句：在途期间的章节落地回执不替它发跨章（与 [skipToCue] 不同）。
-    final bool landed = await _seekTo(
-      SeekKind.cue,
-      startPosition.audioFileIndex,
-      targetMs,
-    );
-    // 被更新的意图顶替（拖进度 / 别的跳句）：不写目标句、不起播。
-    if (!landed) return;
+    // 试听 seek 被顶替或抛错，只撤自己的停止点，不能撤后来的试听。
+    bool landed = false;
+    try {
+      landed = await _seekTo(
+        SeekKind.cue,
+        startPosition.audioFileIndex,
+        startPosition.positionMs,
+      );
+    } finally {
+      if (!landed) _coord.cancelCueOnce(preview);
+    }
+    if (!landed || !identical(_coord.cueOncePreview, preview)) return;
     // BUG-3798：单句试听同样不得放掉 reader 在飞跨章导航的守卫（见 [skipToCue]）。
     _coord.landCueOnce(cue);
     unawaited(_activateMainPlayer());
@@ -1681,10 +1688,11 @@ class AudiobookPlayerController extends ChangeNotifier {
   Future<void> skipToPrevCue() async {
     final List<AudioCue> cues = _coord.chapterCues;
     if (cues.isEmpty) return;
+    final ({int index, AudioCue? cue}) origin = _coord.chapterNavigationOrigin;
     final int? target = AudiobookCueIndex.prevCueIndex(
       cues: cues,
-      currentCueIndex: _coord.currentCueIndex,
-      currentCue: _coord.currentCue,
+      currentCueIndex: origin.index,
+      currentCue: origin.cue,
       audioFileIndex: _effectiveFilePosition.fileIndex,
       positionMs: _cueTimePositionMs,
     );
@@ -1702,7 +1710,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     if (cues.isEmpty) return;
     final int? target = AudiobookCueIndex.nextCueIndex(
       cues: cues,
-      currentCueIndex: _coord.currentCueIndex,
+      currentCueIndex: _coord.chapterNavigationOrigin.index,
       audioFileIndex: _effectiveFilePosition.fileIndex,
       positionMs: _cueTimePositionMs,
     );
@@ -1720,7 +1728,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     final List<AudioCue> cues = _coord.chapterCues;
     final int target = AudiobookCueIndex.replayCueIndex(
       cues: cues,
-      currentCueIndex: _coord.currentCueIndex,
+      currentCueIndex: _coord.chapterNavigationOrigin.index,
       audioFileIndex: _effectiveFilePosition.fileIndex,
       positionMs: _cueTimePositionMs,
     );
@@ -1732,7 +1740,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   Future<void> skipByCues(int delta) async {
     final List<AudioCue> cues = _coord.chapterCues;
     if (cues.isEmpty || delta == 0) return;
-    int idx = _coord.currentCueIndex;
+    int idx = _coord.chapterNavigationOrigin.index;
     if (idx < 0) {
       idx = AudiobookCueIndex.cueIndexAtFilePosition(
         cues: cues,
@@ -1824,10 +1832,24 @@ class AudiobookPlayerController extends ChangeNotifier {
         // 收掉新 seek。
         final ProcessingState previous = lastProcessingState;
         lastProcessingState = event.processingState;
-        if (event.processingState == ProcessingState.completed &&
-            previous != ProcessingState.completed) {
-          _failUnansweredSeek();
-        }
+        final bool completed =
+            event.processingState == ProcessingState.completed &&
+            previous != ProcessingState.completed;
+        if (completed) _failUnansweredSeek();
+        final CueOncePreview? preview = _coord.cueOncePreview;
+        if (preview == null || _coord.seekInFlight) return;
+        final int fileIndex = event.currentIndex ?? preview.fileIndex;
+        if (!completed && fileIndex == preview.fileIndex) return;
+        // just_audio 的 playbackEventStream 是同步广播，pause 和 seek 又会
+        // 同步向它发事件。这里仅接收轨道事实，退出广播栈后再把收尾交给
+        // 状态机。位置流可能已先收尾，或用户已切换试听、停播、换书。
+        scheduleMicrotask(() {
+          if (!identical(_coord.cueOncePreview, preview)) return;
+          _coord.finishCueOnceIfReached(
+            fileIndex: fileIndex,
+            completed: completed,
+          );
+        });
       },
       onError: (Object e, StackTrace stack) {
         ErrorLogService.instance.log(
@@ -1994,7 +2016,13 @@ class AudiobookPlayerController extends ChangeNotifier {
       delayMs: delayMs.value,
     );
     if (positionMs == null) return null;
-    return (audioFileIndex: cue.audioFileIndex, positionMs: positionMs);
+    final int? limit = _decodedFileDuration(cue.audioFileIndex)?.inMilliseconds;
+    return (
+      audioFileIndex: cue.audioFileIndex,
+      positionMs: limit != null && limit > 0
+          ? positionMs.clamp(0, limit)
+          : positionMs,
+    );
   }
 
   /// cue 时基的毫秒 → 音频时基（加音画偏移，下界 0）。
@@ -2006,10 +2034,14 @@ class AudiobookPlayerController extends ChangeNotifier {
       // 汇点：按位置查句（上 / 下一句、本句的导航）。
       cueClock.sinkMs;
 
-  int _clampToKnownDuration(int positionMs) {
-    final Duration? dur = _player.duration;
-    if (dur == null || dur.inMilliseconds <= 0) return positionMs;
-    return positionMs.clamp(0, dur.inMilliseconds);
+  /// 目标文件未解码时不套用旧轨的时长，也不把末句时间当作文件末尾。
+  Duration? _decodedFileDuration(int fileIndex) {
+    final List<IndexedAudioSource>? sequence = _player.sequence;
+    if (sequence != null && fileIndex >= 0 && fileIndex < sequence.length) {
+      final Duration? known = sequence[fileIndex].duration;
+      if (known != null && known.inMilliseconds > 0) return known;
+    }
+    return _player.currentIndex == fileIndex ? _player.duration : null;
   }
 
   /// 测试钩子：直接以指定位置驱动一次位置 tick，模拟 positionStream 的一帧（含显式

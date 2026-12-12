@@ -238,12 +238,59 @@ void main() {
   // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
   // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
   group('必过检查 ci-required', () {
-    test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
-      final String on = mainWorkflow.substring(
+    late final String triggers;
+    setUpAll(() {
+      triggers = mainWorkflow.substring(
         mainWorkflow.indexOf('\non:\n'),
         mainWorkflow.indexOf('\npermissions:\n'),
       );
-      final Iterable<String> keys = on
+    });
+    const String reviewEvent =
+        "github.event.action != 'edited' || github.event.changes.base != null";
+
+    test('BUG-6000 最上层改投 develop 补跑整串，改标题或正文不抢槽、不签发 gate', () {
+      expect(triggers, contains("branches: ['main', 'develop']"));
+      expect(
+        triggers,
+        contains('types: [opened, synchronize, reopened, edited]'),
+      );
+      expect(triggers, contains('  workflow_dispatch:'));
+      expect(
+        mainWorkflow,
+        contains(
+          r"  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}",
+        ),
+      );
+      for (final String root in <String>[
+        'plan',
+        'host-test-libs',
+        'browser-extension',
+      ]) {
+        expect(
+          job(root),
+          contains('    if: \${{ $reviewEvent }}\n'),
+          reason: root,
+        );
+      }
+      expect(
+        job('merge-permission'),
+        contains(
+          "    if: \${{ github.event_name == 'pull_request' && ($reviewEvent) }}\n",
+        ),
+      );
+      // 纯改标题时上游全跳过，不能由 always() 汇总成 success。
+      expect(
+        job('ci-required'),
+        contains('    if: \${{ always() && ($reviewEvent) }}\n'),
+      );
+      expect(
+        job('gate-status'),
+        contains("needs.ci-required.result == 'success'"),
+      );
+    });
+
+    test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
+      final Iterable<String> keys = triggers
           .split('\n')
           .where((String l) => !l.trimLeft().startsWith('#'))
           .where(
@@ -257,7 +304,7 @@ void main() {
             '输入清单放进 plan 的 FUSHI_PATH_FILTER',
       );
       expect(
-        on,
+        triggers,
         contains("  pull_request:\n    branches: ['main', 'develop']\n"),
       );
     });
@@ -328,7 +375,7 @@ void main() {
             ..remove('gate-status'),
           reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
         );
-        expect(gate, contains(r'if: ${{ always() }}'));
+        expect(gate, contains('if: \${{ always() && ($reviewEvent) }}'));
         expect(gate, contains('result not in ("success", "skipped")'));
         expect(gate, contains('sys.exit(1)'));
       },

@@ -2385,7 +2385,13 @@ class FavoriteOriginNavigator {
           openMangaOriginAtPage(
             ref: ref,
             bookKey: key,
-            pageIndex: item.pageIndex,
+            // 收藏句以页码为 section、稳定章键为 locator。制卡历史单独存页码。
+            pageIndex: item.type == _CollectionType.sentence
+                ? item.sectionIndex
+                : item.pageIndex,
+            chapterKey: item.type == _CollectionType.sentence
+                ? item.originLocator
+                : null,
           ),
         );
       case SentenceSourceKind.music:

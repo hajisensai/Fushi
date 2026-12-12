@@ -207,6 +207,42 @@ void main() {
       expect((await store.bookmarks(parentId: outer)).single.id, inner);
     });
 
+    test('撤销保留本机 id、顺序及原删除墓碑，重复恢复不会写入第二份', () async {
+      final int parent = await store.addFolder(title: 'parent');
+      final int child = await store.addBookmark(
+        title: 'child',
+        url: Uri.parse('https://x/'),
+        parentId: parent,
+      );
+      final BookmarkRestore snapshot = BookmarkRestore(<WebBrowserBookmark>[
+        (await store.bookmarks()).single,
+        (await store.bookmarks(parentId: parent)).single,
+      ], const <int>{});
+      final int keep = await store.addFolder(title: 'keep');
+      await store.deleteBookmark(parent);
+      final Map<String, int> deleted = await tombstonesOf(
+        SyncTombstoneKind.webbookmark,
+      );
+      expect(
+        await store.restoreBookmarks(snapshot),
+        BookmarkRestoreResult.restored,
+      );
+      expect(
+        await store.restoreBookmarks(snapshot),
+        BookmarkRestoreResult.superseded,
+      );
+      expect(
+        (await store.bookmarks()).map((WebBrowserBookmark b) => b.id),
+        <int>[parent, keep],
+      );
+      expect((await store.bookmarks(parentId: parent)).single.id, child);
+      expect(await tombstonesOf(SyncTombstoneKind.webbookmark), deleted);
+      for (final WebBrowserBookmarkRow r
+          in await db.getAllWebBrowserBookmarks()) {
+        expect(deleted.containsKey(r.uid), isFalse);
+      }
+    });
+
     test('删文件夹级联删全部后代，每条写墓碑（itemKey = uid）', () async {
       final int f = await store.addFolder(title: 'F'); // uid-0
       final int sub = await store.addFolder(title: 'Sub', parentId: f); // uid-1

@@ -6,6 +6,7 @@ import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart'
     show DatabaseConnectionUser, QueryRow, Variable, driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show backupCategoryShownInExport, importSelectableCategories;
@@ -358,6 +359,64 @@ void main() {
     );
     expect(meta?.excludedCategories, contains(BackupCategory.srs.name));
   });
+
+  for (final bool committed in <bool>[false, true]) {
+    test('覆盖导入在主库换入${committed ? "后" : "前"}中断，两次重启后档案与复习库仍配对', () async {
+      final incoming = await seedSource();
+      await incoming.srs!.close();
+      await incoming.db.close();
+      final String dir = await seedTarget(withLocalNote: true);
+      final local = await onTarget(dir, (
+        FushiDatabase db,
+        SrsStorage srs,
+      ) async {
+        final String uid = (await uidOfName(db, '日语'))!;
+        return (uid: uid, data: await tables(srs.core, uid));
+      });
+      expect(local.uid, isNot(incoming.uid));
+
+      // 精确构造主库 rename 两侧的落盘现场，主库、复习库均为真实且已关闭的测试库。
+      final File main = File(AppStorageArea.mainDatabase.pathUnder(dir));
+      await main.copy(AppStorageArea.preRestoreSnapshot.pathUnder(dir));
+      final File staged = await File(
+        AppStorageArea.mainDatabase.pathUnder(incoming.dbDir),
+      ).copy(AppStorageArea.restoreSourceDatabase.pathUnder(dir));
+      final Directory srsDir = await Directory(
+        p.join(dir, 'srs-restore-staged'),
+      ).create();
+      await File(
+        SrsStorage.gen4PathIn(incoming.dbDir),
+      ).copy(SrsStorage.gen4PathIn(srsDir.path));
+      final File marker = File(
+        AppStorageArea.restorePendingMarker.pathUnder(dir),
+      );
+      await marker.writeAsString(
+        jsonEncode(<String, Object?>{
+          'mode': 'prefs',
+          'preserveDeviceLocalTables': true,
+          'srs': <String, Object?>{
+            'gen4': true,
+            'rollback': 'srs4.db.pre-restore-test',
+          },
+        }),
+      );
+      if (committed) await staged.rename(main.path);
+      for (int boot = 0; boot < 2; boot++) {
+        await BackupRestoreService.recoverPendingRestore(dir);
+        expect(marker.existsSync(), isFalse);
+        expect(staged.existsSync(), isFalse);
+        expect(srsDir.existsSync(), isFalse);
+        await onTarget(dir, (FushiDatabase db, SrsStorage srs) async {
+          final String uid = (await uidOfName(db, '日语'))!;
+          expect(uid, committed ? incoming.uid : local.uid);
+          expect(
+            await tables(srs.core, uid),
+            committed ? incoming.tables : local.data,
+          );
+        });
+      }
+    });
+  }
 
   test('覆盖还原（档案来自备份）：复习数据逐表与源一致；本机原来的 srs4.db 改名留作回退、逐字节原样', () async {
     final e = await exportAll();

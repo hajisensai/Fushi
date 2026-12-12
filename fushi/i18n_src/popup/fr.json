@@ -185,5 +185,8 @@
   "popup_source_text_collapse": "Réduire le texte source",
   "popup_source_text_expand": "Développer le texte source",
   "popup_wheel_speed": "Vitesse de défilement du pop-up",
-  "popup_wheel_speed_hint": "Vitesse de défilement à la molette pour le pop-up du dictionnaire (s'applique aussi à l'extension navigateur)."
+  "popup_wheel_speed_hint": "Vitesse de défilement à la molette pour le pop-up du dictionnaire (s'applique aussi à l'extension navigateur).",
+  "popup_window_drag": "Drag to move this window",
+  "popup_window_pin": "Keep lookup windows open",
+  "popup_window_unpin": "Unpin lookup windows"
 }

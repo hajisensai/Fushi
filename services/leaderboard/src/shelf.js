@@ -487,6 +487,13 @@ export async function applyShelfDelta(env, account, keyId, upload, now) {
     if (!(upload.claim && upload.reset)) throw new HttpError(409, 'upload_owned_by_other_device');
   }
 
+  return applyAtRevision(env, accountId, keyId, upload, now, acc);
+}
+
+// 分段重置和常规写入共用同一套差量、计分、计费和 CAS。分段时不能重读版本，
+// 否则决定清理的旧行可能已被并发的上传替换。
+async function applyAtRevision(env, accountId, keyId, upload, now, acc) {
+  const db = env.DB;
   // 1. 解析本批 put 的作品（读取量 ≈ 本批键数）。
   let res = { entryWork: [], newWorks: [], newAliases: [], rows: [] };
   if (upload.put.length) {
@@ -542,6 +549,15 @@ export async function applyShelfDelta(env, account, keyId, upload, now) {
     gone: diff.gone.length, dates: diff.dates.size, periods: periods.length,
     readerDeltas: readerDeltas.length, periodDeltas: periodDeltas.length, coverVotes: coverVotes.ops.length,
   });
+  if (upload.reset && oldRows.size && estRows > LIMITS.shelfRowsPerAccountDay) {
+    // 即使明天的额度全留给这一批也放不下。先提交一个有界的旧架差量，
+    // 接管权与这批变更一起提交。服务端剩余行就是断点，未接受本次 put/daily。
+    // 优先移除本批不会重建的行，以保留相同作品的别名与封面。
+    const remove = (diff.gone.length ? diff.gone : [...oldRows.keys()]).slice(0, MAX_REMOVE);
+    const chunk = await applyAtRevision(env, accountId, keyId,
+      { reset: false, remove, put: [], daily: [] }, now, acc);
+    return { ...chunk, resetProgress: true };
+  }
   await hit(env, `rows:${accountId}`, DAY, LIMITS.shelfRowsPerAccountDay, now, estRows);
   await spend(env, 'write_rows', estRows, now);
 

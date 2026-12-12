@@ -191,6 +191,7 @@ import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show StorageUsageService;
 import 'package:fushi/src/startup/after_initialise_wiring.dart';
+import 'package:fushi/src/startup/startup_preparation.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/utils/net/app_network_bindings.dart';
@@ -205,6 +206,8 @@ import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
+    show srsRenameHostDirectories;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
@@ -300,6 +303,8 @@ import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/mine_to_server_gate.dart';
+import 'package:fushi/src/sync/host_keyed_state.dart'
+    show bindSrsDirectoryRenamer;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -1451,7 +1456,7 @@ class AppModel
     Future<void> Function()? beforePrimaryOpen,
   }) async {
     await useSrsTempDirectory();
-    _srsStorageHostSlot.obtain(session, () {
+    final SrsStorageHost host = _srsStorageHostSlot.obtain(session, () {
       final FushiDatabase database = session.database;
       return SrsStorageHost(
         dbDirectory: _databaseDirectory.path,
@@ -1460,6 +1465,19 @@ class AppModel
         beforePrimaryOpen: beforePrimaryOpen,
       );
     });
+    if (host.isMainProcess) {
+      bindSrsDirectoryRenamer(session.database, (
+        Map<String, String> locations,
+      ) async {
+        // 即使模块已关闭也要搬已有的库；从未使用过复习的设备不为改名建库。
+        final SrsStorage? storage = await host.acquireIfStored(
+          moduleEnabled: false,
+        );
+        if (storage != null) {
+          await srsRenameHostDirectories(storage.core, locations);
+        }
+      });
+    }
   }
 
   /// 本进程复习笔记写入的执行方（BUG-5542，见 [SrsNoteWriter]）：只读打开复习库的 Android 辅助进程（`:popup` 查词窗 /
@@ -3958,6 +3976,9 @@ class AppModel
     await registerAppStorageRoots();
   }
 
+  /// 主入口同步登记，启动重试与冷启动都从这组前置步骤开始。
+  final StartupPreparation startupPreparation = StartupPreparation();
+
   /// 主进程初始化第一次成功时执行一次的启动装配（BUG-6040，见 [AfterInitialiseWiring]）。
   final AfterInitialiseWiring _afterInitialiseWiring = AfterInitialiseWiring();
 
@@ -3990,6 +4011,7 @@ class AppModel
   /// [initialise] so the in-flight guard holds; failures reach the init outlet
   /// through [_runInitialisation].
   Future<void> _initialiseOnce() async {
+    await startupPreparation.run();
     debugPrint('[Fushi] init: PackageInfo + DeviceInfo');
 
     /// Prepare entities that may be repeatedly used at runtime.
@@ -4351,10 +4373,13 @@ class AppModel
     ]);
     StartupTimeline.mark('repositories-load');
     // 按 host 记账的状态：升级前按旧口径（每条老地址各自的伪 id）落下的键并进规范键
-    // （host_keyed_state.dart）。先于下面的配对改写与词典目录服务。失败时整个事务回滚、
-    // 状态原样留在旧键下，记进错误日志，下次启动重来——不挡启动。
+    // （host_keyed_state.dart）。先于下面的配对改写与词典目录服务。主库提交后再搬复习库，
+    // 成功才清掉地址上的归并标记；失败记日志，下次启动重来。
     try {
-      await SyncRepository(_database).settleHostKeys();
+      // 辅助进程不能写复习库，也不能抢先清掉主进程要消费的 v185 地址标记。
+      if (!isAuxiliaryProcess) {
+        await SyncRepository(_database).settleHostKeys();
+      }
     } catch (e, stack) {
       ErrorLogService.instance.log('AppModel.settleHostKeys', e, stack);
     }
@@ -4478,11 +4503,14 @@ class AppModel
       Future.wait(<Future<void>>[
         thumbnailsDirectory.create(recursive: true),
         dictionaryImportWorkingDirectory.create(recursive: true),
-        dictionaryResourceDirectory
-            .create(recursive: true)
-            .then(
-              (_) => purgePendingDictionaryDeletes(dictionaryResourceDirectory),
-            ),
+        dictionaryResourceDirectory.create(recursive: true).then((_) async {
+          if (!isAuxiliaryProcess) {
+            await dictRepo.recoverDictionaryInstall(
+              dictionaryResourceDirectory,
+            );
+          }
+          await purgePendingDictionaryDeletes(dictionaryResourceDirectory);
+        }),
         refreshSystemPalette(),
         () async {
           _exportDirectory = await prepareExportDirectory();

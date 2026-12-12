@@ -5,20 +5,11 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v143：新表 `video_subtitle_text_overrides`（用户在字幕列表里手改的单条字幕文本，
 /// 反馈 gleDreKAvo / dpAsMkUjKT）。纯新增：升级建表、不碰存量数据；建过的库幂等跳过。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasTable(sqlite.Database raw) => raw
       .select(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -43,7 +34,7 @@ void main() {
       'subeditv143',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v142 形态：没有这张表；存一本视频书作为「升级不碰存量」的见证。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -119,12 +110,9 @@ void main() {
       'subeditv143idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.upsertVideoSubtitleTextOverride(
       row('直した字幕').copyWith(updatedAt: const Value<int>(7)),
     );

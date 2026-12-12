@@ -112,6 +112,24 @@ void main() {
       expect(pack.hearingImpaired, isFalse);
     });
 
+    test('季包同时标首集与范围时，范围优先；显式整季没有范围时也不按首集过滤', () {
+      final SubdlSubtitleRecord pack = parseSubdlSearchResponse(
+        _searchBody.replaceFirst('"episode": 0', '"episode": 1'),
+      ).subtitles[1];
+      expect(pack.episode, 1);
+      expect(pack.coversEpisode(2), isTrue);
+      expect(pack.coversEpisode(10), isTrue);
+      expect(pack.coversEpisode(11), isFalse);
+      const SubdlSubtitleRecord full = SubdlSubtitleRecord(
+        url: '/subtitle/full.zip',
+        releaseName: 'Complete',
+        language: 'en',
+        episode: 1,
+        fullSeason: true,
+      );
+      expect(full.coversEpisode(2), isTrue);
+    });
+
     test('status:false surfaces as SubdlApiException with not-found flag', () {
       expect(
         () => parseSubdlSearchResponse(
@@ -390,6 +408,10 @@ void main() {
         'Show.S01E01.srt',
         reason: '匹配不到退回第一个',
       );
+      expect(
+        pickSubdlSubtitle(files, episode: 9, multiEpisodePack: true),
+        isNull,
+      );
       expect(pickSubdlSubtitle(files)?.fileName, 'Show.S01E01.srt');
       expect(pickSubdlSubtitle(const <SubdlExtractedSubtitle>[]), isNull);
     });
@@ -405,7 +427,10 @@ void main() {
           client: MockClient((http.Request request) async {
             seen.add(request);
             if (request.url.host == 'api.subdl.com') {
-              return http.Response(_searchBody, 200);
+              return http.Response(
+                _searchBody.replaceFirst('"episode": 0', '"episode": 1'),
+                200,
+              );
             }
             expect(
               request.url.toString(),
@@ -434,7 +459,10 @@ void main() {
         final VideoSubtitleCandidate pack = result.items.firstWhere(
           (VideoSubtitleCandidate c) => c.remoteId.endsWith('12.zip'),
         );
+        expect(pack.isArchivePack, isTrue);
+        expect(pack.episode, isNull);
         final VideoSubtitleDownload download = await client.download(pack);
+        expect(download.archiveEntries, hasLength(2));
         expect(download.fileName, 'GoT.S01E02.srt');
         expect(utf8.decode(download.bytes), 'ep2');
         expect(download.language, 'zh');

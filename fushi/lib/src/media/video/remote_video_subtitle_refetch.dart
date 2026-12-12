@@ -4,7 +4,6 @@ import 'package:fushi/src/media/video/video_subtitle_attach.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:path/path.dart' as p;
@@ -59,10 +58,8 @@ List<RemoteSubtitleRefetchOption> remoteSubtitleRefetchOptions(
 
 /// 从服务端重新拉取 [option] 指向的字幕，原子替换本机视频书 [book] 的字幕源与 cue。
 ///
-/// 先下到 [tempDir] 并**先解析一遍**：解析失败 / 0 条 cue 时直接返回失败、本机现有
-/// 字幕文件和 cue 一个字节都不动（不能拿一份坏字幕把能用的那份覆盖掉）。解析通过
-/// 才交给 [attachSubtitleToVideoBook]——拷进 `video_subtitles/`（同名即原位覆盖）
-/// 并经 `saveSubtitleSelection` 把字幕源指针与 cue 一个事务换新。观看进度、调轴、
+/// 下载到独立临时目录，再经 attachSubtitleToVideoBook 验证副本并提交。
+/// 同一视频当前使用的同一轨才原位更新。观看进度、调轴、
 /// 统计等都在别的列 / 表里，不受影响。
 ///
 /// 网络失败（对端离线、404）照常抛给调用方提示；解析 / 落库失败进返回值。
@@ -77,33 +74,24 @@ Future<SubtitleAttachResult> refetchRemoteVideoSubtitle({
   String? destDirOverride,
 }) async {
   await tempDir.create(recursive: true);
-  final File tmp = File(p.join(tempDir.path, option.localFileName(video.id)));
+  final Directory stage = await tempDir.createTemp('refetch-');
+  final File tmp = File(p.join(stage.path, option.localFileName(video.id)));
   try {
     await client.getRemoteVideoSubtitle(
       video.id,
       tmp,
       embeddedStreamIndex: option.track?.streamIndex,
     );
-    final SubtitleCueLoadResult preview = await loadExternalSubtitleCueResult(
-      tmp.path,
-      book.bookUid,
-    );
-    if (preview.isFailure) {
-      return SubtitleAttachResult(
-        outcome: SubtitleAttachOutcome.cueLoadFailed,
-        cueFailure: preview.failure,
-        label: p.basename(tmp.path),
-      );
-    }
     return await attachSubtitleToVideoBook(
       repo: repo,
       book: book,
       subtitlePath: tmp.path,
+      refetchCurrentTrack: true,
       destDirOverride: destDirOverride,
     );
   } finally {
     try {
-      if (tmp.existsSync()) tmp.deleteSync();
+      await stage.delete(recursive: true);
     } catch (_) {
       // best-effort temp cleanup
     }

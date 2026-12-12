@@ -132,28 +132,39 @@ Future<void> applyStudySessionEdit(
           for (final StudySegmentRow r in rows) r.chars,
         ], edit.chars!);
   final int now = DateTime.now().millisecondsSinceEpoch;
-  // 改写的是激活配置的段，日界取激活配置的写入侧历法（与 DB 层派生同一份）。
-  final StatCalendar calendar = await db.resolveActiveStatCalendar();
+  // 日键和小时是写入地当时的事实，既可能跨时区同步，也可能早于本机日界变更。
+  // 只在挪日期或新建段时派生。单改字数不触碰已有段或游玩骨架的时间字段。
+  final bool move = shiftMs != 0;
+  final bool createSegment = rows.isEmpty && s.isGame && (edit.chars ?? 0) > 0;
+  final StatCalendar? calendar = move || createSegment
+      ? await db.resolveActiveStatCalendar()
+      : null;
   final List<StudySegmentsCompanion> updates = <StudySegmentsCompanion>[];
   for (int i = 0; i < rows.length; i++) {
     final StudySegmentRow r = rows[i];
+    final StudySegmentsCompanion update = StudySegmentsCompanion(
+      uid: Value(r.uid),
+      chars: Value(newChars[i]),
+      updatedAt: Value(now),
+    );
+    if (!move) {
+      updates.add(update);
+      continue;
+    }
     final int startAt = r.startAt + shiftMs;
     final DateTime startDay = DateTime.fromMillisecondsSinceEpoch(startAt);
     updates.add(
-      StudySegmentsCompanion(
-        uid: Value(r.uid),
+      update.copyWith(
         startAt: Value(startAt),
         endAt: Value(r.endAt + shiftMs),
-        dateKey: Value(calendar.dateKeyOf(startDay)),
+        dateKey: Value(calendar!.dateKeyOf(startDay)),
         hour: Value(startDay.hour),
-        chars: Value(newChars[i]),
-        updatedAt: Value(now),
       ),
     );
   }
   // 游戏纯时长会话改字数：没有任何段可写，新建一条与骨架区间相交的 chars-only 段。
   final List<StudySegmentsCompanion> inserts = <StudySegmentsCompanion>[];
-  if (rows.isEmpty && s.isGame && (edit.chars ?? 0) > 0) {
+  if (createSegment) {
     final int startAt = s.startAt + shiftMs;
     final DateTime startDay = DateTime.fromMillisecondsSinceEpoch(startAt);
     inserts.add(
@@ -165,7 +176,7 @@ Future<void> applyStudySessionEdit(
         title: s.title,
         startAt: startAt,
         endAt: s.endAt + shiftMs,
-        dateKey: calendar.dateKeyOf(startDay),
+        dateKey: calendar!.dateKeyOf(startDay),
         hour: startDay.hour,
         chars: Value(edit.chars!),
         updatedAt: now,
@@ -173,14 +184,14 @@ Future<void> applyStudySessionEdit(
     );
   }
   retireStudySegmentUids(s.segmentUids);
-  final int gameStartAt = s.startAt + shiftMs;
+  final bool moveGame = move && s.gameSessionId != null;
   await db.updateStudySession(
     segments: updates,
     insertSegments: inserts,
-    gameSessionId: s.gameSessionId,
-    gameStartMs: gameStartAt,
+    gameSessionId: moveGame ? s.gameSessionId : null,
+    gameStartMs: moveGame ? s.startAt + shiftMs : null,
     // 骨架行的 dateKey 由 DB 层按新的结束时刻重派生（统计日，与落库同一实现）。
-    gameEndMs: s.endAt + shiftMs,
+    gameEndMs: moveGame ? s.endAt + shiftMs : null,
   );
 }
 
@@ -235,10 +246,8 @@ class StudySession {
 
   /// 按一次编辑生成**同一条**会话的展示副本（起止平移、总字数替换）。
   ///
-  /// 只给「全部会话」sheet 用：sheet 拿的是打开那一刻的快照，页面在它底下重聚合
-  /// 不会让 sheet 里的行跟着变，用户改完看到的还是旧值。真相仍以重聚合为准
-  /// （改完日期的会话可能与相邻会话合并成一条，这里算不出来），所以关掉 sheet
-  /// 之后看到的才是最终形态。
+  /// 只表达单行显示值，不反映真实段集。保存后必须从重聚合结果读取会话，
+  /// 不能用此副本继续写入或删除：首次补字数会新增段，日期变化也可能引起合并。
   StudySession withEdit(StudySessionEdit edit) {
     final int shiftMs = edit.date == null
         ? 0

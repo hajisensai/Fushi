@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/specs/profile_combo_ops.dart';
 
@@ -82,6 +84,10 @@ CtlOpCall _callWorkNode(CtlCommandContext c) => CtlOpCall(
   args: <String, Object?>{ProfileComboOps.node.name: c.positional(1, '节点')},
 );
 
+/// 直接显示接口已脱敏的生效值。用单行 JSON 区分空映射、空字符串和带换行的值。
+String _renderValues(Object? values) =>
+    values is Map ? '  ${jsonEncode(values)}' : '';
+
 String _renderCombo(Object? data) {
   if (data is! Map || data['leaves'] is! List) return renderCtlJson(data);
   return <String>[
@@ -92,7 +98,8 @@ String _renderCombo(Object? data) {
     for (final Object? leaf in data['leaves'] as List)
       if (leaf is Map)
         '  ${leaf['node']}  ${_stateLabel(leaf['state'])}'
-            '${leaf['splittable'] == false && data['default'] != true ? '（不能单独设置）' : ''}',
+            '${leaf['splittable'] == false && data['default'] != true ? '（不能单独设置）' : ''}'
+            '${_renderValues(leaf['values'])}',
   ].join('\n');
 }
 
@@ -112,6 +119,7 @@ String _renderWork(Object? data) {
     for (final Object? leaf in data['leaves'] as List)
       if (leaf is Map && leaf['source'] is Map)
         '  ${leaf['node']}  ← ${(leaf['source'] as Map)['layer']}'
-            '「${(leaf['source'] as Map)['profile'] ?? ''}」',
+            '「${(leaf['source'] as Map)['profile'] ?? ''}」'
+            '${_renderValues(leaf['values'])}',
   ].join('\n');
 }

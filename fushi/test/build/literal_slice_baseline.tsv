@@ -582,7 +582,6 @@ test/pages/video_play_center_seek_labels_guard_test.dart	4
 test/pages/video_play_pause_tap_arena_guard_test.dart	4
 test/pages/video_player_remote_uri_test.dart	3
 test/pages/video_player_settings_master_detail_guard_test.dart	2
-test/pages/video_playlist_auto_advance_guard_static_test.dart	1
 test/pages/video_playlist_mining_title_test.dart	2
 test/pages/video_popup_cue_actions_guard_test.dart	1
 test/pages/video_quick_settings_sheet_test.dart	2

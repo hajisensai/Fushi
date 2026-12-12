@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_cli/src/cli_output.dart'
     show CommandIo, ExitCode, formatJson;
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/op_routes.dart' show kCtlOpsCallPath;
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
 /// 用法错误：CLI 打印 [message] 与该命令用法，退出码 64。
@@ -88,7 +89,11 @@ class CtlOpCall {
     this.args = const <String, Object?>{},
     this.nulls = const <String>{},
     this.op,
+    this.recordUndo = false,
   });
+
+  /// 可撤销的写操作通过操作目录执行，记录撤销凭据，和 AI/MCP 用同一声明。
+  final bool recordUndo;
 
   /// 这次改调的声明（缺省是命令自己的 [CtlCommandSpec.op]）。一条命令按位置参数在
   /// 两个声明之间选时用（`sub check` 不给 id = `sub check-all`）；改调的声明也必须
@@ -246,6 +251,19 @@ class CtlCommandSpec {
     final OpSpec? spec = op;
     if (spec == null) return _build!(context);
     final CtlOpCall opCall = call!(context);
+    if (opCall.recordUndo) {
+      return CtlRequestSpec.post(
+        kCtlOpsCallPath,
+        body: <String, Object?>{
+          'id': (opCall.op ?? spec).id,
+          'args': <String, Object?>{
+            ...opCall.pathArgs,
+            ...opCall.args,
+            for (final String key in opCall.nulls) key: null,
+          },
+        },
+      );
+    }
     return CtlRequestSpec.op(
       opCall.op ?? spec,
       pathArgs: opCall.pathArgs,

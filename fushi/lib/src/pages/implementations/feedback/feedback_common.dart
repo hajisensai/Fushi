@@ -23,6 +23,8 @@ import 'package:fushi/src/utils/misc/clipboard_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
+    show FushiPinnedPageChromeScope;
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -668,24 +670,27 @@ class FeedbackSplitLayout extends StatelessWidget {
           );
         }
         final String? id = selectedId;
-        return Row(
-          key: ValueKey<String>('$keyPrefix-split'),
-          children: <Widget>[
-            SizedBox(
-              width: kFeedbackSplitListWidth,
-              child: listBuilder(context, true, base),
-            ),
-            const FushiVerticalDivider(width: 1),
-            Expanded(
-              child: id == null
-                  ? FushiPlaceholderMessage(
-                      key: ValueKey<String>('$keyPrefix-split-empty'),
-                      icon: FushiIcons.forum,
-                      message: emptyMessage,
-                    )
-                  : detailBuilder(id),
-            ),
-          ],
+        // 左栏已滚动时，右栏打开工单发出的零偏移不能把页头重新展开。
+        return FushiPinnedPageChromeScope(
+          child: Row(
+            key: ValueKey<String>('$keyPrefix-split'),
+            children: <Widget>[
+              SizedBox(
+                width: kFeedbackSplitListWidth,
+                child: listBuilder(context, true, base),
+              ),
+              const FushiVerticalDivider(width: 1),
+              Expanded(
+                child: id == null
+                    ? FushiPlaceholderMessage(
+                        key: ValueKey<String>('$keyPrefix-split-empty'),
+                        icon: FushiIcons.forum,
+                        message: emptyMessage,
+                      )
+                    : detailBuilder(id),
+              ),
+            ],
+          ),
         );
       },
     );

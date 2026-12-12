@@ -28,6 +28,7 @@ void main() {
       kSrsCardLinkHandler: WebViewBridgeGate.activationIfExternal,
       kSrsSourceLinkHandler: WebViewBridgeGate.activation,
       kSrsImageTapHandler: WebViewBridgeGate.recentInput,
+      kSrsVideoOptionsHandler: WebViewBridgeGate.recentInput,
       kSrsEditSelectionHandler: WebViewBridgeGate.recentInput,
       kSrsGestureHandler: WebViewBridgeGate.recentInput,
     });

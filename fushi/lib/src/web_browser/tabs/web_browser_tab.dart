@@ -20,9 +20,10 @@ class WebBrowserTab extends ChangeNotifier {
     required Uri? url,
     this.incognito = false,
     this.openerId,
-    this.windowId,
+    int? windowId,
     String title = '',
-  }) : _url = url,
+  }) : _windowId = windowId,
+       _url = url,
        _title = title;
 
   /// 会话内唯一，持久化时也用它（无痕标签页不落盘）。
@@ -34,9 +35,13 @@ class WebBrowserTab extends ChangeNotifier {
   /// 由哪个标签页打开（`target=_blank` / `window.open`）；关掉时回到它。
   final String? openerId;
 
-  /// `onCreateWindow` 给的窗口 id：新标签页的 WebView 必须用它创建，
-  /// 否则 `window.open` 拿到的窗口对象对不上（新窗口打不开的一类根因）。
-  final int? windowId;
+  /// 原生新窗口只能认领一次。认领状态随标签页保留，不能随视图回收而重置。
+  int? _windowId;
+  int? get windowId => _windowId;
+
+  /// 无地址的新窗口在认领前和认领后等待首个地址时都需要保留视图。
+  bool get needsWebView =>
+      _url != null || _windowId != null || _controller != null;
 
   Uri? _url;
   String _title;
@@ -176,6 +181,7 @@ class WebBrowserTab extends ChangeNotifier {
   /// 只由 `WebBrowserTabView` 调：WebView 建好 / 销毁时挂上 / 摘掉。
   void attachController(InAppWebViewController? controller) {
     if (identical(controller, _controller)) return;
+    if (controller != null) _windowId = null;
     _controller = controller;
     notifyListeners();
   }

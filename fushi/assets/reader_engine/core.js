@@ -1863,6 +1863,19 @@ R.imageReveal = function(C) {
 };
 
 /**
+ * All image paths, including shadow chapters and VN, keep the original
+ * paragraph/link intact. A span is phrasing content even when its CSS layout
+ * box is block-level flex. A div inside a p would split it on HTML reparse.
+ */
+R.wrapBlockImage = function(element) {
+  var wrapper = document.createElement('span');
+  wrapper.className = 'block-img-wrapper';
+  element.parentNode.insertBefore(wrapper, element);
+  wrapper.appendChild(element);
+  return wrapper;
+};
+
+/**
  * 插图页的宿主标记（BUG-6035 复审）：翻页模式让 `.block-img-wrapper` 前后强制分页、块向撑满
  * 一页（ReaderContentStyles.paginatedIllustrationPageCss）。插图常包在 `<p>` / `<div>` 里，
  * 这些祖先在插图一侧的块向外边距 / 内边距 / 边框会和插图挤进同一页：强制分页后的外边距按
@@ -1936,11 +1949,7 @@ R.initImages = function(C) {
     }
     if ((iw > 256 || ih > 256) && !svg.closest('.block-img-wrapper')) {
       svg.classList.add('block-img');
-      var swrap = document.createElement('div');
-      swrap.className = 'block-img-wrapper';
-      svg.parentNode.insertBefore(swrap, svg);
-      swrap.appendChild(svg);
-      R.markIllustrationPageHosts(swrap);
+      R.markIllustrationPageHosts(R.wrapBlockImage(svg));
       if (C.blurImages) _fushiBlurImage(svg);
     }
   });
@@ -1957,11 +1966,7 @@ R.initImages = function(C) {
     if (img.naturalWidth > 256 || img.naturalHeight > 256) {
       if (img.closest('.block-img-wrapper')) return false;
       img.classList.add('block-img');
-      var wrapper = document.createElement('div');
-      wrapper.className = 'block-img-wrapper';
-      img.parentNode.insertBefore(wrapper, img);
-      wrapper.appendChild(img);
-      R.markIllustrationPageHosts(wrapper);
+      R.markIllustrationPageHosts(R.wrapBlockImage(img));
       if (C.blurImages) _fushiBlurImage(img);
       return true;
     }

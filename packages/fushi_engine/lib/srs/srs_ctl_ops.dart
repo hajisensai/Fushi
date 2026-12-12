@@ -1,10 +1,12 @@
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_models.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
+import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 /// 复习（SRS）：牌组 / 笔记查询、统计、sync v2 冲突、重复笔记合并、批量改笔记的操作描述（spec
@@ -657,3 +659,121 @@ OpUndo _dismissUndo(SrsCtlHost host) => _editUndo(
     ]);
   },
 );
+
+/// 复习操作同时挂在 app 和多档案服务端。单库保留声明实例，服务端只补前缀和作用域。
+OpSpec srsScopedSpec(OpSpec spec, String prefix, List<OpParam> scope) {
+  if (prefix.isEmpty && scope.isEmpty) return spec;
+  assert(!spec.raw);
+  return OpSpec(
+    id: '$prefix${spec.id}',
+    method: spec.method,
+    pattern: spec.pattern,
+    summary: spec.summary,
+    params: <OpParam>[...spec.params, ...scope],
+    risk: spec.risk,
+    longRunning: spec.longRunning,
+    needsUi: spec.needsUi,
+    confirm: spec.confirm,
+    sensitiveResult: spec.sensitiveResult,
+    installsCode: spec.installsCode,
+    requiresReady: spec.requiresReady,
+    inProcessOnly: spec.inProcessOnly,
+    exposeToAgent: spec.exposeToAgent,
+    paths: spec.paths,
+  );
+}
+
+/// 与冲突中心使用相同的待决索引、写锁与撤销凭据。只有显式 all 才扩大至全部删除冲突。
+FushiOp srsPendingResolveOp(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+}) => srsScopedSpec(SrsPendingOps.resolve, idPrefix, scopeParams).bind(
+  availability: availability,
+  handler: (OpArgs args) async {
+    final String decision = args.requiredText(SrsPendingOps.decision);
+    final bool all = args.boolean(SrsPendingOps.all) ?? false;
+    final Set<String> notes = args.strings(SrsPendingOps.notes).toSet();
+    if (all
+        ? args.body.containsKey('notes') || args.query.containsKey('notes')
+        : notes.isEmpty) {
+      throw const CtlFailure.badRequest(
+        '请选择全部待裁决的删除（all: true）或指定非空 notes，不能同时提供',
+      );
+    }
+    final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+    final SrsEditUndo undo = await srsDecidePendingDeletes(
+      store,
+      ids: all ? null : notes,
+      delete: decision == 'delete',
+    );
+    srsCtlUndo[args] = undo;
+    return <String, Object?>{
+      'decision': decision,
+      'resolved': undo.entityCount,
+      if (!all) 'skipped': notes.length - undo.entityCount,
+    };
+  },
+  undo: _editUndo(
+    host,
+    show: (CtlCall call, Object? result) => _map(result),
+    describe: (Map<String, Object?> p) =>
+        '${p['decision'] == 'delete' ? '删除' : '保留'}了 ${p['resolved']} 条待裁决笔记',
+  ),
+);
+
+/// 与 AnkiConnect 共用字段转换和事务，按控制通道当前库记入既有撤销账本。
+Iterable<FushiOp> srsModelOps(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+}) sync* {
+  for (final OpSpec op in const <OpSpec>[
+    SrsModelOps.templates,
+    SrsModelOps.styling,
+    SrsModelOps.updateTemplates,
+    SrsModelOps.updateStyling,
+  ]) {
+    final bool styling =
+        op == SrsModelOps.styling || op == SrsModelOps.updateStyling;
+    final bool write = op.risk == OpRisk.write;
+    yield srsScopedSpec(op, idPrefix, scopeParams).bind(
+      availability: availability,
+      handler: (OpArgs args) async {
+        final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+        try {
+          if (!write) {
+            return await srsReadModel(
+              store,
+              args.requiredText(SrsModelOps.modelName),
+              styling: styling,
+            );
+          }
+          final Map<String, Object?> model = args.object(SrsModelOps.model)!;
+          final SrsEditUndo undo = await srsUpdateModel(
+            store,
+            model,
+            styling: styling,
+          );
+          srsCtlUndo[args] = undo;
+          return <String, Object?>{
+            'name': model['name'],
+            'changed': undo.items.length,
+          };
+        } on SrsModelError catch (e) {
+          throw CtlFailure.badRequest(e.message);
+        }
+      },
+      undo: write
+          ? _editUndo(
+              host,
+              show: (CtlCall call, Object? result) => _map(result),
+              describe: (Map<String, Object?> p) =>
+                  '更新了 ${p['name']} 的${styling ? '样式' : '模板'}',
+            )
+          : null,
+    );
+  }
+}

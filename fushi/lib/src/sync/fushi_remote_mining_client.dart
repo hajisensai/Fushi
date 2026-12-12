@@ -465,6 +465,8 @@ class FushiRemoteMiningClient
     bool endpointOff = false;
     final InterconnectPostOutcome outcome = await _transport.post(
       path: '/api/mine/forward',
+      // 已探明离线的路不再串行重拨。写出后仍等完整制卡时限，绝不按离线入队。
+      skipUnreachableRoutes: true,
       body: body,
       timeout: _mineTimeout,
       // 重发 = 重复卡。
@@ -523,6 +525,7 @@ class FushiRemoteMiningClient
       // 查重用制卡同一个落点：「已在牌组里」= 在卡要去的那份收藏里（§4.8）。
       final Map<String, dynamic>? json = (await _transport.post(
         path: '/api/duplicate',
+        skipUnreachableRoutes: true,
         body: body,
         timeout: _duplicateTimeout,
         idempotent: true,

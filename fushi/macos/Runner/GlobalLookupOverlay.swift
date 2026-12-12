@@ -260,6 +260,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
   private var anchorScreen: NSScreen?
 
   private var visible = false
+  private var lookupPinned = false
   private var revealed = false
   private var measuring = false
   private var blockCapture = false
@@ -729,6 +730,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
   /// (click-outside / app switch / JS dismiss) and the programmatic
   /// between-lookups reset (notify=false) go through here.
   private func hide(notify: Bool) {
+    lookupPinned = false
     let wasShowing = visible
     let hiddenRoute = route
     captureSuppressed = false
@@ -790,7 +792,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] _ in
         // 收起中（suspendForCapture）卡片不在屏上，点哪儿都不是「点卡外」。
-        guard let self = self, !self.captureSuppressed else { return }
+        guard let self = self, !self.captureSuppressed, !self.lookupPinned else { return }
         self.hide(notify: true)
       }
     }
@@ -802,7 +804,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] event in
         // 收起中（suspendForCapture，例如截屏识字在主窗里框选截图）：点主窗不关卡。
-        guard let self = self, self.visible, !self.captureSuppressed, let panel = self.panel
+        guard let self = self, self.visible, !self.captureSuppressed, !self.lookupPinned, let panel = self.panel
         else { return event }
         if event.window === panel {
           let p = event.locationInWindow
@@ -827,7 +829,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
            app.processIdentifier == ProcessInfo.processInfo.processIdentifier {
           return
         }
-        guard let self = self, !self.captureSuppressed else { return }
+        guard let self = self, !self.captureSuppressed, !self.lookupPinned else { return }
         // 本进程主动交还前台（restoreAfterCapture 的 returnForeground）：放过这一次。
         if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
            self.expectedActivationPid != 0,
@@ -1052,6 +1054,12 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     let messageRoute = routeForMessage(dict)
 
     switch handler {
+    case "pinLookup", "unpinLookup":
+      if visible, messageRoute.source == "desktop", messageRoute.source == route.source,
+         messageRoute.routeEpoch == route.routeEpoch, messageRoute.lookupEpoch == route.lookupEpoch {
+        lookupPinned = handler == "pinLookup"
+      }
+      return
     case "shellRects":
       // Window-region truth for the Win32 HRGN clip. The WKWebView is
       // per-pixel transparent already, so nothing to apply; not forwarded

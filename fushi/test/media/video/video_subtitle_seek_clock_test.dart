@@ -1,6 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
+    show
+        VideoSubtitleStudioRow,
+        videoSubtitleStudioAnchorIndex,
+        videoSubtitleStudioRowIsCurrent,
+        videoSubtitleStudioTable;
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show resolveMiningCueForPosition;
@@ -139,6 +145,35 @@ void main() {
       await c.seekMs(5500);
       expect(c.effectivePositionMs, 1500);
       expect(bestKnownMs(c.subtitleClockMs), 5500);
+    });
+
+    test('BUG-6126：工作台点相邻下一行，前导音频仍在上一行时高亮和跟随跳转目标', () async {
+      final VideoPlayerController c = trackedVideoController();
+      addTearDown(c.dispose);
+      c.setCues(<AudioCue>[_cue(0, 308640, 313980), _cue(1, 313980, 318310)]);
+      c.debugSetIsPlayingForTesting(false);
+      c.debugSetDelayMsForTesting(300, positionMs: 310000);
+      c.debugSetPositionForTesting(310000);
+      c.debugUpdateCueForPosition(310000);
+      final List<VideoSubtitleStudioRow> rows = videoSubtitleStudioTable(
+        primary: c.cues,
+        secondary: const <AudioCue>[],
+        secondaryShiftMs: 0,
+      );
+      await c.skipToCue(rows.last.cue);
+      const int landing =
+          313980 + 300 - VideoPlayerController.kCueSeekPreRollMs;
+      landSeek(c, positionMs: landing);
+      c.debugSetPositionForTesting(landing);
+      c.debugUpdateCueForPosition(landing);
+      expect(
+        videoSubtitleStudioRowIsCurrent(rows.first, landing - 300),
+        isTrue,
+      );
+      final int displayed = bestKnownMs(c.effectiveSubtitleClockMs)!;
+      expect(videoSubtitleStudioAnchorIndex(rows, displayed), 1);
+      expect(videoSubtitleStudioRowIsCurrent(rows.first, displayed), isFalse);
+      expect(videoSubtitleStudioRowIsCurrent(rows.last, displayed), isTrue);
     });
 
     test('skipToCue 在途 / 引导窗口内：时钟取目标句起点（与渲染集同一取样点），落进句内后跟真实位置', () async {

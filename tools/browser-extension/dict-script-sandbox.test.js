@@ -137,6 +137,22 @@ test('dict-frame：render 建 sandbox 内层，ready 后只投递一次文档', 
   eq(inner.contentWindow.posted[0].data, { __fushiDictSandboxRender: 1, html: '<p>doc</p>' });
 });
 
+test('dict-frame：中继只收已连接端口的合法明暗，文档加载前的切换不会丢', () => {
+  const w = relayWorld();
+  w.message({ __fushiDictFrame: 1, type: 'connect' }, w.parent, 'http://host.example', [w.port]);
+  w.port.onmessage({ data: { type: 'render', html: '<p>doc</p>' } });
+  w.port.onmessage({ data: { type: 'theme', theme: 'dark' } });
+  const src = w.inner.contentWindow;
+  w.message({ __fushiDictSandbox: 1, type: 'ready' }, src, 'null');
+  w.inner.listeners.load();
+  eq(src.posted.at(-1).data, { __fushiDictTheme: 1, theme: 'dark' });
+  w.port.onmessage({ data: { type: 'theme', theme: 'light', extra: 1 } });
+  w.port.onmessage({ data: { type: 'theme', theme: 'auto' } });
+  w.message({ type: 'theme', theme: 'dark' }, w.parent);
+  eq(src.posted.at(-1).data, { __fushiDictTheme: 1, theme: 'light' });
+  assert.equal(src.posted.length, 3);
+});
+
 test('dict-frame：内层消息按白名单逐字段重建后转给 port', () => {
   const w = connectedRelay();
   const src = w.inner.contentWindow;
@@ -257,6 +273,8 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     isDangerousDictUrl: () => false,
   };
   vm.createContext(ctx);
+  // 与扩展生产环境相同，先装 dict-media.js 中唯一的明暗改写器。
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8'), ctx);
   vm.runInContext(POPUP.slice(start, end), ctx);
   return { ctx, calls, posted, channels, wrapper, staticNode,
     mount(html) { vm.runInContext('mountDictScriptSandbox', ctx)(wrapper, html, 'NLT'); } };

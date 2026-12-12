@@ -1,3 +1,5 @@
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    show InAppWebViewController;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/web_browser/data/memory_web_browser_store.dart';
@@ -5,6 +7,8 @@ import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi/src/web_browser/features/web_browser_feature.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tabs_controller.dart';
+
+class _FakeController extends Fake implements InAppWebViewController {}
 
 class _RecordingFeature extends WebBrowserFeature {
   final List<String> events = <String>[];
@@ -106,6 +110,30 @@ void main() {
     expect(c.activeTab, b);
   });
 
+  test('菜单目标自行关闭后再选「关闭其他」，不误关剩余标签或改变会话', () async {
+    final WebBrowserTab a = c.openTab(_u('a'));
+    final WebBrowserTab b = c.openTab(_u('b'));
+    final WebBrowserTab popup = c.openTab(
+      _u('popup'),
+      openerId: a.id,
+      windowId: 7,
+    );
+    c.closeTab(popup);
+    expect(c.activeTab, a);
+
+    c.closeOtherTabs(popup);
+    await c.flushSession();
+    expect(c.tabs, <WebBrowserTab>[a, b]);
+    expect(c.activeTab, a);
+    expect((await store.closedTabs()).single.url, _u('popup'));
+    final WebBrowserSession? session = await store.loadSession();
+    expect(session!.activeTabId, a.id);
+    expect(session.tabs.map((WebBrowserSessionTab tab) => tab.url), <Uri>[
+      _u('a'),
+      _u('b'),
+    ]);
+  });
+
   test('活 WebView 上限：超出时回收最久没看的，前台永远活着', () {
     final WebBrowserTabsController small = WebBrowserTabsController(
       store: store,
@@ -123,6 +151,26 @@ void main() {
     small.activate(a);
     expect(small.isLive(a), isTrue, reason: '切回来重建');
     expect(small.isLive(b), isFalse);
+  });
+
+  test('弹出页认领一次，首个地址返回前保留视图，回收再切回按最后地址加载', () {
+    final WebBrowserTab popup = c.openTab(null, windowId: 7);
+    expect(popup.windowId, 7);
+    expect(c.isLive(popup), isTrue);
+    popup.attachController(_FakeController());
+    expect(popup.windowId, isNull);
+    expect(c.isLive(popup), isTrue, reason: 'Android 新窗口可能还没有首个地址');
+    popup.update(url: _u('first'));
+    popup.update(url: _u('last'));
+    for (int i = 0; i < kWebBrowserMaxLiveTabs; i++) {
+      c.openTab(_u('other$i'));
+    }
+    expect(c.isLive(popup), isFalse);
+    popup.attachController(null);
+    c.activate(popup);
+    expect(c.isLive(popup), isTrue);
+    expect(popup.windowId, isNull);
+    expect(popup.url, _u('last'));
   });
 
   test('没有地址的新标签页不建 WebView', () {

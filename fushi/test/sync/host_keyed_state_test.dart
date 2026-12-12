@@ -318,6 +318,10 @@ void main() {
 
     test('配对列表本身是事务的一部分：归并失败则列表也不落盘', () async {
       await seedAll('http://a:8765');
+      bool renamed = false;
+      bindSrsDirectoryRenamer(db, (Map<String, String> _) async {
+        renamed = true;
+      });
       await db.customStatement('DROP TABLE remote_dictionary_metadata');
       await expectLater(
         sync.updateFushiClientUrls(
@@ -327,6 +331,7 @@ void main() {
         ),
         throwsA(anything),
       );
+      expect(renamed, isFalse);
       expect(
         (await sync.getFushiClientUrls()).map(HostIdentity.ownHostIdOf),
         everyElement(isNull),
@@ -847,15 +852,51 @@ void main() {
     expect(prefs.hiddenRemoteBooks, isEmpty);
   });
 
-  test('登记表：合并型都有搬键实现，transient / pending 都写明理由', () {
+  test('BUG-5720 认领提交后整批迁移明文 / 混淆目录，失败的地址可在启动时再次归并', () async {
+    const String url = 'http://ddns:8765';
+    await rawPairing(const <FushiClientUrl>[
+      FushiClientUrl(url: url, token: 'tk'),
+    ]);
+    final List<Map<String, String>> batches = <Map<String, String>>[];
+    bindSrsDirectoryRenamer(db, (Map<String, String> locations) async {
+      batches.add(locations);
+      final FushiClientUrl row = (await sync.getFushiClientUrls()).single;
+      expect(row.hostId, hostId);
+      expect(row.aliasMergePending, isTrue);
+      if (batches.length == 1) throw StateError('store unavailable');
+    });
+    await expectLater(
+      SyncRepository(db).updateFushiClientUrls(
+        (List<FushiClientUrl> rows) => <FushiClientUrl>[
+          rows.single.copyWith(hostId: hostId),
+        ],
+      ),
+      throwsStateError,
+    );
+    expect((await sync.getFushiClientUrls()).single.aliasMergePending, isTrue);
+    await sync.settleHostKeys();
+    expect((await sync.getFushiClientUrls()).single.aliasMergePending, isFalse);
+    await sync.settleHostKeys();
+    expect(batches, hasLength(2));
+    for (final Map<String, String> batch in batches) {
+      expect(batch['interconnect:$url'], 'interconnect:$hostId');
+      expect(
+        batch['obfuscated:interconnect:$url'],
+        'obfuscated:interconnect:$hostId',
+      );
+    }
+  });
+
+  test('登记表：合并型都有搬键实现，transient 写明理由', () {
     final Set<String> names = <String>{};
     for (final HostKeyedState s in kHostKeyedStates) {
       expect(names.add(s.name), isTrue, reason: '状态名重复：${s.name}');
       switch (s.handling) {
         case HostKeyedStateHandling.merged:
           expect(s.merge, isNotNull, reason: s.name);
+        case HostKeyedStateHandling.afterCommit:
+          expect(s.afterCommit, isNotNull, reason: s.name);
         case HostKeyedStateHandling.transient:
-        case HostKeyedStateHandling.pending:
           expect(s.note, isNotEmpty, reason: s.name);
       }
     }

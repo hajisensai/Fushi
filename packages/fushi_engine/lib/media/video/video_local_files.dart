@@ -20,7 +20,10 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart'
     show
         LocalFileDeleteReport,
+        RootedPath,
         StoredPath,
+        kInboxImportsArea,
+        kPickedVideoCopiesArea,
         StoredPathElement,
         StoredPlaylistEntry,
         StoredSubtitleFile,
@@ -34,6 +37,7 @@ import 'package:fushi_core/fushi_core.dart'
         rootRegistry;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show blurayDiscRootForPlaylistPath, isBlurayPlaylistPath;
 import 'package:fushi_engine/media/video/dvd/dvd_angle.dart'
@@ -181,6 +185,15 @@ List<String> localVideoFileCandidates({
     ...playlistEntryPaths(playlistJson),
   ]) {
     if (!isLocalVideoFilePath(raw)) continue;
+    // 账本独占的导入副本不属于用户可单独删除 / 整理的原件。尤其收件箱批次
+    // 在最后一条引用释放前必须完整保留，不能先删子项改变目录时间。
+    if ((rootRegistry.isRegistered ? rootRegistry.toStored(raw) : null)
+        case final RootedPath stored) {
+      final String? area = rootRegistry.hostRoots.managedAreas
+          .areaOf(stored.root, stored.rel)
+          ?.id;
+      if (area == kInboxImportsArea || area == kPickedVideoCopiesArea) continue;
+    }
     // 蓝光标题的 `videoPath` 是盘里的 `BDMV/PLAYLIST/*.mpls`。它是真实文件，但不是
     // 「这一条的原始文件」——它是盘结构的一部分，删掉它等于把盘拆坏（码流还在
     // `STREAM/` 下，盘却再也说不出该怎么播）。一张盘上多条标题还共用同一批码流，
@@ -241,6 +254,22 @@ Future<LocalFileDeleteReport> deleteLocalVideoFiles({
   );
 }
 
+/// 是否还有同主干、同样能自动匹配这批外挂的邻居。字幕匹配忽略大小写，
+/// 文件身份则按平台比较。删除看整批，整理按逐个文件的迁移单元判断。
+bool hasOtherSidecarOwner({
+  required String videoFileName,
+  required List<String> dirFileNames,
+  required bool Function(String name) included,
+}) {
+  final String stem = p.basenameWithoutExtension(videoFileName).toLowerCase();
+  return dirFileNames.any(
+    (String name) =>
+        kVideoExtensions.contains(p.extension(name).toLowerCase()) &&
+        p.basenameWithoutExtension(name).toLowerCase() == stem &&
+        !included(name),
+  );
+}
+
 /// 纯函数：从同目录文件名清单 [dirFileNames] 里挑出**跟着 [videoFileName] 一起走**
 /// 的 sidecar 外挂字幕文件名（原样返回，便于调用方拼回目录）。
 ///
@@ -255,9 +284,18 @@ Future<LocalFileDeleteReport> deleteLocalVideoFiles({
 List<String> sidecarSubtitlesForDeletedVideo({
   required String videoFileName,
   required List<String> dirFileNames,
+  bool Function(String name)? alsoDeleted,
 }) {
   final String stem = p.basenameWithoutExtension(videoFileName);
-  if (stem.isEmpty) return const <String>[];
+  if (stem.isEmpty ||
+      hasOtherSidecarOwner(
+        videoFileName: videoFileName,
+        dirFileNames: dirFileNames,
+        included: (String name) =>
+            p.equals(name, videoFileName) || (alsoDeleted?.call(name) ?? false),
+      )) {
+    return const <String>[];
+  }
   return listSidecarSubtitles(stem, dirFileNames);
 }
 
@@ -280,8 +318,10 @@ Future<List<String>> localVideoSidecarSubtitleCandidates(
   final Map<String, List<String>> dirFilesByKey = <String, List<String>>{};
   final Set<String> seen = <String>{};
   final List<String> out = <String>[];
+  final List<String> batch = videoPaths.toList(growable: false);
+  final Set<String> deleting = batch.map(platformPathKey).toSet();
   int done = 0;
-  for (final String videoPath in videoPaths) {
+  for (final String videoPath in batch) {
     final String dir = p.dirname(videoPath);
     final List<String> dirFileNames = dirFilesByKey[platformPathKey(dir)] ??=
         await _listFileNames(dir);
@@ -289,6 +329,8 @@ Future<List<String>> localVideoSidecarSubtitleCandidates(
       for (final String name in sidecarSubtitlesForDeletedVideo(
         videoFileName: p.basename(videoPath),
         dirFileNames: dirFileNames,
+        alsoDeleted: (String name) =>
+            deleting.contains(platformPathKey(p.join(dir, name))),
       )) {
         final String full = p.normalize(p.join(dir, name));
         if (seen.add(platformPathKey(full))) out.add(full);

@@ -51,6 +51,10 @@ class OnlineBrowseQuery {
 /// 一页结果。
 typedef OnlineBrowsePageResult<T> = ({List<T> items, bool hasNextPage});
 
+/// 固定一次提交的查询与筛选值，只允许改变页码。
+typedef OnlinePageLoader<T> =
+    Future<OnlineBrowsePageResult<T>> Function(int page);
+
 /// 应用筛选后浏览落到哪儿。
 enum OnlineBrowseFilterTarget {
   /// 切到搜索（Mihon：筛选只作用在 search 上）。
@@ -81,6 +85,10 @@ abstract class OnlineSourceSession<T> {
   /// 源会不会如实报「还有下一页」。不报（LNReader 插件）时 [fetch] 的
   /// `hasNextPage` 恒为 true，调用方按「这一页有新条目」推断。
   bool get reportsHasNextPage;
+
+  /// 绑定这次提交，有可变筛选字段的会话在这里取快照。
+  OnlinePageLoader<T> bindQuery(OnlineBrowseQuery query) =>
+      (int page) => fetch(query, page);
 
   /// 取一页（[page] 从 1 开始）。[prepare] 之后有效。
   Future<OnlineBrowsePageResult<T>> fetch(OnlineBrowseQuery query, int page);

@@ -146,6 +146,7 @@ void main() {
   AppUpdateCliBackend backend({
     required PlatformUpdater updater,
     HeadlessUpdateCheck? update = _update,
+    UpdateDownloadTarget? replacement,
     Future<File> Function(
       UpdateDownloadCancellation cancellation,
       void Function(double) onProgress,
@@ -161,12 +162,19 @@ void main() {
           UpdateDownloadCancellation cancellation,
           void Function(double) onProgress,
         ) async {
-          if (download != null) return download(cancellation, onProgress);
+          final UpdateDownloadTarget target =
+              replacement ?? (version: u.version, asset: u.asset!);
+          if (download != null) {
+            return (
+              target: target,
+              file: await download(cancellation, onProgress),
+            );
+          }
           onProgress(0.5);
-          final File file = File('${tmp.path}/${u.asset!.name}')
+          final File file = File('${tmp.path}/${target.asset.name}')
             ..writeAsStringSync('pkg');
           onProgress(1);
-          return file;
+          return (target: target, file: file);
         },
     stage:
         (
@@ -266,6 +274,74 @@ void main() {
     await install.whenDone;
     expect(install.status, SettingsCliTaskStatus.done);
     expect(updater.applied.single, endsWith('fushi-setup.exe@1.1.0'));
+  });
+
+  test('404 重选后下载回执、缓存与安装交接用实际版本', () async {
+    final _FakeUpdater updater = _FakeUpdater();
+    const String replacement = '1.1.0-debug.6425';
+    debugSetAppUpdateCliBackend(
+      backend(
+        updater: updater,
+        update: const HeadlessUpdateCheck(
+          version: '1.1.0-debug.6421',
+          asset: UpdateAsset(name: 'old.exe', url: 'https://x/old.exe'),
+          releaseNotes: '',
+          htmlUrl: null,
+        ),
+        replacement: (
+          version: replacement,
+          asset: const UpdateAsset(name: 'new.exe', url: 'https://x/new.exe'),
+        ),
+      ),
+    );
+    final SettingsCliTask download = startAppUpdateDownloadForCli(
+      app,
+      registry: registry,
+    );
+    await download.whenDone;
+    expect(download.detail['version'], replacement);
+    expect(download.result!['version'], replacement);
+    expect(appUpdateDownloadedForCli!.version, replacement);
+    final SettingsCliTask install = installAppUpdateForCli(
+      app,
+      registry: registry,
+    );
+    await install.whenDone;
+    expect(install.result!['version'], replacement);
+    expect(updater.applied.single, endsWith('new.exe@$replacement'));
+  });
+
+  test('下载结束等待清理时取消，即使后端正常返回也不能提交安装包', () async {
+    final _FakeUpdater updater = _FakeUpdater();
+    final Completer<File> cleanup = Completer<File>();
+    debugSetAppUpdateCliBackend(
+      backend(
+        updater: updater,
+        download:
+            (
+              UpdateDownloadCancellation cancellation,
+              void Function(double) report,
+            ) {
+              report(1);
+              return cleanup.future;
+            },
+      ),
+    );
+    final SettingsCliTask download = startAppUpdateDownloadForCli(
+      app,
+      registry: registry,
+    );
+    await pumpEventQueue();
+    cancelAppUpdateDownloadForCli(registry: registry);
+    cleanup.complete(File('${tmp.path}/new.exe')..writeAsStringSync('pkg'));
+    await download.whenDone;
+    expect(download.status, SettingsCliTaskStatus.cancelled);
+    expect(appUpdateDownloadedForCli, isNull);
+    expect(
+      () => installAppUpdateForCli(app, registry: registry),
+      throwsStateError,
+    );
+    expect(updater.applied, isEmpty);
   });
 
   test('安装后要不要重启问安装器本身，不按平台猜', () async {

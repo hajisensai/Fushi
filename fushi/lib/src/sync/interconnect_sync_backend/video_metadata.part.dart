@@ -156,6 +156,28 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     return res.decode(parse);
   }
 
+  /// 只在有待推送的删除时探测一次。老服务端忽略 query，按没有回执处理。
+  Future<int?> deletionReceiptClock(InterconnectHostPin pin) async {
+    await verifyHostPin(pin);
+    final _HostReply response = await _send(
+      _request('GET', '$_apiBase$_tombstonesPath?receiptClock=1'),
+    );
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _checkStatus(response.statusCode, 'GET $_tombstonesPath');
+    final int? clock = int.tryParse(
+      response.header(PeerDeleteOperation.clockHeader) ?? '',
+    );
+    return clock != null && clock > 1 ? clock : null;
+  }
+
+  /// 删到查询回执能力时的同一台主机，HTTP 发送前再核对一次。
+  Future<bool> dispatchPeerDeletion(
+    InterconnectHostPin pin,
+    PeerDeleteOperation? operation,
+    Future<bool> Function() delete,
+  ) =>
+      _pinned(pin, () => operation == null ? delete() : operation.bind(delete));
+
   /// GET 对端 host 当前删除墓碑清单（显式确认式删除传播，host→client 消费方向）。
   /// 老 host 无 `/api/tombstones` 端点返回 404 时优雅降级返回 null（调用方跳过删除墓碑
   /// 消费，绝不因老 server 缺端点崩溃，与 [getLiveManifests] 同纪律）。

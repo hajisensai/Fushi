@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v108（AniDB 对齐 Shoko）：`anidb_file_identities` 加 `miss_attempts`——
 /// AniDB FILE 回 320「未收录」的连续复查次数（对齐 Shoko
 /// `MaxAutoScanAttemptsPerFile`），识别成功时归零。存量行默认 0 即「尚未计数」。
@@ -18,10 +20,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       // drift 惰性打开：不发一条查询库文件根本不会创建。
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();
@@ -125,10 +124,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();
 

@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v113（PR #1697 审查阻断 1，所有者 2026-09-27 拍板「保留会话」）：
 /// `galgame_sessions.game_id` 去掉 `REFERENCES galgames ON DELETE CASCADE`，
 /// 改逻辑外键，并加 `game_title` 快照列。v112 形态下从库移除游戏会经 cascade 删光
@@ -23,10 +25,7 @@ void main() {
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
 
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       await original.upsertGalgame(
         GalgamesCompanion.insert(
           id: 'g1',

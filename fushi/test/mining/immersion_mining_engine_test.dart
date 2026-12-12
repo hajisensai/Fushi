@@ -873,6 +873,58 @@ void main() {
   // 已覆盖，且 imageMode 默认 gif）。以下覆盖两个静态模式：主动选静态图不置 degradedToStill、
   // 走对的来源、且不调 GIF。
 
+  test('静态封面按最终选中的帧合成字幕，动图跳过', () async {
+    Future<String?> frame({
+      required String inputPath,
+      required String outputPath,
+      double atSeconds = 10.0,
+      FfmpegFailureReporter? onFailure,
+      String? tlsPinSha256,
+      Map<String, String> httpHeaders = const {},
+      bool diagnosticOnly = false,
+    }) async {
+      await File(outputPath).writeAsBytes(<int>[1]);
+      return outputPath;
+    }
+
+    for (final VideoMiningImageMode mode in <VideoMiningImageMode>[
+      VideoMiningImageMode.subtitleStart,
+      VideoMiningImageMode.currentFrame,
+      VideoMiningImageMode.gif,
+    ]) {
+      final List<bool> calls = <bool>[];
+      final repo = _FakeRepo();
+      final result = await build(gif: okGif, audio: okAudio, frame: frame).mine(
+        ImmersionMiningRequest(
+          source: AnkiMiningSource.video,
+          fields: const {'expression': 'x'},
+          mediaSource: '/v.mp4',
+          clipStartMs: 1000,
+          clipEndMs: 3000,
+          sentence: 's',
+          imageMode: mode,
+          stillFallback: () async => Uint8List.fromList(<int>[2]),
+          stillOverlay: (Uint8List bytes, {required bool currentFrame}) async {
+            calls.add(currentFrame);
+            expect(bytes.single, currentFrame ? 2 : 1);
+            // 无有效图片头时转码器会按约定保留原字节。用长度校验进的是合成图。
+            return Uint8List.fromList(<int>[3, 4, 5]);
+          },
+        ),
+        compression: MiningMediaCompression.compressed,
+        tempDir: tmp.path,
+        repo: repo,
+      );
+      expect(result.aborted, isFalse);
+      if (mode == VideoMiningImageMode.gif) {
+        expect(calls, isEmpty);
+      } else {
+        expect(calls, <bool>[mode == VideoMiningImageMode.currentFrame]);
+        expect(repo.coverLengthAtImport, 3);
+      }
+    }
+  });
+
   // 制卡时截图：当前解码帧（stillFallback → immersion_shot.jpg）优先，不抽 GIF、非降级。
   test(
     'imageMode=currentFrame uses screenshot, no gif, not degraded',

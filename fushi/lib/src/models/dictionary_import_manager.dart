@@ -9,7 +9,7 @@ import 'package:path/path.dart' as path;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi_engine/models/dictionary_directory.dart';
+import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -307,13 +307,7 @@ class DictionaryImportManager {
       );
 
       try {
-        final tempOutputDir = Directory(
-          path.join(_resourceDirectory.path, 'import_temp'),
-        );
-        if (tempOutputDir.existsSync()) {
-          tempOutputDir.deleteSync(recursive: true);
-        }
-        tempOutputDir.createSync(recursive: true);
+        final Directory importStage = _prepareImportStage();
 
         ErrorLogService.instance.markImportStart(
           'native 词典导入(目录)未返回：${directory.path}',
@@ -322,7 +316,7 @@ class DictionaryImportManager {
         try {
           result = await nativeImport(
             zipPath: tempZipPath,
-            outputDir: tempOutputDir.path,
+            outputDir: importStage.path,
             breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
           );
         } finally {
@@ -337,81 +331,14 @@ class DictionaryImportManager {
           throw Exception(nativeImportErrorMessage(result.error));
         }
 
-        final name = _sanitizeTitle(result.title);
-        progressNotifier.value = t.import_name(name: name);
-
-        // 目录导入是普通批量入口，没有「被点击的词典」→ 无显式替换目标。
-        final UpdateDecision decision = _decideUpdate(
-          name,
-          force: false,
-          hasReplaceTarget: false,
-        );
-        if (decision == UpdateDecision.alreadyUpToDate) {
-          _notifyAlreadyUpToDate(progressNotifier, name);
-          if (tempOutputDir.existsSync()) {
-            tempOutputDir.deleteSync(recursive: true);
-          }
-          return;
-        }
-
-        final Dictionary? preservedSettings = await resolveAndRemoveReplaced(
-          newName: name,
-          decision: decision,
+        final bool installed = await _install(
+          result: result,
+          importStage: importStage,
+          progressNotifier: progressNotifier,
+          forceReplaceExisting: false,
           replaceTarget: null,
         );
-        final ({int order, List<String> hiddenLanguages}) placement =
-            _placementFor(name, preservedSettings);
-
-        final innerDataDir = Directory(path.join(tempOutputDir.path, name));
-        final finalDir = Directory(path.join(_resourceDirectory.path, name));
-        _validatePath(finalDir);
-        // 走原语：残留同名目录可能仍被引擎映射着，裸 deleteSync 在 Windows 上
-        // 会抛 ERROR_USER_MAPPED_FILE（BUG-1756）。
-        await deleteDictionaryDirectory(
-          finalDir,
-          reloadEngine: _dictRepo.rebuildEngine,
-        );
-
-        if (innerDataDir.existsSync()) {
-          await _publishImportedDir(innerDataDir, finalDir.path);
-        } else {
-          await _publishImportedDir(tempOutputDir, finalDir.path);
-        }
-        if (tempOutputDir.existsSync()) {
-          tempOutputDir.deleteSync(recursive: true);
-        }
-
-        final detectedType = _parseType(result.detectedType);
-        await _dictRepo.persistDictionary(
-          Dictionary(
-            order: placement.order,
-            name: name,
-            formatKey: 'yomichan',
-            type: detectedType,
-            // TODO-609 来源 metadata + TODO-622 混合词典也进 kanji 桶(add_term+add_kanji)。
-            metadata: <String, String>{
-              ...readSourceMetadataFromIndex(finalDir),
-              if (result.kanjiCount > 0) 'hasKanji': 'true',
-              // 混合词典汉字部分的开关 / 位置是用户设置，重导与在线更新都继承。
-              if (result.kanjiCount > 0)
-                ...kanjiPartSettingsOf(preservedSettings),
-              // 导入时 native 已经数过 term/kanji 记录，等于类型探测刚做完：直接落
-              // 标记，启动期的自愈循环就不会再对这本做一次全表扫描。
-              kDictTypeProbeKey: kDictTypeProbeVersion,
-            },
-            hiddenLanguages: placement.hiddenLanguages,
-            collapsedLanguages:
-                preservedSettings?.collapsedLanguages ?? const [],
-            expandedLanguages: preservedSettings?.expandedLanguages ?? const [],
-            // 用户手动指定的内容语言属于用户设置，重导必须继承——metadata 会被包内
-            // index.json 整体重建，塞那里等于每次更新都被抹掉。
-            languageOverride: preservedSettings?.languageOverride,
-            // 同理：用户给词典起的显示名重导后必须还在，否则「在线更新一次就变回
-            // 包里那个丑名字」。
-            displayName: preservedSettings?.displayName,
-          ),
-        );
-
+        if (!installed) return;
         progressNotifier.value = t.import_complete;
         onImportSuccess();
         // TODO-082：单目录导入成功，给一条明确成功提示（与文件/批量路径一致）。
@@ -735,20 +662,14 @@ class DictionaryImportManager {
       progressNotifier.value = t.import_extract;
       await Future<void>.delayed(Duration.zero);
 
-      final tempOutputDir = Directory(
-        path.join(_resourceDirectory.path, 'import_temp'),
-      );
-      if (tempOutputDir.existsSync()) {
-        tempOutputDir.deleteSync(recursive: true);
-      }
-      tempOutputDir.createSync(recursive: true);
+      final Directory importStage = _prepareImportStage();
 
       ErrorLogService.instance.markImportStart('native 词典导入未返回：${file.path}');
       final FushiImportResult result;
       try {
         result = await nativeImport(
           zipPath: file.path,
-          outputDir: tempOutputDir.path,
+          outputDir: importStage.path,
           breadcrumbDir: ErrorLogService.instance.importStepBreadcrumbDir,
         );
       } finally {
@@ -761,99 +682,17 @@ class DictionaryImportManager {
         throw Exception(nativeImportErrorMessage(result.error));
       }
 
-      final name = _sanitizeTitle(result.title);
-      progressNotifier.value = t.import_name(name: name);
-
-      final UpdateDecision decision = _decideUpdate(
-        name,
-        force: forceReplaceExisting,
-        hasReplaceTarget: replaceTarget != null,
-      );
-      if (decision == UpdateDecision.alreadyUpToDate) {
-        _notifyAlreadyUpToDate(progressNotifier, name);
-        if (tempOutputDir.existsSync()) {
-          tempOutputDir.deleteSync(recursive: true);
-        }
-        return;
-      }
-
-      final Dictionary? preservedSettings = await resolveAndRemoveReplaced(
-        newName: name,
-        decision: decision,
+      final bool installed = await _install(
+        result: result,
+        importStage: importStage,
+        progressNotifier: progressNotifier,
+        forceReplaceExisting: forceReplaceExisting,
         replaceTarget: replaceTarget,
+        cssFiles: cssFiles,
+        fontDirs: fontDirs,
+        sourceOverride: sourceOverride,
       );
-      final ({int order, List<String> hiddenLanguages}) placement =
-          _placementFor(name, preservedSettings);
-
-      final innerDataDir = Directory(path.join(tempOutputDir.path, name));
-      final finalDir = Directory(path.join(_resourceDirectory.path, name));
-      _validatePath(finalDir);
-      // 同上（BUG-1756）：删旧目录必须经原语，先让引擎释放映射。
-      await deleteDictionaryDirectory(
-        finalDir,
-        reloadEngine: _dictRepo.rebuildEngine,
-      );
-
-      if (innerDataDir.existsSync()) {
-        await _publishImportedDir(innerDataDir, finalDir.path);
-      } else {
-        await _publishImportedDir(tempOutputDir, finalDir.path);
-      }
-      if (tempOutputDir.existsSync()) {
-        tempOutputDir.deleteSync(recursive: true);
-      }
-
-      for (final css in cssFiles) {
-        if (css.existsSync()) {
-          css.copySync(path.join(finalDir.path, path.basename(css.path)));
-        }
-      }
-      for (final fontDir in fontDirs) {
-        if (fontDir.existsSync()) {
-          _copyDirectory(
-            fontDir,
-            Directory(path.join(finalDir.path, path.basename(fontDir.path))),
-          );
-        }
-      }
-
-      final detectedType = _parseType(result.detectedType);
-      // TODO-609：合并来源。revision **永远**取自本地导入包的 index.json（实际装的
-      // 是哪个版本，才是后续比对的本地基准）；来源身份字段（isUpdatable/indexUrl/
-      // downloadUrl）则优先用 [sourceOverride]——它是我们从在线 catalog / 更新链路
-      // 拿到的权威来源，胜过包内 index.json 的字段。这修掉「包内 index.json 不声明
-      // isUpdatable（很多 yomitan 包不带）→ 写回成 false → 更新一次后丢失可更新性、
-      // 按钮消失无法二次更新」的缺口（W-2）：sourceOverride 带 isUpdatable:'true' 时
-      // 它必须压过包内的 false。sourceOverride 不携带 revision（强制以本地包为准）。
-      final Map<String, String> metadata = mergeSourceMetadata(
-        readSourceMetadataFromIndex(finalDir),
-        sourceOverride,
-      );
-      await _dictRepo.persistDictionary(
-        Dictionary(
-          order: placement.order,
-          name: name,
-          formatKey: 'yomichan',
-          type: detectedType,
-          // TODO-622: 混合词典也进 kanji 桶(叠加 609 的来源 metadata)。
-          metadata: <String, String>{
-            ...metadata,
-            if (result.kanjiCount > 0) 'hasKanji': 'true',
-            if (result.kanjiCount > 0)
-              ...kanjiPartSettingsOf(preservedSettings),
-            // 同目录导入路径：native 刚数完记录，探测标记直接落库（见另一处注释）。
-            kDictTypeProbeKey: kDictTypeProbeVersion,
-          },
-          hiddenLanguages: placement.hiddenLanguages,
-          collapsedLanguages: preservedSettings?.collapsedLanguages ?? const [],
-          expandedLanguages: preservedSettings?.expandedLanguages ?? const [],
-          // 同上：用户手动指定的内容语言随 preservedSettings 继承，不被重导冲掉。
-          languageOverride: preservedSettings?.languageOverride,
-          // 同上：用户起的显示名也继承，在线更新不把名字打回原形。
-          displayName: preservedSettings?.displayName,
-        ),
-      );
-
+      if (!installed) return;
       progressNotifier.value = t.import_complete;
       onImportSuccess();
     } on Exception catch (e, stack) {
@@ -889,12 +728,6 @@ class DictionaryImportManager {
     Dictionary? preservedSettings,
   ) => _dictRepo.placementForImport(name, preservedSettings: preservedSettings);
 
-  void _validatePath(Directory dir) {
-    if (!path.isWithin(_resourceDirectory.path, dir.path)) {
-      throw Exception('Invalid dictionary title: path traversal detected');
-    }
-  }
-
   List<String> _readZipFileNames(File file) {
     try {
       final input = InputFileStream(file.path);
@@ -913,7 +746,7 @@ class DictionaryImportManager {
   }
 
   static String _sanitizeTitle(String raw) {
-    final cleaned = path.basename(raw.trim()).replaceAll(RegExp(r'[/\\]'), '_');
+    final cleaned = path.basename(raw).replaceAll(RegExp(r'[/\\]'), '_');
     if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
       throw Exception('Dictionary title is empty');
     }
@@ -951,7 +784,7 @@ class DictionaryImportManager {
         final dynamic title = decoded['title'];
         if (title is! String) return null;
         final String trimmed = title.trim();
-        return trimmed.isEmpty ? null : _sanitizeTitle(trimmed);
+        return trimmed.isEmpty ? null : _sanitizeTitle(title);
       } finally {
         input.closeSync();
       }
@@ -1175,60 +1008,121 @@ class DictionaryImportManager {
     return UpdateDecision.newDictionary;
   }
 
-  /// BUG-1595：解析本次导入要顶替的旧本并删除其磁盘目录 + meta，返回被继承设置
-  /// （order/hiddenLanguages/collapsedLanguages）的旧本；非替换类决策返回 null、
-  /// 不删任何东西。
-  ///
-  /// [replaceTarget] 非空（更新入口显式指定被点击的词典）时以它为准；否则按
-  /// [decision] 用新包 title 反查（replaceExact 精确同名 / replaceOldVersion 走
-  /// [DictionaryRepository.findUpdatable]，TODO-609 的既有语义，行为不变）。
-  ///
-  /// 撞名收尾：显式替换目标异名时，新包 title 可能恰好等于**另一本**已存词典——
-  /// 后续发布会覆盖那本的磁盘目录、persistDictionary 会按名 upsert 覆盖它的
-  /// meta。按同样待遇先删干净（meta 删除即触发引擎重载，不留指向被覆盖目录的
-  /// 索引窗口，BUG-1492）。该分支在无 replaceTarget 的旧路径上结构性不可达：
-  /// replaceExact 时 existing.name == newName；replaceOldVersion 时精确同名不存在
-  /// （否则 decideUpdate 早已走 exact 分支）。
-  @visibleForTesting
-  Future<Dictionary?> resolveAndRemoveReplaced({
-    required String newName,
-    required UpdateDecision decision,
-    required Dictionary? replaceTarget,
-  }) async {
-    if (decision != UpdateDecision.replaceExact &&
-        decision != UpdateDecision.replaceOldVersion) {
-      return null;
+  /// BUG-6086：native 返回的 title 就是它实际建的子目录名。不能拿
+  /// trim 后的显示名去猜，更不能在找不到时发布整个父目录。
+  static void _checkPayload(Directory dir) {
+    bool has(String file) => File(path.join(dir.path, file)).existsSync();
+    if (!has('index.json') ||
+        !has('blobs.bin') ||
+        !(has('key.index') || (has('hash.table') && has('bloom.filter')))) {
+      throw FileSystemException('Incomplete native dictionary', dir.path);
     }
-    final Dictionary existing =
-        replaceTarget ??
-        (decision == UpdateDecision.replaceExact
-            ? _dictRepo.dictionaries.firstWhere(
-                (Dictionary d) => d.name == newName,
-              )
-            : _dictRepo.findUpdatable(newName)!);
-    await _removeDictionaryDirAndMeta(existing.name);
-    if (existing.name != newName && _dictRepo.hasDictionaryNamed(newName)) {
-      await _removeDictionaryDirAndMeta(newName);
-    }
-    return existing;
   }
 
-  /// 删除一本词典的磁盘目录与 meta（替换/覆盖导入的旧本清理共用）。目录不存在
-  /// 时只删 meta；[DictionaryRepository.deleteDictionaryMeta] 本身幂等。
-  Future<void> _removeDictionaryDirAndMeta(String name) async {
-    // 顺序不可交换（BUG-1756）：先撤 meta —— [DictionaryRepository
-    // .deleteDictionaryMeta] 会触发 _onCacheRebuild，把引擎重载到「不含这本」的
-    // 集合，连带释放它常驻的 mmap view；之后目录才删得掉。
-    //
-    // 旧实现反着写：先 deleteSync 旧目录，此时引擎还攥着索引（key.index，旧式词典是
-    // hash.table）与记录文件（blobs.bin / blobs3.bin），
-    // Windows 上必抛 ERROR_USER_MAPPED_FILE → 整个覆盖导入失败。用户侧表现就是
-    // 「词典更新不了，只能每次重新导入」。
-    await _dictRepo.deleteDictionaryMeta(name);
-    await deleteDictionaryDirectory(
-      Directory(path.join(_resourceDirectory.path, name)),
-      reloadEngine: _dictRepo.rebuildEngine,
+  /// 原生导入只写词典资源区内的暂存目录，发布时可以在同一卷改名。
+  Directory _prepareImportStage() {
+    final Directory stage = Directory(
+      path.join(_resourceDirectory.path, 'import_temp'),
     );
+    if (stage.existsSync()) stage.deleteSync(recursive: true);
+    stage.createSync(recursive: true);
+    return stage;
+  }
+
+  /// 两个导入入口共用发布边界。CSS 和字体也在暂存区写完，
+  /// 任何附件失败都不会碰到当前安装。成功才提交元数据和释放旧本。
+  /// 已安装同名版本且未请求替换时返回 false，不触发成功回调。
+  Future<bool> _install({
+    required FushiImportResult result,
+    required Directory importStage,
+    required ValueNotifier<String> progressNotifier,
+    required bool forceReplaceExisting,
+    required Dictionary? replaceTarget,
+    List<File> cssFiles = const <File>[],
+    List<Directory> fontDirs = const <Directory>[],
+    Map<String, String>? sourceOverride,
+  }) async {
+    final String name = result.title;
+    progressNotifier.value = t.import_name(name: name);
+    final UpdateDecision decision = _decideUpdate(
+      name,
+      force: forceReplaceExisting,
+      hasReplaceTarget: replaceTarget != null,
+    );
+    final Dictionary? preservedSettings;
+    switch (decision) {
+      case UpdateDecision.alreadyUpToDate:
+        _notifyAlreadyUpToDate(progressNotifier, name);
+        if (await importStage.exists()) {
+          await importStage.delete(recursive: true);
+        }
+        return false;
+      case UpdateDecision.replaceExact:
+        preservedSettings =
+            replaceTarget ??
+            _dictRepo.dictionaries.firstWhere((Dictionary d) => d.name == name);
+      case UpdateDecision.replaceOldVersion:
+        preservedSettings = _dictRepo.findUpdatable(name)!;
+      case UpdateDecision.newDictionary:
+        preservedSettings = null;
+    }
+    DictionaryInstall.checkName(name);
+    final Directory staged = Directory(path.join(importStage.path, name));
+    _checkPayload(staged);
+    final ({int order, List<String> hiddenLanguages}) placement = _placementFor(
+      name,
+      preservedSettings,
+    );
+    for (final File css in cssFiles) {
+      if (css.existsSync()) {
+        css.copySync(path.join(staged.path, path.basename(css.path)));
+      }
+    }
+    for (final Directory fontDir in fontDirs) {
+      if (fontDir.existsSync()) {
+        _copyDirectory(
+          fontDir,
+          Directory(path.join(staged.path, path.basename(fontDir.path))),
+        );
+      }
+    }
+    final Dictionary dictionary = Dictionary(
+      order: placement.order,
+      name: name,
+      formatKey: 'yomichan',
+      type: _parseType(result.detectedType),
+      metadata: <String, String>{
+        ...mergeSourceMetadata(
+          readSourceMetadataFromIndex(staged),
+          sourceOverride,
+        ),
+        if (result.kanjiCount > 0) 'hasKanji': 'true',
+        if (result.kanjiCount > 0) ...kanjiPartSettingsOf(preservedSettings),
+        kDictTypeProbeKey: kDictTypeProbeVersion,
+      },
+      hiddenLanguages: placement.hiddenLanguages,
+      collapsedLanguages: preservedSettings?.collapsedLanguages ?? const [],
+      expandedLanguages: preservedSettings?.expandedLanguages ?? const [],
+      languageOverride: preservedSettings?.languageOverride,
+      displayName: preservedSettings?.displayName,
+    );
+    await _dictRepo.installDictionary(
+      root: _resourceDirectory,
+      dictionary: dictionary,
+      previous: preservedSettings?.name,
+      publish: (Directory destination) async {
+        await _publishImportedDir(staged, destination.path);
+        _checkPayload(destination);
+      },
+    );
+    try {
+      if (await importStage.exists()) {
+        await importStage.delete(recursive: true);
+      }
+    } on FileSystemException catch (error, stack) {
+      ErrorLogService.instance.log('DictImport.cleanupStage', error, stack);
+    }
+    return true;
   }
 
   /// TODO-609 / W-2：合并词典来源元数据。[fromIndex] 是导入包内 index.json 提取的

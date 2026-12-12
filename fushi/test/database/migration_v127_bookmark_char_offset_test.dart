@@ -6,6 +6,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v127：`bookmarks.char_offset`（书签页首字符的章内精确偏移）与
 /// `bookmarks.chapter_key`（在线漫画书签所在章的稳定键）。
 ///
@@ -25,9 +27,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-      await db.getAllTags(); // 触发建库
-      await db.close();
+      createV182File(path);
 
       final sqlite.Database raw = sqlite.sqlite3.open(path);
       raw.execute('ALTER TABLE bookmarks DROP COLUMN char_offset');
@@ -42,10 +42,7 @@ void main() {
       raw.execute('PRAGMA user_version = 126');
       raw.dispose();
 
-      final FushiDatabase migrated = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase migrated = openThroughV182(path);
       final List<Bookmark> legacy = await BookmarkRepository(
         migrated,
       ).getBookmarks('book_1');
@@ -62,7 +59,7 @@ void main() {
       final sqlite.Database probe = sqlite.sqlite3.open(path);
       expect(
         probe.select('PRAGMA user_version').first.values.first,
-        kFushiDbSchemaVersion,
+        legacyLadderVersion,
       );
       expect(columnsOf(probe, 'bookmarks'), contains('char_offset'));
       expect(columnsOf(probe, 'bookmarks'), contains('chapter_key'));

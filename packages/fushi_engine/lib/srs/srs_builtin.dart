@@ -2,7 +2,7 @@
 ///
 /// 字段键、模板正文与 CSS 只从 packages/fushi_anki 的 [LapisNoteType] / [FushiCardNoteType]
 /// 取，不在这里复制一份。内置定义走通用 ID 规则（固定 ankiNum），用户没改过的项不写修改记录、
-/// 跟随代码。两种内置类型的字段键相同（Fushi 卡片 = Lapis 字段 + SentenceTranslation），但
+/// 跟随代码。Fushi 卡片沿用 Lapis 字段 ID 种子，并追加 SentenceTranslation 与 IPA，但
 /// ankiNum 按各自的 key 派生，fieldId 互不相同。
 library;
 

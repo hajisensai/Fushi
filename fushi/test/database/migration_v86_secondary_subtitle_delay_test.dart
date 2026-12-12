@@ -1,7 +1,10 @@
 import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:fushi_core/fushi_core.dart';
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v86（TODO-2837 主副字幕分开调轴）：`video_books` 加 `secondary_delay_ms`、
 /// `media_collections` 加 `secondary_subtitle_delay_ms`，给副字幕一套独立于主
@@ -13,52 +16,14 @@ import 'package:fushi_core/fushi_core.dart';
 ///     「主副共用一个 offset」的行为逐字节保留（Never break userspace），任何
 ///     非 NULL 回填都是在替用户做没做过的决定。
 ///
-/// 阶梯只跑到 v86（[DatabaseHostContext.migrateToVersion]）：夹具是手写的 v85 局部形状，
-/// 走不到只认真实 v182 形状的 v183（BUG-5790）；逐条调轴并进 `video_playback_settings`
+/// 阶梯只跑到 v86（[DatabaseHostContext.migrateToVersion]），逐条调轴并进 `video_playback_settings`
 /// 由 F5b 的段测试守。
-void _seedV85(dynamic rawDb) {
-  // v85 形状的 video_books：**没有** secondary_delay_ms。列集照抄升级前真实形状
-  // （v84 形状 + v85 的 last_played_at），多写少写都会让这条迁移在测试里走上一条
-  // 生产不存在的路径。
-  rawDb.execute('''
-CREATE TABLE video_books (
-  book_uid TEXT NOT NULL,
-  title TEXT NOT NULL,
-  video_path TEXT NOT NULL,
-  subtitle_source TEXT NULL,
-  secondary_subtitle_source TEXT NULL,
-  subtitle_format TEXT NULL,
-  embedded_subtitle_track INTEGER NULL,
-  cover_path TEXT NULL,
-  last_position_ms INTEGER NOT NULL DEFAULT 0,
-  last_played_at INTEGER NULL,
-  imported_at INTEGER NULL,
-  playlist_json TEXT NULL,
-  current_episode INTEGER NOT NULL DEFAULT 0,
-  audio_track_id TEXT NULL,
-  delay_ms INTEGER NOT NULL DEFAULT 0,
-  completed_at INTEGER NULL,
-  source_id INTEGER NULL,
-  stream_spec_json TEXT NULL,
-  PRIMARY KEY (book_uid)
-)
-''');
-  // v85 形状的 media_collections：**没有** secondary_subtitle_delay_ms。
-  rawDb.execute('''
-CREATE TABLE media_collections (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  name TEXT NOT NULL,
-  collection_type TEXT NOT NULL DEFAULT 'collection',
-  cover_source TEXT NULL,
-  cover_path TEXT NULL,
-  sort_order INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  order_updated_at INTEGER NOT NULL DEFAULT 0,
-  anilist_id INTEGER NULL,
-  audio_track_id TEXT NULL,
-  subtitle_delay_ms INTEGER NULL
-)
-''');
+void _seedV85(CommonDatabase rawDb) {
+  seedV182Schema(rawDb);
+  rawDb.execute('ALTER TABLE video_books DROP COLUMN secondary_delay_ms');
+  rawDb.execute(
+    'ALTER TABLE media_collections DROP COLUMN secondary_subtitle_delay_ms',
+  );
   // ep0 调过主轨（+800）、ep1 没调过：升级后两行的主轨值必须原样保留。
   rawDb.execute(
     'INSERT INTO video_books (book_uid, title, video_path, delay_ms) '
@@ -87,6 +52,27 @@ void main() {
     addTearDown(db.close);
     return db;
   }
+
+  test('v85 完整阶梯跨过 v183，保留主轨值与副轨跟随语义', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(setup: _seedV85),
+    );
+    addTearDown(db.close);
+    final QueryRow row = await db
+        .customSelect(
+          'SELECT delay_ms, secondary_delay_ms FROM video_playback_settings '
+          "WHERE video_uid = 'video/ep0'",
+        )
+        .getSingle();
+    expect(row.read<int>('delay_ms'), 800);
+    expect(row.readNullable<int>('secondary_delay_ms'), isNull);
+    expect(
+      (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+        'user_version',
+      ),
+      kFushiDbSchemaVersion,
+    );
+  });
 
   test('v85 -> v86：加列无损，存量行与既有主轨调轴逐列不变', () async {
     final FushiDatabase db = openUpgraded();

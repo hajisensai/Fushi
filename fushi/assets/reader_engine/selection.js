@@ -1815,6 +1815,11 @@ window.fushiSelection = {
     var open = null;
     for (var i = 0; i < ranges.length; i++) {
       var range = ranges[i];
+      if (range.gapBefore) {
+        if (text[pos] !== ' ') return [];
+        pos++;
+        open = null;
+      }
       var length = range.end - range.start;
       // 坐标系守卫：text 必须正是各段的依次拼接，否则区间会错位，宁可整体不报。
       if (text.substr(pos, length) !== (range.node.nodeValue || '').slice(range.start, range.end)) {
@@ -2700,8 +2705,9 @@ window.fushiSelection = {
   // 边界）。用于拖选跨句合并后取「起点句首→终点句尾」并区间正文。sStartNode===sEndNode
   // 时退化为同节点切片。终点不在起点之后的 walk 可达范围内（跨 block 越界）返回空串，由
   // 调用点决定回退。
-  textBetween: function(sStartNode, sStartOffset, sEndNode, sEndOffset) {
+  textBetween: function(sStartNode, sStartOffset, sEndNode, sEndOffset, ranges) {
     if (sStartNode === sEndNode) {
+      if (ranges) ranges.push({node: sStartNode, start: sStartOffset, end: sEndOffset});
       return sStartNode.textContent.slice(sStartOffset, sEndOffset);
     }
     var container = this.findParagraph(sStartNode) || document.body;
@@ -2710,8 +2716,16 @@ window.fushiSelection = {
     var parts = [];
     var node = sStartNode;
     var reachedEnd = false;
+    var gap = false;
     while (node) {
       var text = node.textContent;
+      if (ranges) ranges.push({
+        node: node,
+        start: node === sStartNode ? sStartOffset : 0,
+        end: node === sEndNode ? sEndOffset : text.length,
+        gapBefore: gap
+      });
+      gap = false;
       if (node === sStartNode) {
         parts.push(text.slice(sStartOffset));
       } else if (node === sEndNode) {
@@ -2727,10 +2741,21 @@ window.fushiSelection = {
       if (node && this.hasSkippedWhitespaceBetween(prevNode, node) &&
           this.isWordGapBetweenChars(prevNode.textContent, node.textContent)) {
         parts.push(' ');
+        gap = true;
       }
     }
     if (!reachedEnd) return '';
     return parts.join('');
+  },
+  // 取整句原文的 ruby，不能拿从点击处起算的查词窗口代替。跨段或正文不一致时不猜。
+  sentenceRubyReadings: function(ctx, sentence) {
+    var ranges = [];
+    var raw = this.textBetween(ctx.sStartNode, ctx.sStartOffset, ctx.sEndNode, ctx.sEndOffset, ranges);
+    if (!raw || raw.trim() !== sentence) return [];
+    var lead = raw.length - raw.trimStart().length;
+    return this.rubyReadingSpans(ranges, raw).map(function(span) {
+      return {s: span.s - lead, e: span.e - lead, r: span.r};
+    }).filter(function(span) { return span.s >= 0 && span.e <= sentence.length; });
   },
   // TODO-393：从「当前查词句」往前 / 往后逐句采集上下文（制卡「上 N 句 / 下 N 句」）。
   // 以当前 this.selection 的起点定位当前句边界，再用 getSentenceContext 从「当前句首
@@ -2743,6 +2768,8 @@ window.fushiSelection = {
     var self = this;
     var describe = function(ctx) {
       var entry = { sentence: ctx.sentence };
+      var readings = self.sentenceRubyReadings(ctx, ctx.sentence);
+      if (readings.length) entry.sentenceRubyReadings = readings;
       if (window.fushiReader) {
         var s = self.getMatchableOffset(ctx.sStartNode, ctx.sStartOffset);
         var e = self.getMatchableOffset(ctx.sEndNode, ctx.sEndOffset);
@@ -2894,6 +2921,8 @@ window.fushiSelection = {
       sentenceMatchableLength: matchSentence.length,
       text: text,
       rubyReadings: rubyReadings,
+      sentenceRubyReadings: this.sentenceRubyReadings(
+        span && span.merged ? span : sentenceContext, sentence),
       sentence: sentence,
       audioCuePayload: window.fushiReader
         ? window.fushiReader.cueIdAtDomPoint(startNode, startOffset) : null,
@@ -3423,6 +3452,8 @@ window.fushiSelection = {
       sentenceMatchableLength: matchSentence.length,
       text: text,
       rubyReadings: this.rubyReadingSpans(ranges, text),
+      sentenceRubyReadings: mangaSentence ? [] :
+        this.sentenceRubyReadings(sentenceContext, sentenceContext.sentence),
       sentence: mangaSentence !== null && mangaSentence !== ''
         ? mangaSentence : sentenceContext.sentence,
       rect: mangaGroupRect || this.getSelectionRect(x, y),

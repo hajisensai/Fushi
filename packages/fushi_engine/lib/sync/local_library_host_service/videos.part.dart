@@ -1009,19 +1009,29 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) throw VideoScrapeMaintenanceActiveError();
     try {
-      await _runExclusive(
-        () => VideoCoverMutationGate.runExclusive(() async {
+      VideoBookRow? removed;
+      await _runDeletion(
+        (PeerDeleteOperation? operation) async {
           final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-          if (row == null) return; // 幂等：不存在则静默跳过
+          if (row == null) return;
+          if (operation != null && (row.localAddedAt ?? 0) > operation.cutoff) {
+            return;
+          }
           final bool deleted = await VideoBookRepository(_db)
               .deleteVideoBookAndReclaimAssets(
                 id,
                 scope: DeleteScope.syncEverywhere,
                 compactDatabase: false,
               );
-          if (!deleted) return;
-          await _deleteUploadedVideoCopy(row);
-        }),
+          if (deleted) removed = row;
+        },
+        guard: (Future<void> Function() action) =>
+            VideoCoverMutationGate.runExclusive(action),
+        afterCommit: () async {
+          if (removed case final VideoBookRow row) {
+            await _deleteUploadedVideoCopy(row);
+          }
+        },
       );
     } finally {
       lease.release();

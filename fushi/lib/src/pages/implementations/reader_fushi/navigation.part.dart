@@ -779,14 +779,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       _chapterCharCounts,
       globalOffset,
     );
-    final int chapterLen =
-        target.chapter >= 0 && target.chapter < _chapterCharCounts.length
-        ? _chapterCharCounts[target.chapter]
-        : 0;
-    final int inChapter = (target.progress * chapterLen).round();
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     final AudioCue? cue =
-        _audioCueNearCharOffset(target.chapter, inChapter) ??
+        _audioCueNearCharOffset(target.chapter, target.offset) ??
         _firstCueOfSection(target.chapter);
     if (ctrl != null && cue != null) {
       await ctrl.skipToCue(cue, jumpSource: source);
@@ -1835,20 +1830,21 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       globalOffset,
     );
 
+    final int? charOffset = target.charOffset;
     if (target.chapter != _currentChapter) {
-      // TODO-1309：跨章字符跳转把章内分数烘进导航（progress）单次原子恢复直接落点、连续
-      // 重锚采样保住——与书签/收藏统一走 navigate-with-baked-progress 原子链，await 到恢复
-      // 落定，不再裸 fire-and-forget 只依赖 initialProgress（被后续 settle-reflow 冲掉）。
+      // 跨章把精确锚和兼容分数一起交给导航，等同一次原子恢复落定。
       await _navigateToChapterAndWait(
         target.chapter,
         manual: true,
         progress: target.progress,
+        charOffset: charOffset,
       );
     } else {
       _readLedger.leave();
       await _controller!.evaluateJavascript(
-        source:
-            'window.fushiReader && window.fushiReader.restoreProgress(${target.progress});',
+        source: charOffset != null
+            ? 'window.fushiReader && window.fushiReader.restoreToCharOffset($charOffset);'
+            : 'window.fushiReader && window.fushiReader.restoreProgress(${target.progress});',
       );
     }
   }

@@ -16,6 +16,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -52,6 +53,7 @@ class TtsUnvoicedPage extends StatefulWidget {
     required this.load,
     required this.backfill,
     required this.voiceOptions,
+    this.previewSource,
     required this.onAddVoice,
     required this.retryVoicesSummary,
     required this.onEditRetryVoices,
@@ -70,6 +72,7 @@ class TtsUnvoicedPage extends StatefulWidget {
 
   /// 「指定声音」的候选（value = 预设 id）。
   final List<FushiChoiceOption<String>> Function() voiceOptions;
+  final TtsPreviewSource Function()? previewSource;
 
   /// 「指定声音」弹窗末尾的「添加声音」：返回新声音 id，取消返回 null。
   final Future<String?> Function() onAddVoice;
@@ -131,6 +134,7 @@ class _TtsUnvoicedPageState extends State<TtsUnvoicedPage> {
       title: t.audiobook_studio_unvoiced_pick_voice,
       message: line.text,
       options: widget.voiceOptions(),
+      previewSource: widget.previewSource?.call(),
       // 加完声音后 [TtsUnvoicedPage.voiceOptions] 已含新声音，下次打开就有。
       onAdd: widget.onAddVoice,
     );

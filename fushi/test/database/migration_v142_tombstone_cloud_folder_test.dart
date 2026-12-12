@@ -7,6 +7,8 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v142：`sync_deletion_tombstones` 加 `cloud_folder_name`（删书时记下的云盘书文件夹
 /// 名）与 `cloud_folder_state`（文件夹处置结论）。
 ///
@@ -15,17 +17,6 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 /// 云盘书库的远端占位卡继续藏——不能把「已发布」当成「文件夹已删」，否则用户以前删过的
 /// 书全部回到远端书架。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw) => <String>{
     for (final sqlite.Row row in raw.select(
       "PRAGMA table_info('sync_deletion_tombstones')",
@@ -42,7 +33,7 @@ void main() {
       'tombcloud142',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v141 形态：没有两列；旧版本「从所有设备删除」留下一条已发布的书墓碑
     // （旧版本发布时没删云盘文件夹）和一条还没发布的。
@@ -117,7 +108,7 @@ void main() {
       'tombcloud142idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 141');

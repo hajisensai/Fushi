@@ -690,7 +690,14 @@ void main() {
 
     OpCatalog catalogOf(SrsCtlHost host, {bool available = true}) =>
         OpCatalog.build(
-          srsCtlRoutes(host),
+          srsCtlRoutes(
+            host,
+            idPrefix: 'server.',
+            scopeParams: const <OpParam>[profileParam],
+            availability: () => available
+                ? const OpAvailability.available()
+                : const OpAvailability.unavailable('srs_unavailable'),
+          ),
           srsCtlOpDescriptions(
             host,
             idPrefix: 'server.',
@@ -720,6 +727,11 @@ void main() {
       expect(
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
+          'server.srs.conflict.pending.resolve',
+          'server.srs.model.templates',
+          'server.srs.model.styling',
+          'server.srs.model.templates.update',
+          'server.srs.model.styling.update',
           'server.srs.retained.status',
           'server.srs.retained.delete',
           'server.srs.decks.list',

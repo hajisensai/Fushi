@@ -25,6 +25,7 @@ enum FushiCardBlock {
   /// 读音 + 音调 + 单词音频 + 词频序位（标题区第二行）。
   reading(<FushiFieldRole>[
     FushiFieldRole.termReading,
+    FushiFieldRole.ipa,
     FushiFieldRole.pitchPosition,
     FushiFieldRole.termAudio,
     FushiFieldRole.frequencyRank,

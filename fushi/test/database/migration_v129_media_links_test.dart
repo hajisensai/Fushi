@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v129：跨模块作品图谱 `media_links`（spec docs/specs/2026-10-24-cross-media-links.md）。
 ///
 /// 迁移只建表、重跑幂等；读写内核（手动连接 / 建议 / 确认 / 否决墓碑 / 跨端 LWW）
@@ -29,19 +31,14 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.allMediaLinks(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE media_links');
     raw.execute('PRAGMA user_version = 128');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     // 合集端点必须真实存在：v181 起重跑迁移会清掉指向不存在合集的连接（BUG-5457）。
     final int collection = await migrated.createMediaCollection('A');
     await migrated.upsertManualMediaLink(
@@ -55,7 +52,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(tableExists(probe, 'media_links'), isTrue);
     final Set<String> columns = <String>{

@@ -161,6 +161,40 @@ void main() {
     expect(lists3['Mine now'], <String>['曲.flac']);
   });
 
+  test('BUG-6073：导出再用原生解析，井号文件名和目录与普通曲目顺序不变', () async {
+    final List<String> paths = <String>[
+      p.join(music, '#01.flac'),
+      p.join(music, 'Album A', '02 Second Song.mp3'),
+      p.join(music, '#Album', '03.flac'),
+    ];
+    Directory(p.dirname(paths.last)).createSync();
+    final File sample = File(p.join(music, 'Album A', '01 First Song.flac'));
+    sample.copySync(paths.first);
+    sample.copySync(paths.last);
+    final File file = File(p.join(music, 'roundtrip.m3u8'));
+    file.writeAsStringSync(
+      encodeMusicPlaylistM3u8(
+        name: 'Roundtrip',
+        items: <MusicPlaylistExportItem>[
+          for (final String path in paths)
+            MusicPlaylistExportItem(location: path),
+        ],
+        relativeTo: music,
+      ),
+    );
+    final MusicPlaylistFile parsed = parseMusicPlaylistFile(
+      file.readAsBytesSync(),
+      baseDir: music,
+    );
+    expect(parsed.entries, paths);
+    await scan();
+    expect((await playlistTitles())['Roundtrip'], <String>[
+      '#01.flac',
+      '02 Second Song.mp3',
+      '03.flac',
+    ]);
+  });
+
   test('手动导入（曲库外的文件，经 ffm_playlist_parse）', () async {
     await scan();
     final Directory outside = Directory(p.join(root.path, 'Downloads'))

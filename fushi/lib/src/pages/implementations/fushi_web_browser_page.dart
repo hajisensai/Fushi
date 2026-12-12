@@ -2489,7 +2489,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         // Android 发起时 request.url 为 null，地址要等页面加载后由 WebView 回填；
         // 这时必须照常建 WebView 接走 windowId，否则平台侧挂着的新窗口没人认领，
         // 弹窗内容丢失、只剩一张空白起始页。
-        if (tab.url == null && tab.windowId == null) {
+        if (!tab.needsWebView) {
           return _buildStartView(context, tab);
         }
         final WebBrowserLoadError? error = tab.error;

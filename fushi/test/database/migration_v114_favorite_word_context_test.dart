@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v114：`favorite_words` 加收藏上下文（原句 `sentence` + 与收藏句同口径的定位锚点
 /// `section_index` / `norm_char_offset` / `norm_char_length`）。此前弹窗 ☆ 只落词形，
 /// 收藏夹里的词没有上下文、不能跳回原文。存量行取默认值，不回填。
@@ -16,19 +18,7 @@ void main() {
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
 
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
-      await original.addFavoriteWord(
-        expression: '古い',
-        reading: 'ふるい',
-        glossary: 'old',
-        sourceType: 'book',
-        dateKey: '2026-09-01',
-      );
-      await original.close();
-
+      createV182File(path);
       // 退回 v113 形态：没有四个上下文列。
       final sqlite.Database raw = sqlite.sqlite3.open(path);
       for (final String column in <String>[
@@ -39,6 +29,10 @@ void main() {
       ]) {
         raw.execute('ALTER TABLE favorite_words DROP COLUMN $column');
       }
+      raw.execute(
+        'INSERT INTO favorite_words (expression, reading, glossary, source_type, date_key, created_at) '
+        "VALUES ('古い', 'ふるい', 'old', 'book', '2026-09-01', 1)",
+      );
       raw.execute('PRAGMA user_version = 113');
       raw.dispose();
 

@@ -23,6 +23,11 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
+import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
@@ -92,8 +97,15 @@ final Provider<SrsCardVideoPlayerFactory> srsCardVideoPlayerFactoryProvider =
       (Ref ref) => _MediaKitSrsCardVideoPlayer.new,
     );
 
+/// 片段播放器可额外提供的媒体动作。
+abstract interface class SrsClipMediaActions implements SrsCardVideoPlayer {
+  Future<Uint8List?> captureFrame();
+  Future<void> setSpeed(double rate);
+}
+
 /// 生产实现：media_kit [Player] + [VideoController]。
-class _MediaKitSrsCardVideoPlayer implements SrsCardVideoPlayer {
+class _MediaKitSrsCardVideoPlayer
+    implements SrsCardVideoPlayer, SrsClipMediaActions {
   _MediaKitSrsCardVideoPlayer() : _player = Player() {
     // 与视频页 / 反馈视频页同一套硬解取值：Windows 上不让 CUDA 后端进解码链（BUG-1639）。
     _controller = VideoController(
@@ -108,6 +120,11 @@ class _MediaKitSrsCardVideoPlayer implements SrsCardVideoPlayer {
   }
 
   final Player _player;
+
+  @override
+  Future<Uint8List?> captureFrame() => _player.screenshot(format: 'image/png');
+  @override
+  Future<void> setSpeed(double rate) => _player.setRate(rate);
   late final VideoController _controller;
   final StreamController<Size> _size = StreamController<Size>.broadcast();
   final StreamController<String> _loadFailed =
@@ -783,7 +800,28 @@ class _SrsCardVideoClipState extends ConsumerState<SrsCardVideoClip>
                   key: const ValueKey<String>('srs-card-video-toggle'),
                   behavior: HitTestBehavior.opaque,
                   onTap: () => _logged('toggle', _toggle),
-                  child: frame,
+                  child: ContextMenuTrigger(
+                    surface: ShortcutSurface.srsReview,
+                    onInvoke: player is SrsClipMediaActions
+                        ? (Offset point) {
+                            final File? file = ref
+                                .read(srsMediaStoreProvider)
+                                .valueOrNull
+                                ?.resolve(widget.name);
+                            unawaited(
+                              showSrsVideoMenu(
+                                context,
+                                point,
+                                file: file,
+                                frame: player.captureFrame,
+                                speed: player.setSpeed,
+                                expand: _expand,
+                              ),
+                            );
+                          }
+                        : null,
+                    child: frame,
+                  ),
                 ),
               ),
             ),

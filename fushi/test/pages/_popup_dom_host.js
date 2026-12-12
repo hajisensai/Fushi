@@ -27,12 +27,18 @@ const path = require('path');
 const vm = require('vm');
 
 const popupDir = path.resolve(__dirname, '../../assets/popup');
-const popupSource = fs.readFileSync(path.join(popupDir, 'popup.js'), 'utf8');
-const dictMediaSource = fs.readFileSync(path.join(popupDir, 'dict-media.js'), 'utf8');
+function readScripts(dir) {
+  return {
+    dictMediaSource: fs.readFileSync(path.join(dir, 'dict-media.js'), 'utf8'),
+    popupSource: fs.readFileSync(path.join(dir, 'popup.js'), 'utf8'),
+  };
+}
+const appScripts = readScripts(popupDir);
 
 // popup.js 里「渲染完成信号」那一段（_reportPopupHeight 起、masonry 段之前）：只测这段的
 // 用例（字体就绪门、内容缩放回报）经 runRenderSignal 把它单独跑在自己的极简沙盒里。
 const renderSignalSource = (() => {
+  const { popupSource } = appScripts;
   const start = popupSource.indexOf('function _reportPopupHeight()');
   const end = popupSource.indexOf('// ===== N 列 masonry', start);
   if (start < 0 || end <= start) throw new Error('popup render-signal source block must exist');
@@ -431,11 +437,13 @@ function makeSandbox(opts) {
 }
 
 // opts 除 makeSandbox 的那些外：
+//   assetDir           —— 扩展测试指定 vendor 路径，两份脚本须来自同一目录
 //   beforeRun(sandbox) —— 脚本执行前改装沙盒，用于断言「脚本加载那一刻」的挂载行为
 //   exports            —— 追加进 `window.__test = { … }` 的源码片段（缺省导出 createPitchSection）
 //   prelude            —— popup.js 之后、导出之前执行的源码（预置模块级状态）
 function loadPopup(opts) {
   const o = opts || {};
+  const { dictMediaSource, popupSource } = o.assetDir ? readScripts(o.assetDir) : appScripts;
   const sandbox = makeSandbox(o);
   if (o.beforeRun) o.beforeRun(sandbox);
   vm.createContext(sandbox);

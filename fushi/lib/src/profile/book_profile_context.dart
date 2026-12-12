@@ -5,7 +5,20 @@ import 'package:fushi_audio/fushi_audio.dart'
         BookTextBinding,
         StandaloneSrtTextBinding;
 import 'package:fushi_core/fushi_core.dart'
-    show BookFormat, EpubBookRow, FushiDatabase, ProfileMediaKind;
+    show BookFormat, EpubBookRow, FushiDatabase, ProfileMediaKind, VideoBookRow;
+
+/// 视频播放器和只拿到作品键的组合操作共用。远端播放缺本地行时仍走视频层。
+({ProfileMediaKind mediaType, String? languageTag}) videoProfileContext(
+  VideoBookRow? video,
+) => (mediaType: ProfileMediaKind.video, languageTag: video?.language);
+
+/// 组合操作接受视频和书籍的裸作品键。先判视频身份，避免落入无有声书记录时的 EPUB 默认值。
+Future<({ProfileMediaKind mediaType, String? languageTag})>
+resolveWorkProfileContext(FushiDatabase db, String bookKey) async {
+  final VideoBookRow? video = await db.getVideoBookByBookUid(bookKey);
+  if (video != null) return videoProfileContext(video);
+  return resolveBookProfileContext(db, bookKey);
+}
 
 /// 一本书（`book_key`）参与组合解析的媒体类型与内容语言：阅读器开书时进作品会话、书架上的
 /// 「作品配置」看生效值都用这一份判据，两处对同一本书解析出同样的绑定层。

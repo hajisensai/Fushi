@@ -218,10 +218,14 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
   @override
   Future<void> deleteAudiobook(String identity) async {
     _assertSafeName(identity);
-    await _runExclusive(() async {
+    await _runDeletion((PeerDeleteOperation? operation) async {
       final AudiobookIdentityRows? rows =
           await loadAudiobookIdentityRowsByWireIdentity(_db, identity);
       if (rows == null) return; // 幂等：不存在则静默跳过
+      if (operation != null &&
+          (rows.srtBook?.localAddedAt ?? 0) > operation.cutoff) {
+        return;
+      }
       await AudiobookRepository(_db).deleteAudiobookIdentity(
         rows.identity.audiobookId,
         propagateDeletion: true,

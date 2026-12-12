@@ -1,10 +1,10 @@
 # Self-hosted star-history chart (TODO-1294).
 #
 # Replaces the third-party star-history.com dependency (503 rate-limited) with
-# an in-repo SVG regenerated on a schedule. Uses only the built-in GITHUB_TOKEN
-# to read the public stargazers timeline; no PAT is ever stored in the repo.
+# an in-repo SVG regenerated from daily totals. Read repository metadata only:
+# the stargazers list requires collaborator access (HTTP 403 for GITHUB_TOKEN).
 #
-# Release-channel safety: this workflow ONLY commits docs/assets/star-history.svg.
+# Release-channel safety: this workflow ONLY commits the star-history CSV and SVG.
 # It never creates releases, tags, or touches any release channel. Commits are
 # pushed with the develop-push deploy key (the develop ruleset only accepts pull
 # requests and bypasses nothing but deploy keys); such a push would trigger the
@@ -66,14 +66,14 @@ jobs:
           # 「查不出来」被翻译成「没有变化」并**主动 exit 0 判绿**。这是把失败
           # 翻译成一个错误的成功结论，比单纯吞退出码更坏。
           set -euo pipefail
-          status="$(git status --porcelain docs/assets/star-history.svg)"
+          status="$(git status --porcelain docs/assets/star-history.csv docs/assets/star-history.svg)"
           if [ -z "$status" ]; then
             echo "Star history SVG unchanged; nothing to commit."
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add docs/assets/star-history.svg
+          git add docs/assets/star-history.csv docs/assets/star-history.svg
           git commit -m 'chore(readme): refresh star history chart (TODO-1294) [skip ci]'
           branch="$(git rev-parse --abbrev-ref HEAD)"
           # develop 有 ruleset「develop: CI 红就不能合」（只收 PR）。它的 bypass 名单里只有部署密钥：

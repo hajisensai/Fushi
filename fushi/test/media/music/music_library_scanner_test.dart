@@ -10,6 +10,7 @@ import 'package:fushi/src/media/music/music_library_scanner.dart';
 import 'package:fushi/src/models/preference_keys.dart';
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 MusicScannedTrack _track(
@@ -451,6 +452,51 @@ void main() {
       )).map((MusicTrackRow t) => t.trackUid),
       contains('new'),
     );
+  });
+
+  test('BUG-6064：未读子树和文件保持在场，同名前缀兄弟目录照常移除，读通后再对账', () async {
+    Future<MusicScanSummary> rescan(
+      List<MusicScanRecord> records,
+      int revision,
+    ) => MusicLibraryScanner(
+      db,
+      parserRevision: () => revision,
+      scanner: _ScriptedScanner(<List<MusicScanRecord>>[records]).call,
+      discRegistrar: (String root, {bool recursive = true}) async =>
+          <String, String>{},
+    ).scanSource(sourceId: 1, rootPath: '/m1');
+
+    await rescan(<MusicScanRecord>[
+      _track('one', path: '/m1/Album/CD/full.flac', start: 0),
+      _track('two', path: '/m1/Album/CD/full.flac', start: 1000),
+      _track('bad', path: '/m1/Album2/bad.flac'),
+      _track('gone', path: '/m1/Album2/gone.flac'),
+    ], 1);
+    final MusicScanSummary partial = await rescan(const <MusicScanRecord>[
+      MusicScanError('/m1/Album', 'unreadable directory'),
+      MusicScanError('/m1/Album2/bad.flac', 'read failed'),
+    ], 2);
+    expect(partial.errors, hasLength(2));
+    expect(partial.removedTrackCount, 1);
+    expect(partial.trackCount, 3);
+    expect(
+      (await db.listMusicTracks()).map((MusicTrackRow r) => r.trackUid),
+      unorderedEquals(<String>['one', 'two', 'bad']),
+    );
+    final SourceEntryStore store = SourceEntryStore(db);
+    expect(
+      (await store.missingOf(1)).map((SourceEntryRow e) => e.relPath),
+      <String>['Album2/gone.flac'],
+    );
+    expect(await db.getPref('${kMusicScanParserRevisionPrefKeyPrefix}1'), '1');
+
+    final MusicScanSummary complete = await rescan(
+      const <MusicScanRecord>[],
+      2,
+    );
+    expect(complete.removedTrackCount, 3);
+    expect(await store.missingOf(1), hasLength(3));
+    expect(await db.getPref('${kMusicScanParserRevisionPrefKeyPrefix}1'), '2');
   });
 
   test('重扫：没变的文件经 unchanged 保留（含 CUE 多首），消失的软删', () async {

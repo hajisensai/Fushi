@@ -4,6 +4,7 @@ library;
 import 'package:fushi_engine/tts/local/local_service_support.dart'
     show LocalInstallRemoveException;
 import 'package:fushi_engine/tts/providers/azure_tts_provider.dart';
+import 'package:fushi_engine/tts/providers/cloud_voice_providers.dart';
 import 'package:fushi_engine/tts/providers/custom_http_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/edge_tts_provider.dart';
 import 'package:fushi_engine/tts/providers/google_cloud_tts_provider.dart';
@@ -50,6 +51,8 @@ String ttsProviderLabel(String providerId) => switch (providerId) {
     t.audiobook_tts_provider_google_translate,
   AzureTtsDescriptor.providerId => t.audiobook_tts_provider_azure,
   GoogleCloudTtsDescriptor.providerId => t.audiobook_tts_provider_google_cloud,
+  ElevenLabsTtsDescriptor.providerId => t.audiobook_tts_provider_elevenlabs,
+  FishAudioTtsDescriptor.providerId => t.audiobook_tts_provider_fish_audio,
   SystemTtsDescriptor.providerId => t.audiobook_tts_provider_system,
   VoicevoxTtsDescriptor.providerId => t.audiobook_tts_provider_voicevox,
   AivisSpeechTtsDescriptor.providerId => t.audiobook_tts_provider_aivis_speech,
@@ -76,6 +79,8 @@ String? ttsProviderHint(String providerId) => switch (providerId) {
   GoogleTranslateTtsDescriptor.providerId =>
     t.audiobook_tts_unofficial_free_hint,
   AzureTtsDescriptor.providerId ||
+  ElevenLabsTtsDescriptor.providerId ||
+  FishAudioTtsDescriptor.providerId ||
   GoogleCloudTtsDescriptor.providerId => t.audiobook_tts_key_required_hint,
   VoicevoxTtsDescriptor.providerId ||
   AivisSpeechTtsDescriptor.providerId ||
@@ -114,6 +119,11 @@ String ttsParamLabel(String key) => switch (key) {
   OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey =>
     t.audiobook_tts_param_delivery_instructions,
   'api_key' => t.audiobook_tts_param_api_key,
+  kTtsBackupApiKey => t.audiobook_tts_param_backup_key,
+  ElevenLabsTtsDescriptor.voiceIdKey => t.audiobook_tts_param_voice_id,
+  FishAudioTtsDescriptor.voicesKey => t.audiobook_tts_param_fish_voices,
+  FishAudioTtsDescriptor.speedKey => t.audiobook_tts_param_fish_speed,
+  FishAudioTtsDescriptor.volumeKey => t.audiobook_tts_param_fish_volume,
   'voice' => t.audiobook_tts_param_voice,
   SystemTtsDescriptor.engineKey => t.audiobook_tts_param_engine,
   VoicevoxCompatibleTtsDescriptor.speakerKey => t.audiobook_tts_param_speaker,
@@ -319,6 +329,7 @@ String ttsFailureText(
                 !descriptor.capabilities.needsCredential =>
           t.audiobook_tts_failure_server,
         TtsFailureCode.unauthorized => t.audiobook_tts_failure_unauthorized,
+        TtsFailureCode.quotaExceeded => t.audiobook_tts_error_quota_exceeded,
         TtsFailureCode.rateLimited => t.audiobook_tts_failure_rate_limited,
         TtsFailureCode.serverError => t.audiobook_tts_failure_server,
         TtsFailureCode.badResponse => t.audiobook_tts_failure_bad_response,

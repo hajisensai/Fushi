@@ -202,7 +202,24 @@ void main() {
 
     test('main.dart runs the independent log/backend inits concurrently', () {
       final String main = read('lib/main.dart');
-      expect(main.contains('await Future.wait<void>(<Future<void>>['), isTrue);
+      final String init = methodBody(
+        main,
+        'Future<void> _initialiseMain(',
+        topLevel: true,
+      );
+      final String batch = RegExp(
+        r'\.\.parallel\(<Future<void> Function\(\)>\[(.*?)\]\)',
+        dotAll: true,
+      ).firstMatch(init)!.group(1)!;
+      for (final String task in <String>[
+        'DebugLogService.instance.init()',
+        'StudyDiagLog.instance.init()',
+        'FushiDicts.preloadTransforms()',
+        'ReaderEngineAssets.preload()',
+        'foldNativeEvidence()',
+      ]) {
+        expect(batch, contains('() => $task,'), reason: '$task 没有进入同一组并发初始化');
+      }
       expect(main.contains('await DebugLogService.instance.init();'), isFalse);
       expect(main.contains('await foldNativeEvidence();'), isFalse);
     });

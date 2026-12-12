@@ -6,20 +6,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v176：离线副本行补服务器种类（存量按服务器身份前缀回填）、补发队列表
 /// `music_server_pending_actions`、客户端状态表 `music_server_track_states`（都设备本地）。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasTable(sqlite.Database raw, String name) => raw.select(
     "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
     <Object>[name],
@@ -28,7 +19,7 @@ void main() {
   test('v175 → v176：回填 server_kind，建出两张新表，存量副本原样', () async {
     final Directory directory = Directory.systemTemp.createTempSync('mus174');
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 造一个 v175 形状的库：去掉新列 / 新表，写三行副本（Jellyfin / Subsonic / 认不出）。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -82,11 +73,8 @@ void main() {
       'mus174idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final String path = createV182In(directory);
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.enqueueMusicServerPendingPlay(
       serverKind: 'jellyfin',
       serverId: 'jf',

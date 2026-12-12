@@ -1,7 +1,10 @@
 import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:fushi_core/fushi_core.dart';
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v90（统一代理）：下载域独立的代理三态（`download_network_proxy_mode` +
 /// `download_custom_proxy`）删除，全应用只剩系统设置里的一个代理项
@@ -20,28 +23,15 @@ import 'package:fushi_core/fushi_core.dart';
 
 /// v88 形状的 `preferences`（v84 起带 `updated_at`）+ `profile_settings`。
 void _seedV88(
-  dynamic rawDb, {
+  CommonDatabase rawDb, {
   String? downloadMode,
   String? downloadProxy,
   String? globalProxy,
 }) {
-  rawDb.execute('''
-CREATE TABLE preferences (
-  key TEXT NOT NULL PRIMARY KEY,
-  value TEXT NOT NULL,
-  updated_at INTEGER NOT NULL DEFAULT 0
-)
-''');
-  rawDb.execute('''
-CREATE TABLE profile_settings (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  profile_id INTEGER NOT NULL,
-  category TEXT NOT NULL,
-  key TEXT NOT NULL,
-  value TEXT NOT NULL,
-  UNIQUE (profile_id, category, key)
-)
-''');
+  seedV182Schema(rawDb);
+  rawDb.execute(
+    "INSERT INTO profiles (id, name, created_at, updated_at) VALUES (1, 'A', 1, 1), (2, 'B', 1, 1)",
+  );
   rawDb.execute(
     "INSERT INTO preferences (key, value) VALUES ('theme', 's:dark')",
   );
@@ -111,7 +101,7 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(
       hostContext: DatabaseHostContext.forTests(migrateToVersion: 90),
       NativeDatabase.memory(
-        setup: (dynamic rawDb) => _seedV88(
+        setup: (CommonDatabase rawDb) => _seedV88(
           rawDb,
           downloadMode: downloadMode,
           downloadProxy: downloadProxy,

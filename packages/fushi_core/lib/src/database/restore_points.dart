@@ -93,6 +93,9 @@ const String kPreUpgradeSnapshotStepId = 'snapshot';
 const String _kTmpSuffix = '.tmp';
 const String _kRollbackTmpSuffix = '.rollback-tmp';
 
+/// 旧版写日志前探测改名能力时用的路径。只恢复遗留文件，新回滚不再探测。
+const String _kLegacyProbeSuffix = '.rollback-probe';
+
 /// 活库的侧车；回滚时随活库一起挪走（先挪侧车、最后挪主文件）。
 const List<String> _kSidecarSuffixes = <String>['-wal', '-shm', '-journal'];
 
@@ -458,8 +461,22 @@ class RestorePointStore {
 
   String get _journalPath => p.join(root, kRestorePointRollbackJournalFileName);
 
-  /// 有没有没做完的回滚。
-  bool get hasPendingRollback => File(_journalPath).existsSync();
+  /// 有没有没做完的回滚。旧版曾在记日志前改名活库，非主进程遇到该残留也要退让。
+  bool get hasPendingRollback =>
+      File(_journalPath).existsSync() || _missingProbedDatabases.isNotEmpty;
+
+  /// 旧版本的探测只挪主文件，侧车还在原位。两份文件同时存在时无从确认哪份更新，
+  /// 保留两份，绝不覆盖原位的库。仅在没有日志接管文件位置时使用。
+  Iterable<String> get _missingProbedDatabases sync* {
+    for (final RestorePointDatabase db in RestorePointDatabase.values) {
+      final String live = p.join(dbDirectory, db.fileName);
+      if (File('$live$_kLegacyProbeSuffix').existsSync() &&
+          FileSystemEntity.typeSync(live, followLinks: false) ==
+              FileSystemEntityType.notFound) {
+        yield live;
+      }
+    }
+  }
 
   /// 完整的还原点，新的在前；[database] 非空时只列那个库的。
   List<RestorePoint> list({RestorePointDatabase? database}) {
@@ -661,7 +678,7 @@ class RestorePointStore {
   // ── 开库前收尾 ──────────────────────────────────────────────────────────────
 
   /// 开主库之前（只在会动文件的主进程）调用：补完上次没做完的回滚、把 v183 时期的
-  /// `fushi.db.pre-v183` 收编成还原点。都没有时只是两次文件存在性检查、不拿锁；有活要做时
+  /// `fushi.db.pre-v183` 收编成还原点。都没有时只检查文件是否存在、不拿锁；有活要做时
   /// 持升级锁做，另一个进程正持锁（在升级）就抛 `V183UpgradeBusyException`——补完回滚之前
   /// 绝不能放行开库（活库可能正挪在回滚前还原点里，开库会在原处建一个空库）。
   Future<void> settleBeforeOpen() async {
@@ -1102,11 +1119,7 @@ class RestorePointStore {
       final String snapshot = plan.snapshotPath;
       await computeWithRoots(_quickCheckSync, snapshot);
     }
-    // 活库还被别的句柄占着（Windows 上改不了名）时在写日志之前就失败：否则日志落了盘，
-    // 下次启动会把一次用户以为失败了的回滚补完。
-    for (final RestorePointRollbackPlan plan in plans) {
-      _probeMovable(p.join(dbDirectory, plan.effectiveDatabase.fileName));
-    }
+    // 写日志前不改名探测。活库被占用时由日志保护下的实际移动报错，统一退回。
     final int now = DateTime.now().millisecondsSinceEpoch;
     Directory(root).createSync(recursive: true);
     final List<_RollbackEntry> entries = <_RollbackEntry>[];
@@ -1160,7 +1173,13 @@ class RestorePointStore {
   /// 目录随后还会被保留策略当残留删掉（用户的库就没了）。日志读不了时只能删掉它、按原有路径继续。
   Future<bool> _recoverPendingRollbackLocked() async {
     final File journal = File(_journalPath);
-    if (!journal.existsSync()) return false;
+    if (!journal.existsSync()) {
+      // 受换库锁与升级锁保护。每份库单步恢复，改名失败则拒绝开库，下次从缺的那份继续。
+      for (final String live in _missingProbedDatabases) {
+        File('$live$_kLegacyProbeSuffix').renameSync(live);
+      }
+      return false;
+    }
     List<_RollbackEntry> entries;
     try {
       entries = _readJournal(journal.readAsStringSync());
@@ -1201,9 +1220,11 @@ class RestorePointStore {
         entry.database.fileName,
       );
       await _rollbackStep(() async {
-        _deleteIfExists(tmp);
-        await File(source).copy(tmp);
-        _flushToDiskSync(tmp);
+        _discardStagedDatabase(tmp);
+        await computeWithRoots(_stageRollbackSnapshot, (
+          source: source,
+          dest: tmp,
+        ));
       });
       entry.state = _RollbackState.staged;
       _writeJournal(entries);
@@ -1263,7 +1284,7 @@ class RestorePointStore {
       final String live = _livePathOf(entry);
       final String name = entry.database.fileName;
       final String backupDir = p.join(root, entry.backupId);
-      _deleteIfExists('$live$_kRollbackTmpSuffix');
+      _discardStagedDatabase('$live$_kRollbackTmpSuffix');
       final bool liveWasMoved = File(p.join(backupDir, name)).existsSync();
       if (liveWasMoved || entry.state.index >= _RollbackState.moved.index) {
         _deleteIfExists(live);
@@ -1501,13 +1522,41 @@ void _writeAtomicSync(String path, String body) {
   tmp.renameSync(path);
 }
 
-/// [path] 能不能改名（存在时原地改名再改回来）；被占用时抛 [FileSystemException]。
-void _probeMovable(String path) {
-  final File f = File(path);
-  if (!f.existsSync()) return;
-  final String probe = '$path.rollback-probe';
-  f.renameSync(probe);
-  File(probe).renameSync(path);
+/// 回滚前还原点可能有已提交但还未写回主文件的 WAL 帧。通过 SQLite backup 复制逻辑页，
+/// 让主库与复习库都保留原始 rowid，并校验真正要改名就位的独立副本。
+Future<void> _stageRollbackSnapshot(({String source, String dest}) job) async {
+  if (!File(job.source).existsSync()) {
+    throw FileSystemException('snapshot missing', job.source);
+  }
+  final sqlite3.Database source = sqlite3.sqlite3.open(
+    job.source,
+    mode: sqlite3.OpenMode.readOnly,
+  );
+  try {
+    final sqlite3.Database target = sqlite3.sqlite3.open(job.dest);
+    try {
+      await source.backup(target, nPage: -1).drain<void>();
+      // 即使来源是 WAL 库，暂存文件也必须能独立安装。活库重开会重新配置日志模式。
+      if (target.select('PRAGMA journal_mode=DELETE').single.columnAt(0) !=
+          'delete') {
+        throw FileSystemException('snapshot still requires a WAL', job.dest);
+      }
+    } finally {
+      target.close();
+    }
+  } finally {
+    source.close();
+  }
+  _flushToDiskSync(job.dest);
+  _quickCheckSync(job.dest);
+}
+
+/// 清理失败或中断留下的整个暂存库，旧侧车不能参与下一轮快照。
+void _discardStagedDatabase(String path) {
+  for (final String suffix in _kSidecarSuffixes) {
+    _deleteIfExists('$path$suffix');
+  }
+  _deleteIfExists(path);
 }
 
 /// 把 [path] 的内容刷到盘上（`fsync` / `FlushFileBuffers`）：回滚副本改名成活库之前必须落盘，

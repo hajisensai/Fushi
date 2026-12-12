@@ -8,7 +8,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as path;
 
 import 'package:fushi_engine/models/dictionary_directory.dart';
-import 'package:fushi/src/models/dictionary_import_manager.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 
 /// BUG-1756：删词典目录必须先让 native 引擎释放 mmap view。
@@ -21,14 +21,13 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 ///   * 覆盖更新导入 → 第一步删旧目录就抛 → 「词典更新只能每次重新导入」。
 ///
 /// 这里锚定两层：
-///   1. 行为层：覆盖导入的旧本清理里，撤 meta（= 引擎重载）必须发生在目录消失之前；
+///   1. 行为层：覆盖导入的旧本清理里，映射释放必须发生在目录消失之前；
 ///   2. 纯逻辑层：[deleteDictionaryDirectoryCore] 的重试 / 隔离 / 抛出分流。
 void main() {
-  group('覆盖导入：撤 meta（引擎重载）必须早于删目录', () {
+  group('覆盖导入：持有映射释放作用域再换目录', () {
     late Directory resourceDir;
     late FushiDatabase db;
     late DictionaryRepository repo;
-    late DictionaryImportManager manager;
 
     /// 每次引擎重载时目录是否还在磁盘上（按发生顺序记录）。
     late List<bool> dirAliveAtRebuild;
@@ -63,11 +62,6 @@ void main() {
         onCacheRebuild: () => dirAliveAtRebuild.add(watched.existsSync()),
       );
       await repo.loadFromDb();
-      manager = DictionaryImportManager(
-        dictRepo: repo,
-        resourceDirectory: resourceDir,
-        formats: const <String, DictionaryFormat>{},
-      );
     });
 
     tearDown(() async {
@@ -77,33 +71,38 @@ void main() {
       if (resourceDir.existsSync()) resourceDir.deleteSync(recursive: true);
     });
 
-    test('replaceExact：引擎重载时旧目录仍在（顺序反了这里必红）', () async {
+    test('replaceExact：移走旧目录前释放映射，提交后装回引擎', () async {
       final Directory old = dirFor('JMdict');
       await repo.persistDictionary(dict('JMdict'));
-      dirAliveAtRebuild.clear(); // persist 自己那次重载不算
-
-      final Dictionary? preserved = await manager.resolveAndRemoveReplaced(
-        newName: 'JMdict',
-        decision: UpdateDecision.replaceExact,
-        replaceTarget: null,
+      dirAliveAtRebuild.clear();
+      final previous = withDictionaryMappingsReleased;
+      addTearDown(() {
+        withDictionaryMappingsReleased = previous;
+      });
+      bool released = false;
+      withDictionaryMappingsReleased = <T>(Future<T> Function() body) async {
+        expect(old.existsSync(), isTrue);
+        released = true;
+        try {
+          return await body();
+        } finally {
+          released = false;
+        }
+      };
+      await repo.installDictionary(
+        root: resourceDir,
+        dictionary: dict('JMdict'),
+        previous: 'JMdict',
+        publish: (Directory destination) async {
+          expect(released, isTrue);
+          expect(old.existsSync(), isFalse);
+          dirFor('JMdict');
+        },
       );
-
-      expect(preserved, isNotNull);
-      expect(
-        dirAliveAtRebuild,
-        isNotEmpty,
-        reason: '撤 meta 必须触发引擎重载（onCacheRebuild），否则旧索引会一直活着',
-      );
-      expect(
-        dirAliveAtRebuild.first,
-        isTrue,
-        reason:
-            '引擎重载（释放 mmap view）必须发生在目录被删之前；先删后卸载在 '
-            'Windows 上会撞 ERROR_USER_MAPPED_FILE，覆盖导入整条失败（BUG-1756）',
-      );
-      // 收尾状态不变：meta 与目录都不在了。
-      expect(repo.hasDictionaryNamed('JMdict'), isFalse);
-      expect(old.existsSync(), isFalse);
+      expect(released, isFalse);
+      expect(dirAliveAtRebuild, <bool>[true]);
+      expect(repo.hasDictionaryNamed('JMdict'), isTrue);
+      expect(old.existsSync(), isTrue);
     });
   });
 

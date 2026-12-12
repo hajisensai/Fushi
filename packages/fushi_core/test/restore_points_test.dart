@@ -353,6 +353,93 @@ void main() {
       return point;
     }
 
+    test('旧版探测改名中断：非主进程退让，主进程开库前恢复主库和复习库', () async {
+      await seedDatabase(version: kFushiDbSchemaVersion, marker: 'main');
+      final String srs = p.join(tmp.path, RestorePointDatabase.srs.fileName);
+      final sqlite3.Database raw = sqlite3.sqlite3.open(srs);
+      try {
+        raw.execute('CREATE TABLE rp_marker (v TEXT NOT NULL)');
+        raw.execute("INSERT INTO rp_marker VALUES ('srs')");
+      } finally {
+        raw.close();
+      }
+      for (final String path in <String>[dbPath(), srs]) {
+        File(path).renameSync('$path.rollback-probe');
+      }
+      expect(store().hasPendingRollback, isTrue);
+      final FushiDatabase popup = FushiDatabase(tmp.path, isMainProcess: false);
+      final Matcher refused = throwsA(isA<V183UpgradeBusyException>());
+      await expectLater(popup.customSelect('SELECT 1').get(), refused);
+      await expectLater(popup.close(), refused);
+      expect(File(dbPath()).existsSync(), isFalse);
+
+      await openAndQuery();
+      expect(markerIn(dbPath()), 'main');
+      expect(markerIn(srs), 'srs');
+      expect(store().hasPendingRollback, isFalse);
+      expect(File('${dbPath()}.rollback-probe').existsSync(), isFalse);
+      expect(File('$srs.rollback-probe').existsSync(), isFalse);
+    });
+
+    test('探测残留与活库并存时两份都保留，新回滚也不覆盖残留', () async {
+      await seedDatabase(version: kFushiDbSchemaVersion, marker: 'preserved');
+      final String probe = '${dbPath()}.rollback-probe';
+      File(dbPath()).copySync(probe);
+      await seedDatabase(version: kFushiDbSchemaVersion, marker: 'current');
+      expect(markerIn(dbPath()), 'current');
+      expect(markerIn(probe), 'preserved');
+      final RestorePoint target = await createPoint();
+      debugRestorePointRollbackStepForTesting = (String step) {
+        if (step == 'journaled') throw StateError('crash before staging');
+      };
+      await expectLater(
+        store().rollback(<RestorePointRollbackPlan>[
+          RestorePointRollbackPlan(target: target),
+        ]),
+        throwsStateError,
+      );
+      expect(markerIn(dbPath()), 'current');
+      expect(markerIn(probe), 'preserved');
+    });
+
+    test('恢复回滚前还原点时保留只在真实 WAL 中提交的写入', () async {
+      await seedDatabase(version: kFushiDbSchemaVersion - 1, marker: 'old');
+      final RestorePoint target = await createPoint();
+      // 在另一份库里提交，趁连接未关复制主文件和 WAL，模拟进程退出时未做检查点。
+      final String writerPath = p.join(tmp.path, 'writer.db');
+      File(dbPath()).copySync(writerPath);
+      final sqlite3.Database raw = sqlite3.sqlite3.open(writerPath);
+      try {
+        raw.execute('PRAGMA journal_mode=WAL');
+        raw.execute('PRAGMA wal_autocheckpoint=0');
+        raw.execute('PRAGMA wal_checkpoint(TRUNCATE)');
+        raw.execute("UPDATE rp_marker SET v = 'committed-in-wal'");
+        final File wal = File('$writerPath-wal');
+        expect(wal.lengthSync(), greaterThan(32));
+        final String mainOnly = p.join(tmp.path, 'main-only.db');
+        File(writerPath).copySync(mainOnly);
+        expect(markerIn(mainOnly), 'old');
+        File(writerPath).copySync(dbPath());
+        wal.copySync('${dbPath()}-wal');
+      } finally {
+        raw.close();
+      }
+
+      final RestorePoint before = (await store().rollback(
+        <RestorePointRollbackPlan>[RestorePointRollbackPlan(target: target)],
+      )).single;
+      expect(markerIn(dbPath()), 'old');
+      expect(File('${before.snapshotPath}-wal').lengthSync(), greaterThan(32));
+      expect(before.kind, RestorePointKind.preRollback);
+      await store().rollback(<RestorePointRollbackPlan>[
+        RestorePointRollbackPlan(target: before),
+      ]);
+      expect(File('${dbPath()}-wal').existsSync(), isFalse);
+      expect(markerIn(dbPath()), 'committed-in-wal');
+      expect(liveUserVersion(), kFushiDbSchemaVersion - 1);
+      expect(store().hasPendingRollback, isFalse);
+    });
+
     test('换回快照；当前库连同侧车进回滚前还原点；之后能正常开库', () async {
       final RestorePoint target = await seedRollbackScene();
       expect(

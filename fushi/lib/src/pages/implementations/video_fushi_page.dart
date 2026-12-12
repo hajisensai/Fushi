@@ -26,6 +26,8 @@ import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
 import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
+import 'package:fushi/src/media/video/video_subtitle_attach.dart'
+    show ImportedVideoSubtitle, importVideoSubtitleCopy;
 import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
@@ -570,6 +572,8 @@ import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart
     show showManualDownloadTaskDialog;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/profile/book_profile_context.dart'
+    show videoProfileContext;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/profile/combo/work_combo_panel.dart'
@@ -1084,6 +1088,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     required this.repo,
     this.playlistCollectionId,
     this.youtubePlaylistId,
+    this.initialEpisodeIntent = EpisodeStartIntent.initialOpen,
     this.initialCueStartMs,
     this.initialRemoteFavorite,
     this.sourceReview,
@@ -1137,7 +1142,8 @@ class VideoFushiPage extends ConsumerStatefulWidget {
        remoteDisc = null,
        subtitleGenerateLaunch = null,
        playlistCollectionId = null,
-       youtubePlaylistId = null;
+       youtubePlaylistId = null,
+       initialEpisodeIntent = EpisodeStartIntent.initialOpen;
 
   final String bookUid;
   final VideoBookRepository repo;
@@ -1170,6 +1176,9 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// zGXhhMAglH）：选集面板列出整份播放列表，每一集是一本独立的流媒体书，换集 = 换到那
   /// 一本的播放页（与 [playlistCollectionId] 同一套换页语义，见 `stream_book_episodes.dart`）。
   final String? youtubePlaylistId;
+
+  /// 换页也要保留「上一集 / 自动连播从头」的语义。收藏和制卡回看带的精确位置优先。
+  final EpisodeStartIntent initialEpisodeIntent;
   final int? initialCueStartMs;
 
   /// Remote favorite keeps its subtitle identity until both tracks are loaded.
@@ -1243,6 +1252,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     required VideoBookRepository repo,
     int? playlistCollectionId,
     String? youtubePlaylistId,
+    EpisodeStartIntent initialEpisodeIntent = EpisodeStartIntent.initialOpen,
     int? initialCueStartMs,
     FavoriteSentence? initialRemoteFavorite,
     CardSourceLink? sourceReview,
@@ -1265,6 +1275,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       repo: repo,
       playlistCollectionId: playlistCollectionId,
       youtubePlaylistId: youtubePlaylistId,
+      initialEpisodeIntent: initialEpisodeIntent,
       initialCueStartMs: initialCueStartMs,
       initialRemoteFavorite: initialRemoteFavorite,
       sourceReview: sourceReview,
@@ -4828,19 +4839,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 行 → language 为 null → 语言级整级跳过，落到 'video' 媒体类型绑定。
     //
     // 查询失败必须与 enterWorkSession 一样非致命：这条链绝不能打断视频加载。
-    String? languageTag;
+    VideoBookRow? video;
     try {
-      languageTag = (await widget.repo.getByBookUid(_activeBookUid))?.language;
+      video = await widget.repo.getByBookUid(_activeBookUid);
     } catch (e, st) {
       debugPrint('[VideoFushi] 读内容语言失败（非致命，退回媒体类型绑定）: $e\n$st');
     }
+    final ({ProfileMediaKind mediaType, String? languageTag}) profile =
+        videoProfileContext(video);
     await ref
         .read(profileViewModelProvider.notifier)
         .enterWorkSession(
           owner: this,
           bookUid: _activeBookUid,
-          languageTag: languageTag,
-          mediaType: ProfileMediaKind.video,
+          languageTag: profile.languageTag,
+          mediaType: profile.mediaType,
         );
     // 反馈 kEFPY4cuKZ：字幕样式随作品级配置走。会话与视频加载并行解析，加载那边可能已经按
     // 全局样式解码过一次（_subtitleStyle），会话就绪后按生效值重取。
@@ -5611,7 +5624,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         remote,
         startIndex,
         startIntent: widget.sourceReview == null
-            ? EpisodeStartIntent.initialOpen
+            ? widget.initialEpisodeIntent
             : EpisodeStartIntent.explicitCue,
         // 首开 / 重试：上一程（起播入口那一程，或失败的那一程）没有要落的断点。
         exit: const VideoEpisodeExit.discard(),
@@ -5641,7 +5654,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       remote,
       startIndex,
       startIntent: widget.sourceReview == null
-          ? EpisodeStartIntent.initialOpen
+          ? widget.initialEpisodeIntent
           : EpisodeStartIntent.explicitCue,
       exit: const VideoEpisodeExit.discard(),
       // 起播集恢复其按集断点：由 [_loadRemoteStream] 定（同上，只有卡片回看带显式起点）。
@@ -7077,7 +7090,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       startIntent:
           widget.sourceReview?.startMs == null &&
               widget.initialCueStartMs == null
-          ? EpisodeStartIntent.initialOpen
+          ? widget.initialEpisodeIntent
           : EpisodeStartIntent.explicitCue,
       externalSubtitlePath: externalSub,
       renderGraphicStreamIndex: graphicStreamIndex,

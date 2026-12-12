@@ -449,10 +449,8 @@ class VideoLibraryIntake {
   /// 统一合集：把**已存在**的 playlist 合集 [collectionId] 的成员对齐到当前清单
   /// [entries]（BUG-830：磁盘上编辑 m3u8 增删某集后，合集成员永不更新）。
   ///
-  /// 对齐以清单为准、按集的稳定基身份 [coreSingleVideoBookUid]（文件名派生，与目录无关）
-  /// 匹配：同一集换目录基身份不变 → 不增删。清单有、成员没有的基身份 → 经入口准入（同
-  /// 路径已在库就复用）再加进合集；成员有、清单已删的 → 只解绑，不删视频本体。先加后删，
-  /// 合集绝不瞬时空掉被「移空自删」误删。返回 (新增, 移除) 计数。
+  /// 同名集可以来自不同目录，首导时有各自的 uid。先按归一路径一对一保留原成员，
+  /// 剩余路径交给首导的准入器识别，最终按真实 uid 对账。先加后删，只解绑，不删视频。
   Future<({int added, int removed})> reconcileSplitPlaylist({
     required int collectionId,
     required List<PlaylistEntry> entries,
@@ -461,56 +459,95 @@ class VideoLibraryIntake {
     final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
       collectionId,
     );
-    final Map<String, String> memberBaseByUid = <String, String>{};
+    final Map<String, PlaylistEntry> pending = <String, PlaylistEntry>{};
+    for (final PlaylistEntry entry in entries) {
+      pending.putIfAbsent(normalizeVideoPath(entry.path), () => entry);
+    }
+    final Map<String, VideoBookRow> members = <String, VideoBookRow>{};
+    final Set<String> retained = <String>{};
+    final Map<String, List<VideoBookRow>> unmatched =
+        <String, List<VideoBookRow>>{};
     for (final MediaCollectionItemRow item in items) {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? row = await _db.getVideoBookByBookUid(item.entryKey);
-      if (row != null) {
-        memberBaseByUid[item.entryKey] = coreSingleVideoBookUid(
-          rootRegistry.localPathOrEmpty(row.videoPath),
-        );
-        if (sourceId != null && row.sourceId == null) {
-          await _repo.assignSourceIfNull(row.bookUid, sourceId);
-        }
+      if (row == null) continue;
+      members[row.bookUid] = row;
+      final String path = rootRegistry.localPathOrEmpty(row.videoPath);
+      if (pending.remove(normalizeVideoPath(path)) != null) {
+        retained.add(row.bookUid);
+      } else {
+        (unmatched[coreSingleVideoBookUid(path)] ??= <VideoBookRow>[]).add(row);
       }
     }
-    final Set<String> memberBases = memberBaseByUid.values.toSet();
-    final Set<String> manifestBases = entries
-        .map((PlaylistEntry e) => coreSingleVideoBookUid(e.path))
-        .toSet();
-    // 清单有、成员没有的基身份（同一基身份在清单里出现多次只取第一次）。
-    final Set<String> pendingBases = <String>{};
-    final List<PlaylistEntry> missing = <PlaylistEntry>[
-      for (final PlaylistEntry e in entries)
-        if (!memberBases.contains(coreSingleVideoBookUid(e.path)) &&
-            pendingBases.add(coreSingleVideoBookUid(e.path)))
-          e,
-    ];
+
+    // 搬家判据也要能找到带后缀的成员。只有剩余新旧各一集时才有唯一候选，
+    // 且仍须通过准入器的搬家证据；不能把刚按路径留下的另一季当成候选。
+    final Map<String, int> pendingCounts = <String, int>{};
+    for (final PlaylistEntry entry in pending.values) {
+      final String base = coreSingleVideoBookUid(entry.path);
+      pendingCounts[base] = (pendingCounts[base] ?? 0) + 1;
+    }
+    final Map<String, String> moveCandidates = <String, String>{};
+    final List<VideoAdmission> missing = <VideoAdmission>[];
+    final _AdmissionBatch lookup = _AdmissionBatch(_db, sourceId: sourceId);
+    for (final PlaylistEntry entry in pending.values) {
+      final VideoAdmission request = _entry(entry, true);
+      final String base = coreSingleVideoBookUid(entry.path);
+      final List<VideoBookRow>? old = unmatched[base];
+      if (request is LocalVideoFileAdmission &&
+          pendingCounts[base] == 1 &&
+          old != null &&
+          old.length == 1 &&
+          await lookup.uidAtPath(entry.path) == null) {
+        final VideoBookRow previous = old.single;
+        final String before = rootRegistry.localPathOrEmpty(previous.videoPath);
+        // BUG-830：只有清单、两边文件都不在本机时，改写相对目录不生成副本，
+        // 也不在没有文件证据时改指旧行。网络引用始终按实际地址对账。
+        if (before.isNotEmpty &&
+            !before.contains('://') &&
+            p.basename(before) == p.basename(entry.path) &&
+            !await File(entry.path).exists() &&
+            !await File(before).exists()) {
+          retained.add(previous.bookUid);
+          continue;
+        }
+        moveCandidates[singleVideoBookUid(entry.path)] = previous.bookUid;
+      }
+      missing.add(request);
+    }
     int added = 0;
     int removed = 0;
     await _admit(
-      <VideoAdmission>[for (final PlaylistEntry e in missing) _entry(e, true)],
+      missing,
       sourceId: sourceId,
       claim: VideoSourceClaim.unownedRows,
       atomicity: VideoAdmissionAtomicity.allOrNothing,
+      playlistMoveCandidates: moveCandidates,
       alongside: (List<VideoAdmissionOutcome> outcomes) async {
-        // 先加。
+        if (sourceId != null) {
+          for (final String uid in retained) {
+            if (members[uid]!.sourceId == null) {
+              await _repo.assignSourceIfNull(uid, sourceId);
+            }
+          }
+        }
         for (final VideoAdmissionOutcome outcome in outcomes) {
+          final String uid = outcome.admittedOrThrow.bookUid;
+          if (!retained.add(uid) || members.containsKey(uid)) continue;
           await _db.addToCollection(
             collectionId,
             MediaKind.video,
-            outcome.admittedOrThrow.bookUid,
+            uid,
             userIntent: false,
           );
           added++;
         }
-        // 后删：成员有、清单已删的基身份（只解绑，保留视频本体）。
-        for (final MapEntry<String, String> m in memberBaseByUid.entries) {
-          if (manifestBases.contains(m.value)) continue;
+        for (final String uid in members.keys) {
+          if (retained.contains(uid)) continue;
           await _db.removeFromCollection(
             collectionId,
             MediaKind.video,
-            m.key,
+            uid,
             userIntent: false,
           );
           removed++;
@@ -545,6 +582,7 @@ class VideoLibraryIntake {
 
   Future<List<VideoAdmissionOutcome>> _admit(
     List<VideoAdmission> items, {
+    Map<String, String>? playlistMoveCandidates,
     required int? sourceId,
     required VideoSourceClaim claim,
     required VideoAdmissionAtomicity atomicity,
@@ -554,7 +592,11 @@ class VideoLibraryIntake {
     if (items.isEmpty && alongside == null) {
       return const <VideoAdmissionOutcome>[];
     }
-    final _AdmissionBatch batch = _AdmissionBatch(_db, sourceId: sourceId);
+    final _AdmissionBatch batch = _AdmissionBatch(
+      _db,
+      sourceId: sourceId,
+      playlistMoveCandidates: playlistMoveCandidates,
+    );
     if (atomicity == VideoAdmissionAtomicity.allOrNothing) {
       // 整批两段：解析（含调用方 prepare 与文件 IO）全在事务外，落库一个事务。
       final List<_Plan> plans = <_Plan>[];
@@ -1232,7 +1274,14 @@ final class _Plan {
 /// `fushi-src://` / `fushi-root://`，根外路径是规范形的 `fushi-ext:`（v187，BUG-5878），所以
 /// 请求路径经 `rootRegistry.toStored` 换算一次就是要查的那个值，首次扫描大来源也不扫表。
 final class _AdmissionBatch {
-  _AdmissionBatch(this._db, {required int? sourceId}) : _sourceId = sourceId;
+  _AdmissionBatch(
+    this._db, {
+    required int? sourceId,
+    this.playlistMoveCandidates,
+  }) : _sourceId = sourceId;
+
+  /// 清单对账时只尝试未匹配且一一对应的旧成员。其它准入使用默认的基身份。
+  final Map<String, String>? playlistMoveCandidates;
 
   final FushiDatabase _db;
 
@@ -1305,8 +1354,13 @@ final class _AdmissionBatch {
   }
 
   /// 文件名族 uid [uid] 的搬家候选（库里已有、本批还没认领过）。
-  Future<VideoBookRow?> moveCandidate(String uid) async =>
-      _spentMoveCandidates.contains(uid) ? null : await existingRow(uid);
+  Future<VideoBookRow?> moveCandidate(String uid) async {
+    if (_spentMoveCandidates.contains(uid)) return null;
+    final String? candidate = playlistMoveCandidates == null
+        ? uid
+        : playlistMoveCandidates![uid];
+    return candidate == null ? null : await existingRow(candidate);
+  }
 
   /// [uid] 已被认领为搬家的旧行，本批不再当候选。
   void spendMoveCandidate(String uid) => _spentMoveCandidates.add(uid);

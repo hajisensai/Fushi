@@ -402,6 +402,12 @@ void main() {
               as Map<String, Object?>;
       expect(r['deleted'], isTrue);
       expect(r['deletedAt'], isA<int>());
+      expect(
+        await _call(routes, 'POST', '$kSrsCtlRoot/conflicts/held/$id/delete'),
+        <String, Object?>{'conflict': id, 'alreadyResolved': true},
+      );
+      await env.b.sync2Resolve(id, delete: false);
+      // 重试不能复活另一端已经删掉的笔记。
       expect((await env.b.cardsOfNote(noteId)).single.hidden, isTrue);
       expect(await env.b.sync2Conflicts(), isEmpty);
     });

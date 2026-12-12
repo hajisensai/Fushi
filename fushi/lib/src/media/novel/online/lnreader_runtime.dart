@@ -95,8 +95,38 @@ class LnReaderPluginLedger {
   final Map<String, Future<LnReaderPluginInfo>> _loading =
       <String, Future<LnReaderPluginInfo>>{};
 
-  /// 宿主代次：装载途中宿主被拆掉，旧一代的装载结果不能记成新一代已装载。
-  int _generation = 0;
+  // 同一 WebView 里也可能卸载后重新装载同一个 id。装载、JS 闭包和写回
+  // 共享这次装载的代次，清除数据不能只靠从 JS 插件表里删除名字。
+  int _serial = 0;
+  final Map<String, int> _generations = <String, int>{};
+  final Map<String, Future<void>> _writing = <String, Future<void>>{};
+
+  int? generationOf(String pluginId) => _generations[pluginId];
+
+  /// 同一插件按桥回调到达顺序写完整快照。排队期间被清除的写入不能再落库。
+  /// 队尾只用来等写入结束，持久化错误仍由发起该次写入的调用方收到。
+  Future<void> persist(
+    String pluginId,
+    int generation,
+    Future<void> Function() write,
+  ) async {
+    if (generationOf(pluginId) != generation) return;
+    final Future<void>? previous = _writing[pluginId];
+    final Completer<void> done = Completer<void>();
+    _writing[pluginId] = done.future;
+    try {
+      if (previous != null) await previous;
+      if (generationOf(pluginId) == generation) await write();
+    } finally {
+      done.complete();
+      if (identical(_writing[pluginId], done.future)) {
+        unawaited(_writing.remove(pluginId));
+      }
+    }
+  }
+
+  Future<void> drain(String pluginId) =>
+      _writing[pluginId] ?? Future<void>.value();
 
   LnReaderPluginInfo? infoOf(String pluginId) => _loaded[pluginId];
 
@@ -114,14 +144,23 @@ class LnReaderPluginLedger {
     final Future<LnReaderPluginSource> Function()? remembered =
         _sources[pluginId];
     if (remembered == null) return Future<LnReaderPluginInfo?>.value();
-    final int generation = _generation;
     final Future<LnReaderPluginInfo> pending = _loading[pluginId] ??= () async {
+      final int generation = ++_serial;
+      _generations[pluginId] = generation;
       try {
-        final LnReaderPluginInfo loaded = await load(await remembered());
-        if (generation == _generation) _loaded[pluginId] = loaded;
+        await drain(pluginId);
+        final LnReaderPluginSource input = await remembered();
+        if (generationOf(pluginId) != generation) {
+          throw LnReaderPluginException('Plugin load cancelled: $pluginId');
+        }
+        final LnReaderPluginInfo loaded = await load(input);
+        if (generationOf(pluginId) == generation) _loaded[pluginId] = loaded;
         return loaded;
       } finally {
-        if (generation == _generation) unawaited(_loading.remove(pluginId));
+        if (generationOf(pluginId) == generation) {
+          unawaited(_loading.remove(pluginId));
+          if (!_loaded.containsKey(pluginId)) _generations.remove(pluginId);
+        }
       }
     }();
     return pending;
@@ -129,13 +168,14 @@ class LnReaderPluginLedger {
 
   /// 这一代宿主没了：装载状态作废，源码回调保留（下次调用自动重装）。
   void hostGone() {
-    _generation++;
+    _generations.clear();
     _loaded.clear();
     _loading.clear();
   }
 
   /// 卸载 / 更新：连源码回调一起忘掉，下次由调用方重新给源码。
   void forget(String pluginId) {
+    _generations.remove(pluginId);
     _sources.remove(pluginId);
     _loaded.remove(pluginId);
     _loading.remove(pluginId);
@@ -245,16 +285,21 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
           handlerName: 'fushiLnStorage',
           callback: (List<dynamic> args) async {
             final Object? payload = args.isEmpty ? null : args.first;
-            if (payload is Map && payload['id'] != null) {
-              final Object? data = payload['data'];
-              await onStoragePersist(
-                payload['id'].toString(),
-                data is Map
-                    ? data.map(
-                        (Object? key, Object? value) =>
-                            MapEntry<String, Object?>(key.toString(), value),
-                      )
-                    : <String, Object?>{},
+            if (payload case {
+              'id': final String pluginId,
+              'generation': final num generation,
+              'data': final Map data,
+            }) {
+              await _plugins.persist(
+                pluginId,
+                generation.toInt(),
+                () => onStoragePersist(
+                  pluginId,
+                  data.map(
+                    (Object? key, Object? value) =>
+                        MapEntry<String, Object?>(key.toString(), value),
+                  ),
+                ),
               );
             }
             return true;
@@ -388,6 +433,7 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
       pluginId,
       loaded.code,
       loaded.storage,
+      _plugins.generationOf(pluginId)!,
     ]);
     return LnReaderPluginInfo.fromJson(
       raw is Map ? raw : const <Object?, Object?>{},
@@ -411,6 +457,7 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
   @override
   Future<void> forget(String pluginId) async {
     _plugins.forget(pluginId);
+    await _plugins.drain(pluginId);
     if (_ready == null) return;
     await _invoke('unload', <Object?>[pluginId]);
   }

@@ -8,6 +8,8 @@ import 'package:fushi_engine/media/video/metadata/anidb_file_identity_store.dart
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v111（AniDB 对齐 Shoko）：① `anidb_file_identities.anime_type`——FILE amask
 /// 取回的动画类型（Shoko 的作品形态来源）；② `video_episode_binding_overrides`
 /// ——用户手动钉死的文件 → 季集绑定（Shoko UserVerified），刮削时最高优先级。
@@ -20,10 +22,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       expect(await original.getCollectionBookAliases(), isEmpty);
       await original.close();
 

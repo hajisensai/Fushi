@@ -817,6 +817,7 @@ class SyncHostAssembly extends ChangeNotifier
       db: _context.database,
       views: views,
       highWaterMsByScope: report.deletionTombstonesHighWaterMsByScope,
+      reviews: report.deletionReviews,
       applyDeletions: _applyConfirmedDeletions,
       source: ConflictSource.auto,
       inBook: _context.isMediaOpen,

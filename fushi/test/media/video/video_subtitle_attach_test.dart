@@ -85,6 +85,75 @@ void main() {
     },
   );
 
+  test('并发附加同名外挂相互隔离，损坏的同名字幕不会覆盖已绑定的文件', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final Map<String, File> sources = <String, File>{};
+    for (final String uid in <String>['A', 'B']) {
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value(uid),
+          title: Value(uid),
+          videoPath: Value(rootRegistry.toStored(p.join(tmp.path, '$uid.mp4'))),
+        ),
+      );
+      await Directory(p.join(tmp.path, uid)).create();
+      sources[uid] = await writeSrt(
+        p.join(uid, '01.srt'),
+        '1\n00:00:00,000 --> 00:00:01,000\n$uid\n',
+      );
+    }
+    Future<SubtitleAttachOutcome> attach(String uid) async =>
+        (await attachSubtitleToVideoBook(
+          repo: repo,
+          book: (await repo.getByBookUid(uid))!,
+          subtitlePath: sources[uid]!.path,
+          destDirOverride: destDir,
+        )).outcome;
+    expect(
+      await Future.wait(sources.keys.map(attach)),
+      everyElement(SubtitleAttachOutcome.attached),
+    );
+    await sources['B']!.writeAsString('broken');
+    expect(await attach('B'), SubtitleAttachOutcome.cueLoadFailed);
+
+    final Set<String> paths = <String>{};
+    for (final String uid in sources.keys) {
+      final VideoBookRow row = (await repo.getByBookUid(uid))!;
+      final String path = localSubtitleFileOf(row.subtitleSource)!;
+      expect(paths.add(path), isTrue);
+      final SubtitleCueLoadResult reloaded =
+          await loadExternalSubtitleCueResult(path, uid);
+      expect(reloaded.cues.single.text, uid);
+      expect((await repo.loadCues(uid)).single.text, uid);
+    }
+    expect(await Directory(destDir).list().length, 2);
+  });
+
+  test('重拉同一轨道落库失败，恢复原档案', () async {
+    final File file = await writeSrt('episode.srt', 'original');
+    final Directory incoming = await Directory(
+      p.join(tmp.path, 'new'),
+    ).create();
+    final File source = File(p.join(incoming.path, 'episode.srt'));
+    await source.writeAsString('1\n00:00:00,000 --> 00:00:01,000\nnew\n');
+    await expectLater(
+      importVideoSubtitleCopy(
+        source.path,
+        'episode',
+        replaceCurrentPath: file.path,
+        destDirOverride: tmp.path,
+        bind: (String path, SubtitleCueLoadResult result) async {
+          throw StateError('save failed');
+        },
+      ),
+      throwsStateError,
+    );
+    expect(await file.readAsString(), 'original');
+  });
+
   test(
     'playlist card: does NOT persist, asks to attach per-episode in player',
     () async {
@@ -199,8 +268,8 @@ void main() {
 
   // ---------------------------------------------------------------------
   // BUG-1504：拖放调用方是 fire-and-forget（同步 drop 回调里发起），异步异常没有
-  // 任何调用栈能承接——所以 attachSubtitleToVideoBook 必须是**全函数**：任何失败
-  // 都进返回值。下面三条钉的就是「不抛」，而不只是「有 try」。
+  // 任何调用栈能承接——所以拷盘、读文件、写库等业务失败都进返回值。
+  // 原生库加载失败必须原样抛出。
   // ---------------------------------------------------------------------
 
   test('源文件不存在 -> persistFailed（拷盘先失败），不抛、不落库', () async {
@@ -269,6 +338,52 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  test('旧编码解码缺库原样抛出，清理临时副本并保留已有字幕', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final VideoBookRepository repo = VideoBookRepository(db);
+    const String uid = 'video/legacy';
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value(uid),
+        title: const Value('Legacy'),
+        videoPath: Value(rootRegistry.toStored(p.join(tmp.path, 'legacy.mkv'))),
+      ),
+    );
+    final File source = await writeSrt(
+      'legacy.srt',
+      '1\n00:00:00,000 --> 00:00:01,000\noriginal\n',
+    );
+    final Directory dest = Directory(p.join(tmp.path, 'video_subtitles'));
+    final SubtitleAttachResult first = await attachSubtitleToVideoBook(
+      repo: repo,
+      book: (await repo.getByBookUid(uid))!,
+      subtitlePath: source.path,
+      destDirOverride: dest.path,
+    );
+    expect(first.outcome, SubtitleAttachOutcome.attached);
+    final VideoBookRow book = (await repo.getByBookUid(uid))!;
+    final NativeLibraryUnavailableError missing = NativeLibraryUnavailableError(
+      'fushi_compute',
+      'missing legacy decoder',
+    );
+    await expectLater(
+      attachSubtitleToVideoBook(
+        repo: repo,
+        book: book,
+        subtitlePath: source.path,
+        destDirOverride: dest.path,
+        contentReader: (File file) async => throw missing,
+      ),
+      throwsA(same(missing)),
+    );
+    expect(
+      (await dest.list().single).path,
+      localSubtitleFileOf(book.subtitleSource),
+    );
+    expect((await repo.loadCues(uid)).single.text, 'original');
   });
 
   test('落库抛异常 -> persistFailed，不作为异步异常逃逸', () async {

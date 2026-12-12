@@ -6,21 +6,12 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v153：新表 `remote_dictionary_metadata`（已配对服务器上托管的词典在本机的目录行）。
 /// 纯新增：升级建表、不碰存量词典；建过的库幂等跳过。另钉死 DAO 的写入分工：目录刷新
 /// 的 upsert 只动目录列，配置拥有的 order / hidden 只经 setRemoteDictionaryProfileColumns。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasTable(sqlite.Database raw) => raw
       .select(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -50,7 +41,7 @@ void main() {
       'remotedictv153',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE remote_dictionary_metadata');
@@ -91,12 +82,9 @@ void main() {
       'remotedictv153idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.upsertRemoteDictionaryCatalog(
       catalogRow('h1', 'Daijirin', order: 7),
     );

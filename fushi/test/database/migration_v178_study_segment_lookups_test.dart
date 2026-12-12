@@ -5,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v178：`study_segments.lookups`——段内查词次数（拍板台 4KOWK3c2mn，查词随会话
 /// 编辑平移）。迁移只加列（存量段 0）+ 部分索引，按列存在性守卫，重跑幂等、不清数据。
 void main() {
@@ -21,7 +23,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     await db.upsertStudySegment(
       StudySegmentsCompanion.insert(
         uid: 'old',
@@ -46,10 +48,7 @@ void main() {
     expect(columns(raw), isNot(contains('lookups')));
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final List<StudySegmentRow> rows = await migrated.getStudySegments();
     expect(rows.single.uid, 'old');
     expect(rows.single.lookups, 0, reason: '存量段没有查词');
@@ -58,16 +57,9 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(columns(probe), contains('lookups'));
-    expect(
-      probe.select(
-        "SELECT 1 FROM sqlite_master WHERE type = 'index' "
-        "AND name = 'idx_study_segments_profile_lookups'",
-      ),
-      isNotEmpty,
-    );
     probe.execute('PRAGMA user_version = 176');
     probe.dispose();
 
@@ -77,5 +69,20 @@ void main() {
     );
     expect((await reopened.getStudySegments()).single.uid, 'old');
     await reopened.close();
+
+    // 声明式索引在整条升级链收尾时统一建，停在 v182 的中间库不运行该步骤。
+    final sqlite.Database finalDb = sqlite.sqlite3.open(path);
+    addTearDown(finalDb.close);
+    expect(
+      finalDb.select('PRAGMA user_version').single.values.first,
+      kFushiDbSchemaVersion,
+    );
+    expect(
+      finalDb.select(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' "
+        "AND name = 'idx_study_segments_profile_lookups'",
+      ),
+      isNotEmpty,
+    );
   });
 }
