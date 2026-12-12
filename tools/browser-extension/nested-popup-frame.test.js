@@ -38,6 +38,7 @@ function world() {
     applyFushiPopupDisplayPrefs(theme) { displayPrefsTheme = theme; },
     installDictMediaPlaceholderResolver(value) { mediaRoot = value; },
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'popup-bridge.generated.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'nested-popup.js'), 'utf8'), context);
   function windowReceive(data, source = parent, ports = []) {
     windowListeners.message({ data: { __fushiPopupFrame: true, ...data }, source, ports });
@@ -59,9 +60,10 @@ test('frame bootstraps its private root and bridge before shared popup scripts',
   const html = fs.readFileSync(path.join(__dirname, 'nested-popup.html'), 'utf8');
   const scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(match => match[1]);
   // 文案 / 主题基建（locales/en.js + i18n.js + material-color.js + theme-palette.js + theme.js）先于本层脚本装入；私有 root 与桥仍在共享弹窗脚本之前。
-  assert.deepEqual(scripts, ['locales/en.js', 'i18n.js', 'material-color.js', 'theme-palette.js', 'theme.js', 'nested-popup.js', 'vendor/dict-media.js',
+  assert.deepEqual(scripts, ['locales/en.js', 'i18n.js', 'material-color.js', 'theme-palette.js', 'theme.js', 'popup-bridge.generated.js', 'nested-popup.js', 'vendor/dict-media.js',
     'vendor/selection.js', 'vendor/popup.js', 'auto-read.js', 'ruby-render.js']);
   const w = world();
+  assert.equal(w.window.__fushiBridgeCaps, w.window.__fushiPopupRoutes.nested);
   assert.equal(w.window.__fushiRoot, w.root);
   assert.equal(w.root.children[2].id, 'entries-container');
   assert.equal(w.sent.length, 0);

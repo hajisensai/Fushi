@@ -213,19 +213,18 @@ void main() {
   });
 
   group('Dart：单词音频请求只经 WordAudioRequest.fromJson 解析', () {
-    /// [src] 里以 [handler] 注册的每一处 `addJavaScriptHandler(...)` 调用（注释已掩码）。
+    /// 只检查穷尽分派里的回调，跳过同样以桥名为模式的能力判断。
     List<String> handlerBlocks(DartSource src, String handler) {
       final List<String> blocks = <String>[
         for (final CompilationUnit unit in src.units)
-          for (final Expression call in callsNamed(
+          for (final SwitchExpressionCase c in nodesOf<SwitchExpressionCase>(
             unit,
-            'addJavaScriptHandler',
           ))
-            if (namedArgumentOf(call, 'handlerName') case final StringLiteral n
-                when n.stringValue == handler)
-              src.code(call),
+            if (c.guardedPattern.pattern.toSource() == 'PopupBridge.$handler' &&
+                c.expression is FunctionExpression)
+              src.code(c.expression),
       ];
-      expect(blocks, isNotEmpty, reason: '找不到 $handler 处理器');
+      expect(blocks, hasLength(1), reason: '找不到唯一的 $handler 处理器');
       return blocks;
     }
 

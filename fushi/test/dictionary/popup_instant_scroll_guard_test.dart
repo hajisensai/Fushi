@@ -18,6 +18,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi/src/lookup/popup_display_settings.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
 
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
@@ -97,16 +99,12 @@ void main() {
       );
       // 静态段有 memo（BUG-717 ③）：偏好不进命中判据 = 改了设置也不重建注入串，
       // 开关要等到别的输入变化才生效。
-      expect(
-        src,
-        contains('cached.popupInstantScroll == prefs.popupInstantScroll &&'),
-        reason: '静态段 memo 命中判据必须含该偏好，否则改设置不重新注入',
-      );
-      expect(
-        src,
-        contains('cached.compactGlossaries == prefs.compactGlossaries &&'),
-        reason: '静态段 memo 命中判据必须含紧凑释义，否则改设置不重新注入',
-      );
+      final String key = RegExp(
+        r'memoKey\s*=\s*<Object>\[([^\]]+)\]',
+      ).firstMatch(src)!.group(1)!;
+      expect(key, contains('prefs.popupInstantScroll,'));
+      expect(key, contains('...display.memoValues,'));
+      expect(src, contains('listEquals(cached.key, memoKey)'));
     });
 
     test('偏好经 theme 通道下发到浏览器扩展弹窗', () {
@@ -166,12 +164,13 @@ void main() {
     test('渲染器的 window.compactGlossaries 有唯一写入点', () {
       // popup.js 的 createDictionaryBlock 一直按这个全局产出紧凑释义 CSS，但在
       // BUG-2284 之前全 app 没有任何地方给它赋值（恒 undefined = 死代码）。
-      final String injection = File(
-        'lib/src/pages/implementations/popup_settings_injection.dart',
-      ).readAsStringSync();
+      final String injection = PopupDisplaySnapshot.read(
+        emptyPrefsView(),
+        const <Dictionary>[],
+      ).injectionJs;
       expect(
-        injection,
-        contains(r'window.compactGlossaries = ${prefs.compactGlossaries};'),
+        RegExp(r'window\.compactGlossaries = false;').allMatches(injection),
+        hasLength(1),
       );
       final String popup = File('assets/popup/popup.js').readAsStringSync();
       expect(

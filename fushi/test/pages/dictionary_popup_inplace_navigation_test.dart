@@ -217,7 +217,7 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int start = src.indexOf('void _pushResults()');
+      final int start = src.indexOf('void _pushResults(');
       final String fn = src.substring(start, src.indexOf('\n  }\n', start));
       expect(fn.contains('widget.restoreScrollTop ?? 0'), isTrue);
       final int incremental = fn.indexOf('window.updatePopupIncremental();');

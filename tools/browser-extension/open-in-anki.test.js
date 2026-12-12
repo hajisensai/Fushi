@@ -148,10 +148,8 @@ test('background openInAnki：server 非 2xx → ok:false、data:null（shim 据
 
 // ── 另外两个弹窗宿主：Side Panel 与嵌套弹窗 host ─────────────────────────────
 test('nested-popup-host：openInAnki 在转发白名单里（否则嵌套弹窗里的 ↗ 同样回 null）', () => {
-  const src = fs.readFileSync(path.join(__dirname, 'nested-popup-host.js'), 'utf8');
-  const m = src.match(/const allowed = new Set\(\[([\s\S]*?)\]\)/);
-  assert.ok(m, 'nested-popup-host.js 必须有 allowed 转发白名单');
-  assert.ok(/'openInAnki'/.test(m[1]), 'allowed 必须含 openInAnki');
+  const { forward } = require('./scripts/popup-bridge-fixture.js')();
+  assert.equal(forward.openInAnki, true);
 });
 
 test('side-panel：callHandler 接 openInAnki 并回三态名（不回 null）', () => {

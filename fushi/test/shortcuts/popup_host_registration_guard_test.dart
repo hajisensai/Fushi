@@ -166,12 +166,18 @@ void main() {
       final CompilationUnit unit = DartSource.file(f.path).unit;
       for (final Expression call in nodesOf<Expression>(unit)) {
         if (!_isPopupConstruction(call)) continue;
+        // WebView 在 host 上声明输入路由。层的上游仍然直接声明。
+        final Expression owner = namedArgumentOf(call, 'host') ?? call;
         sites.add((
           path: f.path,
           line: unit.lineInfo.getLocation(call.offset).lineNumber,
-          bridged: namedArgumentOf(call, 'onHostInputToken') != null,
+          bridged:
+              namedArgumentOf(owner, 'onHostInputToken') != null ||
+              (owner != call &&
+                  namedArgumentOf(owner, 'input') != null &&
+                  namedArgumentOf(owner, 'input')?.toSource() != 'null'),
           routing:
-              namedArgumentOf(call, 'shortcutRouting')?.toSource() ??
+              namedArgumentOf(owner, 'shortcutRouting')?.toSource() ??
               'DictionaryPopupShortcutRouting.webView',
         ));
       }

@@ -13,6 +13,10 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
+import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/lookup/source_lookup_strip.dart';
+import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
@@ -320,6 +324,8 @@ void main() {
                     appModel: appModel,
                     result: bigResult(),
                     entriesStore: supportedStore,
+                    advancedMiningHandoff: true,
+                    sourceStrip: SourceLookupStrip.at('語を調べる', 0),
                   );
                 }
                 return const SizedBox.shrink();
@@ -341,6 +347,26 @@ void main() {
         expect(unsupported.entriesJs, contains(gloss));
         expect(unsupported.entriesJs, contains('window.__fushiRenderToken ='));
         expect(unsupported.renderJs, contains('window.renderPopup'));
+
+        // iframe 共用同一静态段。无论词条同步还是异步到达，动作能力都随这张卡
+        // 刷新，且要在首次渲染之前写好。
+        expect(unsupported.staticRevision, supported.staticRevision);
+        void expectCaps(String script, {required bool handoffAndStrip}) {
+          final String caps = popupBridgeCapsScript(
+            OverlayPopupBridgeHost(
+              advancedMiningHandoff: handoffAndStrip,
+              sourceStrip: handoffAndStrip,
+              crossAppAudio: CrossAppAudioCapture.instance.isDesktop,
+            ),
+          );
+          expect(
+            script.indexOf(caps),
+            inInclusiveRange(0, script.indexOf('window.renderPopup') - 1),
+          );
+        }
+
+        expectCaps(unsupported.renderJs, handoffAndStrip: false);
+        expectCaps(supported.entriesJs, handoffAndStrip: true);
 
         // 对照：拦截可用的宿主（Windows WebView2）照旧走取回，地址能取回原样字节。
         expect(supported.entriesAsync, isTrue);
@@ -566,11 +592,7 @@ void main() {
       expect(after.tail, contains('.entry{color:red}'));
     });
 
-    // 审查修复：memo 命中判据是一长串 `cached.X == 现值` 比较行，删掉其中任一行都会
-    // 让对应设置「改了不生效」且不报错。下面逐字段各一条：先确认 memo 真的在命中
-    // （否则用例会因「从不命中」而假绿），再只翻这一个字段，断言 revision 必变 +
-    // 新值真的进了注入串。每个用例只动一个 memo 键字段，所以删掉它对应的比较行
-    // 就只有它会红。
+    // 先确认 memo 真的命中，再只翻一个输入，断言 revision 必变且新值真的进了注入串。
     final List<
       ({String name, void Function(MemoAppModel model) mutate, String marker})
     >
@@ -647,6 +669,11 @@ void main() {
             marker: 'window.compactGlossaries = true',
           ),
           (
+            name: 'dictionaryUnifiedStyle（词典样式统一）',
+            mutate: (MemoAppModel m) => m.dictionaryUnifiedStyleValue = false,
+            marker: 'window.__fushiDictUnifiedStyle = false',
+          ),
+          (
             name: 'popupAutoExpandDictionaries（autoExpandRows）',
             mutate: (MemoAppModel m) => m.popupAutoExpandDictionariesValue = 3,
             marker: 'window.autoExpandRows = 3',
@@ -687,6 +714,24 @@ void main() {
             ],
             marker: 'window.expandedDictionaryNames = ["ExpandedDict"]',
           ),
+          for (final String state in <String>['collapsed', 'expanded'])
+            (
+              name: '混合词典只改汉字部分的三态 $state',
+              mutate: (MemoAppModel m) => m.dictionariesValue = <Dictionary>[
+                Dictionary(
+                  name: 'Mixed',
+                  formatKey: 'yomichan',
+                  order: 0,
+                  metadata: <String, String>{
+                    kDictHasKanjiKey: 'true',
+                    kDictKanjiCollapseKey: state,
+                  },
+                ),
+              ],
+              marker: state == 'expanded'
+                  ? 'window.kanjiExpandedDictionaryNames = ["Mixed"]'
+                  : 'window.kanjiCollapsedDictionaryNames = ["Mixed"]',
+            ),
           (
             name: 'globalDictCSS',
             mutate: (MemoAppModel m) => m.globalDictCSSValue = '.g{color:blue}',
@@ -1123,8 +1168,7 @@ class MemoAppModel extends AppModel {
         : (_MemoAppModelTheme(theme, this)..onPreferencesLoaded()),
   );
 
-  // 每个可变字段恰好对应 _PopupStaticSettingsMemo 的一个比较项，供「逐字段失效」
-  // 用例只翻一个输入（这样删掉某一行比较就只有它对应的用例会红）。
+  // 可变字段供「逐字段失效」用例一次只翻一个输入。
   double appUiScaleValue = 1.0;
   double popupUiScaleFactorValue = 1.0;
   double dictionaryFontSizeValue = 16;
@@ -1141,6 +1185,7 @@ class MemoAppModel extends AppModel {
   double popupInstantScrollWheelStepValue = 0.5;
   double popupInstantScrollTouchStepValue = 0.25;
   bool compactGlossariesValue = false;
+  bool dictionaryUnifiedStyleValue = true;
   List<Dictionary> dictionariesValue = <Dictionary>[];
   Map<String, String> customDictCSSValue = <String, String>{};
   String globalDictCSSValue = '';
@@ -1152,7 +1197,6 @@ class MemoAppModel extends AppModel {
       FixedPopupDictionaryEntry(
         this,
         columns: () => popupDictionaryColumnsValue,
-        autoExpandRows: () => popupAutoExpandDictionariesValue,
       );
   // 折叠 / 展开名单读的是 lookupViewDictionaries（作品会话视图或激活配置）；
   // 62a2ac1320 起它在词典仓库未就绪时回空表，而这个替身不起 dictRepo，
@@ -1222,6 +1266,9 @@ class _MemoAppModelPrefs extends PreferencesRepository {
   double get popupWheelSpeed => _app.popupWheelSpeedValue;
 
   @override
+  int get popupAutoExpandDictionaries => _app.popupAutoExpandDictionariesValue;
+
+  @override
   bool get deduplicatePitchAccents => _app.deduplicatePitchAccentsValue;
 
   @override
@@ -1248,7 +1295,7 @@ class _MemoAppModelPrefs extends PreferencesRepository {
   bool get compactGlossaries => _app.compactGlossariesValue;
 
   @override
-  bool get dictionaryUnifiedStyle => true;
+  bool get dictionaryUnifiedStyle => _app.dictionaryUnifiedStyleValue;
 
   @override
   Map<String, String> get customDictCSS => _app.customDictCSSValue;

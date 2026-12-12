@@ -195,9 +195,10 @@ void main() {
       // 静态设置块是 memo 过的：不把映射表纳入命中判定，改完名会一直命中旧
       // memo，表现就是「改了没反应」——与 languageFingerprint 当年同一个坑。
       expect(
-        dart.contains(
-          'cached.dictionaryDisplayNames == dictionaryDisplayNames',
-        ),
+        RegExp(
+              r'memoKey\s*=\s*<Object>\[[^\]]*\bdictionaryDisplayNames,',
+            ).hasMatch(dart) &&
+            dart.contains('listEquals(cached.key, memoKey)'),
         isTrue,
         reason: '映射表必须进 memo 判定，否则改名不生效',
       );

@@ -46,7 +46,7 @@ void main() {
         '_onJsMessage routes overwriteTargetNoteId / updateEntry to handlers',
         () {
           expect(
-            src.contains("case 'overwriteTargetNoteId':"),
+            src.contains('case PopupBridge.overwriteTargetNoteId:'),
             isTrue,
             reason: '_onJsMessage 必须有覆写目标探测分支（否则已存在卡永不进 ✓↩）',
           );
@@ -56,7 +56,7 @@ void main() {
             reason: '覆写目标探测走独立 deferred 处理器',
           );
           expect(
-            src.contains("case 'updateEntry':"),
+            src.contains('case PopupBridge.updateEntry:'),
             isTrue,
             reason: '_onJsMessage 必须有覆写执行分支（否则点 ✓↩ 覆写静默失败）',
           );

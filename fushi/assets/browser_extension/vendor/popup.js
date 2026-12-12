@@ -119,6 +119,22 @@ function __fushiWheelScroller(e){
     return null;
 }
 
+// 宿主按处理器名声明能力。旧宿主完全没有清单，保留原调用路径；有清单时只认
+// 显式的 true。复用同一 WebView 时回调可能变化，建按钮和真正派发时都读当前清单。
+// 只包本脚本的调用，避免改写平台桥或干扰原生桥锁、扩展的来源校验。
+function fushiHasBridge(name) {
+    const caps = window.__fushiBridgeCaps;
+    return caps === undefined || (caps !== null &&
+        Object.prototype.hasOwnProperty.call(caps, name) && caps[name] === true);
+}
+
+const __fushiPopupBridge = {
+    callHandler(name, ...args) {
+        if (!fushiHasBridge(name)) return Promise.resolve(null);
+        return window.flutter_inappwebview.callHandler(name, ...args);
+    },
+};
+
 /* TODO-1392 观测性根治：查词弹窗 JS 渲染路径（renderPopup / __fushiContainer 等）抛异常，
    此前 caught 的只 console.error → onConsoleMessage → debugPrint（不进错误日志），uncaught
    更彻底静默（本文件此前无 window.onerror）。BUG-706 那类 __fushiRoot 命名冲突致 renderPopup
@@ -132,7 +148,7 @@ window.__fushiReportJsError = function(source, message, stack) {
     try {
         var bridge = window.flutter_inappwebview;
         if (bridge && typeof bridge.callHandler === 'function') {
-            bridge.callHandler('reportJsError', {
+            __fushiPopupBridge.callHandler('reportJsError', {
                 source: String(source == null ? 'unknown' : source),
                 message: String(message == null ? '' : message),
                 stack: String(stack == null ? '' : stack)
@@ -453,7 +469,9 @@ function fetchSrsTermStatusSingle(bridge, term) {
 
 function fetchSrsTermStatusBatched(bridge, expression, reading) {
     const term = { expression: expression || '', reading: reading || '' };
-    if (srsStatusBatchUnsupported) return fetchSrsTermStatusSingle(bridge, term);
+    if (srsStatusBatchUnsupported || !fushiHasBridge('srsTermStatusBatch')) {
+        return fetchSrsTermStatusSingle(bridge, term);
+    }
     return new Promise((resolve, reject) => {
         srsStatusBatchQueue.push({ bridge, term, resolve, reject });
         if (srsStatusBatchScheduled) return;
@@ -484,7 +502,7 @@ function settleSrsStatusSingles(items) {
 }
 
 async function runSrsStatusBatch(items) {
-    if (items.length === 1 || srsStatusBatchUnsupported) {
+    if ((items.length === 1 && fushiHasBridge('srsTermStatus')) || srsStatusBatchUnsupported) {
         settleSrsStatusSingles(items);
         return;
     }
@@ -499,7 +517,7 @@ async function runSrsStatusBatch(items) {
     const statuses = reply && typeof reply === 'object' && Array.isArray(reply.statuses) &&
         reply.statuses.length === items.length ? reply.statuses : null;
     if (!statuses) {
-        srsStatusBatchUnsupported = true;
+        srsStatusBatchUnsupported = fushiHasBridge('srsTermStatus');
         settleSrsStatusSingles(items);
         return;
     }
@@ -510,13 +528,15 @@ async function runSrsStatusBatch(items) {
 // SrsMiningAnkiRepository.openWordInAnki 打开的就是这个词的复习笔记——徽标与 ↗ 是同一个
 // 入口（徽标可见时 CSS 藏掉 ↗，见 popup.css `.open-anki-srs-owned`）。
 function srsBadgeOwnsOpenWord() {
-    return window.__fushiSrsMiningTarget === true;
+    return window.__fushiSrsMiningTarget === true && fushiHasBridge('openInAnki');
 }
 
 function createSrsStatusBadge(expression, reading) {
     if (window.__fushiSrsEnabled === false) return null;
-    const bridge = window.flutter_inappwebview;
-    if (!bridge || typeof bridge.callHandler !== 'function') return null;
+    if (!fushiHasBridge('srsTermStatus') && !fushiHasBridge('srsTermStatusBatch')) return null;
+    if (!srsBadgeOwnsOpenWord() && !fushiHasBridge('srsOpenCard')) return null;
+    if (typeof window.flutter_inappwebview?.callHandler !== 'function') return null;
+    const bridge = __fushiPopupBridge;
     const badge = el('button', {
         className: 'inline-action-button srs-status-badge srs-status-hidden',
         type: 'button',
@@ -548,9 +568,10 @@ function createSrsStatusBadge(expression, reading) {
         },
     });
     setButtonIcon(badge, 'openInAnki');
-    // 单条刷新（制卡 / 改卡后）走单条桥，立即发出、不等批次。
-    const fetchStatus = () => fetchSrsTermStatusSingle(
-        bridge, { expression: expression || '', reading: reading || '' });
+    // 单条刷新（制卡 / 改卡后）优先走单条桥；只实现批量桥的宿主仍能刷新。
+    const fetchStatus = () => fushiHasBridge('srsTermStatus')
+        ? fetchSrsTermStatusSingle(bridge, { expression: expression || '', reading: reading || '' })
+        : fetchSrsTermStatusBatched(bridge, expression, reading);
     badge.__fushiRefreshSrsStatus = async () => {
         try {
             invalidateEntryStateCheck(badge);
@@ -746,7 +767,7 @@ function reportMineFailure(button, result) {
         return;
     }
     try {
-        const pending = window.flutter_inappwebview.callHandler('mineFailureUnseen', {
+        const pending = __fushiPopupBridge.callHandler('mineFailureUnseen', {
             message,
             duplicate: !!(result && result.duplicate === true),
         });
@@ -772,7 +793,7 @@ function rememberLatestMined(expression, reading, noteId, slot) {
 // True when [expression]/[reading] is the single most-recently-mined word whose
 // card can still be overwritten in place (a real note id is held for it).
 function isLatestEditable(expression, reading, slot) {
-    return lastMinedNoteId !== null &&
+    return fushiHasBridge('updateEntry') && lastMinedNoteId !== null &&
         lastMinedEntryKey === mineEntryKey(expression, reading, slot);
 }
 
@@ -833,7 +854,7 @@ function refreshClearDraftButton(button) {
 // 返回当前镜像总数（不漂移）。
 async function setSentenceContextOnHost() {
     try {
-        const reply = await window.flutter_inappwebview.callHandler(
+        const reply = await __fushiPopupBridge.callHandler(
             'setSentenceContext', { prev: sentenceCtxPrev, next: sentenceCtxNext });
         const n = (typeof reply === 'number' && Number.isFinite(reply)) ? reply : 0;
         return n >= 0 ? n : 0;
@@ -846,7 +867,7 @@ async function setSentenceContextOnHost() {
 // 清空宿主草稿（回到只制当前句），回传清空后的句数（恒 0）。
 async function clearSentenceDraftOnHost() {
     try {
-        const reply = await window.flutter_inappwebview.callHandler('clearSentenceDraft');
+        const reply = await __fushiPopupBridge.callHandler('clearSentenceDraft');
         const n = (typeof reply === 'number' && Number.isFinite(reply)) ? reply : 0;
         return n >= 0 ? n : 0;
     } catch (e) {
@@ -1247,7 +1268,7 @@ function getLanguageFromText(text, language) {
 }
 
 function openExternalLink(url) {
-    window.flutter_inappwebview.callHandler('openLink', url);
+    __fushiPopupBridge.callHandler('openLink', url);
 }
 
 /* 词形变化标签的语法说明浮层。**WebView 弹窗只有这一套呈现**：
@@ -3198,7 +3219,7 @@ async function mineEntry(expression, reading, frequencies, pitches, rules, match
     const payload = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
     if (allowDuplicate === true) payload.allowDuplicate = 'true';
-    return await window.flutter_inappwebview.callHandler('mineEntry', payload);
+    return await __fushiPopupBridge.callHandler('mineEntry', payload);
 }
 
 // TODO-270 D: overwrite an EXISTING card ([noteId]) in place with freshly-built
@@ -3208,7 +3229,7 @@ async function mineEntry(expression, reading, frequencies, pitches, rules, match
 async function updateEntry(noteId, expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
-    return await window.flutter_inappwebview.callHandler('updateEntry', { noteId, fields });
+    return await __fushiPopupBridge.callHandler('updateEntry', { noteId, fields });
 }
 
 // TODO-1007/1008: clicking ✓ (the card already exists) hands the FULL mine
@@ -3224,7 +3245,7 @@ async function updateEntry(noteId, expression, reading, frequencies, pitches, ru
 async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
-    return await window.flutter_inappwebview.callHandler(
+    return await __fushiPopupBridge.callHandler(
         'minedCardAction', fields, { openChooser: openChooser === true });
 }
 
@@ -3233,7 +3254,7 @@ async function minedCardAction(expression, reading, frequencies, pitches, rules,
 async function queueOverwrite(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
-    return await window.flutter_inappwebview.callHandler('queueOverwrite', fields);
+    return await __fushiPopupBridge.callHandler('queueOverwrite', fields);
 }
 
 // BUG-1064 —— app 外表面的「卡片已在 Anki 中」操作面板（IN-PAGE 版）。
@@ -3351,7 +3372,7 @@ function bindMinedCardManageTriggers(button, openManage) {
 // 宿主是否自带原生（Flutter）动作对话框。未注入 = 没有（扩展、以及任何还没接线的
 // 表面）→ 走页内面板，绝不静默。
 function hasNativeMinedCardAction() {
-    return window.__fushiMinedCardActionNative === true;
+    return window.__fushiMinedCardActionNative === true && fushiHasBridge('minedCardAction');
 }
 
 // 反查 Anki 里这个词的全部命中卡。永不抛：桥抛了就当没有命中，调用方按「卡已不在」
@@ -3369,7 +3390,7 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
         const args = { expression, reading, openChooser: openChooser === true };
         // 制卡方案按钮（拍板台 b1JDe8McbS）：按方案的卡组 / 笔记类型 / 第一字段反查。
         if (overrides && typeof overrides === 'object') args.overrides = overrides;
-        const reply = await window.flutter_inappwebview.callHandler('findMinedMatches', args);
+        const reply = await __fushiPopupBridge.callHandler('findMinedMatches', args);
         if (reply && !Array.isArray(reply) && reply.mineNew === true) return MINED_TAP_MINE_NEW;
         if (!Array.isArray(reply)) return null;
         return reply
@@ -3388,7 +3409,7 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
 // 失败时面板就地显示提示而不是假装成功。
 async function openMinedNoteInAnki(noteId) {
     try {
-        return await window.flutter_inappwebview.callHandler('openMinedNote', { noteId }) === true;
+        return await __fushiPopupBridge.callHandler('openMinedNote', { noteId }) === true;
     } catch (_) {
         return false;
     }
@@ -3499,8 +3520,8 @@ function showMinedCardActionPanel(matches, options) {
             });
             buttons.push(viewBtn);
             buttons.push(overwriteBtn);
-            rowButtons.appendChild(overwriteBtn);
-            rowButtons.appendChild(viewBtn);
+            if (fushiHasBridge('updateEntry')) rowButtons.appendChild(overwriteBtn);
+            if (fushiHasBridge('openMinedNote')) rowButtons.appendChild(viewBtn);
             row.appendChild(rowButtons);
             list.appendChild(row);
         });
@@ -3574,7 +3595,7 @@ function crossAppAudioAvailable() {
     if (window.__fushiCrossAppAudioHost !== true) return Promise.resolve(false);
     if (!__fushiCrossAppAudioProbe) {
         __fushiCrossAppAudioProbe = Promise.resolve()
-            .then(() => window.flutter_inappwebview.callHandler('crossAppAudioAvailable'))
+            .then(() => __fushiPopupBridge.callHandler('crossAppAudioAvailable'))
             .then((ok) => ok === true)
             .catch((err) => {
                 // 探测失败（桥没注册 / 宿主抛错）按「没录到」处理，但原因要留痕。
@@ -3933,7 +3954,7 @@ function openCrossAppAudioPanel(idx) {
     cancelBtn.focus();
 
     Promise.resolve()
-        .then(() => window.flutter_inappwebview.callHandler('crossAppAudioPreview'))
+        .then(() => __fushiPopupBridge.callHandler('crossAppAudioPreview'))
         .catch(() => null)
         .then((preview) => {
             if (settled) return;
@@ -4194,7 +4215,7 @@ function inlineHintDurationMs(message) {
 async function openWordInAnki(button, expression, reading) {
     let outcome = null;
     try {
-        outcome = await window.flutter_inappwebview.callHandler(
+        outcome = await __fushiPopupBridge.callHandler(
             'openInAnki', { expression, reading });
     } catch (e) {
         // 桥本身抛（宿主已重载/未注册）→ 与 failed 同待遇，绝不静默。
@@ -4226,7 +4247,7 @@ async function runInPageMinedCardAction(
         // 用户只看到「已存在」，根本没有加重复卡的机会（反馈 _3tWQR6J2G）。
         let stillMined = false;
         try {
-            stillMined = await window.flutter_inappwebview.callHandler(
+            stillMined = await __fushiPopupBridge.callHandler(
                 'duplicateCheck', miningOverrides && typeof miningOverrides === 'object'
                     ? { expression, reading, overrides: miningOverrides }
                     : { expression, reading }) === true;
@@ -4520,6 +4541,7 @@ let __fushiBridgeLockPromise = null;
 // 这里不判「自己是不是顶层 frame」：Windows app 外查词宿主把本页放在一个同源子 frame
 // 里、由宿主页代为锁定；该拒的子 frame 请求由各平台的桥脚本自己拒。
 function fushiLockBridge() {
+    // 原生安全握手独立于业务能力表，只有原生桥的确认值才能放行。
     if (__fushiBridgeLockPromise) return __fushiBridgeLockPromise;
     __fushiBridgeLockPromise = (async () => {
         const bridge = window.flutter_inappwebview;
@@ -5020,10 +5042,10 @@ function __dictSandboxHandleMessage(frame, data) {
         const text = `${data.text || ''}`.slice(0, 64);
         if (!text) return;
         if (window.__hasChildPopup) {
-            bridge.callHandler('tapOutside');
+            __fushiPopupBridge.callHandler('tapOutside');
             return;
         }
-        bridge.callHandler('textSelected', text, rect);
+        __fushiPopupBridge.callHandler('textSelected', text, rect);
         return;
     }
 
@@ -5036,7 +5058,7 @@ function __dictSandboxHandleMessage(frame, data) {
     if (isDangerousDictUrl(href)) return;
     const query = `${data.text || ''}`.trim().slice(0, 128);
     if (!query) return;
-    bridge.callHandler('onLinkClick', query, rect);
+    __fushiPopupBridge.callHandler('onLinkClick', query, rect);
 }
 
 // 外链 <script src> 的源码由父页面经桥取回、内联进 srcdoc（沙箱里没有桥）。
@@ -5430,7 +5452,7 @@ function renderStructuredContent(parent, node, language = null, dictName = null,
                     ? new URLSearchParams(node.href.substring(node.href.indexOf('?'))).get('query') || linkVisibleBaseText(element)
                     : linkVisibleBaseText(element);
                 const rect = element.getBoundingClientRect();
-                window.flutter_inappwebview.callHandler('onLinkClick', query, {
+                __fushiPopupBridge.callHandler('onLinkClick', query, {
                     x: rect.left,
                     y: rect.top,
                     width: rect.width,
@@ -6086,7 +6108,7 @@ function createGlossarySectionWrapper(entry) {
 // request：wordAudioRequestOf(entry) 构造的单词音频请求，原样交给宿主。
 async function fetchAudioUrl(request) {
     try {
-        return await window.flutter_inappwebview.callHandler('resolveWordAudio', request);
+        return await __fushiPopupBridge.callHandler('resolveWordAudio', request);
     } catch {
         return null;
     }
@@ -6129,8 +6151,9 @@ function playWordAudio(audioUrl) {
         if (window.__fushiWordAudio) {
             try { window.__fushiWordAudio.pause(); } catch (_) { /* no-op */ }
         }
-        if (window.__fushiWordAudioViaHost === true && window.flutter_inappwebview) {
-            return Promise.resolve(window.flutter_inappwebview.callHandler(
+        if (window.__fushiWordAudioViaHost === true && window.flutter_inappwebview &&
+            fushiHasBridge('playWordAudioNative')) {
+            return Promise.resolve(__fushiPopupBridge.callHandler(
                 'playWordAudioNative', audioUrl)).then((r) => {
                 if (r === true) {
                     window.__fushiWordAudioLastError = '';
@@ -6321,7 +6344,7 @@ function createAudioButton(entry, entryIndex) {
         }
     });
     setButtonIcon(button, 'audio');
-    bindAudioSourceMenuTriggers(button, request);
+    if (fushiHasBridge('listWordAudioSources')) bindAudioSourceMenuTriggers(button, request);
     return button;
 }
 
@@ -6351,7 +6374,7 @@ function bindAudioSourceMenuTriggers(button, request) {
 async function fetchAudioSourceChoices(request) {
     let list = null;
     try {
-        list = await window.flutter_inappwebview.callHandler('listWordAudioSources', request);
+        list = await __fushiPopupBridge.callHandler('listWordAudioSources', request);
     } catch (_) {
         list = null;
     }
@@ -6852,6 +6875,7 @@ function createFavoriteButton(expression, reading, entryIndex) {
     const button = el('button', {
         className: 'inline-action-button favorite-button',
         onclick: async () => {
+            if (!fushiHasBridge('favoriteEntry')) return;
             invalidateEntryStateCheck(button);
             button.disabled = true;
             try {
@@ -6862,7 +6886,7 @@ function createFavoriteButton(expression, reading, entryIndex) {
                     // 释义快照只是展示用，渲染失败不能挡住收藏本身。
                     console.error('favorite button: glossary snapshot failed', e);
                 }
-                const nowFav = await window.flutter_inappwebview.callHandler(
+                const nowFav = await __fushiPopupBridge.callHandler(
                     'favoriteEntry', { expression, reading, glossary });
                 setButtonIcon(button, nowFav ? 'favorited' : 'favorite');
                 button.classList.toggle('favorited', !!nowFav);
@@ -6875,11 +6899,12 @@ function createFavoriteButton(expression, reading, entryIndex) {
         }
     });
     setButtonIcon(button, 'favorite');
+    if (!fushiHasBridge('favoriteCheck')) return button;
     // 初始状态：接近可见时查询是否已收藏，避免不可见词条挤占首屏渲染。
     scheduleEntryStateCheck(
         button,
         `favorite\u0000${mineEntryKey(expression, reading)}`,
-        () => window.flutter_inappwebview.callHandler(
+        () => __fushiPopupBridge.callHandler(
             'favoriteCheck', { expression, reading }),
         (isFav) => {
             setButtonIcon(button, isFav ? 'favorited' : 'favorite');
@@ -7001,7 +7026,7 @@ function createEntryHeader(entry, idx) {
         const anchorEl = hit ? hit.anchorEl : expressionSpan;
         const term = hit ? hit.term : expression;
         const rect = anchorEl.getBoundingClientRect();
-        window.flutter_inappwebview.callHandler('onLinkClick', term, {
+        __fushiPopupBridge.callHandler('onLinkClick', term, {
             x: rect.left,
             y: rect.top,
             width: rect.width,
@@ -7039,13 +7064,15 @@ function createEntryHeader(entry, idx) {
     // window.sentenceDraftEnabled / window.sentenceContextPreviewEnabled 一致——由宿主
     // 声明能力，JS 侧只读不猜。注入点见 popup_settings_injection.dart（in-app 弹窗与
     // app 外全局查词窗共用同一段 head，故两类表面同时生效）。
-    const miningEnabled = window.__fushiMiningEnabled !== false;
+    const miningEnabled = window.__fushiMiningEnabled !== false && fushiHasBridge('mineEntry');
     
-    if (window.audioSources?.length) {
+    if (window.audioSources?.length && fushiHasBridge('resolveWordAudio')) {
         addHeaderSlot('audio', createAudioButton(entry, idx));
     }
 
-    addHeaderSlot('favorite', createFavoriteButton(expression, reading, idx));
+    if (fushiHasBridge('favoriteEntry')) {
+        addHeaderSlot('favorite', createFavoriteButton(expression, reading, idx));
+    }
 
     // Fushi 复习词状态（复习模块关着时为 null，既不渲染也不发桥调用）。
     const srsBadge = createSrsStatusBadge(expression, reading);
@@ -7242,6 +7269,7 @@ function createEntryHeader(entry, idx) {
                 // in finally — it is the ONLY thing that disables the button, never a
                 // permanent lock (BUG-077).
                 if (mineButton.dataset.mining === '1') return;
+                if (!fushiHasBridge('mineEntry')) return;
                 // 宿主自己持有制卡队列（浏览器扩展）：排队中就是排队中，它的队列会如实回答。
                 if (hostOwnsQueue() && isEntryQueued()) {
                     setMineState(mineButton.dataset.mined === '1');
@@ -7266,7 +7294,7 @@ function createEntryHeader(entry, idx) {
                         queuedLocally = true;
                         queuedToken = token;
                         setMineState(false);
-                        const reply = await window.flutter_inappwebview.callHandler(
+                        const reply = await __fushiPopupBridge.callHandler(
                             'retryQueuedMine', token);
                         // 结局可能已先于这份回包推到并认领过（queuedToken 已变）：那就不动。
                         if (!(reply && reply.accepted === true) &&
@@ -7287,7 +7315,7 @@ function createEntryHeader(entry, idx) {
                             showInlineHint(mineButton, window.i18nMineStillQueued || '还在写入 Anki，稍后再试');
                             return;
                         }
-                        const landed = await window.flutter_inappwebview.callHandler(
+                        const landed = await __fushiPopupBridge.callHandler(
                             'duplicateCheck', dupArgs);
                         if (landed !== true) {
                             const reply = await queueOverwrite(
@@ -7394,7 +7422,7 @@ function createEntryHeader(entry, idx) {
                                 if (action.result.message) {
                                     reportMineFailure(mineButton, action.result);
                                 }
-                                const stillMined = await window.flutter_inappwebview.callHandler('duplicateCheck', dupArgs);
+                                const stillMined = await __fushiPopupBridge.callHandler('duplicateCheck', dupArgs);
                                 setMineState(stillMined);
                                 return;
                             }
@@ -7431,7 +7459,7 @@ function createEntryHeader(entry, idx) {
                     window.resetSelectedDictionariesForEntry(idx);
                     const refreshFromAnki = async () => {
                         // Re-detect from Anki so the post-mine state is the real one.
-                        const wasAdded = await window.flutter_inappwebview.callHandler('duplicateCheck', dupArgs);
+                        const wasAdded = await __fushiPopupBridge.callHandler('duplicateCheck', dupArgs);
                         setMineState(wasAdded);
                     };
 
@@ -7551,7 +7579,7 @@ function createEntryHeader(entry, idx) {
                 // 先作废在途的 lazy 探测：它问得比这次早，答案更旧，settle 后不得再
                 // 覆盖我们刚拿到的真值（applyIfCurrent 靠的就是这个 version）。
                 invalidateEntryStateCheck(mineButton);
-                const isMined = await window.flutter_inappwebview.callHandler(
+                const isMined = await __fushiPopupBridge.callHandler(
                     'duplicateCheck', dupArgs);
                 setMineState(isMined === true);
             } catch (e) {
@@ -7601,6 +7629,7 @@ function createEntryHeader(entry, idx) {
             setMineState(outcome === 'duplicate');
             // 宿主还留着画面与句音：+ 成了「重试」，提示里跟着说一句。
             const retryable = outcome === 'failed' && settlement.retryable === true &&
+                fushiHasBridge('retryQueuedMine') &&
                 typeof token === 'number';
             if (retryable) retryToken = token;
             let message = typeof settlement.message === 'string' ? settlement.message : '';
@@ -7613,10 +7642,11 @@ function createEntryHeader(entry, idx) {
             }
             return true;
         };
+        if (!fushiHasBridge('duplicateCheck')) return mineButton;
         scheduleEntryStateCheck(
             mineButton,
             `duplicate\u0000${mineEntryKey(expression, reading, slot)}`,
-            () => window.flutter_inappwebview.callHandler(
+            () => __fushiPopupBridge.callHandler(
                 'duplicateCheck', dupArgs),
             async (isDuplicate) => {
                 const stateEpoch = entryStateCheckEpoch;
@@ -7627,9 +7657,10 @@ function createEntryHeader(entry, idx) {
                 setMineState(isDuplicate);
                 // 「覆写范围 = 全部」的覆写目标反查只按一键「+」的口径问（宿主
                 // findOverwriteTargetNoteId 没有方案维度）：方案按钮不把别处的卡提成「最新可改」。
-                if (!scheme && isDuplicate && !isLatestEditable(expression, reading)) {
+                if (!scheme && isDuplicate && !isLatestEditable(expression, reading) &&
+                    fushiHasBridge('updateEntry') && fushiHasBridge('overwriteTargetNoteId')) {
                     try {
-                        const noteId = await window.flutter_inappwebview.callHandler(
+                        const noteId = await __fushiPopupBridge.callHandler(
                             'overwriteTargetNoteId', { expression, reading });
                         if (stateEpoch !== entryStateCheckEpoch ||
                             stateVersion !== (mineButton.__fushiEntryStateVersion || 0) ||
@@ -7666,7 +7697,7 @@ function createEntryHeader(entry, idx) {
         }
     }
 
-    if (miningEnabled) {
+    if (miningEnabled && fushiHasBridge('openInAnki')) {
         if (srsBadge !== null && srsBadgeOwnsOpenWord()) {
             openAnkiButton.classList.add('open-anki-srs-owned');
         }
@@ -7677,7 +7708,7 @@ function createEntryHeader(entry, idx) {
     // setSentenceContext）渲染「上 N 句 / 下 N 句」上下文选择器。选「上 N」「下 N」把当前
     // 句前/后 N 句作上下文整体设进宿主草稿；紧挨的「×」清空回到只制当前句。不碰 mineEntry
     // 字段契约——只发上下文信号。
-    if (window.sentenceDraftEnabled) {
+    if (window.sentenceDraftEnabled && fushiHasBridge('setSentenceContext') && fushiHasBridge('mineEntry')) {
         const picker = buildSentenceContextPicker();
         refreshSentenceContextPicker(picker);
         const contextNodes = [picker];
@@ -7703,7 +7734,7 @@ function createEntryHeader(entry, idx) {
         });
         setButtonIcon(clearButton, 'close');
         refreshClearDraftButton(clearButton);
-        contextNodes.push(clearButton);
+        if (fushiHasBridge('clearSentenceDraft')) contextNodes.push(clearButton);
         addHeaderSlot('context', ...contextNodes);
     }
 
@@ -7722,7 +7753,8 @@ function createEntryHeader(entry, idx) {
     // 查词卡（电脑端覆盖窗 / Android 查词窗）在「+」旁给「调整句子音频」。宿主不注入
     // __fushiCrossAppAudioHost（app 内表面 / 浏览器扩展）时不建、不发探测；建了也要等探测
     // 确认这次查词录到了声音才露出。确认制卡回点的是同一颗「+」，所以「+」不渲染时它也不渲染。
-    if (miningEnabled && window.__fushiCrossAppAudioHost === true) {
+    if (miningEnabled && window.__fushiCrossAppAudioHost === true &&
+        fushiHasBridge('crossAppAudioAvailable') && fushiHasBridge('crossAppAudioPreview')) {
         addHeaderSlot('crossAppAudio', buildCrossAppAudioButton());
     }
     // 反馈 uEnwXmBIR0：应用外查词卡（宿主注入 __fushiPreMineSentenceEdit）给「编辑例句后
@@ -7731,8 +7763,9 @@ function createEntryHeader(entry, idx) {
         buttonsContainer.appendChild(buildSentenceEditButton());
     }
 
-    const advancedMining = window.advancedMiningEnabled === true;
-    if (miningEnabled && (advancedMining || window.sentenceContextPreviewEnabled)) {
+    const advancedMining = window.advancedMiningEnabled === true && fushiHasBridge('openAdvancedMining');
+    const contextPreview = window.sentenceContextPreviewEnabled && fushiHasBridge('openSentenceContextModal');
+    if (miningEnabled && (advancedMining || contextPreview)) {
         const adjustBtn = el('button', {
             className: 'inline-action-button ctx-adjust-button',
             // BUG-3210：确认制卡走 fushiPopupMineEntryByIndex 回点「+」，那条路没有
@@ -7761,11 +7794,11 @@ function createEntryHeader(entry, idx) {
                 // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
                 // 同样只由 wordAudioRequestOf 构造（BUG-5946）。
                 if (advancedMining) {
-                    window.flutter_inappwebview.callHandler(
+                    __fushiPopupBridge.callHandler(
                         'openAdvancedMining',
                         { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestOf(entry) });
                 } else {
-                    window.flutter_inappwebview.callHandler(
+                    __fushiPopupBridge.callHandler(
                         'openSentenceContextModal',
                         { entryIndex: idx, matched: matched });
                 }
@@ -7805,6 +7838,7 @@ function __fushiPopupEntryActionButton(selector) {
 // 名字保留 MineFirstEntry：Dart（dictionary_popup_webview / gal 浮窗宿主）按名调用。
 // 同步返回（不是 async）：滚轮监听要在同一帧里按「是否真的执行了」决定吞不吞这一格。
 window.fushiPopupMineFirstEntry = function() {
+    if (!fushiHasBridge('mineEntry')) return false;
     const mineButton = __fushiPopupEntryActionButton('.mine-button');
     if (!mineButton || mineButton.disabled) {
         return false;
@@ -7820,6 +7854,7 @@ window.fushiPopupMineFirstEntry = function() {
 // 词条）的发音。与 fushiPopupMineFirstEntry 同模板、同一套词条选择：点既有按钮复用其
 // 全部音源解析/回退/提示逻辑，绝不另起第二条音频桥。
 window.fushiPopupPlayFirstAudio = function() {
+    if (!fushiHasBridge('resolveWordAudio')) return false;
     const audioButton = __fushiPopupEntryActionButton('.audio-button');
     if (!audioButton || audioButton.disabled) {
         return false;
@@ -7954,6 +7989,7 @@ try {
 // DOM 序，与打开对话框时的 entryIndex 同源）的制卡按钮，复用其全部制卡/查重/覆写逻辑。
 // [miningOverrides]（可选）：这一笔制卡的覆盖项（「调整句子音频」面板），只随这一次回点交给「+」。
 window.fushiPopupMineEntryByIndex = function(idx, miningOverrides) {
+    if (!fushiHasBridge('mineEntry')) return false;
     const root = __fushiRootNode();
     const first = root && root.querySelector('.entry');
     const container = first && first.parentNode;
@@ -9551,7 +9587,7 @@ function createKanjiCard(kanji) {
         if (__fushiClickEndsTextSelection(e)) return;
         // 宿主按客户区坐标锚嵌套弹窗（BUG-4753：旧 WebKit 的元素框要先换回客户区）。
         const rect = __fushiClientRect(charEl);
-        window.flutter_inappwebview.callHandler('onLinkClick', kanji.character, {
+        __fushiPopupBridge.callHandler('onLinkClick', kanji.character, {
             x: rect.left,
             y: rect.top,
             width: rect.width,
@@ -9747,7 +9783,7 @@ function _reportPopupHeight() {
     // 复报一次，否则宿主拿的是 masonry 前的旧高度、弹窗底部会留空白。只报高度、不触发
     // relayout，避免 _firePopupRendered→relayout→report→relayout 的死循环。
     try {
-        window.flutter_inappwebview.callHandler('popupRendered',
+        __fushiPopupBridge.callHandler('popupRendered',
             __fushiReportedContentHeight(),
             window.__fushiRenderToken || 0,
             window.innerHeight || document.documentElement.clientHeight || 0);
@@ -9801,6 +9837,7 @@ window.__fushiSetVisibleViewportHeight = function(height){
     if (window.__fushiVisibleViewportHeightPx != null) __fushiObserveContentResize();
 };
 function __fushiObserveContentResize(){
+    if (!fushiHasBridge('popupContentResized')) return;
     if (__fushiContentResizeObserver || typeof ResizeObserver !== 'function') return;
     if (!window.flutter_inappwebview || typeof window.flutter_inappwebview.callHandler !== 'function') return;
     var target = __fushiContainer() || document.body;
@@ -9813,7 +9850,7 @@ function __fushiObserveContentResize(){
             if (Math.abs(h - __fushiLastContentResizeReport) < 1) return;
             __fushiLastContentResizeReport = h;
             try {
-                window.flutter_inappwebview.callHandler('popupContentResized', h,
+                __fushiPopupBridge.callHandler('popupContentResized', h,
                     window.innerHeight || document.documentElement.clientHeight || 0);
             } catch (_) { /* 复报失败只是少一次伸缩，绝不阻断弹窗 */ }
         });
@@ -10683,6 +10720,7 @@ const FUSHI_SOURCE_STRIP_ID = 'fushi-source-strip';
 var __fushiSourceStripLastHover = -1;
 
 function __fushiSourceStripLookup(strip, index) {
+    if (!fushiHasBridge('sourceStripLookup')) return;
     // 即时反馈：先只框住被点的那个字；宿主查完重渲时换成引擎命中的整词跨度。
     strip.querySelectorAll('.fushi-source-strip-char.fushi-dict-highlight')
         .forEach((n) => n.classList.remove('fushi-dict-highlight'));
@@ -10690,7 +10728,7 @@ function __fushiSourceStripLookup(strip, index) {
     if (hit) hit.classList.add('fushi-dict-highlight');
     const bridge = window.flutter_inappwebview;
     if (bridge && typeof bridge.callHandler === 'function') {
-        bridge.callHandler('sourceStripLookup', index);
+        __fushiPopupBridge.callHandler('sourceStripLookup', index);
     }
 }
 
@@ -11211,7 +11249,7 @@ window.updatePopupIncremental = function() {
     // 增量追加了新的词典方框，重排 masonry 并观察新卡片。
     window.fushiRelayoutDictionaries();
 
-    window.flutter_inappwebview.callHandler('popupRendered',
+    __fushiPopupBridge.callHandler('popupRendered',
         __fushiReportedContentHeight(),
         window.__fushiRenderToken || 0,
         window.innerHeight || document.documentElement.clientHeight || 0);
@@ -11898,7 +11936,7 @@ function handleGlossaryAnchorClick(event, anchor) {
     const query = linkVisibleBaseText(anchor);
     if (!query) return;
     const rect = anchor.getBoundingClientRect();
-    window.flutter_inappwebview.callHandler('onLinkClick', query, {
+    __fushiPopupBridge.callHandler('onLinkClick', query, {
         x: rect.left,
         y: rect.top,
         width: rect.width,
@@ -11965,9 +12003,10 @@ function __fushiPopupClick(e) {
         // 与点卡片留白/背景同语义——否则点父窗正文只选词、子窗永远关不掉（用户原始
         // 症状）。叶子层（__hasChildPopup falsy）仍选词，TODO-859 不回归。
         if (window.__hasChildPopup) {
-            window.flutter_inappwebview.callHandler('tapOutside');
+            __fushiPopupBridge.callHandler('tapOutside');
             return;
         }
+        if (!fushiHasBridge('textSelected')) return;
         window.fushiSelection?.selectText(e.clientX, e.clientY, FUSHI_POPUP_SCAN_TEXT_MAX_LEN);
         return;
     }
@@ -11992,11 +12031,11 @@ function __fushiPopupClick(e) {
         // 窗（卡片占父弹窗绝大面积）。叶子层 __hasChildPopup falsy → 仍裸 return 保持
         // 859 不回归。点文字本体走上面 .glossary-content 选词分支，不经这里。
         if (window.__hasChildPopup) {
-            window.flutter_inappwebview.callHandler('tapOutside');
+            __fushiPopupBridge.callHandler('tapOutside');
         }
         return;
     }
-    window.flutter_inappwebview.callHandler('tapOutside');
+    __fushiPopupBridge.callHandler('tapOutside');
 }
 
 // BUG-5485：弹窗内嵌套取词交给宿主的文本上限，不是扫描窗口（窗口由引擎按「扫描长度」设置切）。
@@ -12024,7 +12063,7 @@ function __fushiPopupScanAt(x, y) {
     var dx = x - _popupShiftLastX, dy = y - _popupShiftLastY;
     if (dx * dx + dy * dy < 64) return;
     _popupShiftLastX = x; _popupShiftLastY = y;
-    if (window.fushiSelection) {
+    if (window.fushiSelection && fushiHasBridge('textSelected')) {
         window.fushiSelection.selectText(x, y, FUSHI_POPUP_SCAN_TEXT_MAX_LEN);
     }
 }

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
@@ -212,7 +213,8 @@ Future<void> _search(WidgetTester tester, String term) async {
 /// 结果区那一个 WebView（浮层各层没有「顶部下拉清空」回调，只有结果区接）。
 DictionaryPopupWebView _resultWebView(WidgetTester tester) {
   final Finder finder = find.byWidgetPredicate(
-    (Widget w) => w is DictionaryPopupWebView && w.onTopPullReleased != null,
+    (Widget w) =>
+        w is DictionaryPopupWebView && w.host.layout?.onTopPullReleased != null,
   );
   expect(finder, findsOneWidget);
   return tester.widget<DictionaryPopupWebView>(finder);
@@ -246,13 +248,13 @@ void main() {
 
     final DictionaryPopupWebView web = _resultWebView(tester);
     expect(
-      web.onMinedCardAction,
+      web.host.mining!.onMinedCardAction,
       isNotNull,
       reason: '没接时桥回空结果，点 ✓ 静默无反应（BUG-4209 原症状）',
     );
 
     // popup.js 交给 minedCardAction 桥的字段不带 sentence（查词页没有「当前句」）。
-    final Future<MinePopupResult> pending = web.onMinedCardAction!(
+    final Future<MinePopupResult> pending = web.host.mining!.onMinedCardAction!(
       <String, String>{'expression': 'と言いつつ', 'reading': 'といいつつ'},
     );
     await tester.pumpAndSettle();
@@ -275,7 +277,7 @@ void main() {
 
     final DictionaryPopupWebView web = _resultWebView(tester);
     final bool? added = await tester.runAsync(
-      () => web.onFavoriteEntry!(<String, String>{
+      () => web.host.favorites!.onFavoriteEntry!(<String, String>{
         'expression': 'と言いつつ',
         'reading': 'といいつつ',
         'glossary': 'while saying',
@@ -295,13 +297,24 @@ void main() {
     await _search(tester, _source);
 
     final DictionaryPopupWebView web = _resultWebView(tester);
-    expect(web.onQueueOverwrite, isNotNull);
-    expect(web.onOpenInAnki, isNotNull);
-    expect(web.onFavoriteCheck, isNotNull);
-    expect(
-      web.onOpenAdvancedMining,
-      isNotNull,
-      reason: '制卡模块默认开：结果区的「高级制卡」按钮要能出现',
-    );
+    for (final PopupBridge bridge in <PopupBridge>[
+      PopupBridge.mineEntry,
+      PopupBridge.updateEntry,
+      PopupBridge.minedCardAction,
+      PopupBridge.duplicateCheck,
+      PopupBridge.overwriteTargetNoteId,
+      PopupBridge.queueOverwrite,
+      PopupBridge.openInAnki,
+      PopupBridge.openAdvancedMining,
+      PopupBridge.favoriteEntry,
+      PopupBridge.favoriteCheck,
+    ]) {
+      expect(
+        web.host.supports(bridge),
+        isTrue,
+        reason: '结果区缺少 ${bridge.wireName}',
+      );
+    }
+    expect(web.host.supports(PopupBridge.hostInputToken), isFalse);
   });
 }

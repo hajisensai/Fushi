@@ -137,6 +137,7 @@ function loadContent(opts) {
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(AUTO_READ, sandbox, { filename: 'auto-read.js' });
   vm.runInContext(POPUP_SIZE, sandbox, { filename: 'popup-size.js' });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'popup-bridge.generated.js'), 'utf8'), sandbox);
   vm.runInContext(NESTED_HOST, sandbox, { filename: 'nested-popup-host.js' });
   vm.runInContext(CONTENT, sandbox, { filename: 'content.js' });
   return {

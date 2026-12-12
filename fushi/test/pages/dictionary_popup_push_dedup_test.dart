@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_pla
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
@@ -24,6 +25,33 @@ import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fake_dictionary_lookup.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
+
+AppPopupBridgeHost testPopupHost({
+  PopupMiningBridge? mining,
+  PopupFavoriteBridge? favorites,
+  VoidCallback? onRendered,
+  VoidCallback? onScrolledToBottom,
+}) => AppPopupBridgeHost(
+  shortcutRouting: DictionaryPopupShortcutRouting.webView,
+  mining: mining,
+  favorites: favorites,
+  selection: null,
+  sentences: null,
+  input: null,
+  crossAppAudio: null,
+  layout: onRendered == null && onScrolledToBottom == null
+      ? null
+      : PopupLayoutBridge(
+          onRendered: onRendered,
+          onRenderError: null,
+          onTapOutside: null,
+          onScrolledToBottom: onScrolledToBottom,
+          onScrolledUnderChanged: null,
+          forwardScrollToHost: false,
+          onTopPullReleased: null,
+          onContentMetrics: null,
+        ),
+);
 
 /// BUG-712 P1 守卫：每次查词只把结果推进弹窗 WebView 一次。
 ///
@@ -56,6 +84,105 @@ void main() {
   // 归还套件级哑桩（flutter_test_config 装的），不让本文件的记录桩泄漏语义。
   tearDownAll(installFakeInAppWebViewPlatform);
 
+  testWidgets('清单全注册，热槽只在实际能力改变时刷新按钮和能力表', (WidgetTester tester) async {
+    final PushDedupAppModel model = PushDedupAppModel();
+    await ensureMemoryDictionaries(model, tester: tester);
+    wireTempAppDirectory(model);
+    final DictionarySearchResult result = makeResult('語');
+    Future<void> mount(AppPopupBridgeHost host) async {
+      await tester.pumpWidget(
+        wrapPopup(
+          appModel: model,
+          popup: DictionaryPopupWebView(result: result, host: host),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    final AppPopupBridgeHost empty = testPopupHost();
+    await mount(empty);
+    expect(
+      harness.handlers.keys,
+      containsAll(
+        PopupBridge.values.map((PopupBridge bridge) => bridge.wireName),
+      ),
+    );
+    expect(
+      harness.scripts.indexOf(popupBridgeCapsScript(empty)),
+      inInclusiveRange(
+        0,
+        harness.scripts.indexWhere(
+              (String s) => s.contains('window.renderPopup();'),
+            ) -
+            1,
+      ),
+    );
+    expect(empty.supports(PopupBridge.mineEntry), isFalse);
+    expect(empty.supports(PopupBridge.favoriteEntry), isFalse);
+    expect(empty.supports(PopupBridge.hostInputToken), isTrue);
+    expect(empty.supports(PopupBridge.popupRendered), isTrue);
+
+    AppPopupBridgeHost withFavorites(bool value) => testPopupHost(
+      favorites: PopupFavoriteBridge(
+        onFavoriteEntry: (Map<String, String> _) async => value,
+        onFavoriteCheck: null,
+      ),
+    );
+    await harness.firePopupRendered();
+    final AppPopupBridgeHost enabled = withFavorites(true);
+    await mount(enabled);
+    expect(
+      tester
+          .state<DictionaryPopupWebViewState>(
+            find.byType(DictionaryPopupWebView),
+          )
+          .refreshCurrentResult(),
+      isTrue,
+      reason: '能力切换后的重绘还未完成，不能沿用旧回执',
+    );
+    expect(enabled.supports(PopupBridge.favoriteEntry), isTrue);
+    expect(enabled.supports(PopupBridge.favoriteCheck), isFalse);
+    expect(harness.scripts, contains(popupBridgeCapsScript(enabled)));
+    expect(harness.pushCount, 2);
+    Future<dynamic> toggle() async =>
+        harness.handlers[PopupBridge.favoriteEntry.wireName]!(<dynamic>[
+          <String, String>{'expression': '語'},
+        ]);
+    expect(await toggle(), isTrue);
+
+    // 不重建 controller；同能力换回调不能重绘，但必须使用新回调。
+    await mount(withFavorites(false));
+    expect(harness.pushCount, 2);
+    expect(await toggle(), isFalse);
+    await mount(empty);
+    expect(harness.pushCount, 3);
+    expect(
+      harness.scripts.where((String s) => s == popupBridgeCapsScript(empty)),
+      hasLength(2),
+    );
+    expect(await toggle(), isFalse);
+
+    // 首页加载更多只改动滚动能力，必须接入新监听且不能清掉滚动位。
+    int loads = 0;
+    final AppPopupBridgeHost paged = testPopupHost(
+      onScrolledToBottom: () => loads++,
+    );
+    await mount(paged);
+    expect(harness.pushCount, 3);
+    expect(harness.scripts, contains(popupBridgeCapsScript(paged)));
+    expect(
+      harness.scripts.any((String s) => s.contains('__fushiScrollInstalled')),
+      isTrue,
+    );
+    await harness.handlers[PopupBridge.scrolledToBottom.wireName]!(<dynamic>[]);
+    expect(loads, 1);
+    await mount(empty);
+    await harness.handlers[PopupBridge.scrolledToBottom.wireName]!(<dynamic>[]);
+    expect(loads, 1);
+    expect(harness.pushCount, 3);
+  });
+
   group('BUG-712 P1 refreshCurrentResult push dedup', () {
     testWidgets('in-flight same result: refreshCurrentResult returns true '
         'without a second renderPopup injection', (WidgetTester tester) async {
@@ -65,7 +192,10 @@ void main() {
       await tester.pumpWidget(
         wrapPopup(
           appModel: appModel,
-          popup: DictionaryPopupWebView(result: makeResult('語')),
+          popup: DictionaryPopupWebView(
+            host: testPopupHost(),
+            result: makeResult('語'),
+          ),
         ),
       );
       await tester.pump(); // post-frame：onWebViewCreated → onLoadStop
@@ -110,7 +240,7 @@ void main() {
             appModel: appModel,
             popup: DictionaryPopupWebView(
               result: makeResult('語'),
-              onRendered: () => renderedCount++,
+              host: testPopupHost(onRendered: () => renderedCount++),
             ),
           ),
         );
@@ -209,6 +339,7 @@ void main() {
       appModel: appModel,
       popup: DictionaryPopupWebView(
         key: key,
+        host: testPopupHost(),
         result: result,
         lookupSession: session,
       ),
@@ -317,7 +448,10 @@ void main() {
       await tester.pumpWidget(
         wrapPopup(
           appModel: hostApp,
-          popup: DictionaryPopupWebView(result: makeResult('語')),
+          popup: DictionaryPopupWebView(
+            host: testPopupHost(),
+            result: makeResult('語'),
+          ),
         ),
       );
       await tester.pump();
@@ -346,7 +480,10 @@ void main() {
         await tester.pumpWidget(
           wrapPopup(
             appModel: hostApp,
-            popup: DictionaryPopupWebView(result: makeResult('語')),
+            popup: DictionaryPopupWebView(
+              host: testPopupHost(),
+              result: makeResult('語'),
+            ),
           ),
         );
         await tester.pump(); // onWebViewCreated → onLoadStop
@@ -386,7 +523,10 @@ void main() {
       await tester.pumpWidget(
         wrapPopup(
           appModel: hostApp,
-          popup: DictionaryPopupWebView(result: makeResult('語')),
+          popup: DictionaryPopupWebView(
+            host: testPopupHost(),
+            result: makeResult('語'),
+          ),
         ),
       );
       await tester.pump();
@@ -440,7 +580,10 @@ void main() {
         await tester.pumpWidget(
           wrapPopup(
             appModel: hostApp,
-            popup: DictionaryPopupWebView(result: makeResult('語')),
+            popup: DictionaryPopupWebView(
+              host: testPopupHost(),
+              result: makeResult('語'),
+            ),
           ),
         );
         await tester.pump();
@@ -541,7 +684,10 @@ void main() {
           await tester.pumpWidget(
             wrapPopup(
               appModel: hostApp,
-              popup: DictionaryPopupWebView(result: makeResult('語')),
+              popup: DictionaryPopupWebView(
+                host: testPopupHost(),
+                result: makeResult('語'),
+              ),
             ),
           );
           await tester.pump();
@@ -820,7 +966,8 @@ class ReorderProbeState extends State<ReorderProbe> {
   }
 
   @override
-  Widget build(BuildContext context) => DictionaryPopupWebView(result: _result);
+  Widget build(BuildContext context) =>
+      DictionaryPopupWebView(host: testPopupHost(), result: _result);
 }
 
 // ───────────────────────── 记录桩（可数注入的假 WebView 平台） ─────────────────────────
@@ -1149,7 +1296,7 @@ class ResultHolder {
 /// 不触发它的常规推送），把 refreshCurrentResult 的「补推安全网」分支单独暴露出来。
 class MutableResultPopupWebView extends DictionaryPopupWebView {
   MutableResultPopupWebView({required this.holder, super.key})
-    : super(result: holder.value);
+    : super(result: holder.value, host: testPopupHost());
   final ResultHolder holder;
 
   @override

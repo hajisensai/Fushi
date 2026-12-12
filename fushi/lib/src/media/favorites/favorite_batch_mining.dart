@@ -376,14 +376,28 @@ class _FavoriteBatchMiningPageState
                         child: FushiAppUiScaleNeutralizer(
                           child: DictionaryPopupWebView(
                             key: _popupKey,
-                            // 同一个理由也不接弹窗动作：这是批量流程的渲染目标，键盘 /
-                            // 手柄的制卡 / 发音 / 切词条会与批量抢同一张卡、打乱它
-                            // 正在取字段的词条（也没有制卡回调可接）。
-                            shortcutRouting:
-                                DictionaryPopupShortcutRouting.none,
                             result: popupResult,
-                            onRendered: _onPopupRendered,
-                            onRenderError: _onPopupRenderError,
+                            host: AppPopupBridgeHost(
+                              // 批量流程独占这个渲染目标，不接手动制卡或键盘 / 手柄动作。
+                              shortcutRouting:
+                                  DictionaryPopupShortcutRouting.none,
+                              mining: null,
+                              favorites: null,
+                              selection: null,
+                              sentences: null,
+                              input: null,
+                              crossAppAudio: null,
+                              layout: PopupLayoutBridge(
+                                onRendered: _onPopupRendered,
+                                onRenderError: _onPopupRenderError,
+                                onTapOutside: null,
+                                onScrolledToBottom: null,
+                                onScrolledUnderChanged: null,
+                                forwardScrollToHost: false,
+                                onTopPullReleased: null,
+                                onContentMetrics: null,
+                              ),
+                            ),
                           ),
                         ),
                       ),

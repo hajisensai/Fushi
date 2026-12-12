@@ -143,7 +143,7 @@ void main() {
     expect(
       read(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
-      ).contains("handlerName: 'overwriteTargetNoteId'"),
+      ).contains('PopupBridge.overwriteTargetNoteId => ('),
       isTrue,
       reason: 'webview must register the JS handler',
     );

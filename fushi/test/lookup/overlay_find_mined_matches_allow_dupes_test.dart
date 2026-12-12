@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import '../helpers/real_until.dart';
@@ -60,7 +61,7 @@ Future<Object?> _ask(_Repo repo, {bool? openChooser}) async {
   bool replied = false;
   final bool handled = maybeHandleOverlayDeferredBridge(
     model: _desktopModel(repo),
-    handler: 'findMinedMatches',
+    handler: PopupBridge.findMinedMatches,
     message: <String, Object?>{
       '__bridgeId': 9,
       'args': <Object?>[

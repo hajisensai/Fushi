@@ -79,8 +79,10 @@ async function fushiPlayWordAudioInExtension(url) {
     return false;
   }
 }
+if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.content;
 window.flutter_inappwebview = {
   callHandler: function (name, ...args) {
+    if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.content[name] !== true) return Promise.resolve(null);
     switch (name) {
       case 'popupRendered':
         if (window.__fushiOnRendered) window.__fushiOnRendered(args[0]);

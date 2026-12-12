@@ -180,7 +180,7 @@ void main() {
 
     test('取回失败回退到字面量并重渲', () {
       final int start = controller.indexOf(
-        "if (handler == 'popupEntriesFetchFailed') {",
+        'if (bridge == PopupBridge.popupEntriesFetchFailed) {',
       );
       expect(start, isNonNegative);
       final String body = controller.substring(

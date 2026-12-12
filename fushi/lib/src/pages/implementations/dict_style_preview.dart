@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/src/dictionary/dict_style_preview_sample.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiEinkTheme;
@@ -157,6 +158,7 @@ class _DictStylePreviewState extends State<DictStylePreview> {
       source:
           '''
         document.documentElement.setAttribute('data-theme', '${dark ? 'dark' : 'light'}');
+        ${popupBridgeCapsScript(PopupBridgeHost.inert())}
         window.lookupEntries = ${jsonEncode(kDictStylePreviewEntries)};
         window.kanjiResults = [];
         // 不开这个就没有 .expr-tag 那一段，对应部位在预览里选不中。
@@ -217,9 +219,11 @@ class _DictStylePreviewState extends State<DictStylePreview> {
         onWebViewCreated: (InAppWebViewController controller) {
           _controller = controller;
           DictStylePreviewDebug.lastController = controller;
-          for (final String name in kDictStylePreviewNoopHandlers) {
+          // BUG-1918：即便有脚本没看能力表也必须收到确定答复，不能让未注册的
+          // handler 落到插件的 null 答复路径。原生桥锁和本页的部位点选不属于词典桥。
+          for (final PopupBridge bridge in PopupBridge.values) {
             controller.addJavaScriptHandler(
-              handlerName: name,
+              handlerName: bridge.wireName,
               callback: (List<dynamic> _) => null,
             );
           }
@@ -259,68 +263,6 @@ class _DictStylePreviewState extends State<DictStylePreview> {
     return '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
   }
 }
-
-/// popup.js / selection.js 能发起的**全部** JS 桥调用名，在预览里一律 no-op。
-///
-/// 两件事各自成立：
-/// * 行为上——预览只是调样式，制卡 / 播音 / 跳转 / 上报都不该真发生；
-///   `favoriteCheck` / `duplicateCheck` 这类在渲染词条头时**无保护地**被调，
-///   没注册就抛 TypeError、被 renderPopup 的 try/catch 吞掉 → 整张卡片白屏。
-/// * 存活上——BUG-1918：Dart 侧没注册的 handler 名会让插件回一个 **null**
-///   答复（`_handleMethod` 末尾 `return null`），Windows 原生侧把它当非空指针
-///   解引用 → 0xC0000005 整个 app 闪退。原生已根治（webview_channel_delegate.cpp
-///   的 decodeResult 空守卫），但预览本身也不应该依赖平台兜底：每个桥调用
-///   都得有确定的 Dart 侧语义。
-///
-/// 这份名单必须覆盖 popup.html 加载的所有脚本里的 `callHandler('X')`，
-/// 守卫测试：`fushi/test/pages/dict_style_preview_handler_coverage_test.dart`。
-const List<String> kDictStylePreviewNoopHandlers = <String>[
-  'clearSentenceDraft',
-  // 跨应用语音缓存「调整句子音频」：预览从不注入 __fushiCrossAppAudioHost，不会真发。
-  'crossAppAudioAvailable',
-  'crossAppAudioPreview',
-  'duplicateCheck',
-  'favoriteCheck',
-  'favoriteEntry',
-  'findMinedMatches',
-  'getDictAsset',
-  'listWordAudioSources',
-  'mineEntry',
-  // BUG-3652 续：制卡失败回包到达时发起按钮已被换掉 → 交回宿主 toast；预览不制卡。
-  'mineFailureUnseen',
-  'minedCardAction',
-  'onLinkClick',
-  'openAdvancedMining',
-  'openInAnki',
-  'openLink',
-  'openMinedNote',
-  'openSentenceContextModal',
-  'overwriteTargetNoteId',
-  // BUG-3311：Android 主引擎上 popup.js 把单词音频交宿主原生播放器。预览不出声，
-  // 回 null（非 true）→ popup.js 回落 <audio>，与预览里其它播音桥同样 no-op。
-  'playWordAudioNative',
-  // 裁剪模式（宿主调 __fushiSetVisibleViewportHeight）才会复报内容高度；预览
-  // WebView 占满自身区域、不裁剪，也没有外壳高度可重算，与 popupRendered 同样 no-op。
-  'popupContentResized',
-  'popupRendered',
-  // BUG-3492：卡在后台写入时的排队覆盖；预览不制卡。
-  'queueOverwrite',
-  'reportJsError',
-  'resolveWordAudio',
-  // review-gal-overlay-mine-fail：app 外查词卡上后台写卡失败后的重写；预览不制卡。
-  'retryQueuedMine',
-  'setSentenceContext',
-  // 拍板 design-clipboard-overlay-whole：应用外覆盖窗根卡的源文本条点字。只有覆盖窗
-  // 写 window.__fushiSourceStrip，预览从不出条，不会真发。
-  'sourceStripLookup',
-  // 复习词状态标记：预览不显示复习状态（回 null = 不渲染标记）、不打开卡片。
-  'srsOpenCard',
-  'srsTermStatus',
-  'srsTermStatusBatch',
-  'tapOutside',
-  'textSelected',
-  'updateEntry',
-];
 
 /// 注入预览 WebView 的点选逻辑。
 ///

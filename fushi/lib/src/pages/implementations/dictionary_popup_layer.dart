@@ -1517,10 +1517,8 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 时传 null，与 [onAppendSentence] 等一样走「回调为 null 就不接线」的既有契约，
   /// 而不是挂一个点了没反应的 no-op。
   ///
-  /// 注意按钮**渲不渲染**由 popup.js 的 `window.__fushiMiningEnabled` 决定
-  /// （注入点 popup_settings_injection.dart，判据是 ModuleId.cardCreation）——
-  /// 那是 in-app 与 app 外两类表面共用的唯一注入点；本回调为空只是宿主侧的第二道
-  /// 闸（桥调用无人接管时不做任何事），两者正交。
+  /// 制卡按钮同时受模块开关和宿主能力约束。没有制卡能力的层不提供制卡组，
+  /// 独立的收藏、选词等能力仍按各自的回调接线。
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
 
@@ -1565,7 +1563,7 @@ class DictionaryPopupLayer extends StatelessWidget {
   onMinedCardAction;
 
   /// BUG-3492：卡还在后台写入时的覆盖请求（排队、落地后自动覆盖），透传给
-  /// [DictionaryPopupWebView.onQueueOverwrite]。null = 宿主没有后台写入这条路。
+  /// [PopupMiningBridge.onQueueOverwrite]。null = 宿主没有后台写入这条路。
   final Future<QueuedOverwriteReply> Function(Map<String, String> fields)?
   onQueueOverwrite;
 
@@ -1594,7 +1592,7 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// null 时弹窗不渲染该按钮（宿主只在制卡模块开着时接线）。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
 
-  /// 跨应用语音缓存的查词快照，透传给 webview（见 [DictionaryPopupWebView.crossAppAudio]）。
+  /// 跨应用语音缓存的查词快照，透传给 webview（见 [AppPopupBridgeHost.crossAppAudio]）。
   final Future<CrossAppAudioSnapshot?>? crossAppAudio;
 
   /// 「编辑例句后制卡」入口，透传给 webview（见 [DictionaryPopupWebView.preMineSentenceEdit]）。
@@ -2328,34 +2326,61 @@ class DictionaryPopupLayer extends StatelessWidget {
               restoreScrollTop: restoreScrollTop,
               lookupSession: lookupSession,
               hasChildPopup: hasChildPopup,
-              onTapOutside: onTapOutside,
-              onTextSelected: onTextSelected,
-              onLinkClick: onLinkClick,
-              onMineEntry: onMineEntry,
-              onUpdateEntry: onUpdateEntry,
-              isSessionOnScreen: isSessionOnScreen,
-              onDuplicateCheck: onDuplicateCheck,
-              onOverwriteTargetNoteId: onOverwriteTargetNoteId,
-              onMinedCardAction: onMinedCardAction,
-              onQueueOverwrite: onQueueOverwrite,
-              onOpenInAnki: onOpenInAnki,
-              onFavoriteEntry: onFavoriteEntry,
-              onFavoriteCheck: onFavoriteCheck,
-              onAppendSentence: onAppendSentence,
-              onSetSentenceContext: onSetSentenceContext,
-              onOpenAdvancedMining: onOpenAdvancedMining,
-              crossAppAudio: crossAppAudio,
               preMineSentenceEdit: preMineSentenceEdit,
-              onClearSentenceDraft: onClearSentenceDraft,
-              onScrolledToBottom: onScrolledToBottom,
-              onScrolledUnderChanged: (bool under) =>
-                  _scrolledUnder.value = under,
-              onRendered: onRendered,
-              onContentMetrics: onContentMetrics,
-              onRenderError: onRenderError,
-              inputSpec: inputSpec,
-              onHostInputToken: onHostInputToken,
-              shortcutRouting: shortcutRouting,
+              host: AppPopupBridgeHost(
+                shortcutRouting: shortcutRouting,
+                selection: PopupSelectionBridge(
+                  onTextSelected: onTextSelected,
+                  onLinkClick: onLinkClick,
+                ),
+                mining: onMineEntry == null
+                    ? null
+                    : PopupMiningBridge(
+                        onMineEntry: onMineEntry,
+                        onUpdateEntry: onUpdateEntry,
+                        isSessionOnScreen: isSessionOnScreen,
+                        onDuplicateCheck: onDuplicateCheck,
+                        onOverwriteTargetNoteId: onOverwriteTargetNoteId,
+                        onMinedCardAction: onMinedCardAction,
+                        onQueueOverwrite: onQueueOverwrite,
+                        onOpenInAnki: onOpenInAnki,
+                        onOpenAdvancedMining: onOpenAdvancedMining,
+                      ),
+                favorites: onFavoriteEntry == null && onFavoriteCheck == null
+                    ? null
+                    : PopupFavoriteBridge(
+                        onFavoriteEntry: onFavoriteEntry,
+                        onFavoriteCheck: onFavoriteCheck,
+                      ),
+                sentences:
+                    onAppendSentence == null &&
+                        onSetSentenceContext == null &&
+                        onClearSentenceDraft == null
+                    ? null
+                    : PopupSentenceBridge(
+                        onAppendSentence: onAppendSentence,
+                        onSetSentenceContext: onSetSentenceContext,
+                        onClearSentenceDraft: onClearSentenceDraft,
+                      ),
+                crossAppAudio: crossAppAudio,
+                layout: PopupLayoutBridge(
+                  onTapOutside: onTapOutside,
+                  onScrolledToBottom: onScrolledToBottom,
+                  onScrolledUnderChanged: (bool under) =>
+                      _scrolledUnder.value = under,
+                  onRendered: onRendered,
+                  onContentMetrics: onContentMetrics,
+                  onRenderError: onRenderError,
+                  forwardScrollToHost: false,
+                  onTopPullReleased: null,
+                ),
+                input: onHostInputToken == null
+                    ? null
+                    : PopupInputBridge(
+                        inputSpec: inputSpec,
+                        onHostInputToken: onHostInputToken!,
+                      ),
+              ),
               layerOnScreen: layerOnScreen,
             ),
           ),

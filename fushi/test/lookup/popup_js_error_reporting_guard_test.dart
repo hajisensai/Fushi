@@ -147,7 +147,7 @@ void main() {
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       ).readAsStringSync();
       expect(
-        src.contains("handlerName: 'reportJsError'"),
+        src.contains('PopupBridge.reportJsError => ('),
         isTrue,
         reason: '弹窗 WebView 必须注册 reportJsError handler（否则 JS 上报无处落）',
       );

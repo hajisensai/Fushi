@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 
 String _read(String path) => File(path).readAsStringSync();
@@ -233,16 +234,20 @@ void main() {
       final String src = _read(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
-      expect(src, contains("handlerName: 'playWordAudioNative'"));
+      expect(src, contains('PopupBridge.playWordAudioNative => ('));
       expect(src, contains('return playWordAudioUrlNatively(url);'));
     });
 
     test('dictionary style preview answers the native play bridge', () {
       // BUG-1918：预览跑同一份 popup.js，未注册的 handler 名会让插件回 null 答复。
-      final String src = _read(
-        'lib/src/pages/implementations/dict_style_preview.dart',
+      // 预览注册全部清单方法并返回 null 的行为由
+      // dict_style_preview_handler_coverage_test.dart 的实际 WebView 宿主验证。
+      const PopupBridge bridge = PopupBridge.playWordAudioNative;
+      expect(PopupBridge.fromWire('playWordAudioNative'), bridge);
+      expect(
+        popupBridgeCaps(const PopupBridgeHost.inert())[bridge.wireName],
+        isFalse,
       );
-      expect(src, contains("  'playWordAudioNative',"));
     });
 
     test('sound:// glossary links go through the same playWordAudio entry', () {

@@ -123,8 +123,11 @@ void main() {
         final String src = read(
           'lib/src/pages/implementations/dictionary_popup_webview.dart',
         );
-        expect(src.contains("handlerName: 'openAdvancedMining'"), isTrue);
-        expect(src.contains('widget.onOpenAdvancedMining'), isTrue);
+        expect(src.contains('PopupBridge.openAdvancedMining => ('), isTrue);
+        expect(
+          src.contains('widget.host.mining?.onOpenAdvancedMining'),
+          isTrue,
+        );
         expect(
           src.contains(
             'final OpenAdvancedMiningCallback? onOpenAdvancedMining;',
@@ -154,8 +157,8 @@ void main() {
           reason: 'app 内不再注入旧入口门控（只留高级制卡一个入口）',
         );
         expect(
-          src.contains("handlerName: 'openSentenceContextModal'"),
-          isFalse,
+          src.contains('PopupBridge.openSentenceContextModal => false,'),
+          isTrue,
         );
       },
     );

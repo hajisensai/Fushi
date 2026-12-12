@@ -118,7 +118,7 @@ void main() {
 
     test('BUG-2051 Dart 两条车道都调同一个仓库方法', () {
       final overlay = read('lib/src/lookup/overlay_bridge_handlers.dart');
-      expect(overlay.contains("case 'openInAnki':"), isTrue);
+      expect(overlay.contains('case PopupBridge.openInAnki:'), isTrue);
       expect(
         overlay.contains('repo.openWordInAnki(expression, reading)'),
         isTrue,
@@ -127,7 +127,7 @@ void main() {
       final webview = read(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
-      expect(webview.contains("handlerName: 'openInAnki'"), isTrue);
+      expect(webview.contains('PopupBridge.openInAnki => ('), isTrue);
       expect(
         webview.contains('return outcome.name;'),
         isTrue,
@@ -162,8 +162,8 @@ void main() {
 
     test('Dart 侧解析两根新桥（复用 repo 的既有查找/打开）', () {
       final src = read('lib/src/lookup/overlay_bridge_handlers.dart');
-      expect(src.contains("case 'findMinedMatches':"), isTrue);
-      expect(src.contains("case 'openMinedNote':"), isTrue);
+      expect(src.contains('case PopupBridge.findMinedMatches:'), isTrue);
+      expect(src.contains('case PopupBridge.openMinedNote:'), isTrue);
       // 比对折叠空白后的源码：dart format 会把实参拆行并补尾逗号，钉的是调用本身
       // （与 app 内 runAnkiMinedCardAction 同一个仓库方法 findMatchingNotesFor，
       // 带词、读音与制卡方案覆盖 _overridesArg(data)）而非排版。
@@ -198,8 +198,8 @@ void main() {
       final src = read(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
-      expect(src.contains("handlerName: 'minedCardAction'"), isTrue);
-      expect(src.contains('widget.onMinedCardAction!'), isTrue);
+      expect(src.contains('PopupBridge.minedCardAction => ('), isTrue);
+      expect(src.contains('widget.host.mining!.onMinedCardAction!'), isTrue);
       // 比对折叠空白后的源码：字段类型与字段名之间的换行/缩进归 dart format 管。
       expect(
         compactCode(src).contains(
@@ -209,7 +209,7 @@ void main() {
           ),
         ),
         isTrue,
-        reason: 'onMinedCardAction field must be declared on the webview',
+        reason: 'onMinedCardAction field must be declared on the mining bridge',
       );
     },
   );

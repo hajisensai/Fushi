@@ -103,7 +103,7 @@ void main() {
 
     test('app 外查词窗（全局查词 / galgame 卡）处理 openLink 并走共享实现', () {
       final String src = read('lib/src/lookup/global_lookup_controller.dart');
-      final int branch = src.indexOf("if (handler == 'openLink')");
+      final int branch = src.indexOf('if (bridge == PopupBridge.openLink)');
       expect(
         branch,
         greaterThanOrEqualTo(0),
@@ -119,7 +119,7 @@ void main() {
       final String src = read(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       );
-      expect(src, contains("handlerName: 'openLink'"));
+      expect(src, contains('PopupBridge.openLink => ('));
       expect(src, contains('openDictionaryExternalLink('));
       expect(src, isNot(contains('launchUrl(')));
     });
