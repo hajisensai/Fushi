@@ -13,6 +13,7 @@
   "card_exported": "Thẻ đã xuất sang 『$deck』.",
   "card_exported_audio_failed": "Đã xuất thẻ, nhưng tải âm thanh thất bại ($reason).",
   "card_exported_no_deck": "Đã xuất thẻ.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Đã tạo thẻ, nhưng không có câu nào được ghi lại (chọn lại từ, hoặc văn bản này không có câu nhận dạng được).",
   "card_mined_unmapped_sentence_audio_field": "Đã tạo thẻ có âm thanh câu, nhưng loại ghi chú Anki của bạn không có trường ánh xạ cho nó. Ánh xạ một trường đến {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Đã tạo thẻ, nhưng loại ghi chú Anki của bạn không có trường ánh xạ cho câu. Sử dụng Cài đặt -> 'Tạo bộ thẻ Lapis' hoặc ánh xạ một trường đến {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Lưu vào",
   "card_target_srs_enable": "Bật ôn tập Fushi",
   "card_target_srs_enable_confirm": "Thao tác này sẽ bật mô-đun Ôn tập và gửi các thẻ bạn tạo đến ôn tập Fushi. Bạn có thể chuyển lại Anki bất cứ lúc nào.",
-  "card_target_srs_hint": "Lặp lại ngắt quãng tích hợp, không cần Anki"
+  "card_target_srs_hint": "Lặp lại ngắt quãng tích hợp, không cần Anki",
+  "card_type_audio": "Thẻ âm thanh",
+  "card_type_click": "Thẻ nhấn",
+  "card_type_sentence": "Thẻ câu",
+  "card_type_word": "Thẻ từ",
+  "card_type_word_and_sentence": "Từ + câu"
 }

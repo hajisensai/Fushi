@@ -319,10 +319,54 @@ class RemoteMineResult {
     this.message,
     this.detail,
     this.deckName,
+    this.noteTypeFallback,
     this.errorKind,
     this.errorCode,
     this.mediaUnavailable = false,
   });
+
+  /// 成功的 [MineOutcome] → wire 结果：主机侧（app 的 `remoteMineResultFromOutcome` 与服务端的
+  /// `serverRemoteMineResult`）**唯一**的成功映射，客户端用 [successOutcomeFromJson] 还原。
+  /// 哪些 [MineOutcome] 字段上 wire、哪些刻意不上由 `remote_mine_result_wire_test.dart` 对表。
+  factory RemoteMineResult.successOf(MineOutcome outcome) {
+    final String? warn = outcome.audioWarning;
+    return RemoteMineResult(
+      result: MineResult.success.name,
+      // 部分成功：卡建好了但单词远程音频落空 → 回传警告让扩展区分「真成功 / 没音频」。
+      message: warn != null && warn.isNotEmpty ? warn : null,
+      // BUG-1549：实际落卡的牌组名一并回传，供互联客户端的成功 toast 显示。
+      deckName: outcome.deckName,
+      noteTypeFallback: outcome.noteTypeFallback,
+    );
+  }
+
+  /// 客户端：成功回包（[toJson] 的形状）→ [MineOutcome]。[notice] 是客户端按回包别的字段
+  /// （`targetUnavailable`）本地化出的提示，不在 wire 上。
+  static MineOutcome successOutcomeFromJson(
+    Map<String, dynamic> json, {
+    String? notice,
+  }) => MineOutcome.success(
+    // 旧版本主机无 deckName → null，由调用方降级到本地设置名。
+    deckName: json['deckName'] as String?,
+    audioWarning: json['message'] as String?,
+    notice: notice,
+    noteTypeFallback: json['noteTypeFallback'] as String?,
+  );
+
+  /// 回包里的结果部分（`/api/mine` 与 `/api/mine/forward` 共用；落点字段由调用方另加）。
+  /// 新字段都是可选键，旧客户端 / 扩展忽略即可。
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'result': result,
+    'message': ?message,
+    'detail': ?detail,
+    // BUG-1549：成功时回传实际落卡的牌组名（旧客户端/扩展忽略即可，向后兼容）。
+    'deckName': ?deckName,
+    'noteTypeFallback': ?noteTypeFallback,
+    // EMI05fe8RJ：失败分型（扩展据此把永久失败移出待生成队列；旧扩展忽略）。
+    if (errorKind != null) 'errorKind': errorKind!.name,
+    // 反馈 E52FUMdbR6：主机侧失败分类码，客户端写进诊断日志。
+    'errorCode': ?errorCode,
+  };
 
   final String result;
   final String? message;
@@ -343,6 +387,10 @@ class RemoteMineResult {
   /// `/api/mine/forward` 响应回传给客户端的成功 toast；失败为 `null`。旧客户端
   /// 忽略此字段即旧行为（向后兼容）。
   final String? deckName;
+
+  /// `success` 时：制卡按钮点名的笔记类型主机上没有、卡用了主机设置的笔记类型
+  /// （[MineOutcome.noteTypeFallback]）。旧客户端忽略即可。
+  final String? noteTypeFallback;
 
   /// `error` 时：失败出在「从源视频流拿媒体」这一步（流解析失败、裁剪缺音频而中止），还没
   /// 走到落卡。本机调用方据此判断换一条取媒体的路（网页视频的逐句重放录制）有没有意义；

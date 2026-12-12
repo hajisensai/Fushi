@@ -120,6 +120,43 @@ void main() {
     );
   });
 
+  test('card-type switch names are exactly the four switches + Senren', () {
+    // 卡型开关消费方（card_type.dart 的 CardTypeSwitches）认出的开关：四个角色自己的字段名
+    // （Lapis / Fushi 卡片 / Kiku 同名）+ Senren 的 camelCase 开关。别的名字不是开关。
+    const Set<FushiFieldRole> switches = <FushiFieldRole>{
+      FushiFieldRole.isSentenceCard,
+      FushiFieldRole.isWordAndSentenceCard,
+      FushiFieldRole.isClickCard,
+      FushiFieldRole.isAudioCard,
+    };
+    expect(
+      projection(FieldRoleConsumer.cardTypeSwitch, (String n) {
+        final FushiFieldRole? r = fieldRoleFor(
+          n,
+          FieldRoleConsumer.cardTypeSwitch,
+        );
+        return switches.contains(r) ? r!.name : null;
+      }),
+      <String, String>{
+        'issentencecard': FushiFieldRole.isSentenceCard.name,
+        'iswordandsentencecard': FushiFieldRole.isWordAndSentenceCard.name,
+        'isclickcard': FushiFieldRole.isClickCard.name,
+        'isaudiocard': FushiFieldRole.isAudioCard.name,
+        'sentencecard': FushiFieldRole.isSentenceCard.name,
+        'audiocard': FushiFieldRole.isAudioCard.name,
+      },
+    );
+  });
+
+  test('Senren switch aliases belong to the card-type consumer only', () {
+    for (final FieldRoleConsumer c in FieldRoleConsumer.values) {
+      if (c == FieldRoleConsumer.cardTypeSwitch) continue;
+      for (final String n in <String>['sentenceCard', 'audioCard']) {
+        expect(fieldRoleFor(n, c), isNull, reason: '${c.name} $n');
+      }
+    }
+  });
+
   test('template-preset names are exactly the legacy lists', () {
     // 模板预设只消费释义三角色与单词音频；其余角色的同名字段它不用。
     const Set<FushiFieldRole> used = <FushiFieldRole>{

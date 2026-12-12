@@ -6,6 +6,8 @@ import 'package:fushi/src/models/popup_header_buttons.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository, kFloatingLyricWindowRectPrefKey;
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/profile/combo/combo_repository.dart'
+    show ResolvedComboStack;
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/profile_repository.dart';
@@ -134,6 +136,135 @@ void main() {
       expect(
         tree.parentOf(FushiComboNode.miningButtons),
         FushiComboNode.mining,
+      );
+    });
+
+    test('card type is its own mining leaf, splittable at every layer, and '
+        'work sessions take it over like the other Anki leaves', () {
+      const SettingKey cardType = SettingKey(
+        ProfileKeys.categoryAnki,
+        'cardType',
+      );
+      expect(tree.claimingLeaves(cardType), <String>[
+        FushiComboNode.miningCardType,
+      ]);
+      expect(
+        tree.node(FushiComboNode.miningCardType).splittableAt,
+        containsAll(ComboScope.bindingLayers),
+      );
+      expect(
+        tree.parentOf(FushiComboNode.miningCardType),
+        FushiComboNode.mining,
+      );
+      // 快照里「照笔记类型」是空串，读回来是 null；设了的读回同一个卡型。
+      expect(
+        ProfileKeys.ankiSettingsToMap(const AnkiSettings())['cardType'],
+        '',
+      );
+      expect(
+        ProfileKeys.mapToAnkiSettings(<String, String>{
+          'cardType': CardType.audio.wire,
+        }, const AnkiSettings()).cardType,
+        CardType.audio,
+      );
+    });
+
+    test('Video media-type combo with card type audio + a language combo: '
+        'card type comes from the media-type layer, deck from the language '
+        'layer, and the work session takes the card type over', () {
+      SettingKey anki(String k) => SettingKey(ProfileKeys.categoryAnki, k);
+      final Map<SettingKey, String> defaults = <SettingKey, String>{
+        for (final MapEntry<String, String> e in ProfileKeys.ankiSettingsToMap(
+          const AnkiSettings(
+            selectedDeckName: 'Japanese',
+            cardType: CardType.wordAndSentence,
+          ),
+        ).entries)
+          anki(e.key): e.value,
+      };
+      final ResolvedSettings resolved = resolveCombos(
+        tree: tree,
+        defaults: defaults,
+        layers: <ComboLayer>[
+          ComboLayer(
+            scope: ComboScope.mediaType,
+            comboRef: 'video',
+            document: ComboDocument(<String, Map<SettingKey, String>>{
+              FushiComboNode.miningCardType: <SettingKey, String>{
+                anki('cardType'): CardType.audio.wire,
+              },
+            }),
+          ),
+          ComboLayer(
+            scope: ComboScope.language,
+            comboRef: 'chinese',
+            document: ComboDocument(<String, Map<SettingKey, String>>{
+              FushiComboNode.miningDeck: <SettingKey, String>{
+                anki('selectedDeckId'): '',
+                anki('selectedDeckName'): 'Chinese',
+              },
+              FushiComboNode.miningCardType: <SettingKey, String>{
+                anki('cardType'): CardType.word.wire,
+              },
+            }),
+          ),
+        ],
+      );
+      expect(resolved.valueOf(anki('cardType')), CardType.audio.wire);
+      expect(
+        resolved.sourceOf(FushiComboNode.miningCardType),
+        const ComboSource(ComboScope.mediaType, 'video'),
+      );
+      expect(resolved.valueOf(anki('selectedDeckName')), 'Chinese');
+
+      // 作品会话：只拆了卡型的媒体类型层也要接管 Anki 字段（认领 Anki 字段的叶子从树派生，
+      // 漏列卡型叶子 = 视频制卡静默照默认卡型）。
+      final Map<String, String>? overrides =
+          ProfileRepository.workAnkiOverridesOf(
+            ResolvedComboStack(
+              defaultProfileId: 1,
+              layers: const <ComboScope, int>{
+                ComboScope.mediaType: 2,
+                ComboScope.language: 3,
+              },
+              profileIdByRef: const <String, int>{'video': 2, 'chinese': 3},
+              settings: resolved,
+            ),
+          );
+      expect(overrides, isNotNull);
+      final AnkiSettings session = ProfileKeys.mapToAnkiSettings(
+        overrides!,
+        const AnkiSettings(),
+      );
+      expect(session.cardType, CardType.audio);
+      expect(session.selectedDeckName, 'Chinese');
+
+      // 只有卡型叶子拆在绑定层（其余全继承默认）时同样接管。
+      final ResolvedSettings onlyCardType = resolveCombos(
+        tree: tree,
+        defaults: defaults,
+        layers: <ComboLayer>[
+          ComboLayer(
+            scope: ComboScope.mediaType,
+            comboRef: 'video',
+            document: ComboDocument(<String, Map<SettingKey, String>>{
+              FushiComboNode.miningCardType: <SettingKey, String>{
+                anki('cardType'): CardType.audio.wire,
+              },
+            }),
+          ),
+        ],
+      );
+      expect(
+        ProfileRepository.workAnkiOverridesOf(
+          ResolvedComboStack(
+            defaultProfileId: 1,
+            layers: const <ComboScope, int>{ComboScope.mediaType: 2},
+            profileIdByRef: const <String, int>{'video': 2},
+            settings: onlyCardType,
+          ),
+        )?['cardType'],
+        CardType.audio.wire,
       );
     });
 

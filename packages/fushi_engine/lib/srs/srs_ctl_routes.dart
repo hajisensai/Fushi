@@ -24,6 +24,7 @@
 /// 操作描述与撤销（给 AI 助手的工具集）在 `srs_ctl_ops.dart`。
 library;
 
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show SrsCardCacheRow, SrsNoteCacheRow;
@@ -594,10 +595,10 @@ Future<(SrsNoteFieldPlan, Map<String, Object?>)> srsCtlPlanNoteBatch(
   switch (op) {
     case SrsCtlNoteBatch.cardType:
       final String raw = call.requireString('type');
-      final SrsCardType type =
-          SrsCardType.tryParse(raw) ??
+      final CardType type =
+          CardType.tryParse(raw) ??
           (throw CtlFailure.badRequest(
-            'type 只能是 ${SrsCardType.values.map((SrsCardType t) => t.wire).join(' / ')}：$raw',
+            'type 只能是 ${CardType.values.map((CardType t) => t.wire).join(' / ')}：$raw',
           ));
       final List<String> notes = await _batchTargets(store, call);
       return (

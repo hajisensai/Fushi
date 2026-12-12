@@ -91,6 +91,7 @@ SettingsDestination buildCardCreationDestination() {
         id: 'card_creation.content',
         title: t.card_creation_section_content,
         rows: const <AnkiSectionRow>[
+          AnkiSectionRow.cardType,
           AnkiSectionRow.allowDuplicates,
           AnkiSectionRow.overwriteScope,
           AnkiSectionRow.compactGlossaries,
@@ -305,6 +306,13 @@ SettingsDestination buildCardCreationDestination() {
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
+      ),
+      SettingsBodySearchEntry(
+        id: 'card_creation.anki.card_type',
+        // 「卡片内容」分组：两种目标都生效（选项跟着制卡落进的笔记类型走）。
+        hasRevealTarget: true,
+        title: t.anki_card_type,
+        subtitle: t.anki_card_type_hint,
       ),
       SettingsBodySearchEntry(
         id: 'card_creation.anki.overwrite_scope',

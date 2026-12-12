@@ -424,7 +424,12 @@ enum FieldRoleConsumer {
   /// （汉字卡组的字段是单个汉字，不是挖过的词）。真正做判断的是 Rust 内核
   /// （`native/fushi_fsrs/src/registers.rs` 的 `WORD_FIELD_NAMES`），它与本消费方的投影由
   /// `packages/fushi_anki/test/review_word_field_names_parity_test.dart` 对表。
-  reviewWordField(FieldRolePreference(<FushiFieldRole>[FushiFieldRole.term]));
+  reviewWordField(FieldRolePreference(<FushiFieldRole>[FushiFieldRole.term])),
+
+  /// 卡型开关字段（`card_type.dart` 的 `CardTypeSwitches`）：制卡设卡型、复习浏览批量设卡型、
+  /// Fushi 卡面判正面卡型都按它认。认角色自己的名字（Lapis / Fushi 卡片 / Kiku 的
+  /// `IsSentenceCard` …），外加 Senren 的 camelCase 开关（`sentenceCard` / `audioCard`）。
+  cardTypeSwitch(FieldRolePreference.none);
 
   const FieldRoleConsumer(this.preference, {this.ownNames = true});
 
@@ -573,6 +578,9 @@ const Set<FieldRoleConsumer> _cMLGW = <FieldRoleConsumer>{_m, _l, _g, _w};
 const Set<FieldRoleConsumer> _cML = <FieldRoleConsumer>{_m, _l};
 const Set<FieldRoleConsumer> _cMLG = <FieldRoleConsumer>{_m, _l, _g};
 const Set<FieldRoleConsumer> _cMLGT = <FieldRoleConsumer>{_m, _l, _g, _t};
+const Set<FieldRoleConsumer> _cS = <FieldRoleConsumer>{
+  FieldRoleConsumer.cardTypeSwitch,
+};
 
 /// 同义名（已归一）→ 候选角色 + 认它的消费方。英文 / 中文 / 日文 / 韩文常见写法，含 Lapis 各版本 /
 /// 分支模板与常见挖词模板对同一内容的叫法。消费方集合逐条照搬合表前四张已发布的表（`_cM` =
@@ -581,6 +589,13 @@ const Set<FieldRoleConsumer> _cMLGT = <FieldRoleConsumer>{_m, _l, _g, _t};
 const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   // 猜映射（[FieldRoleConsumer.noteTypeMapping]）不整体认角色自己的字段名，只认这几个
   // （其余消费方走 [_roleByNormalizedOwnName]，到不了这里）。
+  // Senren 的卡型开关（camelCase，没有 `is` 前缀）：只给卡型开关消费方认（card_type.dart）。
+  'sentencecard': FieldRoleAlias(<FushiFieldRole>{
+    FushiFieldRole.isSentenceCard,
+  }, _cS),
+  'audiocard': FieldRoleAlias(<FushiFieldRole>{
+    FushiFieldRole.isAudioCard,
+  }, _cS),
   'expression': FieldRoleAlias(_term, _cMW),
   'term': FieldRoleAlias(_term, _cMW),
   'expressionreading': FieldRoleAlias(_reading, _cM),

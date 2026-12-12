@@ -38,6 +38,10 @@ abstract final class FushiComboNode {
   static const String miningTagsDupes = 'mining.tags_dupes';
   static const String miningCardContent = 'mining.card_content';
 
+  /// 制卡 › 卡型（单词 / 例句 / 单词 + 例句 / 点击 / 听力，`AnkiSettings.cardType`）。单独成叶：
+  /// 视频组合只拆它就能让视频制卡出听力卡，书照旧单词 + 例句，牌组 / 笔记类型不跟着分家。
+  static const String miningCardType = 'mining.card_type';
+
   /// 制卡 › 制卡按钮：查词弹窗词条头的按钮排布与额外制卡按钮（制卡方案，拍板台
   /// b1JDe8McbS）。视频组合可以只拆这一个节点（让「＋音频」排第一）。
   static const String miningButtons = 'mining.buttons';
@@ -172,6 +176,12 @@ SettingsTree _buildFushiSettingsTree() {
                 category: _anki,
                 keys: <String>{'compactGlossaries', 'embedMedia'},
               ),
+            ],
+          ),
+          const SettingsNode.leaf(
+            id: FushiComboNode.miningCardType,
+            matchers: <SettingKeyMatcher>[
+              SettingKeyMatcher(category: _anki, keys: <String>{'cardType'}),
             ],
           ),
           const SettingsNode.leaf(

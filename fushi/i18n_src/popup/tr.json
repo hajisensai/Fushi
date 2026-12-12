@@ -159,6 +159,7 @@
   "popup_mine_shortcut_hint": "Kart oluştur (${shortcut})",
   "popup_mine_still_queued": "Hâlâ Anki'ye kaydediliyor. Birazdan tekrar deneyin.",
   "popup_mining_scheme_add": "Add mining button",
+  "popup_mining_scheme_card_type": "Card type",
   "popup_mining_scheme_delete": "Delete mining button",
   "popup_mining_scheme_delete_confirm": "Delete the \"${name}\" mining button?",
   "popup_mining_scheme_edit": "Edit mining button",

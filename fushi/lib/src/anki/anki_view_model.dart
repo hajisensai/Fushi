@@ -274,6 +274,14 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
     state = state.copyWith(settings: updated);
   }
 
+  /// 设制卡卡型（[AnkiSettings.cardType]）；null = 照笔记类型的字段映射（出厂行为）。
+  Future<void> updateCardType(CardType? value) async {
+    final updated = await _repository.updateSettings(
+      (s) => s.copyWith(cardType: value, clearCardType: value == null),
+    );
+    state = state.copyWith(settings: updated);
+  }
+
   /// TODO-614：切换「覆写已制卡片」范围（latest=仅最近一张 / all=全部已存在卡）。
   Future<void> updateOverwriteScope(AnkiOverwriteScope value) async {
     final updated = await _repository.updateSettings(

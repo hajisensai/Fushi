@@ -13,6 +13,7 @@
   "card_exported": "カードを『$deck』にエクスポートしました。",
   "card_exported_audio_failed": "カードを書き出しましたが、音声のダウンロードに失敗しました（$reason）。",
   "card_exported_no_deck": "カードをエクスポートしました。",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "カードを作成しましたが、文がキャプチャされませんでした（単語を再選択するか、このテキストには認識可能な文がありません）。",
   "card_mined_unmapped_sentence_audio_field": "文の音声付きでカードを作成しましたが、Anki のノートタイプにマッピングされたフィールドがありません。{sentence-audio} にフィールドをマッピングしてください。",
   "card_mined_unmapped_sentence_field": "カードを作成しましたが、Anki のノートタイプに文にマッピングされたフィールドがありません。設定 → 「Lapis デッキ作成」を使用するか、{sentence} にフィールドをマッピングしてください。",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "保存先",
   "card_target_srs_enable": "Fushi 復習をオンにする",
   "card_target_srs_enable_confirm": "復習モジュールをオンにし、作成したカードを Fushi 復習に送ります。いつでも Anki に戻せます。",
-  "card_target_srs_hint": "内蔵の間隔反復。Anki は不要です"
+  "card_target_srs_hint": "内蔵の間隔反復。Anki は不要です",
+  "card_type_audio": "音声カード",
+  "card_type_click": "クリックカード",
+  "card_type_sentence": "例文カード",
+  "card_type_word": "単語カード",
+  "card_type_word_and_sentence": "単語 + 例文"
 }

@@ -10,6 +10,8 @@ import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+import 'package:fushi/src/utils/misc/error_log_service.dart'
+    show mineOutcomeNoticeText;
 
 /// 打开一个 URL（AnkiMobile 的 `anki://x-callback-url/sync`）。
 typedef PendingMineUrlOpener = Future<bool> Function(Uri uri);
@@ -57,17 +59,15 @@ class PendingFlushReport {
   /// 这一轮第一张被拒收（[failed]）的卡的结果，界面据此说明为什么失败。
   final MineOutcome? failureOutcome;
 
-  /// 这一轮送达的卡随结果带回的提示（[MineOutcome.notice]，如「保存到」被主机退回默认），
+  /// 这一轮送达的卡随结果带回的提示（[mineOutcomeNoticeText]，如「保存到」被主机退回默认），
   /// 取第一条。补发是批量 / 后台的，没有逐张的结果提示可以挂，调用方必须把它报出来，
   /// 否则用户永远不知道落点变了（BUG-4287）。
   final String? notice;
 }
 
-/// [outcome] 带回的非空提示；没有时 null。
-String? _noticeOf(MineOutcome? outcome) {
-  final String? notice = outcome?.notice;
-  return notice == null || notice.isEmpty ? null : notice;
-}
+/// [outcome] 带回的提示（[mineOutcomeNoticeText]）；没有时 null。
+String? _noticeOf(MineOutcome? outcome) =>
+    outcome == null ? null : mineOutcomeNoticeText(outcome);
 
 /// 这次失败是不是「确定没送到」——只有这种才能放心入队、之后原样重发。
 ///

@@ -176,6 +176,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
       noteId: noteId,
       deckName: deck.name,
       audioWarning: rendered.audioWarning,
+      noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
     );
   }
 

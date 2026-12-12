@@ -1,3 +1,4 @@
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
@@ -312,7 +313,7 @@ List<OpDescription> srsCtlOpDescriptions(
           description: 'Card type.',
           required: true,
           enumValues: <String>[
-            for (final SrsCardType t in SrsCardType.values) t.wire,
+            for (final CardType t in CardType.values) t.wire,
           ],
         ),
         ..._noteBatchTargetParams(op('srs.notes.search')),

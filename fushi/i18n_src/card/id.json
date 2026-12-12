@@ -13,6 +13,7 @@
   "card_exported": "Kartu diekspor ke『$deck』.",
   "card_exported_audio_failed": "Kartu diekspor, tetapi audio gagal diunduh ($reason).",
   "card_exported_no_deck": "Kartu diekspor.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Kartu dibuat, tetapi tidak ada kalimat yang diambil (pilih ulang kata, atau teks ini tidak memiliki kalimat yang bisa dikenali).",
   "card_mined_unmapped_sentence_audio_field": "Kartu dibuat dengan audio kalimat, tetapi tipe catatan Anki Anda tidak memiliki bidang yang dipetakan ke sana. Petakan bidang ke {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Kartu dibuat, tetapi tipe catatan Anki Anda tidak memiliki bidang yang dipetakan ke kalimat. Gunakan Pengaturan -> 'Buat dek Lapis' atau petakan bidang ke {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Simpan ke",
   "card_target_srs_enable": "Aktifkan ulasan Fushi",
   "card_target_srs_enable_confirm": "Ini mengaktifkan modul Ulasan dan mengirim kartu yang Anda buat ke ulasan Fushi. Anda dapat beralih kembali ke Anki kapan saja.",
-  "card_target_srs_hint": "Pengulangan berjarak bawaan, tanpa perlu Anki"
+  "card_target_srs_hint": "Pengulangan berjarak bawaan, tanpa perlu Anki",
+  "card_type_audio": "Kartu audio",
+  "card_type_click": "Kartu klik",
+  "card_type_sentence": "Kartu kalimat",
+  "card_type_word": "Kartu kata",
+  "card_type_word_and_sentence": "Kata + kalimat"
 }

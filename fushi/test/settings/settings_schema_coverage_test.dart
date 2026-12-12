@@ -1234,6 +1234,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'cardCreation/Allow duplicates':
       'test/anki/anki_duplicate_check_cooldown_test.dart + '
       'test/srs/srs_mining_test.dart',
+  // 卡型（AnkiSettings.cardType）：同上写 AnkiSettings（SharedPreferences），changed=false。
+  // 选项随笔记类型、不支持时的提示、读写由行测试咬住；制卡时把卡型叠进字段映射的效果在
+  // fushi_anki（MiningRequestOverrides.effectiveMapping / applyCardType）与复习制卡测试里。
+  'cardCreation/Card type':
+      'test/anki/anki_card_type_row_test.dart + '
+      'test/ops/ctl_settings_body_anki_test.dart',
   'cardCreation/Overwrite range':
       'test/anki/anki_overwrite_scope_test.dart + test/srs/srs_mining_test.dart',
   'cardCreation/Compact glossaries':

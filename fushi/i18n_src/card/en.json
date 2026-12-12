@@ -13,6 +13,7 @@
   "card_exported": "Card exported to 『$deck』.",
   "card_exported_audio_failed": "Card exported, but the audio failed to download ($reason).",
   "card_exported_no_deck": "Card exported.",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "Card created, but no sentence was captured (re-select the word, or this text has no recognizable sentence).",
   "card_mined_unmapped_sentence_audio_field": "Card created with sentence audio, but your Anki note type has no field mapped to it. Map a field to {sentence-audio}.",
   "card_mined_unmapped_sentence_field": "Card created, but your Anki note type has no field mapped to the sentence. Use Settings -> 'Create Lapis deck' or map a field to {sentence}.",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "Save to",
   "card_target_srs_enable": "Turn on Fushi review",
   "card_target_srs_enable_confirm": "This turns on the Review module and sends cards you mine to Fushi review. You can switch back to Anki at any time.",
-  "card_target_srs_hint": "Built-in spaced repetition, no Anki needed"
+  "card_target_srs_hint": "Built-in spaced repetition, no Anki needed",
+  "card_type_audio": "Audio card",
+  "card_type_click": "Click card",
+  "card_type_sentence": "Sentence card",
+  "card_type_word": "Word card",
+  "card_type_word_and_sentence": "Word + sentence"
 }

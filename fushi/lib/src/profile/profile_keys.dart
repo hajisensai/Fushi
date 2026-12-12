@@ -71,6 +71,8 @@ class ProfileKeys {
     'allowDupes': s.allowDupes.toString(),
     'compactGlossaries': s.compactGlossaries.toString(),
     'embedMedia': s.embedMedia.toString(),
+    // 制卡卡型（组合叶子 mining.card_type）：空串 = 照笔记类型的映射。
+    'cardType': s.cardType?.wire ?? '',
     // 两个范围单选必须进快照：[mapToAnkiSettings] 重建的是一个全新
     // AnkiSettings，不在这里的字段会在切 Profile 时静默回默认值
     // （overwriteScope 原本就漏了，顺手一并补上）。
@@ -113,6 +115,8 @@ class ProfileKeys {
       'embedMedia': m.containsKey('embedMedia')
           ? m['embedMedia'] == 'true'
           : true,
+      // 没有这个键（卡型之前的快照、或这一层没设）= 照笔记类型的映射。
+      'cardType': nonEmpty(m['cardType']),
       // 旧快照没有这两个键 → 保留当前值（而不是回默认），否则一次切
       // Profile 就把用户已选的范围抹掉。
       if (m.containsKey('overwriteScope'))

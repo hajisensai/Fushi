@@ -23,6 +23,7 @@ import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart'
     show
         FushiComboNode,
+        fushiSettingsTree,
         kComboSrsLibraryKey,
         kComboSrsLibraryOwn,
         normalizeLegacySettingKey;
@@ -713,11 +714,14 @@ class ProfileRepository {
   }
 
   /// 认领 Anki 字段的叶子（`fushi_settings_tree_test.dart` 守卫保证 Anki 快照字段只落在制卡叶子）。
-  static const List<String> _ankiLeafIds = <String>[
-    FushiComboNode.miningDeck,
-    FushiComboNode.miningNoteType,
-    FushiComboNode.miningTagsDupes,
-    FushiComboNode.miningCardContent,
+  /// 从设置树的登记派生、不另列清单：树上新开一个认领 Anki 字段的叶子（如卡型）作品会话就跟着
+  /// 接管，不会因为这里漏列而让那一层的拆分在制卡时静默不生效。
+  static final List<String> _ankiLeafIds = <String>[
+    for (final SettingsNode leaf in fushiSettingsTree.leaves)
+      if (leaf.matchers.any(
+        (SettingKeyMatcher m) => m.category == ProfileKeys.categoryAnki,
+      ))
+        leaf.id,
   ];
 
   /// 一部作品的绑定层：作品（`book_profiles`）/ 媒体类型（`media_type_profiles`）/ 内容语言

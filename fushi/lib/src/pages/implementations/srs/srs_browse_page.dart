@@ -21,6 +21,7 @@
 /// Ctrl+F 搜索。裸空格不在列表上用——确认一律 Enter（`global_navigation.dart` 的裸空格中和）。
 library;
 
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -1445,7 +1446,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
           remove: add ? const <String>[] : tags,
         );
       case SrsBrowseBatchAction.setCardType:
-        final SrsCardType? type = await _focusOwnership.guardOverlay(
+        final CardType? type = await _focusOwnership.guardOverlay(
           () => pickSrsCardType(context),
         );
         if (type == null || !mounted) return;

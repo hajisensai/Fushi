@@ -13,6 +13,7 @@
   "card_exported": "ส่งออกการ์ดไปยัง『$deck』แล้ว",
   "card_exported_audio_failed": "ส่งออกการ์ดแล้ว แต่ดาวน์โหลดเสียงไม่สำเร็จ ($reason)",
   "card_exported_no_deck": "ส่งออกการ์ดแล้ว",
+  "card_exported_note_type_fallback": "Note type “${name}” isn't available here, so the usual note type was used.",
   "card_mined_no_sentence_captured": "สร้างบัตรแล้ว แต่ไม่มีประโยคที่จับได้ (เลือกคำอีกครั้ง หรือข้อความนี้ไม่มีประโยคที่รู้จัก)",
   "card_mined_unmapped_sentence_audio_field": "สร้างบัตรพร้อมเสียงประโยคแล้ว แต่ประเภทโน้ต Anki ของคุณไม่มีฟิลด์ที่แมปกับมัน แมปฟิลด์ไปยัง {sentence-audio}",
   "card_mined_unmapped_sentence_field": "สร้างบัตรแล้ว แต่ประเภทโน้ต Anki ของคุณไม่มีฟิลด์ที่แมปกับประโยค ใช้ การตั้งค่า -> 'สร้างสำรับ Lapis' หรือแมปฟิลด์ไปยัง {sentence}",
@@ -82,5 +83,10 @@
   "card_target_destination_title": "บันทึกไปที่",
   "card_target_srs_enable": "เปิดการทบทวน Fushi",
   "card_target_srs_enable_confirm": "การดำเนินการนี้จะเปิดโมดูลทบทวนและส่งการ์ดที่คุณสร้างไปยังการทบทวน Fushi คุณสลับกลับไปใช้ Anki ได้ทุกเมื่อ",
-  "card_target_srs_hint": "ระบบทบทวนแบบเว้นระยะในตัว ไม่ต้องใช้ Anki"
+  "card_target_srs_hint": "ระบบทบทวนแบบเว้นระยะในตัว ไม่ต้องใช้ Anki",
+  "card_type_audio": "การ์ดเสียง",
+  "card_type_click": "การ์ดคลิก",
+  "card_type_sentence": "การ์ดประโยค",
+  "card_type_word": "การ์ดคำศัพท์",
+  "card_type_word_and_sentence": "คำศัพท์ + ประโยค"
 }
