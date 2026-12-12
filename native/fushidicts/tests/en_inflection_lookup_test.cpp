@@ -27,6 +27,13 @@
 //      Deinflector::deinflect_phrasal（动词头变形、宾语插入）。D 组覆盖；删掉
 //      deinflect_phrasal 的调用 → D 组红；C5/C6 钉住 v_phr 经 filter_by_pos 的语义。
 //
+//   5) 多词词条的首词变形与代词占位（LDOCE5++ 短语首词点击回测：32 字符下 12.66%
+//      漏查，几乎全是 "broke the ice" / "cover his tracks" 这两类）。首词变形原先只在
+//      第二个词是小品词时才做；代词换占位词（transforms JSON 顶层 phrasePlaceholders）
+//      原先没有。G 组覆盖；把 deinflect_phrasal 1) 的守卫改回 next_is_phrasal_word →
+//      G1/G2/G6/G7 红；删掉 deinflect_placeholders 的调用 → G3~G5 红；去掉
+//      requiresFollowingWord → G8 红。
+//
 //   4) 正字法约束（BUG-5904）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
 //      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
 //      执行）+ 自带双写辅音的真词（add / egg / odd …）进 wholeWord 例外。E / F 组覆盖；
@@ -83,8 +90,9 @@ bool has_whole_deinflected_hit(const std::vector<LookupResult>& results, const s
   return false;
 }
 
-void expect_lemma(Lookup& lk, const std::string& query, const std::string& want, const char* what) {
-  std::vector<LookupResult> results = lk.lookup(query, 32);
+void expect_lemma(Lookup& lk, const std::string& query, const std::string& want, const char* what,
+                  size_t scan_length = 16) {
+  std::vector<LookupResult> results = lk.lookup(query, 32, scan_length);
   if (!has_whole_deinflected_hit(results, query, want)) {
     fail(std::string(what) + ": lookup(\"" + query + "\") did not deinflect to \"" + want + "\"; got " +
          dump(results));
@@ -101,8 +109,9 @@ void expect_lemma_matched(Lookup& lk, const std::string& query, const std::strin
   }
 }
 
-void expect_no_lemma(Lookup& lk, const std::string& query, const std::string& unwanted, const char* what) {
-  std::vector<LookupResult> results = lk.lookup(query, 32);
+void expect_no_lemma(Lookup& lk, const std::string& query, const std::string& unwanted, const char* what,
+                     size_t scan_length = 16) {
+  std::vector<LookupResult> results = lk.lookup(query, 32, scan_length);
   if (has_whole_deinflected_hit(results, query, unwanted)) {
     fail(std::string(what) + ": lookup(\"" + query + "\") must NOT deinflect to \"" + unwanted + "\"; got " +
          dump(results));
@@ -293,9 +302,10 @@ int main(int argc, char** argv) {
     expect_lemma(lk, "look it up", "look up", "D9 interposed object on an uninflected head");
     // 尾随的词不是整串的一部分时，命中来自短候选 "gave up"（matched 也应是它）。
     expect_lemma_matched(lk, "gave up on me", "gave up", "give up", "D10 phrasal hit inside a longer scan window");
-    // 小品词按整个 token 匹配：Yomitan 的正则不封尾会把 "gave upstairs" 当 "gave up…"，
-    // 这里 "upstairs" 不是小品词，动词头不变形。
-    expect_no_lemma(lk, "gave upstairs", "give upstairs", "D11 particle must match a whole token");
+    // 小品词按整个 token 匹配（宾语插入只认整词小品词），但首词变形不再以小品词为前提：
+    // 词典真有多词词条 "give upstairs" 时，"gave upstairs" 还原到它与 "broke the ice" →
+    // "break the ice" 是同一条路径（G 组）。
+    expect_lemma(lk, "gave upstairs", "give upstairs", "D11 head deinflection does not require a particle");
     // 动词头变形不能丢掉小品词：整串 "gave up" 不得还原成裸 "give"。
     expect_no_lemma(lk, "gave up", "give", "D12 phrasal deinflection keeps the particle");
     // 宾语里夹着短语动词用词就不是宾语插入（"walked up the hill" 的 "up" 是小品词本身）。
@@ -378,6 +388,42 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "used", "us", "F2 POS dict: spelling constraint applies regardless of POS");
     expect_no_lemma(lk, "bigger", "bigg", "F3 POS dict: bigger -/-> bigg even if tagged adj");
     expect_lemma(lk, "added", "add", "F4 POS dict: added -> add via exception");
+  }
+
+  // ---- G) 多词词条：首词变形 + 代词换占位词 -----------------------------------
+  // 带词性的 Yomitan 词典（LDOCE5++ 的习语词条带 v_phr / n），所以条件链也一并钉住：
+  // 动词首词输出 v_phr，名词首词（phraseHead）输出规则自己的 ns。
+  {
+    const std::string dict_dir = import_yomitan(
+        "en_phrase_head", "EnPhraseHead",
+        {term_row("break the ice", "n v_phr"), term_row("be in error", "v_phr"),
+         term_row("cover your tracks", "n v_phr"), term_row("drive somebody to distraction", "n v_phr"),
+         term_row("in somebody's power", "n"), term_row("bird of prey", "n"), term_row("man of letters", "n"),
+         term_row("for one", "n"), term_row("on somebody", "n"), term_row("your call", "n"),
+         term_row("excuse yourself", "v_phr")},
+        out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "broke the ice", "break the ice", "G1 suppletive past head before a non-particle word");
+    expect_lemma(lk, "is in error", "be in error", "G2 'is' head -> 'be'");
+    expect_lemma(lk, "covered his tracks", "cover your tracks", "G3 possessive pronoun -> 'your', chained with past",
+                 32);
+    expect_lemma(lk, "drove me to distraction", "drive somebody to distraction",
+                 "G4 object pronoun -> 'somebody', chained with suppletive past", 32);
+    expect_lemma(lk, "in their power", "in somebody's power", "G5 possessive pronoun -> \"somebody's\"");
+    expect_lemma(lk, "excused myself", "excuse yourself", "G5b reflexive pronoun -> 'yourself'", 32);
+    expect_lemma(lk, "birds of prey", "bird of prey", "G6 plural noun head");
+    expect_lemma(lk, "men of letters", "man of letters", "G7 irregular plural noun head");
+    // 串尾的所有格限定词不换：否则 "for her" → "for one's" → possessive 剥 's → "for one"。
+    expect_no_lemma(lk, "for her", "for one", "G8 trailing possessive determiner is not replaced");
+    // it 只换 something，不换 somebody。
+    expect_no_lemma(lk, "on it", "on somebody", "G9 'it' never stands for 'somebody'");
+    // 首个 token 不换。
+    expect_no_lemma(lk, "my call", "your call", "G10 the first token is never a placeholder");
+    // 动词规则作用于首词时输出 v_phr，名词词条收不下。
+    expect_no_lemma(lk, "birding of prey", "bird of prey", "G11 verb head rule does not land on a noun entry");
   }
 
   if (g_fail) {
