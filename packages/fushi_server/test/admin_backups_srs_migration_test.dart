@@ -27,6 +27,7 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/poll_until.dart';
 
 const String kJa = '01928c3e-0000-7000-8000-00000000a0a0';
 
@@ -105,7 +106,7 @@ void main() {
       srs: const ServerSrsConfig(profiles: <String>[kJa]),
     );
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
@@ -176,10 +177,7 @@ void main() {
 
   test('迁移在跑：整机备份 409 srs_migration_running、不出包；迁完照常备份，包里是新代库', () async {
     final srs = host.srs!;
-    for (int i = 0; i < 500 && !srs.migrationRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(srs.migrationRunning, isTrue, reason: '启动即后台迁移');
+    await pollUntil(() => srs.migrationRunning, reason: '启动即后台迁移');
     expect(migration.runs, 1);
 
     var (int code, Map<String, dynamic> body) = await call(
@@ -194,10 +192,7 @@ void main() {
     expect(body['running'], isNull, reason: '被拒的请求没有留下在跑的备份');
 
     migration.commit();
-    for (int i = 0; i < 500 && srs.migrationRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(srs.migrationRunning, isFalse);
+    await pollUntil(() => !srs.migrationRunning, reason: '迁移跑完');
     await srs.applyConfig();
 
     (code, body) = await call('POST', 'backups', <String, Object?>{

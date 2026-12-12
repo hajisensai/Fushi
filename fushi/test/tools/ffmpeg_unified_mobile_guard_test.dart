@@ -1,3 +1,5 @@
+// tests-for-changes: third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/**
+// tests-for-changes: tool/ffmpeg-unified/patches/ffmpeg/**
 // 守卫：随包（vendored-binaries 清单钉住）的 Android / iOS / macOS 统一 FFmpeg 产物（tool/ffmpeg-unified，FFmpegKitNext
 // 构建）必须是「配方声明的那一份」，且具备播放器与制卡都依赖的能力。
 //
@@ -43,6 +45,7 @@ const List<String> _commonFlags = <String>[
   '--enable-libx264',
   '--enable-libvpx',
   '--enable-libopus',
+  '--enable-libmp3lame',
   '--enable-libdav1d',
   '--enable-libsvtav1',
   '--enable-libwebp',
@@ -59,6 +62,8 @@ const Map<String, String> _codecProof = <String, String>{
   'WebM Project VP9 Encoder': 'libvpx 自身的编码器名',
   'libopus': 'Opus 编码器封装',
   'request not implemented': 'libopus 自身的错误信息表',
+  'libmp3lame': 'MP3 编码器封装（句子音频可选 MP3，拍板 KVaud-OVEf）',
+  'MAX_HEADER_BUF too small': 'LAME 自身的报错串',
   'libsvtav1': 'AV1 编码器封装（WebM·AV1 片段、AVIF 动图）',
   'SVT-AV1': 'SVT-AV1 自身的串',
   'libdav1d': 'AV1 软件解码器封装（BUG-2947）',

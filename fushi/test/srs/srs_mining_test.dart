@@ -8,12 +8,14 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
+import 'package:fushi/src/sync/sync_host_assembly.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
 import 'package:drift/native.dart';
@@ -28,9 +30,24 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_new_card_positions.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/memory_prefs.dart';
+
+/// 数复习库被问了几次出处候选（= [SrsMiningAnkiRepository.readSourceNote] 读了几次复习）。
+class _CountingMiner extends SrsMiner {
+  _CountingMiner({required super.store, required super.media});
+
+  int sourceReads = 0;
+
+  @override
+  Future<List<String>> sourceNoteCandidates(String sourceId) {
+    sourceReads++;
+    return super.sourceNoteCandidates(sourceId);
+  }
+}
 
 /// 假的内层 Anki 仓库：记录 mineEntry，结果与查重可配。
 class _FakeAnki extends BaseAnkiRepository {
@@ -75,11 +92,22 @@ class _FakeAnki extends BaseAnkiRepository {
   /// 出处不在复习里时才会问到 Anki。
   int sourceLookups = 0;
 
+  /// Anki 里的出处笔记（null = 没有）；[patchSourceNote] 落到这里时记进 [sourcePatches]。
+  AnkiSourceNote? sourceNote;
+  final List<Map<String, String>> sourcePatches = <Map<String, String>>[];
+
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     sourceLookups++;
-    return null;
+    final AnkiSourceNote? note = sourceNote;
+    return note == null || note.sourceId != sourceId ? null : note;
   }
+
+  @override
+  Future<void> patchSourceNote({
+    required AnkiSourceNote original,
+    required Map<String, String> fields,
+  }) async => sourcePatches.add(fields);
 
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
@@ -161,6 +189,7 @@ void main() {
   });
 
   SrsMiningAnkiRepository repoFor(_FakeAnki inner) => SrsMiningAnkiRepository(
+    license: MiningChainLicense.forTesting,
     inner: inner,
     miner: () async => SrsMiner(store: store, media: media),
   );
@@ -296,6 +325,7 @@ void main() {
   test('SRS 打不开：制卡报错（不悄悄落回 Anki），判重为否', () async {
     final _FakeAnki inner = _FakeAnki(duplicate: true);
     final SrsMiningAnkiRepository repo = SrsMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
       inner: inner,
       miner: () async => null,
     );
@@ -309,7 +339,8 @@ void main() {
   });
 
   /// 一个非 Lapis 的笔记类型：字段 Word / Meaning / Sentence，词条字段 = Word。
-  Future<String> createVocabType() async {
+  /// [termField] = false：像从 Anki 导入的笔记类型那样不设单词字段（BUG-5943）。
+  Future<String> createVocabType({bool termField = true}) async {
     const String id = 'nt-vocab';
     await store.importEvents(<SrsEvent>[
       SrsEntityEvent(
@@ -349,13 +380,14 @@ void main() {
         front: '{{fld:fw}}',
         back: '{{fld:fm}}',
       ).toValue(),
-      SrsFieldKeys.termField: 'fw',
+      if (termField) SrsFieldKeys.termField: 'fw',
     });
     return id;
   }
 
   SrsMiningAnkiRepository repoWith(SrsMiningDestination destination) =>
       SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: _FakeAnki(),
         miner: () async =>
             SrsMiner(store: store, media: media, destination: destination),
@@ -444,6 +476,27 @@ void main() {
       )).result,
       MineResult.duplicate,
     );
+  });
+
+  test('BUG-5943：没设单词字段的笔记类型（Anki 导入）按字段名认：查词能查到、「不允许重复」挡得住', () async {
+    final String type = await createVocabType(termField: false);
+    final SrsNoteTypeView view = (await store.noteType(type))!;
+    expect(view.termFieldId, isNull, reason: '没有显式设置');
+    expect(view.effectiveTermFieldId, 'fw', reason: '字段名 Word 认成单词字段');
+    await store.createNote(
+      noteTypeId: type,
+      fieldsById: const <String, String>{'fw': '猫', 'fm': 'cat'},
+    );
+    final SrsMiningAnkiRepository repo = repoFor(_FakeAnki());
+    expect(await repo.isDuplicate('猫', 'ねこ'), isTrue, reason: '查词弹窗的复习标记');
+    expect(
+      (await repo.mineEntry(
+        rawPayloadJson: _payload('猫', 'ねこ'),
+        context: bookContext(),
+      )).result,
+      MineResult.duplicate,
+    );
+    expect(await repo.isDuplicate('犬', 'いぬ'), isFalse);
   });
 
   test('落地：非 Lapis 类型第一字段映射成空 → 拒绝建卡', () async {
@@ -664,6 +717,7 @@ void main() {
       inner = _FakeAnki();
       opened = <String>[];
       repo = SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         inner: inner,
         miner: () async => SrsMiner(store: store, media: media),
         openNote: (String id) async {
@@ -869,6 +923,80 @@ void main() {
 
       expect(await repo.readSourceNote(CardSourceLink.newSourceId()), isNull);
       expect(inner.sourceLookups, 1, reason: '复习里没有 → 交给 Anki（切换前的卡）');
+    });
+
+    test('回到出处改卡：写跟着句柄上的位置，别的读取 / 仓库重建都改不了它（复习里出现同出处同句柄的笔记也不改投）', () async {
+      final AnkiMiningContext ctx = bookContext();
+      final String sourceId = ctx.sourceLink!.sourceId;
+      // 读定在 Anki 之后，复习库（经同步）出现了同出处的笔记。
+      final MineOutcome out = await repo.mineEntry(
+        rawPayloadJson: _payload('雪', 'ゆき'),
+        context: ctx,
+      );
+      final String reviewSentence = (await noteOf(
+        '雪',
+        'ゆき',
+      )).field(fid('Sentence'));
+      expect(reviewSentence, isNotEmpty);
+      // 最坏情况：Anki 里那张原卡的句柄与字段都和复习里那条一致，写前重读的比对拦不住，
+      // 只能靠句柄自己带的位置。
+      final AnkiSourceNote readInAnki = AnkiSourceNote(
+        sourceId: sourceId,
+        noteId: out.noteId!,
+        fields: <String, String>{'Sentence': reviewSentence},
+        location: const LocalAnkiSourceNoteLocation(),
+      );
+      // (1) 同一仓库上别的会话 / 路径又读了一次，这次读在复习里。
+      final AnkiSourceNote? other = await repo.readSourceNote(sourceId);
+      expect(other!.noteId, out.noteId);
+      expect(other.location, isNot(isA<LocalAnkiSourceNoteLocation>()));
+      await repo.patchSourceNote(
+        original: readInAnki,
+        fields: const <String, String>{'Sentence': 'edited'},
+      );
+      // (2) 仓库因目标 / 作品会话变化重建：新实例也照句柄写。
+      final SrsMiningAnkiRepository rebuilt = SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        inner: inner,
+        miner: () async => SrsMiner(store: store, media: media),
+      );
+      await rebuilt.patchSourceNote(
+        original: readInAnki,
+        fields: const <String, String>{'Sentence': 'edited again'},
+      );
+      expect(inner.sourcePatches, <Map<String, String>>[
+        <String, String>{'Sentence': 'edited'},
+        <String, String>{'Sentence': 'edited again'},
+      ]);
+      expect((await noteOf('雪', 'ゆき')).field(fid('Sentence')), reviewSentence);
+    });
+
+    test('回到出处改卡：从 wire 解出、不带位置的原卡（主机重启后收到转发的写入）读一次定位置，这次读直接当写前比对', () async {
+      final AnkiMiningContext ctx = bookContext();
+      await repo.mineEntry(rawPayloadJson: _payload('雪', 'ゆき'), context: ctx);
+      final String sourceId = ctx.sourceLink!.sourceId;
+      final AnkiSourceNote read = (await repo.readSourceNote(sourceId))!;
+      final AnkiSourceNote decoded = AnkiSourceNote(
+        sourceId: read.sourceId,
+        noteId: read.noteId,
+        fields: read.fields,
+      );
+
+      final _CountingMiner miner = _CountingMiner(store: store, media: media);
+      final SrsMiningAnkiRepository restarted = SrsMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        inner: inner,
+        miner: () async => miner,
+      );
+      await restarted.patchSourceNote(
+        original: decoded,
+        fields: const <String, String>{'Sentence': '雪が止む。'},
+      );
+      expect((await noteOf('雪', 'ゆき')).field(fid('Sentence')), '雪が止む。');
+      expect(inner.sourcePatches, isEmpty);
+      expect(inner.sourceLookups, 0);
+      // 定位置那次读兼作写前比对，只再读一次做写后复核。
+      expect(miner.sourceReads, 2);
     });
 
     test('Anki 专属能力在复习模式下关闭（新卡重排除外：走复习）', () async {
@@ -1251,17 +1379,40 @@ void main() {
   });
 
   group('ankiRepositoryProvider 装饰链', () {
-    ProviderContainer container({
+    // 替身 AppModel 代表「初始化完成」的进程：接一份装载好的内存偏好（没装载就读抛）。
+    Future<ProviderContainer> container({
       required bool srsEnabled,
       required SrsMiningTarget target,
       bool mineToServer = false,
-    }) {
+      bool pairedHost = false,
+      bool hostingInterconnect = false,
+    }) async {
+      final _TargetAppModel app = _TargetAppModel(target);
+      await wireMemoryPrefs(app);
+      if (mineToServer) {
+        // 开关只在互联 client 上生效（#4911）：互联开着，再由 [pairedHost] 决定配没配 host。
+        await app.prefsRepo.setMineToServer(true);
+        await app.prefsRepo.setPref(
+          SyncRepository.interconnectEnabledPrefKey,
+          true,
+        );
+      }
+      if (pairedHost) {
+        // client 角色 = 互联开着、配了一台 host（interconnect_role.dart）。
+        await app.prefsRepo.setPref(
+          SyncRepository.fushiClientUrlsPrefKey,
+          jsonEncode(<Object?>[
+            const FushiClientUrl(url: 'https://192.168.1.7:8443').toJson(),
+          ]),
+        );
+      }
+      if (hostingInterconnect) {
+        await app.prefsRepo.setPref(SyncRepository.serverEnabledPrefKey, true);
+      }
       final ProviderContainer c = ProviderContainer(
         overrides: <Override>[
           platformServicesProvider.overrideWithValue(testPlatformServices()),
-          appProvider.overrideWith(
-            (Ref ref) => _TargetAppModel(target, mineToServer: mineToServer),
-          ),
+          appProvider.overrideWith((Ref ref) => app),
           srsModuleEnabledProvider.overrideWithValue(srsEnabled),
         ],
       );
@@ -1269,12 +1420,12 @@ void main() {
       return c;
     }
 
-    test('模块关着：链上没有 SRS 层（不论偏好怎么设）', () {
+    test('模块关着：链上没有 SRS 层（不论偏好怎么设）', () async {
       for (final SrsMiningTarget t in SrsMiningTarget.values) {
-        final BaseAnkiRepository repo = container(
+        final BaseAnkiRepository repo = (await container(
           srsEnabled: false,
           target: t,
-        ).read(ankiRepositoryProvider);
+        )).read(ankiRepositoryProvider);
         expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
       }
     });
@@ -1309,19 +1460,19 @@ void main() {
       expect(await repo.isDuplicate('雪', 'ゆき'), isFalse);
     });
 
-    test('模块开着、目标仍是 Anki：也不包', () {
-      final BaseAnkiRepository repo = container(
+    test('模块开着、目标仍是 Anki：也不包', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.anki,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
     });
 
-    test('模块开着、目标是 Fushi 复习：SRS 层在最外、不套自动重排，快照目录与 Anki 分开', () {
-      final BaseAnkiRepository repo = container(
+    test('模块开着、目标是 Fushi 复习：SRS 层在最外、不套自动重排，快照目录与 Anki 分开', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       // 复习出卡直接按词频名次排，不需要制卡后改写新卡位置：SRS 层外面不再有自动重排。
       expect(repo, isA<SrsMiningAnkiRepository>());
       expect(repo.supportsDeckReposition, isTrue);
@@ -1333,12 +1484,13 @@ void main() {
       expect(repositionTargetsSrsFor(repo), isTrue);
     });
 
-    test('制卡到已配对设备：不套本机复习层，查重与落卡都交给主机（§4.8）', () {
-      final BaseAnkiRepository repo = container(
+    test('制卡到已配对设备：不套本机复习层，查重与落卡都交给主机（§4.8）', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
         mineToServer: true,
-      ).read(ankiRepositoryProvider);
+        pairedHost: true,
+      )).read(ankiRepositoryProvider);
       expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
       expect(
         ankiRepositoryChainLabel(repo),
@@ -1346,11 +1498,27 @@ void main() {
       );
     });
 
-    test('目标是 Anki：重排快照仍落在 Anki 的目录', () {
-      final BaseAnkiRepository repo = container(
+    test('#4911：只当互联主机、没配别的 host 时，同步带来的开关不让卡往外转', () async {
+      final BaseAnkiRepository repo = (await container(
+        srsEnabled: true,
+        target: SrsMiningTarget.srs,
+        mineToServer: true,
+        hostingInterconnect: true,
+      )).read(ankiRepositoryProvider);
+      expect(
+        ankiRepositoryChainLabel(repo),
+        allOf(
+          isNot(contains('RemoteMiningAnkiRepository')),
+          contains('SrsMiningAnkiRepository'),
+        ),
+      );
+    });
+
+    test('目标是 Anki：重排快照仍落在 Anki 的目录', () async {
+      final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.anki,
-      ).read(ankiRepositoryProvider);
+      )).read(ankiRepositoryProvider);
       expect(
         repositionSnapshotFolderFor(repo),
         AnkiDeckRepositionRunner.kAnkiSnapshotFolder,
@@ -1377,25 +1545,32 @@ void main() {
 }
 
 class _TargetAppModel extends AppModel {
-  _TargetAppModel(this._target, {bool mineToServer = false})
-    : _mineToServer = mineToServer,
-      super(testPlatformServices());
+  _TargetAppModel(this._target) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final SrsMiningTarget _target;
-  final bool _mineToServer;
 
   @override
-  SrsMiningTarget get srsMiningTarget => _target;
+  SyncHostAssembly createSyncHost() => _MemoryMiningClientSyncHost(this);
 
   @override
-  bool get mineToServerEnabled => _mineToServer;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TargetAppModelPrefs
+            ? prefsRepo
+            : _TargetAppModelPrefs(prefsRepo, this),
+      );
+}
+
+/// [_TargetAppModel] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _TargetAppModelPrefs extends PreferencesRepository {
+  _TargetAppModelPrefs(super.base, this._app) : super.sharing();
+
+  final _TargetAppModel _app;
 
   @override
-  FushiRemoteMiningClient createRemoteMiningClient({
-    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
-  }) => FushiRemoteMiningClient(
-    repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
-  );
+  SrsMiningTarget get srsMiningTarget => _app._target;
 }
 
 /// 后端类型支持重排、但连着的那一端缺原生接口（新版 AnkiConnect 无
@@ -1418,4 +1593,16 @@ class _NoNativeRepositionAnki extends _FakeAnki {
     listed++;
     return const <AnkiCardInfo>[];
   }
+}
+
+/// 「制卡到服务端」的客户端发送器换成内存库上的（测试不碰真配对表）。
+class _MemoryMiningClientSyncHost extends SyncHostAssembly {
+  _MemoryMiningClientSyncHost(SyncHostContext context) : super(context);
+
+  @override
+  FushiRemoteMiningClient createRemoteMiningClient({
+    void Function(RemoteMiningTarget? landed)? onTargetUnavailable,
+  }) => FushiRemoteMiningClient(
+    repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
+  );
 }

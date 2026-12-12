@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -8,6 +10,9 @@ import 'video_fushi_page_source_corpus.dart';
 /// token 流地址整片读），媒体服务器 / URL 流由播放器按流地址 + 请求头抽取。
 ///
 /// 页面要 media_kit 真实加载才能走到这些分支，宿主跑不了；用源码守卫钉住接线。
+const String kVideoSubtitleSourceProviderPath =
+    'lib/src/media/video/backend/video_subtitle_source_provider.dart';
+
 void main() {
   late String src;
   setUpAll(() => src = maskComments(readVideoFushiSource()));
@@ -16,7 +21,7 @@ void main() {
     final String body = methodBody(src, 'bool _remoteGraphicTrackSelectable(');
     expect(body.contains('!track.isText'), isTrue);
     expect(body.contains('!track.isExternalFile'), isTrue);
-    expect(body.contains('_remoteStreamIsOriginalContainer'), isTrue);
+    expect(body.contains('.remoteStreamIsOriginalContainer'), isTrue);
   });
 
   test('选图形轨：交 libmpv 自绘并带上远端整轨来源，选中即持久化', () {
@@ -26,13 +31,15 @@ void main() {
     );
     expect(body.contains('selectEmbeddedGraphicTrack('), isTrue);
     expect(body.contains('timingInput:'), isTrue);
-    expect(body.contains('buildRemoteGraphicSubtitleTimingInput('), isTrue);
+    // 整轨来源由后端的字幕来源端点给（VideoSubtitleSourceProvider.graphicTrackTiming，
+    // H7 第三步 2/2）。
+    expect(body.contains('sources.graphicTrackTiming('), isTrue);
     expect(
       body.contains('track.containerTrackOrdinal ?? track.streamIndex'),
       isTrue,
       reason: 'Emby 的 streamIndex 是全局流号，mpv 要容器内字幕序号',
     );
-    expect(body.contains('_rememberRemoteSubtitleSource('), isTrue);
+    expect(body.contains('_rememberPrimarySubtitle('), isTrue);
   });
 
   test('手选与重进恢复都走图形轨分支（不再一律「不支持」）', () {
@@ -41,14 +48,14 @@ void main() {
       'Future<void> _applyRemoteEmbeddedSubtitle(',
     );
     expect(apply.contains('_showRemoteGraphicTrackViaPlayer('), isTrue);
-    final String restore = methodBody(src, 'Future<void> _loadRemoteEpisode(');
+    final String restore = methodBody(src, 'Future<void> _loadRemoteStream(');
     expect(restore.contains('_showRemoteGraphicTrackViaPlayer('), isTrue);
     expect(restore.contains('!track.isText'), isTrue);
   });
 
   test('互联 host 能回传整轨时只给 host 整轨来源；其它来源交播放器按流地址抽取', () {
     final String body = methodBody(
-      src,
+      maskComments(File(kVideoSubtitleSourceProviderPath).readAsStringSync()),
       'GraphicSubtitleTimingInput? buildRemoteGraphicSubtitleTimingInput(',
     );
     expect(

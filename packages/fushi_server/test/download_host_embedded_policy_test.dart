@@ -39,6 +39,7 @@ import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+import 'support/poll_until.dart';
 
 // ── 以下全局状态都活在**工作 isolate**里。──────────────────────────────────
 
@@ -215,6 +216,18 @@ EmbeddedTorrentHost? _fakeHostFactory(EmbeddedTorrentHostOpenArgs args) {
 
 // ── 主 isolate 侧 ───────────────────────────────────────────────────────
 
+/// 钉住「内置引擎可用」的能力位（本机有没有 fushi_torrent_ffi 都走同一条路径）。
+const EmbeddedTorrentHostCapabilities _kEmbeddedCaps =
+    EmbeddedTorrentHostCapabilities(
+      libtorrentVersion: 'test',
+      supportsLocalPeerRateLimit: true,
+      supportsPauseControl: true,
+      supportsDetailInfo: true,
+      supportsProxy: true,
+      supportsProxyMode: true,
+      supportsAddDhtNodes: true,
+    );
+
 void main() {
   late Directory tmp;
   late FushiDatabase db;
@@ -227,14 +240,11 @@ void main() {
   List<String> calls() =>
       callLog().existsSync() ? callLog().readAsLinesSync() : const <String>[];
 
-  Future<void> waitForCall(bool Function(List<String> calls) done) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (DateTime.now().isBefore(deadline)) {
-      if (done(calls())) return;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    fail('expected native call never arrived; got ${calls()}');
-  }
+  Future<void> waitForCall(bool Function(List<String> calls) done) => pollUntil(
+    () => done(calls()),
+    reason: 'expected native call',
+    interval: const Duration(milliseconds: 20),
+  );
 
   Future<ServerDownloadHost> build() async {
     final ServerConfig config = ServerConfig.defaults(
@@ -242,7 +252,7 @@ void main() {
     );
     paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerDownloadHost built = ServerDownloadHost(
       config: config,
       paths: paths,
@@ -267,7 +277,7 @@ void main() {
       subtitleRegistryFactory: () =>
           VideoSubtitleRegistry(const <VideoSubtitleProvider>[]),
       torrentSession: () => session,
-      embeddedEngineProbe: () => true,
+      embeddedEngineProbe: () => _kEmbeddedCaps,
       embeddedHostFactory: _fakeHostFactory,
     );
     await built.start();

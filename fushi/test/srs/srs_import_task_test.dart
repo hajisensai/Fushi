@@ -19,7 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_import_tasks_bar.dart';
@@ -36,6 +36,9 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 可手动推进的假导入：每次调用登记一个待完成的导入。
 class _FakeRunner {
@@ -70,6 +73,19 @@ Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
   await srsSettle(tester, minRounds: rounds);
 }
 
+/// 任务条上有运行中的导入时，不定进度条一直在动、帧永远排着：只等内核往返落地，不等帧空闲
+/// （否则每次都空转满 [srsSettle] 的轮数上限）。
+Future<void> _settleWithRunningTask(WidgetTester tester) async {
+  await srsSettle(tester, untilFramesIdle: false);
+}
+
+/// 牌组页的宿主 AppModel：偏好接好（生产里页面只在初始化完成后可达；牌组页读迁移提醒等偏好）。
+Future<Override> _srsAppOverride(WidgetTester tester) async {
+  final SrsTestAppModel app = SrsTestAppModel();
+  await ensureMemoryPrefs(app, tester: tester);
+  return appProvider.overrideWith((Ref ref) => app);
+}
+
 Widget _app({
   required bool apple,
   required Widget home,
@@ -77,16 +93,18 @@ Widget _app({
 }) => ProviderScope(
   overrides: <Override>[...srsTestDonationOverrides, ...overrides],
   child: TranslationProvider(
-    child: MaterialApp(
-      theme: buildFushiThemeData(
-        scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        textTheme: Typography.material2021().black,
-        glass: FushiGlassMaterial.off,
-        glassDesign: apple,
+    child: withShortcutScope(
+      MaterialApp(
+        theme: buildFushiThemeData(
+          scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          textTheme: Typography.material2021().black,
+          glass: FushiGlassMaterial.off,
+          glassDesign: apple,
+        ),
+        builder: (BuildContext context, Widget? child) =>
+            FushiGlassScope(child: child!),
+        home: home,
       ),
-      builder: (BuildContext context, Widget? child) =>
-          FushiGlassScope(child: child!),
-      home: home,
     ),
   ),
 );
@@ -436,7 +454,7 @@ void main() {
         media: SrsMediaStore(tmp),
         file: File('${tmp.path}/Japanese.apkg'),
       );
-      await _settle(tester);
+      await _settleWithRunningTask(tester);
       expect(find.text('Importing Japanese.apkg…'), findsOneWidget);
       expect(find.byType(FushiLinearProgressIndicator), findsOneWidget);
 
@@ -511,7 +529,7 @@ void main() {
         _app(
           apple: apple,
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+            await _srsAppOverride(tester),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsConflictCountProvider.overrideWith((Ref ref) async => 0),
             srsImportControllerProvider.overrideWithValue(c),
@@ -575,10 +593,13 @@ void main() {
       );
 
       // 推进后台库直到删完（库在后台 isolate，往返由 runAsync 送达）。
-      for (int i = 0; i < 400 && row.evaluate().isNotEmpty; i++) {
-        await _settle(tester, rounds: 1);
-      }
-      expect(row, findsNothing, reason: '删完列表立即重读，牌组消失');
+      await pumpRealUntil(
+        tester,
+        () => row.evaluate().isEmpty,
+        what: '删完列表立即重读，牌组消失',
+        realStep: const Duration(milliseconds: 5),
+        pumpStep: const Duration(milliseconds: 60),
+      );
       expect(find.byKey(ValueKey<String>('srs-deck-$child')), findsNothing);
       expect(find.textContaining(t.srs_deck_deleting), findsNothing);
       final List<SrsCardCacheRow> cards = (await tester.runAsync(
@@ -615,7 +636,7 @@ void main() {
         _app(
           apple: apple,
           overrides: <Override>[
-            appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+            await _srsAppOverride(tester),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsConflictCountProvider.overrideWith(
               (Ref ref) => conflicts.future,
@@ -668,7 +689,7 @@ void main() {
         media: SrsMediaStore(tmp),
         file: File('${tmp.path}/Kanji.apkg'),
       );
-      await _settle(tester);
+      await _settleWithRunningTask(tester);
       expect(
         find.byKey(const ValueKey<String>('srs-import-tasks')),
         findsOneWidget,
@@ -712,7 +733,7 @@ void main() {
           media: SrsMediaStore(tmp),
           file: File('${tmp.path}/B.apkg'),
         );
-        await _settle(tester);
+        await _settleWithRunningTask(tester);
         final Finder cancelA = find.byKey(
           ValueKey<String>('srs-import-task-cancel-${a.id}'),
         );
@@ -724,7 +745,7 @@ void main() {
         expect(find.text('Waiting to import B.apkg'), findsOneWidget);
 
         await tester.tap(cancel);
-        await _settle(tester);
+        await _settleWithRunningTask(tester);
         expect(b.status, SrsImportTaskStatus.cancelled);
         expect(find.text('Cancelled import of B.apkg'), findsOneWidget);
         expect(cancel, findsNothing);
@@ -735,7 +756,7 @@ void main() {
 
         // 运行中的 A：点取消 → 正在停止（取消按钮收起），引擎在批间停下 → 已取消。
         await tester.tap(cancelA);
-        await _settle(tester);
+        await _settleWithRunningTask(tester);
         expect(a.stopping, isTrue);
         expect(cancelA, findsNothing);
         expect(
@@ -806,7 +827,7 @@ void main() {
       // 容器比页面活得久（app 根容器）：页面换下去，删牌组控制器还在。
       final ProviderContainer container = ProviderContainer(
         overrides: <Override>[
-          appProvider.overrideWith((Ref ref) => SrsTestAppModel()),
+          await _srsAppOverride(tester),
           ...srsTestDonationOverrides,
           srsStoreProvider.overrideWith((Ref ref) async => store),
           srsConflictCountProvider.overrideWith((Ref ref) async => 0),
@@ -824,20 +845,22 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: buildFushiThemeData(
-                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-                textTheme: Typography.material2021().black,
-                glass: FushiGlassMaterial.off,
-                glassDesign: apple,
-              ),
-              builder: (BuildContext context, Widget? child) =>
-                  FushiGlassScope(child: child!),
-              home: ValueListenableBuilder<bool>(
-                valueListenable: showPage,
-                builder: (BuildContext context, bool show, Widget? _) => show
-                    ? const SrsDeckListPage()
-                    : const Scaffold(body: Text('elsewhere')),
+            child: withShortcutScope(
+              MaterialApp(
+                theme: buildFushiThemeData(
+                  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                  textTheme: Typography.material2021().black,
+                  glass: FushiGlassMaterial.off,
+                  glassDesign: apple,
+                ),
+                builder: (BuildContext context, Widget? child) =>
+                    FushiGlassScope(child: child!),
+                home: ValueListenableBuilder<bool>(
+                  valueListenable: showPage,
+                  builder: (BuildContext context, bool show, Widget? _) => show
+                      ? const SrsDeckListPage()
+                      : const Scaffold(body: Text('elsewhere')),
+                ),
               ),
             ),
           ),
@@ -878,13 +901,13 @@ void main() {
       // 推进后台库直到删完：进度写入、重读都发生在页面销毁之后。循环里不碰 store——删除的
       // 独占区在 fake zone 里，runAsync 里读库会排在它后面等不到释放（挂死）；控制器在
       // deleteDeck 返回后才让列表重读，重读信号一到就说明独占区已释放。
-      for (
-        int i = 0;
-        i < 400 && container.read(srsRevisionProvider) == revisionBefore;
-        i++
-      ) {
-        await _settle(tester, rounds: 1);
-      }
+      await pumpRealUntil(
+        tester,
+        () => container.read(srsRevisionProvider) != revisionBefore,
+        what: 'srsRevisionProvider 前进',
+        realStep: const Duration(milliseconds: 5),
+        pumpStep: const Duration(milliseconds: 60),
+      );
       expect(tester.takeException(), isNull);
       expect(
         container.read(srsRevisionProvider),

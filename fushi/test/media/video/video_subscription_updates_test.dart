@@ -92,13 +92,15 @@ void main() {
   );
 
   group('subscribedVideoCollectionIds', () {
-    test('五条路径取并集：直绑 / 条目→任务 / 身份→任务 / 身份→作品 / 旧 anilistId', () {
+    test('五条路径取并集：直绑 / 条目→任务 / 身份→任务 / 身份→作品 / AniList 身份', () {
       final Set<int> ids = subscribedVideoCollectionIds(
         subscriptions: <VideoDownloadSubscriptionRow>[
           sub('direct', collectionId: 1),
           sub('via-job'),
           sub('via-work', metadataProvider: 'anidb', externalId: '77'),
           sub('via-job-identity', metadataProvider: 'anidb', externalId: '88'),
+          // 旧版番剧订阅并入本表后的形状：只有 AniList 身份，靠合集的 anilistId 直绑。
+          sub('via-anilist', metadataProvider: 'anilist', externalId: '500'),
         ],
         itemsBySubscription: <String, List<VideoDownloadSubscriptionItemRow>>{
           'via-job': <VideoDownloadSubscriptionItemRow>[
@@ -128,7 +130,6 @@ void main() {
         collectionIdByProviderIdentity: <String, int>{
           providerIdentityKey('anidb', '77'): 3,
         },
-        legacyAnilistIds: <int>[500],
         collections: <MediaCollectionRow>[
           collection(1),
           collection(2),
@@ -150,7 +151,6 @@ void main() {
               const <String, List<VideoDownloadSubscriptionItemRow>>{},
           jobs: const <VideoDownloadJobRow>[],
           collectionIdByProviderIdentity: const <String, int>{},
-          legacyAnilistIds: const <int>[],
           collections: <MediaCollectionRow>[collection(1, anilistId: 500)],
         ),
         isEmpty,

@@ -1,4 +1,4 @@
-// 卡面 HTML 的按语境改写（BUG-5617）：注释 / 原始文本元素 / 带引号属性各按 HTML 词法认，
+// 卡面 HTML 的按语境改写（BUG-5949）：注释 / 原始文本元素 / 带引号属性各按 HTML 词法认，
 // 脚本内容一字不动；以及卡面媒体改写、样式抽取在这套词法上的行为，外壳页挂在媒体前缀上。
 import 'dart:convert';
 
@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi/src/srs/srs_html_scan.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 
 const String _prefix = 'https://srs.local/media/';
 
@@ -30,10 +31,12 @@ loadGlyph(glyphUrl(c, 0));
 </script>
 ''';
 
+/// The body of the fixture's script element: the text after the last literal
+/// `<script>` (the header comment also spells one) up to its `</script>`.
 String _scriptOf(String html) {
-  final int a = html.lastIndexOf('<script>');
-  final int b = html.indexOf('</script>');
-  return html.substring(a, b);
+  final List<String> afterOpen = html.split('<script>');
+  expect(afterOpen, hasLength(3), reason: 'comment <script> + the element');
+  return afterOpen.last.split('</script>').first;
 }
 
 void main() {
@@ -124,7 +127,7 @@ void main() {
     });
   });
 
-  group('卡面媒体改写（BUG-5617）', () {
+  group('卡面媒体改写（BUG-5949）', () {
     test('脚本内容一字不动：glyphUrl( 不被当成 CSS url()，拼 HTML 的字符串不改', () {
       final String out = srsLocalizeCardHtml(_template, urlPrefix: _prefix);
       expect(_scriptOf(out), _scriptOf(_template));
@@ -197,7 +200,7 @@ void main() {
     });
   });
 
-  group('样式抽取（BUG-5617）', () {
+  group('样式抽取（BUG-5949）', () {
     test('注释里的字面 <script> 不让后面的 <style> 被当成脚本留在正文', () {
       final ({String body, List<String> styles}) out = srsExtractCardStyles(
         '<!-- PART E <script> --><style>.a{color:red}</style>'
@@ -220,10 +223,16 @@ void main() {
     });
   });
 
-  group('外壳挂在媒体前缀上（BUG-5618）', () {
+  group('外壳挂在媒体前缀上（BUG-5950）', () {
     test('外壳地址就是媒体前缀：相对名、#锚点与 url(#id) 都按媒体目录解析', () {
-      expect(srsCardShellUrl.toString(), srsCardMediaUrlPrefix);
-      expect(srsIsCardShellUrl(srsCardShellUrl), isTrue);
+      for (final SrsCardOrigin origin in <SrsCardOrigin>[
+        SrsCardOrigin.interceptHttps,
+        SrsCardOrigin.customScheme,
+        SrsCardOrigin.loopback(port: 41234, token: 'a1b2'),
+      ]) {
+        expect(origin.shellUrl, origin.mediaPrefix);
+        expect(origin.isShellUrl(Uri.parse(origin.shellUrl)), isTrue);
+      }
       final Uri shell = Uri.parse(_prefix);
       // 卡片脚本运行时拼的相对名落在媒体域上。
       expect(
@@ -250,10 +259,10 @@ void main() {
       expect(srsMediaNameFromUrl(Uri.parse(_prefix)), isNull);
     });
 
-    test('外壳不带 <base>，按 HTML 原样供给、不缓存', () {
+    test('外壳不带 <base>，按 HTML 原样供给、不缓存', () async {
       final String html = srsCardShellHtml(themeCss: '', classes: '');
       expect(html, isNot(contains('<base')));
-      final WebResourceResponse r = srsCardShellResponse(html);
+      final WebResourceResponse r = await srsCardShellResponse(html);
       expect(r.statusCode, 200);
       expect(r.contentType, 'text/html');
       expect(r.contentEncoding, 'utf-8');

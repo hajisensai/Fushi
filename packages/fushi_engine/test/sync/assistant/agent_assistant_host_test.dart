@@ -12,6 +12,7 @@ import 'package:fushi_engine/ai/ai_model_pricing.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:test/test.dart';
+import '../../support/poll_until.dart';
 
 /// 回放固定回合的 stub 模型。
 class _StubLlm implements AgentLlm {
@@ -144,13 +145,8 @@ class _RecordingHistory implements AgentSessionHistoryStore {
 }
 
 /// 让排进微任务 / 事件队列的后台 loop 跑起来，直到 [ready] 成立。
-Future<void> _until(bool Function() ready) async {
-  for (int i = 0; i < 200; i++) {
-    if (ready()) return;
-    await Future<void>.delayed(Duration.zero);
-  }
-  fail('condition never became true');
-}
+Future<void> _until(bool Function() ready) =>
+    pollUntil(ready, reason: 'condition', interval: Duration.zero);
 
 ({AgentAssistantHost host, _Toolbox toolbox, List<int> released}) _host(
   _StubLlm llm, {

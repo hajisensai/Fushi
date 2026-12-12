@@ -1,35 +1,53 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
+import 'package:fushi/src/webview/webview_escape_policy.dart';
 
-/// app 内浏览器的新窗口（`window.open` / `target=_blank`）判据（BUG-5637）。
+/// 网站设置里「弹出式窗口」一档对应的离开条件（BUG-5637）。与设计系统无关。
 ///
-/// 网站设置里「弹出式窗口」三档：
-/// * 阻止 → 不开；
-/// * 允许 → 照开（含没有手势的 `window.open`，与 Chrome 的站点例外一致——但见
-///   [webBrowserJavaScriptOpensWindowsAutomatically]：iOS / macOS 上没有手势的那种 WebKit 自己就拦了）；
-/// * 没记住（默认）→ 只有平台确认是用户手势发起的才开，就是浏览器的弹窗拦截。
+/// * 阻止 → [WebViewEscapePermission.never]；
+/// * 允许 → [WebViewEscapePermission.always]（含没有手势的 `window.open`，与 Chrome 的站点例外
+///   一致——iOS / macOS 例外，见 [webViewJavaScriptCanOpenWindowsAutomatically]）；
+/// * 没记住（默认）→ [WebViewEscapePermission.userActivation]：浏览器的弹窗拦截。
 ///
-/// [hasGesture]：Android（`onCreateWindow` 的 `isUserGesture`）/ Windows（`IsUserInitiated`）/
-/// Linux（`webkit_navigation_action_is_user_gesture`）上报；iOS / macOS 恒为 null，那两端由
-/// WebKit 自己的弹窗拦截（`javaScriptCanOpenWindowsAutomatically: false`）先筛掉没有手势的请求，
-/// 能到这里的都是用户手势。其它平台拿到 null 按「没有手势」处理。
-bool webBrowserAllowsNewWindow({
-  required WebBrowserPermissionDecision decision,
-  required bool? hasGesture,
-  required TargetPlatform platform,
-}) => switch (decision) {
-  WebBrowserPermissionDecision.block => false,
-  WebBrowserPermissionDecision.allow => true,
-  WebBrowserPermissionDecision.ask =>
-    hasGesture ?? _webKitFiltersGesturelessPopups(platform),
+/// app 内浏览器标签页与网页视频播放页共用这一份（两处读同一张网站设置）。
+WebViewEscapePermission webBrowserPopupPermission(
+  WebBrowserPermissionDecision decision,
+) => switch (decision) {
+  WebBrowserPermissionDecision.block => WebViewEscapePermission.never,
+  WebBrowserPermissionDecision.allow => WebViewEscapePermission.always,
+  WebBrowserPermissionDecision.ask => WebViewEscapePermission.userActivation,
 };
 
-/// `InAppWebViewSettings.javaScriptCanOpenWindowsAutomatically`：iOS / macOS 不上报手势，关掉它让
-/// WebKit 只放行用户手势里的 `window.open`；其余平台照开，由 [webBrowserAllowsNewWindow] 按上报的
-/// 手势判（这样「允许」的站点没有手势也能开）。
-bool webBrowserJavaScriptOpensWindowsAutomatically(TargetPlatform platform) =>
-    !_webKitFiltersGesturelessPopups(platform);
+/// 一次新窗口请求的处置。
+enum WebBrowserNewWindowVerdict {
+  /// 开。
+  open,
 
-bool _webKitFiltersGesturelessPopups(TargetPlatform platform) =>
-    platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
+  /// 不开，静默（网站设置里明确「阻止」：用户已经做过决定）。
+  decline,
+
+  /// 不开，并提示「已拦截弹出式窗口」、给出「允许此站」（默认档下被弹窗拦截拦下的）。
+  declineAndNotify,
+}
+
+/// 浏览器类 WebView 的新窗口判据：[decision] 是该站点的弹窗设置，[hasGesture] 是
+/// `CreateWindowAction.hasGesture`。
+WebBrowserNewWindowVerdict webBrowserNewWindowVerdict({
+  required WebBrowserPermissionDecision decision,
+  required bool? hasGesture,
+  TargetPlatform? platform,
+}) {
+  final bool open = webViewMayEscape(
+    permission: webBrowserPopupPermission(decision),
+    activation: webViewPlatformActivation(
+      hasGesture: hasGesture,
+      request: WebViewEscapeRequest.newWindow,
+      platform: platform,
+    ),
+  );
+  if (open) return WebBrowserNewWindowVerdict.open;
+  return decision == WebBrowserPermissionDecision.ask
+      ? WebBrowserNewWindowVerdict.declineAndNotify
+      : WebBrowserNewWindowVerdict.decline;
+}

@@ -56,7 +56,7 @@ void main() {
       tracks: <MusicTracksCompanion>[
         MusicTracksCompanion.insert(
           trackUid: uid,
-          path: path,
+          path: rootRegistry.toStored(path),
           title: 'song-$uid',
           albumUid: const Value<String?>('album'),
           durationMs: const Value<int?>(90000),
@@ -132,11 +132,14 @@ void main() {
     expect(a.single.ref, stream);
     expect(a.single.offsetMs, 5000);
     expect(await db.listMusicVideos('b'), isEmpty);
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
     expect(
       checks.keys,
-      containsAll(<(String, String)>[('a', stream), ('b', stream)]),
+      containsAll(<(String, StoredPath)>[
+        ('a', rootRegistry.toStored(stream)),
+        ('b', rootRegistry.toStored(stream)),
+      ]),
     );
     expect(f.matcher.boundThisRun, 1);
   });
@@ -281,7 +284,10 @@ void main() {
     const String relCd = '[Grp] Show/CDs/OP';
     const String relNcop = 'Show (2023)/Extras/SPs/[Grp] Show [NCOP].mkv';
     final String newRoot = p.join(root.path, 'new');
-    final String song = p.join(newRoot, relCd, 'op.flac');
+    // normalize 成原生写法（BUG-6011）：`p.join(newRoot, relCd, …)` 不改 relCd 里的 `/`，
+    // Windows 上与曲目路径经 StoredPath 往返后的原生写法对不上，_PairEngine 按字符串
+    // 认不出这一对。
+    final String song = p.normalize(p.join(newRoot, relCd, 'op.flac'));
     final String ncop = p.joinAll(<String>[newRoot, ...relNcop.split('/')]);
     File(song)
       ..parent.createSync(recursive: true)
@@ -318,8 +324,10 @@ void main() {
           originalRelativePath: '[Grp] Show/SPs/[Grp] Show [NCOP].mkv',
           currentRelativePath: relNcop,
           kind: const Value<String>('extra'),
-          finalAbsolutePath: Value<String?>(
-            p.joinAll(<String>[oldRoot, ...relNcop.split('/')]),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStoredNullable(
+              p.joinAll(<String>[oldRoot, ...relNcop.split('/')]),
+            ),
           ),
           createdAt: 1,
           updatedAt: 1,
@@ -372,10 +380,14 @@ void main() {
     await matcher.schedule();
 
     expect(svc.attempted, <String>['a', 'b'], reason: 'a 出错后接着对 b');
-    final Map<(String, String), MusicVideoMatchCheckRow> checks = await db
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
         .allMusicVideoMatchChecks();
-    expect(checks.keys, contains(('b', stream)));
-    expect(checks.keys, isNot(contains(('a', stream))), reason: '出错不算对过');
+    expect(checks.keys, contains(('b', rootRegistry.toStored(stream))));
+    expect(
+      checks.keys,
+      isNot(contains(('a', rootRegistry.toStored(stream)))),
+      reason: '出错不算对过',
+    );
 
     // 下一轮（例如启动补跑）：a 不再出错，补上绑定。
     svc.failing.clear();

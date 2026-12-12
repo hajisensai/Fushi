@@ -274,6 +274,7 @@ class SrsNoteTypeView {
     required this.deletedAt,
     required this.builtinKey,
     required this.edits,
+    this.effectiveTermFieldId,
     this.freqFieldId,
     this.effectiveFreqFieldId,
     this.sortFieldId,
@@ -295,7 +296,16 @@ class SrsNoteTypeView {
   /// 未删除的模板，按 ord 排。
   final List<SrsTemplateDef> templates;
   final String css;
+
+  /// 显式设的单词字段（[SrsFieldKeys.termField]，内置类型有代码默认）；null = 没设（自动）。
+  /// 实际取哪个字段见 [effectiveTermFieldId]。
   final String? termFieldId;
+
+  /// 实际生效的单词字段（显式 / 内置默认的还在就用它，否则第一个名字像单词字段的字段——`Word`、`Expression`、
+  /// `単語`……，名单见 `FieldRoleConsumer.reviewWordField`；都没有 = null）。由内核物化时算好
+  /// （native/fushi_fsrs/src/registers.rs `effective_term_field`），笔记缓存 `term_key`（查词弹窗的复习标记、制卡查重）
+  /// 也按它取，Dart 不另写一份判据（BUG-5943）。
+  final String? effectiveTermFieldId;
 
   /// 显式设的词频序字段（[SrsFieldKeys.freqField]，内置类型有代码默认）；null = 没设。
   /// 实际取哪个字段见 [effectiveFreqFieldId]。

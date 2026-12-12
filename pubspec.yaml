@@ -18,11 +18,14 @@ environment:
 #     use-after-free）、直接在轮询线程上调 MethodChannel（channel 只能在平台
 #     线程用）、裸 bool 竞态、设备回调注册用的是未初始化野指针。fork 四条全修
 #     （join 后再 release、经 message-only 窗口把事件转回平台线程、原子标志、
-#     值类型回调 token）。等上游修好再撤。
+#     值类型回调 token）。等上游修好再撤。另（拍板台 OnotMzNmJ-）：Xbox 兼容手柄
+#     改走 XInput 读取，GameInput 只管 XInput 看不到的手柄（GameInput 服务卡死时
+#     上游没有任何恢复手段，只能去系统蓝牙里重连）。
 #   gamepads_ios —— 反馈 2F3oApV21V（#3122）：pub 上的 0.1.3+3 对没有
 #     extendedGamepad 的手柄直接 return（单只 Switch Joy-Con 在 iOS 16+ 就是
 #     这种），整只手柄进不了 Dart。fork 改为退到 physicalInputProfile，按与
-#     extended 路径相同的原始 key 上报。等上游支持再撤。
+#     extended 路径相同的原始 key 上报。等上游支持再撤。另：断连时补发松开
+#     （OnotMzNmJ-）。
 workspace:
   - fushi
   - packages/flutter_inappwebview_linux
@@ -36,14 +39,18 @@ workspace:
   - packages/fushi_corpus
   - packages/fushi_dictionary
   - packages/fushi_engine
+  - packages/fushi_failures
   - packages/fushi_ffi_view
+  - packages/fushi_isolate_reply
   - packages/fushi_launch_presence
   - packages/fushi_music
+  - packages/fushi_net_trust
   - packages/fushi_server
   - packages/fushi_p2p
   - packages/fushi_platform
   - packages/fushi_rwkv
   - packages/fushi_srs
+  - packages/fushi_subtitle_ref
   - packages/fushi_torrent
   - packages/gamepads_android_stub
   - packages/gamepads_ios
@@ -159,14 +166,10 @@ dependency_overrides:
   # third_party/permission_handler_windows/PATCHES.md.
   permission_handler_windows:
     path: third_party/permission_handler_windows
-  # macOS build fix: upstream flutter_onnxruntime 1.8.3 declares ios/macos plugin
-  # platforms whose podspecs pin onnxruntime-objc 1.23 -> forces macOS 14 / iOS 16
-  # deployment target, breaking the "Build Desktop" macOS release job (project is
-  # macOS 10.15). Vendored fork drops the ios/macos plugin-platform declarations
-  # (+ deletes the Apple native trees) so Flutter never registers it into the
-  # macOS Swift package; android/linux/windows native OCR is untouched. Apple's
-  # manga OCR degrades to interconnect-host / Gemini cloud (isLocalOnnxRuntimeAvailable).
-  # See third_party/flutter_onnxruntime/PATCHES.md.
+  # Vendored flutter_onnxruntime: mobile only (android / ios). Desktop
+  # (windows / linux / macos) runs ONNX through fushi_asr_onnx_ffi (pure Dart FFI
+  # on the ORT C API), so the fork drops those plugin platforms and their native
+  # trees. See third_party/flutter_onnxruntime/PATCHES.md.
   flutter_onnxruntime:
     path: third_party/flutter_onnxruntime
   # ---- 打了补丁的第三方包（ci/patches/）--------------------------------------
@@ -197,10 +200,14 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/flutter_webrtc
   fluttertoast:
     path: .dart_tool/fushi_patched/fluttertoast
+  gamepads_darwin:
+    path: .dart_tool/fushi_patched/gamepads_darwin
   gamepads_linux:
     path: .dart_tool/fushi_patched/gamepads_linux
   image_picker_android:
     path: .dart_tool/fushi_patched/image_picker_android
+  just_audio_media_kit:
+    path: .dart_tool/fushi_patched/just_audio_media_kit
   media_kit:
     path: .dart_tool/fushi_patched/media_kit
   package_info_plus:
@@ -211,11 +218,12 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/permission_handler_android
   url_launcher_android:
     path: .dart_tool/fushi_patched/url_launcher_android
-  # fushi-subtitles 同仓同 sha 的三个包一起指向打过补丁的那份仓库副本（只钉一份，
-  # 否则同一份算法会被解析成两个副本）。sha 以 ci/patches/git/fushi-subtitles-<sha>/
-  # 的目录名为准，必须与 fushi/pubspec.yaml、packages/fushi_engine/pubspec.yaml、
-  # packages/fushi_server/pubspec.yaml 里 git 依赖的 ref 逐字一致
-  # （git_dep_sha_single_source_guard_test.dart）。fushi_asr_subtitles 的 pubspec 把
+  # fushi-subtitles 同仓同 sha 的三个包一起指向打过补丁的那份仓库副本——这里就是
+  # Dart 侧唯一的版本来源：sha 是 ci/patches/git/fushi-subtitles-<sha>/ 的目录名，
+  # 仓库地址在 ci/patches/git.urls；成员 pubspec 只写 `fushi_asr_*: any`，不得再写
+  # git 源（否则同一份算法会被解析成两个副本）。Rust 侧 native/*/Cargo.toml 的 rev 与
+  # 两份 Cargo.lock 必须是同一 sha（git_dep_sha_single_source_guard_test.dart）。
+  # 升级只跑一条命令：`dart fushi/tool/bump_git_dep.dart fushi-subtitles <sha>`。fushi_asr_subtitles 的 pubspec 把
   # fushi_asr_core 写成 `^0.1.0`（上游 workspace 里靠 workspace 解析），单包引进来时
   # pub 会去 pub.dev 找（那儿没有，publish_to: none）——这里的 override 同时解决它。
   fushi_asr_core:
@@ -225,7 +233,7 @@ dependency_overrides:
   fushi_asr_subtitles:
     path: .dart_tool/fushi_patched/fushi-subtitles/packages/asr_subtitles
   # archive（上面那条 path override，钉 3.6.1）的来由：
-  # fushi_asr_onnx_ffi（仅无头 fushi_server 依赖）把 archive 钉成 ^4.0.0，本仓其余
+  # fushi_asr_onnx_ffi（app 桌面 ONNX 后端 + 无头 fushi_server）把 archive 钉成 ^4.0.0，本仓其余
   # 全部钉 ^3.6.1；pub workspace 只解析一次，两者无法共存。
   #
   # 往上升不是选项：archive 4 移除了 `package:archive/archive_io.dart`（本仓 12+ 个

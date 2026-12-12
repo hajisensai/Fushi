@@ -5,8 +5,6 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi/src/media/audiobook/now_listening_mini_bar.dart'
     show NowListeningMiniBar;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
@@ -16,6 +14,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/focus_driver.dart';
 import 'helpers/library_fixture.dart' show readyAppModel, seedAudiobook;
 import 'support/itest_startup_guard.dart';
@@ -88,7 +87,7 @@ Future<AudiobookPlayerController> _activeController(
   await _pumpUntil(
     tester,
     () {
-      controller = appModel.audiobookSession.controller;
+      controller = appModel.audiobookHost.audiobookSession.controller;
       return controller != null && controller!.chapterCueCount > 0;
     },
     reason: 'audiobook session must attach with real cues',
@@ -114,17 +113,18 @@ void main() {
             reason: 'home must render before seeding the audiobook',
           );
           final AppModel appModel = await readyAppModel(tester);
-          await appModel.setExperimentalFocusNavigationEnabled(true);
-          final bool originalBackgroundPlay = appModel.audiobookBackgroundPlay;
+          await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
+          final bool originalBackgroundPlay =
+              appModel.prefsRepo.audiobookBackgroundPlay;
           final bool originalLyricsMode = ReaderFushiSource.instance.lyricsMode;
           addTearDown(() async {
-            await appModel.audiobookSession.stop();
-            await appModel.setAudiobookBackgroundPlay(
+            await appModel.audiobookHost.audiobookSession.stop();
+            await appModel.prefsRepo.setAudiobookBackgroundPlay(
               value: originalBackgroundPlay,
             );
             await ReaderFushiSource.instance.setLyricsMode(originalLyricsMode);
           });
-          await appModel.setAudiobookBackgroundPlay(value: false);
+          await appModel.prefsRepo.setAudiobookBackgroundPlay(value: false);
           await ReaderFushiSource.instance.setLyricsMode(false);
           for (int i = 0; i < 8; i++) {
             await tester.pump(const Duration(milliseconds: 250));
@@ -151,7 +151,7 @@ void main() {
             () => first.isPlaying,
             reason: 'Darwin player must enter the playing state',
           );
-          expect(appModel.audiobookSession.isActive, isTrue);
+          expect(appModel.audiobookHost.audiobookSession.isActive, isTrue);
 
           // Framework-level system back is the coordinate-free equivalent of
           // completing iOS' edge-swipe pop. It enters the same PopScope →
@@ -168,7 +168,7 @@ void main() {
             reason: 'one completed back gesture must leave the reader',
           );
           expect(
-            appModel.audiobookSession.controller,
+            appModel.audiobookHost.audiobookSession.controller,
             isNull,
             reason: 'background play is off, so no orphan session may remain',
           );
@@ -198,7 +198,7 @@ void main() {
             reason: 're-entered WebView must contain rendered text, not black',
           );
           expect(
-            appModel.audiobookSession.controller,
+            appModel.audiobookHost.audiobookSession.controller,
             isNotNull,
             reason: 're-entry must publish a fresh audiobook controller',
           );
@@ -211,7 +211,7 @@ void main() {
             tester,
             appModel,
           );
-          await appModel.setAudiobookBackgroundPlay(value: true);
+          await appModel.prefsRepo.setAudiobookBackgroundPlay(value: true);
           unawaited(second.play());
           await _pumpUntil(
             tester,
@@ -225,7 +225,7 @@ void main() {
             reason: 'the second exit must also complete once',
           );
           expect(
-            appModel.audiobookSession.controller,
+            appModel.audiobookHost.audiobookSession.controller,
             same(second),
             reason: 'opt-in background play keeps exactly one owned session',
           );
@@ -265,7 +265,7 @@ void main() {
           await tester.pump(const Duration(milliseconds: 250));
           await _pumpUntil(
             tester,
-            () => appModel.audiobookSession.controller == null,
+            () => appModel.audiobookHost.audiobookSession.controller == null,
             reason: 'activating stop must clear the process-level session',
           );
           await _pumpUntil(

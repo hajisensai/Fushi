@@ -10,6 +10,7 @@ import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_defs_layout.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -150,13 +151,16 @@ void main() {
           jsonEncode(<String, Object?>{
             'cases': cases,
             'shotDir': shotDir,
-            // 卡面键盘桥在能力网关的文档起始闭包里（BUG-5638）：生产脚本原样给跑手，
+            // 卡面键盘桥在能力网关的文档起始闭包里（BUG-5962）：生产脚本原样给跑手，
             // 跑手把外壳地址换成它起的页面地址后用 addScriptToEvaluateOnNewDocument 装。
             'core': srsCardCapabilityScript(
               WebViewBridgeCapability(),
               kSrsReviewBridgeKeys,
+              shellUrl: SrsCardOrigin.interceptHttps.shellUrl,
             ),
-            'shellUrlLiteral': jsonEncode(srsCardShellUrl.toString()),
+            'shellUrlLiteral': jsonEncode(
+              SrsCardOrigin.interceptHttps.shellUrl,
+            ),
           }),
         ),
       );

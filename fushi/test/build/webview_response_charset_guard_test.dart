@@ -53,23 +53,15 @@ void main() {
 
   test('Linux fork 的 custom scheme 把 charset 拼进 media type', () {
     final String code = src('$linuxDir/in_app_webview/in_app_webview.cc');
-    // 收尾在 FinishCustomSchemeRequest（BUG-5628）：media type 先拼 charset，再交给
-    // WebKitURISchemeResponse 的 content type 与 Content-Type 头。
     expect(
       code,
       contains(
-        'contentTypeWithCharset(response.contentType, response.contentEncoding)',
-      ),
-    );
-    expect(
-      code,
-      contains(
-        'webkit_uri_scheme_response_set_content_type(schemeResponse, mediaType.c_str())',
+        'contentTypeWithCharset(response->contentType, response->contentEncoding)',
       ),
     );
     expect(
       RegExp(
-        r'(webkit_uri_scheme_request_finish|webkit_uri_scheme_response_set_content_type)\([^;]*response(->|\.)contentType\.c_str\(\)',
+        r'webkit_uri_scheme_request_finish\([^;]*response->contentType\.c_str\(\)',
       ).hasMatch(code),
       isFalse,
       reason: '裸 contentType 会丢掉 charset',
@@ -132,12 +124,12 @@ void main() {
         '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title>'
         '</head><body><p>If they didn’t love school… '
         '“Sure I hate school,” Miss Daisy said.</p></body></html>';
-    final Uint8List out = ReaderResourceSanitizer.buildChapterHtmlBytes(
+    final Uint8List out = ReaderResourceSanitizer.buildChapterHtml(
       Uint8List.fromList(utf8.encode(chapter)),
       mergedImagesHtml: '',
       headStart: '',
       headEnd: '',
-    );
+    ).bytes;
     // 下发时声明 charset=utf-8 的前提：字节必须是严格合法的 UTF-8。
     final String decoded = utf8.decode(out);
     expect(decoded, contains('didn’t love school…'));

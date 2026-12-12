@@ -11,12 +11,13 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/manga/manga_import_dialog.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/pump_real_until.dart';
 
 Uint8List _realEpubBytes(String title, {bool pureImage = false}) {
   final Archive archive = Archive();
@@ -87,17 +88,13 @@ Future<void> _pumpUntil(
   WidgetTester tester, {
   required Future<bool> Function() condition,
 }) async {
-  for (int attempt = 0; attempt < 200; attempt += 1) {
-    final bool done =
-        await tester.runAsync<bool>(() async {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-          return condition();
-        }) ??
-        false;
-    await tester.pump();
-    if (done) return;
-  }
-  fail('Timed out waiting for the real import path to finish');
+  await pumpRealUntilAsync(
+    tester,
+    () async => await tester.runAsync<bool>(() async => condition()) ?? false,
+    what: '导入对话框条件',
+    realStep: const Duration(milliseconds: 10),
+  );
+  await tester.pump();
 }
 
 void main() {
@@ -200,7 +197,7 @@ void main() {
           final List<EpubBookRow> books = await db.getAllEpubBooks();
           if (books.length != 1) return false;
           return AudiobookRepository(db)
-              .findByBookKey(books.single.bookKey)
+              .registrationForBook(books.single.bookKey)
               .then((Audiobook? value) => value != null);
         },
       );
@@ -212,15 +209,15 @@ void main() {
       expect(books, hasLength(1), reason: '必须由真 EpubImporter 完成导入');
       final Audiobook? audiobook = await AudiobookRepository(
         db,
-      ).findByBookKey(books.single.bookKey);
+      ).registrationForBook(books.single.bookKey);
       expect(
         audiobook,
         isNotNull,
         reason: 'EPUB+SRT 必须走 _importEpubWithAlignment 并落有声书对齐记录',
       );
-      final SrtBook? paired = await SrtBookRepository(
+      final SrtBook? paired = (await AudiobookRepository(
         db,
-      ).findByBookKey(books.single.bookKey);
+      ).resolveReaderBook(books.single.bookKey))?.srtBook;
       expect(paired, isNotNull, reason: '匹配字幕必须落配对 SRT 书记录');
     },
   );

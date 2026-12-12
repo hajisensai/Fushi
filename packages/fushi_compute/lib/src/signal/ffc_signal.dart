@@ -100,34 +100,39 @@ typedef _DownsampleDart =
 
 /// native/fushi_compute/src/signal.rs 的 `ffc_signal_*` 绑定（每个库实例 lookup 一次）。
 ///
-/// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+/// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
 final class _SignalBindings {
   _SignalBindings._(DynamicLibrary lib)
-    : xcorr = lib.lookupFunction<_XcorrC, _XcorrDart>(
+    : xcorr = NativeFn(
         'ffc_signal_xcorr_best_shift',
+        (String s) => lib.lookupFunction<_XcorrC, _XcorrDart>(s),
       ),
-      pcmRms = lib.lookupFunction<_PcmRmsC, _PcmRmsDart>(
+      pcmRms = NativeFn(
         'ffc_signal_pcm_rms_db',
+        (String s) => lib.lookupFunction<_PcmRmsC, _PcmRmsDart>(s),
       ),
-      parseLog = lib.lookupFunction<_ParseLogC, _ParseLogDart>(
+      parseLog = NativeFn(
         'ffc_signal_parse_rms_log',
+        (String s) => lib.lookupFunction<_ParseLogC, _ParseLogDart>(s),
       ),
-      dbToAmp = lib.lookupFunction<_DbToAmpC, _DbToAmpDart>(
+      dbToAmp = NativeFn(
         'ffc_signal_db_to_amplitude',
+        (String s) => lib.lookupFunction<_DbToAmpC, _DbToAmpDart>(s),
       ),
-      downsample = lib.lookupFunction<_DownsampleC, _DownsampleDart>(
+      downsample = NativeFn(
         'ffc_signal_downsample_peaks',
+        (String s) => lib.lookupFunction<_DownsampleC, _DownsampleDart>(s),
       );
 
-  final _XcorrDart xcorr;
-  final _PcmRmsDart pcmRms;
-  final _ParseLogDart parseLog;
-  final _DbToAmpDart dbToAmp;
-  final _DownsampleDart downsample;
+  final NativeFn<_XcorrDart> xcorr;
+  final NativeFn<_PcmRmsDart> pcmRms;
+  final NativeFn<_ParseLogDart> parseLog;
+  final NativeFn<_DbToAmpDart> dbToAmp;
+  final NativeFn<_DownsampleDart> downsample;
 
   static final Expando<_SignalBindings> _cache = Expando<_SignalBindings>();
 
-  /// 缺信号域符号（库比绑定旧）抛 [FushiComputeUnavailableError]。
+  /// 缺信号域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   static _SignalBindings of(FushiCompute? library) {
     final FushiCompute compute = library ?? FushiCompute.require();
     final _SignalBindings? cached = _cache[compute];
@@ -140,13 +145,10 @@ final class _SignalBindings {
   }
 }
 
-void _check(int status, String what) {
-  if (status == FfcStatus.ok) return;
-  if (status == FfcStatus.invalidArgument) {
-    throw ArgumentError('fushi_compute $what: invalid argument');
-  }
-  throw StateError('fushi_compute $what failed: status $status');
-}
+/// 失败时抛 [NativeCalls.classify] 定性后的失败（带 `ffc_last_error` 原因）：参数非法是调用方违约
+/// （`ContractError`，是 [ArgumentError]），其余是 [NativeCallException]。
+void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) =>
+    FushiCompute.require().calls.check(fn, invoke);
 
 /// 把 [values] 拷进 [arena] 分配的原生 f64 数组（空列表也给一个非空指针）。
 Pointer<Double> _doublesIn(Arena arena, List<double> values) {
@@ -160,7 +162,7 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
 /// 重叠最大的平移（格数，正 = 字幕延后；平手取 |shift| 小者）与归一化置信度（0..1）。
 ///
 /// 输入不足（[binMs] <= 0、任一序列为空或没有 > 0 的格、[maxShiftMs] < 0）返回 null。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 ({int shiftBins, double confidence})? ffcXcorrBestShift(
   List<double> audio,
   List<double> cue, {
@@ -174,7 +176,8 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
     final Pointer<Int64> shift = arena<Int64>();
     final Pointer<Double> confidence = arena<Double>();
     _check(
-      b.xcorr(
+      b.xcorr,
+      (f) => f(
         _doublesIn(arena, audio),
         audio.length,
         _doublesIn(arena, cue),
@@ -185,7 +188,6 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
         shift,
         confidence,
       ),
-      'ffc_signal_xcorr_best_shift',
     );
     if (hasData.value == 0) return null;
     return (shiftBins: shift.value, confidence: confidence.value);
@@ -194,7 +196,7 @@ Pointer<Double> _doublesIn(Arena arena, List<double> values) {
 
 /// 裸 PCM（小端；16 / 32 位整型或 32 位 float）按 [windowMs] 切窗，逐窗 RMS 转 dBFS
 /// （夹到 [[silenceDb], 0]）。格式不支持 / 参数非正 / 不足一帧时返回空列表。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 Float64List ffcPcmRmsDb(
   Uint8List pcm, {
   required int sampleRate,
@@ -210,7 +212,7 @@ Float64List ffcPcmRmsDb(
     final Pointer<Uint8> input = arena<Uint8>(pcm.isEmpty ? 1 : pcm.length);
     if (pcm.isNotEmpty) input.asTypedListOutOfLine(pcm.length).setAll(0, pcm);
     final Pointer<Size> need = arena<Size>();
-    int call(Pointer<Double> out, int cap) => b.pcmRms(
+    int call(_PcmRmsDart f, Pointer<Double> out, int cap) => f(
       input,
       pcm.length,
       sampleRate,
@@ -223,14 +225,15 @@ Float64List ffcPcmRmsDb(
       cap,
       need,
     );
-    final int first = call(nullptr, 0);
-    if (first == FfcStatus.ok && need.value == 0) return Float64List(0);
-    if (first != FfcStatus.bufferTooSmall) {
-      _check(first, 'ffc_signal_pcm_rms_db');
-    }
+    // 先以零容量问长度：容量不够（bufferTooSmall）是协议应答，[NativeCalls.checkFits] 交回 false。
+    final bool fits = FushiCompute.require().calls.checkFits(
+      b.pcmRms,
+      (f) => call(f, nullptr, 0),
+    );
+    if (fits && need.value == 0) return Float64List(0);
     final int count = need.value;
     final Pointer<Double> out = arena<Double>(count);
-    _check(call(out, count), 'ffc_signal_pcm_rms_db');
+    _check(b.pcmRms, (f) => call(f, out, count));
     return Float64List.fromList(out.asTypedListOutOfLine(count));
   }, malloc); // 输入整段拷进来就覆盖，不需要 calloc 先清零（10 s 立体声 float32 = 3.8 MB）。
 }
@@ -239,7 +242,7 @@ Float64List ffcPcmRmsDb(
 /// `lavfi.astats.Overall.RMS_level` 的值，`-inf` / `inf` / 非有限值记成 [silenceDb]。
 ///
 /// [utf8Bytes] 不是合法 UTF-8 抛 [FormatException]（与 `File.readAsStringSync` 同）。
-/// 库不可用抛 [FushiComputeUnavailableError]。
+/// 库不可用抛 [NativeLibraryUnavailableError]。
 Float64List ffcParseRmsLog(
   Uint8List utf8Bytes, {
   double silenceDb = -120.0,
@@ -256,17 +259,19 @@ Float64List ffcParseRmsLog(
     }
     final Pointer<Pointer<Uint8>> outPtr = arena<Pointer<Uint8>>();
     final Pointer<Size> outLen = arena<Size>();
-    final int status = b.parseLog(
-      input,
-      utf8Bytes.length,
-      silenceDb,
-      outPtr,
-      outLen,
+
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      b.parseLog,
+      (f) => f(input, utf8Bytes.length, silenceDb, outPtr, outLen),
     );
-    if (status == FfcStatus.badInput) {
-      throw const FormatException('ffmpeg RMS log is not valid UTF-8');
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) {
+        throw FormatException(
+          failed.explain('ffmpeg RMS log is not valid UTF-8'),
+        );
+      }
+      throw failed;
     }
-    _check(status, 'ffc_signal_parse_rms_log');
     final int bytes = outLen.value;
     if (bytes == 0) return Float64List(0);
     try {
@@ -289,14 +294,14 @@ Float64List ffcParseRmsLog(
 final class FfcEnergyEnvelope implements Finalizable {
   FfcEnergyEnvelope._(this._b, this._amp, this.length);
 
-  /// 由 dB 序列（越大越响）建包络。库不可用抛 [FushiComputeUnavailableError]。
+  /// 由 dB 序列（越大越响）建包络。库不可用抛 [NativeLibraryUnavailableError]。
   factory FfcEnergyEnvelope.fromDb(List<double> db, {FushiCompute? library}) {
     final _SignalBindings b = _SignalBindings.of(library);
     final int n = db.length;
     final NativeScratch amp = NativeScratch.fixed((n == 0 ? 1 : n) * 8);
     final Pointer<Double> ptr = amp.pointer.cast<Double>();
     ptr.asTypedListOutOfLine(n).setAll(0, db);
-    _check(b.dbToAmp(ptr, ptr, n), 'ffc_signal_db_to_amplitude');
+    _check(b.dbToAmp, (f) => f(ptr, ptr, n));
     return FfcEnergyEnvelope._(b, amp, n);
   }
 
@@ -320,8 +325,8 @@ final class FfcEnergyEnvelope implements Finalizable {
       final Pointer<Double> out = arena<Double>(count);
       final Pointer<Size> outLen = arena<Size>();
       _check(
-        _b.downsample(amp, n, targetBuckets, percentile, out, count, outLen),
-        'ffc_signal_downsample_peaks',
+        _b.downsample,
+        (f) => f(amp, n, targetBuckets, percentile, out, count, outLen),
       );
       return Float64List.fromList(out.asTypedListOutOfLine(outLen.value));
     });

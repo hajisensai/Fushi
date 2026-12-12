@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// BUG-1070 接线守卫：galgame hook 台词浮窗（Windows 原生 Direct2D，
 /// `floating_lyric_window.cpp`）的台词文本垂直居中且无裁剪，多行溢出时顶部行会挤进顶部
 /// 控制条按钮带（[kControlsTopDip, +kButtonSizeDip]）两侧无按钮处透显、把 UI 盖住。
@@ -30,10 +32,16 @@ void main() {
   });
 
   test('裁剪 Push 在台词绘制前、Pop 在 DrawTextLayout 后', () {
-    // 用 `->` 调用形匹配真实调用点，避开注释里提到的 DrawTextLayout（BUG-1070 注释）。
-    final int pushIdx = src.indexOf('->PushAxisAlignedClip(');
-    final int drawIdx = src.indexOf('->DrawTextLayout(');
-    final int popIdx = src.indexOf('->PopAxisAlignedClip(');
+    // 只看台词帧的绘制函数 Render()：同文件别的绘制（底部提示胶囊 DrawNotice 等）也调
+    // DrawTextLayout，按整份文件取第一处会量到别人身上。用 `->` 调用形匹配真实调用点，
+    // methodBody 已把注释掩掉（BUG-1070 注释里提到的 DrawTextLayout 不算）。
+    final String render = methodBody(
+      src,
+      'void FloatingLyricWindow::Render() {',
+    );
+    final int pushIdx = render.indexOf('->PushAxisAlignedClip(');
+    final int drawIdx = render.indexOf('->DrawTextLayout(');
+    final int popIdx = render.indexOf('->PopAxisAlignedClip(');
     expect(pushIdx, greaterThanOrEqualTo(0));
     expect(
       drawIdx,

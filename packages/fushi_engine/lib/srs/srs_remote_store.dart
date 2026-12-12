@@ -23,7 +23,8 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart'
     show FushiCardItem, kFushiCardDefaultBackItems, kFushiCardDefaultFrontItems;
-import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
+import 'package:fushi_core/fushi_core.dart'
+    show InvariantError, SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_canonical_ids.dart'
     show srsCanonicalIdIn, srsCanonicalIdMap;
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -216,11 +217,19 @@ typedef SrsRemoteCardDetail = ({
   String deckName,
 });
 
-/// `previewNoteTypeChange` 的回包。
+/// `sourceTypeOf` 的回包：[type] 与另两项互斥。[mixed] = 笔记不是同一个类型；[missing] = 不存在的笔记 ID。
+typedef SrsRemoteSourceType = ({
+  SrsRemoteTypeRef? type,
+  bool mixed,
+  String? missing,
+});
+
+/// `previewNoteTypeChange` 的回包：只有卡片计数（BUG-5940：以前逐条笔记带着全部新字段值过线）。
 typedef SrsRemoteNoteTypeChange = ({
   SrsRemoteTypeRef from,
   SrsRemoteTypeRef to,
-  List<SrsNoteTypeChangePlan> plans,
+  int linkedCards,
+  int droppedCards,
 });
 
 /// 线格式（两端共用；编码在主机，解码在客户端，请求体的几个结构反过来）。解码器只用 [_J] 取值：
@@ -440,6 +449,30 @@ abstract final class SrsRemoteWire {
       count: _J.integer(m['n'], '$at.n'),
       durationMs: _J.integer(m['ms'], '$at.ms'),
       again: _J.integer(m['again'], '$at.again'),
+    );
+  }
+
+  static Map<String, Object?> dueCost(SrsDueCosts c) => c.toJson();
+
+  static SrsDueCosts dueCostFrom(Object? json, [String at = 'result']) {
+    final Map<String, Object?> m = _J.map(json, at);
+    return SrsDueCosts(
+      all: _dueCostOf(m['all'], '$at.all'),
+      roots: <String, SrsDueCost>{
+        for (final MapEntry<String, Object?> e
+            in _J.map(m['roots'], '$at.roots').entries)
+          e.key: _dueCostOf(e.value, '$at.roots.${e.key}'),
+      },
+    );
+  }
+
+  static SrsDueCost _dueCostOf(Object? json, String at) {
+    final Map<String, Object?> m = _J.map(json, at);
+    return SrsDueCost(
+      newMs: _J.integer(m['new'], '$at.new'),
+      learnMs: _J.integer(m['learn'], '$at.learn'),
+      reviewMs: _J.integer(m['review'], '$at.review'),
+      samples: _J.integer(m['samples'], '$at.samples'),
     );
   }
 
@@ -683,7 +716,7 @@ abstract final class SrsRemoteWire {
     // 整面 WebView 的原因（反馈 O5YDP27Xko）：客户端据此记诊断、外观页显示原因。
     if (r.nativeFallback case final SrsCardNativeFallback f)
       'nfb': <String, Object?>{'code': f.code.name, 'detail': f.detail},
-    // 运行时媒体别名（BUG-5618）：只在有时发；客户端在本地把别名换成本机名再按本机名取媒体。
+    // 运行时媒体别名（BUG-5950）：只在有时发；客户端在本地把别名换成本机名再按本机名取媒体。
     if (r.mediaAliases.isNotEmpty) 'ma': r.mediaAliases.toWire(),
   };
 
@@ -908,19 +941,70 @@ abstract final class SrsRemoteWire {
     ];
   }
 
+  static Map<String, Object?> sourceType(SrsRemoteSourceType r) =>
+      <String, Object?>{
+        if (r.type case final SrsRemoteTypeRef t) 'type': typeRef(t),
+        if (r.mixed) 'mixed': true,
+        if (r.missing case final String id) 'missing': id,
+      };
+
+  static SrsRemoteSourceType sourceTypeFrom(
+    Object? json, [
+    String at = 'result',
+  ]) {
+    final Map<String, Object?> m = _J.map(json, at);
+    final Object? type = m['type'];
+    final Object? mixed = m['mixed'];
+    final Object? missing = m['missing'];
+    final SrsRemoteSourceType r = (
+      type: type == null ? null : typeRefFrom(type, '$at.type'),
+      mixed: mixed == null
+          ? false
+          : (mixed == true ? true : _J.bad('$at.mixed')),
+      missing: missing == null ? null : _J.str(missing, '$at.missing'),
+    );
+    final int answers =
+        (r.type == null ? 0 : 1) +
+        (r.mixed ? 1 : 0) +
+        (r.missing == null ? 0 : 1);
+    if (answers != 1) _J.bad(at);
+    return r;
+  }
+
+  static Map<String, Object?> noteStates(Map<String, SrsNoteState> states) =>
+      <String, Object?>{
+        for (final MapEntry<String, SrsNoteState> e in states.entries)
+          e.key: <String, Object?>{
+            'type': e.value.noteTypeId,
+            'tags': e.value.tags,
+            'deletedAt': e.value.deletedAt,
+            'createdAt': e.value.createdAt,
+          },
+      };
+
+  static Map<String, SrsNoteState> noteStatesFrom(
+    Object? json, [
+    String at = 'result',
+  ]) => <String, SrsNoteState>{
+    for (final MapEntry<String, Object?> e in _J.map(json, at).entries)
+      e.key: () {
+        final String here = '$at.${e.key}';
+        final Map<String, Object?> m = _J.map(e.value, here);
+        return SrsNoteState(
+          noteTypeId: _J.str(m['type'], '$here.type'),
+          tags: _J.strings(m['tags'], '$here.tags'),
+          deletedAt: _J.optInt(m['deletedAt'], '$here.deletedAt'),
+          createdAt: _J.integer(m['createdAt'], '$here.createdAt'),
+        );
+      }(),
+  };
+
   static Map<String, Object?> noteTypeChange(SrsRemoteNoteTypeChange c) =>
       <String, Object?>{
         'from': typeRef(c.from),
         'to': typeRef(c.to),
-        'plans': <Object?>[
-          for (final SrsNoteTypeChangePlan x in c.plans)
-            <String, Object?>{
-              'note': x.noteId,
-              'fields': x.fieldValues,
-              'links': x.cardLinks,
-              'dropped': x.droppedCards,
-            },
-        ],
+        'linked': c.linkedCards,
+        'dropped': c.droppedCards,
       };
 
   static SrsRemoteNoteTypeChange noteTypeChangeFrom(
@@ -928,27 +1012,11 @@ abstract final class SrsRemoteWire {
     String at = 'result',
   ]) {
     final Map<String, Object?> m = _J.map(json, at);
-    final List<Object?> plans = _J.list(m['plans'], '$at.plans');
     return (
       from: typeRefFrom(m['from'], '$at.from'),
       to: typeRefFrom(m['to'], '$at.to'),
-      plans: <SrsNoteTypeChangePlan>[
-        for (int i = 0; i < plans.length; i++)
-          _noteTypeChangePlanFrom(plans[i], '$at.plans[$i]'),
-      ],
-    );
-  }
-
-  static SrsNoteTypeChangePlan _noteTypeChangePlanFrom(
-    Object? json,
-    String at,
-  ) {
-    final Map<String, Object?> m = _J.map(json, at);
-    return SrsNoteTypeChangePlan(
-      noteId: _J.str(m['note'], '$at.note'),
-      fieldValues: _J.strMap(m['fields'], '$at.fields'),
-      cardLinks: _J.strMap(m['links'], '$at.links'),
-      droppedCards: _J.strings(m['dropped'], '$at.dropped'),
+      linkedCards: _J.integer(m['linked'], '$at.linked'),
+      droppedCards: _J.integer(m['dropped'], '$at.dropped'),
     );
   }
 
@@ -1290,7 +1358,13 @@ class SrsRemoteStoreService {
     } on SrsRemoteWireError catch (e) {
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.badRequest, '$e');
     } on ArgumentError catch (e) {
+      // 只接 store 的参数校验（找不到 / 越界）。复习内核加载不了抛的是 `NativeLibraryUnavailableError`
+      // （`Error`，不是 `ArgumentError`；开库 / 查符号的 `ArgumentError` 在加载器与绑定层就换掉了），
+      // 不落进这里，原样抛给 host 的总出口。
       throw SrsRemoteStoreError(400, SrsRemoteStoreError.failed, '$e');
+    } on SrsCoreClosedException catch (e) {
+      // 执行途中主机关了这份库（换库 / 切 profile）：Dart 侧已关与内核报 `CLOSED` 是同一个类型，同一个回包。
+      throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
     } on StateError catch (e) {
       throw SrsRemoteStoreError(409, SrsRemoteStoreError.failed, '$e');
     }
@@ -1372,7 +1446,7 @@ class SrsRemoteStoreService {
     if (d == null) return null;
     return (
       card: d.card,
-      note: (await store.kernelNoteViews(<String>[d.note.id])).single,
+      note: (await store.kernelNoteViews(SrsNoteIdChunk.one(d.note.id))).single,
       type: (await _typeRefs(store, <String>[d.noteType.id])).single,
       templateId: d.template?.id,
       deckName: d.deckName,
@@ -1462,6 +1536,10 @@ class SrsRemoteStoreService {
       SrsCollectionOp.todayReviewSummary,
       (SrsDbStore s, void _) => s.todayReviewSummary(),
     ),
+    SrsCollectionOp.dueCost => _Handler<void, SrsDueCosts>(
+      SrsCollectionOp.dueCost,
+      (SrsDbStore s, void _) => s.dueCost(),
+    ),
     SrsCollectionOp.deckSummary => _Handler<String, SrsDeckSummary?>(
       SrsCollectionOp.deckSummary,
       (SrsDbStore s, String deck) => s.deckSummary(deck),
@@ -1487,17 +1565,23 @@ class SrsRemoteStoreService {
       SrsCollectionOp.cardDetail,
       _detail,
     ),
-    SrsCollectionOp.renderCard => _Handler<String, SrsRenderedCard?>(
-      SrsCollectionOp.renderCard,
-      (SrsDbStore s, String card) => s.renderCard(card),
-    ),
+    SrsCollectionOp.renderCard =>
+      _Handler<SrsRenderCardRequest, SrsRenderedCard?>(
+        SrsCollectionOp.renderCard,
+        (SrsDbStore s, SrsRenderCardRequest r) =>
+            s.renderCard(r.card, tts: r.tts),
+      ),
     SrsCollectionOp.preview => _Handler<String, SrsAnswerPreview>(
       SrsCollectionOp.preview,
       (SrsDbStore s, String card) => s.preview(card),
     ),
     SrsCollectionOp.notes => _Handler<List<String>, List<SrsKernelView>>(
       SrsCollectionOp.notes,
-      (SrsDbStore s, List<String> ids) => s.kernelNoteViews(ids),
+      // 请求解码已按 [kSrsNoteViewsMax] 收（[SrsCollectionOp.notes]），这里至多一块。
+      (SrsDbStore s, List<String> ids) async => <SrsKernelView>[
+        for (final SrsNoteIdChunk c in SrsNoteIdChunk.split(ids))
+          ...await s.kernelNoteViews(c),
+      ],
     ),
     SrsCollectionOp.noteTypeRefs =>
       _Handler<List<String>, List<SrsRemoteTypeRef>>(
@@ -1544,6 +1628,16 @@ class SrsRemoteStoreService {
       SrsCollectionOp.instantDueCardIds,
       (SrsDbStore s, void _) async => (await s.instantDueCardIds())?.toList(),
     ),
+    SrsCollectionOp.instantRecallNow => _Handler<void, Map<String, double>?>(
+      SrsCollectionOp.instantRecallNow,
+      (SrsDbStore s, void _) => s.instantRecallNow(),
+    ),
+    SrsCollectionOp.instantRecallAt =>
+      _Handler<SrsRecallAtRequest, List<double>?>(
+        SrsCollectionOp.instantRecallAt,
+        (SrsDbStore s, SrsRecallAtRequest r) =>
+            s.instantRecallAt(r.cardId, r.atMs),
+      ),
     SrsCollectionOp.previewNoteTypeChange =>
       _Handler<SrsNoteTypeChangeRequest, SrsRemoteNoteTypeChange>(
         SrsCollectionOp.previewNoteTypeChange,
@@ -1551,13 +1645,13 @@ class SrsRemoteStoreService {
           final SrsNoteTypeChangePreview p = await s.previewNoteTypeChange(
             noteIds: r.noteIds,
             targetTypeId: r.targetTypeId,
-            fieldMap: r.fieldMap,
             templateMap: r.templateMap,
           );
           return (
             from: (await _typeRefs(s, <String>[p.from.id])).single,
             to: (await _typeRefs(s, <String>[p.to.id])).single,
-            plans: p.plans,
+            linkedCards: p.linkedCards,
+            droppedCards: p.droppedCards,
           );
         },
       ),
@@ -1585,6 +1679,33 @@ class SrsRemoteStoreService {
       SrsCollectionOp.deviceNames,
       (SrsDbStore s, void _) => s.sync2DeviceNames(),
     ),
+    SrsCollectionOp.noteStates =>
+      _Handler<List<String>, Map<String, SrsNoteState>>(
+        SrsCollectionOp.noteStates,
+        (SrsDbStore s, List<String> ids) => s.noteStates(ids),
+      ),
+    SrsCollectionOp.sourceTypeOf => _Handler<List<String>, SrsRemoteSourceType>(
+      SrsCollectionOp.sourceTypeOf,
+      (SrsDbStore s, List<String> ids) async {
+        try {
+          final SrsNoteTypeView t = await s.sourceTypeOf(ids);
+          return (
+            type: (await _typeRefs(s, <String>[t.id])).single,
+            mixed: false,
+            missing: null,
+          );
+        } on ArgumentError catch (e) {
+          if (e.name == 'noteId' && e.invalidValue is String) {
+            return (
+              type: null,
+              mixed: false,
+              missing: e.invalidValue as String,
+            );
+          }
+          return (type: null, mixed: true, missing: null);
+        }
+      },
+    ),
     SrsCollectionOp.noteIdsOfType =>
       _Handler<SrsNoteIdsOfTypeRequest, List<String>>(
         SrsCollectionOp.noteIdsOfType,
@@ -1611,6 +1732,7 @@ class SrsRemoteStoreService {
               r.rating,
               // 日志存真实用时（不封 60 秒，封顶在统计聚合处做：kSrsMaxAnswerDurationMs），只去掉负数。
               durationMs: r.durationMs < 0 ? 0 : r.durationMs,
+              questionMs: r.questionMs,
               studyDeckId: r.deck,
               custom: r.custom,
               expectBase: r.checkBase ? (lastLogId: r.base) : null,
@@ -1774,7 +1896,7 @@ class SrsRemoteStoreService {
     for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values)
       op: debugHandlerOpOf(op) == op
           ? _handlerOf(op)
-          : throw StateError(
+          : throw InvariantError(
               'SrsRemoteStoreService: ${op.name} is bound to '
               '${debugHandlerOpOf(op).name}',
             ),

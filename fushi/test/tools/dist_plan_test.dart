@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // Contract of the dist_test batch planner: every suite runs exactly once per
 // required placement, platform gates and capability tags pin suites, and only
 // safe paths go on the wire. See docs/specs/2026-10-24-distributed-unit-tests.md §3.
@@ -35,11 +38,176 @@ const String _ffmpeg =
     'mpeg';
 
 void main() {
+  group('host executables', () {
+    // Assembled: this file's code must not start a program by name itself.
+    const String node = "'no' 'de'";
+    const String launch =
+        'Process.'
+        'start';
+
+    Set<String> caps(String src) => scanSuiteRequirement(src).capabilities;
+
+    test('a program name in a file that starts processes', () {
+      expect(caps('void main() { $launch($node, []); }'), <String>{'node'});
+      // Picked into a variable first.
+      expect(
+        caps(
+          'final List<String> c = <String>[$node]; '
+          'void main() { for (final n in c) $launch(n, []); }',
+        ),
+        <String>{'node'},
+      );
+      expect(
+        caps("void main() { $launch(exe, x ? ['a'] : [$node]); }"),
+        <String>{'node'},
+      );
+    });
+
+    test('a helper library import or an indirect marker', () {
+      expect(
+        caps("import '../helpers/node_runtime.dart'; void main() {}"),
+        <String>{'node'},
+      );
+      expect(
+        caps("import '../helpers/unified_ffmpeg.dart'; void main() {}"),
+        <String>{'ffmpeg'},
+      );
+      expect(
+        caps("void main() { final e = env['CHROME_' 'EXECUTABLE']; }"),
+        <String>{'chrome'},
+      );
+      expect(
+        caps(
+          'void main() { probe(needs'
+          'Chrome: true); }',
+        ),
+        <String>{'chrome'},
+      );
+      expect(
+        caps(
+          'void main() { probe(needs'
+          'Chrome: false); }',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('not without a launch, not as a key, not in a comment or a longer '
+        'string', () {
+      for (final String src in <String>[
+        'void main() { print($node); }',
+        "void main() { $launch('git', []); final m = {$node: 1}; }",
+        "void main() { $launch('git', []); print(row[$node]); }",
+        "void main() { $launch('git', []); switch (x) { case $node: } }",
+        "void main() { $launch('git', []); } // $node",
+        "void main() { $launch('git', ['run node here']); }",
+      ]) {
+        expect(caps(src), isEmpty, reason: src);
+      }
+    });
+
+    test('programs started by a literal name, last path segment', () {
+      expect(
+        distProgramsStartedByName(
+          "void main() { $launch('git', []); Process.runSync("
+          r"'C:\x\ffmpeg.exe'"
+          ', []); Process.run(exe, []); }',
+        ),
+        <String>{'git', 'ffmpeg.exe'},
+      );
+    });
+  });
+  group('suites --exclude-tags leaves nothing of', () {
+    test('the library tags are the leading @Tags strings, every one', () {
+      expect(
+        distSuiteLibraryTags(
+          "$_tags(<String>['$_goldenTag', 'slow'])\nlibrary;\nvoid main() {}\n",
+        ),
+        <String>{_goldenTag, 'slow'},
+      );
+      // A test's own `tags:` and text in a string are no library tag.
+      expect(
+        distSuiteLibraryTags(
+          "// $_tags(['$_goldenTag'])\nvoid main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+      '--exclude-tags / -x / =: a plain list; a selector excludes no tag',
+      () {
+        expect(
+          distExcludedTags(<String>['--exclude-tags', _goldenTag]),
+          <String>{_goldenTag},
+        );
+        expect(distExcludedTags(<String>['-x', 'a,b']), <String>{'a', 'b'});
+        expect(distExcludedTags(<String>['--exclude-tags=golden']), <String>{
+          _goldenTag,
+        });
+        expect(distExcludedTags(<String>['--exclude-tags', 'a && b']), isEmpty);
+        expect(distExcludedTags(<String>['--tags', _goldenTag]), isEmpty);
+        expect(distExcludedTags(const <String>[]), isEmpty);
+      },
+    );
+
+    test('a suite is excluded whole only by a tag of its library', () {
+      const String golden =
+          "$_tags(<String>['$_goldenTag'])\nlibrary;\nvoid main() {}\n";
+      expect(distSuiteExcludedWhole(golden, <String>{_goldenTag}), isTrue);
+      expect(distSuiteExcludedWhole(golden, <String>{}), isFalse);
+      expect(distSuiteExcludedWhole(golden, <String>{'slow'}), isFalse);
+      // One test tagged: the rest of the suite still runs.
+      expect(
+        distSuiteExcludedWhole(
+          "void main() { test('x', () {}, $_tagsArg '$_goldenTag'); }\n",
+          <String>{_goldenTag},
+        ),
+        isFalse,
+      );
+    });
+  });
+
   group('scanSuiteRequirement', () {
     test('no gate: anywhere', () {
       final SuiteRequirement r = scanSuiteRequirement('void main() {}');
       expect(r.platforms, isEmpty);
       expect(r.capabilities, isEmpty);
+    });
+
+    test('a suite tagged mem-heavy carries its memory weight, not a '
+        'capability: any node runs it, batches count it (BUG-5993)', () {
+      final SuiteRequirement r = scanSuiteRequirement(
+        "@Tags(<String>['$kDistMemHeavyTag'])\nlibrary;\nvoid main() {}",
+      );
+      expect(r.memHeavy, isTrue);
+      expect(r.capabilities, isEmpty);
+      expect(r.platforms, isEmpty);
+      expect(scanSuiteRequirement('void main() {}').memHeavy, isFalse);
+      // In a string it is text, not a tag.
+      expect(
+        scanSuiteRequirement(
+          "const String s = '@Tags([\\'mem-heavy\\'])';",
+        ).memHeavy,
+        isFalse,
+      );
+      // A manual pin keeps it; units carry it.
+      expect(
+        applyDistPin(r, <DistPlatform>{DistPlatform.macos}).memHeavy,
+        isTrue,
+      );
+      expect(
+        distUnits(
+          weights: const <String, int>{'test/a_test.dart': 1000},
+          requirements: <String, SuiteRequirement>{'test/a_test.dart': r},
+        ).single.memHeavy,
+        isTrue,
+      );
+      // The tag is declared, so flutter test knows it.
+      expect(
+        File('dart_test.yaml').readAsStringSync(),
+        contains('\n  $kDistMemHeavyTag:\n'),
+      );
     });
 
     test('platform checks pin to those platforms', () {
@@ -56,6 +224,80 @@ void main() {
       expect(scanSuiteRequirement('${_platform}isLinux').platforms, isEmpty);
     });
 
+    // BUG-5917: onnx_desktop_ffi_backend_guard_test's
+    // `isWindows || isLinux || isMacOS` pinned it to macOS, though the value
+    // is the same on every worker -- with no Mac free, the local gate stalled.
+    test(
+      'a check with the same value on every worker platform pins nowhere',
+      () {
+        Set<DistPlatform> pins(String src) =>
+            scanSuiteRequirement(src).platforms;
+        expect(
+          pins(
+            'final bool desktop = ${_platform}isWindows || '
+            '${_platform}isLinux || ${_platform}isMacOS;',
+          ),
+          isEmpty,
+        );
+        // Mobile names in the chain do not change that.
+        expect(
+          pins(
+            'x = ${_platform}isAndroid || ${_platform}isMacOS || '
+            '${_platform}isWindows || ${_platform}isLinux;',
+          ),
+          isEmpty,
+        );
+        // The negation: false on every worker.
+        expect(
+          pins(
+            'x = !${_platform}isWindows && !${_platform}isLinux && '
+            '!${_platform}isMacOS;',
+          ),
+          isEmpty,
+        );
+        // A chain that leaves a worker platform out still tells them apart.
+        expect(
+          pins('x = ${_platform}isWindows || ${_platform}isLinux;'),
+          <DistPlatform>{DistPlatform.windows},
+        );
+        expect(
+          pins('x = ${_platform}isMacOS || ${_platform}isLinux;'),
+          <DistPlatform>{DistPlatform.macos},
+        );
+        // Mixed operators are not an invariant chain.
+        expect(
+          pins(
+            'x = ${_platform}isWindows && ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        // `&&` / `!` against an end takes part of the chain's term.
+        expect(
+          pins(
+            'x = a && ${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        expect(
+          pins(
+            'x = !${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS;',
+          ),
+          <DistPlatform>{DistPlatform.windows, DistPlatform.macos},
+        );
+        // An invariant chain elsewhere does not hide a real check.
+        expect(
+          pins(
+            'a = ${_platform}isWindows || ${_platform}isLinux || '
+            '${_platform}isMacOS; if (${_platform}isMacOS) {}',
+          ),
+          <DistPlatform>{DistPlatform.macos},
+        );
+      },
+    );
+
     test('test-on selectors', () {
       expect(
         scanSuiteRequirement("$_testOn('windows')").platforms,
@@ -70,6 +312,214 @@ void main() {
         <DistPlatform>{DistPlatform.macos},
       );
       expect(scanSuiteRequirement("$_testOn('vm')").platforms, isEmpty);
+    });
+
+    // 2026-12-02: dist_worker_watch_test's `skip: <isWindows> ? '...' : null`
+    // (runs off Windows) pinned the file to Windows, where exactly those
+    // tests skip -- the Linux / macOS memory sampler ran nowhere but CI.
+    test('a test\'s skip gate pins where the test runs, not the platform it '
+        'names', () {
+      Set<DistPlatform> pins(String src) => scanSuiteRequirement(src).platforms;
+      const DistPlatform w = DistPlatform.windows;
+      const DistPlatform m = DistPlatform.macos;
+      // Runs off Windows: macOS (Linux is left to CI / any worker).
+      expect(
+        pins("test('a', () {}, skip: ${_platform}isWindows ? 'x' : null);"),
+        <DistPlatform>{m},
+      );
+      // Runs on Windows only.
+      expect(
+        pins("test('a', () {}, skip: !${_platform}isWindows);"),
+        <DistPlatform>{w},
+      );
+      expect(
+        pins("test('a', () {}, skip: ${_platform}isWindows ? null : 'x');"),
+        <DistPlatform>{w},
+      );
+      // Skipped on macOS: Windows, never the macOS where it skips.
+      expect(
+        pins("test('a', () {}, skip: ${_platform}isMacOS);"),
+        <DistPlatform>{w},
+      );
+      expect(
+        pins(
+          "test('a', () {}, "
+          'skip: !(${_platform}isWindows || ${_platform}isMacOS));',
+        ),
+        <DistPlatform>{w, m},
+      );
+      // Only on mobile / never on a host: runs everywhere here.
+      expect(
+        pins(
+          "test('a', () {}, "
+          'skip: ${_platform}isAndroid || ${_platform}isIOS);',
+        ),
+        isEmpty,
+      );
+      // Linux only: no pin (CI and any Linux worker run it).
+      expect(pins("test('a', () {}, skip: !${_platform}isLinux);"), isEmpty);
+      // What is not a platform check may be either: it runs where some
+      // value lets it.
+      expect(
+        pins(
+          "test('a', () {}, skip: ${_platform}isMacOS && real ? false : 'x');",
+        ),
+        <DistPlatform>{m},
+      );
+      // A file-level check outside the gate still pins, with the gates.
+      expect(
+        pins(
+          'String b() => ${_platform}isWindows ? "a" : "b";\n'
+          "test('a', () {}, skip: ${_platform}isWindows ? 'x' : null);\n"
+          "test('b', () {}, skip: ${_platform}isWindows ? null : 'x');",
+        ),
+        <DistPlatform>{w, m},
+      );
+      // A gate kept in a variable is read where it is set, `??` included.
+      expect(
+        pins(
+          "final String? off = ${_platform}isWindows ? 'x' : null;\n"
+          "test('a', () {}, skip: off);",
+        ),
+        <DistPlatform>{m},
+      );
+      expect(
+        pins(
+          "test('a', () {}, skip: other ?? (!${_platform}isWindows ? 'x' : "
+          'null));',
+        ),
+        <DistPlatform>{w},
+      );
+      // A skip that does not depend on the host runs everywhere alike.
+      expect(
+        distTestGates(
+          "test('a', () {}, skip: ${_platform}environment['X'] != '1');",
+        ).single.admits,
+        DistPlatform.values.toSet(),
+      );
+    });
+
+    // 2026-12-02, review of #4821: only a value with a Platform.isX right in
+    // it used to be a gate; one name away it was none, and the guard never
+    // saw it.
+    test('every skip: / testOn: is reported; a condition one name away is '
+        'read to the end or is unreadable, never no gate', () {
+      const DistPlatform m = DistPlatform.macos;
+      const DistPlatform l = DistPlatform.linux;
+      // A function wrapping the check: unreadable.
+      const String wrapped =
+          'bool _onWindows() => ${_platform}isWindows;\n'
+          "test('a', () {}, skip: _onWindows() ? 'no' : null);";
+      expect(distTestGates(wrapped).single.admits, isNull);
+      // A getter, and a function with a block body.
+      expect(
+        distTestGates(
+          'bool get _win => ${_platform}isWindows;\n'
+          "String? _why() { return ${_platform}isMacOS ? 'no' : null; }\n"
+          "test('a', () {}, skip: _win);\n"
+          "test('b', () {}, skip: _why());\n"
+          "test('c', () {}, skip: _why() ?? 'x');",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[null, null, null],
+      );
+      // Variables set from variables: read through, to the end.
+      const String nested =
+          'final bool onWindows = ${_platform}isWindows;\n'
+          "final String? why = onWindows ? 'no' : null;\n"
+          "test('a', () {}, skip: why);";
+      expect(distTestGates(nested).single.admits, <DistPlatform>{m, l});
+      expect(scanSuiteRequirement(nested).platforms, <DistPlatform>{m});
+      // A name given two values, one of them by the host: unreadable.
+      expect(
+        distTestGates(
+          'String? why = null;\n'
+          "void f() { why = ${_platform}isWindows ? 'no' : null; }\n"
+          "test('a', () {}, skip: why);",
+        ).single.admits,
+        isNull,
+      );
+      // One that names itself.
+      expect(
+        distTestGates(
+          'final bool a = b && ${_platform}isLinux;\n'
+          'final bool b = a;\n'
+          "test('a', () {}, skip: a);",
+        ).single.admits,
+        isNull,
+      );
+      // A testOn: through a variable.
+      expect(
+        distTestGates(
+          "const String _posix = 'mac-os || linux';\n"
+          "test('a', () {}, testOn: _posix);",
+        ).single.admits,
+        <DistPlatform>{m, l},
+      );
+      // A field / static field of a class read through `c.w` / `C.w`: which
+      // declaration `w` is cannot be told from the tokens (second review of
+      // #4821: this pinned the file to Windows and no guard went red).
+      const String field =
+          'class C { final bool w = ${_platform}isWindows; }\n'
+          'final C c = C();\n'
+          "test('a', () {}, skip: c.w ? 'no' : null);";
+      expect(distTestGates(field).single.admits, isNull);
+      expect(
+        distTestGates(
+          'class C { static final bool w = ${_platform}isWindows; }\n'
+          "test('a', () {}, skip: C.w ? 'no' : null);\n"
+          "test('b', () {}, skip: c?.w);",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[null, null],
+      );
+      // `Platform.operatingSystem` compared with a name is a platform check,
+      // either way round; any other use of it cannot be read.
+      const String os =
+          "test('a', () {}, skip: ${_platform}operatingSystem == 'windows' "
+          "? 'no' : null);";
+      expect(distTestGates(os).single.admits, <DistPlatform>{m, l});
+      expect(scanSuiteRequirement(os).platforms, <DistPlatform>{m});
+      expect(
+        distTestGates(
+          "test('a', () {}, skip: 'macos' != ${_platform}operatingSystem);\n"
+          "test('b', () {}, skip: ${_platform}operatingSystem.startsWith('w'));",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[
+          <DistPlatform>{m},
+          null,
+        ],
+      );
+      // Outside a gate it pins like `Platform.isMacOS`, and `!=` like
+      // `!Platform.isMacOS`: to the platform compared with.
+      expect(
+        scanSuiteRequirement(
+          "void main() { if (${_platform}operatingSystem == 'macos') {} }",
+        ).platforms,
+        <DistPlatform>{m},
+      );
+      expect(
+        scanSuiteRequirement(
+          "void main() { if (${_platform}operatingSystem != 'windows') {} }",
+        ).platforms,
+        scanSuiteRequirement(
+          'void main() { if (!${_platform}isWindows) {} }',
+        ).platforms,
+      );
+      expect(
+        scanSuiteRequirement(
+          "void main() { if ('macos' != ${_platform}operatingSystem) {} }",
+        ).platforms,
+        <DistPlatform>{m},
+      );
+    });
+
+    test('a gate this cannot read is reported as such', () {
+      expect(
+        distTestGates(
+          "test('a', () {}, testOn: _posix ? 'x' : 'y');\n"
+          "test('b', () {}, skip: ${_platform}isWindows ? );",
+        ).map((DistTestGate g) => g.admits),
+        <Set<DistPlatform>?>[null, null],
+      );
     });
 
     // The runner does not load a suite where its selector is false: a
@@ -112,6 +562,88 @@ void main() {
         ).platforms,
         <DistPlatform>{DistPlatform.linux},
       );
+    });
+
+    // 2026-11-30: sched_dist_job_test writes a fixture file whose text
+    // holds a Linux test-on annotation, and the text scanner pinned the
+    // whole suite to Linux. Only code counts: string and comment text never.
+    test('gates and tags inside strings or comments do not count', () {
+      for (final String src in <String>[
+        "final String f = \"$_testOn('linux')\nlibrary;\";",
+        "final String f = '''\n$_testOn('linux')\n''';",
+        "final String f = r'$_testOn(\"linux\")';",
+        "// $_testOn('linux')\nvoid main() {}",
+        "/* $_testOn('linux') /* nested */ */ void main() {}",
+        "void main() { print('${_platform}isWindows'); }",
+        '/// ${_platform}isMacOS\nvoid main() {}',
+        "final String f = \"$_tags(['$_goldenTag'])\";",
+        "final String f = \"x($_tagsArg ['$_chrome'])\";",
+        "void main() {} // $_tagsArg '$_ffmpeg'",
+      ]) {
+        final SuiteRequirement r = scanSuiteRequirement(src);
+        expect(r.platforms, isEmpty, reason: src);
+        expect(r.capabilities, isEmpty, reason: src);
+      }
+    });
+
+    test('code inside an interpolation counts; a test-on that is not the '
+        'leading (library) annotation does not', () {
+      expect(
+        scanSuiteRequirement(
+          "void main() { print('on \${${_platform}isWindows}'); }",
+        ).platforms,
+        <DistPlatform>{DistPlatform.windows},
+      );
+      expect(
+        scanSuiteRequirement(
+          "$_testOn('vm')\nlibrary;\nvoid main() {}\n"
+          "class A { $_testOn('linux') void f() {} }",
+        ).platforms,
+        isEmpty,
+      );
+      expect(
+        scanSuiteRequirement(
+          "// header\n$_testOn('linux')\nlibrary;\nvoid main() {}",
+        ).platforms,
+        <DistPlatform>{DistPlatform.linux},
+      );
+      expect(
+        scanSuiteRequirement(
+          "test('x', () {}, $_tagsArg const <String>['$_chrome']);",
+        ).capabilities,
+        <String>{_chrome},
+      );
+    });
+
+    test("a test's own testOn gates like a platform check", () {
+      expect(
+        scanSuiteRequirement("test('x', () {}, testOn: 'windows');").platforms,
+        <DistPlatform>{DistPlatform.windows},
+      );
+      expect(
+        scanSuiteRequirement("test('x', () {}, testOn: '!windows');").platforms,
+        <DistPlatform>{DistPlatform.macos},
+      );
+      expect(
+        scanSuiteRequirement(
+          "test('x', () {}, testOn: 'windows || linux || mac-os');",
+        ).platforms,
+        isEmpty,
+      );
+      expect(
+        scanSuiteRequirement("// testOn: 'windows'\nvoid main() {}").platforms,
+        isEmpty,
+      );
+    });
+
+    test('the suite of the live-run regression is not pinned', () {
+      // Its own leading annotation is a VM one; its fixtures write other
+      // annotations into strings.
+      final SuiteRequirement r = scanSuiteRequirement(
+        File('test/tools/sched_dist_job_test.dart').readAsStringSync(),
+      );
+      expect(r.platforms, isEmpty);
+      expect(r.capabilities, isEmpty);
     });
 
     test('a selector nobody can read, or no worker platform matches: '
@@ -159,39 +691,8 @@ void main() {
       expect(out.single.leftToCi, isFalse);
     });
 
-    test('an offload without this machine in it hands the command back when '
-        'a suite has nowhere else to run', () {
-      final List<DistNoWorker> noWorker = distNoWorker(
-        <DistUnit>[linux, mac, any],
-        anyEligible: (DistUnit u) => u.platform == null,
-        configPlatforms: <DistPlatform>{DistPlatform.windows},
-      );
-      // --no-local: the mac suite would never run; the one left to CI is
-      // nobody's here either way.
-      expect(
-        distOffloadHandsBack(
-          noWorker,
-          localInRun: false,
-        ).map((DistNoWorker n) => n.unit),
-        <DistUnit>[mac],
-      );
-      // With this machine as the run's peer the verdict reports them itself.
-      expect(distOffloadHandsBack(noWorker, localInRun: true), isEmpty);
-      expect(
-        distOffloadHandsBack(const <DistNoWorker>[], localInRun: false),
-        isEmpty,
-      );
-      // dist_test.dart asks before it plans anything.
-      final String distTest = File('tool/dist_test.dart').readAsStringSync();
-      expect(
-        distTest.indexOf('distOffloadHandsBack('),
-        inInclusiveRange(0, distTest.indexOf('DistSuiteQueue queue')),
-      );
-    });
-
     test('every selector-gated suite of the repo is only placed where its '
         'selector admits', () {
-      final RegExp selector = RegExp('$_testOn\\(\\s*[\'"]([^\'"]*)[\'"]');
       final Directory repo = Directory.current.parent;
       final List<File> suites = <File>[
         for (final Directory root in <Directory>[
@@ -210,12 +711,13 @@ void main() {
       int gated = 0;
       for (final File suite in suites) {
         final String source = suite.readAsStringSync();
-        final Iterable<RegExpMatch> selectors = selector.allMatches(source);
+        // The file's real selectors (its library annotations), not text.
+        final List<String> selectors = distSuiteTestOn(source);
         if (selectors.isEmpty) continue;
         gated++;
         final Set<DistPlatform> placed = scanSuiteRequirement(source).platforms;
-        for (final RegExpMatch m in selectors) {
-          final Set<DistPlatform> admitted = platformsAdmittedBy(m.group(1)!);
+        for (final String sel in selectors) {
+          final Set<DistPlatform> admitted = platformsAdmittedBy(sel);
           if (admitted.isEmpty) continue;
           expect(
             admitted.containsAll(placed.isEmpty ? DistPlatform.values : placed),
@@ -223,7 +725,7 @@ void main() {
             reason:
                 '${suite.path}: placed on '
                 '${placed.isEmpty ? 'any platform' : placed} but its '
-                'selector "${m.group(1)}" only admits $admitted',
+                'selector "$sel" only admits $admitted',
           );
         }
       }
@@ -654,6 +1156,129 @@ void main() {
     expect(pick(mac, 'u@mac'), isNull, reason: 'the only Mac');
   });
 
+  group('analyze jobs', () {
+    DistAnalyzeParse parse(
+      String tool,
+      String dir,
+      List<String> args, {
+      Set<String> present = const <String>{},
+    }) => parseDistAnalyze(
+      tool: tool,
+      dir: dir,
+      args: args,
+      exists: present.contains,
+    );
+
+    test('paths land checkout-relative, the command stays as typed', () {
+      final DistAnalyzeParse p = parse(
+        'dart',
+        'fushi',
+        <String>[
+          '--fatal-infos',
+          r'.\lib\main.dart',
+          '../packages/fushi_engine/lib/sync/',
+          '.',
+        ],
+        present: <String>{
+          'lib/main.dart',
+          '../packages/fushi_engine/lib/sync',
+          '.',
+        },
+      );
+      final DistAnalyze a = (p as DistAnalyzeJob).analyze;
+      expect(a.paths, <String>[
+        'fushi/lib/main.dart',
+        'packages/fushi_engine/lib/sync',
+        'fushi',
+      ]);
+      expect(a.command, <String>[
+        'dart',
+        'analyze',
+        '--fatal-infos',
+        'lib/main.dart',
+        '../packages/fushi_engine/lib/sync',
+        '.',
+      ]);
+      expect(
+        distAnalyzeRelative('packages/fushi_core', 'fushi/lib'),
+        '../../fushi/lib',
+      );
+      expect(
+        distAnalyzeRelative('packages/fushi_core', 'packages/fushi_core/lib'),
+        'lib',
+      );
+    });
+
+    test('flutter drops --no-pub, dart refuses it', () {
+      final DistAnalyze f =
+          (parse('flutter', 'packages/fushi_core', <String>['--no-pub'])
+                  as DistAnalyzeJob)
+              .analyze;
+      expect(f.options, isEmpty);
+      expect(f.paths, isEmpty);
+      expect(
+        parse('dart', 'fushi', <String>['--no-pub']),
+        isA<DistAnalyzeRejected>(),
+      );
+    });
+
+    test('refuses what a worker must not get, with a reason', () {
+      for (final (String, String, List<String>) c
+          in <(String, String, List<String>)>[
+            ('dart', '', <String>[]),
+            ('dart', 'fushi/android', <String>[]),
+            ('dartdoc', 'fushi', <String>[]),
+            ('flutter', 'fushi', <String>['--watch']),
+            ('flutter', 'fushi', <String>['--format=json']),
+            ('flutter', 'fushi', <String>['../tool']),
+            ('flutter', 'fushi', <String>['../../etc']),
+            ('flutter', 'fushi', <String>['/etc']),
+            ('flutter', 'fushi', <String>[r'C:\x']),
+            ('flutter', 'fushi', <String>['lib/a b.dart']),
+            ('flutter', 'fushi', <String>[r'lib/$(touch x)']),
+            ('flutter', 'fushi', <String>['lib;rm']),
+            ('flutter', 'fushi', <String>['.dart_tool']),
+            ('flutter', 'fushi', <String>['lib/-x']),
+            ('flutter', 'fushi', <String>['lib/missing.dart']),
+          ]) {
+        final DistAnalyzeParse p = parse(
+          c.$1,
+          c.$2,
+          c.$3,
+          present: <String>{'lib/missing.dart.not', '../tool', '/etc'},
+        );
+        expect(p, isA<DistAnalyzeRejected>(), reason: '$c');
+        expect((p as DistAnalyzeRejected).reason, isNotEmpty);
+      }
+    });
+
+    test('the wire path pattern', () {
+      for (final String ok in <String>[
+        'fushi',
+        'fushi/lib/main.dart',
+        'packages/fushi_engine/lib/sync',
+        'packages/a_b/test/x_test.dart',
+      ]) {
+        expect(isSafeDistAnalyzeRepoPath(ok), isTrue, reason: ok);
+      }
+      for (final String bad in <String>[
+        '',
+        'lib',
+        'tool/x.dart',
+        'fushi/../x',
+        'fushi/./lib',
+        'fushi/lib/',
+        'packages',
+        'packages/A/lib',
+        'fushi/.git',
+        'fushi/lib/a b',
+        '/fushi/lib',
+      ]) {
+        expect(isSafeDistAnalyzeRepoPath(bad), isFalse, reason: bad);
+      }
+    });
+  });
+
   group('packages', () {
     test('the app or packages/<name>, nothing else', () {
       expect(isDistPackageDir(kDistAppPackage), isTrue);
@@ -781,62 +1406,6 @@ void main() {
       ]) {
         expect(distBuildOf(c), isNull, reason: c.join(' '));
       }
-    });
-  });
-
-  group('distWantedWhilePreparing: who dist_test still waits for', () {
-    bool wanted({
-      bool claimLost = false,
-      bool batchesInFlight = false,
-      bool workLeftForIt = true,
-      bool localPeer = false,
-      bool othersAtIt = true,
-      bool anyResults = false,
-    }) => distWantedWhilePreparing(
-      claimLost: claimLost,
-      batchesInFlight: batchesInFlight,
-      workLeftForIt: workLeftForIt,
-      localPeer: localPeer,
-      othersAtIt: othersAtIt,
-      anyResults: anyResults,
-    );
-
-    test('any worker: wanted while something it may run is left', () {
-      expect(wanted(), isTrue);
-      expect(wanted(workLeftForIt: false), isFalse);
-      // A batch in flight may still requeue suites for it.
-      expect(wanted(workLeftForIt: false, batchesInFlight: true), isTrue);
-      // The caller's machine took the run: nobody is wanted any more.
-      expect(wanted(claimLost: true), isFalse);
-    });
-
-    test('a remote worker is waited for whatever the others do', () {
-      expect(wanted(othersAtIt: false), isTrue);
-    });
-
-    test('this machine waits for a heavy slot while another machine is at '
-        'it, and leaves the queue once none is', () {
-      // 2026-11-20: wight-win alone could run a Windows suite and hung in its
-      // push; this machine (Windows, idle) must take the suite meanwhile.
-      expect(wanted(localPeer: true, othersAtIt: true), isTrue);
-      // Every other machine busy / unreachable / done: heavy.dart queues
-      // here and keeps asking them, better than a dist_test that waits.
-      expect(wanted(localPeer: true, othersAtIt: false), isFalse);
-      expect(
-        wanted(localPeer: true, othersAtIt: true, workLeftForIt: false),
-        isFalse,
-      );
-      // Something already ran: the run will not decline, so leaving the
-      // queue would only lose this machine its place for what is left.
-      expect(
-        wanted(localPeer: true, othersAtIt: false, anyResults: true),
-        isTrue,
-      );
-    });
-
-    test('the --no-local flag is dist_test\'s own option', () {
-      expect(kDistNoLocalFlag, startsWith('--'));
-      expect(kDistNoLocalFlag, isNot(contains('=')));
     });
   });
 }

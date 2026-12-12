@@ -21,6 +21,7 @@ import 'dart:ui' show BoxHeightStyle;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -30,6 +31,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
     show FavoriteLookupContext;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/sentence_extraction.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart'
     show withFallbackMiningSentence;
@@ -51,6 +53,7 @@ import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 卡面取词的交互设置（与阅读器同源）。
 typedef SrsCardLookupSettings = ({bool tap, bool hoverAuto});
@@ -63,7 +66,7 @@ SrsCardLookupSettings srsCardLookupSettingsFromReader() {
       tap: ReaderFushiSource.instance.highlightOnTap,
       hoverAuto: ReaderFushiSource.instance.hoverAutoLookup,
     );
-  } catch (_) {
+  } on Exception catch (_) {
     return (tap: true, hoverAuto: false);
   }
 }
@@ -115,7 +118,7 @@ abstract interface class SrsCardLookupSurface {
   });
 }
 
-/// 查词结果的数据源（测试注入；生产走 [AppModel.searchDictionary]）。
+/// 查词结果的数据源（测试注入；生产走 [DictionaryLookupService.lookup]）。
 typedef SrsCardLookupSearch =
     Future<DictionarySearchResult> Function(String term, int maximumTerms);
 
@@ -326,7 +329,7 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
 }
 
 class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
-    with DictionaryPageMixin {
+    with DictionaryPageMixin, StateResourceScope<SrsCardLookupHost> {
   late final AppModel _appModel = ref.read(appProvider);
   late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
@@ -346,6 +349,14 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   AppModel get mixinAppModel => _appModel;
+
+  /// SRS 卡片查词不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  /// 卡片查词不按住卡片音频（只是叠在复习页上的弹窗），没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
 
   @override
   ThemeData get mixinTheme => Theme.of(context);
@@ -413,20 +424,30 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   @override
   void initState() {
     super.initState();
-    widget.controller._host = this;
+    _attachHost(widget.controller);
     attachLookupCounter(_popup);
     _popup.bodyStaticLayer.resolveBody = () =>
         widget.controller._originBodyWebViewId();
+    onTeardown(
+      () => _popup.bodyStaticLayer.resolveBody = null,
+      slot: #resolveBody,
+    );
+  }
+
+  /// 把本 State 装成 [controller] 的宿主；退场 / 换 controller 时只在它还指着本
+  /// State 时摘掉（槽位重登记会先撤上一条）。
+  void _attachHost(SrsCardLookupController controller) {
+    controller._host = this;
+    onTeardown(() {
+      if (identical(controller._host, this)) controller._host = null;
+    }, slot: #host);
   }
 
   @override
   void didUpdateWidget(SrsCardLookupHost oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      if (identical(oldWidget.controller._host, this)) {
-        oldWidget.controller._host = null;
-      }
-      widget.controller._host = this;
+      _attachHost(widget.controller);
     }
   }
 
@@ -444,7 +465,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
     if (current != _routeCurrent) {
       _routeCurrent = current;
       if (!current && _stackOpen && !lookupPopupHiddenByDialog) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           if (mounted && !lookupPopupHiddenByDialog) _closeAll();
         });
       }
@@ -454,9 +475,6 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   void dispose() {
-    if (identical(widget.controller._host, this)) {
-      widget.controller._host = null;
-    }
     final OverlayEntry? entry = _overlayEntry;
     if (entry != null) {
       if (entry.mounted) entry.remove();
@@ -487,7 +505,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   }
 
   void _present(SrsCardLookupRequest request) {
-    _popup.lowMemory = _appModel.lowMemoryMode;
+    _popup.lowMemory = _appModel.prefsRepo.lowMemoryMode;
     _popup.seedWarmSlot();
     _sentence = request.sentence;
     _topAnchor = request.anchor;
@@ -566,7 +584,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   void _scheduleOverlayRebuild() {
     if (_overlayRebuildScheduled) return;
     _overlayRebuildScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       _overlayRebuildScheduled = false;
       _syncOverlay();
     });
@@ -597,7 +615,13 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   }
 
   Widget _buildOverlay(BuildContext overlayContext) {
-    if (!mounted || !_routeCurrent) return const SizedBox.shrink();
+    // 本页被别的路由盖住时整棵浮层卸掉（不然盖在新路由上面）——但查词会话自己的对话框
+    // （高级制卡等，[runWithLookupPopupHidden]）例外：弹窗只停靠屏外，webview 必须活着，
+    // 对话框确认时还要回点那层弹窗的「+」。卸掉它 = 回点时 State 已释放，制卡报
+    // 「查词弹窗已经关掉了」（反馈 F-B3nyup5x）。
+    if (!mounted || (!_routeCurrent && !lookupPopupHiddenByDialog)) {
+      return const SizedBox.shrink();
+    }
     return LookupOverlayNavigator(
       child: FushiAppUiScaleNeutralizer(
         child: Theme(
@@ -633,6 +657,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             onPointerHover: _onBarrierHover,
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,
           ),
@@ -696,9 +721,11 @@ const int kSrsCardDoubleTapSlop = 100;
 ///   就回报 `{t:'cancel'}`。坐标一律是页面 CSS 像素并附视口尺寸（`vw` / `vh`），Dart 侧换算。
 const String kSrsCardLookupScript =
     '''
+$kFushiTouchTrackerJs
 (function(){
   if (window.__fushiSrsLookupInstalled) return;
   window.__fushiSrsLookupInstalled = true;
+  var T = window.__fushiTouch, tid = null;
   var SLOP = $kSrsCardTapSlop, LONG_MS = $kSrsCardLongPressMs;
   var DBL_MS = $kSrsCardDoubleTapMs, DBL_SLOP = $kSrsCardDoubleTapSlop;
   function gate(){ return window.__fushiSrsLookup || {}; }
@@ -791,7 +818,7 @@ const String kSrsCardLookupScript =
   function send(o){
     o.vw = window.innerWidth; o.vh = window.innerHeight;
     var s = JSON.stringify(o);
-    // 卡面里经能力网关转发（BUG-5638，手势 handler 只以秘密名字注册）；没有网关的宿主
+    // 卡面里经能力网关转发（BUG-5962，手势 handler 只以秘密名字注册）；没有网关的宿主
     // （浏览器标签页）照旧直调公开名。
     var g = window.__fushiSrsGated;
     if (typeof g === 'function') { g('$kSrsGestureHandler', s); return; }
@@ -942,23 +969,40 @@ const String kSrsCardLookupScript =
     flushFirst(q);
   }
   window.__fushiSrsLookupTap = end;
-  // 只认可信输入（BUG-5625）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
+  // 只认可信输入（BUG-5952）：手势会变成宿主动作（翻面、按滑动方向评分、查词），模板脚本
   // 合成的 touch / pointer / mouse 事件不算数。
   function real(e){ return !!e && e.isTrusted === true; }
+  // 「单指」按触点 identifier 认，不看 e.touches.length：墨水屏会滞留永不 touchend 的幽灵
+  // 触点，总数判据会让之后每一下轻点都被当多指（反馈 EETUnwU_ga）。见 fushi_touch_tracker_js.dart。
   document.addEventListener('touchstart', function(e){
     if (!real(e)) return;
-    if (e.touches.length !== 1) { abort(); return; }
-    var t = e.touches[0]; start(t.clientX, t.clientY, e.target, true);
+    var t = T.begin(e);
+    if (!t) return;
+    if (T.multi(e, t.identifier)) { tid = null; abort(); return; }
+    tid = t.identifier;
+    start(t.clientX, t.clientY, e.target, true);
   }, {passive: true});
   document.addEventListener('touchmove', function(e){
     if (!real(e)) return;
-    var t = e.touches[0]; if (t) move(t.clientX, t.clientY);
+    T.track(e);
+    var t = T.find(e.touches, tid); if (!t) return;
+    if (T.multi(e, tid)) { tid = null; abort(); return; }
+    move(t.clientX, t.clientY);
   }, {passive: true});
   document.addEventListener('touchend', function(e){
     if (!real(e)) return;
-    var t = e.changedTouches[0]; if (t) end(t.clientX, t.clientY);
+    var t = T.find(e.changedTouches, tid);
+    T.end(e);
+    if (!t) return;
+    var multi = T.multi(e, tid);
+    tid = null;
+    if (multi) { abort(); return; }
+    end(t.clientX, t.clientY);
   }, {passive: true});
-  document.addEventListener('touchcancel', abort);
+  document.addEventListener('touchcancel', function(e){
+    T.end(e);
+    if (T.find(e.changedTouches, tid)) { tid = null; abort(); }
+  });
   document.addEventListener('pointerdown', function(e){
     if (!real(e) || e.pointerType === 'touch' || e.button !== 0) return;
     start(e.clientX, e.clientY, e.target, e.pointerType === 'pen');

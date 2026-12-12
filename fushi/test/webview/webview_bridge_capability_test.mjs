@@ -1,4 +1,4 @@
-// Behaviour harness for webview_bridge_capability.dart (BUG-5638). Payload on stdin:
+// Behaviour harness for webview_bridge_capability.dart (BUG-5962). Payload on stdin:
 // { core, coreOtherDoc, secret, keyHandler, docUrl, corePrefixed?, prefixedArm?, prefixedSkip? }.
 // Prints one JSON line per scenario and exits non-zero on the first failed assertion.
 import vm from 'node:vm';
@@ -75,7 +75,7 @@ function makeRealm(href) {
   };
   vm.createContext(ctx);
   vm.runInContext(DOM, ctx);
-  // The plugin bridge (closure-safe since BUG-5632): records what reaches native.
+  // The plugin bridge (closure-safe since BUG-5959): records what reaches native.
   const bridge = vm.runInContext('({})', ctx);
   bridge.callHandler = function(name, ...args) {
     // A JSON round trip, as the native transports serialize the arguments.
@@ -205,6 +205,19 @@ const result = {};
   // Unknown key: not bridged, not consumed.
   const other = r.dispatch('keydown', { key: 'x', code: 'KeyX' }, { keyboard: true });
   check(r.sent.length === before + 1 && other._prevented === false, 'unbound key bridged or consumed');
+  // Popup-action keys (BUG-5968): only while a dictionary popup is visible; the flag the
+  // host pushes lands in the closure, and the old always-on table stays as is.
+  vm.runInContext("window.__fushiSrsSetBridgeKeys([' ', 'Enter'], ['Ctrl+Enter'])", r.ctx);
+  const hidden = r.dispatch('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true }, { keyboard: true });
+  check(r.sent.length === before + 1 && hidden._prevented === false, 'popup key bridged while no popup is visible');
+  vm.runInContext('window.__fushiDictionaryPopupVisible = true', r.ctx);
+  check(vm.runInContext('window.__fushiDictionaryPopupVisible', r.ctx) === true, 'popup flag not readable back');
+  const shown = r.dispatch('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true }, { keyboard: true });
+  check(r.sent.length === before + 2 && shown._prevented === true, 'popup key not bridged while a popup is visible');
+  check(r.sent.at(-1).args[0] === 'Ctrl+Enter', 'popup key token wrong: ' + JSON.stringify(r.sent.at(-1)));
+  vm.runInContext('window.__fushiDictionaryPopupVisible = false', r.ctx);
+  r.dispatch('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true }, { keyboard: true });
+  check(r.sent.length === before + 2, 'popup key bridged after the popup closed');
 
   const leaks = leaked(r);
   check(leaks.length === 0, 'page hooks saw the secret: ' + JSON.stringify(leaks.slice(0, 3)));

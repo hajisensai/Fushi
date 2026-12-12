@@ -101,7 +101,7 @@ RestartApplications=no
 AppMutex=FushiSingleInstanceMutex,HibikiSingleInstanceMutex
 
 [Languages]
-; 覆盖 app 的全部 17 种界面语言（lib/i18n/strings*.i18n.json），守卫
+; 覆盖 app 的全部 17 种界面语言（fushi/i18n_src/<域>/<语言>.json），守卫
 ; fushi/test/build/windows_installer_languages_guard_test.dart 把两边绑在一起。
 ; english 必须排第一：系统语言不在列表里时 Inno 回落到第一项（见 [Setup] 的语言选择三条）。
 ;

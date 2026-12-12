@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,7 +8,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:path/path.dart' as p;
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 4w_veZGiQ7：macOS（去沙盒后）/ Windows / Linux 上，错误日志、崩溃面包屑、闪退待报状态
 /// 等诊断文件直落用户 `~/Documents` 根，与 Fushi 自己的 `<Documents>/Fushi/data` 分家。
@@ -228,12 +230,9 @@ void main() {
     };
     final RegExp call = RegExp(r'\bgetApplicationDocumentsDirectory\b');
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String rel = p.posix.joinAll(p.split(e.path));
-      final bool hits = call.hasMatch(maskComments(e.readAsStringSync()));
+    for (final SourceFile src in dartSourcesUnder('lib')) {
+      final String rel = src.path;
+      final bool hits = call.hasMatch(src.masked);
       if (hits && !allowed.contains(rel)) offenders.add(rel);
     }
     expect(

@@ -7,7 +7,7 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
     show scheduleAutomaticCollectionAiOrder;
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_archive_probe.dart'
     show looksLikeImageArchiveInBackground;
@@ -322,7 +322,7 @@ Future<MangaBatchVolumeResult> _importOneVolume({
       path: volumePath,
       status: MangaBatchVolumeStatus.notManga,
     );
-  } catch (error, stack) {
+  } on Exception catch (error, stack) {
     // 逐卷失败原因必须在**吞掉它的这一层**落盘。批量路径把每卷异常收进报告、只给
     // 调用方一句「成功 N / 失败 M」的汇总，于是 ImportFlowMixin.runImport 那道
     // ErrorLogService 永远拿不到真正的原因——用户事后翻错误日志是空的（用户报的

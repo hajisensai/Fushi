@@ -16,6 +16,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show openInterconnectNetworkCheckPage;
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
@@ -25,10 +27,17 @@ import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+    show VideoDownloadJobFilesNotDeleted;
+import 'package:fushi_engine/sync/downloads/download_ops.dart'
+    show DownloadDeleteOutcome;
+import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 class RemoteDownloadTasksSection extends ConsumerStatefulWidget {
@@ -118,12 +127,12 @@ DownloadTaskKind _taskKindOf(String? discoveryKind) => discoveryKind == null
           DownloadTaskKind.video;
 
 class _RemoteDownloadTasksSectionState
-    extends ConsumerState<RemoteDownloadTasksSection> {
+    extends ConsumerState<RemoteDownloadTasksSection>
+    with StateResourceScope<RemoteDownloadTasksSection> {
   late final InterconnectDownloadClient _client;
 
   /// hostRef.key → 状态；顺序 = 「下载执行设备」那台在前，其余按配对清单组序。
   final Map<String, _RemoteHostState> _hosts = <String, _RemoteHostState>{};
-  Timer? _timer;
 
   @override
   void initState() {
@@ -138,7 +147,6 @@ class _RemoteDownloadTasksSectionState
 
   @override
   void dispose() {
-    _timer?.cancel();
     if (widget.clientOverride == null) _client.close();
     DownloadTaskShare.instance.clearOwner(
       DownloadTaskSharedPart.remoteHosts,
@@ -150,19 +158,19 @@ class _RemoteDownloadTasksSectionState
   Future<void> _probe() async {
     final AppModel appModel = ref.read(appProvider);
     final List<InterconnectCapabilityOutcome<HostDownloadTarget>> outcomes;
-    final List<FushiClientUrl> rows;
+    final HostIdentityBook<FushiClientUrl> book;
     try {
-      rows = await SyncRepository(appModel.database).getFushiClientUrls();
+      book = await SyncRepository(appModel.database).getHostIdentityBook();
       outcomes = await _client.probeAllOutcomes();
     } on InterconnectChannelException catch (e) {
       if (e.kind == InterconnectChannelFailure.cancelled) return;
       rethrow;
     }
-    if (!mounted) return;
+    if (!mounted || resourcesReleased) return;
     final String preferredUrl = appModel.prefsRepo.downloadExecutionHostUrl;
     final InterconnectHostRef? preferred = preferredUrl.isEmpty
         ? null
-        : interconnectHostRefForUrl(rows, preferredUrl);
+        : interconnectHostRefForUrl(book, preferredUrl);
     final List<InterconnectCapabilityOutcome<HostDownloadTarget>> ordered =
         <InterconnectCapabilityOutcome<HostDownloadTarget>>[
           ...outcomes.where(
@@ -185,7 +193,7 @@ class _RemoteDownloadTasksSectionState
     });
     if (_hosts.isEmpty) return;
     _tick();
-    _timer = Timer.periodic(widget.pollInterval, (_) => _tick());
+    ownTimer(Timer.periodic(widget.pollInterval, (_) => _tick()), slot: #poll);
   }
 
   /// 一拍：可用的 host 拉任务，瞬时失败的 host 重探；在途的跳过。
@@ -325,14 +333,18 @@ class _RemoteDownloadTasksSectionState
             ? null
             : () => _action(s, () => client.cancel(target, job.jobId)),
         delete: finished
-            ? ({required bool deleteFiles}) => _action(
-                s,
-                () => client.delete(
+            ? ({required bool deleteFiles}) => _action(s, () async {
+                final DownloadDeleteOutcome outcome = await client.delete(
                   target,
                   job.jobId,
                   deleteFiles: target.deleteFilesParam ? deleteFiles : null,
-                ),
-              )
+                );
+                // 任务已删、部分文件被占用没删掉（BUG-5864）：与本机任务删除同一条
+                // 失败提示（同一个异常），不当作安静的成功。
+                if (outcome.undeletedFiles.isNotEmpty) {
+                  throw VideoDownloadJobFilesNotDeleted(outcome.undeletedFiles);
+                }
+              })
             : null,
         deletesFiles: target.deleteFilesParam,
       ),
@@ -428,6 +440,23 @@ class _RemoteDownloadTasksSectionState
                 reason,
                 style: text.bodySmall?.copyWith(color: scheme.error),
               ),
+              if (o.failure == InterconnectHostFailure.unreachable)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FushiTextButton(
+                    key: ValueKey<String>('$taskId-netcheck'),
+                    onPressed: () => unawaited(
+                      openInterconnectNetworkCheckPage(
+                        context,
+                        services: ref.read(
+                          interconnectNetworkCheckServicesProvider,
+                        ),
+                        focusUrl: o.host.anchorUrl,
+                      ),
+                    ),
+                    child: Text(t.interconnect_netcheck_open_check),
+                  ),
+                ),
             ],
           ),
         );

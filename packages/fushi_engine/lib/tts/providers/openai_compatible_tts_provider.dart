@@ -12,8 +12,10 @@
 /// gpt-4o-mini-tts 系认，tts-1 / tts-1-hd 不认；`speed` 0.25..4.0，见
 /// https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create ），
 /// 但不少兼容服务遇到不认识的字段会报错，所以 `instructions` 由预设开关
-/// [OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey] 控制（默认开）；关掉后不声明
-/// 情绪 / 语气，情绪按 [effectiveTtsDirection] 折进语速。没有语气的句子请求体与以前完全一致。
+/// [OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey] 控制（默认自动探测：
+/// 首次遇到服务端以不支持参数拒收 `instructions` 时自动降级并记忆同端点+模型的能力；
+/// 显式 `on` 不降级；`off` 不声明情绪 / 语气，情绪按 [effectiveTtsDirection] 折进语速）。
+/// 没有语气的句子请求体与以前完全一致。
 library;
 
 import 'dart:convert';
@@ -25,6 +27,22 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
+/// OpenAI 兼容服务下发 `instructions` 字段的策略。
+enum OpenAiDeliveryInstructionsMode {
+  auto,
+  on,
+  off;
+
+  static OpenAiDeliveryInstructionsMode parse(String raw) =>
+      switch (raw.trim()) {
+        OpenAiCompatibleTtsDescriptor.deliveryOn =>
+          OpenAiDeliveryInstructionsMode.on,
+        OpenAiCompatibleTtsDescriptor.deliveryOff =>
+          OpenAiDeliveryInstructionsMode.off,
+        _ => OpenAiDeliveryInstructionsMode.auto,
+      };
+}
+
 class OpenAiCompatibleTtsDescriptor extends TtsProviderDescriptor {
   const OpenAiCompatibleTtsDescriptor();
 
@@ -34,8 +52,9 @@ class OpenAiCompatibleTtsDescriptor extends TtsProviderDescriptor {
   static const String voiceKey = 'voice';
   static const String apiKeyKey = 'api_key';
 
-  /// 是否把逐句语气作为 `instructions` 发送（[deliveryOn] / [deliveryOff]）。
+  /// 是否把逐句语气作为 `instructions` 发送（[deliveryAuto] / [deliveryOn] / [deliveryOff]）。
   static const String deliveryInstructionsKey = 'delivery_instructions';
+  static const String deliveryAuto = 'auto';
   static const String deliveryOn = 'on';
   static const String deliveryOff = 'off';
 
@@ -80,8 +99,8 @@ class OpenAiCompatibleTtsDescriptor extends TtsProviderDescriptor {
       key: deliveryInstructionsKey,
       kind: TtsParamKind.choice,
       required: true,
-      defaultValue: deliveryOn,
-      choices: <String>[deliveryOn, deliveryOff],
+      defaultValue: deliveryAuto,
+      choices: <String>[deliveryAuto, deliveryOn, deliveryOff],
       affectsAudio: false,
     ),
   ];
@@ -106,9 +125,9 @@ class OpenAiCompatibleTtsDescriptor extends TtsProviderDescriptor {
         model: preset.param(modelKey),
         voice: preset.param(voiceKey),
         apiKey: preset.param(apiKeyKey),
-        deliveryInstructions:
-            preset.param(deliveryInstructionsKey, fallback: deliveryOn) !=
-            deliveryOff,
+        deliveryInstructionsMode: OpenAiDeliveryInstructionsMode.parse(
+          preset.param(deliveryInstructionsKey, fallback: deliveryAuto),
+        ),
         host: host,
       );
 }
@@ -128,7 +147,7 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
     required this.voice,
     required this.apiKey,
     required TtsHost host,
-    this.deliveryInstructions = true,
+    this.deliveryInstructionsMode = OpenAiDeliveryInstructionsMode.auto,
   }) : _model = model.trim(),
        _base = openAiCompatibleBaseUri(endpoint),
        _client = host.httpClientFactory();
@@ -136,14 +155,62 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
   final String voice;
   final String apiKey;
 
-  /// 发不发 `instructions`（预设开关）。
-  final bool deliveryInstructions;
+  /// `instructions` 发送策略（auto / on / off）。
+  final OpenAiDeliveryInstructionsMode deliveryInstructionsMode;
   final String _model;
   final Uri? _base;
   final HttpClient _client;
 
+  /// 端点能力的判据来自服务端的真实回应，不来自 host / 模型名的静态表（兼容服务千差万别，
+  /// 同一 host 背后换模型、网关升级都会变）：真实请求带 `instructions` 被以「不支持的
+  /// 参数」拒收时记下 false 并去掉该字段重发；成功送达则记 true。不发额外的探测请求。
+  /// 记忆按 `<origin>|<model>` 进程内共享（多声优共用一个服务只试错一次），带
+  /// [kInstructionsCapabilityTtl] 过期，服务升级后能自动重新尝试。
+  ///
+  /// 这份记忆**只在 [synthesizeDirected] 内部**决定发不发 `instructions`，不进
+  /// [directionSupport]：调用方按 [directionSupport] 算演出与合成缓存键
+  /// （`ttsSentenceCacheKey`、章清单复用），若让它随记忆 / TTL 翻转，同一句的键就会
+  /// 在「带语气」与「折成语速」之间来回变——已合成的句子被判未命中、整章付费重合成，
+  /// 且先落盘的音频挂在与内容不符的键下。
+  static final Map<String, ({bool supported, DateTime at})>
+  _instructionsSupportCache = <String, ({bool supported, DateTime at})>{};
+  static const Duration kInstructionsCapabilityTtl = Duration(minutes: 30);
+
+  /// 测试可替换的时钟。
+  static DateTime Function() instructionsCapabilityClock = DateTime.now;
+
+  /// 测试用：清空端点 `instructions` 能力缓存。
+  static void resetInstructionsSupportCache() {
+    _instructionsSupportCache.clear();
+    instructionsCapabilityClock = DateTime.now;
+  }
+
+  static bool? _cachedSupport(String key) {
+    final ({bool supported, DateTime at})? hit = _instructionsSupportCache[key];
+    if (hit == null) return null;
+    if (instructionsCapabilityClock().difference(hit.at) >=
+        kInstructionsCapabilityTtl) {
+      _instructionsSupportCache.remove(key);
+      return null;
+    }
+    return hit.supported;
+  }
+
+  static void _rememberSupport(String key, bool supported) {
+    _instructionsSupportCache[key] = (
+      supported: supported,
+      at: instructionsCapabilityClock(),
+    );
+  }
+
   /// model 留空时探到的名字（一个实例只探一次）。
   Future<String>? _resolvedModel;
+
+  static String _capabilityKey(Uri base, String model) =>
+      '${base.scheme}://${base.host}:${base.port}|$model';
+
+  /// 端点不收 `instructions` 时实际下发的演出能力：情绪折成语速，只调 `speed`。
+  static const TtsDirectionSupport _speedOnly = TtsDirectionSupport(rate: true);
 
   @override
   TtsCapabilities get capabilities =>
@@ -181,11 +248,47 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
     }();
   }
 
+  /// 只由预设开关决定（`off` 才不声明情绪 / 语气），不随运行时学到的端点能力变——
+  /// 见 [_instructionsSupportCache]：auto 模式下端点不收时由 [synthesizeDirected]
+  /// 自己把情绪折成语速，调用方的演出与缓存键保持稳定。
   @override
-  TtsDirectionSupport get directionSupport => TtsDirectionSupport(
-    emotion: deliveryInstructions,
-    tone: deliveryInstructions,
-    rate: true,
+  TtsDirectionSupport get directionSupport =>
+      deliveryInstructionsMode == OpenAiDeliveryInstructionsMode.off
+      ? _speedOnly
+      : const TtsDirectionSupport(emotion: true, tone: true, rate: true);
+
+  bool _isUnsupportedInstructionsFailure(TtsFailure failure) =>
+      failure.code == TtsFailureCode.unsupportedParameter &&
+      (failure.param == null || failure.param == 'instructions');
+
+  Future<void> _sendSpeechRequest({
+    required Uri base,
+    required String model,
+    required String text,
+    required TtsDirection direction,
+    required String outputPath,
+    required TtsCancelToken cancel,
+  }) => ttsSendToFile(
+    client: _client,
+    method: 'POST',
+    uri: base.replace(path: '/v1/audio/speech'),
+    outputPath: outputPath,
+    cancel: cancel,
+    body: utf8.encode(
+      jsonEncode(
+        openAiCompatibleSpeechRequest(
+          text: text,
+          voice: voice,
+          model: model,
+          direction: direction,
+        ),
+      ),
+    ),
+    headers: <String, String>{
+      HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
+      HttpHeaders.acceptHeader: 'audio/wav',
+      ..._auth,
+    },
   );
 
   @override
@@ -212,29 +315,43 @@ class OpenAiCompatibleTtsProvider extends TtsProvider
       throw const TtsFailure(TtsFailureCode.notConfigured);
     }
     final String model = await _modelFor(base, cancel);
-    await ttsSendToFile(
-      client: _client,
-      method: 'POST',
-      uri: base.replace(path: '/v1/audio/speech'),
-      outputPath: outputPath,
-      cancel: cancel,
-      body: utf8.encode(
-        jsonEncode(
-          openAiCompatibleSpeechRequest(
-            text: text,
-            voice: voice,
-            model: model,
-            direction: direction,
-          ),
-        ),
-      ),
-      headers: <String, String>{
-        HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
-        HttpHeaders.acceptHeader: 'audio/wav',
-        ..._auth,
-      },
-    );
-    return const TtsResult(format: TtsAudioFormat.wav);
+    final String capKey = _capabilityKey(base, model);
+    final bool auto =
+        deliveryInstructionsMode == OpenAiDeliveryInstructionsMode.auto;
+    // 同端点 + 模型刚被证实不收 `instructions`：直接按折算后的演出发，不再白挨一次拒收。
+    final TtsDirection effective = auto && _cachedSupport(capKey) == false
+        ? effectiveTtsDirection(_speedOnly, direction)
+        : direction;
+    try {
+      await _sendSpeechRequest(
+        base: base,
+        model: model,
+        text: text,
+        direction: effective,
+        outputPath: outputPath,
+        cancel: cancel,
+      );
+      if (auto && ttsDeliveryInstruction(effective) != null) {
+        _rememberSupport(capKey, true);
+      }
+      return const TtsResult(format: TtsAudioFormat.wav);
+    } on TtsFailure catch (f) {
+      if (auto &&
+          _isUnsupportedInstructionsFailure(f) &&
+          ttsDeliveryInstruction(effective) != null) {
+        _rememberSupport(capKey, false);
+        await _sendSpeechRequest(
+          base: base,
+          model: model,
+          text: text,
+          direction: effectiveTtsDirection(_speedOnly, direction),
+          outputPath: outputPath,
+          cancel: cancel,
+        );
+        return const TtsResult(format: TtsAudioFormat.wav);
+      }
+      rethrow;
+    }
   }
 
   @override

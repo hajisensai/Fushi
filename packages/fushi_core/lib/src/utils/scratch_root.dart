@@ -24,8 +24,10 @@
 /// <专属临时根>/
 ///   <登记过的区域名>/…               ← 名字固定的缓存，同一个用户的各个 Fushi 进程共用
 ///   fushi_sessions/
-///     p<pid>-<启动时刻>/             ← 这个进程的在途文件：一次性工作目录、导出 / 转码暂存；
-///                                       目录本身被这个进程锁着（[ProcessDirectoryLock]）
+///     p<pid>-<启动时刻>/             ← 这个进程的会话：目录本身被这个进程锁着
+///                                       （[ProcessDirectoryLock]），里面只有工作子目录
+///       work/                        ← 在途文件：一次性工作目录、导出 / 转码暂存
+///                                       （[scratchSessionDirectory]）
 ///     p<pid>-<启动时刻>.<随机>.claim/ ← 认领中的临时名（锁住后改名到位）
 /// ```
 ///
@@ -41,7 +43,7 @@
 ///
 /// - [createScratchTemp] / [createScratchTempSync]：一次性工作目录（名字带随机后缀，
 ///   用完自己删），建在本进程的会话目录里。
-/// - [scratchSessionDirectory]：本进程的会话目录本身（落名字自定的在途文件）。
+/// - [scratchSessionDirectory]：本进程会话的工作子目录（落名字自定的在途文件）。
 /// - `appScratchDirectory(purpose)`（fushi_engine `engine_paths.dart`）：名字固定的
 ///   临时目录，[purpose] 是登记过的存储区域。
 /// - [systemTempRootDirectory]：操作系统的临时目录本身，只给「落点由外部约定」的调用方
@@ -60,7 +62,9 @@ export 'process_directory_lock.dart'
     show
         ProcessDirectoryLock,
         claimProcessDirectory,
+        ensureProcessDirectoryWork,
         kProcessDirectoryClaimSuffix,
+        kProcessDirectoryWorkName,
         tryLockProcessDirectory;
 
 const String _dartDefineTestRoot = String.fromEnvironment('FUSHI_TEST_ROOT');
@@ -96,7 +100,8 @@ set debugScratchRootOverride(Directory? value) {
   _scratchRootOverride = value;
   final ProcessDirectoryLock? held = _ownLock;
   if (held != null &&
-      p.dirname(held.path) != scratchSessionsRootPath(scratchRootPath())) {
+      p.dirname(held.lockedPath) !=
+          scratchSessionsRootPath(scratchRootPath())) {
     debugReleaseScratchSession();
   }
 }
@@ -134,7 +139,7 @@ String linuxScratchRootPath(Map<String, String> environment) {
       (home == null ? null : p.posix.join(home, '.cache')) ??
       absolute('XDG_RUNTIME_DIR');
   if (cache == null) {
-    throw StateError(
+    throw const FileSystemException(
       'cannot place the Fushi scratch root: none of XDG_CACHE_HOME, HOME, '
       'XDG_RUNTIME_DIR is an absolute path',
     );
@@ -269,7 +274,12 @@ void _adopt(ProcessDirectoryLock lock) {
   previous?.release();
 }
 
-/// 本进程的会话目录（见库注释），保证存在且被本进程锁着。同步、任何 isolate 里结果一致。
+/// 本进程会话的工作子目录（见库注释：`<会话目录>/work`），保证存在，它的上级会话目录被
+/// 本进程锁着。同步、任何 isolate 里结果一致。
+///
+/// 返回的是工作子目录而不是锁住的会话目录本身：Windows 上锁句柄不共享删除，直接放在
+/// 锁住的目录里的文件改名 / 拷入会撞上它报 errno 32（BUG-6007，见 `process_directory_lock.dart`
+/// 库注释）。
 ///
 /// 本进程还没锁着它时（入口之前就用到、单元测试、命令行小工具、目录被第三方删掉了），
 /// 先认领（[claimScratchSession]）：会话里的东西永远有锁保护，不存在「没法证明没人在用」
@@ -282,8 +292,14 @@ Directory scratchSessionDirectory() {
   final String sessionsRoot = scratchSessionsRootPath(
     scratchRootDirectory().path,
   );
-  _ensureClaimed(sessionsRoot);
-  return Directory(p.join(sessionsRoot, scratchSessionName()));
+  while (true) {
+    _ensureClaimed(sessionsRoot);
+    final Directory? work = ensureProcessDirectoryWork(
+      p.join(sessionsRoot, scratchSessionName()),
+    );
+    if (work != null) return work;
+    // 会话目录刚被第三方整个删掉（POSIX）：重新认领。
+  }
 }
 
 /// 在本进程的会话目录下建一个一次性工作目录（名字 = [prefix] + 随机后缀）。调用方用完

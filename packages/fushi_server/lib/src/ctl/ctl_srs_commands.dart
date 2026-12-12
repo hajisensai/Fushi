@@ -11,11 +11,9 @@
 /// `/api/admin/srs/retained[/delete]`（不按 profile：整个复习库目录一份）。
 library;
 
-import 'dart:convert';
-
 import 'package:args/args.dart';
 import 'package:fushi_cli/fushi_cli.dart' show renderCtlTable;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 const String _root = '/api/admin/srs';
 
@@ -118,8 +116,8 @@ void addCtlSrsOptions(ArgParser parser) {
       abbr: 'y',
       negatable: false,
       help: tr(
-        'srs conflict-keep / retained delete：确认（这一步不能撤销）',
-        'srs conflict-keep / retained delete: confirm (this cannot be undone)',
+        'srs conflict-keep / retained delete / progress-only rm：确认（这一步不能撤销）',
+        'srs conflict-keep / retained delete / progress-only rm: confirm (this cannot be undone)',
       ),
     )
     ..addOption(
@@ -543,7 +541,7 @@ CtlSrsRequest? parseCtlSrsDataAction(
 // ── 输出 ───────────────────────────────────────────────────────────────
 
 void _json(Object? response, StringSink out) =>
-    out.writeln(const JsonEncoder.withIndent('  ').convert(response));
+    out.writeln(formatJson(response));
 
 String _pct(Object? v) => v is num ? '${(v * 100).toStringAsFixed(1)}%' : '—';
 
@@ -895,7 +893,7 @@ void _renderNoteBatch(Object? response, StringSink out) {
       if (row is! Map) continue;
       text.write(
         '\n  ${row['note']}  ${row['field']}: '
-        '${jsonEncode(row['before'])} → ${jsonEncode(row['after'])}',
+        '${jsonLine(row['before'])} → ${jsonLine(row['after'])}',
       );
     }
   }

@@ -1,7 +1,8 @@
 /// AI 提供商的调用层：一次性问答 + 模型列表。
 ///
-/// 三种 wire 协议（OpenAI 兼容 / Anthropic Messages / Gemini generateContent）在
-/// 这里分派，上层只面对 [AiChatClient.complete]（一次性问答）与 [AiChatClient.chat]
+/// 三种 wire 协议（OpenAI 兼容 / Anthropic Messages / Gemini generateContent）的
+/// 差异全在 `wire/` 下各家的 [AiWireAdapter] 里，这里只管传输、key 轮换、限频与
+/// 重试，不按协议分支。上层只面对 [AiChatClient.complete]（一次性问答）与 [AiChatClient.chat]
 /// （带原生 tool calling 的一轮对话，AI 助手的 agent loop 用）。**不做流式**：本仓
 /// 当前的 AI 用途是「生成一条规则/一段配置」这种短请求，流式只会把 UI 状态机复杂化。
 ///
@@ -14,13 +15,17 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/ai/ai_upstream_model.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
+
+export 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 
 /// 一次调用的整体时限。
 ///
@@ -28,45 +33,14 @@ import 'package:http/http.dart' as http;
 /// 思考但迟迟不吐字」。推理型模型确实会慢，所以给得比普通 API 往返宽。
 const Duration kAiChatRequestTimeout = Duration(seconds: 90);
 
-/// OpenAI 官方 API 的 host：只有它要求 `max_completion_tokens`（见
-/// [AiChatClient] 的 OpenAI 载荷构造）。
-const String kOpenAiOfficialHost = 'api.openai.com';
-
-/// OpenAI 官方端点上**不收** `reasoning_effort` 的模型名前缀（小写比较）。
-///
-/// 收的是一个封闭的旧族（gpt-3.5 / gpt-4 / gpt-4o / gpt-4.1 / gpt-4.5、ChatGPT
-/// 快照与 `*-chat-latest`、搜索专用模型）：这些模型带上该字段一律 400
-/// `unsupported_parameter`（BUG-5468）。不反过来列「推理模型白名单」：OpenAI 新出的
-/// 对话模型都是推理模型，白名单会让每个新模型在 Fushi 更新前都调不了推理档位。
-/// `*-chat-latest` 在 5.1 之后只收 `medium`，同样按「档位不可调」处理。
-const List<String> _kOpenAiNonReasoningModelPrefixes = <String>[
-  'gpt-3.5',
-  'gpt-4',
-  'chatgpt-',
-  'gpt-5-search',
-];
-
-/// 所配端点 + 模型收不收 `reasoning_effort`：推理档位设置是否有意义的唯一判据。
-///
-/// - 只有 OpenAI 兼容协议会发这个字段，Anthropic / Gemini 载荷从不带它 → false；
-/// - OpenAI 官方 host 上按模型名判（见 [_kOpenAiNonReasoningModelPrefixes]）；
-///   微调模型 `ft:<基座>:…` 按基座判；
-/// - 其余兼容端点 Fushi 无从得知，信用户显式的选择 → true（不收时服务端的 400 会被
-///   归成 [kAiReasoningUnsupportedCode]，界面告诉用户去关掉）。
-///
-/// 配置界面据此隐藏推理档位行，载荷构造据此决定发不发——两处同一份判据。
+/// 所配端点 + 模型收不收推理档位：推理档位设置是否有意义的唯一判据，由这家协议的
+/// 适配器判（[AiWireAdapter.acceptsReasoningEffort]）。配置界面据此隐藏推理档位行，
+/// 载荷构造据此决定发不发——两处同一份判据。
 bool aiModelAcceptsReasoningEffort({
   required AiWireProtocol protocol,
   required Uri baseUrl,
   required String model,
-}) {
-  if (protocol != AiWireProtocol.openAiCompatible) return false;
-  if (baseUrl.host.toLowerCase() != kOpenAiOfficialHost) return true;
-  String name = model.trim().toLowerCase();
-  if (name.startsWith('ft:')) name = name.substring(3);
-  if (name.contains('chat-latest')) return false;
-  return !_kOpenAiNonReasoningModelPrefixes.any(name.startsWith);
-}
+}) => protocol.adapter.acceptsReasoningEffort(baseUrl: baseUrl, model: model);
 
 /// 这次请求实际生效的推理档位：所配模型不收（[aiModelAcceptsReasoningEffort]）时
 /// 是 [AiReasoningEffort.none]，与存着的档位无关。
@@ -149,76 +123,6 @@ List<int> encodeAiMultipartForm({
   return out.takeBytes();
 }
 
-/// 一次应答报告的 token 用量。
-///
-/// 每个字段都可空：null = 这家没报这一项（**不是 0**）。四项互不重叠——
-/// [inputTokens] 是**没走缓存**的输入：
-/// - Anthropic：`input_tokens` / `output_tokens` / `cache_read_input_tokens` /
-///   `cache_creation_input_tokens`，本来就分开报；
-/// - OpenAI 兼容：`prompt_tokens` 含命中缓存的部分，有
-///   `prompt_tokens_details.cached_tokens`（OpenAI）或 `prompt_cache_hit_tokens`
-///   （DeepSeek）时减掉它记进 [cacheReadTokens]；都没有时 [inputTokens] 就是
-///   `prompt_tokens`、[cacheReadTokens] 为 null。没有「缓存写入」的概念，
-///   [cacheWriteTokens] 恒 null；
-/// - Gemini：`usageMetadata.promptTokenCount` 同样含 `cachedContentTokenCount`，
-///   照上面减；[outputTokens] = `candidatesTokenCount` + `thoughtsTokenCount`
-///   （思考按输出计费）。
-class AiChatUsage {
-  const AiChatUsage({
-    this.inputTokens,
-    this.outputTokens,
-    this.cacheReadTokens,
-    this.cacheWriteTokens,
-  });
-
-  factory AiChatUsage.fromJson(Map<String, Object?> json) => AiChatUsage(
-    inputTokens: _jsonInt(json['input']),
-    outputTokens: _jsonInt(json['output']),
-    cacheReadTokens: _jsonInt(json['cacheRead']),
-    cacheWriteTokens: _jsonInt(json['cacheWrite']),
-  );
-
-  final int? inputTokens;
-  final int? outputTokens;
-  final int? cacheReadTokens;
-  final int? cacheWriteTokens;
-
-  /// 四项全为 null（应答里有 usage 段但一个认得的字段都没有）。
-  bool get isEmpty =>
-      inputTokens == null &&
-      outputTokens == null &&
-      cacheReadTokens == null &&
-      cacheWriteTokens == null;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    if (inputTokens != null) 'input': inputTokens,
-    if (outputTokens != null) 'output': outputTokens,
-    if (cacheReadTokens != null) 'cacheRead': cacheReadTokens,
-    if (cacheWriteTokens != null) 'cacheWrite': cacheWriteTokens,
-  };
-
-  @override
-  bool operator ==(Object other) =>
-      other is AiChatUsage &&
-      other.inputTokens == inputTokens &&
-      other.outputTokens == outputTokens &&
-      other.cacheReadTokens == cacheReadTokens &&
-      other.cacheWriteTokens == cacheWriteTokens;
-
-  @override
-  int get hashCode =>
-      Object.hash(inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens);
-
-  @override
-  String toString() => 'AiChatUsage(${toJson()})';
-}
-
-int? _jsonInt(Object? value) => switch (value) {
-  final int v when v >= 0 => v,
-  final double v when v.isFinite && v >= 0 => v.round(),
-  _ => null,
-};
-
 /// [AiChatClient.completeWithUsage] 的结果：正文 + 用量（取不到为 null）。
 class AiChatCompletion {
   const AiChatCompletion({required this.text, this.usage, this.stopReason});
@@ -234,12 +138,13 @@ class AiChatCompletion {
   bool get truncated => isAiChatStopTruncated(stopReason);
 }
 
-/// 三家协议「输出到上限被截断」的停止原因：OpenAI `length`、Anthropic
-/// `max_tokens`、Gemini `MAX_TOKENS`。
-bool isAiChatStopTruncated(String? stopReason) => switch (stopReason) {
-  'length' || 'max_tokens' || 'MAX_TOKENS' => true,
-  _ => false,
-};
+/// 停止原因是不是某家协议的「输出到上限被截断」（[AiWireAdapter.truncatedStopReason]）。
+/// 不按协议区分：互联主机转发回来的应答只带停止原因原文，不带协议。
+bool isAiChatStopTruncated(String? stopReason) =>
+    stopReason != null &&
+    AiWireProtocol.values.any(
+      (AiWireProtocol p) => p.adapter.truncatedStopReason == stopReason,
+    );
 
 /// 输出额度用尽的失败短码：回复正文为空、停止原因却是截断——推理模型（o 系列 /
 /// gpt-5 / Gemini thinking / Claude extended thinking）把 `max_tokens` 全花在看不见
@@ -255,44 +160,35 @@ AiChatFailure aiChatEmptyReplyFailure(String? stopReason) =>
     ? const AiChatFailure(kAiOutputLimitCode)
     : const AiChatFailure('empty_response');
 
-/// 一个给模型调用的工具。[parameters] 是 JSON Schema（object 类型）。
-///
-/// 三家协议共用这一份描述：OpenAI 包成 `{type: function, function: {...}}`、
-/// Anthropic 叫 `input_schema`、Gemini 放进 `functionDeclarations` 并先经
-/// [sanitizeGeminiToolSchema] 去掉它不认的关键字。
-class AiChatToolSpec {
-  const AiChatToolSpec({
-    required this.name,
-    required this.description,
-    required this.parameters,
-  });
+/// 模型的安全机制拒答的失败短码：Anthropic `stop_reason: "refusal"`、OpenAI
+/// `finish_reason: "content_filter"`、Gemini `SAFETY` 等（各家原文见
+/// [AiWireAdapter.refusalStopReasons]）。拒答时正文可能为空也可能只写了半截，
+/// 两种都不是可用的回复；原样重发同一请求通常还是拒答，所以不重试。
+const String kAiRefusalCode = 'refused';
 
-  final String name;
-  final String description;
-  final Map<String, Object?> parameters;
-}
+/// 停止原因是不是某家协议的「安全机制拒答」。与 [isAiChatStopTruncated] 同理不按
+/// 协议区分：互联主机转发回来的应答只带停止原因原文。
+bool isAiChatStopRefusal(String? stopReason) =>
+    stopReason != null &&
+    AiWireProtocol.values.any(
+      (AiWireProtocol p) => p.adapter.refusalStopReasons.contains(stopReason),
+    );
 
-/// 模型发起的一次工具调用。
-class AiChatToolCall {
-  const AiChatToolCall({
-    required this.id,
-    required this.name,
-    required this.arguments,
-    this.providerMeta = const <String, Object?>{},
-  });
-
-  /// OpenAI / Anthropic 用服务端给的 id；Gemini 没给 id 时本地按本轮序号生成
-  /// `call_<序号>`（Gemini 回传结果按 [name] 对应，不需要 id）。
-  final String id;
-  final String name;
-
-  /// 解析好的参数。OpenAI 的 `arguments` 是 JSON 字符串，解析失败（或不是对象）
-  /// 时给 `{'_raw': 原串}`——坏参数交给执行层当一次失败的工具调用回报给模型，
-  /// 不在这里抛掉整轮。
-  final Map<String, Object?> arguments;
-
-  /// 回传给同一家时需要原样带回的不透明字段（如 Gemini 的 `thoughtSignature`）。
-  final Map<String, Object?> providerMeta;
+/// 一轮应答能不能交给调用方：拒答（不论有没有正文）→ [kAiRefusalCode]；正文为空
+/// 且没有工具调用 → [aiChatEmptyReplyFailure]；否则 null。直连三家协议与互联主机
+/// 转发的 complete / chat 四条路径共用这一个判据。
+AiChatFailure? aiChatReplyFailure({
+  required String text,
+  required bool hasToolCalls,
+  required String? stopReason,
+}) {
+  if (isAiChatStopRefusal(stopReason)) {
+    return const AiChatFailure(kAiRefusalCode);
+  }
+  if (text.trim().isEmpty && !hasToolCalls) {
+    return aiChatEmptyReplyFailure(stopReason);
+  }
+  return null;
 }
 
 /// [AiChatClient.chat] 的结果：一轮应答的正文 + 工具调用 + 用量。
@@ -302,6 +198,7 @@ class AiChatTurn {
     required this.toolCalls,
     this.usage,
     this.stopReason,
+    this.providerContent,
   });
 
   /// 可为空串（只调工具时）。
@@ -313,105 +210,11 @@ class AiChatTurn {
   /// `finishReason`（Gemini）；应答里没有时为 null。
   final String? stopReason;
 
+  /// 这轮应答要逐字回放的原始内容块（[AiWireAdapter.parseReplayContent]）；
+  /// 调用方把它挂到写进历史的 assistant 消息上。
+  final AiProviderContent? providerContent;
+
   bool get hasToolCalls => toolCalls.isNotEmpty;
-}
-
-/// Gemini `functionDeclarations[].parameters` 不认的 JSON Schema 关键字。
-///
-/// Gemini 只收 OpenAPI 3 schema 的一个子集，带上这些键整个请求 400。
-const Set<String> _kGeminiUnsupportedSchemaKeys = <String>{
-  'additionalProperties',
-  r'$schema',
-  r'$id',
-  r'$comment',
-  'default',
-  'examples',
-};
-
-/// 把一份 JSON Schema 净化成 Gemini 认的形状：递归去掉
-/// [_kGeminiUnsupportedSchemaKeys]。
-///
-/// 只剥 **schema 关键字**：`properties` 底下的键是参数名（参数完全可以叫
-/// `default`），只递归它们的值；`items` / `anyOf` / `oneOf` / `allOf` 的元素按
-/// 子 schema 递归。只对 Gemini 用，另两家原样发。
-Map<String, Object?> sanitizeGeminiToolSchema(Map<Object?, Object?> schema) {
-  Object? sub(Object? value) =>
-      value is Map ? sanitizeGeminiToolSchema(value) : value;
-  final Map<String, Object?> out = <String, Object?>{};
-  for (final MapEntry<Object?, Object?> e in schema.entries) {
-    final Object? key = e.key;
-    if (key is! String || _kGeminiUnsupportedSchemaKeys.contains(key)) {
-      continue;
-    }
-    final Object? value = e.value;
-    out[key] = switch (key) {
-      'properties' when value is Map => <String, Object?>{
-        for (final MapEntry<Object?, Object?> p in value.entries)
-          '${p.key}': sub(p.value),
-      },
-      'items' => value is List ? value.map(sub).toList() : sub(value),
-      'anyOf' ||
-      'oneOf' ||
-      'allOf' when value is List => value.map(sub).toList(),
-      _ => value,
-    };
-  }
-  return out;
-}
-
-/// 按协议从应答体里取用量；没有 usage 段或一个认得的字段都没有时为 null。
-AiChatUsage? parseAiChatUsage(
-  AiWireProtocol protocol,
-  Map<Object?, Object?> body,
-) {
-  final AiChatUsage usage;
-  switch (protocol) {
-    case AiWireProtocol.anthropicMessages:
-      final Object? u = body['usage'];
-      if (u is! Map) return null;
-      usage = AiChatUsage(
-        inputTokens: _jsonInt(u['input_tokens']),
-        outputTokens: _jsonInt(u['output_tokens']),
-        cacheReadTokens: _jsonInt(u['cache_read_input_tokens']),
-        cacheWriteTokens: _jsonInt(u['cache_creation_input_tokens']),
-      );
-    case AiWireProtocol.openAiCompatible:
-      final Object? u = body['usage'];
-      if (u is! Map) return null;
-      final int? prompt = _jsonInt(u['prompt_tokens']);
-      final Object? details = u['prompt_tokens_details'];
-      final int? cached =
-          (details is Map ? _jsonInt(details['cached_tokens']) : null) ??
-          _jsonInt(u['prompt_cache_hit_tokens']);
-      usage = AiChatUsage(
-        inputTokens: prompt == null
-            ? _jsonInt(u['prompt_cache_miss_tokens'])
-            : cached == null
-            ? prompt
-            : (prompt - cached).clamp(0, prompt),
-        outputTokens: _jsonInt(u['completion_tokens']),
-        cacheReadTokens: cached,
-      );
-    case AiWireProtocol.geminiGenerateContent:
-      final Object? u = body['usageMetadata'];
-      if (u is! Map) return null;
-      final int? prompt = _jsonInt(u['promptTokenCount']);
-      final int? cached = _jsonInt(u['cachedContentTokenCount']);
-      final int? candidates = _jsonInt(u['candidatesTokenCount']);
-      final int? thoughts = _jsonInt(u['thoughtsTokenCount']);
-      usage = AiChatUsage(
-        inputTokens: prompt == null
-            ? null
-            : cached == null
-            ? prompt
-            : (prompt - cached).clamp(0, prompt),
-        outputTokens: candidates == null && thoughts == null
-            ? null
-            : (candidates ?? 0) + (thoughts ?? 0),
-        cacheReadTokens: cached,
-      );
-  }
-  return usage.isEmpty ? null : usage;
 }
 
 /// 调用失败。[message] 是**已脱敏**的短文案，可以直接进 UI——绝不含 API Key、
@@ -471,101 +274,6 @@ bool aiFailureStopsBatch(String code) => switch (code) {
   'relay_no_provider' => true,
   _ => false,
 };
-
-/// 随消息一起发的一张图（视觉模型用）。
-///
-/// 只收已编码的位图字节——三家协议都按 base64 内联，不走 URL：本仓的图都在本机
-/// （漫画页 / 截图），给外链等于先把图传到别处。
-class AiChatImage {
-  const AiChatImage({required this.bytes, this.mimeType = 'image/png'});
-
-  final List<int> bytes;
-
-  /// `image/png` / `image/jpeg` / `image/webp`（三家共同支持的集合）。
-  final String mimeType;
-
-  String get base64Data => base64Encode(bytes);
-}
-
-/// 一条对话消息。
-class AiChatMessage {
-  /// [cacheable]：这段 system 是调用方保证**逐字稳定**的前缀（同一批任务的每次请求
-  /// 都一样），值得让提供商缓存。Anthropic 协议据此给这一块挂
-  /// `cache_control: {type: ephemeral}`（显式断点，Anthropic 不会自己缓存）；
-  /// OpenAI 兼容 / DeepSeek / Gemini 按请求前缀自动缓存，不需要标记——只要前缀稳定。
-  const AiChatMessage.system(this.content, {this.cacheable = false})
-    : role = 'system',
-      images = const <AiChatImage>[],
-      toolCalls = const <AiChatToolCall>[],
-      toolCallId = null,
-      toolName = null,
-      isError = false;
-
-  /// [images] 只对 user 消息有意义：三家协议都只在用户回合收图。
-  const AiChatMessage.user(this.content, {this.images = const <AiChatImage>[]})
-    : role = 'user',
-      cacheable = false,
-      toolCalls = const <AiChatToolCall>[],
-      toolCallId = null,
-      toolName = null,
-      isError = false;
-  const AiChatMessage.assistant(this.content)
-    : role = 'assistant',
-      images = const <AiChatImage>[],
-      cacheable = false,
-      toolCalls = const <AiChatToolCall>[],
-      toolCallId = null,
-      toolName = null,
-      isError = false;
-
-  /// 模型上一轮发起了工具调用的那条 assistant 消息（原样回放进历史）。
-  /// [content] 是同一轮的正文，可为空串。
-  const AiChatMessage.assistantToolCalls(this.content, this.toolCalls)
-    : role = 'assistant',
-      images = const <AiChatImage>[],
-      cacheable = false,
-      toolCallId = null,
-      toolName = null,
-      isError = false;
-
-  /// 一次工具调用的执行结果。[toolCallId] 对应 [AiChatToolCall.id]（OpenAI /
-  /// Anthropic 按它配对），[toolName] 对应 [AiChatToolCall.name]（Gemini 按名配对）。
-  /// [isError]：执行失败，Anthropic 发 `is_error: true`，Gemini 在 response 里带
-  /// `error: true`；OpenAI 协议没有对应字段，失败信息只在 [content] 里。
-  const AiChatMessage.toolResult({
-    required String this.toolCallId,
-    required String this.toolName,
-    required this.content,
-    this.isError = false,
-  }) : role = 'tool',
-       images = const <AiChatImage>[],
-       cacheable = false,
-       toolCalls = const <AiChatToolCall>[];
-
-  /// `system` / `user` / `assistant` / `tool`。
-  final String role;
-  final String content;
-
-  /// 附图；非空时按各协议的多模态形状发（文字段在图之后）。
-  final List<AiChatImage> images;
-
-  /// 只对 system 消息有意义，见 [AiChatMessage.system]。
-  final bool cacheable;
-
-  /// 只对 [AiChatMessage.assistantToolCalls] 非空。
-  final List<AiChatToolCall> toolCalls;
-
-  /// 以下三项只对 [AiChatMessage.toolResult] 有意义。
-  final String? toolCallId;
-  final String? toolName;
-  final bool isError;
-
-  bool get isSystem => role == 'system';
-
-  bool get isToolResult => role == 'tool';
-
-  bool get hasToolCalls => toolCalls.isNotEmpty;
-}
 
 /// 按 [AiProviderConfig.protocol] 分派的调用客户端。
 ///
@@ -695,9 +403,12 @@ class AiChatClient {
         messages: messages,
         maxTokens: maxTokens,
       );
-      if (turn.text.trim().isEmpty) {
-        throw aiChatEmptyReplyFailure(turn.stopReason);
-      }
+      final AiChatFailure? failure = aiChatReplyFailure(
+        text: turn.text,
+        hasToolCalls: false,
+        stopReason: turn.stopReason,
+      );
+      if (failure != null) throw failure;
       return AiChatCompletion(
         text: turn.text,
         usage: turn.usage,
@@ -708,18 +419,18 @@ class AiChatClient {
       provider,
       (String key) => _postChat(provider, key, messages, maxTokens),
     );
-    final String? text = switch (provider.protocol) {
-      AiWireProtocol.openAiCompatible => _openAiText(body),
-      AiWireProtocol.anthropicMessages => _anthropicText(body),
-      AiWireProtocol.geminiGenerateContent => _geminiText(body),
-    };
-    final String? stop = _stopReason(provider.protocol, body);
-    if (text == null || text.trim().isEmpty) {
-      throw aiChatEmptyReplyFailure(stop);
-    }
+    final AiWireAdapter wire = provider.protocol.adapter;
+    final String? text = wire.parseText(body);
+    final String? stop = wire.parseStopReason(body);
+    final AiChatFailure? failure = aiChatReplyFailure(
+      text: text ?? '',
+      hasToolCalls: false,
+      stopReason: stop,
+    );
+    if (failure != null) throw failure;
     return AiChatCompletion(
-      text: text,
-      usage: parseAiChatUsage(provider.protocol, body),
+      text: text!,
+      usage: wire.parseUsage(body),
       stopReason: stop,
     );
   }
@@ -751,45 +462,34 @@ class AiChatClient {
         tools: tools,
         maxTokens: maxTokens,
       );
-      if (turn.text.trim().isEmpty && turn.toolCalls.isEmpty) {
-        throw aiChatEmptyReplyFailure(turn.stopReason);
-      }
+      final AiChatFailure? failure = aiChatReplyFailure(
+        text: turn.text,
+        hasToolCalls: turn.hasToolCalls,
+        stopReason: turn.stopReason,
+      );
+      if (failure != null) throw failure;
       return turn;
     }
     final Map<Object?, Object?> body = await _withRetry(
       provider,
       (String key) => _postChat(provider, key, messages, maxTokens, tools),
     );
-    final (
-      String? text,
-      List<AiChatToolCall> calls,
-      String? stop,
-    ) = switch (provider.protocol) {
-      AiWireProtocol.openAiCompatible => (
-        _openAiText(body),
-        _openAiToolCalls(body),
-        _stopReason(provider.protocol, body),
-      ),
-      AiWireProtocol.anthropicMessages => (
-        _anthropicText(body),
-        _anthropicToolCalls(body),
-        _stopReason(provider.protocol, body),
-      ),
-      AiWireProtocol.geminiGenerateContent => (
-        _geminiText(body),
-        _geminiToolCalls(body),
-        _stopReason(provider.protocol, body),
-      ),
-    };
-    final String content = text ?? '';
-    if (content.trim().isEmpty && calls.isEmpty) {
-      throw aiChatEmptyReplyFailure(stop);
-    }
+    final AiWireAdapter wire = provider.protocol.adapter;
+    final List<AiChatToolCall> calls = wire.parseToolCalls(body);
+    final String? stop = wire.parseStopReason(body);
+    final String content = wire.parseText(body) ?? '';
+    final AiChatFailure? failure = aiChatReplyFailure(
+      text: content,
+      hasToolCalls: calls.isNotEmpty,
+      stopReason: stop,
+    );
+    if (failure != null) throw failure;
     return AiChatTurn(
       text: content,
       toolCalls: List<AiChatToolCall>.unmodifiable(calls),
-      usage: parseAiChatUsage(provider.protocol, body),
+      usage: wire.parseUsage(body),
       stopReason: stop,
+      providerContent: wire.parseReplayContent(body),
     );
   }
 
@@ -822,11 +522,7 @@ class AiChatClient {
     if (provider.model.trim().isEmpty) {
       throw const AiChatFailure('provider_not_configured');
     }
-    final String topKey = switch (provider.protocol) {
-      AiWireProtocol.openAiCompatible => 'choices',
-      AiWireProtocol.anthropicMessages => 'content',
-      AiWireProtocol.geminiGenerateContent => 'candidates',
-    };
+    final String topKey = provider.protocol.adapter.replyKey;
     final List<String> keys = provider.activeApiKeys;
     final List<String> probes = keys.isEmpty ? const <String>[''] : keys;
     AiChatFailure? last;
@@ -879,19 +575,10 @@ class AiChatClient {
     AiProviderConfig provider,
     String key,
   ) async {
-    final Uri uri = switch (provider.protocol) {
-      AiWireProtocol.openAiCompatible => _resolve(provider.baseUrl, 'models'),
-      AiWireProtocol.anthropicMessages => _resolve(
-        provider.baseUrl,
-        'v1/models',
-      ),
-      AiWireProtocol.geminiGenerateContent => _resolve(
-        provider.baseUrl,
-        'models',
-      ).replace(queryParameters: <String, String>{'key': key}),
-    };
+    final AiWireAdapter wire = provider.protocol.adapter;
+    final Uri uri = wire.modelsUri(provider.baseUrl, key);
     final http.Response response = await _send(
-      () => _client.get(uri, headers: _headers(provider, key)),
+      () => _client.get(uri, headers: wire.headers(key)),
     );
     final Object? body = _decodeBody(response);
     if (body is! Map) {
@@ -906,8 +593,8 @@ class AiChatClient {
   /// 那家提供商填的就是 Whisper 模型（如 Groq 的 `whisper-large-v3`）。
   ///
   /// 与 [completeWithUsage] 同一套 key 轮换、限频与临时性失败退避（[_withRetry]），
-  /// 失败同样只抛脱敏短码。只有 OpenAI 兼容协议有这个端点，其余协议抛
-  /// `unsupported_protocol`。单次上传大小由调用方控制（Groq 免费档 25 MB）。
+  /// 失败同样只抛脱敏短码。协议没有转录端点（[AiWireAdapter.transcriptionUri] 为
+  /// null，目前只有 OpenAI 兼容协议有）时抛 `unsupported_protocol`。单次上传大小由调用方控制（Groq 免费档 25 MB）。
   ///
   /// [language]：ISO-639 语言码（`ja` / `en` …），不传由服务端自动识别。
   /// [prompt]：Whisper 的提示文本（专名 / 文风示例），不传就不发。
@@ -924,7 +611,9 @@ class AiChatClient {
     if (provider.isInterconnectHost) {
       throw const AiChatFailure(kAiRelayOperationUnsupported);
     }
-    if (provider.protocol != AiWireProtocol.openAiCompatible) {
+    final AiWireAdapter wire = provider.protocol.adapter;
+    final Uri? endpoint = wire.transcriptionUri(provider.baseUrl);
+    if (endpoint == null) {
       throw const AiChatFailure(kAiTranscriptionUnsupportedProtocol);
     }
     if (!provider.isUsable) {
@@ -934,6 +623,8 @@ class AiChatClient {
       provider,
       (String key) => _postTranscription(
         provider,
+        wire,
+        endpoint,
         key,
         audioBytes: audioBytes,
         fileName: fileName,
@@ -946,6 +637,8 @@ class AiChatClient {
 
   Future<Map<Object?, Object?>> _postTranscription(
     AiProviderConfig provider,
+    AiWireAdapter wire,
+    Uri endpoint,
     String key, {
     required List<int> audioBytes,
     required String fileName,
@@ -973,14 +666,10 @@ class AiChatClient {
       fileContentType: contentType,
       fileBytes: audioBytes,
     );
-    final Map<String, String> headers = _headers(provider, key)
+    final Map<String, String> headers = wire.headers(key)
       ..['content-type'] = 'multipart/form-data; boundary=$boundary';
     final http.Response response = await _send(
-      () => _client.post(
-        _resolve(provider.baseUrl, 'audio/transcriptions'),
-        headers: headers,
-        body: body,
-      ),
+      () => _client.post(endpoint, headers: headers, body: body),
       timeout: kAiTranscriptionRequestTimeout,
     );
     final Object? decoded = _decodeBody(response);
@@ -1107,11 +796,8 @@ class AiChatClient {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 各协议实现
-  // -------------------------------------------------------------------------
-
-  /// 按协议发一次 chat 请求，返回解码后的应答对象（不解释正文）。
+  /// 发一次 chat 请求（请求形状由这家协议的适配器给），返回解码后的应答对象
+  /// （不解释正文）。
   ///
   /// [tools] 为空时三家的请求体都不带工具字段，与没有 tool calling 之前逐字相同。
   Future<Map<Object?, Object?>> _postChat(
@@ -1121,28 +807,19 @@ class AiChatClient {
     int maxTokens, [
     List<AiChatToolSpec> tools = const <AiChatToolSpec>[],
   ]) async {
-    final (Uri uri, Map<String, Object?> payload) = switch (provider.protocol) {
-      AiWireProtocol.openAiCompatible => (
-        _resolve(provider.baseUrl, 'chat/completions'),
-        _openAiPayload(provider, messages, maxTokens, tools),
-      ),
-      AiWireProtocol.anthropicMessages => (
-        _resolve(provider.baseUrl, 'v1/messages'),
-        _anthropicPayload(provider, messages, maxTokens, tools),
-      ),
-      AiWireProtocol.geminiGenerateContent => (
-        _resolve(
-          provider.baseUrl,
-          'models/${provider.model}:generateContent',
-        ).replace(queryParameters: <String, String>{'key': key}),
-        _geminiPayload(messages, maxTokens, tools),
-      ),
-    };
+    final AiWireAdapter wire = provider.protocol.adapter;
+    final AiWireRequest request = wire.chatRequest(
+      provider: provider,
+      key: key,
+      messages: messages,
+      maxTokens: maxTokens,
+      tools: tools,
+    );
     final http.Response response = await _send(
       () => _client.post(
-        uri,
-        headers: _headers(provider, key),
-        body: jsonEncode(payload),
+        request.uri,
+        headers: wire.headers(key),
+        body: jsonEncode(request.payload),
       ),
     );
     final Object? body = _decodeBody(response);
@@ -1154,560 +831,15 @@ class AiChatClient {
     // （base URL 少了 `/v1` 时就是这样）。当成功解析只会报「AI 没有返回内容」，
     // 用户无从下手；单独报 `endpoint_error`，界面提示检查接口地址（反馈
     // GewyVIt5oo）。短码不带服务端原文（可能含路径等）。
-    final String replyKey = switch (provider.protocol) {
-      AiWireProtocol.openAiCompatible => 'choices',
-      AiWireProtocol.anthropicMessages => 'content',
-      AiWireProtocol.geminiGenerateContent => 'candidates',
-    };
-    if (body[replyKey] == null && body['error'] != null) {
+    if (body[wire.replyKey] == null && body['error'] != null) {
       throw const AiChatFailure(kAiEndpointErrorCode);
     }
     return body;
   }
 
-  Map<String, Object?> _openAiPayload(
-    AiProviderConfig provider,
-    List<AiChatMessage> messages,
-    int maxTokens,
-    List<AiChatToolSpec> tools,
-  ) => <String, Object?>{
-    'model': provider.model,
-    'messages': <Map<String, Object?>>[
-      for (final AiChatMessage m in messages)
-        if (m.isToolResult)
-          <String, Object?>{
-            'role': 'tool',
-            'tool_call_id': m.toolCallId,
-            'content': m.content,
-          }
-        else if (m.hasToolCalls)
-          <String, Object?>{
-            'role': 'assistant',
-            // 只调工具时正文发 null：部分兼容端点不收空串 content 的 assistant 消息。
-            'content': m.content.isEmpty ? null : m.content,
-            'tool_calls': <Map<String, Object?>>[
-              for (final AiChatToolCall call in m.toolCalls)
-                <String, Object?>{
-                  'id': call.id,
-                  'type': 'function',
-                  'function': <String, Object?>{
-                    'name': call.name,
-                    'arguments': jsonEncode(call.arguments),
-                  },
-                },
-            ],
-          }
-        else
-          <String, Object?>{
-            'role': m.role,
-            // 无图时仍发纯字符串：大量兼容端点（含部分本地服务）不认 content 数组。
-            'content': m.images.isEmpty
-                ? m.content
-                : <Map<String, Object?>>[
-                    for (final AiChatImage image in m.images)
-                      <String, Object?>{
-                        'type': 'image_url',
-                        'image_url': <String, String>{
-                          'url':
-                              'data:${image.mimeType};base64,${image.base64Data}',
-                        },
-                      },
-                    <String, Object?>{'type': 'text', 'text': m.content},
-                  ],
-          },
-    ],
-    // 不发 tool_choice：默认 auto，由模型决定调不调工具。
-    if (tools.isNotEmpty)
-      'tools': <Map<String, Object?>>[
-        for (final AiChatToolSpec tool in tools)
-          <String, Object?>{
-            'type': 'function',
-            'function': <String, Object?>{
-              'name': tool.name,
-              'description': tool.description,
-              'parameters': tool.parameters,
-            },
-          },
-      ],
-    // OpenAI 官方的推理模型（o 系列 / gpt-5 系列）拒收 `max_tokens`、只认
-    // `max_completion_tokens`（官方其余模型两者都认）；大量兼容端点却只认前者。
-    _usesMaxCompletionTokens(provider.baseUrl)
-            ? 'max_completion_tokens'
-            : 'max_tokens':
-        maxTokens,
-    // 档位是否生效由 [effectiveAiReasoningEffort] 统一判：用户没选不发（大量兼容
-    // 端点不认识这个字段），所配模型明确不收也不发（BUG-5468：OpenAI 官方的
-    // 非推理模型对它回 400）。
-    if (effectiveAiReasoningEffort(provider) case final AiReasoningEffort effort
-        when effort != AiReasoningEffort.none)
-      'reasoning_effort': effort.storageKey,
-  };
-
-  /// 判据是端点 host 而不是 presetId：presetId 只管 UI 显示（见
-  /// [AiProviderConfig.presetId]），「自定义」里填官方地址照样要按官方规矩发，
-  /// 「OpenAI」预设改指第三方中转则要按中转的规矩发。
-  static bool _usesMaxCompletionTokens(Uri baseUrl) =>
-      baseUrl.host.toLowerCase() == kOpenAiOfficialHost;
-
-  Map<String, Object?> _anthropicPayload(
-    AiProviderConfig provider,
-    List<AiChatMessage> messages,
-    int maxTokens,
-    List<AiChatToolSpec> tools,
-  ) {
-    // Anthropic 把 system 提到顶层，不放进 messages 数组。
-    final String system = _systemText(messages);
-    return <String, Object?>{
-      'model': provider.model,
-      'max_tokens': maxTokens,
-      if (system.isNotEmpty) 'system': _anthropicSystem(messages, system),
-      'messages': _anthropicMessages(messages, cacheTail: tools.isNotEmpty),
-      if (tools.isNotEmpty)
-        'tools': <Map<String, Object?>>[
-          for (int i = 0; i < tools.length; i++)
-            <String, Object?>{
-              'name': tools[i].name,
-              'description': tools[i].description,
-              'input_schema': tools[i].parameters,
-              // 工具定义是逐字稳定的前缀（排在 system 之前），断点挂在最后一个
-              // 工具上，整份工具表进缓存。
-              if (i == tools.length - 1)
-                'cache_control': const <String, String>{'type': 'ephemeral'},
-            },
-        ],
-    };
-  }
-
-  /// Anthropic 的 messages 数组：普通消息形状与以往逐字相同；工具调用回放成
-  /// `tool_use` 块；**连续的** tool result 合进同一条 user 消息（Anthropic 要求
-  /// user / assistant 严格交替，一轮多个工具调用的结果必须在同一条里回）。
-  ///
-  /// [cacheTail]：给最后一条消息的最后一块挂 `cache_control`（滚动断点）。带工具
-  /// 的请求是 agent 多轮循环：每一步都把整段历史（工具结果动辄数千 token）原样
-  /// 重发，只缓存工具表与 system 时历史部分每步全价重算——实测一次 K-ON 整理
-  /// 会话 61 万输入 token 只有 5 万命中缓存。断点挂在尾部，下一步请求的前缀就是
-  /// 这一步已写入的缓存。一次性请求不挂：没有下一步来读，白付 1.25 倍写入价。
-  /// 断点共 3 个（工具表 / system / 尾部），在 Anthropic 每请求 4 个的上限内。
-  static List<Map<String, Object?>> _anthropicMessages(
-    List<AiChatMessage> messages, {
-    bool cacheTail = false,
-  }) {
-    final List<Map<String, Object?>> out = _anthropicMessageList(messages);
-    if (cacheTail && out.isNotEmpty) {
-      final Map<String, Object?> last = out.last;
-      final Object? content = last['content'];
-      const Map<String, String> breakpoint = <String, String>{
-        'type': 'ephemeral',
-      };
-      if (content is String && content.isNotEmpty) {
-        out[out.length - 1] = <String, Object?>{
-          ...last,
-          'content': <Map<String, Object?>>[
-            <String, Object?>{
-              'type': 'text',
-              'text': content,
-              'cache_control': breakpoint,
-            },
-          ],
-        };
-      } else if (content is List<Map<String, Object?>> && content.isNotEmpty) {
-        content[content.length - 1] = <String, Object?>{
-          ...content.last,
-          'cache_control': breakpoint,
-        };
-      }
-    }
-    return out;
-  }
-
-  static List<Map<String, Object?>> _anthropicMessageList(
-    List<AiChatMessage> messages,
-  ) {
-    final List<Map<String, Object?>> out = <Map<String, Object?>>[];
-    List<Map<String, Object?>>? pendingResults;
-    for (final AiChatMessage m in messages) {
-      if (m.isSystem) continue;
-      if (m.isToolResult) {
-        if (pendingResults == null) {
-          pendingResults = <Map<String, Object?>>[];
-          out.add(<String, Object?>{'role': 'user', 'content': pendingResults});
-        }
-        pendingResults.add(<String, Object?>{
-          'type': 'tool_result',
-          'tool_use_id': m.toolCallId,
-          'content': m.content,
-          if (m.isError) 'is_error': true,
-        });
-        continue;
-      }
-      pendingResults = null;
-      if (m.hasToolCalls) {
-        out.add(<String, Object?>{
-          'role': 'assistant',
-          'content': <Map<String, Object?>>[
-            // Anthropic 拒收空文本块，只调工具时不带 text 块。
-            if (m.content.isNotEmpty)
-              <String, Object?>{'type': 'text', 'text': m.content},
-            for (final AiChatToolCall call in m.toolCalls)
-              <String, Object?>{
-                'type': 'tool_use',
-                'id': call.id,
-                'name': call.name,
-                'input': call.arguments,
-              },
-          ],
-        });
-        continue;
-      }
-      out.add(<String, Object?>{
-        'role': m.role,
-        'content': m.images.isEmpty
-            ? m.content
-            : <Map<String, Object?>>[
-                for (final AiChatImage image in m.images)
-                  <String, Object?>{
-                    'type': 'image',
-                    'source': <String, String>{
-                      'type': 'base64',
-                      'media_type': image.mimeType,
-                      'data': image.base64Data,
-                    },
-                  },
-                <String, Object?>{'type': 'text', 'text': m.content},
-              ],
-      });
-    }
-    return out;
-  }
-
-  Map<String, Object?> _geminiPayload(
-    List<AiChatMessage> messages,
-    int maxTokens,
-    List<AiChatToolSpec> tools,
-  ) {
-    final String system = _systemText(messages);
-    return <String, Object?>{
-      if (system.isNotEmpty)
-        'systemInstruction': <String, Object?>{
-          'parts': <Map<String, String>>[
-            <String, String>{'text': system},
-          ],
-        },
-      'contents': _geminiContents(messages),
-      if (tools.isNotEmpty)
-        'tools': <Map<String, Object?>>[
-          <String, Object?>{
-            'functionDeclarations': <Map<String, Object?>>[
-              for (final AiChatToolSpec tool in tools)
-                <String, Object?>{
-                  'name': tool.name,
-                  'description': tool.description,
-                  'parameters': sanitizeGeminiToolSchema(tool.parameters),
-                },
-            ],
-          },
-        ],
-      'generationConfig': <String, Object?>{'maxOutputTokens': maxTokens},
-    };
-  }
-
-  /// Gemini 的 contents：普通消息形状与以往逐字相同；工具调用回放成 model 回合的
-  /// `functionCall` part（带回 `thoughtSignature`——Gemini 思考模型缺了它会拒收
-  /// 回放的工具调用）；连续的 tool result 合进同一条 user 回合的
-  /// `functionResponse` part（按 name 配对）。
-  static List<Map<String, Object?>> _geminiContents(
-    List<AiChatMessage> messages,
-  ) {
-    final List<Map<String, Object?>> out = <Map<String, Object?>>[];
-    List<Map<String, Object?>>? pendingResults;
-    for (final AiChatMessage m in messages) {
-      if (m.isSystem) continue;
-      if (m.isToolResult) {
-        if (pendingResults == null) {
-          pendingResults = <Map<String, Object?>>[];
-          out.add(<String, Object?>{'role': 'user', 'parts': pendingResults});
-        }
-        pendingResults.add(<String, Object?>{
-          'functionResponse': <String, Object?>{
-            'name': m.toolName,
-            'response': <String, Object?>{
-              'content': m.content,
-              if (m.isError) 'error': true,
-            },
-          },
-        });
-        continue;
-      }
-      pendingResults = null;
-      if (m.hasToolCalls) {
-        out.add(<String, Object?>{
-          'role': 'model',
-          'parts': <Map<String, Object?>>[
-            if (m.content.isNotEmpty) <String, Object?>{'text': m.content},
-            for (final AiChatToolCall call in m.toolCalls)
-              <String, Object?>{
-                'functionCall': <String, Object?>{
-                  'name': call.name,
-                  'args': call.arguments,
-                },
-                if (call.providerMeta['thoughtSignature'] != null)
-                  'thoughtSignature': call.providerMeta['thoughtSignature'],
-              },
-          ],
-        });
-        continue;
-      }
-      out.add(<String, Object?>{
-        // Gemini 管 assistant 叫 model。
-        'role': m.role == 'assistant' ? 'model' : 'user',
-        'parts': <Map<String, Object?>>[
-          for (final AiChatImage image in m.images)
-            <String, Object?>{
-              'inline_data': <String, String>{
-                'mime_type': image.mimeType,
-                'data': image.base64Data,
-              },
-            },
-          <String, Object?>{'text': m.content},
-        ],
-      });
-    }
-    return out;
-  }
-
-  /// Anthropic 的顶层 `system`：没有 [AiChatMessage.cacheable] 段时仍是纯字符串
-  /// （与以往逐字相同）；有时改成文本块数组，每条 system 一块，**最后一个**可缓存块
-  /// 挂 `cache_control: {type: ephemeral}`——缓存命中按前缀算，最后一个断点之前的
-  /// 全部内容都在缓存里，多挂只会占掉每次请求 4 个断点的名额。
-  ///
-  /// 低于模型的最小可缓存长度（512~4096 token，按模型）时 Anthropic 静默不缓存、
-  /// 不报错，所以这里不必判长度。
-  static Object _anthropicSystem(List<AiChatMessage> messages, String joined) {
-    final List<AiChatMessage> parts = <AiChatMessage>[
-      for (final AiChatMessage m in messages)
-        if (m.isSystem && m.content.isNotEmpty) m,
-    ];
-    final int lastCacheable = parts.lastIndexWhere(
-      (AiChatMessage m) => m.cacheable,
-    );
-    if (lastCacheable < 0) return joined;
-    return <Map<String, Object?>>[
-      for (int i = 0; i < parts.length; i++)
-        <String, Object?>{
-          'type': 'text',
-          // 与纯字符串形态同一口径：块之间原本以空行相接。
-          'text': i + 1 < parts.length
-              ? '${parts[i].content}\n\n'
-              : parts[i].content,
-          if (i == lastCacheable)
-            'cache_control': const <String, String>{'type': 'ephemeral'},
-        },
-    ];
-  }
-
-  static String _systemText(List<AiChatMessage> messages) => messages
-      .where((AiChatMessage m) => m.isSystem)
-      .map((AiChatMessage m) => m.content)
-      .join('\n\n');
-
-  /// 各协议的正文抽取：形状不对返回 null，空与否由 [complete] 统一判。
-  static String? _openAiText(Map<Object?, Object?> body) {
-    final Object? choices = body['choices'];
-    if (choices is! List || choices.isEmpty) return null;
-    final Object? first = choices.first;
-    if (first is! Map) return null;
-    final Object? message = first['message'];
-    if (message is! Map) return null;
-    final Object? content = message['content'];
-    return content is String ? content : null;
-  }
-
-  static String? _anthropicText(Map<Object?, Object?> body) {
-    final Object? content = body['content'];
-    if (content is! List) return null;
-    final StringBuffer text = StringBuffer();
-    for (final Object? block in content) {
-      if (block is Map && block['type'] == 'text' && block['text'] is String) {
-        text.write(block['text'] as String);
-      }
-    }
-    return text.toString();
-  }
-
-  static String? _geminiText(Map<Object?, Object?> body) {
-    final Object? candidates = body['candidates'];
-    if (candidates is! List || candidates.isEmpty) return null;
-    final Object? first = candidates.first;
-    if (first is! Map) return null;
-    final Object? content = first['content'];
-    if (content is! Map) return null;
-    final Object? parts = content['parts'];
-    if (parts is! List) return null;
-    final StringBuffer text = StringBuffer();
-    for (final Object? part in parts) {
-      if (part is Map && part['text'] is String) {
-        text.write(part['text'] as String);
-      }
-    }
-    return text.toString();
-  }
-
-  /// `choices[0]`；形状不对为 null。
-  static Map<Object?, Object?>? _openAiFirstChoice(Map<Object?, Object?> body) {
-    final Object? choices = body['choices'];
-    if (choices is! List || choices.isEmpty) return null;
-    final Object? first = choices.first;
-    return first is Map ? first : null;
-  }
-
-  static String? _stopReason(
-    AiWireProtocol protocol,
-    Map<Object?, Object?> body,
-  ) => switch (protocol) {
-    AiWireProtocol.openAiCompatible => _openAiStopReason(body),
-    AiWireProtocol.anthropicMessages =>
-      body['stop_reason'] is String ? body['stop_reason'] as String : null,
-    AiWireProtocol.geminiGenerateContent => _geminiStopReason(body),
-  };
-
-  static String? _openAiStopReason(Map<Object?, Object?> body) {
-    final Object? reason = _openAiFirstChoice(body)?['finish_reason'];
-    return reason is String ? reason : null;
-  }
-
-  /// `choices[0].message.tool_calls`；`arguments` 是 JSON 字符串（个别兼容端点
-  /// 直接给对象，也认）。
-  static List<AiChatToolCall> _openAiToolCalls(Map<Object?, Object?> body) {
-    final Object? message = _openAiFirstChoice(body)?['message'];
-    if (message is! Map) return const <AiChatToolCall>[];
-    final Object? raw = message['tool_calls'];
-    if (raw is! List) return const <AiChatToolCall>[];
-    final List<AiChatToolCall> calls = <AiChatToolCall>[];
-    for (final Object? entry in raw) {
-      if (entry is! Map) continue;
-      final Object? function = entry['function'];
-      if (function is! Map) continue;
-      final Object? name = function['name'];
-      if (name is! String || name.isEmpty) continue;
-      final Object? id = entry['id'];
-      calls.add(
-        AiChatToolCall(
-          id: id is String && id.isNotEmpty ? id : 'call_${calls.length}',
-          name: name,
-          arguments: _decodeToolArguments(function['arguments']),
-        ),
-      );
-    }
-    return calls;
-  }
-
-  /// OpenAI 的 `arguments`：空串 / 缺失 = 无参数；不是 JSON 对象时给
-  /// `{'_raw': 原串}`，不抛。
-  static Map<String, Object?> _decodeToolArguments(Object? raw) {
-    if (raw is Map) return raw.cast<String, Object?>();
-    if (raw is! String || raw.trim().isEmpty) return <String, Object?>{};
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map) return decoded.cast<String, Object?>();
-    } on FormatException {
-      // 落到下面的 _raw。
-    }
-    return <String, Object?>{'_raw': raw};
-  }
-
-  static List<AiChatToolCall> _anthropicToolCalls(Map<Object?, Object?> body) {
-    final Object? content = body['content'];
-    if (content is! List) return const <AiChatToolCall>[];
-    final List<AiChatToolCall> calls = <AiChatToolCall>[];
-    for (final Object? block in content) {
-      if (block is! Map || block['type'] != 'tool_use') continue;
-      final Object? name = block['name'];
-      if (name is! String || name.isEmpty) continue;
-      final Object? id = block['id'];
-      final Object? input = block['input'];
-      calls.add(
-        AiChatToolCall(
-          id: id is String && id.isNotEmpty ? id : 'call_${calls.length}',
-          name: name,
-          arguments: input is Map
-              ? input.cast<String, Object?>()
-              : <String, Object?>{},
-        ),
-      );
-    }
-    return calls;
-  }
-
-  static Map<Object?, Object?>? _geminiFirstCandidate(
-    Map<Object?, Object?> body,
-  ) {
-    final Object? candidates = body['candidates'];
-    if (candidates is! List || candidates.isEmpty) return null;
-    final Object? first = candidates.first;
-    return first is Map ? first : null;
-  }
-
-  static String? _geminiStopReason(Map<Object?, Object?> body) {
-    final Object? reason = _geminiFirstCandidate(body)?['finishReason'];
-    return reason is String ? reason : null;
-  }
-
-  /// `candidates[0].content.parts[*].functionCall`；同一 part 上的
-  /// `thoughtSignature` 记进 [AiChatToolCall.providerMeta]，回放时原样带回。
-  /// Gemini 不一定给 id（新版本才有 `functionCall.id`），没有就按本轮序号生成。
-  static List<AiChatToolCall> _geminiToolCalls(Map<Object?, Object?> body) {
-    final Object? content = _geminiFirstCandidate(body)?['content'];
-    if (content is! Map) return const <AiChatToolCall>[];
-    final Object? parts = content['parts'];
-    if (parts is! List) return const <AiChatToolCall>[];
-    final List<AiChatToolCall> calls = <AiChatToolCall>[];
-    for (final Object? part in parts) {
-      if (part is! Map) continue;
-      final Object? call = part['functionCall'];
-      if (call is! Map) continue;
-      final Object? name = call['name'];
-      if (name is! String || name.isEmpty) continue;
-      final Object? id = call['id'];
-      final Object? args = call['args'];
-      final Object? signature = part['thoughtSignature'];
-      calls.add(
-        AiChatToolCall(
-          id: id is String && id.isNotEmpty ? id : 'call_${calls.length}',
-          name: name,
-          arguments: args is Map
-              ? args.cast<String, Object?>()
-              : <String, Object?>{},
-          providerMeta: <String, Object?>{
-            if (signature != null) 'thoughtSignature': signature,
-          },
-        ),
-      );
-    }
-    return calls;
-  }
-
   // -------------------------------------------------------------------------
   // 共用
   // -------------------------------------------------------------------------
-
-  Map<String, String> _headers(AiProviderConfig provider, String key) {
-    final Map<String, String> headers = <String, String>{
-      'content-type': 'application/json',
-    };
-    switch (provider.protocol) {
-      case AiWireProtocol.openAiCompatible:
-        if (key.isNotEmpty) {
-          headers['authorization'] = 'Bearer $key';
-        }
-      case AiWireProtocol.anthropicMessages:
-        headers['x-api-key'] = key;
-        headers['anthropic-version'] = '2023-06-01';
-      case AiWireProtocol.geminiGenerateContent:
-        // key 走 query 参数，不进 header。
-        break;
-    }
-    return headers;
-  }
 
   /// 一次 [complete] 的完整发送：外层是临时性失败的退避重试，内层每一轮都经
   /// [_rotateKeys] 换 key，每把 key 真正发出前先在限频器排队（[_acquire]）。
@@ -1835,14 +967,6 @@ class AiChatClient {
       throw const AiChatFailure('bad_response');
     }
   }
-
-  /// 把相对路径接到 base 上，容忍 base 带不带尾斜杠。
-  static Uri _resolve(Uri base, String path) {
-    final String basePath = base.path.endsWith('/')
-        ? base.path
-        : '${base.path}/';
-    return base.replace(path: '$basePath$path');
-  }
 }
 
 /// 一轮换 key 没有成功（[AiChatClient._rotateKeys]）：每把试过的 key 各自因什么
@@ -1932,7 +1056,11 @@ const String kAiReasoningUnsupportedCode = 'reasoning_unsupported';
 /// 推理档位被拒的特征词（小写比较）：OpenAI 回 `param: "reasoning_effort"`，
 /// 兼容层多半回「Unrecognized request argument supplied: reasoning_effort」——
 /// 都带字段名本身。只在 400 / 422 上认：请求体只有这一个字段叫这个名字。
-const List<String> _kReasoningUnsupportedMarkers = <String>['reasoning_effort'];
+const List<String> _kReasoningUnsupportedMarkers = <String>[
+  'reasoning_effort',
+  // Anthropic 协议的推理档位字段（`output_config.effort`）。
+  'output_config',
+];
 
 /// key 本身无效的特征词：Gemini 对坏 key 回的是 **400** `API_KEY_INVALID`
 /// （「API key not valid」），只看状态码认不出是鉴权问题。
@@ -1949,7 +1077,7 @@ const List<String> _kInvalidKeyMarkers = <String>[
 /// - 402，或 400/403/429 且体里有余额特征词 → `quota_exhausted`（换 key 重试）；
 /// - 401 / 403，或 400 且体里有坏 key 特征词 → `unauthorized`（换 key 重试）；
 /// - 400/413/422/500 且体里有上下文超长特征词 → [kAiContextOverflowCode]（不重试）；
-/// - 400/422 且体里提到 `reasoning_effort` → [kAiReasoningUnsupportedCode]（不重试）；
+/// - 400/422 且体里提到 `reasoning_effort` / `output_config` → [kAiReasoningUnsupportedCode]（不重试）；
 /// - 429 → `rate_limited`，带上 `Retry-After`（换 key 重试，这把按它冷却）；
 /// - 其余 → `http_<状态码>`（与 key 无关，不换 key）。
 ///

@@ -1,7 +1,12 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, ListLiteral, SimpleStringLiteral;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
+    show DictionaryMediaRequest;
+import '../helpers/dart_decl_ast.dart';
 
 /// TODO-867 P1 — app-external global lookup must resolve dictionary media for
 /// BOTH custom schemes, symmetrically with the in-app InAppWebView.
@@ -22,22 +27,16 @@ void main() {
   group('TODO-867 P1 scheme registration symmetry (native vs in-app)', () {
     test('overlay WebView2 registers a superset of in-app media schemes', () {
       // The in-app source of truth for the custom-scheme set.
-      final String inApp = read(
+      // Read off the AST: the declaration's initializer, not a regex over the
+      // raw text (a commented-out decoy list cannot satisfy it).
+      final Expression list = DartSource.file(
         'lib/src/pages/implementations/dictionary_webview_media.dart',
-      );
-      final RegExp listRe = RegExp(
-        r'dictionaryMediaCustomSchemes\s*=\s*<String>\[(.*?)\]',
-        dotAll: true,
-      );
-      final Match? m = listRe.firstMatch(inApp);
-      expect(
-        m,
-        isNotNull,
-        reason: 'could not locate dictionaryMediaCustomSchemes literal',
-      );
-      final Set<String> inAppSchemes = RegExp(
-        "'([a-z]+)'",
-      ).allMatches(m!.group(1)!).map((Match e) => e.group(1)!).toSet();
+      ).initializer('dictionaryMediaCustomSchemes');
+      expect(list, isA<ListLiteral>());
+      final Set<String> inAppSchemes = <String>{
+        for (final SimpleStringLiteral s in nodesOf<SimpleStringLiteral>(list))
+          s.value,
+      };
       // image + dictmedia today; if the in-app list grows this guard tightens.
       expect(inAppSchemes, containsAll(<String>['image', 'dictmedia']));
 
@@ -107,7 +106,7 @@ void main() {
 
   group('TODO-867 P1 resolveGlobalLookupMedia (pure parse)', () {
     test('image:// — dictionary+path from query, MIME by extension', () {
-      final GlobalLookupMediaRequest? r = resolveGlobalLookupMedia(
+      final DictionaryMediaRequest? r = resolveGlobalLookupMedia(
         'image://?dictionary=My%20Dict&path=sub%2Fpic.png',
       );
       expect(r, isNotNull);
@@ -129,7 +128,7 @@ void main() {
     });
 
     test('dictmedia:// — path from HOST, dictionary from query, text/css', () {
-      final GlobalLookupMediaRequest? r = resolveGlobalLookupMedia(
+      final DictionaryMediaRequest? r = resolveGlobalLookupMedia(
         'dictmedia://style.css?dictionary=My%20Dict',
       );
       expect(r, isNotNull);
@@ -139,7 +138,7 @@ void main() {
     });
 
     test('dictmedia:// — percent-encoded nested host path is decoded', () {
-      final GlobalLookupMediaRequest? r = resolveGlobalLookupMedia(
+      final DictionaryMediaRequest? r = resolveGlobalLookupMedia(
         'dictmedia://${Uri.encodeComponent('css/main.css')}?dictionary=d',
       );
       expect(r, isNotNull);

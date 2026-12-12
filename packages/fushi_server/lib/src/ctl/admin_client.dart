@@ -16,13 +16,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart';
 import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart';
+import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/credential_http_proxy.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// admin API 返回了非 2xx。[status] 为 0 表示根本没连上（服务没起 / 端口不对）。
 class AdminApiException implements Exception {
@@ -47,7 +49,9 @@ class AdminClient {
     this.timeout = const Duration(seconds: 30),
   }) : interconnect = false,
        _authorization = 'Bearer $token',
-       _http = withCredentialProxyPolicy(httpClient ?? HttpClient());
+       _http = withCredentialProxyPolicy(
+         httpClient ?? createTrustedHttpClient(),
+       );
   // 每个请求都带 admin_token：回环 / 明文目标恒直连，绝不交给环境代理
   // （见 credential_http_proxy.dart）。
 
@@ -61,7 +65,9 @@ class AdminClient {
   }) : interconnect = true,
        token = password,
        _authorization = 'Basic ${base64Encode(utf8.encode('fushi:$password'))}',
-       _http = withCredentialProxyPolicy(httpClient ?? HttpClient());
+       _http = withCredentialProxyPolicy(
+         httpClient ?? createTrustedHttpClient(),
+       );
 
   /// 连 [url] 上的互联 host。
   ///
@@ -95,7 +101,7 @@ class AdminClient {
         ),
       );
     }
-    final HttpClient http = HttpClient();
+    final HttpClient http = createTrustedHttpClient();
     if (baseUri.scheme == 'https') {
       final String? pin = _nonEmpty(fingerprint);
       http.badCertificateCallback =
@@ -163,7 +169,7 @@ class AdminClient {
         port: config.adminPort,
       );
     }
-    final HttpClient http = HttpClient();
+    final HttpClient http = createTrustedHttpClient();
     if (baseUri.scheme == 'https') {
       final String pin =
           _nonEmpty(fingerprint) ?? await _localFingerprint(config);
@@ -367,8 +373,9 @@ Future<String> _localFingerprint(ServerConfig config) async {
   // 只读、不生成：证书不存在说明服务端从没以 tls 起过，生成一张新的只会钉错。
   final File cert = File(
     p.join(
-      ServerPaths(config.dataDir).syncData.path,
-      'sync-tls',
+      ServerPaths(
+        config.dataDir,
+      ).area(EngineStorageArea.interconnectTlsIdentity).path,
       'identity-cert.pem',
     ),
   );

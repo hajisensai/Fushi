@@ -1,8 +1,8 @@
 /// srs.db 的 Dart 句柄（docs/specs/2026-10-23-srs-rust-store.md）。连接由 Rust 独占
 /// （native/fushi_fsrs/src/store），这里只发粗粒度命令。
 ///
-/// 原生库是硬依赖：加载失败抛 [FushiFsrsUnavailableError]，库里缺 `ffsrs_store_*` 符号抛
-/// [SrsCoreUnavailableError]，没有 Drift 回退。
+/// 原生库是硬依赖：加载失败、库里缺 `ffsrs_store_*` 符号都抛 [NativeLibraryUnavailableError]，没有
+/// Drift 回退。
 library;
 
 import 'dart:convert';
@@ -11,21 +11,15 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
+import 'package:fushi_ffi_view/native_library.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../ffi/fushi_fsrs_library.dart';
 import 'srs_kernel_ops.g.dart';
 import 'srs_rows.dart';
-
-/// 加载到的 fushi_fsrs 缺 `ffsrs_store_*` 符号（库比绑定旧）。
-final class SrsCoreUnavailableError extends StateError {
-  SrsCoreUnavailableError(String detail)
-    : super(
-        'srs store (fushi_fsrs ffsrs_store_*) is not available: $detail; '
-        'build native/fushi_fsrs (tool/native_libs.ps1) or set FUSHI_FSRS_LIB',
-      );
-}
 
 /// Rust 侧命令失败（SQL 错误、坏数据、状态不对）。
 final class SrsCoreException implements Exception {
@@ -41,6 +35,7 @@ final class SrsCoreException implements Exception {
   /// 其余是一般的 [SrsCoreException]。
   static SrsCoreException of(int code, String message) =>
       SrsStoreOpenBlocked.tryParse(code, message) ??
+      SrsCoreClosedException.tryParse(code, message) ??
       SrsCoreUnwiredException.tryParse(code, message) ??
       SrsCoreRemovedException.tryParse(code, message) ??
       SrsProfileUnboundException.tryParse(code, message) ??
@@ -140,6 +135,22 @@ final class SrsProfileUnboundException extends SrsCoreException {
   String toString() =>
       'SrsProfileUnboundException: profile $profile has no gen4 collection '
       'yet (bindings arrive with $owner)';
+}
+
+/// 库已关闭：本对象已关（Dart 侧 [SrsCore.isClosed]），或经句柄号调用时句柄的拥有者已关库（内核报
+/// native/fushi_fsrs/src/store/mod.rs `CLOSED`）。两条路径报同一个类型——关库是运行期生命周期状态，不是编程错误，
+/// 页面的 `on Exception` 错误边界据此进出错态，[SrsCore.refreshKeys] 据此给 null。
+final class SrsCoreClosedException extends SrsCoreException {
+  const SrsCoreClosedException(super.code, super.message);
+
+  /// Dart 侧已关时报的错误（与内核同一句、同一个一般错误码）。
+  const SrsCoreClosedException.local() : super(-1, kSrsCoreClosed);
+
+  static SrsCoreClosedException? tryParse(int code, String message) =>
+      message == kSrsCoreClosed ? SrsCoreClosedException(code, message) : null;
+
+  @override
+  String toString() => 'SrsCoreClosedException: $message';
 }
 
 /// 只读打开（[SrsOpenMode.secondary]）的库上发了写命令（gen4/kernel.rs `READ_ONLY`）：写要交给主进程。
@@ -321,16 +332,23 @@ final class SrsStoreNotMigrated extends SrsStoreOpenBlocked {
     final int at = message.indexOf('{');
     if (at < 0) return null;
     try {
-      final Object? j = jsonDecode(message.substring(at));
-      if (j is! Map) return null;
-      final SrsGenState? s = SrsGenState.tryParse(j['state']);
-      return s == null
-          ? null
-          : SrsStoreNotMigrated(
-              message,
-              s,
-              failure: SrsGen4MigrationFailure.tryParse(j['failure']),
-            );
+      // 错误文本是内核拼的，但到这里已经是一段字符串：整段 JSON 经 parseUntrusted 解，形状不符与
+      // JSON 语法错同样当「读不出来」，照一般错误报。
+      return parseUntrusted(
+        'srs open_error state',
+        jsonDecode(message.substring(at)),
+        (Object? j) {
+          if (j is! Map) return null;
+          final SrsGenState? s = SrsGenState.tryParse(j['state']);
+          return s == null
+              ? null
+              : SrsStoreNotMigrated(
+                  message,
+                  s,
+                  failure: SrsGen4MigrationFailure.tryParse(j['failure']),
+                );
+        },
+      );
     } on FormatException {
       return null;
     }
@@ -536,80 +554,108 @@ typedef _CmdDart =
 final class SrsCoreBindings {
   SrsCoreBindings._(FushiFsrs fsrs, ffi.DynamicLibrary lib)
     : _fsrs = fsrs,
-      open = lib.lookupFunction<_OpenC, _OpenDart>('ffsrs_store_open_mode'),
-      setTempDir = lib.lookupFunction<_SetTempDirC, _SetTempDirDart>(
+      open = NativeFn(
+        'ffsrs_store_open_mode',
+        (String s) => lib.lookupFunction<_OpenC, _OpenDart>(s),
+      ),
+      setTempDir = NativeFn(
         'ffsrs_set_temp_dir',
+        (String s) => lib.lookupFunction<_SetTempDirC, _SetTempDirDart>(s),
       ),
-      close = lib.lookupFunction<_CloseC, _CloseDart>('ffsrs_store_close'),
-      closeBegin = lib.lookupFunction<_CloseC, _CloseDart>(
+      close = NativeFn(
+        'ffsrs_store_close',
+        (String s) => lib.lookupFunction<_CloseC, _CloseDart>(s),
+      ),
+      closeBegin = NativeFn(
         'ffsrs_store_close_begin',
+        (String s) => lib.lookupFunction<_CloseC, _CloseDart>(s),
       ),
-      snapshot = lib.lookupFunction<_SnapshotC, _SnapshotDart>(
+      snapshot = NativeFn(
         'ffsrs_store_snapshot',
+        (String s) => lib.lookupFunction<_SnapshotC, _SnapshotDart>(s),
       ),
-      debugQuery = lib.lookupFunction<_QueryC, _QueryDart>(
+      debugQuery = NativeFn(
         'ffsrs_store_debug_query',
+        (String s) => lib.lookupFunction<_QueryC, _QueryDart>(s),
       ),
-      exec = lib.lookupFunction<_ExecC, _ExecDart>('ffsrs_store_exec'),
-      execBatch = lib.lookupFunction<_PageC, _PageDart>(
+      exec = NativeFn(
+        'ffsrs_store_exec',
+        (String s) => lib.lookupFunction<_ExecC, _ExecDart>(s),
+      ),
+      execBatch = NativeFn(
         'ffsrs_store_exec_batch',
+        (String s) => lib.lookupFunction<_PageC, _PageDart>(s),
       ),
-      inTransaction = lib.lookupFunction<_StateC, _StateDart>(
+      inTransaction = NativeFn(
         'ffsrs_store_in_transaction',
+        (String s) => lib.lookupFunction<_StateC, _StateDart>(s),
       ),
-      readConcurrency = lib.lookupFunction<_StateC, _StateDart>(
+      readConcurrency = NativeFn(
         'ffsrs_store_read_concurrency',
+        (String s) => lib.lookupFunction<_StateC, _StateDart>(s),
       ),
-      diagCounts = lib.lookupFunction<_DiagCountsC, _DiagCountsDart>(
+      diagCounts = NativeFn(
         'ffsrs_store_diag_counts',
-        isLeaf: true,
+        (String s) =>
+            lib.lookupFunction<_DiagCountsC, _DiagCountsDart>(s, isLeaf: true),
       ),
-      historyStates = lib.lookupFunction<_HistC, _HistDart>(
+      historyStates = NativeFn(
         'ffsrs_store_history_states',
+        (String s) => lib.lookupFunction<_HistC, _HistDart>(s),
       ),
-      optimizerItems = lib.lookupFunction<_CmdC, _CmdDart>(
+      optimizerItems = NativeFn(
         'ffsrs_store_optimizer_items',
+        (String s) => lib.lookupFunction<_CmdC, _CmdDart>(s),
       ),
-      calibrationItems = lib.lookupFunction<_CmdC, _CmdDart>(
+      calibrationItems = NativeFn(
         'ffsrs_store_calibration_items',
+        (String s) => lib.lookupFunction<_CmdC, _CmdDart>(s),
       ),
-      rwkvRows = lib.lookupFunction<_CmdC, _CmdDart>('ffsrs_store_rwkv_rows'),
-      rwkvLogTail = lib.lookupFunction<_CmdC, _CmdDart>(
+      rwkvRows = NativeFn(
+        'ffsrs_store_rwkv_rows',
+        (String s) => lib.lookupFunction<_CmdC, _CmdDart>(s),
+      ),
+      rwkvLogTail = NativeFn(
         'ffsrs_store_rwkv_log_tail',
+        (String s) => lib.lookupFunction<_CmdC, _CmdDart>(s),
       ),
-      statProjection = lib.lookupFunction<_HistC, _HistDart>(
+      statProjection = NativeFn(
         'ffsrs_store_stat_projection',
+        (String s) => lib.lookupFunction<_HistC, _HistDart>(s),
       ),
-      sync2 = lib.lookupFunction<_QueryC, _QueryDart>('ffsrs_store_sync2');
+      sync2 = NativeFn(
+        'ffsrs_store_sync2',
+        (String s) => lib.lookupFunction<_QueryC, _QueryDart>(s),
+      );
 
   final FushiFsrs _fsrs;
-  final _OpenDart open;
-  final _SetTempDirDart setTempDir;
+  final NativeFn<_OpenDart> open;
+  final NativeFn<_SetTempDirDart> setTempDir;
 
   /// 收尾关闭：等在途命令退出（已被 [closeBegin] 取消）、关连接。会阻塞，只在后台 isolate 调（[SrsCore.close]）。
-  final _CloseDart close;
+  final NativeFn<_CloseDart> close;
 
   /// 开始关闭：摘句柄、取消在途命令，不等任何东西（任意线程可调）。
-  final _CloseDart closeBegin;
-  final _SnapshotDart snapshot;
-  final _QueryDart debugQuery;
-  final _ExecDart exec;
-  final _PageDart execBatch;
-  final _StateDart inTransaction;
-  final _StateDart readConcurrency;
-  final _DiagCountsDart diagCounts;
-  final _HistDart historyStates;
-  final _CmdDart optimizerItems;
-  final _CmdDart calibrationItems;
-  final _CmdDart rwkvRows;
-  final _CmdDart rwkvLogTail;
-  final _HistDart statProjection;
-  final _QueryDart sync2;
+  final NativeFn<_CloseDart> closeBegin;
+  final NativeFn<_SnapshotDart> snapshot;
+  final NativeFn<_QueryDart> debugQuery;
+  final NativeFn<_ExecDart> exec;
+  final NativeFn<_PageDart> execBatch;
+  final NativeFn<_StateDart> inTransaction;
+  final NativeFn<_StateDart> readConcurrency;
+  final NativeFn<_DiagCountsDart> diagCounts;
+  final NativeFn<_HistDart> historyStates;
+  final NativeFn<_CmdDart> optimizerItems;
+  final NativeFn<_CmdDart> calibrationItems;
+  final NativeFn<_CmdDart> rwkvRows;
+  final NativeFn<_CmdDart> rwkvLogTail;
+  final NativeFn<_HistDart> statProjection;
+  final NativeFn<_QueryDart> sync2;
 
   static SrsCoreBindings? _instance;
 
   /// 按 [FushiFsrs] 的定位规则加载（[libraryPath] 只试这一个）。库加载不了抛
-  /// [FushiFsrsUnavailableError]，缺符号抛 [SrsCoreUnavailableError]。
+  /// [NativeLibraryUnavailableError]，缺 `ffsrs_store_*` 符号（库比绑定旧）同样抛它。
   static SrsCoreBindings load({String? libraryPath}) {
     if (libraryPath == null && _instance != null) return _instance!;
     final FushiFsrs lib = libraryPath == null
@@ -619,7 +665,7 @@ final class SrsCoreBindings {
     try {
       b = SrsCoreBindings._(lib, _reopen(lib.libraryPath));
     } on ArgumentError catch (e) {
-      throw SrsCoreUnavailableError('missing symbol: ${e.message}');
+      throw lib.missingSymbols('srs store', e.message ?? e);
     }
     if (libraryPath == null) _instance = b;
     return b;
@@ -627,16 +673,15 @@ final class SrsCoreBindings {
 
   /// 按 [FushiFsrs.libraryPath] 取回同一个已加载的库（null = iOS 进程内静态链接）。
   /// [FushiFsrs] 自己不持有 `DynamicLibrary`：它要能随闭包发进 `Isolate.run`，而
-  /// `DynamicLibrary` 不可跨 isolate 发送。
-  static ffi.DynamicLibrary _reopen(String? path) => path == null
-      ? ffi.DynamicLibrary.process()
-      : ffi.DynamicLibrary.open(path);
+  /// `DynamicLibrary` 不可跨 isolate 发送。对已加载的库再加载只加引用计数。
+  static ffi.DynamicLibrary _reopen(String? path) =>
+      NativeLibraryLoader.load(kFushiFsrsSpec, libraryPath: path).library;
 
   /// 实际加载的库路径（后台 isolate 重新加载同一个库用）。
   String? get libraryPath => _fsrs.libraryPath;
 
   void _freeString(ffi.Pointer<ffi.Char> p) =>
-      _fsrs.bindings.ffsrs_free_string(p);
+      _fsrs.bindings.ffsrs_free_string.fn(p);
 
   /// 不针对已打开库的全局 JSON 命令（`ffsrs_call`，lib.rs `dispatch` → gen4/kernel.rs `global`）：回 `ok` 的值，
   /// `error` 抛 [SrsCoreException]（按文本类型化，见 [SrsCoreException.of]）。
@@ -646,7 +691,7 @@ final class SrsCoreBindings {
     ).toNativeUtf8().cast<ffi.Char>();
     final ffi.Pointer<ffi.Char> resp;
     try {
-      resp = _fsrs.bindings.ffsrs_call(req);
+      resp = _fsrs.bindings.ffsrs_call.fn(req);
     } finally {
       calloc.free(req);
     }
@@ -668,10 +713,10 @@ final class SrsCoreBindings {
   }
 
   void _freeBytes(ffi.Pointer<ffi.Uint8> p, int len) =>
-      _fsrs.bindings.ffsrs_free_bytes(p, len);
+      _fsrs.bindings.ffsrs_free_bytes.fn(p, len);
 
   int _bootTimeMs() {
-    final int ms = _fsrs.bindings.ffsrs_boot_time_ms();
+    final int ms = _fsrs.bindings.ffsrs_boot_time_ms.fn();
     if (ms < 0) throw StateError('ffsrs_boot_time_ms: boot clock unavailable');
     return ms;
   }
@@ -757,7 +802,7 @@ final class SrsCore {
       final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8(arena, dir);
       final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
       err.value = ffi.nullptr;
-      _check(b, b.setTempDir(p, n, err), err);
+      _check(b, b.setTempDir.fn(p, n, err), err);
     });
   }
 
@@ -779,7 +824,7 @@ final class SrsCore {
       final ffi.Pointer<ffi.Pointer<ffi.Void>> out = arena();
       final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
       err.value = ffi.nullptr;
-      final int rc = b.open(p, n, mode.wire, out, err);
+      final int rc = b.open.fn(p, n, mode.wire, out, err);
       _check(b, rc, err);
       return SrsCore._(b, out.value, owned: true, mode: mode);
     });
@@ -821,7 +866,7 @@ final class SrsCore {
       final ffi.Pointer<ffi.Int64> out = arena<ffi.Int64>(
         SrsCoreDiagCounts.length,
       );
-      final int n = b.diagCounts(out, SrsCoreDiagCounts.length);
+      final int n = b.diagCounts.fn(out, SrsCoreDiagCounts.length);
       if (n < SrsCoreDiagCounts.length) return null;
       return SrsCoreDiagCounts(
         openHandles: out[0],
@@ -873,7 +918,7 @@ final class SrsCore {
     final ffi.Pointer<ffi.Void> handle = _handle;
     _handle = ffi.nullptr;
     if (!owned) return _closing = Future<void>.value();
-    _b.closeBegin(handle);
+    _b.closeBegin.fn(handle);
     return _closing = _finishCloseInBackground(handle.address, _b.libraryPath);
   }
 
@@ -889,27 +934,28 @@ final class SrsCore {
   static void _finishClose(int address, String? libraryPath) =>
       SrsCoreBindings.load(
         libraryPath: libraryPath,
-      ).close(ffi.Pointer<ffi.Void>.fromAddress(address));
+      ).close.fn(ffi.Pointer<ffi.Void>.fromAddress(address));
 
   ffi.Pointer<ffi.Void> get _h {
-    if (isClosed) throw StateError('srs store is closed');
+    if (isClosed) throw const SrsCoreClosedException.local();
     return _handle;
   }
 
   /// `VACUUM INTO` 一份快照到 [path]（必须不存在）。
-  void snapshotInto(String path, {required bool stripDeviceLocal}) =>
-      using((Arena arena) {
-        final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8(arena, path);
-        final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
-        err.value = ffi.nullptr;
-        _check(_b, _b.snapshot(_h, p, n, stripDeviceLocal ? 1 : 0, err), err);
-      });
+  void snapshotInto(String path, {required bool stripDeviceLocal}) => using((
+    Arena arena,
+  ) {
+    final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8(arena, path);
+    final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
+    err.value = ffi.nullptr;
+    _check(_b, _b.snapshot.fn(_h, p, n, stripDeviceLocal ? 1 : 0, err), err);
+  });
 
   /// 只读调试查询（测试 / 诊断；产品代码走命令）。返回每行一个「列名 → 值」。
   List<Map<String, Object?>> debugQuery(
     String sql, [
     List<Object?> params = const <Object?>[],
-  ]) => _rowsQuery(_b, _b.debugQuery, _h, sql, params);
+  ]) => _rowsQuery(_b, _b.debugQuery.fn, _h, sql, params);
 
   static List<Map<String, Object?>> _rowsQuery(
     SrsCoreBindings b,
@@ -990,7 +1036,7 @@ final class SrsCore {
         err.value = ffi.nullptr;
         _check(
           _b,
-          _b.exec(_h, s, sn, pp, encoded.length, mode, out, outLen, err),
+          _b.exec.fn(_h, s, sn, pp, encoded.length, mode, out, outLen, err),
           err,
         );
         final int len = outLen.value;
@@ -1023,7 +1069,7 @@ final class SrsCore {
     err.value = ffi.nullptr;
     _check(
       _b,
-      _b.execBatch(
+      _b.execBatch.fn(
         _h,
         _copy(arena, stmts),
         stmts.length,
@@ -1065,7 +1111,7 @@ final class SrsCore {
     final ffi.Pointer<ffi.Size> outLen = arena();
     final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
     err.value = ffi.nullptr;
-    _check(_b, _b.sync2(_h, rq, rqn, bp, framedLen, out, outLen, err), err);
+    _check(_b, _b.sync2.fn(_h, rq, rqn, bp, framedLen, out, outLen, err), err);
     final int len = outLen.value;
     final Uint8List bytes = Uint8List.fromList(
       out.value.asTypedListOutOfLine(len),
@@ -1091,9 +1137,8 @@ final class SrsCore {
       k = sync2(SrsKernelOp.refreshKeys, <String, Object?>{
         'profile': profile,
       }).map;
-    } on SrsCoreException catch (e) {
-      if (e.message == kSrsCoreClosed) return null;
-      rethrow;
+    } on SrsCoreClosedException {
+      return null;
     }
     return srsRefreshKeysOf(k);
   }
@@ -1112,7 +1157,7 @@ final class SrsCore {
         err.value = ffi.nullptr;
         _check(
           _b,
-          _b.historyStates(
+          _b.historyStates.fn(
             _h,
             _copy(arena, page),
             page.length,
@@ -1144,7 +1189,7 @@ final class SrsCore {
         err.value = ffi.nullptr;
         _check(
           _b,
-          _b.statProjection(
+          _b.statProjection.fn(
             _h,
             _copy(arena, page),
             page.length,
@@ -1177,7 +1222,7 @@ final class SrsCore {
     required int utcOffsetMin,
     required int rolloverHour,
     String? profile,
-  }) => _command(_b.optimizerItems, _lineagePage(lineages, profile), <int>[
+  }) => _command(_b.optimizerItems.fn, _lineagePage(lineages, profile), <int>[
     lineages.length,
     algorithm,
     utcOffsetMin,
@@ -1194,7 +1239,7 @@ final class SrsCore {
     required int utcOffsetMin,
     required int rolloverHour,
     String? profile,
-  }) => _command(_b.calibrationItems, _lineagePage(lineages, profile), <int>[
+  }) => _command(_b.calibrationItems.fn, _lineagePage(lineages, profile), <int>[
     lineages.length,
     algorithm,
     utcOffsetMin,
@@ -1209,7 +1254,7 @@ final class SrsCore {
     required int utcOffsetMin,
     required int rolloverHour,
     String? profile,
-  }) => _command(_b.rwkvRows, _lineagePage(lineages, profile), <int>[
+  }) => _command(_b.rwkvRows.fn, _lineagePage(lineages, profile), <int>[
     lineages.length,
     0,
     utcOffsetMin,
@@ -1222,7 +1267,7 @@ final class SrsCore {
   /// 输出 `[n, (时刻|NONE, 评分, 复习类型代码) × n]`（i64 小端）。[profile] 同 [historyStates]。
   Uint8List rwkvLastRatings(List<String> cardIds, {String? profile}) =>
       _command(
-        _b.rwkvRows,
+        _b.rwkvRows.fn,
         _lineagePage(<List<String>>[
           for (final String c in cardIds) <String>[c],
         ], profile),
@@ -1246,7 +1291,7 @@ final class SrsCore {
     int? rebaseSince,
     int? rowsFrom,
   }) => _commandTransferable(
-    _b.rwkvRows,
+    _b.rwkvRows.fn,
     _lineagePage(lineages, profileUid),
     <int>[
       lineages.length,
@@ -1271,7 +1316,7 @@ final class SrsCore {
     required bool withRows,
     bool incremental = false,
   }) => _command(
-    _b.rwkvLogTail,
+    _b.rwkvLogTail.fn,
     _lineagePage(const <List<String>>[], profileUid),
     <int>[since, if (withRows) 1 else 0, if (incremental) 1 else 0],
   );
@@ -1330,7 +1375,7 @@ final class SrsCore {
     final ffi.Pointer<ffi.Int32> out = arena();
     final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
     err.value = ffi.nullptr;
-    _check(_b, _b.readConcurrency(_h, out, err), err);
+    _check(_b, _b.readConcurrency.fn(_h, out, err), err);
     return out.value;
   });
 
@@ -1339,7 +1384,7 @@ final class SrsCore {
     final ffi.Pointer<ffi.Int32> out = arena();
     final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena();
     err.value = ffi.nullptr;
-    _check(_b, _b.inTransaction(_h, out, err), err);
+    _check(_b, _b.inTransaction.fn(_h, out, err), err);
     return out.value != 0;
   });
 
@@ -1378,7 +1423,7 @@ const String kSrsCoreClosed = 'srs store is closed';
 SrsRefreshKeys srsRefreshKeysOf(Map<String, Object?> reply) {
   String key(String k) => switch (reply[k]) {
     final String v => v,
-    _ => throw StateError(
+    _ => throw InvariantError(
       'srs: `refresh_keys` reply lacks `$k` (the native core and Dart do not '
       'match): $reply',
     ),
@@ -1414,7 +1459,14 @@ final class SrsSync2Result {
   final Object? json;
   final List<(String, Uint8List)> files;
 
-  Map<String, Object?> get map => (json! as Map).cast<String, Object?>();
+  /// 回包的对象形态。内核每条命令的回包按协议是一个 JSON 对象（native/fushi_fsrs/src/store/ffi.rs）；不是对象说明
+  /// 两侧代码不一致，是编程错误（[InvariantError]），不是运行期状态。
+  Map<String, Object?> get map => switch (json) {
+    final Map<Object?, Object?> m => m.cast<String, Object?>(),
+    _ => throw InvariantError(
+      'sync2 reply is not a JSON object (${json.runtimeType})',
+    ),
+  };
 
   /// `u32 json_len + JSON`，再 `u32 n` 与 n 组分帧的 `(路径, 字节)`（小端）。各文件是 [b] 上的视图（不逐个复制；
   /// 审查 S-9），[b] 由调用方交出、之后不再改。

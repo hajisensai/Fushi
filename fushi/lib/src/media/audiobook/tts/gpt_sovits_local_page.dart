@@ -28,14 +28,11 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart'
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -45,6 +42,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 打开本页。返回在本页新建的声音预设 id（没新建返回 null）。
 Future<String?> openGptSovitsLocalPage(
@@ -73,7 +71,8 @@ class GptSovitsLocalPage extends StatefulWidget {
   State<GptSovitsLocalPage> createState() => _GptSovitsLocalPageState();
 }
 
-class _GptSovitsLocalPageState extends State<GptSovitsLocalPage> {
+class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
+    with StateResourceScope<GptSovitsLocalPage> {
   GptSovitsLocalEngine get _engine => widget.services.localGptSovits;
 
   String? _installDir;
@@ -85,14 +84,10 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage> {
   @override
   void initState() {
     super.initState();
+    // EngineChangeNotifier 不是 Listenable，不能走 listenTo。
     _engine.addListener(_onEngine);
+    onTeardown(() => _engine.removeListener(_onEngine));
     unawaited(_init());
-  }
-
-  @override
-  void dispose() {
-    _engine.removeListener(_onEngine);
-    super.dispose();
   }
 
   void _onEngine() {
@@ -500,9 +495,7 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double inset = isGlassDesign(context)
-        ? GlassSettingsRenderer.detailHorizontalInset(context)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(context);
     final GptSovitsInstallLayout? layout = _engine.layout;
     final bool installedView = layout != null && !_engine.installer.isBusy;
     final List<Widget> sections = installedView

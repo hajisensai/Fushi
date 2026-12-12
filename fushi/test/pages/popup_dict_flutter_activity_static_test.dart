@@ -22,25 +22,33 @@ void main() {
     );
     expect(
       src,
-      contains(
-        'FloatingDictPluginRegistrant.registerWith(engine, context.applicationContext)',
-      ),
+      contains('FloatingDictPluginRegistrant.registerPlugins(engine)'),
     );
     expect(src, isNot(contains('GeneratedPluginRegistrant')));
-    expect(src, contains('"popupMain"'));
-    expect(src, contains('executeDartEntrypoint'));
     expect(src, contains('FlutterEngineCache.getInstance()'));
-    expect(src, contains('ChannelNames.POPUP'));
-    final int handlerIdx = src.indexOf('setMethodCallHandler');
-    final int executeIdx = src.indexOf('executeDartEntrypoint');
-    expect(handlerIdx, isNonNegative);
-    expect(executeIdx, isNonNegative);
+    // 装 popup 通道与执行 Dart 入口 popupMain 由生成的 startPopupEngine 一步完成，
+    // holder 只交回 handler，不自己执行入口。
+    expect(src, contains('override fun popupHandler('));
+    expect(src, isNot(contains('executeDartEntrypoint')));
+    final int startIdx = src.indexOf('FushiEngineChannels.startPopupEngine(');
+    final int cacheIdx = src.indexOf('cache.put(ENGINE_ID, engine)');
+    expect(startIdx, isNonNegative);
+    expect(cacheIdx, greaterThan(startIdx));
+    // 生成的 startPopupEngine：handler 必须在 executeDartEntrypoint 之前注册，否则 Dart
+    // getInitialProcessText 轮询拿不到首词。
+    final String generated = File(
+      'android/app/src/main/java/app/fushi/reader/constants/FushiEngineChannels.java',
+    ).readAsStringSync();
+    expect(generated, contains('POPUP_DART_ENTRYPOINT = "popupMain"'));
+    final int start = generated.indexOf('public static void startPopupEngine(');
+    expect(start, isNonNegative);
+    final String body = generated.substring(
+      start,
+      generated.indexOf('\n    }\n', start),
+    );
     expect(
-      handlerIdx,
-      lessThan(executeIdx),
-      reason:
-          'handler 必须在 executeDartEntrypoint 之前注册，否则 Dart '
-          'getInitialProcessText 轮询拿不到首词',
+      body.indexOf('bindPopupEngine(engine, binder)'),
+      allOf(isNonNegative, lessThan(body.indexOf('executeDartEntrypoint'))),
     );
     expect(src, contains('getInitialProcessText'));
     expect(src, contains('finishPopup'));

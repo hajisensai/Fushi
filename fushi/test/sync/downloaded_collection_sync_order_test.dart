@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
@@ -45,16 +46,17 @@ class _Device {
 
   /// 下载管线导入阶段的同一组调用：导入一集 → 按集号整理 → 任务指向合集。
   Future<void> landEpisode(int episode, {bool downloadJob = true}) async {
-    final SplitPlaylistImportResult result = await repo.importSplitPlaylist(
-      collectionName: _show,
-      entries: <PlaylistEntry>[
-        PlaylistEntry(
-          title: 'Episode $episode',
-          path: 'D:/video/$_show/Season 01/$_show - S01E$episode.mkv',
-        ),
-      ],
-      reuseExistingPaths: true,
-    );
+    final SplitPlaylistImportResult result =
+        await VideoLibraryIntake(repo.database).admitSplitPlaylist(
+          collectionName: _show,
+          entries: <PlaylistEntry>[
+            PlaylistEntry(
+              title: 'Episode $episode',
+              path: 'D:/video/$_show/Season 01/$_show - S01E$episode.mkv',
+            ),
+          ],
+          reuseExistingPaths: true,
+        );
     await repo.reorderDownloadedCollectionEpisodes(result.collectionId);
     if (!downloadJob) return;
     await db.upsertVideoDownloadJob(
@@ -331,11 +333,12 @@ void main() {
       'D:/anime/Show/Season 1/02.mkv',
       'D:/anime/Show/Season 1/01.mkv',
     ]) {
-      final SplitPlaylistImportResult result = await d.repo.importSplitPlaylist(
-        collectionName: 'Show',
-        entries: <PlaylistEntry>[PlaylistEntry(title: '', path: path)],
-        reuseExistingPaths: true,
-      );
+      final SplitPlaylistImportResult result =
+          await VideoLibraryIntake(d.repo.database).admitSplitPlaylist(
+            collectionName: 'Show',
+            entries: <PlaylistEntry>[PlaylistEntry(title: '', path: path)],
+            reuseExistingPaths: true,
+          );
       collectionId = result.collectionId;
     }
     await d.repo.reorderDownloadedCollectionEpisodes(collectionId!);
@@ -343,12 +346,18 @@ void main() {
       for (final MediaCollectionItemRow item in await d.db.getCollectionItems(
         collectionId,
       ))
-        (await d.db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+        rootRegistry.localPathOrEmpty(
+          (await d.db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+        ),
     ];
+    // 根外路径读出的是规范形（v187，BUG-5878）。
     expect(paths, <String>[
-      'D:/anime/Show/Season 1/01.mkv',
-      'D:/anime/Show/Season 1/02.mkv',
-      'D:/anime/Show/Season 2/01.mkv',
+      for (final String path in <String>[
+        'D:/anime/Show/Season 1/01.mkv',
+        'D:/anime/Show/Season 1/02.mkv',
+        'D:/anime/Show/Season 2/01.mkv',
+      ])
+        canonicalExternalPath(path),
     ]);
   });
 

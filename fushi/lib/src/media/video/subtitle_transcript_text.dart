@@ -5,10 +5,10 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/lookup_edge_punctuation.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 字幕列表行的**固定几何**（BUG-1034）。行高由 `itemExtentBuilder` 事先给出，若与真实
 /// 渲染几何有一丝偏差，`SliverVariedExtentList` 就按给定 extent 裁掉超出的文本（用户报的
@@ -676,9 +676,7 @@ class SubtitleTranscriptRow extends StatelessWidget {
     required bool selected,
   }) {
     if (!selected) return colorScheme.onSurface;
-    return isGlassDesign(context)
-        ? appleColorsOf(context).label
-        : colorScheme.onPrimaryContainer;
+    return _TranscriptRowSkin.of(context).text(context, colorScheme);
   }
 
   /// 行内次要前景（时间戳 / 行尾动作图标）：Apple 当前行用强调色标出「正在播」，
@@ -689,16 +687,13 @@ class SubtitleTranscriptRow extends StatelessWidget {
     required bool selected,
   }) {
     if (!selected) return colorScheme.onSurfaceVariant;
-    return isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : colorScheme.onPrimaryContainer;
+    return _TranscriptRowSkin.of(context).secondary(context, colorScheme);
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final Color background = selected
-        ? (apple ? appleColorsOf(context).fill : colorScheme.primaryContainer)
+        ? _TranscriptRowSkin.of(context).background(context, colorScheme)
         : favorited
         ? colorScheme.tertiaryContainer.withValues(alpha: 0.32)
         : hovered
@@ -830,7 +825,7 @@ String subtitleTranscriptLookupTerm(String sentence, int graphemeIndex) =>
   // 弹窗查的词一字不变（引擎拿到的本来就是 trim 后的串），变的只有高亮锚点。
   //
   // **起点还必须跳过前导标点 / 符号**（反馈 jjurI3uaT0）：`searchDictionary` 的
-  // `normalizeSearchTerm` 用同一条 [lookupEdgePunctuationRegex] 剥掉句首标点，引擎回报
+  // `normalizeLookupTerm` 用同一条 [lookupEdgePunctuationRegex] 剥掉句首标点，引擎回报
   // 的 matchedRunes 以剥离串为坐标。点在「（茜）記事」的「（」上时起点若停在「（」，
   // 高亮就从括号起画、长度却按「茜」算——盖住「（」、漏掉真正查到的词。剪贴板面板
   // 同病已按 BUG-773 修过。被剥前缀按 code unit 回报，只数完整落在其内的字位。
@@ -860,4 +855,52 @@ String subtitleTranscriptLookupTerm(String sentence, int graphemeIndex) =>
   // 清洗成空、返回 0），副作用是白暂停一次视频、弹一个空浮层。
   if (start >= graphemes.length) return (start: -1, term: '');
   return (start: start, term: graphemes.skip(start).join());
+}
+
+/// 字幕句行「当前行」的配色契约：MD3 当前行是 primaryContainer 色块、正文与次要
+/// 前景同为 onPrimaryContainer；Apple 当前行是中性灰填充（systemFill），正文 label、
+/// 次要前景（时间戳 / 行尾动作）用强调色标出「正在播」。
+sealed class _TranscriptRowSkin implements FushiSkinStyle {
+  const _TranscriptRowSkin();
+
+  static _TranscriptRowSkin of(BuildContext context) =>
+      fushiStyleBySkin<_TranscriptRowSkin>(
+        context,
+        material: () => const _MaterialTranscriptRowSkin(),
+        apple: () => const _AppleTranscriptRowSkin(),
+      );
+
+  Color background(BuildContext context, ColorScheme cs);
+  Color text(BuildContext context, ColorScheme cs);
+  Color secondary(BuildContext context, ColorScheme cs);
+}
+
+final class _MaterialTranscriptRowSkin extends _TranscriptRowSkin {
+  const _MaterialTranscriptRowSkin();
+
+  @override
+  Color background(BuildContext context, ColorScheme cs) => cs.primaryContainer;
+
+  @override
+  Color text(BuildContext context, ColorScheme cs) => cs.onPrimaryContainer;
+
+  @override
+  Color secondary(BuildContext context, ColorScheme cs) =>
+      cs.onPrimaryContainer;
+}
+
+final class _AppleTranscriptRowSkin extends _TranscriptRowSkin {
+  const _AppleTranscriptRowSkin();
+
+  @override
+  Color background(BuildContext context, ColorScheme cs) =>
+      appleColorsOf(context).fill;
+
+  @override
+  Color text(BuildContext context, ColorScheme cs) =>
+      appleColorsOf(context).label;
+
+  @override
+  Color secondary(BuildContext context, ColorScheme cs) =>
+      appleColorsOf(context).accent;
 }

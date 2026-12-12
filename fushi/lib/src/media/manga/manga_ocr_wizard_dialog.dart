@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -19,6 +20,7 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
+import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
@@ -28,9 +30,12 @@ import 'package:fushi/src/media/manga/ocr/google_lens_protocol.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_local_model_labels.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_run_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart'
+    show ModelAssetProgress;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -70,7 +75,7 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
   ///
   /// 拆成一个对象而不是四个可选参数，是因为「某个入口漏传某个 runner」编译期
   /// 无痕、运行期只表现为选项少一个（BUG-1418）。生产装配一律走
-  /// [MangaOcrWizardEngines.resolve]。
+  /// [resolveMangaOcrWizardEngines]。
   final MangaOcrWizardEngines engines;
 
   /// 目标数据库（漫画行写入此处；导入器读取须为同一实例）。
@@ -117,7 +122,8 @@ typedef MangaOcrImportRunner =
 /// 向导所处阶段。
 enum _WizardStage { pick, configure, running, importing }
 
-class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
+class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
+    with StateResourceScope<MangaOcrWizardDialog> {
   final TextEditingController _titleCtrl = TextEditingController();
 
   _WizardStage _stage = _WizardStage.pick;
@@ -176,20 +182,24 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     if (_offersModelChoice) {
       _downloads = ref.read(mangaOcrModelDownloadsProvider);
       _modelWasDownloading = _modelDownloading;
-      _downloads!.addListener(_onModelDownloadsChanged);
+      listenTo(_downloads!, _onModelDownloadsChanged);
     }
     final EpubBookRow? existingBook = widget.existingBook;
     if (existingBook != null) {
-      _imageDir = existingBook.extractDir;
-      _managedImageDir = existingBook.extractDir;
+      _imageDir = rootRegistry.tryResolveNullable(existingBook.extractDir);
+      _managedImageDir = rootRegistry.tryResolveNullable(
+        existingBook.extractDir,
+      );
       _createdBookKey = existingBook.bookKey;
       _titleCtrl.text = existingBook.title;
-      _folderStatus = checkOcrFolder(existingBook.extractDir);
+      _folderStatus = checkOcrFolder(
+        rootRegistry.localPathOrEmpty(existingBook.extractDir),
+      );
       _stage = _folderStatus == MangaOcrFolderStatus.valid
           ? _WizardStage.configure
           : _WizardStage.pick;
       if (_folderStatus == MangaOcrFolderStatus.valid) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           unawaited(_refreshEngines());
         });
       }
@@ -203,7 +213,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
           ? _WizardStage.configure
           : _WizardStage.pick;
       if (_folderStatus == MangaOcrFolderStatus.valid) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           unawaited(_refreshEngines());
         });
       }
@@ -245,7 +255,6 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
 
   @override
   void dispose() {
-    _downloads?.removeListener(_onModelDownloadsChanged);
     _runSub?.cancel();
     _titleCtrl.dispose();
     super.dispose();
@@ -364,7 +373,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     if (widget.importOverride == null) {
       try {
         dir = await _ensureReadableImport();
-      } catch (error) {
+      } on Exception catch (error) {
         if (!mounted) return;
         setState(() {
           _stage = _WizardStage.configure;
@@ -401,18 +410,23 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
       _pagesDone = 0;
       _pagesTotal = 0;
     });
-    switch (_engine) {
-      case MangaOcrEngineId.localOnnx:
-        _runBuiltin(dir);
-      case MangaOcrEngineId.systemOcr:
-        _runSystem(dir);
-      case MangaOcrEngineId.googleLens:
-        _runLens(dir);
-      case MangaOcrEngineId.externalMokuro:
-        _runExternal(dir);
-      case MangaOcrEngineId.pairedHost:
-        _runRemote(dir);
-    }
+    // 前台跑与后台任务是同一条事件流（[mangaOcrBackgroundEvents]）：重新识别清缓存、
+    // 整卷命中回放、取消语义都与后台一致，对话框只负责显示进度与落库。
+    _runSub = mangaOcrBackgroundEvents(_jobSpec(dir)).listen((
+      MangaOcrBackgroundEvent event,
+    ) {
+      if (!mounted) return;
+      if (event.finished) {
+        unawaited(_onOcrFinished(event.resultPath!, external: event.external));
+      } else {
+        setState(() {
+          _remoteUploading = event.uploading;
+          _indeterminate = event.pagesTotal <= 0;
+          _pagesDone = event.pagesDone;
+          _pagesTotal = event.pagesTotal;
+        });
+      }
+    }, onError: (Object error) => _onOcrError(_runErrorMessage(error)));
   }
 
   Future<String> _ensureReadableImport() async {
@@ -429,11 +443,11 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     );
     final EpubBookRow? row = await widget.db.getEpubBook(bookKey);
     if (row == null) {
-      throw StateError('Imported manga row was not found');
+      throw InvariantError('Imported manga row was not found');
     }
     _createdBookKey = bookKey;
-    _managedImageDir = row.extractDir;
-    return row.extractDir;
+    _managedImageDir = rootRegistry.tryResolveNullable(row.extractDir);
+    return rootRegistry.localPathOrEmpty(row.extractDir);
   }
 
   Future<void> _importWithoutOcr() async {
@@ -443,7 +457,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
       await _ensureReadableImport();
       if (!mounted) return;
       navigator.pop(_createdBookKey);
-    } catch (error) {
+    } on Exception catch (error) {
       if (!mounted) return;
       setState(() {
         _stage = _WizardStage.configure;
@@ -452,157 +466,13 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
     }
   }
 
-  void _runSystem(String dir) {
-    _runSub = _engines.systemOcrRunner!
-        .ocrFolder(
-          imageDirPath: dir,
-          volumeTitle: _title,
-          startPage: widget.startPage,
-          onlyMissing: widget.onlyMissing,
-          language: _lensLanguage,
-        )
-        .listen((MangaOcrVolumeEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _indeterminate = event.pagesTotal <= 0;
-              _pagesDone = event.pagesDone;
-              _pagesTotal = event.pagesTotal;
-            });
-          }
-        }, onError: (Object error) => _onOcrError(error));
-  }
-
-  void _runLens(String dir) {
-    _runSub = _engines.lensRunner!
-        .ocrFolder(
-          imageDirPath: dir,
-          volumeTitle: _title,
-          startPage: widget.startPage,
-          onlyMissing: widget.onlyMissing,
-          language: _lensLanguage,
-        )
-        .listen((MangaOcrVolumeEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _indeterminate = event.pagesTotal <= 0;
-              _pagesDone = event.pagesDone;
-              _pagesTotal = event.pagesTotal;
-            });
-          }
-        }, onError: (Object error) => _onOcrError(error));
-  }
-
-  void _runBuiltin(String dir) {
-    _runSub = _engines.service
-        .ocrFolder(
-          imageDirPath: dir,
-          volumeTitle: _title,
-          startPage: widget.startPage,
-        )
-        .listen((MangaOcrVolumeEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _indeterminate = event.pagesTotal <= 0;
-              _pagesDone = event.pagesDone;
-              _pagesTotal = event.pagesTotal;
-            });
-          }
-        }, onError: (Object e) => _onOcrError(e));
-  }
-
-  void _runExternal(String dir) {
-    _runSub = _engines.externalRunner!.run(dir).listen((MokuroRunEvent event) {
-      if (!mounted) return;
-      if (event.finished) {
-        unawaited(_onOcrFinished(event.mokuroPath!, external: true));
-      } else if (event.isRunning) {
-        setState(() => _indeterminate = true);
-      } else {
-        setState(() {
-          _indeterminate = event.total <= 0;
-          _pagesDone = event.done;
-          _pagesTotal = event.total;
-        });
-      }
-    }, onError: (Object e) => _onOcrError(_mokuroErrorMessage(e)));
-  }
-
-  /// 漫画 P3：已配对主机代跑。上传/远端两阶段进度分别展示；完成事件携带的
-  /// manga.json 已由 client 写到 `<所选文件夹>/manga_ocr_out/manga.json`，与内置
-  /// 引擎产物同布局，落库走同一条 `importFromMangaJson` 路径。
-  void _runRemote(String dir) {
-    final MangaOcrRemoteTarget? target = _remoteTarget;
-    if (target == null) {
-      _onOcrError(t.manga_remote_ocr_no_host);
-      return;
+  /// 任务失败 → 本地化文案（共用映射 [mangaOcrRunErrorMessage]）；外部 mokuro 的原始
+  /// 异常（含启动失败的底层原因）进日志。
+  String _runErrorMessage(Object error) {
+    if (error is MokuroRunnerException) {
+      ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', error);
     }
-    _runSub = _engines.remoteRunner!
-        .run(target: target, imageDirPath: dir, volumeTitle: _title)
-        .listen((MangaOcrRemoteEvent event) {
-          if (!mounted) return;
-          if (event.finished) {
-            unawaited(_onOcrFinished(event.mangaJsonPath!, external: false));
-          } else {
-            setState(() {
-              _remoteUploading = event.uploading;
-              _indeterminate = event.total <= 0;
-              _pagesDone = event.done;
-              _pagesTotal = event.total;
-            });
-          }
-        }, onError: (Object e) => _onOcrError(_remoteErrorMessage(e)));
-  }
-
-  /// 外部 mokuro 失败 → 本地化文案；原始异常（含启动失败的底层原因）进日志。
-  ///
-  /// 2026-10 体验优化：runner 原先抛写死的中文句子。
-  String _mokuroErrorMessage(Object e) {
-    ErrorLogService.instance.log('MangaOcrWizard.externalMokuro', e);
-    if (e is! MokuroRunnerException) return '$e';
-    return switch (e.code) {
-      MokuroRunnerErrorCode.notFound => t.manga_ocr_mokuro_not_found,
-      MokuroRunnerErrorCode.timeout => t.manga_ocr_mokuro_timeout,
-      MokuroRunnerErrorCode.launchFailed => t.manga_ocr_mokuro_launch_failed,
-      MokuroRunnerErrorCode.nonZeroExit => t.manga_ocr_mokuro_exit_code(
-        code: e.exitCode ?? '?',
-      ),
-      MokuroRunnerErrorCode.noOutput => t.manga_ocr_mokuro_no_output,
-    };
-  }
-
-  /// 远程失败 → 本地化可读文案（机器可读 code 映射；未知归入通用失败 + 详情）。
-  String _remoteErrorMessage(Object e) {
-    if (e is MangaOcrRemoteException) {
-      switch (e.code) {
-        case 'models_not_ready':
-          return t.manga_remote_ocr_not_ready;
-        case 'not_supported':
-          return t.manga_remote_ocr_unsupported;
-        case 'no_host':
-        case 'auth':
-          return t.manga_remote_ocr_no_host;
-        case 'cancelled':
-          return t.manga_remote_ocr_cancelled;
-        case 'no_pages':
-          return t.manga_ocr_wizard_no_images;
-        default:
-          // _onOcrError 已统一加 manga_ocr_wizard_failed 前缀，这里只给原因。
-          final String? detail = e.detail;
-          return detail == null || detail.isEmpty
-              ? t.manga_remote_ocr_failed
-              : detail;
-      }
-    }
-    return '$e';
+    return mangaOcrRunErrorMessage(error);
   }
 
   Future<void> _onOcrFinished(String path, {required bool external}) async {
@@ -835,7 +705,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
         tone: ImportTone.violet,
         icon: FushiIcons.books,
         title: book.title,
-        subtitle: p.basename(book.extractDir),
+        subtitle: p.basename(storedPathNamingText(book.extractDir)),
         selected: true,
       );
     }
@@ -947,9 +817,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog> {
   /// 只有一个选项的选择器是噪音；下面的下载入口照常保留。
   Widget _localModelSelector(ThemeData theme, bool busy) {
     final MangaOcrLocalModel selected = _engines.localModel!;
-    final MangaOcrModelDownloadProgress? progress = _downloads?.progressOf(
-      selected,
-    );
+    final ModelAssetProgress? progress = _downloads?.progressOf(selected);
     final List<MangaOcrLocalModel> models = platformMangaOcrLocalModels();
     return Column(
       mainAxisSize: MainAxisSize.min,

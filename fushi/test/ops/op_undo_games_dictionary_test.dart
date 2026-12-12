@@ -12,18 +12,21 @@ import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/ops/op_descriptions_games.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 游戏与词典域写操作的撤销往返（spec §11）：经 [OpInvoker] 以模型身份执行 →
 /// `undo.revert` → 状态回到执行前；执行后被手动改过的，撤销报 superseded 且不覆盖。
@@ -62,7 +65,9 @@ class _FakeGalgameRepo implements GalgameRepository {
 }
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices());
+  _TestAppModel() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final _FakeGalgameRepo repo = _FakeGalgameRepo();
 
@@ -71,9 +76,6 @@ class _TestAppModel extends AppModel {
 
   @override
   GalgameRepository get galgameRepo => repo;
-
-  @override
-  bool moduleEnabled(ModuleId module) => true;
 
   Dictionary _copy(Dictionary d) => Dictionary.fromJson(d.toJson());
 
@@ -84,24 +86,6 @@ class _TestAppModel extends AppModel {
     for (final Dictionary d in stored)
       if (d.type == type) _copy(d),
   ]..sort((Dictionary a, Dictionary b) => a.order.compareTo(b.order)));
-
-  @override
-  List<Dictionary> get dictionaries => <Dictionary>[
-    for (final Dictionary d in stored) _copy(d),
-  ];
-
-  @override
-  List<Dictionary> get termDictionaries => _ofType(DictionaryType.term);
-
-  @override
-  List<Dictionary> get freqDictionaries => _ofType(DictionaryType.frequency);
-
-  @override
-  List<Dictionary> get pitchDictionaries => _ofType(DictionaryType.pitch);
-
-  @override
-  List<Dictionary> get kanjiSectionDictionaries =>
-      kanjiSectionDictionariesOf(dictionaries);
 
   @override
   Future<void> toggleDictionaryHidden(Dictionary dictionary) async {
@@ -126,26 +110,31 @@ class _TestAppModel extends AppModel {
   }
 
   @override
-  Future<void> setDictionaryDisplayName(
-    Dictionary dictionary,
-    String? displayName,
-  ) async {
-    final String? v = displayName?.trim();
-    _stored(dictionary.name).displayName =
-        (v == null || v.isEmpty || v == dictionary.name) ? null : v;
-  }
+  DictionaryMaintenanceService get dictionaryMaintenance => _maintenance;
+  late final DictionaryMaintenanceService _maintenance = _TestMaintenance(this);
 
   @override
-  Future<void> setDictionaryLanguageOverride(
-    Dictionary dictionary,
-    String? language,
-  ) async {
-    _stored(dictionary.name).languageOverride = language;
-  }
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _TestAppModelPrefs
+            ? prefsRepo
+            : _TestAppModelPrefs(prefsRepo),
+      );
+
+  @override
+  late final DictionaryRepository dictRepo = _TestAppModelDict(this);
+}
+
+/// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+/// 词典维护替身：导入 / 删除落到 [_TestAppModel.stored]（已提交状态）。
+class _TestMaintenance extends DictionaryMaintenanceService {
+  _TestMaintenance(this._app) : super(_app, _app.dictionaryLookup);
+
+  final _TestAppModel _app;
 
   @override
   Future<void> deleteDictionary(Dictionary dictionary) async {
-    stored.removeWhere((Dictionary d) => d.name == dictionary.name);
+    _app.stored.removeWhere((Dictionary d) => d.name == dictionary.name);
   }
 
   /// 导入 = 按文件名（去扩展名）新增一本 term 词典。
@@ -162,15 +151,66 @@ class _TestAppModel extends AppModel {
     Dictionary? replaceTarget,
   }) async {
     final String name = file.uri.pathSegments.last.split('.').first;
-    stored.add(
+    _app.stored.add(
       Dictionary(
         name: name,
         formatKey: 'yomichan',
-        order: stored.length,
+        order: _app.stored.length,
         hiddenLanguages: <String>[],
       ),
     );
     onImportSuccess();
+  }
+}
+
+class _TestAppModelPrefs extends PreferencesRepository {
+  _TestAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool moduleEnabled(ModuleId module) => true;
+}
+
+/// [_TestAppModel] 覆写的 [DictionaryRepository] 成员。
+class _TestAppModelDict extends Fake implements DictionaryRepository {
+  _TestAppModelDict(this._app);
+
+  final _TestAppModel _app;
+
+  @override
+  List<Dictionary> get dictionaries => <Dictionary>[
+    for (final Dictionary d in _app.stored) _app._copy(d),
+  ];
+
+  @override
+  List<Dictionary> get termDictionaries => _app._ofType(DictionaryType.term);
+
+  @override
+  List<Dictionary> get freqDictionaries =>
+      _app._ofType(DictionaryType.frequency);
+
+  @override
+  List<Dictionary> get pitchDictionaries => _app._ofType(DictionaryType.pitch);
+
+  @override
+  List<Dictionary> get kanjiSectionDictionaries =>
+      kanjiSectionDictionariesOf(dictionaries);
+
+  @override
+  Future<void> setDictionaryDisplayName(
+    Dictionary dictionary,
+    String? displayName,
+  ) async {
+    final String? v = displayName?.trim();
+    _app._stored(dictionary.name).displayName =
+        (v == null || v.isEmpty || v == dictionary.name) ? null : v;
+  }
+
+  @override
+  Future<void> setDictionaryLanguageOverride(
+    Dictionary dictionary,
+    String? language,
+  ) async {
+    _app._stored(dictionary.name).languageOverride = language;
   }
 }
 
@@ -263,13 +303,6 @@ class _GameHost implements GameCtlHost {
   GalLookupSurfaceMode? attachedMode = GalLookupSurfaceMode.auto;
 
   @override
-  bool get isWindows => true;
-  @override
-  bool get gamesModuleEnabled => true;
-  @override
-  bool get isMigrationReadonly => false;
-
-  @override
   Future<List<GalgameEntry>> loadGames() async => repo.entries;
 
   @override
@@ -348,6 +381,9 @@ class _GameHost implements GameCtlHost {
   @override
   void setOcrBinarize(bool binarize) =>
       state = state.copyWith(ocrBinarize: binarize);
+
+  @override
+  void setOcrPaused(bool paused) => state = state.copyWith(ocrPaused: paused);
 
   @override
   Future<List<GalAudioTrack>> tracksForLine(String lineId) async =>
@@ -467,7 +503,17 @@ void main() {
     final OpContext context = OpContext(ref: _Ref(app));
     // 只把 buildGameCtlRoutes 那一组换成绑假宿主的版本；同在 /api/admin/game/ 下、
     // 但由别的构造器提供的路由（如 Hook Code 配置）照常保留，否则它们的操作描述挂不上。
-    final List<CtlRoute> gameRoutes = buildGameCtlRoutesWith(host);
+    final OpGates gates = OpGates.fake(
+      windows: () => gameOpsPlatformSupported(),
+    );
+    final List<CtlRoute> gameRoutes = <CtlRoute>[
+      ...buildGameCtlRoutesWith(host, gates: gates),
+      for (final FushiOp op in buildGameOcrOpsWith(
+        host,
+        availability: gates.galgameHook,
+      ))
+        op.route,
+    ];
     final Set<String> replaced = <String>{
       for (final CtlRoute r in gameRoutes) '${r.method} ${r.pattern}',
     };
@@ -647,6 +693,36 @@ void main() {
       expect(host.state.ocrBinarize, isFalse);
     });
 
+    test('game.ocr.pause：撤销设回执行前；之后又手动改过 / 换了局 → superseded', () async {
+      host.state = host.state.copyWith(
+        phase: GalHookSessionPhase.running,
+        externalWindowMode: true,
+        ocrRegion: GalOcrRegion.defaultDialogue,
+        sessionStartedAt: DateTime.utc(2026, 12, 6),
+      );
+      final OpUndoRecord r = await run('game.ocr.pause', <String, Object?>{
+        'paused': true,
+      });
+      expect(host.state.ocrPaused, isTrue);
+      expect(await undo('game.ocr.pause', r), OpUndoStatus.done);
+      expect(host.state.ocrPaused, isFalse);
+
+      final OpUndoRecord again = await run('game.ocr.pause', <String, Object?>{
+        'paused': true,
+      });
+      host.setOcrPaused(false);
+      expect(await undo('game.ocr.pause', again), OpUndoStatus.superseded);
+
+      final OpUndoRecord third = await run('game.ocr.pause', <String, Object?>{
+        'paused': true,
+      });
+      host.state = host.state.copyWith(
+        sessionStartedAt: DateTime.utc(2026, 12, 7),
+      );
+      expect(await undo('game.ocr.pause', third), OpUndoStatus.superseded);
+      expect(host.state.ocrPaused, isTrue);
+    });
+
     test('game.audio-policy.set', () async {
       final GalAudioFallbackPolicy before = host.state.audioFallbackPolicy;
       final GalAudioFallbackPolicy target = GalAudioFallbackPolicy.values
@@ -711,7 +787,7 @@ void main() {
       for (final Dictionary d in app.stored) d.name: d,
     };
     List<String> termOrder() => <String>[
-      for (final Dictionary d in app.termDictionaries) d.name,
+      for (final Dictionary d in app.dictRepo.termDictionaries) d.name,
     ];
 
     test('dict.set：启停 + 排序 + 显示名一次撤销回原样', () async {
@@ -722,11 +798,11 @@ void main() {
         'displayName': '明鏡',
       });
       expect(termOrder(), <String>['Meikyo', 'JMdict', 'Daijirin']);
-      expect(byName()['Meikyo']!.isHidden(JapaneseLanguage.instance), isTrue);
+      expect(byName()['Meikyo']!.isTermHidden, isTrue);
       expect(byName()['Meikyo']!.displayName, '明鏡');
       expect(await undo('dict.set', r), OpUndoStatus.done);
       expect(termOrder(), <String>['JMdict', 'Daijirin', 'Meikyo']);
-      expect(byName()['Meikyo']!.isHidden(JapaneseLanguage.instance), isFalse);
+      expect(byName()['Meikyo']!.isTermHidden, isFalse);
       expect(byName()['Meikyo']!.displayName, isNull);
     });
 

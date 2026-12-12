@@ -20,3 +20,14 @@ target_include_directories(lookup_bench PRIVATE "${FUSHI_ROOT}/fushidicts_src")
 if(MSVC)
   target_compile_options(lookup_bench PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
 endif()
+
+# 翻阅词头表基准：补建 headwords.index 的耗时 / 体积 / 峰值内存、前方一致单次耗时。
+#   <build>/headword_bench <词典目录> [--rebuild] [--iters N] [查询词...]
+add_executable(headword_bench headword_bench.cpp)
+target_link_libraries(headword_bench PRIVATE fushidicts)
+if(WIN32)
+  target_link_libraries(headword_bench PRIVATE psapi shell32)
+endif()
+if(MSVC)
+  target_compile_options(headword_bench PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()

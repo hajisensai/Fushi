@@ -20,6 +20,7 @@ import 'package:fushi_engine/asr/asr_host_job_runner.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr show AsrAudioProfile;
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
@@ -41,6 +42,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
@@ -74,6 +76,8 @@ import 'package:fushi_engine/sync/online_library_sync.dart'
 import 'package:fushi_engine/sync/online_manga_host_reader.dart'
     show OnlineMangaHostReader;
 import 'package:fushi_engine/sync/override_title_db.dart';
+import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart'
+    show RemoteDebugHost;
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
@@ -103,7 +107,7 @@ import 'package:fushi_server/src/server_subtitle_backfill.dart';
 import 'package:fushi_server/src/server_subtitle_providers.dart';
 import 'package:fushi_server/src/video_scrape_host.dart';
 import 'package:path/path.dart' as p;
-import 'package:fushi_server/src/server_language.dart';
+import 'package:fushi_cli/cli_output.dart';
 
 /// 一条待输入的配对 PIN（无头进程的「审批弹窗」：CLI 日志 + WebUI 状态）。按会话持有，
 /// 并发的配对请求各占一条，互不覆盖。
@@ -249,7 +253,7 @@ class HeadlessHost {
   late final _ServerP2pHostPort _p2pPort = _ServerP2pHostPort(
     InterconnectP2pRuntime(
       loadSecret: () async =>
-          prefs.getPref(kInterconnectP2pSecretPref) as String?,
+          prefs.prefOrNull<String>(kInterconnectP2pSecretPref),
       saveSecret: (String secret) =>
           prefs.setPref(kInterconnectP2pSecretPref, secret),
       // 实时读：换中继时运行时关掉旧端点，下一次 ensure 按新值重建。
@@ -264,7 +268,7 @@ class HeadlessHost {
 
   /// 进程内调 admin API 的入口（`serve` 建好 admin API 后接上）。远端 AI 助手会话的
   /// 工具集就是服务端描述的 admin 操作，没接上时能力位报 `not_ready`。
-  AdminDispatch? adminDispatch;
+  AdminInvoke? adminInvoke;
   LanAdvertiser? _advertiser;
   MangaOcrServiceImpl? _ocrService;
   Map<String, MangaOcrServiceImpl> _ocrModelServices =
@@ -355,7 +359,7 @@ class HeadlessHost {
   ServerAnkiConnect? get ankiConnect => _ankiConnect;
 
   /// 词典引擎（互联查词 / 词典媒体）。[start] 之后非空：原生库加载不了时 [start] 直接抛
-  /// （[ServerDictionaryEngineLoadError]），没有「起来了但查不了词」的状态。
+  /// （`NativeLibraryUnavailableError`），没有「起来了但查不了词」的状态。
   ServerDictionaryHost? get dictionaries => _dictionaries;
 
   /// 吊销一台已配对设备（连同「我的设备」标记与设备钥匙指纹），返回是否真的删了。删后服务器
@@ -451,9 +455,9 @@ class HeadlessHost {
       // 对端交来的有声书转录：本机库里已有内容相同（SHA-256）的音频就不必上传。
       inputMatcher: HostInputMatcher(
         candidates: () => hostAudiobookInputCandidates(db),
-        // 纯派生缓存放 `<data_dir>/tmp`，不进 support 根。
+        // 纯派生缓存放缓存根 `<data_dir>/cache`（与 app 的 appCache 同落点），不进 support 根。
         cache: FileContentHashCache(
-          store: File(paths.hostArea(HostSubsystemArea.contentHashCache).path),
+          store: File(paths.area(EngineStorageArea.contentHashCache).path),
         ),
       ),
       runners: <HostJobRunner>[
@@ -526,7 +530,7 @@ class HeadlessHost {
     await agentHistoryPruner.start();
 
     // 词典引擎：原生库随包（bin/../lib/libfushidicts_ffi.so）或 FUSHI_DICTS_LIB 指定。它是硬依赖：
-    // 加载不了 [ServerDictionaryHost.start] 抛 ServerDictionaryEngineLoadError，服务端启动失败
+    // 加载不了 [ServerDictionaryHost.start] 抛 NativeLibraryUnavailableError，服务端启动失败
     // （先收掉上面已经起来的定时任务，再把错误原样抛给调用方）。
     final ServerDictionaryHost dictionaries =
         _injectedDictionaryHost ??
@@ -534,7 +538,7 @@ class HeadlessHost {
           db: db,
           dictionaryResourceRoot: paths.dictionaryResources,
           indexCacheDirectory: paths.area(
-            kServerHostAreas[HostSubsystemArea.dictionaryFilterCache],
+            EngineStorageArea.dictionaryFilterCache,
           ),
         );
     try {
@@ -592,7 +596,7 @@ class HeadlessHost {
       screenOcr: HostProvided<ScreenOcrHost>(
         ScreenOcrHost(
           service: ocrService,
-          workDir: paths.hostArea(HostSubsystemArea.screenOcr),
+          workDir: paths.area(EngineStorageArea.screenOcr),
         ),
       ),
       hostJobs: HostProvided<HostJobManager>(jobs),
@@ -629,8 +633,11 @@ class HeadlessHost {
           kHostAssistantFeatureAgent: createServerAgentAssistantHost(
             config: () => config,
             db: db,
-            dispatch: () => adminDispatch,
+            invoke: () => adminInvoke,
+            downloads: () => downloads,
+            jobs: () => _jobs,
             srs: () => _srs,
+            subscriptions: () => subscriptions,
           ),
         }),
       ),
@@ -650,6 +657,11 @@ class HeadlessHost {
       ),
       dictionaryStylesProvider: HostProvided<HostDictionaryStylesProvider>(
         dictionaries.styles,
+      ),
+      // 浏览器扩展直连服务端：查词弹窗的主题身份 / 尺寸盒 / UI 语言，与 app 的扩展端口同一
+      // 契约（弹窗尺寸读写 app 同名偏好键；语言 = 服务端配置的 `language`）。
+      extensionPopupAppearance: HostProvided<ExtensionPopupAppearance>(
+        PrefExtensionPopupAppearance(prefs, locale: () => outputLanguage),
       ),
       // 互联制卡（/api/mine、/api/mine/forward、/api/duplicate、/api/mine/targets、/api/anki/*）：
       // 落到本机 Anki 同步客户端库（需要随包的 fushi-anki-sync）或服务端复习库（`srs:` 段选的
@@ -726,7 +738,7 @@ class HeadlessHost {
       graphicSubtitleTrackExporter: HostProvided<GraphicSubtitleTrackExporter>(
         InterconnectGraphicSubtitleExporter(
           locateExportDirectory: () async =>
-              paths.hostArea(HostSubsystemArea.graphicSubTracks),
+              paths.area(EngineStorageArea.graphicSubTracks),
         ).export,
       ),
       // 远程自更新：与 app 当 host 同一个端点。开关是配置 `remote_update`（默认关，
@@ -765,6 +777,11 @@ class HeadlessHost {
         (String path) => unawaited(srs.onClientWrite(path)),
       ),
       onClientUpload: HostProvided<HostClientUpload>(_onClientUpload),
+      // 限时远程调试（拍板台 Q-VhIhw-1v）是给「用户手里的设备」开的：无头服务端的日志走
+      // stderr + 滚动文件，管理员本来就能经 admin API / SSH 看，不开这个口。
+      remoteDebug: const HostNotApplicable<RemoteDebugHost>(
+        '无头服务端的日志走 stderr + 滚动文件与 admin API，不开限时调试窗',
+      ),
       modules: const <InterconnectHostModule>[],
     );
     final FushiSyncServer server = FushiSyncServer(
@@ -926,7 +943,7 @@ class HeadlessHost {
     _videoScrape = null;
     // 引擎持有词典文件映射：停机释放（与 app 切数据根同一个出口）。启动半途失败
     // 也走这里——词典引擎在绑端口之前就装好了。
-    if (_dictionaries != null) FushiDicts.disposeInstance();
+    if (_dictionaries != null) await FushiDicts.disposeInstance();
     _dictionaries = null;
   }
 
@@ -1032,7 +1049,7 @@ class HeadlessHost {
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookEpisodePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       playlistJson: row.playlistJson,
       episodeIndex: episodeIndex,
     );
@@ -1051,7 +1068,7 @@ class HeadlessHost {
     ).getByBookUid(videoId);
     if (row == null) return null;
     final String? path = videoBookDiscTitlePath(
-      videoPath: row.videoPath,
+      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
       discTitle: discTitle,
     );
     if (path == null) return null;
@@ -1060,12 +1077,12 @@ class HeadlessHost {
 
   // ── 库服务 ────────────────────────────────────────────────────────────
 
-  /// 本地音频库的存储中转登记（BUG-2815）：库副本落 `<support>/local_audio_<n>.db`、
+  /// 本地音频库的存储中转登记（BUG-2815）：库副本落 `<support>/local_audio/local_audio_<n>.db`、
   /// 登记落 `local_audio_dbs` 偏好——与 app 的 `LocalAudioManager` 同目录同键，
   /// 服务端不做查词发音，只存、列、导出、删。
   late final LocalAudioLibraryStore localAudio = LocalAudioLibraryStore(
     prefs: prefs,
-    databaseDirectory: paths.support,
+    databaseDirectory: paths.localAudioLibraries,
   );
 
   /// 互联推送与 WebUI 共用的那一个库服务实例：删词典等改动都经它的库锁与引擎重载。
@@ -1117,11 +1134,13 @@ class HeadlessHost {
     videoCoverExtractor:
         ({required String videoPath, required String bookUid}) =>
             extractVideoCover(videoPath: videoPath, bookUid: bookUid),
-    hostDependencies: const LibraryHostDependencies(
-      pdfBookImporter: HostNotApplicable<LibraryPdfBookImporter>(
-        '服务端没有 PDF 引擎（量页数 / 渲染封面要 pdfrx），收不下推来的 PDF 书',
+    hostDependencies: LibraryHostDependencies(
+      // 推来的 PDF 原件：与 app 同一份引擎导入（PDFium 经 `pdfium` 钩子由 initServerPdfium 加载）。
+      pdfBookImporter: HostProvided<LibraryPdfBookImporter>(
+        (File pdfFile, String title) =>
+            PdfImporter.importPushed(db, pdfFile, title),
       ),
-      bookDiskCleanup: HostNotApplicable<LibraryBookDiskCleanup>(
+      bookDiskCleanup: const HostNotApplicable<LibraryBookDiskCleanup>(
         '服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行',
       ),
       onlineMangaReader: HostNotApplicable<OnlineMangaHostReader>(

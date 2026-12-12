@@ -72,10 +72,31 @@
     return on;
   }
 
-  // 只有显式 false 才算关——与 subtitle-panel.js applySubtitlePreferences 同型（缺省 = 开）。
-  function readBool(stored, key, dflt) {
-    var v = stored ? stored[key] : undefined;
-    return typeof v === 'boolean' ? v : dflt;
+  // 「在 Fushi 中生成字幕」（拍板台 Cw5paA2akm）交给 app 的深链。格式与 app 侧解析器
+  // fushi/lib/src/media/video/subtitle/subtitle_generate_link.dart 逐字对齐（守卫
+  // subtitle_generate_link_test.dart 读本文件比对 base 与参数名）：
+  //   fushi://subtitles/generate?url=<观看页>&lang=<字幕轨语言>&title=<页面标题>
+  // 只认 http(s) 页面（扩展 file:// / about: 页没有可交的地址）→ 否则 null。lang 原样交出
+  // （站点给的语言码），认不认由 app 判；title 截到 200 字。
+  var SUBTITLE_GENERATE_LINK_BASE = 'fushi://subtitles/generate';
+  function generateSubtitlesLink(href, lang, title) {
+    var url = String(href || '');
+    if (!/^https?:\/\//i.test(url)) return null;
+    var out = SUBTITLE_GENERATE_LINK_BASE + '?url=' + encodeURIComponent(url);
+    var code = String(lang || '').trim();
+    if (code) out += '&lang=' + encodeURIComponent(code);
+    var name = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (name) out += '&title=' + encodeURIComponent(name);
+    return out;
+  }
+
+  // 活动字幕轨的语言码：桥带了语言码的轨（YouTube：轨名是站点显示名）记在
+  // fushiTrackLangCodes[key]；没有记录 = 轨的语言段本身就是语言码（`~trackId` 后缀去掉）。
+  function trackLanguageCode(videoKey, activeLang, langCodes) {
+    if (!activeLang) return '';
+    var key = String(videoKey || '') + '|' + activeLang;
+    var code = langCodes && typeof langCodes[key] === 'string' ? langCodes[key] : '';
+    return code || String(activeLang).split('~')[0];
   }
 
   // 菜单模型（纯数据，渲染与测试共用）。state:
@@ -133,6 +154,19 @@
       disabled: !line,
     });
     items.push({ id: 'favVideo', kind: 'switch', on: !!s.videoFavorited, label: tr('pc_fav_video'), icon: 'star' });
+    // 在 Fushi 中生成字幕（拍板台 Cw5paA2akm）：把当前页交给本机 Fushi（深链），app 拉这一集的
+    // 音频、打开字幕工作台的生成面板。EME 加密（DRM）的视频音频读不出来：置灰并说明原因，不发链接。
+    // App 内浏览器（宿主模式）不出这一项：app 自己的播放页就有字幕工作台。
+    if (s.generateSubtitlesAvailable) {
+      items.push({
+        id: 'generateSubtitles',
+        kind: 'action',
+        label: tr('pc_generate_subtitles'),
+        detail: s.mediaEncrypted ? tr('pc_generate_subtitles_drm') : '',
+        icon: 'graphic_eq',
+        disabled: !!s.mediaEncrypted,
+      });
+    }
     // 选字幕轨（就地切换，不必开侧边栏）：子页列出这个视频的全部 Fushi 字幕轨。
     items.push({
       id: 'track',
@@ -292,6 +326,9 @@
     siteOf: siteOf,
     overlayToggleWrite: overlayToggleWrite,
     menuModel: menuModel,
+    generateSubtitlesLink: generateSubtitlesLink,
+    trackLanguageCode: trackLanguageCode,
+    SUBTITLE_GENERATE_LINK_BASE: SUBTITLE_GENERATE_LINK_BASE,
     styleControls: styleControls,
     stylePatchWrite: stylePatchWrite,
     placeMenu: placeMenu,
@@ -305,20 +342,30 @@
 
   // ────────────────────────────── DOM 装配 ──────────────────────────────
 
+  // 开关缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）；st.prefs 是读回后
+  // 归一成布尔的镜像，下面的读取直接用值，不再写字面回落。
+  var SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
+  var TOGGLE_PREF_KEYS = [
+    'subtitleOverlayEnabled',
+    'subtitleReplaceNative',
+    'subtitleMergeAsrSentences',
+    'subtitleOverlayAllTracks',
+    'subtitleOverlayBackground',
+    'subtitleHidden',
+    'studyTrackVideo',
+  ];
+  function readPrefs(stored) {
+    var prefs = {};
+    TOGGLE_PREF_KEYS.forEach(function (key) { prefs[key] = SETTINGS.toggle(stored, key); });
+    return prefs;
+  }
+
   var st = {
-    enabled: true,
-    prefs: {
-      subtitleOverlayEnabled: true,
-      subtitleReplaceNative: false,
-      subtitleMergeAsrSentences: false,
-      subtitleOverlayAllTracks: false,
-      subtitleOverlayBackground: true,
-      subtitleHidden: false,
-      studyTrackVideo: true,
-    },
+    enabled: SETTINGS.toggleDefault(SETTING_KEY),
+    prefs: readPrefs(null),
     // BUG-3145：字幕能力总门（netflixSubtitlePanel，缺省关）。覆盖层受它门控，「Fushi 字幕」
     // 显示开必须两者都开，否则是一个拨了也不出字的假「开」。
-    gate: false,
+    gate: SETTINGS.toggleDefault(PANEL_GATE_KEY),
     style: null,
     open: false,
     page: 'main',
@@ -756,7 +803,7 @@
   // 「Fushi 字幕」此刻是否真在出画：覆盖层开关 + 字幕能力总门（与工具栏弹窗
   // fushiOverlayToggleState 同一判据）。
   function overlayEffective() {
-    return st.prefs.subtitleOverlayEnabled !== false && st.gate === true;
+    return st.prefs.subtitleOverlayEnabled && st.gate === true;
   }
 
   function renderMain() {
@@ -764,20 +811,22 @@
     mainPageEl.textContent = '';
     var items = menuModel(Object.assign({
       overlayOn: overlayEffective(),
-      replaceNative: !!st.prefs.subtitleReplaceNative,
+      replaceNative: st.prefs.subtitleReplaceNative,
       asrMergeAvailable: site === 'youtube',
-      mergeAsr: !!st.prefs.subtitleMergeAsrSentences,
-      allTracks: !!st.prefs.subtitleOverlayAllTracks,
-      background: st.prefs.subtitleOverlayBackground !== false,
-      hidden: !!st.prefs.subtitleHidden,
+      mergeAsr: st.prefs.subtitleMergeAsrSentences,
+      allTracks: st.prefs.subtitleOverlayAllTracks,
+      background: st.prefs.subtitleOverlayBackground,
+      hidden: st.prefs.subtitleHidden,
       fullscreenAvailable: !!pageFullscreen(),
       fullscreenActive: !!document.fullscreenElement,
       hasTrack: hasTrack(),
       externalTrack: hasExternalTrack(),
-      study: st.prefs.studyTrackVideo !== false,
+      study: st.prefs.studyTrackVideo,
       maskOn: maskOn(),
       trackLabel: activeTrackLabel(),
       offsetMs: trackInfo().offsetMs,
+      generateSubtitlesAvailable: !inAppHost(),
+      mediaEncrypted: mediaEncrypted(),
     }, favoriteState()));
     for (var i = 0; i < items.length; i++) mainPageEl.appendChild(renderItem(items[i]));
   }
@@ -857,6 +906,7 @@
       else if (item.id === 'maskEdit') editMask();
       else if (item.id === 'fullscreen') { closeMenu(); toggleFullscreen(); }
       else if (item.id === 'autoAlign') autoAlign();
+      else if (item.id === 'generateSubtitles') generateSubtitlesInFushi();
       else if (item.id === 'settings') openOptions();
     }
     a.addEventListener('click', go);
@@ -864,6 +914,50 @@
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); }
     });
     return a;
+  }
+
+  // App 内浏览器（宿主模式）：宿主运行时在拼装闭包里声明了 __fushiHostAdapter（见 content.js
+  // fushiHostAdapter 的说明）；扩展的隔离世界里没有这个绑定。
+  function inAppHost() {
+    try {
+      // eslint-disable-next-line no-undef
+      return typeof __fushiHostAdapter === 'object' && !!__fushiHostAdapter;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // 正片是 EME 加密流（已挂 MediaKeys = DRM）：音频只有 CDM 解得开，app 拉不到可识别的音频。
+  // 与 app 网页档的判据同一个页面信号（web_video_glue.js 的 encrypted）。
+  function mediaEncrypted() {
+    try {
+      var v = videoEl();
+      return !!(v && v.mediaKeys);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // 在 Fushi 中生成字幕：DRM 视频说明原因不发；否则用页面上的锚点点开深链（用户这一下点击
+  // 的激活态还在，浏览器弹「打开 Fushi？」确认），App 那头拉音频、开字幕工作台。
+  function generateSubtitlesInFushi() {
+    closeMenu();
+    if (mediaEncrypted()) {
+      if (typeof window.fushiToast === 'function') window.fushiToast(tr('pc_generate_subtitles_drm'));
+      return;
+    }
+    var info = trackInfo();
+    var videoKey = typeof window.fushiVideoKey === 'function' ? window.fushiVideoKey() : '';
+    var link = generateSubtitlesLink(location.href,
+      trackLanguageCode(videoKey, info.active, window.fushiTrackLangCodes || null), document.title);
+    if (!link) return;
+    var a = document.createElement('a');
+    a.href = link;
+    a.rel = 'noopener';
+    a.style.display = 'none';
+    (document.body || document.documentElement).appendChild(a);
+    try { a.click(); } finally { a.remove(); }
+    if (typeof window.fushiToast === 'function') window.fushiToast(tr('pc_generate_subtitles_opening'));
   }
 
   // 自动对轴：执行端 subtitle-align.js（声音够了立刻算、不够先听，结果与进度都由它 toast）。
@@ -1263,7 +1357,7 @@
   function flip(id) {
     if (id === 'overlay') {
       var write = overlayToggleWrite(overlayEffective());
-      if (write[PANEL_GATE_KEY] === true) st.gate = true;
+      if (PANEL_GATE_KEY in write) st.gate = SETTINGS.toggle(write, PANEL_GATE_KEY);
       return writePrefs(write);
     }
     if (id === 'hidden') {
@@ -1275,8 +1369,8 @@
     if (id === 'replaceNative') return writePrefs({ subtitleReplaceNative: !st.prefs.subtitleReplaceNative });
     if (id === 'mergeAsr') return writePrefs({ subtitleMergeAsrSentences: !st.prefs.subtitleMergeAsrSentences });
     if (id === 'allTracks') return writePrefs({ subtitleOverlayAllTracks: !st.prefs.subtitleOverlayAllTracks });
-    if (id === 'background') return writePrefs({ subtitleOverlayBackground: st.prefs.subtitleOverlayBackground === false });
-    if (id === 'study') return writePrefs({ studyTrackVideo: st.prefs.studyTrackVideo === false });
+    if (id === 'background') return writePrefs({ subtitleOverlayBackground: !st.prefs.subtitleOverlayBackground });
+    if (id === 'study') return writePrefs({ studyTrackVideo: !st.prefs.studyTrackVideo });
     if (id === 'mask') {
       var sm = subtitleMask();
       if (sm) { sm.setEnabled(!sm.state().enabled); renderMain(); }
@@ -1379,15 +1473,9 @@
 
   function adoptStored(stored) {
     var s = stored || {};
-    st.enabled = readBool(s, SETTING_KEY, true);
-    st.gate = s[PANEL_GATE_KEY] === true;
-    st.prefs.subtitleOverlayEnabled = readBool(s, 'subtitleOverlayEnabled', true);
-    st.prefs.subtitleReplaceNative = readBool(s, 'subtitleReplaceNative', false);
-    st.prefs.subtitleMergeAsrSentences = readBool(s, 'subtitleMergeAsrSentences', false);
-    st.prefs.subtitleOverlayAllTracks = readBool(s, 'subtitleOverlayAllTracks', false);
-    st.prefs.subtitleOverlayBackground = readBool(s, 'subtitleOverlayBackground', true);
-    st.prefs.subtitleHidden = readBool(s, 'subtitleHidden', false);
-    st.prefs.studyTrackVideo = readBool(s, 'studyTrackVideo', true);
+    st.enabled = SETTINGS.toggle(s, SETTING_KEY);
+    st.gate = SETTINGS.toggle(s, PANEL_GATE_KEY);
+    st.prefs = readPrefs(s);
     if (Object.prototype.hasOwnProperty.call(s, 'subtitleStyle')) st.style = s.subtitleStyle || null;
   }
 

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 import 'package:test/test.dart';
 
 import '../helpers/source_guard.dart';
@@ -77,7 +78,7 @@ void main() {
     expect(
       view,
       contains(
-        'videoScrapeCleanupRevision.addListener(_onVideoScrapeCleanupChanged)',
+        'listenTo(videoScrapeCleanupRevision, _onVideoScrapeCleanupChanged)',
       ),
     );
     expect(view, contains('if (mounted) unawaited(_load());'));
@@ -93,24 +94,20 @@ void main() {
     ).readAsStringSync();
     expect(source, contains('showImportChoiceDialog<_AddSourceChoice>'));
     expect(source, contains('await addLocalFolder();'));
-    // 传输集只在 import_surface_spec.dart 定义一次（BUG-4858 / IM10），来源视图委托它。
-    final String spec = File(
-      'lib/src/media/import/import_surface_spec.dart',
-    ).readAsStringSync();
-    expect(source, contains('importNetworkTransports(widget.mediaKind)'));
-    expect(
-      spec,
-      // 音乐网络来源与视频同一套可流播 transport（逐曲远程播放同样要按偏移读）。
-      contains(
-        "'video' || 'music' => const <String>['sftp', 'webdav', 'alist']",
-      ),
-      reason: '视频 / 音乐网络 transport 必须收窄到可原地流播的 sftp + webdav + alist',
-    );
-    expect(
-      spec,
-      isNot(contains(RegExp(r"'video'[^=\n]*=> const <String>\[[^\]]*'ftp'"))),
-      reason: 'ftp 不能按偏移读、拖不了进度条，不得进视频域',
-    );
+    // 传输集只在种类登记（fushi_core SourceLibraryKind.networkTransports）定义一次
+    // （BUG-4858 / IM10），来源视图委托它。
+    expect(source, contains('widget.kind.networkTransports'));
+    // 音乐网络来源与视频同一套可流播 transport（逐曲远程播放同样要按偏移读）。
+    for (final SourceLibraryKind kind in <SourceLibraryKind>[
+      SourceLibraryKind.video,
+      SourceLibraryKind.music,
+    ]) {
+      expect(kind.networkTransports, <String>[
+        'sftp',
+        'webdav',
+        'alist',
+      ], reason: 'ftp 不能按偏移读、拖不了进度条，不得进${kind.dbValue}域');
+    }
     expect(source, contains('onLibraryChanged?.call();'));
   });
 
@@ -135,7 +132,7 @@ void main() {
       contains("enabled: !busy && row.videoGroupingMode != 'folder'"),
     );
     expect(view, contains('tooltip: t.video_source_scrape_settings'));
-    expect(view, contains("widget.mediaKind == 'video'"));
+    expect(view, contains('_uiOf(row).videoScrape'));
     expect(view, contains('controller.runSourceScan(row.id, scan)'));
     expect(
       view,
@@ -172,15 +169,23 @@ void main() {
     expect(home, contains('_videoLibraryRefreshSignal.dispose()'));
   });
 
-  test('HomeVideoPage 监听、换绑并释放刷新信号，UID stream 仍保留', () {
+  test('HomeVideoPage 监听、换绑并释放刷新信号，书库行仍走读缓存', () {
     final String video = File(
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
-    expect(video, contains('libraryRefreshSignal?.addListener'));
-    expect(video, contains('libraryRefreshSignal?.removeListener'));
+    // 经 StateResourceScope 的同一槽位挂（BUG-5604）：didUpdateWidget 换信号时
+    // 重挂即先摘旧的，dispose / 挂载失败由撤销清单摘。
+    final RegExp bind = RegExp(
+      r'listenTo\(\s*widget\.libraryRefreshSignal,\s*_onLibraryRefreshRequested,\s*slot: #libraryRefreshSignal,',
+    );
+    expect(
+      bind.allMatches(video).length,
+      2,
+      reason: 'initState 挂一次、didUpdateWidget 换绑一次',
+    );
     expect(video, contains('void didUpdateWidget(covariant HomeVideoPage'));
     expect(video, contains('void _onLibraryRefreshRequested()'));
     expect(video, contains('if (mounted) _refresh();'));
-    expect(video, contains('watchVideoBookUids()'));
+    expect(video, contains('VideoLibraryProjection.of('));
   });
 }

@@ -67,6 +67,8 @@ void main() {
       final SyncRepository repo = SyncRepository(db);
 
       await repo.setInterconnectEnabled(true);
+
+      await _pairHost(repo);
       await repo.setBackendType(SyncBackendType.fushiServer);
 
       final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
@@ -84,6 +86,8 @@ void main() {
       final SyncRepository repo = SyncRepository(db);
 
       await repo.setInterconnectEnabled(true);
+
+      await _pairHost(repo);
       await repo.setBackendType(SyncBackendType.googleDrive);
 
       final List<SyncChannel> channels = await enabledSyncChannelBackends(repo);
@@ -118,17 +122,22 @@ void main() {
       final PreferencesRepository repo = PreferencesRepository(db);
       await repo.loadFromDb();
 
-      expect(repo.mineToServer, isFalse, reason: '默认本地制卡，零回归');
+      expect(repo.mineToServerSwitch, isFalse, reason: '默认本地制卡，零回归');
 
       await repo.setMineToServer(true);
-      expect(repo.mineToServer, isTrue);
+      expect(repo.mineToServerSwitch, isTrue);
 
       final PreferencesRepository reloaded = PreferencesRepository(db);
       await reloaded.loadFromDb();
-      expect(reloaded.mineToServer, isTrue);
+      expect(reloaded.mineToServerSwitch, isTrue);
 
       await reloaded.setMineToServer(false);
-      expect(reloaded.mineToServer, isFalse);
+      expect(reloaded.mineToServerSwitch, isFalse);
     });
   });
 }
+
+/// 配一台 host：互联开着时本机才是互联 client，互联通道才会列出（互联角色判据）。
+Future<void> _pairHost(SyncRepository repo) => repo.setFushiClientUrls(
+  <FushiClientUrl>[FushiClientUrl(url: 'https://192.168.1.7:8443')],
+);

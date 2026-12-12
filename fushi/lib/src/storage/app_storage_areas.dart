@@ -24,19 +24,16 @@ library;
 import 'package:fushi_core/fushi_core.dart'
     show
         databaseMergePendingMarkerFileName,
+        kInboxImportsArea,
         databasePreMergeSnapshotFileName,
         databasePreOverwriteSnapshotFileName,
         databasePreRestoreSnapshotFileName,
         databaseRestorePendingMarkerFileName,
         fushiDatabaseFileName,
+        kDatabaseOpenLockFileName,
+        kRestorePointsDirName,
         legacyHibikiDatabaseFileName;
 import 'package:fushi_engine/foundation/storage_area.dart';
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show kEmbeddedTorrentFastResumeDirName;
-import 'package:fushi_engine/sync/fushi_sync_server.dart'
-    show kInterconnectSyncDataDirName, kInterconnectVideoFingerprintsFileName;
-import 'package:fushi_engine/sync/tls/fushi_tls_identity.dart'
-    show kInterconnectTlsDirName;
 
 import 'package:fushi/src/storage/export_directory.dart'
     show kExportDirectoryName, kLegacyExportDirectoryName;
@@ -55,8 +52,7 @@ const String kLibraryContentAuditFileName = 'library_content_audit.json';
 /// 「临时文件 + 改名」整份替换时，写到一半的那份接在正式名后面的后缀。
 const String kAtomicWritePendingSuffix = '.tmp';
 
-/// app 独有的区域。两个宿主都有的在引擎：落点相同的是 [EngineStorageArea]，落点不同的是
-/// [HostSubsystemArea]（app 上的落点见 [kAppHostAreas]）。
+/// app 独有的区域。两个宿主都有的在引擎（[EngineStorageArea]，两边落点相同）。
 enum AppStorageArea implements StorageArea {
   /// 游戏库封面 `<documents>/game_covers`：手选与自动获取同名混放，还进备份包。
   gameCovers(
@@ -67,6 +63,7 @@ enum AppStorageArea implements StorageArea {
   ),
 
   /// 音乐专辑封面 `<documents>/music_covers/<发行 MBID>.jpg`（`music_albums.cover_path` 指着）。
+  /// 全是 app 生成的图，按条目放开删除由封面岛 `MusicCoverStorageOwner` 给出。
   musicCovers(
     id: 'music_covers',
     relativePath: 'music_covers',
@@ -82,8 +79,8 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// mpv 着色器 `<documents>/mpv_shaders`：Anime4K 下载与用户自导入混放（Anime4K 由
-  /// 它的拥有方原语 `deleteAnime4kShaderFiles` 按清单回收）。
+  /// mpv 着色器 `<documents>/mpv_shaders`：Anime4K 下载与用户自导入混放（Anime4K 预设由
+  /// 着色器所有者 `Anime4kPresetsStorageOwner` 聚成一条明细、按清单回收；用户导入的只读）。
   mpvShaders(
     id: 'mpv_shaders',
     relativePath: 'mpv_shaders',
@@ -107,10 +104,11 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
-  /// 动画下载 `<documents>/anime_downloads`（`AppModel.startAnimeDownloadService`）：
-  /// 下载计划与租约直接放在里面；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
+  /// 动画下载 `<documents>/anime_downloads`（`DownloadCenterHost.startDownloadCenter`）：
+  /// 对端种子租约直接放在里面（旧版的 `plans/` / `subscriptions/` 由宿主步骤
+  /// `n1/legacy_plans_final` 最后导入一次）；内置引擎的默认落盘根 `content/` 与续传目录 `resume/`
   /// 是它里面的两个子目录，两个宿主都有，声明在引擎的
-  /// [HostSubsystemArea.downloadSaveRoot] / [HostSubsystemArea.torrentFastResume]。
+  /// [EngineStorageArea.downloadSaveRoot] / [EngineStorageArea.torrentFastResume]。
   animeDownloads(
     id: 'anime_downloads',
     relativePath: 'anime_downloads',
@@ -134,9 +132,20 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.libraryContent,
   ),
 
+  /// 改下载根时「搬已下载内容」的进行中记录 `<support>/download_root_move.json`
+  /// （`DownloadRootMigrator.move`）：动任何文件之前写下，搬完删掉。中途崩溃留下的由启动时
+  /// `DownloadRootMigrator.recoverInterruptedMove` 按库里的下载根是否已提交续完或撤回。
+  downloadRootMoveJournal(
+    id: 'download_root_move_journal',
+    root: StorageRootId.support,
+    relativePath: 'download_root_move.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// iOS「文件」App 收件箱收进来的文件（拍板台 nLXhu0d7gV，`inbox_imports/<域>/<批次>/`）。
   inboxImports(
-    id: 'inbox_imports',
+    id: kInboxImportsArea,
     relativePath: 'inbox_imports',
     category: StorageCategoryId.videoDownloads,
     lifecycle: StorageLifecycle.libraryContent,
@@ -244,6 +253,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 配置改成「组合」时迁移前的原快照备份 `<support>/combo_migration_backups/combo_<ms>.json`
+  /// （拍板台 design-combo-node-split 阶段 3，`ProfileRepository.normalizeCombos`；剔除凭据
+  /// 偏好）：迁移出错时手动找回原配置的唯一途径。
+  comboMigrationBackups(
+    id: 'combo_migration_backups',
+    root: StorageRootId.support,
+    relativePath: 'combo_migration_backups',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 视频剪辑导出 `<导出基目录>/video_clips`：交给用户的导出物，直连平台目录，
   /// 刻意不随数据根走（[StorageRootId.userExports]）。
   videoClips(
@@ -311,6 +331,18 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 汉字笔顺数据 `<support>/kanji_strokes/<KanjiVG 版本>/kanji/*.svg`（复习卡笔顺格，
+  /// 能重新下载；下载进行中归下载器，区域级不放开删除，删除走外观页「笔顺数据」行，
+  /// 删完笔顺库立刻回到未就绪）。
+  kanjiStrokes(
+    id: 'kanji_strokes',
+    root: StorageRootId.support,
+    relativePath: 'kanji_strokes',
+    category: StorageCategoryId.models,
+    lifecycle: StorageLifecycle.redownloadable,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 音乐分析模型 `<support>/music_analysis_models/<版本>`（分析进行中被占着，不放开删除）。
   musicAnalysisModels(
     id: 'music_analysis_models',
@@ -350,6 +382,28 @@ enum AppStorageArea implements StorageArea {
     relativePath: 'tts_render',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// Linux 卡面回环服务上次用的端口 `<support>/srs_card_loopback_port`（单个状态文件，
+  /// `SrsCardLoopbackServer`，BUG-5964）：下次启动先试同一个端口，卡片模板按源（含端口）存的
+  /// `localStorage` 才留得住；丢了只是换个端口。
+  srsCardLoopbackPort(
+    id: 'srs_card_loopback_port',
+    root: StorageRootId.support,
+    relativePath: 'srs_card_loopback_port',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 复习历史捐赠待补传的附加文件 `<support>/srs_donation_pending/<donorId>-<updatedAt>.extras.json.gz`
+  /// （`srs/donation/srs_donation_flow.dart`）：附加文件上传失败时留下，下次查服务端状态补传，对不上
+  /// 服务端那份 `.revlog` 就删（补传的续传状态，归 control）。丢了只是那份捐赠缺附加文件，下次捐赠重新带上。
+  srsDonationPending(
+    id: 'srs_donation_pending',
+    root: StorageRootId.support,
+    relativePath: 'srs_donation_pending',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
   ),
 
   /// 有声书渲染队列 `<support>/tts_render_jobs.json`（单个状态文件）。
@@ -716,6 +770,18 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 更新前 / 定时还原点 `<support>/restore_points`（fushi_core `RestorePointStore`，目录名
+  /// [kRestorePointsDirName]）：还原点在主库与复习库旁边，回滚靠同盘改名换回，只能与主库
+  /// 同目录。删除 / 回滚归还原点自己的流程（保留策略自动清旧点），存储页只读
+  /// （`RestorePointsStorageOwner` 给它起名字）。
+  restorePoints(
+    id: 'restore_points',
+    root: StorageRootId.support,
+    relativePath: kRestorePointsDirName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   // ── 备份导入（覆盖 / 合并）放在主库旁边的固定名伴生文件。名字都以主库名开头，
   //    换库是同盘改名，所以它们只能与主库同目录。带时间戳 / 序号的快照
   //    （`.corrupt-bak-<戳>`、`.check-bak-<戳>.db`、复习库的 `.pre-restore-<戳>`）没有
@@ -828,6 +894,43 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 覆盖导入暂存的包内库 `<support>/fushi.db.restore-src`：备份里的主库先解到这里、迁到
+  /// 当前 schema（格式 1 的包按源设备根做 v183），迁好了才改名换进主库；换进去之前崩掉
+  /// 留下的由启动恢复清掉（第 3 批 D2-backup）。
+  restoreSourceDatabase(
+    id: 'restore_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 覆盖导入时本机旧库的回灌副本 `<support>/fushi.db.restore-local`：与
+  /// `pre-restore.bak` 同一份内容，但 `fushi-src://<来源 id>` 已换成换进来的库的来源 id；
+  /// 设备本地表、设置层、档案、内容注册表偏好、保留的设备本地偏好、词典表的回灌与启动恢复
+  /// 都只读它（`pre-restore.bak` 本体原样留作覆盖前快照）。待恢复标记在时归启动恢复，标记
+  /// 不在时是残留、由启动恢复清掉（第 3 批 D2-backup）。
+  restoreLocalLayer(
+    id: 'restore_local_layer',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-local',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 从定时还原点（zip）补回 / 替换时解出的主库副本 `<support>/fushi.db.restore-point-src`
+  /// （`restore_point_actions.dart`：用完即删；崩在中途才留得下来，下次补回前先覆盖）。
+  restorePointSourceDatabase(
+    id: 'restore_point_source_database',
+    root: StorageRootId.support,
+    relativePath: '$fushiDatabaseFileName.restore-point-src',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 覆盖导入动手前验备份库 schema 版本用的探针副本 `<support>/fushi.db.restore-probe`
   /// （只解出库文件头那一段，验完就删；崩在中途才留得下来）。
   restoreSchemaProbe(
@@ -896,6 +999,16 @@ enum AppStorageArea implements StorageArea {
     id: 'local_audio_migration_lock',
     root: StorageRootId.support,
     relativePath: 'local_audio_migration.lock',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 主库旁的开库 / 换库锁 `<support>/fushi.db.open.lock`（fushi_core `database_swap.dart`：
+  /// 每条活连接持共享锁、换库流程持排他锁，主进程与 `:popup` / `:second_screen` 共用）。
+  databaseOpenLock(
+    id: 'database_open_lock',
+    root: StorageRootId.support,
+    relativePath: kDatabaseOpenLockFileName,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),
@@ -1045,11 +1158,14 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
-  /// 用户自选的窗口图标 `<平台 support>/window_icon_custom.png`（单个文件）。
-  windowIconCustom(
-    id: 'window_icon_custom',
+  /// 窗口图标目录 `<平台 support>/window_icons`：用户自选的图标 `custom.png` 与预设图标的
+  /// 导出副本 `preset_<预设>.png`（Windows 原生 `setWindowIcon` 从文件路径解码，
+  /// `app_icon_preferences.dart`）。v182 散在平台 support 顶层（`window_icon_*.png`），由
+  /// v183 宿主步骤 `d2/layout_app` 收进来。
+  windowIcons(
+    id: 'window_icons',
     root: StorageRootId.platformSupport,
-    relativePath: 'window_icon_custom.png',
+    relativePath: 'window_icons',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
@@ -1189,6 +1305,17 @@ enum AppStorageArea implements StorageArea {
     id: 'srs_remote_media_temp',
     root: StorageRootId.temp,
     relativePath: 'srs_remote_media',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// Android WebView 拦截响应体的落盘交接 `<临时根>/fushi_webview_body`（BUG-5671）：
+  /// 大响应体写成一次性文件，原生侧打开后即删，字节不过平台通道。目录名与 vendored
+  /// `flutter_inappwebview_android` 的 `FushiResponseBody.SPILL_DIR_NAME` 一致。
+  webViewResponseBodyTemp(
+    id: 'webview_response_body_temp',
+    root: StorageRootId.temp,
+    relativePath: 'fushi_webview_body',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
   ),
@@ -1360,7 +1487,7 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
-  /// 本机截屏识字的工作目录（互联 host 的那份见 `HostSubsystemArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
+  /// 本机截屏识字的工作目录（互联 host 的那份见 `EngineStorageArea.screenOcr`） `<专属临时根>/fushi_screen_ocr`。
   localScreenOcrTemp(
     id: 'local_screen_ocr_temp',
     root: StorageRootId.scratch,
@@ -1492,67 +1619,11 @@ enum AppStorageArea implements StorageArea {
   final bool staysBehindOnDataRootMove;
 }
 
-/// 两个宿主都有、落点不同的区域在 **app** 上落在哪（声明在引擎的 [HostSubsystemArea]，
-/// 这里只给落点；服务端的落点见 fushi_server `server_paths.dart`）。
-final HostStorageLayout kAppHostAreas = HostStorageLayout(
-  (HostSubsystemArea area) => switch (area) {
-    HostSubsystemArea.interconnectSyncData => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectSyncDataDirName,
-    ),
-    HostSubsystemArea.mangaOcrJobs => const StoragePlacement(
-      StorageRootId.support,
-      'manga_ocr_jobs',
-    ),
-    HostSubsystemArea.manualTorrents => const StoragePlacement(
-      StorageRootId.documents,
-      'manual_torrents',
-    ),
-    HostSubsystemArea.dictionaryResources => const StoragePlacement(
-      StorageRootId.documents,
-      'dictionaryResources',
-    ),
-    HostSubsystemArea.dictionaryFilterCache => const StoragePlacement(
-      StorageRootId.appCache,
-      'fushidicts',
-    ),
-    // app 当 host 时互联的基目录就是 support 根本身。
-    HostSubsystemArea.interconnectTlsIdentity => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectTlsDirName,
-    ),
-    HostSubsystemArea.videoFingerprints => const StoragePlacement(
-      StorageRootId.support,
-      kInterconnectVideoFingerprintsFileName,
-    ),
-    HostSubsystemArea.screenOcr => const StoragePlacement(
-      StorageRootId.support,
-      'screen_ocr',
-    ),
-    HostSubsystemArea.graphicSubTracks => const StoragePlacement(
-      StorageRootId.temp,
-      'fushi_graphic_sub_tracks',
-    ),
-    HostSubsystemArea.contentHashCache => const StoragePlacement(
-      StorageRootId.appCache,
-      'content_hash_cache.json',
-    ),
-    // 下面两个嵌在 [AppStorageArea.animeDownloads] 里面（根下那一项归它）。
-    HostSubsystemArea.downloadSaveRoot => const StoragePlacement(
-      StorageRootId.documents,
-      'anime_downloads/content',
-    ),
-    HostSubsystemArea.torrentFastResume => const StoragePlacement(
-      StorageRootId.documents,
-      'anime_downloads/$kEmbeddedTorrentFastResumeDirName',
-    ),
-  },
-);
-
 /// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
 /// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，
-/// 登记表从这张表派生它们（[TreeImportStagingArea]）；`backup_tree_import_targets_test.dart`
-/// 钉住生产调用点传给恢复的根都在这张表里。
+/// 登记表从这张表派生它们（[TreeImportStagingArea]）。恢复的落点由备份的
+/// `BackupArchiveTree` 从区域派生（不收调用方传的根）；`backup_tree_import_targets_test.dart`
+/// 钉住这张表与它的整树替换目标一致。
 const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.epubBooks,
   EngineStorageArea.audiobooks,
@@ -1562,11 +1633,10 @@ const List<StorageArea> kTreeImportTargetAreas = <StorageArea>[
   EngineStorageArea.srsMedia,
 ];
 
-/// app 进程的区域登记表（引擎区域 + 两个宿主共有的区域在 app 上的落点 + app 区域 +
-/// 覆盖导入目标旁边的暂存目录；构造期校验唯一性与可删性约束）。
+/// app 进程的区域登记表（两个宿主共有的引擎区域 + app 区域 + 覆盖导入目标旁边的暂存
+/// 目录；构造期校验唯一性与可删性约束）。
 final StorageAreaRegistry kAppStorageAreas = StorageAreaRegistry(<StorageArea>[
   ...EngineStorageArea.values,
-  ...kAppHostAreas.areas,
   ...AppStorageArea.values,
   for (final StorageArea target in kTreeImportTargetAreas)
     ...TreeImportStagingArea.allOf(target),

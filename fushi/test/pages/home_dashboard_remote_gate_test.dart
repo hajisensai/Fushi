@@ -24,6 +24,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 首页 dashboard「显示远端条目」门控（BUG-1182 视频页同款，dashboard 此前漏修）：
 ///
@@ -113,7 +114,7 @@ void main() {
     await syncRepo.setFushiClientUrls(<FushiClientUrl>[
       const FushiClientUrl(url: 'http://127.0.0.1:9', enabled: true),
     ]);
-    await syncRepo.setFushiClientToken('dash-gate-token');
+    await syncRepo.applyManualFushiClientToken('dash-gate-token');
   });
 
   tearDown(() async {
@@ -126,6 +127,7 @@ void main() {
   /// 书侧 drift `.watch()` provider 打桩（同 home_dashboard_page_test.dart 的
   /// 隔离清单，BUG-1495：不打桩测试卸载期必留 pending timer）。
   List<Override> bookStreamOverrides() => <Override>[
+    completedEpubBookKeysOneShotOverride(),
     fushiBooksProvider.overrideWith(
       (ref, language) async => const <MediaItem>[],
     ),

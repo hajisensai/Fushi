@@ -133,6 +133,32 @@ void main() {
       });
     });
 
+    test('卷键：可插拔存储容器下与「存储在不在线」同一个卷根，其余 POSIX 取根下两级', () {
+      expect(
+        mediaVolumeKeyOf('/storage/emulated/0/Movies/a.mkv'),
+        '/storage/emulated/0',
+      );
+      expect(
+        mediaVolumeKeyOf('/storage/1A2B-3C4D/a.mkv'),
+        isNot(mediaVolumeKeyOf('/storage/emulated/0/a.mkv')),
+      );
+      expect(
+        mediaVolumeKeyOf('/run/media/me/A/x.mkv'),
+        isNot(mediaVolumeKeyOf('/run/media/me/B/x.mkv')),
+        reason: '同一用户插着的两块盘不能一处卡住两块一起熔断',
+      );
+      expect(mediaVolumeKeyOf('/home/me/videos/a.mkv'), '/home/me');
+      expect(mediaVolumeKeyOf('/run/user/1000/gvfs/a.mkv'), '/run/user');
+      // 文件直接放在容器那一层（老布局 `/media/<卷标>/x.mkv`、`/mnt/x.mkv`）：同一块盘
+      // 上的文件同一个卷键，不按单个文件分卷。
+      expect(
+        mediaVolumeKeyOf('/media/data/a.mkv'),
+        mediaVolumeKeyOf('/media/data/b.mkv'),
+      );
+      expect(mediaVolumeKeyOf('/media/data/a.mkv'), '/media/data');
+      expect(mediaVolumeKeyOf('/mnt/a.mkv'), mediaVolumeKeyOf('/mnt/b.mkv'));
+    });
+
     test('卷键：盘符 / UNC 大小写不敏感，POSIX 取根下两级', () {
       expect(mediaVolumeKeyOf(r'Z:\a\b.mkv'), mediaVolumeKeyOf('z:/c.mkv'));
       expect(
@@ -438,6 +464,12 @@ void main() {
     test('取帧器单飞：ffmpeg 在跑时并发请求只保留最新一个', () async {
       final List<double> started = <double>[];
       final List<Completer<String?>> running = <Completer<String?>>[];
+      // 取帧器在 grab 之后经若干真异步步骤才调到 extractor：按「extractor 被调到」这一事件
+      // 等，不靠让出一轮事件循环（整机满载时一轮不够）。
+      final List<Completer<void>> startedSignals = <Completer<void>>[
+        Completer<void>(),
+        Completer<void>(),
+      ];
       final OffscreenVideoFrameGrabber grabber = OffscreenVideoFrameGrabber(
         videoPath: r'C:\a.mkv',
         sourceProbe: (_) async => MediaPathPresence.present,
@@ -453,22 +485,26 @@ void main() {
               started.add(atSeconds);
               final Completer<String?> c = Completer<String?>();
               running.add(c);
+              if (started.length <= startedSignals.length) {
+                startedSignals[started.length - 1].complete();
+              }
               return c.future;
             },
       );
       addTearDown(grabber.dispose);
 
       final Future<Object?> first = grabber.grab(1000);
-      await Future<void>.delayed(Duration.zero);
+      await startedSignals[0].future;
       final Future<Object?> stale = grabber.grab(2000);
       final Future<Object?> latest = grabber.grab(3000);
+      // 在跑时不另起：让已排队的微任务 / 事件先过一轮再断言「仍只有第一个在跑」。
       await Future<void>.delayed(Duration.zero);
       expect(started, <double>[1.0], reason: '在跑时不另起 ffmpeg');
 
       running.first.complete(null);
       expect(await first, isNull);
       expect(await stale, isNull, reason: '被更新的请求顶掉');
-      await Future<void>.delayed(Duration.zero);
+      await startedSignals[1].future;
       expect(started, <double>[1.0, 3.0]);
       running.last.complete(null);
       expect(await latest, isNull);

@@ -9,8 +9,9 @@ import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
-import '../support/srs_test_storage.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+
+import '../support/srs_test_storage.dart';
 
 /// 协议测试用的确定性假引擎（与 test/srs/srs_db_store_test.dart 同一份行为）。
 class FakeFsrsEngine implements FsrsEngine {
@@ -310,6 +311,15 @@ Uint8List buildLegacyCollection({
   insertNotes(db, notes);
   db.execute('COMMIT');
 });
+
+/// 包里 fushi-ext 条目的原始 JSON（测试改写 / 断言导出内容用；导入端不再把它解成整张对象图，见 BUG-5925）。
+Map<String, Object?> fushiExtJsonOf(Uint8List pkg) {
+  final ArchiveFile? f = ZipDecoder().decodeBytes(pkg).findFile('fushi-ext');
+  if (f == null) throw StateError('no fushi-ext in package');
+  return (jsonDecode(utf8.decode(f.content as List<int>))
+          as Map<Object?, Object?>)
+      .cast<String, Object?>();
+}
 
 /// 打 zip。
 Uint8List zipOf(Map<String, List<int>> entries) {

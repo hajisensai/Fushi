@@ -348,90 +348,6 @@ void main() {
       expect(lang.body, <String, Object?>{'language': 'ja'});
     });
 
-    test('pack 系列命令', () {
-      final CtlRequestSpec status = _build('dict', 'pack', <String>[]);
-      expect(
-        (status.method, status.path),
-        ('GET', '/api/admin/dictionary-pack'),
-      );
-      final CtlRequestSpec dl = _build('dict', 'pack-download', <String>[
-        '--wait',
-      ]);
-      expect(
-        (dl.method, dl.path),
-        ('POST', '/api/admin/dictionary-pack/download'),
-      );
-      expect(dl.body, <String, Object?>{'wait': true});
-      expect(
-        _build('dict', 'pack-cancel', <String>[]).path,
-        '/api/admin/dictionary-pack/cancel',
-      );
-      // 导入：必须显式二选一 + --yes。
-      for (final List<String> bad in <List<String>>[
-        <String>['--yes'],
-        <String>['--merge', '--replace', '--yes'],
-        <String>['--merge'],
-        <String>['--merge', '--import-settings', '--yes'],
-      ]) {
-        expect(
-          () => _build('dict', 'pack-import', bad),
-          throwsA(isA<CtlUsageError>()),
-          reason: '$bad',
-        );
-      }
-      final CtlRequestSpec merge = _build('dict', 'pack-import', <String>[
-        '--merge',
-        '--category',
-        'dictionary,books',
-        '--yes',
-      ]);
-      expect(merge.path, '/api/admin/dictionary-pack/import');
-      expect(merge.body, <String, Object?>{
-        'confirm': true,
-        'mode': 'merge',
-        'categories': <String>['dictionary', 'books'],
-      });
-      expect(
-        _build('dict', 'pack-import', <String>[
-          '--replace',
-          '--import-settings',
-          '--yes',
-        ]).body,
-        <String, Object?>{
-          'confirm': true,
-          'mode': 'replace',
-          'importSettings': true,
-        },
-      );
-      expect(
-        () => _build('dict', 'pack-discard', <String>[]),
-        throwsA(isA<CtlUsageError>()),
-      );
-      final CtlRequestSpec discard = _build('dict', 'pack-discard', <String>[
-        '--yes',
-      ]);
-      expect(
-        (discard.method, discard.path),
-        ('DELETE', '/api/admin/dictionary-pack'),
-      );
-      expect(discard.query, <String, String>{'confirm': 'true'});
-    });
-
-    test('pack 渲染', () {
-      final String Function(Object?) render = _spec('dict', 'pack').render!;
-      final String text = render(<String, Object?>{
-        'stage': 'paused',
-        'progress': 0.34,
-        'receivedBytes': 3 * 1024 * 1024 * 1024,
-        'error': 'boom',
-      });
-      expect(text, allOf(contains('已暂停'), contains('34%'), contains('boom')));
-      expect(
-        render(<String, Object?>{'stage': 'downloaded', 'progress': 0}),
-        contains('pack-import'),
-      );
-    });
-
     test('install / job 渲染', () {
       final String Function(Object?) render = _spec('dict', 'install').render!;
       final String text = render(<String, Object?>{
@@ -464,6 +380,28 @@ void main() {
   });
 
   group('anki', () {
+    test('status 按生效值说明制卡去向（#4911）', () {
+      final String Function(Object?) render = _spec('anki', 'status').render!;
+      Map<String, Object?> data({required bool forwards, required bool on}) =>
+          <String, Object?>{
+            'backend': 'ankiConnect',
+            'mineToServer': forwards,
+            'mineToServerSwitch': on,
+          };
+      expect(render(data(forwards: true, on: true)), contains('（制卡转发到互联主机）'));
+      expect(
+        render(data(forwards: false, on: true)),
+        allOf(contains('制卡留在本机'), isNot(contains('制卡转发到互联主机'))),
+      );
+      final String local = render(data(forwards: false, on: false));
+      expect(local, isNot(contains('互联')));
+      // 旧版 app 不带 mineToServerSwitch：照旧只看 mineToServer。
+      expect(
+        render(<String, Object?>{'backend': 'ankiConnect'}),
+        isNot(contains('互联')),
+      );
+    });
+
     test('status / decks / models / sync', () {
       final CtlRequestSpec status = _build('anki', 'status', <String>[]);
       expect(

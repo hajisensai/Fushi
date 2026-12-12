@@ -3,20 +3,23 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase, StatCalendar;
+import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart'
+    show SrsDbStore, kSrsLearnAhead;
+import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 
 import 'package:fushi/src/pages/implementations/stat_summary.dart'
     show computeWeekOverWeekPercent;
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/platform/widget_progress.dart';
-import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnit, StudyGoalUnitChoice, studyGoalUnitFor;
+import 'package:fushi_platform/fushi_channels.dart';
 
 export 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, StudyGoalId, StudyGoalPeriod;
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 
 /// 快照契约版本（见 docs/agent/android-widgets.md）。
 const int kWidgetSnapshotVersion = 2;
@@ -94,6 +97,7 @@ const List<String> kWidgetLabelKeys = <String>[
   'allCaughtUp',
   'srsSetup',
   'ankiPermission',
+  'srsEtaHint',
   // 词汇 / 目标 / 快捷入口
   'vocabTitle',
   'nextWord',
@@ -149,6 +153,24 @@ const List<String> kWidgetLabelKeys = <String>[
   // 「继续」里的游戏卡（隐私开关打开时代替标题）/ 16 周热力图标题
   'kind_game',
   'recentHeatmapDays',
+  // Android 小组件设置页（WidgetConfigActivity，纯 View）：跟随 app 语言；没有快照时用
+  // 原生 strings.xml 的英文兜底。
+  'configTitle',
+  'configTheme',
+  'configThemeSystem',
+  'configThemeLight',
+  'configThemeDark',
+  'configPrivacy',
+  'configPrivacyFollow',
+  'configPrivacyShow',
+  'configPrivacyHide',
+  'configVocabSource',
+  'configVocabAll',
+  'configVocabMined',
+  'configVocabFavorite',
+  'configProfile',
+  'configProfileFollow',
+  'configSave',
 ];
 
 /// 小组件上所有文案（已按 app 内语言本地化）。键集合见 [kWidgetLabelKeys]；
@@ -260,91 +282,121 @@ class WidgetImmersionInput {
   }
 }
 
-/// 复习到期预排的一个节点：从 [at]（epoch 毫秒）起待复习数是 [due]。
-typedef WidgetSrsDueStep = ({int at, int due});
+/// 复习到期预排的一个节点：从 [at]（epoch 毫秒）起待复习数是 [due]，做完它们的期望用时是 [etaMs]（0 = 不估算）。
+typedef WidgetSrsDueStep = ({int at, int due, int etaMs});
 
-/// 不打开 app 时待复习数怎么变（纯函数，给 `srs.timeline` 用）：
+/// 「做完还要多久」的两种写法（调用方按 i18n 排好）：1×1 / 锁屏圆形用 [short]（"12m"），别处用 [long]（"~12 min"）。
+typedef WidgetEtaText = ({String short, String long});
+
+/// 下一个 SRS 日开始那一刻的待复习数 [due] 与做完它们的期望用时 [etaMs]（0 = 不估算）。取自内核按那一刻排队
+/// 算的牌组汇总（[SrsDbStore.deckSummariesAt]，与首页复习条同一口径的顶层行之和）：含那天的每日上限与子树截断、
+/// 重新放出的新卡额度、今天没做完的积压，以及那一刻已进入提前窗口的学习卡。
+typedef WidgetSrsDayStart = ({int due, int etaMs});
+
+/// 「现在」之后第一个 SRS 日的开始时刻：store 的日界（[SrsDayContext.dayStartMs]，可配翻日时刻，落在整分钟上），
+/// 只取决于那一天本身、不随采集时刻漂移。超出 [horizon] 时为 null。
+int? widgetSrsNextDayStart(
+  SrsDayContext day,
+  int nowMs, {
+  Duration horizon = kWidgetSrsTimelineHorizon,
+}) {
+  final int at = day.dayStartMs(day.dayIndexOf(nowMs) + 1);
+  return at > nowMs && at <= nowMs + horizon.inMilliseconds ? at : null;
+}
+
+/// 不打开 app 时待复习数怎么变（纯函数，给 `srs.timeline` 用）。每个节点的数 = 那一刻打开牌组列表会看到的数：
 ///
 /// - 第一项 = 现在，[dueNow] 原样（与首页复习条同一份牌组汇总，含每日上限）。
-/// - 学习中 / 重学卡按各自精确到毫秒的 `dueAt` 陆续到期，逐张加上。
-/// - 跨过 SRS 日边界（[dayIndexOf] 换日的那一刻，二分到分钟）时再加上新一天到期的
-///   复习卡 [reviewsDueNextDay]——日边界按 store 的口径（可配重置时刻），不假设零点。
+/// - 学习中 / 重学卡在**进入提前窗口**的那一刻（`dueAt` − [learnAhead]，与内核计数的学习数同一判据，
+///   [kSrsLearnAhead]）逐张加上；此刻已在窗口里的已经算在 [dueNow] 里，不再加。
+/// - 到了下一个 SRS 日的开始 [nextDayAt]（[widgetSrsNextDayStart]），数换成内核按那一刻算的 [nextDay]；之后进入
+///   窗口的学习卡照样逐张加在它上面（那一刻已进窗口的已含在 [nextDay] 里）。[nextDayAt] 给了而 [nextDay] 为 null
+///   = 那一刻的数不知道（RWKV 还没准备好 / 读失败）：只排到日边界之前，不拿今天的数顶。
 ///
-/// 节点只在计数变化时产生，同一分钟到期的合成一个；超过 [maxSteps] 个时合并到整点，
-/// 仍超出就截断（日边界那一点总保留）。到期时刻都向上取整：小组件宁可晚一分钟显示，
-/// 不提前显示还没到期的卡。
+/// 节点只在计数变化时产生，同一分钟进入的合成一个；超过 [maxSteps] 个时合并到整点，仍超出就截断（日边界那一点
+/// 总保留）。学习卡的时刻都向上取整：小组件宁可晚一分钟显示，不提前显示还没到的卡；日边界本身就在整分钟上。
+///
+/// 期望用时跟着计数走：现在是 [etaNowMs]，日边界是 `nextDay.etaMs`，此后每张进入窗口的学习卡加 [learnStepMs]
+/// （整体的每卡用时 `SrsDueCosts.all`：进入计数的学习卡不知道在哪个牌组）。[learnStepMs] 为 null = 不估算，
+/// 各节点的 `etaMs` 都是 0。
 List<WidgetSrsDueStep> buildWidgetSrsDueTimeline({
   required int nowMs,
   required int dueNow,
   required Iterable<int> learningDueAts,
-  required int Function(int ms) dayIndexOf,
-  required int reviewsDueNextDay,
+  int? nextDayAt,
+  WidgetSrsDayStart? nextDay,
+  int etaNowMs = 0,
+  int? learnStepMs,
+  Duration learnAhead = kSrsLearnAhead,
   Duration horizon = kWidgetSrsTimelineHorizon,
   int maxSteps = kWidgetSrsTimelineMaxSteps,
 }) {
   final int end = nowMs + horizon.inMilliseconds;
-  final int? boundary = _nextSrsDayBoundary(nowMs, end, dayIndexOf);
-  final List<int> ripening = <int>[
-    for (final int at in learningDueAts)
-      if (at > nowMs && at <= end) at,
+  final int? boundary =
+      nextDayAt != null && nextDayAt > nowMs && nextDayAt <= end
+      ? nextDayAt
+      : null;
+  final WidgetSrsDayStart? dayStart = boundary == null ? null : nextDay;
+  // 日边界之后的数不知道时，只排到边界之前。
+  final int until = boundary != null && dayStart == null ? boundary - 1 : end;
+  final int ahead = learnAhead.inMilliseconds;
+  final List<int> entering = <int>[
+    for (final int dueAt in learningDueAts)
+      if (dueAt - ahead > nowMs && dueAt - ahead <= until) dueAt - ahead,
   ]..sort();
 
   int roundUp(int at, int unit) => ((at + unit - 1) ~/ unit) * unit;
   List<int> stepTimes(int unit) {
     final Set<int> times = <int>{
-      for (final int at in ripening) roundUp(at, unit),
+      for (final int at in entering) roundUp(at, unit),
     };
-    if (boundary != null) times.add(boundary);
-    return times.toList()..sort();
+    if (dayStart != null) times.add(boundary!);
+    return <int>[
+      for (final int t in times)
+        if (t <= until || dayStart != null) t,
+    ]..sort();
   }
 
   List<int> times = stepTimes(60 * 1000);
   if (times.length > maxSteps) times = stepTimes(3600 * 1000);
   if (times.length > maxSteps) {
     times = times.take(maxSteps).toList();
-    if (boundary != null && !times.contains(boundary)) {
-      times = <int>[...times.take(maxSteps - 1), boundary]..sort();
+    if (dayStart != null && !times.contains(boundary)) {
+      times = <int>[...times.take(maxSteps - 1), boundary!]..sort();
     }
   }
 
+  final bool estimate = learnStepMs != null;
+  final int learnMs = estimate ? _nonNegative(learnStepMs) : 0;
   final int base = _nonNegative(dueNow);
-  final int nextDay = _nonNegative(reviewsDueNextDay);
-  final List<WidgetSrsDueStep> out = <WidgetSrsDueStep>[(at: nowMs, due: base)];
-  int ripeIndex = 0;
+  final int etaBase = estimate ? _nonNegative(etaNowMs) : 0;
+  // 日边界那一刻已进窗口的学习卡含在 nextDay 里。
+  final int enteredByBoundary = dayStart == null
+      ? 0
+      : entering.where((int at) => at <= boundary!).length;
+  final List<WidgetSrsDueStep> out = <WidgetSrsDueStep>[
+    (at: nowMs, due: base, etaMs: etaBase),
+  ];
+  int entered = 0;
   for (final int t in times) {
     if (t <= nowMs) continue;
-    while (ripeIndex < ripening.length && ripening[ripeIndex] <= t) {
-      ripeIndex++;
+    while (entered < entering.length && entering[entered] <= t) {
+      entered++;
     }
-    final bool pastBoundary = boundary != null && t >= boundary;
-    final int due = base + ripeIndex + (pastBoundary ? nextDay : 0);
-    if (due != out.last.due) out.add((at: t, due: due));
+    final ({int due, int etaMs}) step = dayStart != null && t >= boundary!
+        ? (
+            due: _nonNegative(dayStart.due) + entered - enteredByBoundary,
+            etaMs: estimate
+                ? _nonNegative(dayStart.etaMs) +
+                      (entered - enteredByBoundary) * learnMs
+                : 0,
+          )
+        : (due: base + entered, etaMs: etaBase + entered * learnMs);
+    if (step.due != out.last.due) {
+      out.add((at: t, due: step.due, etaMs: step.etaMs));
+    }
   }
   return out;
-}
-
-/// (from, to] 之后第一个 [dayIndexOf] 比 from 大的**整分钟**时刻；区间内不换日为 null。
-///
-/// 只在整分钟网格（epoch 分钟）上二分，所以结果只取决于真实换日点本身——真实换日
-/// 点向上取整到分钟（与学习步的 roundUp 同一口径），不随 [from] 漂移。否则每次采集
-/// 的 nowMs 不同，`srs.timeline` 就会不同，快照签名去重随之失效。
-int? _nextSrsDayBoundary(int from, int to, int Function(int ms) dayIndexOf) {
-  final int today = dayIndexOf(from);
-  if (dayIndexOf(to) <= today) return null;
-  const int minute = 60 * 1000;
-  // 不变量：dayIndexOf(lo * minute) <= today < dayIndexOf(hi * minute)。
-  // lo * minute <= from（向下取整），hi * minute >= to（向上取整）。
-  int lo = from ~/ minute;
-  int hi = (to + minute - 1) ~/ minute;
-  while (hi - lo > 1) {
-    final int mid = lo + (hi - lo) ~/ 2;
-    if (dayIndexOf(mid * minute) > today) {
-      hi = mid;
-    } else {
-      lo = mid;
-    }
-  }
-  return hi * minute;
 }
 
 /// 热力图一格的档位（0…4）：没学 0；学了但没计时（只有字数 / 页数）1；
@@ -362,6 +414,7 @@ int widgetHeatLevel(int ms, {bool active = false}) {
 /// 学习目标记录 + 算分子要的预聚合数据（纯数据；装配在 `study_goals.dart`）。
 class WidgetGoalsInput {
   const WidgetGoalsInput({
+    required this.calendar,
     this.goals = const <StudyGoal>[],
     this.languageImmersion = const <String, WidgetImmersionInput>{},
     this.minedByDay = const <String, int>{},
@@ -370,6 +423,11 @@ class WidgetGoalsInput {
     this.formatWords,
     this.compactOf,
   });
+
+  /// 这些目标所属配置的统计历法：周 / 月目标的窗口、本周逐日柱与热力图的周起始日
+  /// 都按它（拍板 design-widget-profile-stat-window：钉到非激活配置的小组件按那份
+  /// 配置自己的周与日界算）。
+  final StatCalendar calendar;
 
   /// 目标记录，按用户列表顺序。
   final List<StudyGoal> goals;
@@ -407,22 +465,30 @@ class WidgetGoalsInput {
   }
 }
 
-/// 复习卡片去向（`SrsMiningTarget` + 模块开关的合成结果）。
+/// 小组件的复习数来自哪里：制卡目标（`MiningDestination.reviewsInFushi`）的投影，只有两种——
+/// 复习模块关着时制卡恒发 Anki，所以「模块关、挖词目标仍是复习」也是 [anki]（以前的 `none`
+/// 设置引导态在 Dart 侧到不了，已删；原生侧只为没带 provider 的 v1 旧快照保留兜底）。
 enum WidgetSrsProvider {
   fushi,
-  anki,
-  none;
+  anki;
 
   String get wire => name;
 }
 
-/// 复习输入。**只有 [WidgetSrsProvider.fushi] 的计数字段会进快照**：anki / none
+/// [destination] 下小组件读哪边的复习数：复习在 Fushi 复习里（[MiningDestination.reviewsInFushi]，
+/// 转发给已配对设备时沿用本机挖词目标——复习经同步回到本机）→ [WidgetSrsProvider.fushi]。
+WidgetSrsProvider widgetSrsProviderFor(MiningDestination destination) =>
+    destination.reviewsInFushi
+    ? WidgetSrsProvider.fushi
+    : WidgetSrsProvider.anki;
+
+/// 复习输入。**只有 [WidgetSrsProvider.fushi] 的计数字段会进快照**：anki
 /// 时即使调用方误传了数字也被丢弃，两个 provider 的数永不混。
 class WidgetSrsInput {
   const WidgetSrsInput({
-    this.provider = WidgetSrsProvider.none,
+    required this.provider,
     this.label = '',
-    this.ankiPackage = 'com.ichi2.anki',
+    this.ankiPackage = '',
     this.newCount = 0,
     this.learnCount = 0,
     this.reviewCount = 0,
@@ -432,12 +498,15 @@ class WidgetSrsInput {
     this.streakLongest = 0,
     this.reviewsByDay = const <int>[],
     this.timeline = const <WidgetSrsDueStep>[],
+    this.etaMs,
   });
 
   final WidgetSrsProvider provider;
 
-  /// provider 的展示名（"Fushi SRS" / "AnkiDroid"），none 传空。
+  /// provider 的展示名（"Fushi SRS" / "AnkiDroid"）。
   final String label;
+
+  /// 要查的 AnkiDroid 类应用包名；空 = 让 native 按「Anki 应用」设置当场解析（默认）。
   final String ankiPackage;
   final int newCount;
   final int learnCount;
@@ -453,6 +522,41 @@ class WidgetSrsInput {
   /// 待复习数的预排（[buildWidgetSrsDueTimeline]）；空 = 不会自己变。快照里只留晚于
   /// 生成时刻、且与前一个计数不同的点（「现在」就是 `srs.due`）。
   final List<WidgetSrsDueStep> timeline;
+
+  /// 此刻的待复习卡做完的期望用时（毫秒）；null = 不估算（设置关了 / 内核没给每卡用时），这时 [timeline] 各节点的
+  /// `etaMs` 也不用。
+  final int? etaMs;
+}
+
+/// 一个**非激活**配置（Profile）在小组件里的输入：随配置走的只有目标与复习去向，书架 /
+/// 统计 / 词汇 / 下载 / 正在播放是同一个库的事实，全配置共用一份（不进这里）。
+///
+/// 快照的 `profiles` 列出全部配置（含激活配置，激活配置不带 `blocks`、读顶层）；非激活配置的
+/// `blocks` 由与顶层同一个函数（`buildWidgetSnapshot` 内的 `profileBlocks`）按这里的输入算出，
+/// 原生侧按小组件实例选的配置 id 把 `blocks` 盖到顶层上（与 `rollover` 同一种整块替换）。
+class WidgetProfileInput {
+  const WidgetProfileInput({
+    required this.id,
+    required this.name,
+    required this.day,
+    required this.goals,
+    required this.srs,
+    this.nextDayAt,
+  });
+
+  /// `profiles` 表的 id（小组件实例存的就是它；改名不影响）。
+  final int id;
+  final String name;
+
+  /// 这份配置的「今天」（按它自己的日界，[WidgetGoalsInput.calendar]）：与激活配置的日界
+  /// 不同时，两边的今天在重置整点之间会差一天。
+  final String day;
+
+  /// 这份配置下一个统计日边界的时刻（epoch ms，按它自己的日界）；null = 不出 `rollover`。
+  final int? nextDayAt;
+
+  final WidgetGoalsInput goals;
+  final WidgetSrsInput srs;
 }
 
 /// 每日词汇的原始输入（释义是未清洗的 HTML / 文本）。
@@ -681,11 +785,15 @@ String widgetPlainText(String raw, {int maxChars = kWidgetDefinitionMaxChars}) {
 /// - 关掉的模块：对应媒体先出局，再取「继续」与书架。「继续」= 按
 ///   [WidgetMediaInput.recentAt] 倒序第一条；书架 = 前 [kWidgetShelfLimit] 条。
 /// - 沉浸四类固定顺序；`today.goal*` / `goals` 只含用户设了目标（> 0）的项。
-/// - 复习：provider 为 anki / none 时**不带任何 Fushi 计数**（含 `timeline`）。
+/// - 复习：provider 为 anki 时**不带任何 Fushi 计数**（含 `timeline`）。
 /// - 零点切换：[nextDayAt]（下一个统计日边界，epoch 毫秒）给了且晚于 [generatedAt]
 ///   时带 `rollover`：同一批按天计算的块（`today` / `goals` / `week` / `month` /
 ///   `streak` / `heatmap`）按**下一个统计日**再算一遍，原生侧过了 `rollover.at` 就整块
 ///   换上，不开 app 也会在零点清零今日、按规则延续或中断连续天数。
+/// - 多配置：顶层是激活配置（[activeProfileId] / [profileName]）。`profiles` 列出全部配置，
+///   [otherProfiles] 各带一份 `blocks`（随配置走的 `today` / `goals` / `week` / `month` /
+///   `streak` / `heatmap` / `srs` / `rollover`，与顶层同一个函数算）；选了某个配置的小组件
+///   实例由原生侧把它的 `blocks` 整块盖到顶层上，再照常解 `rollover`。单配置时 `profiles` 为空。
 /// - 数据缺失（空输入）= 全 0 / 空数组 / `deltaPct: null`，不抛。
 /// - [formatTime] / [formatChars] / [formatCount] / [formatAge] / [weekdayLabel]
 ///   由调用方注入（走 i18n），这里不依赖 slang。
@@ -705,6 +813,7 @@ Map<String, Object?> buildWidgetSnapshot({
   required String Function(int epochMs) formatAge,
   required String Function(String dateKey) weekdayLabel,
   String Function(int ms)? formatTimeLeft,
+  WidgetEtaText Function(int etaMs)? formatEta,
   WidgetDownloadsInput downloads = const WidgetDownloadsInput(),
   WidgetOnDeckInput onDeck = const WidgetOnDeckInput(),
   Map<WidgetImmersionCategory, String> categoryLabels =
@@ -712,6 +821,8 @@ Map<String, Object?> buildWidgetSnapshot({
   WidgetNowPlayingInput? nowPlaying,
   String profileName = '',
   bool multiProfile = false,
+  int? activeProfileId,
+  List<WidgetProfileInput> otherProfiles = const <WidgetProfileInput>[],
   bool hideTitles = false,
   bool hideDefinitions = false,
   bool hideProfile = false,
@@ -732,58 +843,116 @@ Map<String, Object?> buildWidgetSnapshot({
       _mediaJson(visible[i], formatAge, formatTimeLeft),
   ];
 
-  final bool fushi = srs.provider == WidgetSrsProvider.fushi;
-  final List<int> reviewsMonth = _fitTo<int>(
-    <int>[for (final int r in srs.reviewsByDay) _nonNegative(r)],
-    kWidgetMonthDays,
-    0,
-  );
-  final int reviewedToday = fushi ? _nonNegative(srs.reviewedToday) : 0;
-  final int due = fushi
-      ? _nonNegative(srs.newCount) +
-            _nonNegative(srs.learnCount) +
-            _nonNegative(srs.reviewCount)
-      : 0;
+  // 随配置走的块：[_dayBlocks] 的 `today` / `goals` / `week` / `month` / `streak` /
+  // `heatmap`，加 `srs` 与 `rollover`。顶层（激活配置）与 `profiles[].blocks`（其他配置）
+  // 都由这一个函数按各自的目标 / 复习输入算出，原生侧整块替换即可。
+  Map<String, Object?> profileBlocks(
+    WidgetGoalsInput goals,
+    WidgetSrsInput srs, {
+    required String day,
+    required int? nextDayAt,
+  }) {
+    final bool fushi = srs.provider == WidgetSrsProvider.fushi;
+    final List<int> reviewsMonth = _fitTo<int>(
+      <int>[for (final int r in srs.reviewsByDay) _nonNegative(r)],
+      kWidgetMonthDays,
+      0,
+    );
+    final int reviewedToday = fushi ? _nonNegative(srs.reviewedToday) : 0;
+    // 估算只给 Fushi 复习（AnkiDroid 的公开接口没有作答历史）；设置关了 / 内核没给每卡用时 = null。
+    final WidgetEtaText Function(int etaMs)? eta = fushi && srs.etaMs != null
+        ? formatEta
+        : null;
+    final int due = fushi
+        ? _nonNegative(srs.newCount) +
+              _nonNegative(srs.learnCount) +
+              _nonNegative(srs.reviewCount)
+        : 0;
 
-  Map<String, Object?> dayBlocks({
-    required String key,
-    required WidgetGoalsInput dayGoals,
-    required List<int> dayReviews,
-    required int dayReviewed,
-    required int srsStreakCurrent,
-  }) => _dayBlocks(
-    day: key,
-    immersion: immersion,
-    goals: dayGoals,
-    fushi: fushi,
-    reviewsMonth: dayReviews,
-    reviewedToday: dayReviewed,
-    srsStreakCurrent: srsStreakCurrent,
-    srsStreakLongest: _nonNegative(srs.streakLongest),
-    categoryLabels: categoryLabels,
-    formatTime: formatTime,
-    formatChars: formatChars,
-    formatCount: formatCount,
-    weekdayLabel: weekdayLabel,
-  );
+    Map<String, Object?> dayBlocks({
+      required String key,
+      required WidgetGoalsInput dayGoals,
+      required List<int> dayReviews,
+      required int dayReviewed,
+      required int srsStreakCurrent,
+    }) => _dayBlocks(
+      day: key,
+      immersion: immersion,
+      goals: dayGoals,
+      fushi: fushi,
+      reviewsMonth: dayReviews,
+      reviewedToday: dayReviewed,
+      srsStreakCurrent: srsStreakCurrent,
+      srsStreakLongest: _nonNegative(srs.streakLongest),
+      categoryLabels: categoryLabels,
+      formatTime: formatTime,
+      formatChars: formatChars,
+      formatCount: formatCount,
+      weekdayLabel: weekdayLabel,
+    );
 
-  final Map<String, Object?> todayBlocks = dayBlocks(
-    key: day,
-    dayGoals: goals,
-    dayReviews: reviewsMonth,
-    dayReviewed: reviewedToday,
-    srsStreakCurrent: _nonNegative(srs.streakCurrent),
-  );
-  final int? rolloverAt = nextDayAt != null && nextDayAt > generatedAt
-      ? nextDayAt
-      : null;
-  final String nextDay = FushiDatabase.statDateKeyPlusDays(day, 1);
+    final Map<String, Object?> todayBlocks = dayBlocks(
+      key: day,
+      dayGoals: goals,
+      dayReviews: reviewsMonth,
+      dayReviewed: reviewedToday,
+      srsStreakCurrent: _nonNegative(srs.streakCurrent),
+    );
+    final int? rolloverAt = nextDayAt != null && nextDayAt > generatedAt
+        ? nextDayAt
+        : null;
+    final String nextDay = FushiDatabase.statDateKeyPlusDays(day, 1);
+
+    return <String, Object?>{
+      ...todayBlocks,
+      'srs': <String, Object?>{
+        'provider': srs.provider.wire,
+        'label': srs.label,
+        'enabled': fushi,
+        'due': due,
+        if (fushi) ...<String, Object?>{
+          'new': _nonNegative(srs.newCount),
+          'learn': _nonNegative(srs.learnCount),
+          'review': _nonNegative(srs.reviewCount),
+          'reviewedToday': reviewedToday,
+          'dueTomorrow': _nonNegative(srs.dueTomorrow),
+          ..._srsEtaJson(due, srs.etaMs ?? 0, eta),
+          'timeline': _srsTimelineJson(srs.timeline, generatedAt, due, eta),
+        },
+        if (srs.provider == WidgetSrsProvider.anki)
+          'ankiPackage': srs.ankiPackage,
+      },
+      'rollover': rolloverAt == null
+          ? null
+          : <String, Object?>{
+              'at': rolloverAt,
+              'day': nextDay,
+              // 新的一天：今日 / 本周 / 本月 / 热力图按下一个统计日重算（今天的数据自然
+              // 落到「昨天」那格）；制卡 / 复习按日表自然落到「昨天」（每日目标清零，
+              // 周 / 月目标照算），复习连续天数今天没复习就中断（复习有自己的日界，
+              // 这里只是零点前后的近似，app 一开就会重算）。
+              ...dayBlocks(
+                key: nextDay,
+                dayGoals: goals,
+                dayReviews: <int>[...reviewsMonth.skip(1), 0],
+                dayReviewed: 0,
+                srsStreakCurrent: reviewedToday > 0
+                    ? _nonNegative(srs.streakCurrent)
+                    : 0,
+              ),
+            },
+    };
+  }
 
   return <String, Object?>{
     'v': kWidgetSnapshotVersion,
     'day': day,
     'generatedAt': generatedAt,
-    'profile': <String, Object?>{'name': profileName, 'multi': multiProfile},
+    'profile': <String, Object?>{
+      'id': activeProfileId,
+      'name': profileName,
+      'multi': multiProfile,
+    },
     'privacy': <String, bool>{
       'hideTitles': hideTitles,
       'hideDefinitions': hideDefinitions,
@@ -793,58 +962,54 @@ Map<String, Object?> buildWidgetSnapshot({
     'modules': modules.toJson(),
     'continue': shelf.isEmpty ? null : shelf.first,
     'shelf': shelf,
-    ...todayBlocks,
-    'srs': <String, Object?>{
-      'provider': srs.provider.wire,
-      'label': srs.label,
-      'enabled': fushi,
-      'due': due,
-      if (fushi) ...<String, Object?>{
-        'new': _nonNegative(srs.newCount),
-        'learn': _nonNegative(srs.learnCount),
-        'review': _nonNegative(srs.reviewCount),
-        'reviewedToday': reviewedToday,
-        'dueTomorrow': _nonNegative(srs.dueTomorrow),
-        'timeline': _srsTimelineJson(srs.timeline, generatedAt, due),
-      },
-      if (srs.provider == WidgetSrsProvider.anki)
-        'ankiPackage': srs.ankiPackage,
-    },
+    ...profileBlocks(goals, srs, day: day, nextDayAt: nextDayAt),
     'vocab': _vocabJson(vocab),
     'nowPlaying': buildWidgetNowPlaying(nowPlaying, modules),
     'downloads': buildWidgetDownloadsJson(downloads),
     'onDeck': buildWidgetOnDeckJson(onDeck, formatAge: formatAge),
-    'rollover': rolloverAt == null
-        ? null
-        : <String, Object?>{
-            'at': rolloverAt,
-            'day': nextDay,
-            // 新的一天：今日 / 本周 / 本月 / 热力图按下一个统计日重算（今天的数据自然
-            // 落到「昨天」那格）；制卡 / 复习按日表自然落到「昨天」（每日目标清零，
-            // 周 / 月目标照算），复习连续天数今天没复习就中断（复习有自己的日界，
-            // 这里只是零点前后的近似，app 一开就会重算）。
-            ...dayBlocks(
-              key: nextDay,
-              dayGoals: goals,
-              dayReviews: <int>[...reviewsMonth.skip(1), 0],
-              dayReviewed: 0,
-              srsStreakCurrent: reviewedToday > 0
-                  ? _nonNegative(srs.streakCurrent)
-                  : 0,
-            ),
-          },
+    // 多配置时列出全部配置（小组件设置里的「配置」选项）：激活配置在前、不带 `blocks`
+    // （= 顶层），其余配置带各自的 `blocks`。单配置不写，原生侧没有可选项。
+    'profiles': !multiProfile || activeProfileId == null
+        ? const <Map<String, Object?>>[]
+        : <Map<String, Object?>>[
+            <String, Object?>{'id': activeProfileId, 'name': profileName},
+            for (final WidgetProfileInput p in otherProfiles)
+              if (p.id != activeProfileId)
+                <String, Object?>{
+                  'id': p.id,
+                  'name': p.name,
+                  'blocks': profileBlocks(
+                    p.goals,
+                    p.srs,
+                    day: p.day,
+                    nextDayAt: p.nextDayAt,
+                  ),
+                },
+          ],
   };
+}
+
+/// 「做完还要多久」的两个字段（`etaShort` / `etaLong`，排好的文案）：没有待复习卡、不估算（[eta] 为 null）时不带。
+Map<String, Object?> _srsEtaJson(
+  int due,
+  int etaMs,
+  WidgetEtaText Function(int etaMs)? eta,
+) {
+  if (eta == null || due <= 0) return const <String, Object?>{};
+  final WidgetEtaText text = eta(_nonNegative(etaMs));
+  return <String, Object?>{'etaShort': text.short, 'etaLong': text.long};
 }
 
 /// `srs.timeline`：只留晚于生成时刻、与前一个计数不同的变化点（「现在」= `srs.due`，
 /// 不进数组）。不带生成时刻：否则每次采集签名都变，发布器去重失效。原生侧取
-/// `at <= now` 的最后一点，一点都没过就显示 `srs.due`。
-List<Map<String, int>> _srsTimelineJson(
+/// `at <= now` 的最后一点，一点都没过就显示 `srs.due`（期望用时同样跟着这一点取）。
+List<Map<String, Object?>> _srsTimelineJson(
   List<WidgetSrsDueStep> steps,
   int generatedAt,
   int due,
+  WidgetEtaText Function(int etaMs)? eta,
 ) {
-  final List<Map<String, int>> out = <Map<String, int>>[];
+  final List<Map<String, Object?>> out = <Map<String, Object?>>[];
   int last = due;
   final List<WidgetSrsDueStep> later = <WidgetSrsDueStep>[
     for (final WidgetSrsDueStep s in steps)
@@ -854,7 +1019,11 @@ List<Map<String, int>> _srsTimelineJson(
     final int value = _nonNegative(s.due);
     if (value == last) continue;
     last = value;
-    out.add(<String, int>{'at': s.at, 'due': value});
+    out.add(<String, Object?>{
+      'at': s.at,
+      'due': value,
+      ..._srsEtaJson(value, s.etaMs, eta),
+    });
   }
   return out;
 }
@@ -993,7 +1162,7 @@ Map<String, Object?> _dayBlocks({
       'time': formatTime(monthMs),
       'activeDays': monthKeys.where(activeOn).length,
       'firstWeekday': _isoWeekday(monthKeys.first),
-      'weekStart': StatWindow.weekStartDay,
+      'weekStart': goals.calendar.weekStartDay,
     },
     'streak': <String, Object?>{
       'current': currentStreak,
@@ -1008,7 +1177,7 @@ Map<String, Object?> _dayBlocks({
           widgetHeatLevel(immersion.msOf(k), active: activeOn(k)),
       ],
       'firstWeekday': _isoWeekday(heatKeys.first),
-      'weekStart': StatWindow.weekStartDay,
+      'weekStart': goals.calendar.weekStartDay,
       'time': formatTime(sumMs(heatKeys)),
       'activeDays': heatKeys.where(activeOn).length,
     },
@@ -1057,7 +1226,7 @@ class StudyGoalProgress {
   /// 周 / 月目标从今天（含）到周期末还剩几个生效日（今天不生效则不算今天）。每日为 0。
   final int periodDaysLeft;
 
-  /// 周 / 月目标「本周」的逐日数据（本周起始日起 7 格，见 [StatWindow.weekStartOf]）：
+  /// 周 / 月目标「本周」的逐日数据（本周起始日起 7 格，见 [StatCalendar.weekStartOf]）：
   /// 首页「今日」格的柱条。每日目标为空。
   final List<StudyGoalDay> days;
 
@@ -1263,10 +1432,17 @@ T? _firstWhereOrNull<T>(Iterable<T> items, bool Function(T item) test) {
 }
 
 /// [byDay] 在 [period] 包含 [day] 的窗口里的合计（负数按 0）。
-int _sumWindow(Map<String, int> byDay, StudyGoalPeriod period, String day) {
+int _sumWindow(
+  Map<String, int> byDay,
+  StudyGoalPeriod period,
+  String day,
+  StatCalendar calendar,
+) {
   int total = 0;
   byDay.forEach((String k, int v) {
-    if (studyGoalWindowContains(period, day, k)) total += _nonNegative(v);
+    if (studyGoalWindowContains(period, day, k, calendar: calendar)) {
+      total += _nonNegative(v);
+    }
   });
   return total;
 }
@@ -1285,7 +1461,12 @@ int studyGoalNumerator({
   int sumMs([WidgetImmersionCategory? category]) {
     int total = 0;
     for (final String k in source.msByDay.keys) {
-      if (studyGoalWindowContains(goal.period, day, k)) {
+      if (studyGoalWindowContains(
+        goal.period,
+        day,
+        k,
+        calendar: goals.calendar,
+      )) {
         total += source.msOf(k, category);
       }
     }
@@ -1297,12 +1478,23 @@ int studyGoalNumerator({
     StudyGoalId.reading => sumMs(WidgetImmersionCategory.reading),
     StudyGoalId.listening => sumMs(WidgetImmersionCategory.listening),
     StudyGoalId.watching => sumMs(WidgetImmersionCategory.watching),
-    StudyGoalId.chars => _sumWindow(source.charsByDay, goal.period, day),
-    StudyGoalId.mined => _sumWindow(goals.minedByDay, goal.period, day),
+    StudyGoalId.chars => _sumWindow(
+      source.charsByDay,
+      goal.period,
+      day,
+      goals.calendar,
+    ),
+    StudyGoalId.mined => _sumWindow(
+      goals.minedByDay,
+      goal.period,
+      day,
+      goals.calendar,
+    ),
     StudyGoalId.reviews => _sumWindow(
       reviewsByDay ?? const <String, int>{},
       goal.period,
       day,
+      goals.calendar,
     ),
   };
 }
@@ -1347,6 +1539,7 @@ List<StudyGoalProgress> computeStudyGoals({
         value: value,
         target: target,
         day: day,
+        calendar: goals.calendar,
         dayValue: (String key) => studyGoalNumerator(
           goal: daily,
           goals: goals,
@@ -1367,10 +1560,15 @@ StudyGoalProgress _splitPeriodGoal({
   required int value,
   required int target,
   required String day,
+  required StatCalendar calendar,
   required int Function(String key) dayValue,
 }) {
   final int unit = goal.metric.isTime ? 60000 : 1;
-  final List<String> window = studyGoalWindowDays(goal.period, day);
+  final List<String> window = studyGoalWindowDays(
+    goal.period,
+    day,
+    calendar: calendar,
+  );
   final List<bool> active = <bool>[
     for (final String k in window) goal.isActiveOn(k),
   ];
@@ -1419,7 +1617,7 @@ StudyGoalProgress _splitPeriodGoal({
   final Map<String, int> amountOf = <String, int>{
     for (int i = 0; i < window.length; i++) window[i]: amounts[i],
   };
-  final String weekStart = StatWindow.weekStartOf(day);
+  final String weekStart = calendar.weekStartOf(day);
   final List<StudyGoalDay> days = <StudyGoalDay>[];
   for (int i = 0; i < 7; i++) {
     final String k = FushiDatabase.statDateKeyPlusDays(weekStart, i);

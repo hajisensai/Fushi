@@ -16,6 +16,7 @@ import 'package:fushi/src/webview/webview_death_guard.dart';
 
 import 'package:fushi/src/anki/anki_video_template_error_text.dart';
 import 'package:fushi/src/anki/anki_video_template_service.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// Explicitly opt in to modifying the selected note type, with reversible backup.
 class AnkiVideoTemplatePage extends StatefulWidget {
@@ -97,8 +98,8 @@ class _AnkiVideoTemplatePageState extends State<AnkiVideoTemplatePage> {
           }
         }
         // Fushi 卡片的画面字段叫 Media（旧名 Picture，Lapis 仍叫 Picture）。
-        field ??= definition.fields.contains(FushiCardFields.media)
-            ? FushiCardFields.media
+        field ??= definition.fields.contains(FushiFieldRole.media.fushiCardName)
+            ? FushiFieldRole.media.fushiCardName
             : definition.fields.contains('Picture')
             ? 'Picture'
             : definition.fields.firstOrNull;
@@ -218,7 +219,7 @@ class _AnkiVideoTemplatePageState extends State<AnkiVideoTemplatePage> {
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: SelectableText(
+                  child: FushiSelectableText(
                     _error!,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,

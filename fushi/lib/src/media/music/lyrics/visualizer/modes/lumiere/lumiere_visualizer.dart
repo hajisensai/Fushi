@@ -7,6 +7,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/lumiere/lumiere_audio.dart';
@@ -272,7 +273,36 @@ final LyricVisualizerEntry lumiereVisualizerEntry = LyricVisualizerEntry(
   background: (LyricVisualizerTuning _) =>
       LyricVisualizerBackgroundRequest.selected,
   sharedSubtitle: true,
+  // 切进绘光的首帧重活是同步建字形图集：宿主进歌词页时先在后台建好，切过来直接接手。
+  prewarm: (LyricVisualizerContext c, TextStyle base) =>
+      LumiereGlyphPrewarm.start(
+        lumiereSceneChars(
+          c.runtime,
+          title: c.title,
+          artist: c.artist,
+          album: c.album,
+        ),
+        lumiereGlyphStyleFor(c, base),
+      ),
   builder: (LyricVisualizerContext c) => LumiereVisualizer(context: c),
+);
+
+/// 绘光图集的字体：字族跟随宿主 / 主题，字重只认主题，没有就 w500（folia
+/// `resolveThemeFontWeight(theme, 500)`）——宿主默认文字样式的字重（Material 正文是 w400）不算。
+/// 预建图集与建场景都走这里，两边的字体才对得上。
+LumiereGlyphStyle lumiereGlyphStyleFor(
+  LyricVisualizerContext c,
+  TextStyle base,
+) => lumiereGlyphStyleOf(c.applyThemeFont(base), c.theme?.fontWeight);
+
+/// [themed]（已套主题字体）的字族 + 主题字重 [themeWeight]（null 时 w500）。
+LumiereGlyphStyle lumiereGlyphStyleOf(
+  TextStyle themed,
+  FontWeight? themeWeight,
+) => LumiereGlyphStyle(
+  fontFamily: themed.fontFamily,
+  fontFamilyFallback: themed.fontFamilyFallback,
+  fontWeight: themeWeight ?? FontWeight.w500,
 );
 
 class LumiereVisualizer extends StatefulWidget {
@@ -284,7 +314,8 @@ class LumiereVisualizer extends StatefulWidget {
   State<LumiereVisualizer> createState() => LumiereVisualizerState();
 }
 
-class LumiereVisualizerState extends State<LumiereVisualizer> {
+class LumiereVisualizerState extends State<LumiereVisualizer>
+    with StateResourceScope<LumiereVisualizer> {
   LumiereScene? _scene;
   Object? _sceneKey;
   final LumiereAudioSampler _audio = LumiereAudioSampler();
@@ -296,7 +327,7 @@ class LumiereVisualizerState extends State<LumiereVisualizer> {
   void initState() {
     super.initState();
     // 自定义字体是异步注册的：注册表一变（字体加载完）就让图集重画，不停在回落字体上。
-    PaintingBinding.instance.systemFonts.addListener(_onSystemFontsChanged);
+    listenTo(PaintingBinding.instance.systemFonts, _onSystemFontsChanged);
   }
 
   void _onSystemFontsChanged() => _scene?.glyphs.reload();
@@ -336,7 +367,6 @@ class LumiereVisualizerState extends State<LumiereVisualizer> {
 
   @override
   void dispose() {
-    PaintingBinding.instance.systemFonts.removeListener(_onSystemFontsChanged);
     _scene?.dispose();
     _scene = null;
     super.dispose();
@@ -347,9 +377,7 @@ class LumiereVisualizerState extends State<LumiereVisualizer> {
     final LyricVisualizerContext c = widget.context;
     final LumiereScene scene = _sceneFor(
       c,
-      LumiereGlyphStyle.of(
-        c.applyThemeFont(DefaultTextStyle.of(buildContext).style),
-      ),
+      lumiereGlyphStyleFor(c, DefaultTextStyle.of(buildContext).style),
     );
     final double devicePixelRatio = MediaQuery.devicePixelRatioOf(buildContext);
     final LyricVisualizerTheme? theme = c.theme;

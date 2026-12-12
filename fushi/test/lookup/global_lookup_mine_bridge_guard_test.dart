@@ -81,9 +81,11 @@ void main() {
           reason: '制卡走 repo.mineEntry（AnkiConnect/AnkiDroid）',
         );
         expect(
-          src.contains('repo.isDuplicate('),
+          src.contains('repo.isDuplicateFor('),
           isTrue,
-          reason: '查重走 repo.isDuplicate（与 in-app checkDuplicate 同路径）',
+          // b4e9b62398 起按制卡方案查重：app 内（dictionary_page_mixin / base_source_page）
+          // 与覆盖窗都走 isDuplicateFor（带方案覆盖项）。
+          reason: '查重走 repo.isDuplicateFor（与 in-app checkDuplicate 同路径）',
         );
         // 制卡前落盘词典 gaiji 媒体字节（否则外字退化成 alt 文本），与 in-app 一致。
         expect(
@@ -99,6 +101,19 @@ void main() {
         );
       },
     );
+
+    test('mine receipt is resolved in finally, with no Dart-side deadline', () {
+      // 每次调用必回执靠 finally，不靠超时：超时回「失败」时写卡仍在后台跑，
+      // 会把成功报成失败、用户重试重复制卡（BUG-5636，PR #4683 集成修正）。
+      expect(src.contains('runOverlayMineWithDeadline('), isFalse);
+      expect(src.contains('kOverlayMineReceiptTimeout'), isFalse);
+      final int handle = src.indexOf('Future<void> _handleMineBridge(');
+      expect(handle, greaterThanOrEqualTo(0));
+      final int finallyAt = src.indexOf('} finally {', handle);
+      final int resolveAt = src.indexOf('resolveBridge(id, reply)', finallyAt);
+      expect(finallyAt, greaterThan(handle));
+      expect(resolveAt, greaterThan(finallyAt));
+    });
   });
 
   test('C++ overlay DEFERS mineEntry / duplicateCheck', () {

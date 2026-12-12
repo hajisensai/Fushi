@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
@@ -17,6 +18,7 @@ import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:material_ui/material_ui.dart';
+import '../helpers/real_until.dart';
 
 const SecondScreenDisplayInfo _bottomScreen = SecondScreenDisplayInfo(
   id: 2,
@@ -388,8 +390,7 @@ void main() {
     await h.fromCompanion(
       const GameStreamCompanionAudioRequest(
         id: 42,
-        expression: '猫',
-        reading: 'ねこ',
+        request: WordAudioRequest(expression: '猫', reading: 'ねこ'),
       ),
     );
     final Map<int, Object?> replies = <int, Object?>{
@@ -679,12 +680,11 @@ void main() {
           GameStreamCompanionResult(
             revision: 1,
             resultJson: DictionarySearchResult(searchTerm: '猫').toJson(),
-            popupJson: '[]',
             dictionaryStyles: const <String, String>{'D': 'a{}'},
           ).encode(),
         );
         expect(controller.result?.searchTerm, '猫');
-        expect(controller.result?.popupJson, '[]');
+        expect(controller.result?.document.toPopupJson(), '[]');
         expect(controller.resources.dictionaryStyles, <String, String>{
           'D': 'a{}',
         });
@@ -699,5 +699,54 @@ void main() {
         expect(controller.result, isNull);
       },
     );
+
+    test('a result that does not decode is reported and clears the old one '
+        '(inline and background-isolate decode alike)', () async {
+      final List<FlutterErrorDetails> reported = <FlutterErrorDetails>[];
+      final FlutterExceptionHandler? previous = FlutterError.onError;
+      FlutterError.onError = reported.add;
+      addTearDown(() => FlutterError.onError = previous);
+      final GameStreamCompanionController controller =
+          GameStreamCompanionController(send: (String raw) async {});
+      addTearDown(controller.dispose);
+      void good(int revision) => controller.link.receive(
+        GameStreamCompanionResult(
+          revision: revision,
+          resultJson: DictionarySearchResult(searchTerm: '猫').toJson(),
+        ).encode(),
+      );
+
+      good(1);
+      expect(controller.result?.searchTerm, '猫');
+      // Small payload: decoded inline.
+      controller.link.receive(
+        const GameStreamCompanionResult(
+          revision: 2,
+          resultJson: '{"searchTerm":"猫","entries":[{"word":5}]}',
+        ).encode(),
+      );
+      expect(controller.result, isNull);
+      expect(reported.single.exception, isA<FormatException>());
+
+      good(3);
+      expect(controller.result?.searchTerm, '猫');
+      // Past kDictionarySearchResultIsolateThreshold: decoded in a background
+      // isolate, the failure comes back asynchronously.
+      final String pad = 'x' * kDictionarySearchResultIsolateThreshold;
+      controller.link.receive(
+        GameStreamCompanionResult(
+          revision: 4,
+          resultJson:
+              '{"searchTerm":"猫","pad":"$pad","kanjiResults":[{"strokes":"x"}]}',
+        ).encode(),
+      );
+      await untilReal(
+        () => reported.length >= 2,
+        what: 'the background-decoded failure reported',
+      );
+      expect(reported, hasLength(2));
+      expect(reported.last.exception, isA<FormatException>());
+      expect(controller.result, isNull);
+    });
   });
 }

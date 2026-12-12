@@ -76,12 +76,9 @@ extension _VideoFullscreen on _VideoFushiPageState {
       await _exitVideoMiniWindow();
       if (!mounted || !context.mounted) return;
     }
-    // 网页档：站点画面是 WebView2 子窗口，不会跟进新推的全屏路由——只做窗口全屏，
-    // 页面本身铺满（见 web_source.part.dart）。
-    if (_webMode) return _toggleWebWindowFullscreen();
-    return isFullscreen(context)
-        ? _exitVideoFullscreen(context)
-        : _pushNeutralizedVideoFullscreen(context);
+    // 本机播放器推 / 退全屏路由；网页档是窗口全屏（站点画面是 WebView2 子窗口，跟不进
+    // 新路由，[_WebVideoPlaybackController.toggleFullscreen]）。
+    return _driver.toggleFullscreen(context);
   }
 
   /// BUG-839：从全屏页连播/换集而来的新页（[VideoFushiPage.initialFullscreen]）在首帧
@@ -467,7 +464,7 @@ extension _VideoFullscreen on _VideoFushiPageState {
     return Builder(
       builder: (BuildContext buttonContext) {
         return _chromeIconButton(
-          icon: isFullscreen(buttonContext) || _webWindowFullscreen
+          icon: isFullscreen(buttonContext) || _driver.inWindowFullscreen
               ? Icons.fullscreen_exit
               : Icons.fullscreen,
           desktop: desktop,
@@ -486,39 +483,22 @@ extension _VideoFullscreen on _VideoFushiPageState {
   /// `setPreferredOrientations([])`**（病根是 media_kit 默认退全屏时放开全部方向把设备
   /// 弹回竖屏）。
   ///
-  /// 桌面：**保留** media_kit 默认 [defaultEnterNativeFullscreen]，它经 MethodChannel
-  /// `Utils.EnterNativeFullscreen` 把 OS 窗口切真原生全屏（覆盖任务栏）。桌面分支不碰
-  /// 设备方向，无竖屏问题；之前若在桌面 no-op 会悄悄砍掉桌面「全屏 = OS 窗口真全屏」
-  /// （改动前窗口侧 Video 未传回调、落 media_kit 默认 = 桌面真全屏），属本修复范围外的
-  /// 桌面回归，故桌面转调默认回调原样保留。
+  /// 桌面：窗口全屏一律经 [WindowFullscreenLease]（BUG-6025）——它按平台落到原生实现
+  /// （Windows runner 保边框全屏 / macOS·Linux media_kit 原生全屏 / 原盘会话的 macOS
+  /// 无边框全屏），并记下「窗口是不是本次切进全屏的」：进入前窗口已全屏（用户 F11、
+  /// macOS 绿灯、Linux 窗口管理器）就是借用，退出时原样留着。桌面分支不碰设备方向。
   Future<void> _enterVideoNativeFullscreen() async {
     if (!isMobilePlatform) {
       if (Platform.isWindows) {
         // Hide the app frame before the native transition so no title-bar
         // frame remains above the fullscreen surface.
         FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: true);
-        // BUG-1933：Windows 不再走 media_kit 的 `Utils.EnterNativeFullscreen`
-        // ——它与 window_manager 同技法（剥 WS_CAPTION|WS_THICKFRAME），DWM
-        // 重建窗口 visual 时 Flutter 子窗图层缺席一帧，露出表面色（浅色主题
-        // =白帧）。改走 runner 自有保边框全屏（WindowCaptionChannel，吞平台
-        // 异常故无需回滚 chrome 的 try/catch）。macOS / Linux 保留 media_kit
-        // 默认回调不变。
-        await WindowCaptionChannel.setFullscreen(true);
-        return;
       }
       // 原盘会话在 macOS 上用应用自有的无边框全屏：系统原生全屏会把 Esc 归系统，
       // 会话的「Esc 呼出控制栏 / 再按退出」就失效了。
-      if (Platform.isMacOS && widget.openBlurayMenu) {
-        if (await WindowCaptionChannel.setBorderlessFullscreen(true)) {
-          _macBorderlessFullscreen = true;
-          return;
-        }
-        ErrorLogService.instance.logDiagnostic(
-          'VideoDiscSession.macFullscreen',
-          'borderless fullscreen refused by the runner; using native fullscreen',
-        );
-      }
-      await defaultEnterNativeFullscreen();
+      await WindowFullscreenLease.enter(
+        preferBorderless: Platform.isMacOS && widget.openBlurayMenu,
+      );
       return;
     }
     if (!VideoDisplayClaim.owns(this)) return;
@@ -538,31 +518,20 @@ extension _VideoFullscreen on _VideoFushiPageState {
   /// 唯一拥有者，[videoDeviceOrientationsFor]），系统栏保持沉浸隐藏（与窗口态一致，
   /// 不在退全屏瞬间闪回系统栏）。真正放开方向交给退页时的 [_restoreOrientationOnExit]。
   ///
-  /// 桌面：**保留** media_kit 默认 [defaultExitNativeFullscreen]（MethodChannel
-  /// `Utils.ExitNativeFullscreen` 把 OS 窗口还原回非全屏），与进入回调对称。桌面分支不碰
-  /// 设备方向，无竖屏问题。
+  /// 桌面：与进入对称经 [WindowFullscreenLease]——只有本次是它把窗口切进全屏的才切回，
+  /// 借用来的全屏（用户自己开的）原样留着（BUG-6025）。桌面分支不碰设备方向。
   Future<void> _exitVideoNativeFullscreen() async {
     if (!isMobilePlatform) {
+      // BUG-1933：await 返回时 runner 已同步还原窗口矩形，再亮出 app frame——早亮会在
+      // 退出过程上闪一下标题栏。借用的全屏不还原窗口，app frame 由窗口全屏那一侧的
+      // 状态（[FushiDesktopTitleBar.setWindowManagerFullscreen]）继续藏着。
+      await WindowFullscreenLease.exit();
       if (Platform.isWindows) {
-        // BUG-1933：与进入回调对称，Windows 走 runner 自有全屏退出。await 返回
-        // 时 runner 已同步还原窗口矩形，再亮出 app frame——早亮会在退出过程上
-        // 闪一下标题栏。
-        await WindowCaptionChannel.setFullscreen(false);
         FushiDesktopTitleBar.setContentFullscreen(owner: this, enabled: false);
-        return;
       }
-      if (_macBorderlessFullscreen) {
-        // 与进入对称：还原无边框全屏之前的 styleMask / frame（含「缩放」后的尺寸）。
-        _macBorderlessFullscreen = false;
-        await WindowCaptionChannel.setBorderlessFullscreen(false);
-        FushiDesktopTitleBar.reassertMacTrafficLights();
-        return;
-      }
-      await defaultExitNativeFullscreen();
-      // BUG-973: AppKit 的 `toggleFullScreen` 退出原生全屏会重建标题栏视图、可能把
-      // `standardWindowButton.isHidden` 复位 → 交通灯在窗口化播放态重新遮住左上角控件。
-      // 退全屏后重新断言隐藏（与 initState 的隐藏一致）。仅 macOS 有交通灯；
-      // Windows / Linux 桌面 no-op。
+      // BUG-973: AppKit 退原生全屏（以及无边框全屏还原 styleMask）会重排标题栏按钮、
+      // 可能把 `standardWindowButton.isHidden` 复位 → 交通灯在窗口化播放态重新遮住
+      // 左上角控件。退全屏后按顶栏真值重新断言（Windows / Linux no-op）。
       FushiDesktopTitleBar.reassertMacTrafficLights();
       return;
     }

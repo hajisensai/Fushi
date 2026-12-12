@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/immersion_capture_channel.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
@@ -220,6 +222,7 @@ void main() {
           compression: MiningMediaCompression.resolve(
             imageTier: 1,
             audioTier: 0,
+            audioFormat: SentenceAudioFormat.aac,
           ),
           tempDir: tempRoot.path,
           format: MiningAnimatedFormat.avif,
@@ -405,7 +408,9 @@ void main() {
 
     test('mineImmersion 的 Netflix 段必须把静态帧目标下发给 transcodeClipToCapture', () {
       final String src = maskComments(
-        File('lib/src/models/app_model.dart').readAsStringSync(),
+        File(
+          'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+        ).readAsStringSync(),
       );
       final int start = src.indexOf('Future<RemoteMineResult> mineImmersion(');
       expect(start, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiDividerControl;
 
@@ -9,7 +10,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_routes.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -24,6 +24,7 @@ import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_favicon.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:window_manager/window_manager.dart' show DragToMoveArea;
 
 /// 侧边栏 / 顶部标签栏 / 标签页网格共用的标签操作。
@@ -60,17 +61,14 @@ class WebBrowserTabCallbacks {
 /// [WebBrowserTabCallbacks.onReorder] 的 `ReorderableList` 口径（移除前插入点）。
 int _reorderToListIndex(int from, int to) => to > from ? to + 1 : to;
 
-Color _chromeColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).secondaryGroupedBackground
-    : Theme.of(context).colorScheme.surfaceContainer;
+Color _chromeColor(BuildContext context) =>
+    FushiRoleColors.of(context).groupedSurface;
 
-Color _selectedColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).accent.withValues(alpha: 0.16)
-    : Theme.of(context).colorScheme.secondaryContainer;
+Color _selectedColor(BuildContext context) =>
+    _TabListStyle.of(context).selectedRow;
 
-Color _dimColor(BuildContext context) => isGlassDesign(context)
-    ? appleColorsOf(context).secondaryLabel
-    : Theme.of(context).colorScheme.onSurfaceVariant;
+Color _dimColor(BuildContext context) =>
+    FushiRoleColors.of(context).secondaryLabel;
 
 Widget _favicon(WebBrowserTab tab, {double size = 20}) => tab.incognito
     ? SizedBox.square(
@@ -180,9 +178,7 @@ class WebBrowserTabStrip extends StatelessWidget {
     return Container(
       key: const ValueKey<String>('web-browser-tab-strip'),
       height: kWebBrowserTabStripHeight,
-      color: isGlassDesign(context)
-          ? appleColorsOf(context).groupedBackground
-          : Theme.of(context).colorScheme.surface,
+      color: FushiRoleColors.of(context).pageBackground,
       padding: const EdgeInsets.symmetric(horizontal: 8).add(captionInsets),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints box) {
@@ -621,14 +617,15 @@ class _SidebarBookmarks extends StatefulWidget {
   State<_SidebarBookmarks> createState() => _SidebarBookmarksState();
 }
 
-class _SidebarBookmarksState extends State<_SidebarBookmarks> {
+class _SidebarBookmarksState extends State<_SidebarBookmarks>
+    with StateResourceScope<_SidebarBookmarks> {
   List<WebBrowserBookmark> _items = const <WebBrowserBookmark>[];
   int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    widget.store.addListener(_load);
+    listenTo(widget.store, _load, slot: #store);
     _load();
   }
 
@@ -636,16 +633,9 @@ class _SidebarBookmarksState extends State<_SidebarBookmarks> {
   void didUpdateWidget(_SidebarBookmarks oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.store, widget.store)) {
-      oldWidget.store.removeListener(_load);
-      widget.store.addListener(_load);
+      listenTo(widget.store, _load, slot: #store);
       _load();
     }
-  }
-
-  @override
-  void dispose() {
-    widget.store.removeListener(_load);
-    super.dispose();
   }
 
   Future<void> _load() async {
@@ -771,10 +761,7 @@ class WebBrowserTabGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final Color bg = glass
-        ? appleColorsOf(context).groupedBackground
-        : theme.colorScheme.surface;
+    final Color bg = FushiRoleColors.of(context).pageBackground;
     return Material(
       key: const ValueKey<String>('web-browser-tab-grid'),
       color: bg,
@@ -885,13 +872,9 @@ class _GridCard extends StatelessWidget {
         final bool dark = tab.incognito;
         final Color card = dark
             ? const Color(0xFF2B2B30)
-            : (isGlassDesign(context)
-                  ? appleColorsOf(context).secondaryGroupedBackground
-                  : theme.colorScheme.surfaceContainerHigh);
+            : _TabListStyle.of(context).card;
         final Color fg = dark ? Colors.white : theme.colorScheme.onSurface;
-        final Color accent = isGlassDesign(context)
-            ? appleColorsOf(context).accent
-            : theme.colorScheme.primary;
+        final Color accent = FushiRoleColors.of(context).accent;
         final Uint8List? shot = thumbnail;
         return _tabGestures(
           tab: tab,
@@ -990,4 +973,37 @@ class _GridCard extends StatelessWidget {
       },
     );
   }
+}
+
+/// 标签页列表 / 网格的两套底色。
+@immutable
+final class _TabListStyle implements FushiSkinStyle {
+  const _TabListStyle({required this.selectedRow, required this.card});
+
+  static _TabListStyle of(BuildContext context) =>
+      fushiStyleBySkin<_TabListStyle>(
+        context,
+        // M3E：选中行 secondaryContainer，缩略卡 surfaceContainerHigh。
+        material: () {
+          final ColorScheme cs = Theme.of(context).colorScheme;
+          return _TabListStyle(
+            selectedRow: cs.secondaryContainer,
+            card: cs.surfaceContainerHigh,
+          );
+        },
+        // Apple：选中行强调色 16% 淡染，缩略卡 secondarySystemGroupedBackground。
+        apple: () {
+          final FushiAppleColors apple = appleColorsOf(context);
+          return _TabListStyle(
+            selectedRow: apple.accent.withValues(alpha: 0.16),
+            card: apple.secondaryGroupedBackground,
+          );
+        },
+      );
+
+  /// 当前标签行的底。
+  final Color selectedRow;
+
+  /// 网格里非无痕标签缩略卡的底。
+  final Color card;
 }

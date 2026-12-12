@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidenc
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -44,6 +45,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 参考区的数据源。全部是**读取函数**而不是快照：面板开着时视频照常播，
 /// [listenable]（播放位置推送）一响就按当前值重算对照表。
@@ -221,23 +223,43 @@ class VideoSubtitleStudioRow {
 ///
 /// 副字幕按 [secondaryShiftMs]（= 副等效位置 − 主等效位置）把主句的时间窗平移到副字幕
 /// 轴上再找重叠，两条轨各自的调轴偏移因此都算进去了。渲染专用 cue（ASS 矢量绘图）和
-/// 空文本 cue 不进表。
+/// 空文本 cue 不进表。重叠按单趟扫描配对（[overlappingSubtitleSpans]，BUG-5935）。
 List<VideoSubtitleStudioRow> videoSubtitleStudioTable({
   required List<AudioCue> primary,
   required List<AudioCue> secondary,
   required int secondaryShiftMs,
-}) => <VideoSubtitleStudioRow>[
-  for (final AudioCue c in primary)
-    if (!c.isRenderOnly && c.text.trim().isNotEmpty)
-      VideoSubtitleStudioRow(
-        cue: c,
-        secondaryText: _overlappingText(
-          secondary,
-          c.startMs + secondaryShiftMs,
-          c.endMs + secondaryShiftMs,
+}) {
+  final List<AudioCue> rows = primary
+      .where(_studioReadable)
+      .toList(growable: false);
+  final List<AudioCue> others = secondary
+      .where(_studioReadable)
+      .toList(growable: false);
+  final List<List<int>> overlaps = overlappingSubtitleSpans(
+    primary: <SubtitleTimeSpan>[
+      for (final AudioCue c in rows)
+        (
+          startMs: c.startMs + secondaryShiftMs,
+          endMs: c.endMs + secondaryShiftMs,
         ),
+    ],
+    secondary: <SubtitleTimeSpan>[
+      for (final AudioCue c in others) (startMs: c.startMs, endMs: c.endMs),
+    ],
+  );
+  return <VideoSubtitleStudioRow>[
+    for (int i = 0; i < rows.length; i++)
+      VideoSubtitleStudioRow(
+        cue: rows[i],
+        secondaryText: overlaps[i].isEmpty
+            ? null
+            : overlaps[i].map((int s) => others[s].text.trim()).join('\n'),
       ),
-];
+  ];
+}
+
+/// 逐句表格收的 cue：有可读正文、不是渲染专用（ASS 矢量绘图）。
+bool _studioReadable(AudioCue c) => !c.isRenderOnly && c.text.trim().isNotEmpty;
 
 /// **纯函数**：表格跟随播放时要滚到的那一行——「起点 ≤ 播放头的最后一句」（播放头在
 /// 第一句之前时是第一句）；空表为 null。[rows] 按起点升序（字幕轨本来的顺序）。
@@ -266,18 +288,6 @@ bool videoSubtitleStudioRowIsCurrent(
   VideoSubtitleStudioRow row,
   int positionMs,
 ) => row.cue.startMs <= positionMs && positionMs < row.cue.endMs;
-
-String? _overlappingText(List<AudioCue> cues, int startMs, int endMs) {
-  final List<String> texts = <String>[
-    for (final AudioCue c in cues)
-      if (!c.isRenderOnly &&
-          c.text.trim().isNotEmpty &&
-          c.startMs < endMs &&
-          startMs < c.endMs)
-        c.text.trim(),
-  ];
-  return texts.isEmpty ? null : texts.join('\n');
-}
 
 /// **纯函数**：播放器里一条字幕轨 → 交给 AI 校对的参考轨（`SubtitleEvidenceTrack`）。
 ///
@@ -373,7 +383,8 @@ class VideoSubtitleStudioPage extends StatefulWidget {
       _VideoSubtitleStudioPageState();
 }
 
-class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
+class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
+    with StateResourceScope<VideoSubtitleStudioPage> {
   /// 放得下「逐句表格 | 工具」两栏的最小宽度；更窄时上下排。
   static const double _twoPaneMinWidth = 840;
   static const double _toolsPaneWidth = 380;
@@ -415,11 +426,11 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
   @override
   void initState() {
     super.initState();
-    _ref.listenable.addListener(_onPosition);
-    _ref.noticeListenable?.addListener(_onNotice);
+    listenTo(_ref.listenable, _onPosition, slot: #position);
+    _listenNotice();
     if (_ref.captureFrame != null) unawaited(_capture());
     // 首帧排完版才有滚动范围：直接跳到当前句（不做动画，打开就在位置上）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       _anchor = videoSubtitleStudioAnchorIndex(
         _tableRows(),
@@ -433,22 +444,29 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage> {
   void didUpdateWidget(VideoSubtitleStudioPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.reference.listenable, _ref.listenable)) {
-      oldWidget.reference.listenable.removeListener(_onPosition);
-      _ref.listenable.addListener(_onPosition);
+      listenTo(_ref.listenable, _onPosition, slot: #position);
     }
     if (!identical(
       oldWidget.reference.noticeListenable,
       _ref.noticeListenable,
     )) {
-      oldWidget.reference.noticeListenable?.removeListener(_onNotice);
-      _ref.noticeListenable?.addListener(_onNotice);
+      _listenNotice();
+    }
+  }
+
+  /// 挂 / 换提示通知源；没有时用空撤销顶掉旧槽位。
+  void _listenNotice() {
+    final Listenable? notice = _ref.noticeListenable;
+    if (notice != null) {
+      listenTo(notice, _onNotice, slot: #notice);
+    } else {
+      onTeardown(() {}, slot: #notice);
     }
   }
 
   @override
   void dispose() {
-    _ref.listenable.removeListener(_onPosition);
-    _ref.noticeListenable?.removeListener(_onNotice);
+    releaseResources();
     _tableScroll.dispose();
     super.dispose();
   }

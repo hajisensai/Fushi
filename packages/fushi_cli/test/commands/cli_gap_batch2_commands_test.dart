@@ -3,7 +3,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:test/test.dart';
 
 /// 拍板台 PGpPujl99g 第二批补进 CLI 的命令（音乐以外）：game hook-codes*、
-/// srs import-mined、leaderboard、anime、config backdrop-image。
+/// srs import-mined、leaderboard、config backdrop-image。
 CtlRequestSpec _build(String group, String command, List<String> args) {
   final CtlCommandSpec spec = kCtlCommandGroups
       .singleWhere((CtlCommandGroup g) => g.name == group)
@@ -59,16 +59,6 @@ void main() {
         ..parse(<String>['--code', 'x']),
       throwsA(isA<ArgParserException>()),
     );
-  });
-
-  test('anime：plans / import-now', () {
-    expect(
-      _build('anime', 'plans', <String>[]).path,
-      '/api/admin/anime-downloads',
-    );
-    final CtlRequestSpec r = _build('anime', 'import-now', <String>['p 1']);
-    expect(r.method, 'POST');
-    expect(r.path, '/api/admin/anime-downloads/p%201/import-now');
   });
 
   test('config backdrop-image：--portrait / --module', () {

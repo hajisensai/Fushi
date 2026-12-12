@@ -1989,7 +1989,7 @@ void main() {
         SrtBooksCompanion.insert(
           uid: 'srt-new',
           title: 'New',
-          srtPath: '/tmp/new.srt',
+          srtPath: rootRegistry.toStored('/tmp/new.srt'),
           importedAt: 1,
           localAddedAt: const Value<int>(1234),
         ),

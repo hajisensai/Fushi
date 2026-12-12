@@ -14,7 +14,12 @@ import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show MusicAlbumRow, MusicArtistRow, MusicPlaylistRow, MusicTrackRow;
+    show
+        MusicAlbumRow,
+        MusicArtistRow,
+        MusicPlaylistRow,
+        MusicTrackRow,
+        rootRegistry;
 import 'package:fushi_music/fushi_music.dart'
     show
         MusicPluginAlbum,
@@ -37,6 +42,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
         MusicServerTrack;
 import 'package:fushi_corpus/fushi_corpus.dart' show CorpusHit;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/music/music_format_badge.dart';
@@ -46,6 +52,7 @@ import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
+import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_apple_music_pages.dart'
@@ -58,8 +65,8 @@ import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
-import 'package:fushi/src/reader/reader_panel_kit.dart'
-    show ReaderQuoteCard, readerHighlightSpans;
+import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
+    show ReaderQuoteCard;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -301,9 +308,9 @@ void _playSongs(
   int start,
 ) {
   final AppModel app = ref.read(appProvider);
-  // 服务器曲目按设置的码率上限请转码（偏好没装好时原样直出）。
+  // 服务器曲目按设置的码率上限请转码。
   final int? serverBitrate = musicServerBitrateLimit(
-    app.isPreferencesReady ? app.prefsRepo.musicServerMaxBitrate : 0,
+    app.prefsRepo.musicServerMaxBitrate,
   );
   final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
     for (final _Song s in songs)
@@ -337,7 +344,7 @@ void _playSongs(
     return;
   }
   unawaited(
-    app.musicSession.engine.playQueue(
+    app.musicHost.musicSession.engine.playQueue(
       items,
       startIndex: math.min(startIndex, items.length - 1),
       context: MusicQueueContext.mixed,
@@ -940,8 +947,8 @@ class MusicSearchResultsView extends ConsumerStatefulWidget {
       _MusicSearchResultsViewState();
 }
 
-class _MusicSearchResultsViewState
-    extends ConsumerState<MusicSearchResultsView> {
+class _MusicSearchResultsViewState extends ConsumerState<MusicSearchResultsView>
+    with StateResourceScope<MusicSearchResultsView> {
   Map<String, _PluginFeed> _feeds = <String, _PluginFeed>{};
 
   /// 服务器 id → 结果。
@@ -1029,9 +1036,12 @@ class _MusicSearchResultsViewState
   void _schedule() {
     _armed = false;
     _debounce?.cancel();
-    _debounce = Timer(kMusicSearchDebounce, () {
-      if (mounted) setState(() => _armed = true);
-    });
+    _debounce = ownTimer(
+      Timer(kMusicSearchDebounce, () {
+        if (mounted) setState(() => _armed = true);
+      }),
+      slot: #debounce,
+    );
   }
 
   _PluginFeed _feedOf(String id) => _feeds.putIfAbsent(id, _PluginFeed.new);
@@ -1048,7 +1058,7 @@ class _MusicSearchResultsViewState
     final String q = widget.query.trim();
     try {
       final MusicPluginSource src = ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(m.id);
       final MusicPluginPage<Object> page = await musicPluginSearchPage(
@@ -1475,7 +1485,8 @@ class MusicSearchOverview extends ConsumerStatefulWidget {
       _MusicSearchOverviewState();
 }
 
-class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
+class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
+    with StateResourceScope<MusicSearchOverview> {
   static const double _cardWidth = 144;
 
   /// `插件 id|类型` → 结果；缺键 = 还没取 / 在途。
@@ -1527,7 +1538,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
           _lyricHits = const <CorpusHit>[];
         } else {
           _lyricHits = null;
-          scheduleMicrotask(() {
+          scheduleScopedMicrotask(() {
             if (mounted) unawaited(_fetchLyrics());
           });
         }
@@ -1544,12 +1555,15 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
   void _schedule() {
     _armed = false;
     _debounce?.cancel();
-    _debounce = Timer(kMusicSearchDebounce, () {
-      if (!mounted) return;
-      setState(() => _armed = true);
-      _fetchMissing();
-      unawaited(_fetchLyrics());
-    });
+    _debounce = ownTimer(
+      Timer(kMusicSearchDebounce, () {
+        if (!mounted) return;
+        setState(() => _armed = true);
+        _fetchMissing();
+        unawaited(_fetchLyrics());
+      }),
+      slot: #debounce,
+    );
   }
 
   Future<void> _fetchLyrics() async {
@@ -1586,16 +1600,11 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       child: ReaderQuoteCard(
         key: ValueKey<String>('music-search-lyric-hit-$i'),
         overline: '${hit.title} · ${_clockOf(hit.pos)}',
-        quote: Text.rich(
-          readerHighlightSpans(
-            context,
-            text: hit.text,
-            start: h?.start ?? 0,
-            end: h == null ? 0 : h.start + h.length,
-          ),
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-        ),
+        text: hit.text,
+        highlight: h == null
+            ? null
+            : TextRange(start: h.start, end: h.start + h.length),
+        maxLines: 3,
         focusIdPrefix: 'music-search-lyric-hit',
         onTap: widget.onLyricHit == null
             ? null
@@ -1618,7 +1627,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
     MusicPluginSearchBest best;
     try {
       best = await ref
-          .read(appProvider)
+          .read(musicHostProvider)
           .musicPluginManager
           .source(m.id)
           .searchBest(widget.query.trim());
@@ -1705,7 +1714,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
     _OverviewResult result;
     try {
       final MusicPluginPage<Object> page = await musicPluginSearchPage(
-        ref.read(appProvider).musicPluginManager.source(m.id),
+        ref.read(musicHostProvider).musicPluginManager.source(m.id),
         type,
         widget.query.trim(),
         page: 0,
@@ -1887,11 +1896,13 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview> {
       MusicPluginPlaylist p => p.coverUrl,
       MusicPluginAlbum a => a.coverUrl,
       MusicPluginTrack p => p.coverUrl,
-      MusicAlbumRow a => a.coverPath,
+      MusicAlbumRow a => rootRegistry.tryResolveNullable(a.coverPath),
       MusicTrackRow r =>
         r.albumUid == null
             ? null
-            : widget.local.albumByUid[r.albumUid!]?.coverPath,
+            : rootRegistry.tryResolveNullable(
+                widget.local.albumByUid[r.albumUid!]?.coverPath,
+              ),
       _ => null,
     };
     final String kind = switch (item) {

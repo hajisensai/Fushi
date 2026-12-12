@@ -1,14 +1,20 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/epub/epub_book.dart'
     show EpubImageRef, kEpubCoverChapterIndex;
 import 'package:fushi/src/reader/reader_gallery_page.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiModalSheetFrame;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:image/image.dart' as img;
+import '../helpers/real_until.dart';
+
+import '../helpers/shortcut_scope.dart';
 
 /// n 张图，每章两张：img0/img1 → 第 1 章，img2/img3 → 第 2 章……
 List<EpubImageRef> _images(int n) => <EpubImageRef>[
@@ -21,7 +27,7 @@ List<EpubImageRef> _images(int n) => <EpubImageRef>[
     ),
 ];
 
-Widget _host(Widget child) => MaterialApp(home: child);
+Widget _host(Widget child) => withShortcutScope(MaterialApp(home: child));
 
 /// 结构类用例用高窗：sliver 里滚出可见区（哪怕在 cacheExtent 内）的子项对
 /// finder 是 offstage，三节全摆开需要比默认 600 高的视口。
@@ -552,14 +558,16 @@ void main() {
   // 桌面保留按钮但不压在图上；关闭 / 跳转在右上角。
   testWidgets('触屏查看器：没有左右按钮，横滑切到下一张 / 上一张', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.iOS),
-        home: ReaderGalleryPage(
-          images: _images(6),
-          currentChapter: 1,
-          fileForRef: (_) => null,
-          onOpenImage: (_) {},
-          onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: ReaderGalleryPage(
+            images: _images(6),
+            currentChapter: 1,
+            fileForRef: (_) => null,
+            onOpenImage: (_) {},
+            onJumpTo: (_) {},
+          ),
         ),
       ),
     );
@@ -594,14 +602,16 @@ void main() {
 
   testWidgets('触屏查看器：放大后单指拖动只平移不翻页，双击复原后才横滑切图', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.iOS),
-        home: ReaderGalleryPage(
-          images: _images(6),
-          currentChapter: 1,
-          fileForRef: (_) => null,
-          onOpenImage: (_) {},
-          onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: ReaderGalleryPage(
+            images: _images(6),
+            currentChapter: 1,
+            fileForRef: (_) => null,
+            onOpenImage: (_) {},
+            onJumpTo: (_) {},
+          ),
         ),
       ),
     );
@@ -651,14 +661,16 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.windows),
-        home: ReaderGalleryPage(
-          images: _images(6),
-          currentChapter: 1,
-          fileForRef: (_) => null,
-          onOpenImage: (_) {},
-          onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.windows),
+          home: ReaderGalleryPage(
+            images: _images(6),
+            currentChapter: 1,
+            fileForRef: (_) => null,
+            onOpenImage: (_) {},
+            onJumpTo: (_) {},
+          ),
         ),
       ),
     );
@@ -703,23 +715,25 @@ void main() {
   testWidgets('网格键盘：方向键移焦、Enter 打开焦点卡、Esc 关页面', (tester) async {
     final List<EpubImageRef> opened = <EpubImageRef>[];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (BuildContext context) => Scaffold(
-            body: Center(
-              child: ElevatedButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ReaderGalleryPage(
-                      images: _images(6),
-                      currentChapter: 1,
-                      fileForRef: (_) => null,
-                      onOpenImage: opened.add,
-                      onJumpTo: (_) {},
+      withShortcutScope(
+        MaterialApp(
+          home: Builder(
+            builder: (BuildContext context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => ReaderGalleryPage(
+                        images: _images(6),
+                        currentChapter: 1,
+                        fileForRef: (_) => null,
+                        onOpenImage: opened.add,
+                        onJumpTo: (_) {},
+                      ),
                     ),
                   ),
+                  child: const Text('open'),
                 ),
-                child: const Text('open'),
               ),
             ),
           ),
@@ -796,6 +810,97 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(jumped, <String>['img4.png']);
+  });
+
+  testWidgets('右键卡片 → 指针处的统一右键菜单，不是居中面板（反馈 FE1HAf43Nb）', (tester) async {
+    final List<String> jumped = <String>[];
+    await tester.pumpWidget(
+      _host(
+        ReaderGalleryPage(
+          images: _images(6),
+          currentChapter: 1,
+          fileForRef: (_) => null,
+          onOpenImage: (_) {},
+          onJumpTo: (EpubImageRef ref) => jumped.add(ref.src),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final Offset at = tester.getCenter(_card('img4.png'));
+    final TestGesture mouse = await tester.startGesture(
+      at,
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await mouse.up();
+    await tester.pumpAndSettle();
+
+    final Finder jump = find.byKey(
+      const ValueKey<String>('fushi_gallery_menu_jump'),
+    );
+    expect(jump, findsOneWidget);
+    expect(find.byType(FushiModalSheetFrame), findsNothing);
+    // 菜单从指针处展开（旧实现是屏幕正中的面板）。
+    final Offset topLeft = tester.getTopLeft(jump);
+    expect((topLeft.dx - at.dx).abs(), lessThan(80));
+    expect((topLeft.dy - at.dy).abs(), lessThan(120));
+
+    await tester.tap(jump);
+    await tester.pumpAndSettle();
+    expect(jumped, <String>['img4.png']);
+  });
+
+  testWidgets('查看器打开时网格卡片退出焦点树，方向键走不到被盖住的卡（反馈 8igm9GDbRo）', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        ReaderGalleryPage(
+          images: _images(6),
+          currentChapter: 1,
+          fileForRef: (_) => null,
+          onOpenImage: (_) {},
+          onJumpTo: (_) {},
+        ),
+      ),
+    );
+    await _pumpAtTop(tester);
+
+    // 键盘走到一张卡上再 Enter 打开查看器（焦点原本就停在网格里）。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('fushi_gallery_viewer')),
+      findsOneWidget,
+    );
+
+    bool focusInGrid() {
+      final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
+      if (focused == null) return false;
+      bool inCard = false;
+      focused.visitAncestorElements((Element e) {
+        final Key? key = e.widget.key;
+        if (key is ValueKey<String> &&
+            key.value.startsWith('fushi_gallery_card_')) {
+          inCard = true;
+          return false;
+        }
+        return true;
+      });
+      return inCard;
+    }
+
+    expect(focusInGrid(), isFalse, reason: '打开查看器后焦点不能留在被盖住的卡片上');
+    for (final LogicalKeyboardKey key in <LogicalKeyboardKey>[
+      LogicalKeyboardKey.tab,
+      LogicalKeyboardKey.arrowDown,
+      LogicalKeyboardKey.tab,
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      expect(focusInGrid(), isFalse, reason: '${key.keyLabel} 把焦点走进了被盖住的网格');
+    }
   });
 
   testWidgets('长按已揭开的卡 →「恢复遮罩」：回写 onUnrevealImage、计数 -1、模糊层回来', (tester) async {
@@ -1003,23 +1108,27 @@ void main() {
         ),
       );
       // 等解码真的失败并回调到 errorBuilder（同一 completer 上的两张缩略图）。
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-        if (find.byIcon(Icons.broken_image_outlined).evaluate().length >= 2) {
-          break;
-        }
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return find.byIcon(Icons.broken_image_outlined).evaluate().length >=
+              2;
+        },
+        what: '2 broken-image placeholders shown',
+        interval: const Duration(milliseconds: 20),
+      );
       // 网格形态下查看器默认关着：点第一张卡打开，舞台 errorBuilder + 相邻图
       // precacheImage 的 onError 才会各走一次。
       await tester.tap(_card('img0.png'));
-      for (int i = 0; i < 50; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-        if (find.byIcon(Icons.broken_image_outlined).evaluate().length >= 3) {
-          break;
-        }
-      }
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          return find.byIcon(Icons.broken_image_outlined).evaluate().length >=
+              3;
+        },
+        what: '3 broken-image placeholders shown',
+        interval: const Duration(milliseconds: 20),
+      );
     });
 
     expect(
@@ -1079,21 +1188,22 @@ void main() {
   }) async {
     await tester.runAsync(() async {
       await tester.pumpWidget(_host(page));
-      // isolate 起得慢时（本机并发跑测试）要多等一会；上限 10s。
-      for (int i = 0; i < 500; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        await tester.pump();
-        final Iterable<Element> found = _card(wideSrc).evaluate();
-        if (found.isNotEmpty && tester.getSize(_card(wideSrc)).width > 300) {
-          break;
-        }
-      }
+      // isolate 起得慢时（本机并发跑测试）要多等一会：只等探测落定，不设轮数上限。
+      await untilRealAsync(
+        () async {
+          await tester.pump();
+          final Iterable<Element> found = _card(wideSrc).evaluate();
+          return found.isNotEmpty && tester.getSize(_card(wideSrc)).width > 300;
+        },
+        what: 'aspect probe settled and wide image spans two columns',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pump();
     expect(
       tester.getSize(_card(wideSrc)).width,
       greaterThan(300),
-      reason: '宽高比探测应在 10s 内落定并把横版图放大到两列',
+      reason: '宽高比探测落定后应把横版图放大到两列',
     );
   }
 

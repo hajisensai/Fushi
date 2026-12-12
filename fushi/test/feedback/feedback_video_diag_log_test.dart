@@ -107,8 +107,8 @@ void main() {
     });
 
     test('feedback with debug log carries the video section before data '
-        'location', () {
-      final String log = collectFeedbackLogText(includeDebugLog: true);
+        'location', () async {
+      final String log = await collectFeedbackLogText(includeDebugLog: true);
       expect(log, contains('==== video diagnostics ===='));
       expect(log, contains('video-diagnostics-enabled: false'));
       expect(log, contains('published=24 shown=21 lost=3'));
@@ -119,8 +119,8 @@ void main() {
       }
     });
 
-    test('crash report (no debug log) never carries it', () {
-      final String log = collectFeedbackLogText(includeDebugLog: false);
+    test('crash report (no debug log) never carries it', () async {
+      final String log = await collectFeedbackLogText(includeDebugLog: false);
       expect(log, isNot(contains('==== video diagnostics ====')));
       expect(log, isNot(contains('present window')));
     });

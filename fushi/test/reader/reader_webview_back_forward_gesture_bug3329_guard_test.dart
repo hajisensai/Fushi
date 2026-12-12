@@ -1,6 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// BUG-3356：iOS 上阅读器左缘横滑（用户习惯的侧滑返回）把正文跳走。
 ///
@@ -60,6 +64,8 @@ void main() {
     'lib/src/pages/implementations/dict_style_preview.dart': '只加载一次预览文档，无历史可退',
     'lib/src/anki/lapis_style_editor_page.dart': '只加载一次预览文档，无历史可退',
     'lib/src/anki/anki_video_template_page.dart': '只加载一次预览文档，无历史可退',
+    'lib/src/anki/anki_field_value_view.dart':
+        '字段值预览只加载一次 initialData 文档、shouldOverrideUrlLoading 拦掉一切跳转，无历史可退',
   };
 
   /// 从 `initialSettings: InAppWebViewSettings(` 起按圆括号配对截出整段实参。
@@ -92,12 +98,10 @@ void main() {
 
   test('lib/ 下每个 InAppWebViewSettings 都已归类（关掉 / 有理由保持默认）', () {
     final List<String> found = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      if (!e.readAsStringSync().contains('InAppWebViewSettings(')) continue;
-      found.add(e.path.replaceAll(r'\', '/'));
+    // 生成文件不会构造 InAppWebViewSettings，语料默认不收。
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      if (!e.text.contains('InAppWebViewSettings(')) continue;
+      found.add(e.path);
     }
     expect(found, isNotEmpty);
     final List<String> unclassified = found

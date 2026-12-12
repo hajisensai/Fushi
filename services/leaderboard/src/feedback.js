@@ -49,13 +49,13 @@
 // 反馈人 / 开发者接口的摘要都带 `fix`（null 或 {sha, scope, at, releases}，见 fixView）。
 //
 // ticket 是提交时服务端生成、只返回这一次的随机串；库里只存 SHA-256。ticket 泄露 = 那一条反馈
-// 的进度可被看到 / 被追加回复，影响面只有这一条。附件只能在提交后 24 小时内补传，且每个槽位只收一次，
+// 的进度可被看到 / 被追加回复，影响面只有这一条。附件只能在提交后 7 天内补传（attachWindowMs），且每个槽位只收一次，
 // 所以 ticket 也拿不来当无限网盘。反馈人取回附件同样只认本条的凭据，并且只给截图槽位（压缩日志
 // 是开发者排查用的、视频太大省流量，都不回传给反馈人）；按单条反馈每小时限次，响应 no-store + CSP
-// `default-src 'none'` + nosniff，内容在上传时已按魔数 / 宽高验过是真图片——上传窗口 24 小时、
-// 每槽一次、单张 1.5 MiB、结案 90 天后清除，下载再多也装不进新东西，ticket 当不了网盘。
+// `default-src 'none'` + nosniff，内容在上传时已按魔数 / 宽高验过是真图片——上传窗口 7 天、
+// 每槽一次、单张 1.5 MiB、结案 180 天后清除，下载再多也装不进新东西，ticket 当不了网盘。
 //
-// 成本：提交按 IP 限流 + 全局日预算 feedback；附件扣 media 预算并预占 R2 配额；已结案 90 天的
+// 成本：提交按 IP 限流 + 全局日预算 feedback；附件扣 media 预算并预占 R2 配额；已结案 180 天的
 // 附件由定时任务清掉（purgeFeedbackAttachments），只留文字记录。视频另有更短的保留期：创建 30 天
 // 或结案 7 天（先到者）即删（purgeFeedbackVideos，按 has_video 部分索引有界读）。视频占单独的
 // R2 配额池（budget.js 'video'，默认 1 GiB，满了 507 video_quota，不挤占头像 / 封面 / 截图那份），
@@ -69,7 +69,11 @@
 // 解压后过大的、出文本时截流并加「不可信数据」页眉；服务端自记来源（origin）与客户端自报的
 // meta 分开；单条反馈追加说明总数有上限。
 
-import { HttpError, b64urlEncode, background, clampInt, hex, json, randomId, sha256, timingSafeEqual } from './util.js';
+import {
+  HttpError, b64urlEncode, background, clampInt, hex, json, parseJsonBytes, randomId, sha256, timingSafeEqual,
+} from './util.js';
+import { ANY } from './router.js';
+import { DEVELOPER_ROLES, FEEDBACK_VIEWER_ROLES, isDeveloper } from './roles.js';
 import { adjustSpend, deleteMedia, releaseMediaBytes, reserveMediaBytes, spend } from './budget.js';
 import { sniffImage } from './media.js';
 import {
@@ -95,31 +99,27 @@ import {
   textFlags,
 } from './feedback_guard.js';
 import { REPO_BUG_LIMITS, ciRepoBugList, ciRepoBugSync } from './feedback_repo_bugs.js';
+import { FEEDBACK_SLOTS, FEEDBACK_WIRE, slotRegExp } from '../contract/feedback_wire.js';
 
 export const CATEGORIES = ['bug', 'suggestion', 'other'];
 export const STATUSES = ['open', 'in_progress', 'resolved', 'wont_fix', 'duplicate', 'closed'];
 /** 结案状态：附件到期清理、客户端不再轮询。 */
 export const CLOSED_STATUSES = ['resolved', 'wont_fix', 'duplicate', 'closed'];
 
-export const FEEDBACK_LIMITS = {
-  titleMax: 120,
-  bodyMax: 8000,
-  contactMax: 200,
-  replyMax: 4000,
-  /** 开发者私有：AI 总结 / 开发者批改的字数上限（见 devSaveNotes）。 */
+// 与 app 共享的那部分（标题 / 正文 / 截图 / 日志 / 视频 / 样本文件 / 补传窗口……）唯一来源是
+// contract/feedback_wire.js（app 侧由它生成 feedback_wire.g.dart）；这里只展开它，再加服务端独有的限额。
+// 只取数值上限；槽位名 / 错误码 / 扩展名白名单这类非上限的共享项各在用处直接引用 FEEDBACK_WIRE。
+const SHARED_LIMITS = Object.fromEntries(Object.entries(FEEDBACK_WIRE).filter(([, v]) => typeof v === 'number'));
+
+export const FEEDBACK_LIMITS = Object.freeze({
+  ...SHARED_LIMITS,
+  /** 开发者私有：AI 总结的字数上限（见 devSaveNotes）。 */
   aiSummaryMax: 4000,
-  devNoteMax: 8000,
   metaMaxBytes: 4096,
-  screenshots: 3,
-  screenshotMaxBytes: 1536 * 1024,
-  logMaxBytes: 2 * 1024 * 1024,
-  /** 提交后多久内还能补传附件。 */
-  attachWindowMs: 24 * HOUR,
   submitPerIpHour: 10,
   messagesPerFeedbackHour: 20,
-  statusBatch: 50,
   /** 已结案多久后清掉附件。 */
-  attachmentRetentionMs: 90 * 24 * HOUR,
+  attachmentRetentionMs: 180 * 24 * HOUR,
   /** 单条反馈追加说明的累计上限（防止一张回执被拿来无限灌消息）。 */
   messagesPerFeedbackTotal: 100,
   /** 反馈人删除自己追加说明的次数上限（单条反馈每小时）。 */
@@ -137,35 +137,17 @@ export const FEEDBACK_LIMITS = {
   /** 跨来源同内容打 duplicate 标记的回看窗口。 */
   duplicateLookbackMs: 24 * HOUR,
   /**
-   * 视频附件（槽位 v0）单个上限：100 MB（十进制 1e8 字节）。客户端常量 FeedbackLimits.videoMaxBytes
-   * （packages/fushi_engine/lib/feedback/feedback_models.dart）必须同值。取十进制而不是 100 MiB：
-   * 请求体在进 Worker 之前先过 Cloudflare 边缘的请求体上限（Free / Pro 套餐 100 MB，文档没写是
-   * 1e8 还是 2^20 进制），1e8 在两种口径下都过得去；Business（200 MB）以上套餐同样不受影响。
-   * 视频是流式写 R2（见 putStreamedAttachment），不进 Worker 内存，所以 Worker 128 MB 内存上限不相干。
-   */
-  videoMaxBytes: 100 * 1000 * 1000,
-  /** 样本文件（槽位 f0..f2）个数与单个上限；客户端 FeedbackLimits.files / fileMaxBytes 同值。 */
-  files: 3,
-  fileMaxBytes: 100 * 1000 * 1000,
-  /**
    * 每个上传 IP 每天（UTC 日窗口）视频总字节上限（按声明长度计，传失败不退）：2 段满额（100 MB）视频。
    * 匿名每 IP 每小时能提 10 条反馈、每条一个 100 MB 视频，没有这一道时一个 IP 一小时就能占掉 1 GB
-   * （视频池默认就是 1 GiB，见 budget.js）。
+   * （视频池默认就是 1 GiB，见 budget.js）。样本文件那份额度（fileBytesPerIpDay）是共享常量。
    */
   videoBytesPerIpDay: 200 * 1024 * 1024,
-  /**
-   * 每个上传 IP 每天（UTC 日窗口）样本文件（f0..f2）总字节上限，与视频那份分开记（拍板台 left3660）：
-   * 一个满额（100 MB）样本文件。客户端 FeedbackLimits.fileBytesPerDay 同值（feedback_files.test.js 核对），
-   * 选的文件合计超过它时撰写页先提醒。
-   */
-  fileBytesPerIpDay: 100 * 1024 * 1024,
   /** 视频在结案后保留多久（与创建后保留期取先到者）。 */
   videoRetentionAfterCloseMs: 7 * 24 * HOUR,
   /** 视频自创建起最多保留多久（未结案也删）。 */
   videoRetentionMs: 30 * 24 * HOUR,
-  /** 「我的反馈」每页条数（默认 / 上限）。 */
+  /** 「我的反馈」每页默认条数（上限 minePageMax 是共享常量）。 */
   minePageDefault: 30,
-  minePageMax: 50,
   /** CI：一次标记修复最多几条（一个 PR / commit 引用的反馈）。 */
   ciFixedIds: 50,
   /** CI：一次回填发布最多几条；pending 一次最多返回几条。 */
@@ -173,7 +155,7 @@ export const FEEDBACK_LIMITS = {
   ciPendingMax: 500,
   /** CI：标记修复超过这么久还没发布的不再回填（pending 不再列出）。 */
   ciPendingWindowMs: 180 * 24 * HOUR,
-};
+});
 
 /** 修复追踪（迁移 0009）的取值域；接口与 scripts/feedback.mjs 共用。 */
 export const FIX_SHA_RE = /^[0-9a-f]{40}$/;
@@ -182,16 +164,16 @@ export const RELEASE_CHANNELS = ['debug', 'beta', 'stable'];
 export const RELEASE_PLATFORMS = ['android', 'windows', 'macos', 'ios', 'linux'];
 export const RELEASE_VERSION_RE = /^[A-Za-z0-9.+-]{1,64}$/;
 
-/** 整段读进内存的小附件槽位（日志 / 截图）；v0 与 f0..f2 走流式（putStreamedAttachment）。 */
-const SLOT_RE = /^(log|s[0-2])$/;
-const VIDEO_SLOT = 'v0';
+/** 整段读进内存的小附件槽位（日志 / 截图）；视频与样本文件走流式（putStreamedAttachment）。 */
+export const INLINE_SLOT_RE = slotRegExp([FEEDBACK_SLOTS.log, ...FEEDBACK_SLOTS.screenshots]);
+const VIDEO_SLOT = FEEDBACK_WIRE.videoSlot;
 /** 大附件：流式上传、占视频池、按视频保留期清理（has_video = 1）。 */
 const LARGE_KINDS = ['video', 'file'];
 const isLarge = (a) => LARGE_KINDS.includes(a.kind);
 /** 视频上传时客户端声明的 Content-Type 白名单（存库的类型以魔数嗅探为准）。 */
 const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime'];
 const VIDEO_EXT = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
-const SCREENSHOT_SLOT_RE = /^s[0-2]$/;
+export const SCREENSHOT_SLOT_RE = slotRegExp(FEEDBACK_SLOTS.screenshots);
 export const FEEDBACK_ID_RE = /^[A-Za-z0-9_-]{8,16}$/;
 
 /**
@@ -451,7 +433,7 @@ export async function devView(env, row) {
     meta,
     origin,
     reporter: reporter
-      ? { id: reporter.id, nickname: reporter.nickname, discriminator: reporter.discriminator, isDev: reporter.role === 'dev' }
+      ? { id: reporter.id, nickname: reporter.nickname, discriminator: reporter.discriminator, isDev: isDeveloper(reporter.role) }
       : null,
     attachments: publicAttachments(row),
     messages: await timeline(env, row.id),
@@ -639,7 +621,7 @@ export async function createFeedback(env, account, ip, body, now, origin = {}, i
 }
 
 function slotKind(slot, bytes) {
-  if (slot === 'log') {
+  if (slot === FEEDBACK_SLOTS.log) {
     if (bytes.length > FEEDBACK_LIMITS.logMaxBytes) throw new HttpError(413, 'body_too_large');
     // 日志必须是客户端压缩好的 gzip：服务端不替人存未压缩的大文本。
     if (bytes.length < 18 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) throw new HttpError(415, 'not_gzip');
@@ -659,7 +641,7 @@ export const ATTACHMENT_MAX_BYTES = Math.max(FEEDBACK_LIMITS.logMaxBytes, FEEDBA
 
 /** PUT /v1/feedback/:id/attachments/:slot。同一槽位只收一次（重试拿到 409 slot_taken 即可视为已传）。 */
 export async function putAttachment(env, row, slot, bytes, now) {
-  if (!SLOT_RE.test(slot)) throw new HttpError(400, 'bad_slot');
+  if (!INLINE_SLOT_RE.test(slot)) throw new HttpError(400, 'bad_slot');
   if (now - row.created_at > FEEDBACK_LIMITS.attachWindowMs) throw new HttpError(403, 'attach_window_closed');
   const existing = parseAttachments(row);
   if (existing.some((a) => a.slot === slot)) throw new HttpError(409, 'slot_taken');
@@ -808,7 +790,7 @@ export async function putStreamedAttachment(env, row, slot, request, now, ip) {
     const quota = slot === VIDEO_SLOT
       ? { bucket: `feedback:video:ip:${ip}`, limit: FEEDBACK_LIMITS.videoBytesPerIpDay }
       : { bucket: `feedback:file:ip:${ip}`, limit: FEEDBACK_LIMITS.fileBytesPerIpDay };
-    await hit(env, quota.bucket, DAY, quota.limit, now, length, 'upload_quota_daily');
+    await hit(env, quota.bucket, DAY, quota.limit, now, length, FEEDBACK_WIRE.dailyQuotaError);
     await spend(env, 'media', 1, now);
     await reserveMediaBytes(env, length, 'video');
     reserved = true;
@@ -1025,7 +1007,7 @@ export function devUpdateStatements({ row, devId, body, now }) {
 /**
  * 开发者处理：改状态和 / 或回复（两者至少一个）。写库之后在后台（[ctx].waitUntil）给反馈人的
  * iOS 设备发 APNs 推送（通用文案，不带正文），结案的顺带清掉推送令牌——见 feedback_push.js。
- * App 处理台（routeFeedback）与网页处理台（devconsole.js）都走这里，推送不会漏掉任一路径。
+ * App 处理台（FEEDBACK_ROUTES）与网页处理台（devconsole.js）都走这里，推送不会漏掉任一路径。
  */
 export async function devUpdate(env, dev, row, body, now, ctx = null) {
   const { statements, reply, after } = devUpdateStatements({ row, devId: dev.id, body, now });
@@ -1076,7 +1058,7 @@ async function devAccounts(env, accountIds) {
   if (ids.length === 0) return new Map();
   const marks = ids.map((_, i) => `?${i + 1}`).join(', ');
   const rows = await env.DB.prepare(`SELECT id, nickname, role FROM accounts WHERE id IN (${marks})`).bind(...ids).all();
-  return new Map(rows.results.filter((a) => a.role === 'dev').map((a) => [a.id, { id: a.id, nickname: a.nickname }]));
+  return new Map(rows.results.filter((a) => isDeveloper(a.role)).map((a) => [a.id, { id: a.id, nickname: a.nickname }]));
 }
 
 /**
@@ -1298,29 +1280,6 @@ export async function reporterAttachmentResponse(env, row, slot, now) {
  *          反馈人看得到或会推送给对方的动作（回复、改状态）一律没有，处理台其他页面也进不去。
  *   user   普通用户。
  */
-export const ACCOUNT_ROLES = Object.freeze(['dev', 'triage', 'user']);
-
-/**
- * 能看反馈、写内部批注的角色（dev 与 triage）。
- * @param {string | null | undefined} role
- * @returns {boolean}
- */
-export function canViewFeedback(role) {
-  return role === 'dev' || role === 'triage';
-}
-
-/** 回复 / 改状态等对外动作与处理台其余功能：只认 dev。 */
-export function requireDev(account) {
-  if (!account || account.role !== 'dev') throw new HttpError(403, 'not_developer');
-  return account;
-}
-
-/** 只读反馈与写内部批注：dev 或 triage。 */
-export function requireFeedbackViewer(account) {
-  if (!account || !canViewFeedback(account.role)) throw new HttpError(403, 'not_developer');
-  return account;
-}
-
 /** 已结案超过保留期的反馈：删 R2 附件、清空附件列表（每次定时任务最多处理 limit 条）。 */
 export async function purgeFeedbackAttachments(env, now, limit = 20) {
   const rows = await env.DB.prepare(
@@ -1341,7 +1300,7 @@ export async function purgeFeedbackAttachments(env, now, limit = 20) {
 /**
  * 到期大附件（视频 / 样本文件）：创建满 30 天，或已结案满 7 天（以 updated_at 计，先到者）。只删大附件
  * 对象（归还配额）、从附件列表去掉这些条目、has_video 归零；截图与日志按 purgeFeedbackAttachments 的
- * 90 天口径另算。
+ * 保留期口径另算。
  * 只读带视频的行（idx_feedback_video 部分索引），每次最多 limit 条。
  */
 export async function purgeFeedbackVideos(env, now, limit = 20) {
@@ -1500,184 +1459,188 @@ export async function ciMarkReleased(env, body, now) {
   return { updated };
 }
 
-/** CI 鉴权：没配 FEEDBACK_CI_TOKEN 时整组接口当不存在（404）；token 不对 401。 */
-function requireCi(request, env) {
-  const token = typeof env.FEEDBACK_CI_TOKEN === 'string' ? env.FEEDBACK_CI_TOKEN : '';
-  if (!token) throw new HttpError(404, 'not_found');
-  const auth = request.headers.get('Authorization') || '';
-  const given = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-  if (!given || !timingSafeEqual(given, token)) throw new HttpError(401, 'unauthorized');
-}
-
-// ---- 路由（worker.js 在通用读 / 写分发之前调用） ----
+// ---- 路由（routes.js 按序汇总；属性含义见 router.js） ----
 
 const ID = '([A-Za-z0-9_-]{8,16})';
-const RE = {
-  submit: /^\/v1\/feedback$/,
-  status: /^\/v1\/feedback\/status$/,
-  mine: /^\/v1\/feedback\/mine$/,
-  one: new RegExp(`^/v1/feedback/${ID}$`),
-  attach: new RegExp(`^/v1/feedback/${ID}/attachments/([a-z0-9]{1,4})$`),
-  messages: new RegExp(`^/v1/feedback/${ID}/messages$`),
-  message: new RegExp(`^/v1/feedback/${ID}/messages/([1-9][0-9]{0,15})$`),
-  push: new RegExp(`^/v1/feedback/${ID}/push$`),
-  close: new RegExp(`^/v1/feedback/${ID}/close$`),
-  devList: /^\/v1\/dev\/feedback$/,
-  devOne: new RegExp(`^/v1/dev/feedback/${ID}$`),
-  devAttach: new RegExp(`^/v1/dev/feedback/${ID}/attachments/([a-z0-9]{1,4})$`),
-  devNotes: new RegExp(`^/v1/dev/feedback/${ID}/notes$`),
-  ciFixed: /^\/v1\/ci\/feedback\/fixed$/,
-  ciPending: /^\/v1\/ci\/feedback\/pending$/,
-  ciReleased: /^\/v1\/ci\/feedback\/released$/,
-  ciBugs: /^\/v1\/ci\/feedback\/bugs$/,
-};
+const NO_STORE = Object.freeze({ 'Cache-Control': 'no-store' });
+const SMALL_BODY = 16 * 1024;
+const EMPTY = new Uint8Array();
 
-export function isFeedbackPath(path) {
-  return path.startsWith('/v1/feedback') || path.startsWith('/v1/dev/') || path.startsWith('/v1/ci/feedback');
+/** 反馈人接口的公共属性：按 IP 过读限流，凭据是回执或账户签名（处理函数按资源验）。 */
+const reporter = { limiter: 'read', cache: 'none', auth: 'reporter' };
+/** App 端开发者 / 协查接口：签名 + 角色。 */
+const dev = (roles) => ({ limiter: 'read', cache: 'none', auth: 'developerSignature', roles });
+/** CI 回填：Bearer FEEDBACK_CI_TOKEN。 */
+const ci = { limiter: 'read', cache: 'none', auth: 'ciToken' };
+
+/** @type {ReadonlyArray<import('./router.js').Route>} */
+export const FEEDBACK_ROUTES = Object.freeze([
+  // CI（先验 token：没配 secret 时连路径是否存在都不暴露，见末尾的兜底）。
+  {
+    method: 'POST', path: '/v1/ci/feedback/fixed', ...ci, body: SMALL_BODY, doc: 'CI 标记修复 commit',
+    handler: async (c) => json(await ciMarkFixed(c.env, parseBody(c.bytes), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: '/v1/ci/feedback/pending', ...ci, doc: 'CI 取已修复未发布的反馈',
+    handler: async (c) => json(
+      await ciPending(c.env, c.url.searchParams.get('channel'), c.url.searchParams.get('platform'), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'POST', path: '/v1/ci/feedback/released', ...ci, body: 64 * 1024, doc: 'CI 回填发布版本',
+    handler: async (c) => json(await ciMarkReleased(c.env, parseBody(c.bytes), c.now), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: '/v1/ci/feedback/bugs', ...ci, doc: 'CI 列出仓库 BUG 同步的反馈',
+    handler: async (c) => json(await ciRepoBugList(c.env), 200, NO_STORE),
+  },
+  {
+    method: 'POST', path: '/v1/ci/feedback/bugs', ...ci, body: REPO_BUG_LIMITS.bodyMaxBytes, doc: 'CI 同步仓库 BUG',
+    handler: async (c) => json(await ciRepoBugSync(c.env, parseBody(c.bytes), c.now), 200, NO_STORE),
+  },
+  { method: ANY, path: { prefix: '/v1/ci/feedback' }, ...ci, doc: 'CI 组其余路径', handler: notFound },
+
+  // 反馈人。
+  {
+    method: 'POST', path: '/v1/feedback', limiter: 'auth', cache: 'none', auth: 'signatureIfPresent', body: SMALL_BODY,
+    doc: '提交反馈（带签名 = 关联账户，验签失败照常 401）',
+    handler: async (c) => {
+      const origin = requestOrigin(c.request, c.account !== null);
+      const body = parseBody(c.bytes);
+      const install = await feedbackInstall(c.env, c.request, body, c.bytes, c.now);
+      return json(await createFeedback(c.env, c.account, c.ip, body, c.now, origin, install), 201, NO_STORE);
+    },
+  },
+  {
+    method: 'POST', path: '/v1/feedback/status', limiter: 'read', cache: 'none', auth: 'reporter', body: SMALL_BODY,
+    doc: '批量查进度（每条凭回执）',
+    handler: async (c) => json(await batchStatus(c.env, parseBody(c.bytes)), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: '/v1/feedback/mine', limiter: 'read', cache: 'none', auth: 'signature',
+    doc: '本账户提交过的反馈（游标分页）',
+    handler: async (c) => {
+      const q = c.url.searchParams;
+      return json(await mineList(c.env, c.account, { cursor: q.get('cursor'), limit: q.get('limit') }), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/feedback/${ID}$`), ...reporter, doc: '反馈人详情 + 时间线',
+    handler: async (c) => json(await reporterView(c.env, await feedbackForReporter(c.request, c.env, c.params[0], c, EMPTY)),
+      200, NO_STORE),
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/feedback/${ID}/close$`), ...reporter, body: SMALL_BODY, doc: '反馈人标记完成',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      await reporterClose(c.env, row, c.now);
+      return json(await reporterView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/feedback/${ID}/attachments/([a-z0-9]{1,4})$`), ...reporter,
+    doc: '反馈人取回自己的截图',
+    handler: async (c) => reporterAttachmentResponse(
+      c.env, await feedbackForReporter(c.request, c.env, c.params[0], c, EMPTY), c.params[1], c.now),
+  },
+  {
+    method: 'PUT', path: new RegExp(`^/v1/feedback/${ID}/attachments/([a-z0-9]{1,4})$`), limiter: 'read', cache: 'none',
+    auth: 'ticket', doc: '补传附件（视频 / 样本文件流式写 R2，不整读进内存）',
+    handler: async (c) => {
+      const row = await feedbackForTicket(c.env, c.params[0], c.request.headers.get('X-Fushi-Ticket') || '');
+      const slot = c.params[1];
+      if (slot === VIDEO_SLOT || FILE_SLOT_RE.test(slot)) {
+        return json(await putStreamedAttachment(c.env, row, slot, c.request, c.now, c.ip), 201, NO_STORE);
+      }
+      const bytes = await c.readBody(ATTACHMENT_MAX_BYTES);
+      return json(await putAttachment(c.env, row, slot, bytes, c.now), 201, NO_STORE);
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/feedback/${ID}/messages$`), ...reporter, body: SMALL_BODY, doc: '追加说明',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      await addReporterMessage(c.env, row, parseBody(c.bytes), c.now);
+      return json(await reporterView(c.env, await feedbackById(c.env, row.id)), 201, NO_STORE);
+    },
+  },
+  {
+    method: 'DELETE', path: new RegExp(`^/v1/feedback/${ID}/messages/([1-9][0-9]{0,15})$`), ...reporter, body: 4 * 1024,
+    doc: '删除自己的一条追加说明',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      await deleteReporterMessage(c.env, row, Number(c.params[1]), c.now);
+      return json(await reporterView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  {
+    method: ['PUT', 'DELETE'], path: new RegExp(`^/v1/feedback/${ID}/push$`), ...reporter, body: 4 * 1024,
+    doc: '登记 / 注销 APNs 推送令牌',
+    handler: async (c) => {
+      const row = await feedbackForReporter(c.request, c.env, c.params[0], c, c.bytes, { mutating: true });
+      const body = parseBody(c.bytes);
+      const out = c.request.method === 'PUT'
+        ? await registerPushToken(c.env, row, body, c.now, { closed: CLOSED_STATUSES.includes(row.status) })
+        : await unregisterPushToken(c.env, row, body);
+      return json(out, 200, NO_STORE);
+    },
+  },
+  { method: ANY, path: { prefix: '/v1/feedback' }, ...reporter, auth: 'none', doc: '反馈人组其余路径', handler: notFound },
+
+  // App 端开发者接口：只读与内部批注 dev / triage 都可；回复、改状态（反馈人可见）只认 dev。
+  {
+    method: 'GET', path: '/v1/dev/feedback', ...dev(FEEDBACK_VIEWER_ROLES), doc: '开发者反馈列表',
+    handler: async (c) => {
+      const q = c.url.searchParams;
+      return json(await devList(c.env, {
+        status: q.get('status'), cursor: q.get('cursor'), limit: q.get('limit'), q: q.get('q'),
+      }), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/dev/feedback/${ID}$`), ...dev(FEEDBACK_VIEWER_ROLES), doc: '开发者反馈详情',
+    handler: async (c) => json(await devView(c.env, await feedbackById(c.env, c.params[0])), 200, NO_STORE),
+  },
+  {
+    method: 'GET', path: new RegExp(`^/v1/dev/feedback/${ID}/attachments/([a-z0-9]{1,4})$`), ...dev(FEEDBACK_VIEWER_ROLES),
+    doc: '开发者取附件（视频支持 Range）',
+    handler: async (c) => attachmentResponse(
+      c.env, await feedbackById(c.env, c.params[0]), c.params[1], c.url.searchParams.get('view') === 'text', {
+        range: c.request.headers.get('Range'),
+        download: c.url.searchParams.get('download') === '1',
+      }),
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/dev/feedback/${ID}$`), ...dev(DEVELOPER_ROLES), body: SMALL_BODY,
+    doc: '回复反馈人 / 改状态',
+    handler: async (c) => {
+      const row = await feedbackById(c.env, c.params[0]);
+      await devUpdate(c.env, c.account, row, parseBody(c.bytes), c.now, c.ctx);
+      return json(await devView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/v1/dev/feedback/${ID}/notes$`), ...dev(FEEDBACK_VIEWER_ROLES), body: 64 * 1024,
+    doc: '保存 AI 总结 / 内部批改',
+    handler: async (c) => {
+      const row = await feedbackById(c.env, c.params[0]);
+      await devSaveNotes(c.env, row, parseBody(c.bytes), c.now);
+      return json(await devView(c.env, await feedbackById(c.env, row.id)), 200, NO_STORE);
+    },
+  },
+  { method: ANY, path: { prefix: '/v1/dev/' }, ...reporter, auth: 'none', doc: '开发者组其余路径', handler: notFound },
+]);
+
+/** @returns {never} */
+function notFound() {
+  throw new HttpError(404, 'not_found');
 }
 
 /**
- * @param {Request} request
- * @param {any} env
- * @param {URL} url
- * @param {number} now
- * @param {{
- *   ip: string,
- *   readBody: (max: number) => Promise<Uint8Array>,
- *   parse: (bytes: Uint8Array) => any,
- *   auth: (bytes: Uint8Array, opts: object) => Promise<any>,
- *   ctx?: { waitUntil?: (p: Promise<any>) => void } | null,
- * }} io
+ * @param {Uint8Array | null} bytes
+ * @returns {any}
  */
-export async function routeFeedback(request, env, url, now, io) {
-  const path = url.pathname;
-  const method = request.method;
-  const ticket = request.headers.get('X-Fushi-Ticket') || '';
-  const noStore = { 'Cache-Control': 'no-store' };
-  let m;
-
-  // CI 接口：先验 token（没配 secret 时连路径是否存在都不暴露），再读请求体。
-  if (path.startsWith('/v1/ci/feedback')) {
-    requireCi(request, env);
-    if (method === 'POST' && RE.ciFixed.test(path)) {
-      return json(await ciMarkFixed(env, io.parse(await io.readBody(16 * 1024)), now), 200, noStore);
-    }
-    if (method === 'GET' && RE.ciPending.test(path)) {
-      const q = url.searchParams;
-      return json(await ciPending(env, q.get('channel'), q.get('platform'), now), 200, noStore);
-    }
-    if (method === 'POST' && RE.ciReleased.test(path)) {
-      return json(await ciMarkReleased(env, io.parse(await io.readBody(64 * 1024)), now), 200, noStore);
-    }
-    if (method === 'GET' && RE.ciBugs.test(path)) {
-      return json(await ciRepoBugList(env), 200, noStore);
-    }
-    if (method === 'POST' && RE.ciBugs.test(path)) {
-      return json(await ciRepoBugSync(env, io.parse(await io.readBody(REPO_BUG_LIMITS.bodyMaxBytes)), now), 200, noStore);
-    }
-    return null;
-  }
-
-  if (method === 'POST' && RE.submit.test(path)) {
-    const bytes = await io.readBody(16 * 1024);
-    // 带签名 = 关联账户（验签失败照常 401，别静默降成匿名）。
-    const account = request.headers.get('X-Fushi-Account') ? await io.auth(bytes, { mutating: true }) : null;
-    const origin = requestOrigin(request, account !== null);
-    const body = io.parse(bytes);
-    const install = await feedbackInstall(env, request, body, bytes, now);
-    return json(await createFeedback(env, account, io.ip, body, now, origin, install), 201, noStore);
-  }
-  if (method === 'POST' && RE.status.test(path)) {
-    const bytes = await io.readBody(16 * 1024);
-    return json(await batchStatus(env, io.parse(bytes)), 200, noStore);
-  }
-  // 「我的反馈」先于 RE.one 匹配（mine 只有 4 个字符，RE.one 要 8-16 位，本不会撞，这里显式排前）。
-  if (method === 'GET' && RE.mine.test(path)) {
-    const account = await io.auth(new Uint8Array(), {});
-    const q = url.searchParams;
-    return json(await mineList(env, account, { cursor: q.get('cursor'), limit: q.get('limit') }), 200, noStore);
-  }
-  const empty = new Uint8Array();
-  if (method === 'GET' && (m = RE.one.exec(path))) {
-    return json(await reporterView(env, await feedbackForReporter(request, env, m[1], io, empty)), 200, noStore);
-  }
-  if (method === 'POST' && (m = RE.close.exec(path))) {
-    const bytes = await io.readBody(16 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    await reporterClose(env, row, now);
-    return json(await reporterView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-  if (method === 'GET' && (m = RE.attach.exec(path))) {
-    return reporterAttachmentResponse(env, await feedbackForReporter(request, env, m[1], io, empty), m[2], now);
-  }
-  if (method === 'PUT' && (m = RE.attach.exec(path))) {
-    // 补传只认 ticket：签名要覆盖整个请求体，视频没法边收边验。
-    const row = await feedbackForTicket(env, m[1], ticket);
-    // 视频 / 样本文件不走 readBody：100 MB 不整读进内存，直接流式写 R2。
-    if (m[2] === VIDEO_SLOT || FILE_SLOT_RE.test(m[2])) {
-      return json(await putStreamedAttachment(env, row, m[2], request, now, io.ip), 201, noStore);
-    }
-    const bytes = await io.readBody(ATTACHMENT_MAX_BYTES);
-    return json(await putAttachment(env, row, m[2], bytes, now), 201, noStore);
-  }
-  if (method === 'POST' && (m = RE.messages.exec(path))) {
-    const bytes = await io.readBody(16 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    await addReporterMessage(env, row, io.parse(bytes), now);
-    return json(await reporterView(env, await feedbackById(env, row.id)), 201, noStore);
-  }
-  if (method === 'DELETE' && (m = RE.message.exec(path))) {
-    const bytes = await io.readBody(4 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    await deleteReporterMessage(env, row, Number(m[2]), now);
-    return json(await reporterView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-
-  if ((method === 'PUT' || method === 'DELETE') && (m = RE.push.exec(path))) {
-    // 与追加说明同一凭据：本机回执带 ticket，跨设备凭账户列出的条目（没有 ticket）用账户签名。
-    const bytes = await io.readBody(4 * 1024);
-    const row = await feedbackForReporter(request, env, m[1], io, bytes, { mutating: true });
-    const body = io.parse(bytes);
-    const out = method === 'PUT'
-      ? await registerPushToken(env, row, body, now, { closed: CLOSED_STATUSES.includes(row.status) })
-      : await unregisterPushToken(env, row, body);
-    return json(out, 200, noStore);
-  }
-
-  // GET 三个与 POST …/notes 只读 / 内部批注：dev 与 triage 都可；POST …/:id（回复、改状态，反馈人可见）只认 dev。
-  if (method === 'GET' && RE.devList.test(path)) {
-    requireFeedbackViewer(await io.auth(new Uint8Array(), {}));
-    const q = url.searchParams;
-    return json(await devList(env, {
-      status: q.get('status'), cursor: q.get('cursor'), limit: q.get('limit'), q: q.get('q'),
-    }), 200, noStore);
-  }
-  if (method === 'GET' && (m = RE.devOne.exec(path))) {
-    requireFeedbackViewer(await io.auth(new Uint8Array(), {}));
-    return json(await devView(env, await feedbackById(env, m[1])), 200, noStore);
-  }
-  if (method === 'GET' && (m = RE.devAttach.exec(path))) {
-    requireFeedbackViewer(await io.auth(new Uint8Array(), {}));
-    return attachmentResponse(env, await feedbackById(env, m[1]), m[2], url.searchParams.get('view') === 'text', {
-      range: request.headers.get('Range'),
-      download: url.searchParams.get('download') === '1',
-    });
-  }
-  if (method === 'POST' && (m = RE.devOne.exec(path))) {
-    const bytes = await io.readBody(16 * 1024);
-    const dev = requireDev(await io.auth(bytes, { mutating: true }));
-    const row = await feedbackById(env, m[1]);
-    await devUpdate(env, dev, row, io.parse(bytes), now, io.ctx);
-    return json(await devView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-  if (method === 'POST' && (m = RE.devNotes.exec(path))) {
-    const bytes = await io.readBody(64 * 1024);
-    requireFeedbackViewer(await io.auth(bytes, { mutating: true }));
-    const row = await feedbackById(env, m[1]);
-    await devSaveNotes(env, row, io.parse(bytes), now);
-    return json(await devView(env, await feedbackById(env, row.id)), 200, noStore);
-  }
-  return null;
+function parseBody(bytes) {
+  return parseJsonBytes(bytes || EMPTY);
 }
 
 /** 网页处理台会话 token（Cookie 值）；库里只存 SHA-256。 */

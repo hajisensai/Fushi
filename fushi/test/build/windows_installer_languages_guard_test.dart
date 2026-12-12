@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
+import '../../tool/i18n_source.dart';
 
 /// issue #2716 回归守卫：Windows 安装器必须跟随系统界面语言，覆盖 app 的全部界面语言。
 ///
@@ -12,7 +13,7 @@ import 'package:path/path.dart' as p;
 ///  4. Inno 默认 `UsePreviousLanguage=yes`：存量用户每次升级都会被上次记下的语言
 ///     （旧版只可能是简体中文）钉住，自动检测永远不生效。
 ///
-/// 这里逐条钉住：语言清单与 `lib/i18n` 一一对应、语言选择三条设置、非编译器自带的
+/// 这里逐条钉住：语言清单与 app 的界面语言（`i18n_src`）一一对应、语言选择三条设置、非编译器自带的
 /// 语言文件入库、每种语言的自定义消息键齐全、`[Messages]` 一律带前缀、`[Code]` 不再
 /// 有 CJK 字面量。
 void main() {
@@ -25,13 +26,7 @@ void main() {
   }
 
   test('[Languages] covers every app UI language, english first', () {
-    final Set<String> appLocales = <String>{
-      for (final FileSystemEntity f in Directory(
-        p.join('lib', 'i18n'),
-      ).listSync())
-        if (f is File && p.basename(f.path).endsWith('.i18n.json'))
-          _appLocaleOf(p.basename(f.path)),
-    };
+    final Set<String> appLocales = appI18nLocales().toSet();
     expect(
       appLocales,
       _kInstallerLanguageOf.keys.toSet(),
@@ -274,7 +269,7 @@ void main() {
   });
 }
 
-/// app 语言（`lib/i18n` 文件名里的 locale）→ Inno `[Languages]` 的 Name。
+/// app 语言（`i18n_src/<域>/<locale>.json` 的 locale）→ Inno `[Languages]` 的 Name。
 const Map<String, String> _kInstallerLanguageOf = <String, String>{
   'en': 'english',
   'ar': 'arabic',
@@ -334,11 +329,6 @@ const Set<String> _kPerLanguageOptional = <String>{'FushiUiFont'};
 
 /// 各语言里写法确实与英文一样的消息（文件类型名一类专有名）。
 const Set<String> _kSameInEveryLanguage = <String>{};
-
-String _appLocaleOf(String fileName) {
-  if (fileName == 'strings.i18n.json') return 'en';
-  return fileName.replaceFirst('strings_', '').replaceFirst('.i18n.json', '');
-}
 
 class _IssLanguage {
   const _IssLanguage(this.name, this.messagesFile);

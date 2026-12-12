@@ -39,8 +39,10 @@ import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 class FeedbackDetailPage extends ConsumerStatefulWidget {
   const FeedbackDetailPage({
@@ -62,7 +64,8 @@ class FeedbackDetailPage extends ConsumerStatefulWidget {
   ConsumerState<FeedbackDetailPage> createState() => _FeedbackDetailPageState();
 }
 
-class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
+class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage>
+    with StateResourceScope<FeedbackDetailPage> {
   final TextEditingController _reply = TextEditingController();
 
   /// 包住整页的焦点节点（自身不取焦点、不进遍历），只用来判断主焦点在不在本页：
@@ -81,12 +84,12 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    onTeardown(() => HardwareKeyboard.instance.removeHandler(_onKey));
     unawaited(_load());
   }
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_onKey);
     _pageFocus.dispose();
     _reply.dispose();
     super.dispose();
@@ -184,7 +187,12 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
     } else if (r.remaining > 0) {
       _snack(t.feedback_pending_retry_failed(n: r.remaining));
     } else if (r.dropped > 0) {
-      _snack(t.feedback_pending_dropped(n: r.dropped));
+      _snack(
+        t.feedback_pending_dropped(
+          n: r.dropped,
+          days: FeedbackLimits.attachWindow.inDays,
+        ),
+      );
     } else if (r.uploaded > 0) {
       _snack(t.feedback_pending_retry_done(n: r.uploaded));
     }
@@ -211,12 +219,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
       d.attachments.where((FeedbackAttachmentInfo a) => a.isScreenshot).length +
       service
           .pendingSlots(widget.feedbackId)
-          .where(
-            (String s) =>
-                s != 'log' &&
-                s != FeedbackLimits.videoSlot &&
-                !FeedbackLimits.isFileSlot(s),
-          )
+          .where(FeedbackLimits.screenshotSlots.contains)
           .length;
 
   /// 还能追加几张截图；补传窗口过了（或本机没有这条反馈的回执）为 0。
@@ -366,7 +369,8 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                pending.isNotEmpty && pending.every((String s) => s == 'log')
+                pending.isNotEmpty &&
+                        pending.every((String s) => s == FeedbackLimits.logSlot)
                     ? t.feedback_stage_logs
                     : pending.isNotEmpty &&
                           pending.every(FeedbackLimits.isFileSlot)
@@ -820,7 +824,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage> {
                           ],
                           if (d.body.isNotEmpty) ...<Widget>[
                             SizedBox(height: tokens.spacing.gap),
-                            SelectableText(d.body),
+                            FushiSelectableText(d.body),
                           ],
                           if (d.status.isClosed) ...<Widget>[
                             SizedBox(height: tokens.spacing.gap),

@@ -11,10 +11,12 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult;
+import '../helpers/memory_prefs.dart';
 
 /// BUG-2031 复盘：**一次鼠标按下，全 app 只准派发一个动作**。
 ///
@@ -43,6 +45,8 @@ import 'package:fushi_dictionary/fushi_dictionary.dart'
 /// 祖先。实测派发序列是 `[barrier, root]`（innermost → outermost），所以「内层认领、
 /// 外层让路」恰好复刻键盘那条「近处先消费、返回 handled 就不冒泡」。
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(MouseBindingDispatch.resetForTest);
   tearDown(MouseBindingDispatch.resetForTest);
 
@@ -81,6 +85,7 @@ void main() {
     );
     final OverlayEntry barrierEntry = OverlayEntry(
       builder: (BuildContext context) => LookupDismissBarrier(
+        shortcutSurface: null,
         onTapDismiss: (Offset _) {},
         onSwipeDismiss: () {},
         swipeEnabled: false,
@@ -159,10 +164,7 @@ void main() {
       final ShortcutAction? action = resolveMouseBindingAction(
         registry: registry,
         buttons: event.buttons,
-        ladder: const <ShortcutScope>[
-          ShortcutScope.universal,
-          ShortcutScope.global,
-        ],
+        surface: ShortcutSurface.appRoot,
       );
       if (action == null) return;
       dispatchClaimedMouseAction(event, () {
@@ -207,10 +209,7 @@ void main() {
       final ShortcutAction? action = resolveMouseBindingAction(
         registry: registry,
         buttons: event.buttons,
-        ladder: const <ShortcutScope>[
-          ShortcutScope.universal,
-          ShortcutScope.global,
-        ],
+        surface: ShortcutSurface.appRoot,
       );
       if (action == null) return;
       dispatchClaimedMouseAction(event, () {
@@ -242,10 +241,7 @@ void main() {
       final ShortcutAction? action = resolveMouseBindingAction(
         registry: registry,
         buttons: event.buttons,
-        ladder: const <ShortcutScope>[
-          ShortcutScope.video,
-          ShortcutScope.universal,
-        ],
+        surface: ShortcutSurface.video,
       );
       if (action == null) return;
       dispatchClaimedMouseAction(event, () {
@@ -350,7 +346,7 @@ void main() {
       onTextSelected: (_, __, ___, ____) {},
       onLinkClick: (_, __) {},
       onMineEntry: (_) async => const MinePopupResult(),
-      onDuplicateCheck: (_, __) async => false,
+      onDuplicateCheck: (_, __, _) async => false,
       inputSpec: spec,
       onHostInputToken: tokens.add,
       debugHostOwnsPointer: true,

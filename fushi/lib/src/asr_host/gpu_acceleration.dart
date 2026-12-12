@@ -21,12 +21,25 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr;
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
+    show
+        CudaDevice,
+        CudaDriver,
+        CudaPluginEp,
+        CudaProbe,
+        CudaRegistration,
+        GpuDeviceMemory,
+        OrtCoreSelection,
+        OrtRuntime,
+        OrtRuntimeInfo,
+        queryGpuDeviceMemory;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/asr_host/gpu_runtime_pack.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart';
+import 'package:fushi/src/model_assets/app_model_assets.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
@@ -171,13 +184,16 @@ const String _kPrefFile = 'preference.json';
 GpuDetection? _detection;
 
 /// 检测显卡（每进程一次；驱动 / DXGI 查询失败按「没有」处理并记日志）。
-Future<GpuDetection> detectGpu({OnnxRuntime? runtime}) async {
+///
+/// 两项查询都是同步 FFI（`nvcuda.dll` 的 `cuInit` 首次可达百毫秒级、DXGI 枚举
+/// 适配器），放后台 isolate 跑，不卡 UI。两者都不绑定 ORT core，所以在
+/// [selectGpuRuntimeAtStartup] 之前调也不会占住随包 core。
+Future<GpuDetection> detectGpu() async {
   final GpuDetection? cached = _detection;
   if (cached != null) return cached;
-  final OnnxRuntime rt = runtime ?? OnnxRuntime();
   CudaProbe cuda;
   try {
-    cuda = await probeCudaWith(rt);
+    cuda = await runIsolateWithRoots<CudaProbe>(CudaDriver.probe);
   } on Object catch (error) {
     cuda = CudaProbe(
       driverVersion: null,
@@ -187,8 +203,10 @@ Future<GpuDetection> detectGpu({OnnxRuntime? runtime}) async {
   }
   bool hardware = false;
   try {
-    final OrtDeviceMemoryInfo? info = await rt.getDeviceMemoryInfo();
-    hardware = info != null && !info.isSoftware;
+    hardware = await runIsolateWithRoots<bool>(() {
+      final GpuDeviceMemory? info = queryGpuDeviceMemory();
+      return info != null && !info.isSoftware;
+    });
   } on Object catch (error) {
     debugPrint('[Fushi] DXGI adapter query failed: $error');
   }
@@ -204,20 +222,20 @@ Future<GpuDetection> detectGpu({OnnxRuntime? runtime}) async {
 }
 
 /// 下模型阶段该一起下的环境；null = 不需要（非 Windows / 偏好关 / 显卡不行 /
-/// 已装好 / 正在别处下载）。
+/// 已装好）。别处正在装同一种时照样给出——经 `modelAssets` 装会挂到那份上。
 Future<GpuRuntimeStore?> gpuRuntimeToDownload() async {
   if (!isGpuRuntimeSupported) return null;
   final GpuRuntimeKind? kind = resolveGpuRuntime(
     await readGpuRuntimePreference(),
     await detectGpu(),
   );
-  if (kind == null || _installing.contains(kind)) return null;
+  if (kind == null) return null;
   final GpuRuntimeStore store = await gpuRuntimeStore(kind);
   return store.isReady ? null : store;
 }
 
 /// UI 用的 [gpuRuntimeToDownload]：按 `defaultTargetPlatform` 门控（widget 测试
-/// 跑在 Windows 宿主上也不会去碰插件 / 数据根），查询失败按「不需要」——GPU
+/// 跑在 Windows 宿主上也不会去碰驱动 / 数据根），查询失败按「不需要」——GPU
 /// 环境只是加速，不能拦住模型下载。
 Future<GpuRuntimeStore?> gpuRuntimeToDownloadForUi() async {
   if (defaultTargetPlatform != TargetPlatform.windows ||
@@ -250,84 +268,58 @@ Future<GpuRuntimeOffer?> gpuRuntimeOffer() async {
   return GpuRuntimeOffer(store: store, effective: await _effective());
 }
 
-final Set<GpuRuntimeKind> _installing = <GpuRuntimeKind>{};
+/// 一种 GPU 运行时环境在 `ModelAssetManager` 上的 provider：就绪判据是环境自己的
+/// marker + 逐成员字节数（[GpuRuntimeStore.isReady]），安装是逐成员 Range 取压缩
+/// 数据、解压核 sha256（[GpuRuntimeStore.install]），装好后调
+/// [onGpuRuntimeInstalled] 激活。
+///
+/// 单飞归管理器（老用户的后台补下、转录弹层、设置页可能同时触发，两个写者会写坏
+/// 同一个 `.deflate.part`）——以前这里另有一个 `_installing` 集合，同种已在装时
+/// 直接抛错，现在第二个调用方挂到同一份安装上看进度。
+class GpuRuntimeAsset extends ModelAsset {
+  GpuRuntimeAsset(this.store);
 
-/// 装一种环境（进程内同一种只允许一个安装在跑——老用户的后台补下、转录弹层、
-/// 设置页可能同时触发，两个写者会写坏同一个 `.deflate.part`）。装完调
-/// [onGpuRuntimeInstalled]。同种已在装时抛 [StateError]。
-///
-/// 安装失败只以错误事件结束，**不**调 [onGpuRuntimeInstalled]：`yield*` 把内层
-/// 错误当事件转发、生成器照常往下走，不记下失败的话，不在第一个错误就取消订阅
-/// 的消费方（[withGpuRuntimeDownload]）会让一次失败的安装也去激活环境。
-Stream<GpuRuntimeInstallProgress> installGpuRuntime(
-  GpuRuntimeStore store,
-) async* {
-  final GpuRuntimeKind kind = store.environment.kind;
-  if (!_installing.add(kind)) {
-    throw StateError('${kind.name} runtime is already being downloaded');
-  }
-  bool failed = false;
-  try {
-    yield* store.install().handleError((Object error, StackTrace stack) {
-      failed = true;
-      Error.throwWithStackTrace(error, stack);
-    });
-  } finally {
-    _installing.remove(kind);
-  }
-  if (failed) return;
-  await onGpuRuntimeInstalled(kind);
-}
+  final GpuRuntimeStore store;
 
-/// 下模型阶段：[model] 下完后，接着装 [gpu]（[gpuRuntimeToDownload] 的结果，
-/// null 则什么都不加），合成一条逐文件事件流交给现有的模型下载 UI。
-///
-/// GPU 环境失败**不算**模型下载失败——模型已经就绪、CPU 照样能转录；原因交给
-/// [onGpuRuntimeError]（UI 提示一下即可，设置页可重试）。模型下载失败则照样以
-/// 错误事件结束、不再去装 GPU 环境。取消订阅即取消，已收的部分下次续传。
-///
-/// 两段都用 `yield*` 而不是 `await for`：async* 在 `await for` 两个事件之间挂起时，
-/// 取消要等到下一个事件才生效——下载卡住（或测试里一直不来事件）时，取消就一直
-/// 挂着；`yield*` 会把取消立刻转给正在跑的那条流。
-Stream<asr.ModelDownloadEvent> withGpuRuntimeDownload(
-  Stream<asr.ModelDownloadEvent> model,
-  GpuRuntimeStore? gpu, {
-  void Function(Object error)? onGpuRuntimeError,
-}) async* {
-  if (gpu == null) {
-    yield* model;
-    return;
-  }
-  bool modelFailed = false;
-  yield* model.where((asr.ModelDownloadEvent e) => !e.done).handleError((
-    Object error,
-    StackTrace stack,
-  ) {
-    modelFailed = true;
-    Error.throwWithStackTrace(error, stack);
-  });
-  if (modelFailed) return;
-  yield* installGpuRuntime(gpu)
-      .where(
-        (GpuRuntimeInstallProgress p) => p.phase != GpuRuntimeInstallPhase.done,
-      )
-      .map(
-        (GpuRuntimeInstallProgress p) => asr.ModelDownloadEvent(
-          fileName: p.fileName ?? '',
-          receivedBytes: p.memberReceived,
-          totalBytes: p.memberTotal,
-        ),
-      )
-      .handleError((Object error) {
-        debugPrint('[Fushi] GPU runtime install failed: $error');
-        onGpuRuntimeError?.call(error);
-      });
-  yield const asr.ModelDownloadEvent(
-    fileName: '',
-    receivedBytes: 0,
-    totalBytes: 0,
-    done: true,
+  /// 单飞键：一种环境一个目录。
+  static String idOf(GpuRuntimeKind kind) => 'gpu-runtime:${kind.name}';
+
+  @override
+  String get id => idOf(store.environment.kind);
+
+  @override
+  Future<ModelAssetReadiness> readiness() async => ModelAssetReadiness(
+    ready: store.isReady,
+    // 安装只报还没落位的成员（已落位的跳过），总量与它同口径。
+    totalBytes: store.pendingDownloadBytes,
   );
+
+  /// 安装失败只以错误结束，**不**调 [onGpuRuntimeInstalled]：`yield*` 把内层错误
+  /// 当事件转发、生成器照常往下走，不记下失败的话一次失败的安装也会去激活环境。
+  @override
+  @visibleForOverriding
+  Stream<ModelAssetItemProgress> install() async* {
+    bool failed = false;
+    yield* store
+        .install()
+        .where(
+          (GpuRuntimeInstallProgress p) =>
+              p.phase != GpuRuntimeInstallPhase.done,
+        )
+        .map(
+          (GpuRuntimeInstallProgress p) => ModelAssetItemProgress(
+            item: p.fileName ?? '',
+            receivedBytes: p.memberReceived,
+          ),
+        )
+        .handleError((Object error, StackTrace stack) {
+          failed = true;
+          debugPrint('[Fushi] GPU runtime install failed: $error');
+          Error.throwWithStackTrace(error, stack);
+        });
+    if (failed) return;
+    await onGpuRuntimeInstalled(store.environment.kind);
+  }
 }
 
 /// 老用户补齐：已经下过语音模型的人不会再经过「下模型阶段」，而他们以前靠随包
@@ -357,7 +349,7 @@ Future<void> backfillGpuRuntimeForExistingModels({
     );
     if (store.isReady) return;
     debugPrint('[Fushi] backfilling DirectML runtime for an existing model');
-    await installGpuRuntime(store).drain<void>();
+    await modelAssets.ensure(GpuRuntimeAsset(store)).drain<void>();
   } on Object catch (error) {
     debugPrint('[Fushi] DirectML runtime backfill failed: $error');
   }
@@ -381,12 +373,10 @@ String? _selectError;
 
 /// 选中已装好的 DirectML core。ORT 尚未绑定时立即生效（刚下完也一样）；已绑定
 /// 随包 core 则返回失败，需重启。
-Future<OrtRuntimeSelection?> _selectDirectMl() async {
+Future<OrtCoreSelection?> _selectDirectMl() async {
   final GpuRuntimeStore store = await gpuRuntimeStore(GpuRuntimeKind.directml);
   if (!store.isReady) return null;
-  final OrtRuntimeSelection selection = await selectOrtRuntime(
-    store.ortCorePath,
-  );
+  final OrtCoreSelection selection = OrtRuntime.selectCore(store.ortCorePath);
   debugPrint('[Fushi] DirectML core selection: $selection');
   _selectError = selection.ok ? null : selection.error;
   return selection;
@@ -398,7 +388,7 @@ Future<void> onGpuRuntimeInstalled(GpuRuntimeKind kind) async {
   _activation = null;
   if (kind == GpuRuntimeKind.directml &&
       await _effective() == GpuRuntimeKind.directml) {
-    final OrtRuntimeInfo info = await ortRuntimeInfo();
+    final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
     if (!info.loaded) await _selectDirectMl();
   }
 }
@@ -420,14 +410,12 @@ Future<CudaRegistration?> _activate() async {
       return null;
     }
     final GpuRuntimeStore store = await gpuRuntimeStore(GpuRuntimeKind.cuda);
-    final OrtRuntimeInfo info = await ortRuntimeInfo();
+    final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
     if (info.selectedPath.isNotEmpty) {
       // 本进程用的是 DirectML core：CUDA 插件要与随包 core 同一 revision。
       return null;
     }
-    final CudaRegistration registration = await registerCudaRuntime(
-      store.dir.path,
-    );
+    final CudaRegistration registration = CudaPluginEp.register(store.dir.path);
     debugPrint('[Fushi] CUDA runtime registration: $registration');
     return registration;
   } on Object catch (error) {
@@ -492,7 +480,7 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
   final GpuRuntimeKind? target = resolveGpuRuntime(preference, detection);
   final Set<GpuRuntimeKind> installed = await installedGpuRuntimes();
   final CudaRegistration? registration = await activateGpuRuntime();
-  final OrtRuntimeInfo info = await ortRuntimeInfo();
+  final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
   final GpuRuntimeKind? active = info.selectedPath.isNotEmpty
       ? GpuRuntimeKind.directml
       : (registration?.ok ?? false)
@@ -511,7 +499,9 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
 }
 
 /// 在探测 EP / 建会话之前确保 GPU 环境已激活的工厂装饰。只给根 isolate 用：
-/// 注册是进程级的，后台 isolate 共享同一个插件实例。
+/// 注册是进程级的（ORT 的 OrtEnv 是进程单例，插件 EP 注册对所有 isolate 可见，
+/// 注册状态记在 `fushi_asr_onnx_ffi` 的进程级共享块里），后台 isolate 建会话时
+/// 直接看得到。
 class GpuAwareOnnxSessionFactory implements asr.OnnxSessionFactory {
   GpuAwareOnnxSessionFactory(this._inner);
 

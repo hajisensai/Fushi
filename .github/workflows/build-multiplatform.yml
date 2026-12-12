@@ -45,9 +45,6 @@ on:
       - 'tools/bundle_7za.ps1'
       # windows / macos job 构建并校验 Mihon 桌面 sidecar（tool/mihon/*）。
       - 'tool/mihon/**'
-      # windows job 把打过补丁的 Flutter 引擎装进 SDK（ci/patches/flutter-engine/）。
-      - 'tool/engine_overlay.ps1'
-      - '.github/actions/flutter-engine-overlay/**'
       - '.github/workflows/build-multiplatform.yml'
       - '.github/actions/setup-fushi-anki-sync/**'
       - '.github/actions/provide-baked-secrets/**'
@@ -88,10 +85,13 @@ jobs:
   # analyze + Android 构建与全量单测兜底，与平台无关。
   #
   # 判据 = 各平台 job **实际读到的输入**（下面五组正则），不是「凡 fushi/** 都算」：
+  #   * native_<平台>（不手写，changes job 现场推）：该平台编的每个登记库的输入（目录、外部源、
+  #     Cargo path 依赖、iOS 伞形库的全部成员）与 Dart 绑定包（verify_abi.sh 经 tool/native_crates.py
+  #     abi-expected 读其中的 lookup 名与 linked_symbols 清单），加上 names.sh 该平台持久库件的全部
+  #     输入（torrent / p2p / anki-sync / galgame / Mihon ……）。新库、新 path 依赖（native/fushi_ffi_core
+  #     这种）自动进路由；字面量正则里不许再写 native/<库> 目录（守卫逐条查）。
   #   * app_common：三个 app 平台共用——依赖锁 / 根 pubspec 的 overrides、ci/ 补丁与
-  #     appSmoke 脚本、编进每个 app 的原生库（fushidicts / fushi_p2p / fushi_fsrs / fushi_compute /
-  #     fushi_web_core / fushi_rwkv，各 verify_abi.sh 还读 packages/fushi_p2p / packages/fushi_srs /
-  #     packages/fushi_compute / packages/fushi_web_core / packages/fushi_rwkv 的 Dart 绑定）、本文件、三个平台 job 都
+  #     appSmoke 脚本、本文件、三个平台 job 都
   #     uses 的本地 action（含生成不入库 strings.g.dart 的 gen-i18n 与它调的 fushi/tool/gen_i18n.dart），以及
   #     vendored 插件的 pubspec.yaml（原生依赖声明在那里）。原生库登记表 native/crates.json 与它的
   #     读取实现 tool/native_crates.py 也在这里（server 同）：每个平台 job 的随包清单、缺库语义、
@@ -101,13 +101,11 @@ jobs:
   #     实测（09-20 以来 5 条）全是 +build 版本号、资产目录、纯 Dart 依赖。
   #   * smoke：Windows / macOS 的 appSmoke 契约自己的装置（app_smoke_test 与它 import 的
   #     helpers、comprehensive_test_runner 与 test_flow/、fixture 生成器）。
-  #   * windows_only / macos_only / ios_only：各自的平台目录、只进该平台包的原生库 / vendored
-  #     插件 / 打包脚本。native/galgame_hook 只进 Windows 包（galgame 只做 Windows），
-  #     native/fushi_torrent 进 Windows / macOS 包（iOS 没有内置 torrent 引擎），Mihon runtime
-  #     只进 Windows / macOS。
+  #   * windows_only / macos_only / ios_only：各自的平台目录、只进该平台包的 vendored
+  #     插件 / 打包脚本（原生库归 native_<平台>）。
   #   * server：linux-server job 的输入——服务端的 Dart 依赖闭包（fushi_server → fushi_engine
-  #     → core / anki / audio / dictionary / platform / torrent / p2p）、它随包的四块原生库
-  #     （torrent / p2p / anki-sync / fushidicts）与随包的变形表 fushi/assets/transforms、
+  #     → core / anki / audio / platform；dictionary 等原生库的绑定包归 native_server）、
+  #     随包的变形表 fushi/assets/transforms、
   #     持久库基建、本文件、依赖锁与 ci/ 补丁（fushi-subtitles 的 archive 兼容补丁）。
   # 守卫 fushi/test/build/multiplatform_pr_gating_guard_test.dart 按样例路径回放这套路由，
   # 并对账「每个 job 正文里调用到的 native/ packages/ tool/ tools/ ci/ .github/ 路径都被它的
@@ -138,15 +136,27 @@ jobs:
       ios: ${{ steps.classify.outputs.ios }}
       server: ${{ steps.classify.outputs.server }}
     steps:
+      # 稀疏检出只取路由要读的：本文件、names.sh（持久库件的输入）、原生库登记表与它的读取实现，
+      # 以及每个 crate 的 Cargo.toml（登记表按它推 path 依赖，如 native/fushi_ffi_core）。
       - name: Check out the PR merge commit and its base parent
-        if: github.event_name == 'pull_request'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 2
           filter: blob:none
-          sparse-checkout: .github/workflows
+          # 服务端过滤的 Dart 包段从 fushi_server 的依赖派生（.github/scripts/server_path_filter.py），
+          # 要读各包 pubspec；原生路由要读登记表、names.sh 与各 crate 的 Cargo.toml（非 cone 模式按文件取）。
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/
+            /.github/actions/native-store-names/
+            /.github/scripts/server_path_filter.py
+            /tool/native_crates.py
+            /native/crates.json
+            /native/*/Cargo.toml
+            /packages/*/pubspec.yaml
           persist-credentials: false
       - name: Classify changed paths
+        if: ${{ success() }}
         id: classify
         shell: bash
         env:
@@ -168,12 +178,46 @@ jobs:
           echo "event=$EVENT all=$all changed files: $(wc -l < "$files")"
           cat "$files"
 
-          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/(fushidicts|fushi_p2p|fushi_aacs|fushi_fsrs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|packages/(fushi_p2p|fushi_srs|fushi_compute|fushi_web_core|fushi_rwkv|fushi_music|fushi_corpus)/|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/patched_pub\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
+          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|native-store-names|pdfium-hook-cache)/)'
           smoke='^fushi/(integration_test/(app_smoke_test\.dart$|test_helpers\.dart$|support/|helpers/)|tool/(comprehensive_test_runner\.dart$|generate_test_fixtures\.dart$|test_flow/))'
-          windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|native/(fushi_torrent|galgame_hook|fushi_anki_sync)/|packages/fushi_torrent/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/|m_extension_server/|jogamp/|mihon_build/)|native/fushi_native_libs\.cmake$|tool/mihon/|tool/engine_overlay\.ps1$|tools/(build_magpie_slim|bundle_7za)\.ps1$|\.github/actions/(setup-fushi-anki-sync|flutter-engine-overlay)/)'
-          macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|native/(fushi_anki_sync|fushi_torrent)/|packages/fushi_torrent/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/|m_extension_server/|jogamp/|mihon_build/)|tool/mihon/|\.github/actions/setup-fushi-anki-sync/)'
-          ios_only='^(fushi/(ios|apple)/|native/fushi_ios_umbrella/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
-          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|packages/(fushi_server|fushi_engine|fushi_core|fushi_anki|fushi_audio|fushi_dictionary|fushi_platform|fushi_torrent|fushi_p2p|fushi_srs|fushi_compute|fushi_rwkv)/|native/(fushi_torrent|fushi_p2p|fushi_fsrs|fushi_compute|fushi_rwkv|fushi_anki_sync|fushidicts)/|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache|setup-fushi-anki-sync)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
+          macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
+          ios_only='^(fushi/(ios|apple)/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
+          # 服务端二进制由哪些 Dart 包构建，从 fushi_server 的传递依赖派生，不手抄清单（手抄的漏过
+          # fushi_ffi_view / fushi_music 等）；原生库输入由下面的 native_route 推。整轮时不需要。
+          server_deps='packages/fushi_server/'
+          if [ "$all" != true ]; then
+            server_deps="$(python3 .github/scripts/server_path_filter.py .)"
+          fi
+          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+
+          # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
+          # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
+          # 内容，不手抄清单；内容先读进变量再 grep，避免 pipefail + grep -q 的 SIGPIPE 假阴性。
+          # 原生输入不手抄目录名：登记表里该平台编的每个库（paths <crate>：目录、external_sources、
+          # key_extra_inputs、Cargo path 依赖如 native/fushi_ffi_core；iOS 伞形库带上全部成员）与它的
+          # Dart 绑定包，加上 names.sh 里该平台 restore 的持久库件的全部输入（Mihon 等非 crate 输入也在
+          # 那里），一律由 tool/native_crates.py route-regex 现场推出来（守卫
+          # fushi/test/build/multiplatform_pr_gating_guard_test.dart 用同一个实现回放）。
+          native_route() {
+            local inputs
+            inputs="$(bash .github/actions/native-store-names/names.sh --inputs "$2")"
+            # shellcheck disable=SC2086 # 一行一个路径，路径不含空格
+            python3 tool/native_crates.py route-regex "$1" $inputs
+          }
+          native_windows="$(native_route windows windows)"
+          native_macos="$(native_route macos macos)"
+          native_ios="$(native_route ios ios)"
+          native_server="$(native_route server linux)"
+
+          windows_tests='^\.github/scripts/run_windows_only_tests\.sh$'
+          while IFS= read -r f; do
+            case "$f" in *_test.dart) ;; *) continue ;; esac
+            content=$(git show "HEAD:$f" 2>/dev/null) || continue
+            if grep -Eq "^@TestOn\(['\"]([^'\"]*[^!'\"])?windows" <<< "$content"; then
+              windows_tests="$windows_tests|^${f//./[.]}\$"
+            fi
+          done < "$files"
 
           # route <output> <正则变量名...>：清单里任一路径命中这些正则之一即开。
           route() {
@@ -185,13 +229,18 @@ jobs:
             echo "$key=$on"
             echo "$key=$on" >> "$GITHUB_OUTPUT"
           }
-          route windows app_common smoke windows_only
-          route macos app_common smoke macos_only
-          route ios app_common ios_only
-          route server server_only
+          route windows app_common smoke windows_only windows_tests native_windows
+          route macos app_common smoke macos_only native_macos
+          route ios app_common ios_only native_ios
+          route server server_only native_server
 
   android:
     runs-on: ubuntu-latest
+    # 最小权限（ci_step_independence 规则 10）：本 job 没有用 token 写的步骤。
+    permissions:
+      contents: read
+      # native-artifact-store 按名字查 / 下载本仓历史 run 的产物。
+      actions: read
     timeout-minutes: 60
     # Still non-blocking (TODO-624 / BUG-365), but the original rationale here was
     # wrong and has been corrected - see the "Enable KVM group permissions" step
@@ -228,22 +277,37 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
+        env:
+          FUSHI_CI_EFFECT: none
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: android
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           distribution: 'zulu'
           java-version: '21'
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           flutter-version: '3.50.0'
           cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         with:
           purpose: android
 
@@ -251,11 +315,12 @@ jobs:
       # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
       # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
       - name: Provide baked-in secret stubs
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -269,6 +334,9 @@ jobs:
       # fushi/test/build/workflow_cache_quota_guard_test.dart。
       # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
       - name: Cache Gradle caches
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -279,19 +347,31 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-v2-
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: flutter pub get
       - name: Remove aliyun mirrors from gradle files
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi/android
         run: |
           sed -i "/maven.*aliyun/d" build.gradle
           sed -i "/maven.*aliyun/d" settings.gradle
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
       # The GitHub-hosted ubuntu runner DOES ship /dev/kvm (nested virtualization
       # has been available on the standard Ubuntu images since 2023), but the
@@ -313,6 +393,10 @@ jobs:
       # tells you to apply. This restores hardware virtualization; it is not a
       # retry, a sleep or a timeout bump.
       - name: Enable KVM group permissions
+        if: ${{ success() }}
+        id: kvm
+        env:
+          FUSHI_CI_EFFECT: none
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -323,10 +407,17 @@ jobs:
       # 也查，缺任一个模拟器上的包就出不来。清单由 action 读登记表，这里不列库名。不进持久库（同
       # release.yml 口径）。
       - name: Build the required Android libraries (x86_64)
+        id: android_libs
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/android-native-libs
         with:
           abis: x86_64
       - name: Run Android comprehensive automation contract
+        if: ${{ !cancelled() && steps.kvm.outcome == 'success' && steps.android_libs.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
@@ -338,6 +429,8 @@ jobs:
       # .json + screenshots) so a failure is debuggable without re-running.
       - name: Upload comprehensive test report
         if: always()
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-comprehensive-report
@@ -397,6 +490,7 @@ jobs:
       # 静态 torrent bridge）由 native-cache-warm.yml 在 develop 上按同一个 action 预先存好，
       # 所以 PR 首跑就能命中；PR 改了对应源码树才会 miss 并现编。
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
@@ -406,6 +500,8 @@ jobs:
       # ubuntu-22.04 系统源只到 gcc-12，gcc-14 从 ubuntu-toolchain-r/test PPA 装（同
       # release-server.yml）；libstdc++ / libgcc 都静态链进产物，目标机不需要这个 PPA。
       - name: Install Linux build deps
+        if: ${{ success() }}
+        id: build_deps
         run: |
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
           sudo apt-get update
@@ -413,6 +509,7 @@ jobs:
             ninja-build cmake pkg-config \
             gcc-14 g++-14 libstdc++-14-dev
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: true
@@ -422,17 +519,21 @@ jobs:
       # workspace 解析，闭包一变就会在全新 runner 上直连 GitHub 下载；与 server-gate.yml 同口径
       # 先挂缓存（守卫 fushi/test/build/pdfium_hook_cache_guard_test.dart）。
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
         with:
           purpose: test
       # fushi_asr_onnx_ffi 的 archive 兼容补丁（见 CLAUDE.md「archive override + ci/patches」），
       # 缺了服务端编不过。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       # 服务端是 pub workspace 成员；解析依赖仍要 Flutter SDK（fushi_anki / fushi_dictionary /
       # fushi_platform 尚声明 flutter），与 server-gate.yml 同一个入口解析整个 workspace。
       - name: Flutter pub get
+        if: ${{ success() }}
+        id: pub_get
         working-directory: fushi
         run: flutter pub get
       # 互联 P2P 隧道（iroh）Linux .so：服务端按 bin/../lib/libfushi_p2p.so 定位。
@@ -440,6 +541,7 @@ jobs:
       # 只会变慢，没有任何步骤的成败挂在 cache-hit 上。持久库命中时跳过 Rust 工具链与
       # cargo；ABI 校验与下面的真隧道 FFI 测试照跑。
       - name: Restore fushi_p2p .so from native artifact store
+        if: ${{ success() }}
         id: p2p_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -447,17 +549,21 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/linux-x64
       - name: Set up Rust (fushi_p2p)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_rust
+        if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
       - name: Cache Rust build (fushi_p2p)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_cache
+        if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-linux-x64
       - name: Build fushi_p2p (Linux x64)
+        id: p2p_build
+        if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' && (steps.p2p_store.outputs.hit == 'true' || (steps.p2p_rust.outcome == 'success' && steps.p2p_cache.outcome == 'success')) }}
         shell: bash
         env:
           STORE_HIT: ${{ steps.p2p_store.outputs.hit }}
@@ -470,15 +576,25 @@ jobs:
       # SRS 排程内核（fsrs-rs）Linux .so：服务端按 bin/../lib/libfushi_fsrs.so 定位。
       # 冷编约 1 min，不进持久库；构建失败即 job 失败（同 fushi_p2p 口径）。
       - name: Set up Rust (fushi_fsrs)
+        id: fsrs_rust
+        if: ${{ !cancelled() && steps.build_deps.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
       - name: Cache Rust build (fushi_fsrs)
+        id: fsrs_cache
+        if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
           key: fushi-fsrs-linux-x64
       - name: Build fushi_fsrs (Linux x64)
+        id: fsrs_build
+        if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -487,15 +603,25 @@ jobs:
       # 计算内核（哈希 / 图像 / 文本）Linux .so：服务端按 bin/../lib/libfushi_compute.so 定位。
       # 不进持久库；构建失败即 job 失败（同 fushi_fsrs 口径）。
       - name: Set up Rust (fushi_compute)
+        id: compute_rust
+        if: ${{ !cancelled() && steps.build_deps.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
       - name: Cache Rust build (fushi_compute)
+        id: compute_cache
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
           key: fushi-compute-linux-x64
       - name: Build fushi_compute (Linux x64)
+        id: compute_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.compute_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -506,11 +632,17 @@ jobs:
       # RWKV-Instant 排程推理 Linux .so（硬依赖，AGPL-3.0-or-later）：服务端按
       # bin/../lib/libfushi_rwkv.so 定位（经 fushi_srs → fushi_engine）。同 fushi_compute 口径。
       - name: Cache Rust build (fushi_rwkv)
+        id: rwkv_cache
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-linux-x64
       - name: Build fushi_rwkv (Linux x64)
+        id: rwkv_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -520,6 +652,10 @@ jobs:
           echo "FUSHI_RWKV_LIB=$GITHUB_WORKSPACE/native/fushi_rwkv/prebuilt/linux-x64/libfushi_rwkv.so" >> "$GITHUB_ENV"
       # 纯 Dart，dart build 出带 native assets（sqlite3）的 CLI bundle。
       - name: Build headless fushi_server (Linux)
+        id: server_build
+        if: ${{ !cancelled() && steps.pub_get.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
@@ -534,17 +670,26 @@ jobs:
       # cargo，安装 + SOURCE.txt + version 冒烟照跑（--prebuilt-binary，同 build.ps1）。
       - name: Restore fushi-anki-sync from native artifact store
         id: anki_sync_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: ${{ runner.temp }}/fushi-anki-sync-prebuilt
       - name: Set up fushi-anki-sync toolchain
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_sync_toolchain
+        if: ${{ !cancelled() && steps.anki_sync_store.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build fushi-anki-sync (Linux, debug)
+        id: anki_sync_build
+        if: ${{ !cancelled() && steps.server_build.outcome == 'success' && steps.anki_sync_store.outcome == 'success' && (steps.anki_sync_store.outputs.hit == 'true' || steps.anki_sync_toolchain.outcome == 'success') }}
         shell: bash
         env:
+          FUSHI_CI_EFFECT: none
           STORE_HIT: ${{ steps.anki_sync_store.outputs.hit }}
         run: |
           set -euo pipefail
@@ -553,23 +698,15 @@ jobs:
             prebuilt=(--prebuilt-binary "$RUNNER_TEMP/fushi-anki-sync-prebuilt/fushi-anki-sync")
           fi
           bash native/fushi_anki_sync/build.sh --debug --install-dir build/fushi_server_linux/bundle/bin ${prebuilt[@]+"${prebuilt[@]}"}
-      - name: Save fushi-anki-sync to native artifact store
-        if: steps.anki_sync_store.outputs.hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.anki_sync_debug }}
-          path: native/fushi_anki_sync/target/debug/fushi-anki-sync
       # 无头服务端的两块随包原生库，都落 bundle/lib/（服务端按 `<exe>/../lib/<裸名>`
-      # 定位，见 packages/fushi_server/lib/src/native_libs.dart）。
+      # 定位，见 packages/fushi_ffi_view/lib/src/native_library.dart 的 NativeLibraryLoader.locateBundled）。
       #
       # (a) 内置 torrent 引擎 bridge：**vcpkg manifest 静态链**（x64-linux-fpic overlay
       #     triplet，libtorrent 2.0.11 + boost + openssl 全进 .so，libstdc++ 也静态），
       #     目标机零运行库依赖——此前动态链发行版 libtorrent-rasterbar，等于逼用户
       #     `apt install` 或退到外接 qBittorrent。冷编约 40 min，二进制缓存命中后 ~3 min；
       #     缓存 key 带 runner ImageVersion（TODO-2668 同款理由）。
-      # (b) onnxruntime CPU 版：与 third_party/flutter_onnxruntime/linux 钉同一版本
+      # (b) onnxruntime CPU 版：与 app 的 fushi/linux/onnxruntime.cmake 钉同一版本
       #     1.22.0（asr_onnx_ffi 的 kOrtApiVersion=22 要求 ≥1.22）。要 CUDA 的用户
       #     自行换成 GPU 包并在配置 onnxruntime_library 指过去（README「GPU」一节）。
       #
@@ -577,6 +714,9 @@ jobs:
       # 缓存解包都跳过，ABI 校验、FFI 测试与随包冒烟照跑在还原出来的 .so 上。
       - name: Restore torrent bridge .so from native artifact store
         id: torrent_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -584,7 +724,9 @@ jobs:
           path: native/fushi_torrent/prebuilt/linux-x64
       - name: Resolve vcpkg cache identity (fushi_server)
         id: vcpkg_cache_id_server
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.torrent_store.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
@@ -593,7 +735,10 @@ jobs:
           echo "vcpkg cache identity (runner ImageVersion): $image"
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Cache vcpkg source distfiles (libtorrent linux)
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_vcpkg_downloads
+        if: ${{ !cancelled() && steps.vcpkg_cache_id_server.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -603,7 +748,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-downloads-libtorrent-linux-v1-
       - name: Cache vcpkg binary archives (libtorrent linux)
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_vcpkg_archives
+        if: ${{ !cancelled() && steps.vcpkg_cache_id_server.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
@@ -614,6 +762,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-libtorrent-x64-linux-fpic-v1-${{ steps.vcpkg_cache_id_server.outputs.image }}
       - name: Build embedded torrent bridge for fushi_server (Linux, static)
+        id: torrent_build
+        if: ${{ !cancelled() && steps.build_deps.outcome == 'success' && steps.torrent_store.outcome == 'success' && (steps.torrent_store.outputs.hit == 'true' || (steps.torrent_vcpkg_downloads.outcome == 'success' && steps.torrent_vcpkg_archives.outcome == 'success')) }}
         shell: bash
         env:
           VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
@@ -639,6 +789,8 @@ jobs:
       # 与 windows job 同一理由：这是 Linux 上唯一能把 Dart FFI 绑定按真实 ABI 调一遍
       # 的地方（release.yml 的真单测门没有原生产物，这个包整组 skip）。
       - name: Run fushi_torrent FFI tests against the freshly built .so
+        id: torrent_ffi
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_torrent
         env:
@@ -648,19 +800,13 @@ jobs:
           test -f "$FUSHI_TORRENT_LIB" || { echo "::error::.so not found at $FUSHI_TORRENT_LIB"; exit 1; }
           dart pub get
           dart test
-      - name: Save torrent bridge .so to native artifact store
-        if: steps.torrent_store.outputs.hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.torrent }}
-          path: native/fushi_torrent/prebuilt/linux-x64
       # (c) 互联 P2P 隧道 .so（上面已编好）。随后拿 **bundle 里那一份** 跑
       # packages/fushi_p2p 的真隧道测试（同进程两端点经直连地址互拨，不依赖外网）：
       # 验的是实际发出去的文件能 dlopen、绑定与 C ABI 对得上。main.yml / release.yml 的
       # 包测试用的是 host-test-libs 备的那一份；这里验的是 bundle 里要发出去的这一份。
       - name: Bundle fushi_p2p into fushi_server and run its FFI tests (Linux)
+        id: p2p_ffi
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_p2p
         env:
@@ -670,20 +816,13 @@ jobs:
           mkdir -p "$(dirname "$FUSHI_P2P_LIB")"
           cp "$GITHUB_WORKSPACE/native/fushi_p2p/prebuilt/linux-x64/libfushi_p2p.so" "$FUSHI_P2P_LIB"
           dart pub get
-          # 原生库是硬依赖：加载不了测试直接红（FushiP2pUnavailableError），退出码就是判据。
+          # 原生库是硬依赖：加载不了测试直接红（NativeLibraryUnavailableError），退出码就是判据。
           dart test --reporter expanded
-      - name: Save fushi_p2p .so to native artifact store
-        if: steps.p2p_store.outputs.hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.p2p }}
-          path: native/fushi_p2p/prebuilt/linux-x64
       # (d) SRS 排程内核 .so：装进服务端 bundle，拿 bundle 里那一份跑 packages/fushi_srs
       # 的真 FFI 测试（排程 / 记忆状态 / 参数优化与跨 isolate 取消 / zstd）。库加载失败
       # 测试直接红，退出码就是判据。
       - name: Bundle fushi_fsrs into fushi_server and run its FFI tests (Linux)
+        if: ${{ !cancelled() && steps.fsrs_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_srs
         env:
@@ -698,6 +837,7 @@ jobs:
       # 的**整个** test 目录（各域的真 FFI 测试新增后自动纳入）。库加载失败测试直接红，
       # 退出码就是判据。
       - name: Bundle fushi_compute into fushi_server and run its FFI tests (Linux)
+        if: ${{ !cancelled() && steps.compute_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_compute
         env:
@@ -711,6 +851,7 @@ jobs:
       # (e') RWKV-Instant 排程推理 .so：装进服务端 bundle，对 bundle 里那一份做 dlopen 冒烟（ABI 版本取自
       # src/lib.rs），并把 FUSHI_RWKV_LIB 改指向它，让之后的服务端测试加载随包的那一份。
       - name: Bundle fushi_rwkv into fushi_server and smoke-load it (Linux)
+        if: ${{ !cancelled() && steps.rwkv_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -731,6 +872,10 @@ jobs:
           PY
           echo "FUSHI_RWKV_LIB=$lib" >> "$GITHUB_ENV"
       - name: Bundle onnxruntime (CPU) for fushi_server (Linux)
+        id: ort_bundle
+        if: ${{ !cancelled() }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
@@ -749,6 +894,10 @@ jobs:
       #     按 `<exe>/../share/fushi/transforms` 找；缺表只能查原形。
       #     失败口径同其它随包库：构建失败即 job 失败。
       - name: Build and bundle fushidicts for fushi_server (Linux)
+        id: dicts_build
+        if: ${{ !cancelled() && steps.build_deps.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
@@ -779,6 +928,7 @@ jobs:
       # 测试用 .github/actions/host-test-libs 按登记表编出的那份；这里额外拿**随包**那一份真跑，
       # 验的是 bundle 里的产物本身。库路径错了或加载不了，测试直接失败（缺库不 skip）。
       - name: Run fushidicts Dart tests against the bundled .so (Linux)
+        if: ${{ !cancelled() && steps.dicts_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' }}
         shell: bash
         env:
           FUSHI_DICTS_LIB: ${{ github.workspace }}/build/fushi_server_linux/bundle/lib/libfushidicts_ffi.so
@@ -790,6 +940,8 @@ jobs:
           (cd packages/fushi_dictionary && flutter test test/background_tokenize_native_test.dart --no-pub --reporter expanded)
           (cd packages/fushi_server && dart test test/dictionary_host_test.dart --reporter expanded)
       - name: Smoke fushi_server with bundled native libs (Linux)
+        id: server_smoke
+        if: ${{ !cancelled() && steps.server_build.outcome == 'success' && steps.torrent_build.outcome == 'success' && steps.p2p_build.outcome == 'success' && steps.fsrs_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.ort_bundle.outcome == 'success' && steps.dicts_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -825,7 +977,9 @@ jobs:
             --config "$cfg/fushi_server.yaml"
           dicts="$(build/fushi_server_linux/bundle/bin/fushi_server dict ls --json --config "$cfg/fushi_server.yaml")"
           echo "$dicts"
-          grep -q '"name":"ci-smoke","type":"term"' <<< "$dicts" \
+          # 本步所有判据都按 JSON 结构判（jq -e），不按字面排版 grep：CLI 的 --json 改成缩进输出
+          # （fushi_cli cli_output.dart formatJson，BUG-5646）后，字面 grep 永远落空，导入成功也判红。
+          jq -e 'any(.[]; .name == "ci-smoke" and .type == "term")' <<< "$dicts" > /dev/null \
             || { echo "::error::dict add did not land the smoke dictionary"; exit 1; }
           build/fushi_server_linux/bundle/bin/fushi_server serve --config "$cfg/fushi_server.yaml" \
             > "$cfg/serve.log" 2>&1 &
@@ -839,31 +993,70 @@ jobs:
           echo "$status"
           # here-string 而不是 `echo "$x" | grep -q`：pipefail 下写端吃 SIGPIPE 会把命中读成
           # 未命中（BUG-2804）。
-          grep -q '"backend":"embedded"' <<< "$status" \
+          jq -e '.downloads.backend == "embedded"' <<< "$status" > /dev/null \
             || { echo "::error::embedded torrent engine not resolved (bundled .so not loaded)"; cat "$cfg/serve.log"; exit 1; }
           models="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/models)"
-          grep -q '"asr":\[' <<< "$models" || { echo "::error::models endpoint failed"; cat "$cfg/serve.log"; exit 1; }
-          grep -q '"error"' <<< "$models" && { echo "::error::an ASR language failed to plan (onnxruntime not loadable?)"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+          jq -e '.asr | type == "array"' <<< "$models" > /dev/null \
+            || { echo "::error::models endpoint failed"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
+          jq -e '[(.asr[]?, .ocrModels[]?) | objects | select(has("error"))] | length == 0' <<< "$models" > /dev/null \
+            || { echo "::error::an ASR / OCR model failed to plan (onnxruntime not loadable?)"; echo "$models"; cat "$cfg/serve.log"; exit 1; }
           # 词典引擎在 serve 里也加载成功：互联能力位 lookup.dictionary=true（加载失败时
           # 查词路由不接线、这里是 false），再经 admin 代理真查一次——「食べた」要靠随包
           # 变形表去屈折才命中「食べる」，同时验 .so 与 share/fushi/transforms 两样随包件。
           caps="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' http://127.0.0.1:48780/api/admin/host/capabilities)"
-          grep -q '"lookup":{"dictionary":true' <<< "$caps" \
+          jq -e '.lookup.dictionary == true' <<< "$caps" > /dev/null \
             || { echo "::error::dictionary engine not loaded in serve (bundled libfushidicts_ffi.so)"; echo "$caps"; cat "$cfg/serve.log"; exit 1; }
           lookup="$(curl -fsS -H 'Authorization: Bearer ci-smoke-token' -H 'Content-Type: application/json' \
             -d '{"term":"食べた"}' http://127.0.0.1:48780/api/admin/host/lookup/dictionary)"
           # 词典里只有「食べる」一条、查询串是「食べた」：响应里出现「食べる」只能是命中
           # （不去屈折时前缀扫描只会试「食べた / 食べ / 食」，全落空）。
-          grep -qF '食べる' <<< "$lookup" \
+          jq -e '[.. | strings | select(contains("食べる"))] | length > 0' <<< "$lookup" > /dev/null \
             || { echo "::error::lookup of 食べた did not deinflect to 食べる (transforms not bundled?)"; echo "$lookup"; cat "$cfg/serve.log"; exit 1; }
           kill $pid; wait $pid || true
           cat "$cfg/serve.log"
       # README 声明的 glibc 基线（BUG-4843）：bundle 里每个 ELF 的最大 GLIBC_ 符号版本都不得
       # 超过它，超了就判红，不上传一个在声明支持的发行版上起不来的包。
       - name: Verify glibc baseline of bundled ELFs
+        id: glibc_check
+        if: ${{ !cancelled() && steps.server_build.outcome == 'success' && steps.anki_sync_build.outcome == 'success' && steps.torrent_build.outcome == 'success' && steps.p2p_build.outcome == 'success' && steps.fsrs_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.ort_bundle.outcome == 'success' && steps.dicts_build.outcome == 'success' }}
         shell: bash
         run: bash .github/scripts/check_glibc_baseline.sh build/fushi_server_linux/bundle
+      - name: Save fushi-anki-sync to native artifact store
+        if: ${{ !cancelled() && steps.anki_sync_build.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_sync_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_sync_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.anki_sync_debug }}
+          path: native/fushi_anki_sync/target/debug/fushi-anki-sync
+      - name: Save torrent bridge .so to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native/fushi_torrent/prebuilt/linux-x64
+      - name: Save fushi_p2p .so to native artifact store
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/linux-x64
       - name: Upload fushi_server (Linux)
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fushi_server-linux-x64
@@ -884,8 +1077,10 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
+        if: ${{ success() }}
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: macos mihon
@@ -893,17 +1088,20 @@ jobs:
       # macos job 同名（同一脚本、同一产物），develop 上的发布构建存的件这里直接复用；
       # anki-sync debug 是 PR 专用变体，由 native-cache-warm.yml 在 develop 上预存。
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
           platform: macos
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
         with:
           purpose: macos
 
@@ -911,11 +1109,10 @@ jobs:
       # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
       # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
       - name: Provide baked-in secret stubs
+        if: ${{ success() }}
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -925,6 +1122,7 @@ jobs:
       # Pods dirs. Keyed on Podfile.lock/pubspec.lock; CocoaPods re-installs on a
       # mismatch and a miss just re-downloads.
       - name: Cache CocoaPods
+        if: ${{ success() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -936,20 +1134,25 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pods-
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
+        if: ${{ success() }}
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        if: ${{ success() }}
+        id: i18n
         uses: ./.github/actions/gen-i18n
       # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。
       # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac，所以只编 arm64。
       # 持久库命中时跳过 Rust 工具链与 cargo；ABI 校验与出包后的 dylib 核对照跑。
       - name: Restore fushi_p2p dylib from native artifact store
+        if: ${{ success() }}
         id: p2p_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -957,18 +1160,22 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/macos
       - name: Set up Rust (fushi_p2p, macOS targets)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_rust
+        if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: aarch64-apple-darwin
       - name: Cache Rust build (fushi_p2p)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_cache
+        if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-macos
       - name: Build fushi_p2p (macOS arm64 dylib)
+        id: p2p_build
+        if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' && (steps.p2p_store.outputs.hit == 'true' || (steps.p2p_rust.outcome == 'success' && steps.p2p_cache.outcome == 'success')) }}
         shell: bash
         env:
           STORE_HIT: ${{ steps.p2p_store.outputs.hit }}
@@ -978,19 +1185,39 @@ jobs:
             bash native/fushi_p2p/build_macos_dylib.sh
           fi
           bash native/fushi_p2p/verify_abi.sh native/fushi_p2p/prebuilt/macos/libfushi_p2p.dylib nm
+      - name: Save fushi_p2p dylib to native artifact store
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/macos
       # SRS 排程内核（fsrs-rs）dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_fsrs, macOS targets)
+        id: fsrs_rust
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: aarch64-apple-darwin
       - name: Cache Rust build (fushi_fsrs)
+        id: fsrs_cache
+        if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
           key: fushi-fsrs-macos
       - name: Build fushi_fsrs (macOS arm64 dylib)
+        id: fsrs_build
+        if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -999,16 +1226,26 @@ jobs:
       # 网页内容核心（fushi_web_core，硬依赖）dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_web_core, macOS targets)
+        id: web_core_rust
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: aarch64-apple-darwin
       - name: Cache Rust build (fushi_web_core)
+        id: web_core_cache
+        if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_web_core -> target
           key: fushi-web-core-macos
       - name: Build fushi_web_core (macOS arm64 dylib)
+        id: web_core_build
+        if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' && steps.web_core_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1017,16 +1254,26 @@ jobs:
       # 计算内核（哈希 / 图像 / 文本）dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（缺库构建失败）。只编 arm64。
       - name: Set up Rust (fushi_compute, macOS targets)
+        id: compute_rust
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: aarch64-apple-darwin
       - name: Cache Rust build (fushi_compute)
+        id: compute_cache
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
           key: fushi-compute-macos
       - name: Build fushi_compute (macOS arm64 dylib)
+        id: compute_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.compute_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1037,11 +1284,17 @@ jobs:
       # RWKV-Instant 排程推理 arm64 dylib（硬依赖）：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks，缺库时整个构建失败。
       - name: Cache Rust build (fushi_rwkv)
+        id: rwkv_cache
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-macos
       - name: Build fushi_rwkv (macOS arm64 dylib)
+        id: rwkv_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1051,6 +1304,8 @@ jobs:
           echo "FUSHI_RWKV_LIB=$GITHUB_WORKSPACE/native/fushi_rwkv/prebuilt/macos/libfushi_rwkv.dylib" >> "$GITHUB_ENV"
       # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
       - name: Build fushi_music (macOS arm64 dylib)
+        id: music_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1060,6 +1315,8 @@ jobs:
           echo "FUSHI_MUSIC_LIB=$GITHUB_WORKSPACE/native/fushi_music/prebuilt/macos/libfushi_music.dylib" >> "$GITHUB_ENV"
       # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
       - name: Build fushi_corpus (macOS arm64 dylib)
+        id: corpus_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1075,6 +1332,9 @@ jobs:
       # ABI 校验、出包核对与 FFI 测试照跑在还原出来的 dylib 上。
       - name: Restore torrent bridge dylib from native artifact store
         id: torrent_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -1082,7 +1342,9 @@ jobs:
           path: native/fushi_torrent/prebuilt/macos
       - name: Resolve vcpkg cache identity (macOS torrent)
         id: vcpkg_cache_id_macos
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.torrent_store.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: bash
         run: |
           set -euo pipefail
@@ -1091,7 +1353,10 @@ jobs:
           echo "vcpkg cache identity (runner ImageVersion): $image"
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Cache vcpkg source distfiles (libtorrent macos)
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_vcpkg_downloads
+        if: ${{ !cancelled() && steps.vcpkg_cache_id_macos.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -1101,7 +1366,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-downloads-libtorrent-macos-v1-
       - name: Cache vcpkg binary archives (libtorrent macos)
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_vcpkg_archives
+        if: ${{ !cancelled() && steps.vcpkg_cache_id_macos.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
@@ -1109,6 +1377,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-libtorrent-osx-fushi-v1-${{ steps.vcpkg_cache_id_macos.outputs.image }}
       - name: Build embedded torrent bridge (macOS arm64 dylib, static)
+        id: torrent_build
+        if: ${{ !cancelled() && steps.torrent_store.outcome == 'success' && (steps.torrent_store.outputs.hit == 'true' || (steps.torrent_vcpkg_downloads.outcome == 'success' && steps.torrent_vcpkg_archives.outcome == 'success')) }}
         shell: bash
         env:
           VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
@@ -1127,7 +1397,21 @@ jobs:
             bash native/fushi_torrent/build_macos_dylib.sh "$vcpkg_root"
           fi
           bash .github/scripts/verify_torrent_abi.sh native/fushi_torrent/prebuilt/macos/libfushi_torrent_ffi.dylib nm
+      - name: Save torrent bridge dylib to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native/fushi_torrent/prebuilt/macos
       - name: Build macOS (debug)
+        id: macos_build
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.p2p_build.outcome == 'success' && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' && steps.torrent_build.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: >-
           flutter build macos --debug
@@ -1137,6 +1421,9 @@ jobs:
       # 名字由 names.sh macos 分支的 mihon 键算，与 release-desktop.yml macos job 共用同一份。
       - name: Restore pinned Mihon desktop runtimes
         id: mihon_runtime_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -1145,12 +1432,17 @@ jobs:
       # 未命中才构建：离线构建包（third_party/mihon_build/README.md）从 vendored 取，Gradle
       # --offline，构建期不连 Maven Central / Gradle / JDK 下载站。
       - name: Fetch Mihon offline build kit
-        if: steps.mihon_runtime_store.outputs.hit != 'true'
+        id: mihon_kit
+        if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: mihon-build mihon-jdk-macos-arm64
           durable: 'true'
       - name: Bundle and verify pinned Mihon desktop runtimes
+        id: mihon_bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' && steps.mihon_runtime_store.outcome == 'success' && (steps.mihon_runtime_store.outputs.hit == 'true' || steps.mihon_kit.outcome == 'success') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1172,8 +1464,21 @@ jobs:
           tool/mihon/verify_desktop_runtime.sh "$runtime_dir" "$app_dir/Contents/MacOS/fushi"
           codesign --force --deep --sign - --timestamp=none "$app_dir"
           codesign --verify --deep --strict --verbose=2 "$app_dir"
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_kit.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_kit.outputs.store-name }}
+          path: ${{ steps.mihon_kit.outputs.store-path }}
       - name: Save Mihon desktop runtime to native artifact store
-        if: steps.mihon_runtime_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -1184,16 +1489,24 @@ jobs:
       # release-desktop.yml 的发布构建负责。放置与签名同发布包。
       # 持久库命中只跳工具链与 cargo；安装、SOURCE.txt、version 冒烟与签名校验照跑。
       - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
         id: anki_sync_store
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: ${{ runner.temp }}/fushi-anki-sync-prebuilt
       - name: Set up fushi-anki-sync toolchain
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_sync_toolchain
+        if: ${{ !cancelled() && steps.anki_sync_store.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and bundle fushi-anki-sync (debug)
+        id: anki_sync_build
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' && steps.anki_sync_store.outcome == 'success' && (steps.anki_sync_store.outputs.hit == 'true' || steps.anki_sync_toolchain.outcome == 'success') }}
         shell: bash
         env:
           STORE_HIT: ${{ steps.anki_sync_store.outputs.hit }}
@@ -1211,7 +1524,11 @@ jobs:
           codesign --force --deep --sign - --timestamp=none "$app_dir"
           codesign --verify --deep --strict --verbose=2 "$app_dir"
       - name: Save fushi-anki-sync to native artifact store
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.anki_sync_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_sync_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_sync_build
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -1219,6 +1536,7 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: native/fushi_anki_sync/target/debug/fushi-anki-sync
       - name: Verify macOS fushidicts dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1244,6 +1562,7 @@ jobs:
           print("fushidicts dylib smoke ok")
           PY
       - name: Verify macOS fushi_p2p dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1268,6 +1587,7 @@ jobs:
           print("fushi_p2p dylib smoke ok:", version.decode())
           PY
       - name: Verify macOS fushi_fsrs dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1291,6 +1611,7 @@ jobs:
           print("fushi_fsrs dylib smoke ok: abi", abi)
           PY
       - name: Verify macOS fushi_web_core dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1312,6 +1633,7 @@ jobs:
           print("fushi_web_core dylib smoke ok:", version.decode())
           PY
       - name: Verify macOS fushi_compute dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1335,6 +1657,7 @@ jobs:
           print("fushi_compute dylib smoke ok: abi", abi)
           PY
       - name: Verify macOS fushi_rwkv dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1359,6 +1682,7 @@ jobs:
           PY
       # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
       - name: Verify macOS fushi_music dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1383,6 +1707,7 @@ jobs:
           PY
       # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
       - name: Verify macOS fushi_corpus dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1405,15 +1730,8 @@ jobs:
               raise SystemExit(f"fcorp_abi_version returned {abi}")
           print("fushi_corpus dylib smoke ok: abi", abi)
           PY
-      - name: Save fushi_p2p dylib to native artifact store
-        if: steps.p2p_store.outputs.hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.p2p }}
-          path: native/fushi_p2p/prebuilt/macos
       - name: Verify macOS fushi_torrent dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -1441,6 +1759,7 @@ jobs:
           print("fushi_torrent dylib smoke ok:", version.decode())
           PY
       - name: Verify macOS fushi_aacs dylib bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1454,6 +1773,7 @@ jobs:
           test -n "$abi" || { echo "::error::cannot read FUSHI_AACS_ABI_VERSION from native/fushi_aacs/src/fushi_aacs.c"; exit 1; }
           DYLIB_PATH="$dylib" ABI_EXPECTED="$abi" python3 -c 'import ctypes, os; lib = ctypes.CDLL(os.environ["DYLIB_PATH"]); assert lib.fushi_aacs_abi_version() == int(os.environ["ABI_EXPECTED"]); assert lib.aacs_open2 and lib.aacs_decrypt_unit; print("fushi_aacs dylib smoke ok")'
       - name: Run fushi_aacs native self-test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1463,6 +1783,7 @@ jobs:
       # 与 windows / linux-server job 同一理由：main.yml / release.yml 的包测试没有原生产物，
       # 这个包在那里整组 skip。这里拿 **app 包里那一份** 跑真实下载管线（本地 rig，零外网）。
       - name: Run fushi_torrent FFI tests against the bundled dylib
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_torrent
         env:
@@ -1472,16 +1793,15 @@ jobs:
           test -f "$FUSHI_TORRENT_LIB" || { echo "::error::dylib not found at $FUSHI_TORRENT_LIB"; exit 1; }
           dart pub get
           dart test
-      - name: Save torrent bridge dylib to native artifact store
-        if: steps.torrent_store.outputs.hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.torrent }}
-          path: native/fushi_torrent/prebuilt/macos
       - name: Run macOS comprehensive automation contract
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         id: macos_smoke
+        # 本 job 上面已按本次源码编好（或按源码键从原生产物库取回）`flutter build macos` 随包的每个
+        # prebuilt，appSmoke 跑的就是这个 app：声明 FUSHI_HOST_LIBS_BUILT=app（tool/native_crates.py
+        # HOST_LIBS_SCOPE_APP），原生库核对答 external、不再把这些发布形态的库当成过期测试库整批重编
+        # （macOS 白耗约 20 分钟、还把随包的库换成测试形态；Windows 上重编中途无输出地死掉，判红）。
+        env:
+          FUSHI_HOST_LIBS_BUILT: app
         run: bash ci/comprehensive-test.sh --platform=macos --only=appSmoke
       # The runner captures child output in report files. Print failure tails in
       # Actions logs so secret masking applies; the failed smoke step stays red.
@@ -1515,17 +1835,20 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
+        if: ${{ success() }}
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: ios
       # 名字的唯一算法见 linux-server job 同名步骤；与 release-desktop.yml ios job 同名（同一
       # device staticlib），develop 上的发布构建存的件这里直接复用。
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
           platform: ios
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: true
@@ -1534,11 +1857,10 @@ jobs:
       # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
       # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
       - name: Provide baked-in secret stubs
+        if: ${{ success() }}
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
@@ -1548,6 +1870,7 @@ jobs:
       # Pods dirs. Keyed on Podfile.lock/pubspec.lock; CocoaPods re-installs on a
       # mismatch and a miss just re-downloads.
       - name: Cache CocoaPods
+        if: ${{ success() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -1559,14 +1882,17 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pods-
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
+        if: ${{ success() }}
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        if: ${{ success() }}
         uses: ./.github/actions/gen-i18n
       # Unsigned DEVICE build: needs no Development Team and links the device
       # arch of all plugins (incl. gamepads_ios / record_ios). The --simulator
@@ -1581,6 +1907,8 @@ jobs:
       # integration is redundant and breaks the build on this dev-only tool.
       # Disable it until the native_splash chain is satisfiable / we adopt SPM. (TODO-1129)
       - name: Disable experimental Swift Package Manager (CocoaPods-managed iOS)
+        if: ${{ success() }}
+        id: ios_spm
         run: flutter config --no-enable-swift-package-manager
       # iOS 伞形 Rust 静态库（互联 P2P 隧道 fushi_p2p + SRS 排程内核 fushi_fsrs + 计算内核
       # fushi_compute + 网页内容核心 fushi_web_core + RWKV 排程推理 fushi_rwkv 合一，std 只有一份）：iOS 不能加载自带 dylib，以 staticlib 经 -force_load 链进 Runner
@@ -1590,6 +1918,7 @@ jobs:
       # 这里是设备构建，只编 device 切片。持久库存的是整个 prebuilt/ios（.a + 系统库清单 +
       # 生成的 xcconfig），命中时跳过 Rust；出包后的 Runner 符号核对照跑。
       - name: Restore iOS umbrella staticlib from native artifact store
+        if: ${{ success() }}
         id: ios_native_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -1597,36 +1926,66 @@ jobs:
           name: ${{ steps.native_store.outputs.ios_native }}
           path: native/fushi_ios_umbrella/prebuilt/ios
       - name: Set up Rust (fushi_ios_umbrella, iOS device target)
-        if: steps.ios_native_store.outputs.hit != 'true'
+        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: aarch64-apple-ios
       - name: Cache Rust build (fushi_ios_umbrella)
-        if: steps.ios_native_store.outputs.hit != 'true'
+        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_ios_umbrella -> target
           key: fushi-ios-umbrella
       - name: Build iOS umbrella staticlib (fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus, device)
-        if: steps.ios_native_store.outputs.hit != 'true'
+        id: ios_umbrella_build
+        if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           bash native/fushi_ios_umbrella/build_ios_staticlib.sh device
+      - name: Save iOS umbrella staticlib to native artifact store
+        if: ${{ !cancelled() && steps.ios_umbrella_build.outcome == 'success' && steps.ios_native_store.outputs.hit != 'true' }}
+        env:
+          # ios_umbrella_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: ios_umbrella_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.ios_native }}
+          path: native/fushi_ios_umbrella/prebuilt/ios
+      # Flutter 把 Xcode 的编译 / 链接失败折叠成一段「需要选 Development Team」的提示
+      # （--no-codesign 下照样如此），真正的 `error:` 行只在 -v 输出里，CI 日志里看不到
+      # 失败原因。全量 verbose 日志落盘，失败时只摘出错误行与结尾，原因直接出现在这一步。
       - name: Build iOS (debug, no codesign)
+        id: ios_build
+        if: ${{ !cancelled() && steps.ios_spm.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_native_store.outputs.hit == 'true' || steps.ios_umbrella_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi
-        run: >-
-          flutter build ios --debug --no-codesign
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/flutter-build-ios.log"
+          if ! flutter build ios --debug --no-codesign -v > "$log" 2>&1; then
+            grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | sed -n '1,300p' || true
+            echo "::group::log tail"
+            tail -n 200 "$log"
+            echo "::endgroup::"
+            exit 1
+          fi
+          tail -n 20 "$log"
       # 静态库 + -force_load 的失败形态是「链接成功、符号被 dead-strip / strip 掉」，
       # DynamicLibrary.process().lookup 在用户手里才抛。直接查 Runner 主二进制的导出表。
       # Xcode 的 debug 构建会把 app 代码放进 Runner.debug.dylib（ENABLE_DEBUG_DYLIB），有就查它。
       # 四组都查：fp2p_*（互联 P2P）、ffsrs_*（SRS 排程内核，缺了复习页报「排程内核不可用」）、
-      # ffc_*（计算内核，硬依赖：没有 Dart 实现可退，缺了运行时 FushiComputeUnavailableError）与
+      # ffc_*（计算内核，硬依赖：没有 Dart 实现可退，缺了运行时 NativeLibraryUnavailableError）与
       # fwc_*（网页内容核心，硬依赖：缺了运行时
-      # FushiWebCoreLibraryMissing），以及 frwkv_*（RWKV 排程推理，硬依赖：缺了运行时
-      # FushiRwkvUnavailableError）。
+      # NativeLibraryUnavailableError），以及 frwkv_*（RWKV 排程推理，硬依赖：缺了运行时
+      # NativeLibraryUnavailableError）。
       - name: Verify fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus symbols are linked into Runner (iOS)
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
         working-directory: fushi
         shell: bash
         run: |
@@ -1641,14 +2000,6 @@ jobs:
           bash ../native/fushi_rwkv/verify_abi.sh "$bin" nm
           bash ../native/fushi_music/verify_abi.sh --no-plugin "$bin" nm
           bash ../native/fushi_corpus/verify_abi.sh "$bin" nm
-      - name: Save iOS umbrella staticlib to native artifact store
-        if: steps.ios_native_store.outputs.hit != 'true'
-        continue-on-error: true
-        uses: ./.github/actions/native-artifact-store
-        with:
-          mode: save
-          name: ${{ steps.native_store.outputs.ios_native }}
-          path: native/fushi_ios_umbrella/prebuilt/ios
   windows:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
@@ -1660,8 +2011,10 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
+        if: ${{ success() }}
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: windows galgame mihon
@@ -1670,6 +2023,7 @@ jobs:
       # helper 这类真正省时间的原生产物缓存挤出 LRU。Linux（15 s）/ macOS（27 s）解包快，
       # SDK 缓存照留。release-desktop.yml 的 windows job 同一取舍。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() }}
         with:
           flutter-version: '3.50.0'
           cache: false
@@ -1677,35 +2031,36 @@ jobs:
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
         with:
           purpose: windows
-      # 合成器内 HDR 需要打过补丁的 flutter_windows.dll（ci/patches/flutter-engine/）。
-      - uses: ./.github/actions/flutter-engine-overlay
 
       # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
       # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
       # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
       - name: Provide baked-in secret stubs
+        if: ${{ success() }}
         uses: ./.github/actions/provide-baked-secrets
         with:
           google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-          log-upload-endpoint: ${{ secrets.LOG_UPLOAD_ENDPOINT }}
-          log-upload-token: ${{ secrets.LOG_UPLOAD_TOKEN }}
           dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
           dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
           tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
           opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
           acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
       - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
         shell: bash
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
+        if: ${{ success() }}
         working-directory: fushi
         run: flutter pub get
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
+        if: ${{ success() }}
         uses: ./.github/actions/gen-i18n
       # 内置 libtorrent 引擎的 Windows DLL：vcpkg 编 libtorrent + bridge，产物落
       # native/fushi_torrent/prebuilt/windows-x64/，供下面 flutter build windows
@@ -1720,6 +2075,7 @@ jobs:
       # `Restored 72 package(s)` 的零下载路径（4 min）。二进制缓存的 restore-keys 只回退
       # 到**同一镜像**（前缀含 ImageVersion）：跨镜像前缀命中回来的归档实测一个都用不上。
       - name: Resolve vcpkg cache identity
+        if: ${{ success() }}
         id: vcpkg_cache_id
         shell: pwsh
         run: |
@@ -1743,11 +2099,13 @@ jobs:
       # torrent / p2p / mihon / galgame / anki-sync release 由 develop 上的 release-desktop
       # 存、PR 门直接复用；PR 专用的 anki-sync debug 由 native-cache-warm.yml 预存。
       - name: Resolve native artifact store names
+        if: ${{ success() }}
         id: native_store
         uses: ./.github/actions/native-store-names
         with:
           platform: windows
       - name: Restore libtorrent DLLs from native artifact store
+        if: ${{ success() }}
         id: torrent_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -1760,7 +2118,7 @@ jobs:
       # vcpkg 修订几乎不变，前缀命中即可把高危取件面清零。排除 downloads\tools（解压
       # 后的树）以免条目撑到 GB 级；重新解压是纯本地操作，不碰网络。
       - name: Cache vcpkg source distfiles (libtorrent)
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -1770,7 +2128,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-downloads-libtorrent-v1-
       - name: Cache vcpkg binary archives (libtorrent)
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~\AppData\Local\vcpkg\archives
@@ -1784,7 +2142,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-libtorrent-x64-windows-v3-${{ steps.vcpkg_cache_id.outputs.image }}
       - name: Build embedded libtorrent DLL (vcpkg)
-        if: steps.torrent_store.outputs.hit != 'true'
+        id: torrent_build
+        if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
         shell: pwsh
         env:
           VCPKG_DOWNLOADS: ${{ runner.temp }}\vcpkg-downloads
@@ -1806,6 +2165,8 @@ jobs:
       # fushi/test/media/torrent/torrent_ffi_bindings_parity_guard_test.dart
       # 在所有平台兜底）。
       - name: Run fushi_torrent FFI tests against the freshly built DLL
+        id: torrent_ffi
+        if: ${{ !cancelled() && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') }}
         shell: pwsh
         working-directory: packages/fushi_torrent
         env:
@@ -1823,7 +2184,11 @@ jobs:
           dart test
           if ($LASTEXITCODE -ne 0) { throw "fushi_torrent FFI tests failed" }
       - name: Save libtorrent DLLs to native artifact store
-        if: steps.torrent_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
+        env:
+          # torrent_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -1834,32 +2199,46 @@ jobs:
       # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）。失败口径同 libtorrent：
       # 构建失败即 job 失败。随后用它跑 packages/fushi_p2p 的真隧道 FFI 测试。
       - name: Restore fushi_p2p DLL from native artifact store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
         id: p2p_store
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
           name: ${{ steps.native_store.outputs.p2p }}
           path: native\fushi_p2p\prebuilt\windows-x64
       - name: Set up Rust (fushi_p2p)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_rust
+        if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: x86_64-pc-windows-msvc
       - name: Cache Rust build (fushi_p2p)
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_cache
+        if: ${{ !cancelled() && steps.p2p_rust.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-windows-x64
       - name: Build fushi_p2p DLL
-        if: steps.p2p_store.outputs.hit != 'true'
+        id: p2p_build
+        if: ${{ !cancelled() && steps.p2p_rust.outcome == 'success' && steps.p2p_cache.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_p2p/build_windows_dll.ps1
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_p2p) failed" }
       # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
       - name: Run fushi_p2p FFI tests against the freshly built DLL
+        id: p2p_ffi
+        if: ${{ !cancelled() && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') }}
         shell: bash
         working-directory: packages/fushi_p2p
         env:
@@ -1870,7 +2249,11 @@ jobs:
           dart pub get
           dart test --reporter expanded
       - name: Save fushi_p2p DLL to native artifact store
-        if: steps.p2p_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.p2p_build.outcome == 'success' && steps.p2p_ffi.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          # p2p_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: p2p_build
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -1880,21 +2263,34 @@ jobs:
       # SRS 排程内核（fsrs-rs）Windows DLL：产物落 native/fushi_fsrs/prebuilt/windows-x64/，
       # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）；构建失败即 job 失败。
       - name: Set up Rust (fushi_fsrs)
+        id: fsrs_rust
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: x86_64-pc-windows-msvc
       - name: Cache Rust build (fushi_fsrs)
+        id: fsrs_cache
+        if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
           key: fushi-fsrs-windows-x64
       - name: Build fushi_fsrs DLL
+        id: fsrs_build
+        if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cache.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_fsrs/build_windows_dll.ps1
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_fsrs) failed" }
       - name: Run fushi_fsrs FFI tests against the freshly built DLL
+        if: ${{ !cancelled() && steps.fsrs_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_srs
         env:
@@ -1908,21 +2304,34 @@ jobs:
       # native/fushi_web_core/prebuilt/windows-x64/，供下面 flutter build windows 随包（硬依赖）；
       # 构建失败即 job 失败。
       - name: Set up Rust (fushi_web_core)
+        id: web_core_rust
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: x86_64-pc-windows-msvc
       - name: Cache Rust build (fushi_web_core)
+        id: web_core_cache
+        if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_web_core -> target
           key: fushi-web-core-windows-x64
       - name: Build fushi_web_core DLL
+        id: web_core_build
+        if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' && steps.web_core_cache.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_web_core/build_windows_dll.ps1
           if ($LASTEXITCODE -ne 0) { throw "build_windows_dll.ps1 (fushi_web_core) failed" }
       - name: Run fushi_web_core FFI tests against the freshly built DLL
+        if: ${{ !cancelled() && steps.web_core_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_web_core
         env:
@@ -1937,16 +2346,28 @@ jobs:
       # 计算内核（哈希 / 图像 / 文本）Windows DLL：产物落 native/fushi_compute/prebuilt/windows-x64/，
       # 供下面 flutter build windows 的 随包（登记表 required: always：缺库构建失败）；构建失败即 job 失败。
       - name: Set up Rust (fushi_compute)
+        id: compute_rust
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
           toolchain: ${{ steps.native_store.outputs.p2p_rust }}
           targets: x86_64-pc-windows-msvc
       - name: Cache Rust build (fushi_compute)
+        id: compute_cache
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
           key: fushi-compute-windows-x64
       - name: Build fushi_compute DLL
+        id: compute_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.compute_cache.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_compute/build_windows_dll.ps1
@@ -1955,6 +2376,7 @@ jobs:
           "FUSHI_COMPUTE_LIB=$env:GITHUB_WORKSPACE\native\fushi_compute\prebuilt\windows-x64\fushi_compute.dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       # 跑 packages/fushi_compute 的**整个** test 目录（各域的真 FFI 测试新增后自动纳入）。
       - name: Run fushi_compute FFI tests against the freshly built DLL
+        if: ${{ !cancelled() && steps.compute_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_compute
         env:
@@ -1967,11 +2389,19 @@ jobs:
       # RWKV-Instant 排程推理 Windows DLL（硬依赖）：产物落 native/fushi_rwkv/prebuilt/windows-x64/，
       # fushi/windows/CMakeLists.txt 缺库即 FATAL_ERROR；构建失败即 job 失败。
       - name: Cache Rust build (fushi_rwkv)
+        id: rwkv_cache
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-windows-x64
       - name: Build fushi_rwkv DLL
+        id: rwkv_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_rwkv/build_windows_dll.ps1
@@ -1980,6 +2410,10 @@ jobs:
           "FUSHI_RWKV_LIB=$env:GITHUB_WORKSPACE\native\fushi_rwkv\prebuilt\windows-x64\fushi_rwkv.dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
       - name: Build fushi_music DLL
+        id: music_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_music/build_windows_dll.ps1
@@ -1988,6 +2422,10 @@ jobs:
           "FUSHI_MUSIC_LIB=$env:GITHUB_WORKSPACE\native\fushi_music\prebuilt\windows-x64\fushi_music.dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
       - name: Build fushi_corpus DLL
+        id: corpus_build
+        if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
           powershell -ExecutionPolicy Bypass -File native/fushi_corpus/build_windows_dll.ps1
@@ -1995,6 +2433,7 @@ jobs:
           # 硬依赖：本 job 之后所有 dart / flutter 测试都按这个绝对路径加载。
           "FUSHI_CORPUS_LIB=$env:GITHUB_WORKSPACE\native\fushi_corpus\prebuilt\windows-x64\fushi_corpus.dll" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Smoke-load the fushi_rwkv DLL
+        if: ${{ !cancelled() && steps.rwkv_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2014,6 +2453,7 @@ jobs:
           PY
       # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
       - name: Smoke-load the fushi_music DLL
+        if: ${{ !cancelled() && steps.music_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2033,6 +2473,7 @@ jobs:
           PY
       # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
       - name: Smoke-load the fushi_corpus DLL
+        if: ${{ !cancelled() && steps.corpus_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2054,10 +2495,15 @@ jobs:
       # flutter_inappwebview_windows C++ plugin; an MSVC/native break here was
       # previously invisible to CI (the audit: Windows never built anywhere).
       - name: Build Windows (debug)
+        id: windows_build
+        if: ${{ !cancelled() && (steps.torrent_build.outcome == 'success' || steps.torrent_store.outputs.hit == 'true') && (steps.p2p_build.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') && steps.fsrs_build.outcome == 'success' && steps.web_core_build.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: >-
           flutter build windows --debug
       - name: Verify fushi_p2p is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_p2p.dll"
@@ -2066,6 +2512,7 @@ jobs:
           }
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       - name: Verify fushi_fsrs is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_fsrs.dll"
@@ -2074,6 +2521,7 @@ jobs:
           }
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       - name: Verify fushi_web_core is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_web_core.dll"
@@ -2082,6 +2530,7 @@ jobs:
           }
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       - name: Verify fushi_compute is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_compute.dll"
@@ -2090,6 +2539,7 @@ jobs:
           }
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       - name: Verify fushi_rwkv is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_rwkv.dll"
@@ -2099,6 +2549,7 @@ jobs:
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
       - name: Verify fushi_music is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_music.dll"
@@ -2108,6 +2559,7 @@ jobs:
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_corpus 同一口径。
       - name: Verify fushi_corpus is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\fushi_corpus.dll"
@@ -2116,6 +2568,7 @@ jobs:
           }
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       - name: Verify fushi_aacs is in the Windows bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           $dll = "fushi\build\windows\x64\runner\Debug\libaacs.dll"
@@ -2124,6 +2577,7 @@ jobs:
           }
           Get-Item -LiteralPath $dll | Select-Object FullName, Length
       - name: Run fushi_aacs native self-test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2135,10 +2589,19 @@ jobs:
       # default build because it touches real HWNDs; build and run it here with
       # the MSVC tree `flutter build windows` just configured.
       - name: Run game-stream input regression
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         shell: pwsh
         run: |
           cmake --build fushi\build\windows\x64 --config Debug --target fushi_windows_game_stream_input_gate
           if ($LASTEXITCODE -ne 0) { throw "game-stream input regression failed ($LASTEXITCODE)" }
+      # 文件头 `@TestOn(...windows...)` 的测试在 Linux 上的快门 / 全量里整份跳过，只有这里
+      # 会执行（BUG-5651 返修：fushi_engine 的原子写 / POSIX 改名测试此前在 CI 上零执行）。
+      # 清单由脚本从文件头现推，新加的 Windows 专属测试文件自动纳入；放在原生 DLL 都编好、
+      # FUSHI_COMPUTE_LIB 已写进环境之后。
+      - name: Run Windows-only Dart / Flutter tests (@TestOn windows)
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && steps.compute_build.outcome == 'success' && steps.rwkv_build.outcome == 'success' && steps.music_build.outcome == 'success' && steps.corpus_build.outcome == 'success' }}
+        shell: bash
+        run: bash .github/scripts/run_windows_only_tests.sh
       # Mihon runtime 完全由 vendored 源码（m_extension_server + 离线 jogamp 仓库）+ 构建
       # 脚本决定（JDK / 服务端 commit 均在脚本里钉死；脚本再多读仓库里别的目录，必须同步
       # 加进 .github/actions/native-store-names/names.sh 的 MIHON 路径表）：输入没变就复用上次产物，
@@ -2146,7 +2609,10 @@ jobs:
       # 签名/校验只动 bundle 里的副本，存进持久库的永远是原始构建输出。
       # 名字与 release-desktop.yml windows job 逐字一致，两条 workflow 共用同一份。
       - name: Restore pinned Mihon desktop runtime
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
         id: mihon_runtime_store
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
@@ -2155,12 +2621,17 @@ jobs:
       # 未命中才构建：离线构建包（third_party/mihon_build/README.md）从 vendored 取，Gradle
       # --offline，构建期不连 Maven Central / Gradle / JDK 下载站。
       - name: Fetch Mihon offline build kit
-        if: steps.mihon_runtime_store.outputs.hit != 'true'
+        id: mihon_kit
+        if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/fetch-vendored-binaries
         with:
           groups: mihon-build mihon-jdk-windows-x64
           durable: 'true'
       - name: Bundle and verify pinned Mihon desktop runtime
+        id: mihon_bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && steps.mihon_runtime_store.outcome == 'success' && (steps.mihon_runtime_store.outputs.hit == 'true' || steps.mihon_kit.outcome == 'success') }}
         shell: pwsh
         run: |
           $built = "$env:RUNNER_TEMP\mihon-runtime"
@@ -2183,8 +2654,21 @@ jobs:
             }
           }
           .\tool\mihon\verify_desktop_runtime.ps1 -RuntimeDirectory $runtime
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_kit.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_kit.outputs.store-name }}
+          path: ${{ steps.mihon_kit.outputs.store-path }}
       - name: Save Mihon desktop runtime to native artifact store
-        if: steps.mihon_runtime_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -2202,13 +2686,18 @@ jobs:
       # 等生成物无关。
       # 名字与 release-desktop.yml windows job 逐字一致，两条 workflow 共用同一份。
       - name: Restore galgame helper archives
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
         id: galgame_helper_store
+        env:
+          FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
           mode: restore
           name: ${{ steps.native_store.outputs.galgame }}
           path: native\galgame_hook\dist
       - name: Build and bundle galgame helper archives
+        id: galgame_bundle
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' && steps.galgame_helper_store.outcome == 'success' }}
         shell: pwsh
         run: |
           # 同 release-desktop.yml 的孪生副本：这段今天是「意外安全」的（块内只有
@@ -2223,7 +2712,11 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File native/galgame_hook/tools/install_into_bundle.ps1 -BundleDirectory "$PWD\fushi\build\windows\x64\runner\Debug"
           if ($LASTEXITCODE -ne 0) { throw "install_into_bundle.ps1 failed ($LASTEXITCODE)" }
       - name: Save galgame helper archives to native artifact store
-        if: steps.galgame_helper_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.galgame_bundle.outcome == 'success' && steps.galgame_helper_store.outputs.hit != 'true' }}
+        env:
+          # galgame_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: galgame_bundle
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -2231,6 +2724,7 @@ jobs:
           name: ${{ steps.native_store.outputs.galgame }}
           path: native\galgame_hook\dist
       - name: Bundle slim Magpie for offline upscaling install
+        if: ${{ success() }}
         shell: pwsh
         run: |
           # BUG-1217：随主包发行精简版 Magpie，超分首次使用不再需要下载 10.79 MB。
@@ -2254,6 +2748,7 @@ jobs:
             Copy-Item -LiteralPath $source -Destination (Join-Path $targetDir $file) -Force
           }
       - name: Bundle full 7-Zip for discovery and manga extraction
+        if: ${{ success() }}
         shell: pwsh
         run: |
           # 发现页与漫画导入的 7z/rar 离线解压依赖随包 7z.exe + 7z.dll
@@ -2265,6 +2760,7 @@ jobs:
       # fushi-anki-sync：同 release-desktop.yml 的发布步骤，PR 门编 debug 抓编译断裂，
       # 装进 Debug bundle（fushi.exe 同级）并由 build.ps1 跑 version 冒烟。
       - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ success() }}
         id: anki_sync_store
         uses: ./.github/actions/native-artifact-store
         with:
@@ -2272,9 +2768,12 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: ${{ runner.temp }}\fushi-anki-sync-prebuilt
       - name: Set up fushi-anki-sync toolchain
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        id: anki_sync_toolchain
+        if: ${{ success() && steps.anki_sync_store.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-fushi-anki-sync
       - name: Build and bundle fushi-anki-sync (debug)
+        if: ${{ success() }}
+        id: anki_sync_build
         shell: pwsh
         run: |
           # 持久库命中 = 同一棵 native/fushi_anki_sync 树已在可信 run 里编过；只跳 cargo，
@@ -2286,7 +2785,11 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File native/fushi_anki_sync/build.ps1 -DebugBuild -InstallDirectory "$PWD\fushi\build\windows\x64\runner\Debug" @prebuilt
           if ($LASTEXITCODE -ne 0) { throw "fushi_anki_sync build.ps1 failed ($LASTEXITCODE)" }
       - name: Save fushi-anki-sync to native artifact store
-        if: steps.anki_sync_store.outputs.hit != 'true'
+        if: ${{ !cancelled() && steps.anki_sync_build.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_sync_build 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_sync_build
+          FUSHI_CI_EFFECT: cache
         continue-on-error: true
         uses: ./.github/actions/native-artifact-store
         with:
@@ -2294,7 +2797,14 @@ jobs:
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: native\fushi_anki_sync\target\debug\fushi-anki-sync.exe
       - name: Run Windows comprehensive automation contract
+        if: ${{ !cancelled() && steps.windows_build.outcome == 'success' }}
         id: windows_smoke
+        # 本 job 上面已按本次源码编好（或按源码键从原生产物库取回）`flutter build windows` 随包的每个
+        # prebuilt，appSmoke 跑的就是这个 app：声明 FUSHI_HOST_LIBS_BUILT=app（tool/native_crates.py
+        # HOST_LIBS_SCOPE_APP），原生库核对答 external、不再把这些发布形态的库当成过期测试库整批重编
+        # （macOS 白耗约 20 分钟、还把随包的库换成测试形态；Windows 上重编中途无输出地死掉，判红）。
+        env:
+          FUSHI_HOST_LIBS_BUILT: app
         run: .\ci\comprehensive-test.ps1 -Platform windows -Only appSmoke
       # Keep diagnostic output in Actions logs for secret masking, as on macOS.
       - name: Show Windows appSmoke failure logs

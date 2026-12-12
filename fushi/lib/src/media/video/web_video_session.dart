@@ -21,7 +21,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, listEquals;
+    show TargetPlatform, defaultTargetPlatform, listEquals, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,7 +44,9 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
@@ -52,7 +54,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/web_adblock/web_adblock_wiring.dart';
 import 'package:fushi/src/web_browser/data/web_browser_site_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_settings.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_new_window_policy.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_permissions.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_popup_notice.dart';
+import 'package:fushi/src/webview/webview_new_window.dart';
 
 /// JS→Dart 单一 handler 名（glue 的 `HANDLER`），载荷按 `type` 分派。
 const String kWebVideoJsHandler = 'fushiWebVideo';
@@ -60,17 +65,12 @@ const String kWebVideoJsHandler = 'fushiWebVideo';
 /// WebView2 持焦时截获视频快捷键交回 Dart 的桥 handler 名。
 const String kWebVideoKeyBridgeHandler = 'fushiWebVideoKeys';
 
-/// 流媒体书断点写库的最小位置（与视频页远端分支 `_persistRemotePosition` 的 BUG-996 阈值
-/// 同口径）：播放头不足 5 秒不算「看过」，不覆盖已有进度。
-const int kWebVideoMinPersistPositionMs = 5000;
-
 // ── WebView2 环境 ─────────────────────────────────────────────────────────────
 
-/// 可捕获 WebView2 环境单例：`--disable-direct-composition`。fork 的显示链路本身就是 WGC 捕获，
-/// Chromium 把 DRM 视频放进 DComp overlay 时纹理里是黑的（真机：默认环境视频区纯黑、加该参数
-/// 清晰可见）。environment 级参数不能运行期切换，且同 user data folder 的多个 env 参数必须逐字
-/// 一致，故用独立目录（独立 cookie 罐）：登录态开页时从共享罐按需抄
-/// （[copyWebVideoLoginCookies]），页面关掉时抄回（[syncWebVideoLoginToBrowser]）。
+/// 可捕获 WebView2 环境单例（参数见 [kWebVideoCapturableBrowserArguments]）。environment 级参数
+/// 不能运行期切换，且同 user data folder 的多个 env 参数必须逐字一致，故用独立目录（独立 cookie
+/// 罐）：登录态开页时从共享罐按需抄（[copyWebVideoLoginCookies]），页面关掉时抄回
+/// （[syncWebVideoLoginToBrowser]）。
 Future<WebViewEnvironment>? _capturableEnv;
 
 /// 目录：测试 runner 给了 `FUSHI_WEBVIEW2_USER_DATA_FOLDER` 就放它旁边（隔离），否则
@@ -85,12 +85,41 @@ String webVideoCapturableUserDataFolder() {
   return '$base\\Fushi\\WebVideoWebView2';
 }
 
+/// 可捕获档（「制卡优先」）环境的浏览器参数。
+///
+/// fork 的显示链路是 composition 宿主：WebView2 把画面交进 fork 自建的 visual，再由 WGC 从这个
+/// visual 截进 Flutter 纹理。**不能带 `--disable-direct-composition`**（BUG-5893）：在 WebView2
+/// 158 运行时上（2026-11 实测），关掉 DirectComposition 后浏览器进程不再往宿主 visual 里出画面，
+/// WGC 截不到任何帧，播放页只剩纹理下面的底色（整片白），网页里的视频照常在播、字幕照常出。
+/// 2026-08 在旧运行时上实测时它还能出画面（当时用来让 Widevine 软件解密的视频不进 DComp
+/// overlay、可被截取，见 `docs/plans/2026-08-29-web-video-player-anime4k.md` §5）。
+///
+/// 加密视频要另关「视频 overlay」：Chromium 把受保护视频（含 Widevine 软件解密）一律放进
+/// DirectComposition overlay（`components/viz/service/display/dc_layer_overlay.cc`
+/// `IsOverlayRequiredForQuad`），这类 overlay 的交换链带 `DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY`
+/// （`ui/gl/swap_chain_presenter.cc`），WGC 只截到黑。`--disable_direct_composition_video_overlays`
+/// 是 GPU 驱动 workaround 的命令行开关（`gpu/config/gpu_driver_bug_list.cc`
+/// `AppendWorkaroundsFromCommandLine`，**下划线**写法；连字符的 `disable-direct-composition-video-overlays`
+/// 在 Chromium 里不存在、是空操作），置位后 `DirectCompositionOverlaysSupported()` 为 false，
+/// 视频（含加密视频）照常合成进主画面再交给宿主 visual。WebView2 158 实测（BUG-5893，
+/// `integration_test/web_video_builtin_capture_itest.dart`）：开关传到 GPU 进程，
+/// dash.js Widevine 样例截到真画面、YouTube 不受影响；不带它时加密样例整片黑。
+const String kWebVideoCapturableBrowserArguments =
+    '--autoplay-policy=no-user-gesture-required '
+    '--disable_direct_composition_video_overlays';
+
+/// 集成测试换参数用（BUG-5893 回归：换回旧参数时截取体检应当失败）。只在本进程第一次建
+/// 可捕获环境之前设置才生效（环境是进程级单例，参数不能运行期切换）。
+@visibleForTesting
+String? debugWebVideoCapturableBrowserArgumentsOverride;
+
 Future<WebViewEnvironment> webVideoCapturableEnvironment() {
   return _capturableEnv ??= WebViewEnvironment.create(
     settings: WebViewEnvironmentSettings(
       userDataFolder: webVideoCapturableUserDataFolder(),
       additionalBrowserArguments:
-          '--autoplay-policy=no-user-gesture-required --disable-direct-composition',
+          debugWebVideoCapturableBrowserArgumentsOverride ??
+          kWebVideoCapturableBrowserArguments,
     ),
   );
 }
@@ -155,8 +184,8 @@ bool webVideoTrackUpdateNeedsReload({
   required String? nextActiveKey,
 }) => nextActiveKey != previousActiveKey || updatedKey == nextActiveKey;
 
-/// 窗口宿主档（4K）环境：**不带** `--disable-direct-composition`（硬件 PlayReady 的受保护输出
-/// 要走 DComp overlay），带 fork 的窗口宿主哨兵。与 app 内浏览器**同一 user data folder、同一
+/// 窗口宿主档（4K）环境：不关 DirectComposition（硬件 PlayReady 的受保护输出要走 DComp
+/// overlay），带 fork 的窗口宿主哨兵。与 app 内浏览器**同一 user data folder、同一
 /// 套 Chromium 参数**（fork 把哨兵剥掉再交给 WebView2），所以是同一个 cookie 罐：浏览器里登录
 /// 的站点播放页直接是登录态，反之亦然。环境由 [MangaWebViewEnvironment.obtainWindowedHosting]
 /// 统一提供（代理设置变化时随浏览器环境一起换）。
@@ -202,25 +231,51 @@ Future<void> warmWebVideoAdblock(
 
 // ── 注入脚本 / cookie ───────────────────────────────────────────────────────
 
-/// WebView2 持焦期间截获视频作用域全部键盘绑定（token 直接取注册表序列化形式，
-/// 用户改绑后重开页面即生效），交回 Dart 走同一份动作表。输入框里打字照常放行
-/// （登录页要能输密码，见 [webViewKeyBridgeScript]）。
+/// WebView2 持焦期间截获视频页键盘解析认领的全部绑定（token 直接取注册表序列化形式，
+/// 用户改绑后重开页面即生效），交回 Dart 按同一张分派计划（[ShortcutSurface.video]）解析。
+/// 输入框里打字照常放行（登录页要能输密码，见 [webViewKeyBridgeScript]）。
+///
+/// 键表由 [ShortcutSurface.video] 的自解析层在键盘通道上的动作**派生**，不手列：回传端
+/// （`_onWebKeyToken` → `resolveDictionaryPopupInputToken(surface: video)`）按同一份层表
+/// 解析，两端天然同范围。BUG-5895：旧版手列「video 全部 + 返回」，漏了视频页从 global
+/// 认领的全屏键（F11，BUG-2462）——网页一拿 OS 键盘焦点，F11 就只进 DOM、Flutter 收不到。
 String webVideoKeyBridgeScript(FushiShortcutRegistry registry) {
-  final Set<String> tokens = <String>{};
-  for (final ShortcutAction action in <ShortcutAction>{
-    ...ShortcutAction.actionsForScope(ShortcutScope.video),
-    ShortcutAction.globalBack,
-  }) {
-    for (final InputBinding b
-        in registry.bindingsFor(action).keyboardBindings) {
-      tokens.add(b.serialize());
-    }
-  }
+  final ({List<String> keys, List<String> popupKeys}) tokens =
+      webVideoKeyBridgeTokens(registry);
   return webViewKeyBridgeScript(
     handlerName: kWebVideoKeyBridgeHandler,
-    keys: tokens.toList(growable: false),
+    keys: tokens.keys,
+    popupKeys: tokens.popupKeys,
     forwardRepeats: false,
     stopPropagation: true,
+  );
+}
+
+/// [webVideoKeyBridgeScript] 的两张键表。[keys] 恒截获：[ShortcutSurface.video] 自解析层
+/// （[ShortcutSurface.resolvedLayers]，不含条件覆盖层）在键盘通道上的动作（BUG-5895，派生
+/// 不手列）。[popupKeys] 是查词弹窗自己四个动作（[ShortcutScope.dictionaryPopup] 的覆盖层）
+/// 的键（BUG-5968：页面 WebView 持焦时弹窗的键也要回到 Dart，由页面的 token 落地点按视频
+/// 计划解析），**只在有可见弹窗时**截获——网站是第三方内容，弹窗没开时它照常收到这些
+/// 组合键（默认 Ctrl+Enter）。会话用 [DictionaryPopupKeyBridgeSync] 推开关。已在 [keys]
+/// 里的 token 不重复进 [popupKeys]。
+({List<String> keys, List<String> popupKeys}) webVideoKeyBridgeTokens(
+  FushiShortcutRegistry registry,
+) {
+  List<String> tokensOf(Iterable<ShortcutAction> actions) => <String>{
+    for (final ShortcutAction action in actions)
+      for (final InputBinding b
+          in registry.bindingsFor(action).keyboardBindings)
+        b.serialize(),
+  }.toList(growable: false);
+  final List<String> keys = tokensOf(<ShortcutAction>[
+    for (final ScopeLayer layer in ShortcutSurface.video.resolvedLayers)
+      ...layer.actionsOn(ShortcutChannel.keyboard),
+  ]);
+  return (
+    keys: keys,
+    popupKeys: tokensOf(
+      ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup),
+    ).where((String t) => !keys.contains(t)).toList(growable: false),
   );
 }
 
@@ -265,8 +320,8 @@ Future<UnmodifiableListView<UserScript>> loadWebVideoUserScripts({
 const List<Future<WebViewEnvironment?> Function()> kWebVideoLoginCookieSources =
     <Future<WebViewEnvironment?> Function()>[MangaWebViewEnvironment.obtain];
 
-/// 可捕获档是独立 cookie 罐（`--disable-direct-composition` 与共享罐参数不同 → 独立 user data
-/// folder）：把 [sources]（默认 [kWebVideoLoginCookieSources]）里已登录的站点 cookie 复制到
+/// 可捕获档是独立 cookie 罐（[kWebVideoCapturableBrowserArguments] 与共享罐参数不同 → 独立 user
+/// data folder）：把 [sources]（默认 [kWebVideoLoginCookieSources]）里已登录的站点 cookie 复制到
 /// [to]，用户不用登录两次。目标是共享罐（浏览器 / 窗口宿主档）时不要调——同一个罐。
 /// 尽力而为：单个来源失败只记日志、不挡其它来源（最坏是站点要求登录）。不回报「新加了几条」：
 /// 没有调用方用得上（浏览器侧自己比 cookie 名集合，见 [webBrowserSiteCookieNames]），为它预读
@@ -530,6 +585,12 @@ class WebVideoSession {
   Object? _viewId;
   bool _disposed = false;
 
+  /// 键桥里弹窗动作的键只在有可见查词弹窗时截获：开关跟随登记处推进当前文档
+  /// （[webVideoKeyBridgeTokens]）。WebView 重建（进程死亡）后 [evaluateRaw] 自动作用在
+  /// 新表面上；每个文档就绪时补推一次（[_onLoadStop]）。
+  late final DictionaryPopupKeyBridgeSync _popupKeySync =
+      DictionaryPopupKeyBridgeSync(evaluate: evaluateRaw);
+
   /// 在途的 [evaluate] 调用，每次调用一个、结束即移出。死进程上的 `evaluateJavascript` 可能永不
   /// 返回：表面死亡时 [recoverFromProcessGone] 把还在飞的全部以 null 结束，在途调用随表面一起
   /// 作废，不把等它的人（制卡重放循环、遥控命令）挂死。不在一个长寿 future 上为每次调用挂监听
@@ -748,6 +809,62 @@ class WebVideoSession {
     );
   }
 
+  /// 站点的 `window.open` / `target=_blank`：与浏览器标签页同一判据（网站设置 `popups` +
+  /// 弹窗拦截，[webBrowserNewWindowVerdict]）。播放器页没有标签页，放行的新窗口在本页打开
+  /// （与本页接入判据前 Windows 的缺省行为相同）；不放行的经 [declineWebViewNewWindow] 应答
+  /// （BUG-5963），默认档下被拦的给「已拦截弹出式窗口」提示。
+  Future<bool> _onCreateWindow(
+    BuildContext context,
+    InAppWebViewController controller,
+    CreateWindowAction action,
+  ) async {
+    final PreferencesRepository? prefs = browserPrefs;
+    final Uri? page = Uri.tryParse(mainFrameUrl.value);
+    final String? origin = page == null ? null : webBrowserOriginOf(page);
+    final WebBrowserPermissionDecision decision =
+        prefs == null || origin == null
+        ? WebBrowserPermissionDecision.ask
+        : WebBrowserSiteSettings(
+            prefs,
+          ).decision(origin, WebBrowserSitePermission.popups);
+    final String raw = action.request.url?.toString() ?? '';
+    final Uri? target = raw.isEmpty || raw == 'about:blank'
+        ? null
+        : Uri.tryParse(raw);
+    switch (webBrowserNewWindowVerdict(
+      decision: decision,
+      hasGesture: action.hasGesture,
+      platform: _platform,
+    )) {
+      case WebBrowserNewWindowVerdict.open:
+        if (target != null && !_disposed) {
+          await controller.loadUrl(
+            urlRequest: URLRequest(url: WebUri.uri(target)),
+          );
+        }
+      case WebBrowserNewWindowVerdict.decline:
+        break;
+      case WebBrowserNewWindowVerdict.declineAndNotify:
+        if (prefs != null && context.mounted) {
+          showWebBrowserPopupBlockedNotice(
+            context: context,
+            prefs: prefs,
+            origin: origin,
+            target: target,
+            open: (Uri url) {
+              if (_disposed) return;
+              unawaited(
+                _web
+                    ?.loadUrl(urlRequest: URLRequest(url: WebUri.uri(url)))
+                    .catchError((Object _) {}),
+              );
+            },
+          );
+        }
+    }
+    return declineWebViewNewWindow(controller, action);
+  }
+
   /// 在站点页面里执行一条 `window.__fushiWebVideo.*` 表达式（[WebVideoPlatformPlayer.evaluate]
   /// 的实现），返回表达式的值（命令的结果码）。glue 没装上 / WebView 还没建时返回 null；失败记
   /// 日志并返回 null——调用方把 null 当「命令没发出去」。
@@ -898,45 +1015,48 @@ class WebVideoSession {
   void _applyInputExclusions() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     if (_sentExclusions != null && listEquals(_sentExclusions, _exclusions)) {
       return;
     }
     _sentExclusions = _exclusions;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(
-            kWebVideoSetWindowedInputExclusionsMethod,
-            <List<double>>[
-              for (final UnderlayInputExclusion e in _exclusions)
-                <double>[
-                  e.rect.left,
-                  e.rect.top,
-                  e.rect.right,
-                  e.rect.bottom,
-                  e.radius,
-                ],
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputExclusionsMethod,
+        <List<double>>[
+          for (final UnderlayInputExclusion e in _exclusions)
+            <double>[
+              e.rect.left,
+              e.rect.top,
+              e.rect.right,
+              e.rect.bottom,
+              e.radius,
             ],
-          )
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input exclusions: $e');
-            return false;
-          }),
+        ],
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input exclusions: $e');
+        return false;
+      }),
     );
   }
 
   void _applyInputEnabled() {
     final Object? viewId = _viewId;
     if (!underlay || viewId == null || _disposed) return;
+    if (!webVideoPlatformViewChannelSupported) return;
     final bool enabled = !_playerMode && !_covered;
     if (_inputEnabled == enabled) return;
     _inputEnabled = enabled;
     unawaited(
-      MethodChannel('$kWebVideoPlatformViewChannelPrefix$viewId')
-          .invokeMethod<bool>(kWebVideoSetWindowedInputEnabledMethod, enabled)
-          .catchError((Object e) {
-            ErrorLogService.instance.log('web_video', 'input passthrough: $e');
-            return false;
-          }),
+      invokeWebVideoPlatformView<bool>(
+        viewId,
+        kWebVideoSetWindowedInputEnabledMethod,
+        enabled,
+      ).catchError((Object e) {
+        ErrorLogService.instance.log('web_video', 'input passthrough: $e');
+        return false;
+      }),
     );
   }
 
@@ -981,6 +1101,7 @@ class WebVideoSession {
   }
 
   void _onLoadStop() {
+    _popupKeySync.documentReady();
     unawaited(
       evaluateRaw(
         hoverLookupModifierJs(
@@ -1056,6 +1177,7 @@ class WebVideoSession {
     // 登录 / 退出登录浏览器当场可见。BUG-4818：从前这里把可捕获档罐（内置档）的 cookie 抄进
     // 共享罐，那是上一次开内置档页时的旧值，会盖掉共享罐里更新的会话。
     _disposed = true;
+    _popupKeySync.dispose();
     _abandonInflight();
     browserPrefs?.removeListener(_onBrowserPrefsChanged);
     mainFrameUrl.dispose();
@@ -1087,11 +1209,12 @@ class WebVideoSurface extends StatefulWidget {
   State<WebVideoSurface> createState() => _WebVideoSurfaceState();
 }
 
-class _WebVideoSurfaceState extends State<WebVideoSurface> {
+class _WebVideoSurfaceState extends State<WebVideoSurface>
+    with StateResourceScope<WebVideoSurface> {
   @override
   void initState() {
     super.initState();
-    underlayInputExclusions.addListener(_syncExclusions);
+    listenTo(underlayInputExclusions, _syncExclusions);
   }
 
   @override
@@ -1105,12 +1228,6 @@ class _WebVideoSurfaceState extends State<WebVideoSurface> {
   void didUpdateWidget(WebVideoSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.session != widget.session) _syncExclusions();
-  }
-
-  @override
-  void dispose() {
-    underlayInputExclusions.removeListener(_syncExclusions);
-    super.dispose();
   }
 
   /// 全局区域 → 相对本 WebView 左上角（与原生 setPosition 同一套逻辑坐标），只留压在网页上的。
@@ -1162,6 +1279,9 @@ class _WebVideoSurfaceState extends State<WebVideoSurface> {
         onPermissionRequest:
             (InAppWebViewController _, PermissionRequest request) =>
                 session._onPermissionRequest(context, request),
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction action) =>
+                session._onCreateWindow(context, controller, action),
         onLoadStop: (InAppWebViewController _, WebUri? url) {
           session._onMainFrameUrl(url?.toString());
           session._onLoadStop();

@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_view.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart';
@@ -40,8 +41,8 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 /// （keiyoushi 有 1900+ 条），只有 sliver 才能懒建。
 ///
 /// 平台差异只在**内容**：没有 Mihon 扩展宿主的平台渲染不可用提示。
-/// `AppModel.mihonManager` 在这些平台会抛 [UnsupportedError]，故一切读它的路径
-/// 都必须先过 [MihonRuntimeFactory.isSupported]。iOS 上整个「浏览」模块不存在
+/// `OnlineSourcesHost.mihonManager` 在这些平台会抛 [UnsupportedError]，故一切读它的路径
+/// 都必须先过 [OnlineSourceKind.manga] 的 [OnlineSourceKind.isAvailable]。iOS 上整个「浏览」模块不存在
 /// （[StoreRestrictedCapability.onlineMangaSource]），这里再判一次只是纵深防御。
 class MangaOnlineSourcesView extends ConsumerStatefulWidget {
   const MangaOnlineSourcesView({required this.section, super.key});
@@ -54,24 +55,20 @@ class MangaOnlineSourcesView extends ConsumerStatefulWidget {
       _MangaOnlineSourcesViewState();
 }
 
-class _MangaOnlineSourcesViewState
-    extends ConsumerState<MangaOnlineSourcesView> {
+class _MangaOnlineSourcesViewState extends ConsumerState<MangaOnlineSourcesView>
+    with StateResourceScope<MangaOnlineSourcesView> {
   MihonManager? _manager;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!MihonRuntimeFactory.isSupported) return;
-    final MihonManager manager = ref.read(appProvider).mihonManager;
+    if (!OnlineSourceKind.manga.isAvailable) return;
+    final MihonManager manager = ref
+        .read(onlineSourcesHostProvider)
+        .mihonManager;
     if (identical(manager, _manager)) return;
-    _manager?.removeListener(_changed);
-    _manager = manager..addListener(_changed);
-  }
-
-  @override
-  void dispose() {
-    _manager?.removeListener(_changed);
-    super.dispose();
+    _manager = manager;
+    listenTo(manager, _changed, slot: #manager);
   }
 
   void _changed() {
@@ -124,11 +121,15 @@ class _MangaOnlineSourcesViewState
     final MihonManager? manager = _manager;
     final bool onlineSourcesAvailable =
         StoreRestrictedCapability.onlineMangaSource.isAvailable;
+    // 域说明讲的是 Mihon 扩展：只在宿主真可用时出（组合门）。合规允许但本平台没有
+    // 宿主时这一域照样出现（内置 mokuro.moe），扩展相关的节换成 [_unavailableNote]，
+    // 顶部不再介绍一个用不了的扩展生态。
+    final bool hostAvailable = OnlineSourceKind.manga.isAvailable;
     final OnlineSourcesSection section = widget.section;
     final List<Widget> slivers = <Widget>[
       // 与视频（Aniyomi）/ 小说（LNReader）同一行域说明：讲清扩展是哪个生态的。
       // 仓库页顶部自带信任提示，不再叠这段。
-      if (onlineSourcesAvailable && section != OnlineSourcesSection.stores)
+      if (hostAvailable && section != OnlineSourcesSection.stores)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(bottom: 16),
@@ -152,7 +153,7 @@ class _MangaOnlineSourcesViewState
             onOpenSource: _openMihonSource,
             emptyLabel: t.manga_online_sources_empty,
             onBrowseExtensions: () =>
-                openOnlineSourceExtensions(context, OnlineSourcesDomain.manga),
+                openOnlineSourceExtensions(context, OnlineSourceKind.manga),
           )
         else if (onlineSourcesAvailable)
           SliverToBoxAdapter(
@@ -172,7 +173,7 @@ class _MangaOnlineSourcesViewState
           key: ValueKey<String>('manga_mihon_extensions_${section.name}'),
           embedded: true,
           onOpenStores: section == OnlineSourcesSection.extensions
-              ? () => openOnlineSourceStores(context, OnlineSourcesDomain.manga)
+              ? () => openOnlineSourceStores(context, OnlineSourceKind.manga)
               : null,
           sections: <MihonExtensionsSection>[
             if (section == OnlineSourcesSection.stores)

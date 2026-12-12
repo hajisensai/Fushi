@@ -250,8 +250,8 @@
     "recipe": "hajisensai/fushi tool/ffmpeg-unified (FFmpeg 9.0.1 + Fushi patches)",
     "frameworks_archive": "https://github.com/hajisensai/libmpv-darwin-build/releases/download/unified-ffmpeg-9.0.1-r2/ffmpeg-unified-9.0.1-macos-xcframeworks.tar.gz",
     "frameworks_archive_sha256": "310d381670879f61a46df6b5e5feeb088ffa1c49e8776db83151e7ebcebc54e5",
-    "note": "libmpv links @rpath/lib*.framework (libav* and libdvdnav) from this build; the app bundles it once",
-    "app_layout_sha256": "31eab2c3b9900e54cebd0e67c365801c11348929aa3d512e2d705172885d5c68"
+    "note": "libmpv links @rpath/lib*.framework (libav* and libdvdnav) from this build; the app bundles it once. app_layout_sha256 is ffmpeg-unified-macos.tar.gz from fushi ffmpeg-unified-mobile.yml run 47649066183 (r3 = r2 + LAME static in libavcodec, KVaud-OVEf; exported av* symbols unchanged, so libmpv was not rebuilt)",
+    "app_layout_sha256": "fdb6cd169c0049663ca4a210625a1060132616dfc05407dd31d6dbc63bc872aa"
   },
   "build_repository": "hajisensai/libmpv-darwin-build-fushi (private mirror of hajisensai/libmpv-darwin-build)",
   "gpl": "libmpv built with -Dgpl=true -Ddvdnav=enabled (stream_dvdnav is GPL-only): GPL-2.0-or-later",

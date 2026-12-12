@@ -1,11 +1,17 @@
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show StatCalendar;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// BUG-708 — 桌面悬浮字幕点词在后台听书时被静默丢弃。
 ///
@@ -52,6 +58,7 @@ void main() {
       // BUG-2558：本装置不验后台听书统计（见
       // `audiobook_background_study_clock_test.dart`），库给 null = 不建时钟。
       database: () => null,
+      statCalendar: () => _kCal,
       studyIdleTimeout: () => const Duration(minutes: 10),
     );
   }

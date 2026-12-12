@@ -178,6 +178,9 @@ void main() {
       expect(File(out!).lengthSync(), greaterThan(0));
       expect(seen, containsAllInOrder(<String>['/hls/index', '/hls/seg0.jpg']));
     },
+    // 随包统一 FFmpeg 只有 Windows / macOS 有：写成 testOn 派发层才把文件排到这两处
+    // （dist_platform_gate_guard_test）；skip 只管本机没解出来的情形。
+    testOn: 'windows || mac-os',
     skip: bundled == null ? '只在带随包统一 FFmpeg 的平台跑（Windows / macOS）' : false,
     timeout: const Timeout(Duration(seconds: 90)),
   );
@@ -338,6 +341,173 @@ void main() {
         containsAll(<String>['/m/lo/index', '/m/mid/index', '/m/hi/index']),
       );
     },
+    // 随包统一 FFmpeg 只有 Windows / macOS 有：写成 testOn 派发层才把文件排到这两处
+    // （dist_platform_gate_guard_test）；skip 只管本机没解出来的情形。
+    testOn: 'windows || mac-os',
+    skip: bundled == null ? '只在带随包统一 FFmpeg 的平台跑（Windows / macOS）' : false,
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  // 反馈 8OMfE31tl3 / MvAdeotHAK / PzJ3y1FuNT：在线源扩展的外挂音轨（`Video.audioTracks`）
+  // 播放器不单独报容器，制卡过去对它直连原地址（或当成「不是 HLS」登记），而扩展给的
+  // 音轨常是分片伪装成图片的 HLS——ffmpeg 打开输入就报 `Invalid data found when
+  // processing input`。登记时不给容器（`isHls: null`）就由中继读开头按正文判：
+  // HLS 放开扩展名能抽出来；不是 HLS 的纯音频文件不加 hls 私有选项，也照样抽得出。
+  test(
+    '外挂音轨不知容器：登记按正文判 HLS，伪装分片与普通文件都抽得出句子音频',
+    () async {
+      final Directory tmp = Directory.systemTemp.createTempSync('relay_sniff_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final String? oldOverride = ffmpegPathOverride;
+      final String? oldProbeOverride = ffprobePathOverride;
+      final String Function() oldMode = appUserProxyModeReader;
+      final String Function() oldProxy = appUserProxyReader;
+      addTearDown(() {
+        ffmpegPathOverride = oldOverride;
+        ffprobePathOverride = oldProbeOverride;
+        setFfmpegBackendForTesting(null);
+        debugResetFfmpegHlsSegmentExtensionSupport();
+        ffmpegRemoteInputRouteResolver = null;
+        debugClearFfmpegRelayRoutes();
+        appUserProxyModeReader = oldMode;
+        appUserProxyReader = oldProxy;
+      });
+      ffmpegPathOverride = bundled;
+      ffprobePathOverride = p.join(
+        p.dirname(bundled!),
+        Platform.isWindows ? 'ffprobe.exe' : 'ffprobe',
+      );
+      setFfmpegBackendForTesting(null);
+      debugResetFfmpegHlsSegmentExtensionSupport();
+
+      final String ts = p.join(tmp.path, 'seg0.ts');
+      final ProcessResult mux = await Process.run(bundled, <String>[
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-y',
+        '-i',
+        p.join('..', 'docs', 'todo-524-video.mp4'),
+        '-t',
+        '3',
+        '-vn',
+        '-c',
+        'copy',
+        '-f',
+        'mpegts',
+        ts,
+      ]);
+      expect(mux.exitCode, 0, reason: '${mux.stderr}');
+      final Uint8List segment = File(ts).readAsBytesSync();
+      final Uint8List png = Uint8List.fromList(<int>[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, //
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82,
+      ]);
+      final Uint8List disguised = Uint8List.fromList(<int>[
+        ...png,
+        ...List<int>.filled(252 - png.length, 0),
+        ...segment,
+      ]);
+
+      final List<String> seen = <String>[];
+      final HttpServer upstream = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => upstream.close(force: true));
+      upstream.listen((HttpRequest request) async {
+        final HttpResponse res = request.response;
+        if (request.requestedUri.host != 'native-source.invalid') {
+          res.statusCode = HttpStatus.badGateway;
+          await res.close();
+          return;
+        }
+        seen.add(request.requestedUri.path);
+        switch (request.requestedUri.path) {
+          case '/audio/ja':
+            // 不带 .m3u8 后缀、Content-Type 也不报 mpegurl：只能看正文。
+            res.headers.contentType = ContentType(
+              'application',
+              'octet-stream',
+            );
+            res.write(
+              '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n'
+              '#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:3.0,\nseg0.jpg\n'
+              '#EXT-X-ENDLIST\n',
+            );
+          case '/audio/seg0.jpg':
+            res.headers.contentType = ContentType('image', 'png');
+            res.contentLength = disguised.length;
+            res.add(disguised);
+          case '/audio/en.ts':
+            res.headers.contentType = ContentType('video', 'mp2t');
+            res.contentLength = segment.length;
+            res.add(segment);
+          default:
+            res.statusCode = HttpStatus.notFound;
+        }
+        await res.close();
+      });
+      appUserProxyModeReader = () => kProxyModeManual;
+      appUserProxyReader = () => '127.0.0.1:${upstream.port}';
+      ffmpegRemoteInputRouteResolver = ffmpegRelayRouteFor;
+
+      final List<String> failures = <String>[];
+      Future<String?> cut(String input, String name) =>
+          extractAudioSegmentViaFfmpeg(
+            inputPath: ffmpegRemoteInputFor(input),
+            startMs: 100,
+            endMs: 900,
+            outputPath: p.join(tmp.path, '$name.aac'),
+            onFailure: failures.add,
+          );
+
+      // HLS 外挂音轨：登记读到 `#EXTM3U`，按 HLS 放开扩展名。
+      final ({String url, Future<void> ready}) hls = relayFfmpegRemoteInput(
+        'http://native-source.invalid/audio/ja',
+        isHls: null,
+      );
+      await hls.ready;
+      expect(
+        ffmpegRelayRouteFor(hls.url)?.relaxHlsSegmentExtensions,
+        isTrue,
+        reason: '正文是播放列表，当前 ffmpeg 认得扩展名选项',
+      );
+      seen.clear();
+      final String? hlsOut = await cut(hls.url, 'hls');
+      expect(
+        hlsOut,
+        isNotNull,
+        reason: 'ffmpeg: $failures; upstream saw $seen',
+      );
+      expect(File(hlsOut!).lengthSync(), greaterThan(0));
+      expect(
+        seen,
+        containsAllInOrder(<String>['/audio/ja', '/audio/seg0.jpg']),
+      );
+
+      // 普通文件外挂音轨：读开头不是播放列表就断开，不加 hls 私有选项（喂给 mpegts
+      // 输入是致命的 `Option not found`）。
+      failures.clear();
+      final ({String url, Future<void> ready}) plain = relayFfmpegRemoteInput(
+        'http://native-source.invalid/audio/en.ts',
+        isHls: null,
+      );
+      await plain.ready;
+      final FfmpegRemoteInputRoute? plainRoute = ffmpegRelayRouteFor(plain.url);
+      expect(plainRoute, isNotNull, reason: '照样经中继');
+      expect(plainRoute!.relaxHlsSegmentExtensions, isFalse);
+      expect(plainRoute.disableHlsSegmentPrefetch, isFalse);
+      expect(plainRoute.input, isNull);
+      final String? plainOut = await cut(plain.url, 'plain');
+      expect(plainOut, isNotNull, reason: 'ffmpeg: $failures');
+      expect(File(plainOut!).lengthSync(), greaterThan(0));
+    },
+    testOn: 'windows || mac-os',
     skip: bundled == null ? '只在带随包统一 FFmpeg 的平台跑（Windows / macOS）' : false,
     timeout: const Timeout(Duration(seconds: 90)),
   );

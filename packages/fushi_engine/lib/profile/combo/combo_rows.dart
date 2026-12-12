@@ -13,6 +13,7 @@
 /// `docs/specs/2026-11-23-combo-settings-tree-design.md` §3.1。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show kProfileComboSrsSharedUidKey;
 import 'package:fushi_engine/profile/combo/combo_resolver.dart';
 import 'package:fushi_engine/profile/combo/settings_tree.dart';
 
@@ -23,7 +24,7 @@ const String kComboRoleKey = 'role';
 const String kComboSplitKeyPrefix = 'split:';
 
 /// 默认组合上记共享复习库集合 uid 的 key。
-const String kComboSrsSharedUidKey = 'srs_shared_uid';
+const String kComboSrsSharedUidKey = kProfileComboSrsSharedUidKey;
 
 /// [key]（category [kComboSyntheticCategory] 下）是不是格式元数据而非设置值。
 bool isComboMetadataKey(String key) =>
@@ -99,7 +100,7 @@ DecodedComboRows decodeComboRows(
         sharedUid = e.value;
       } else {
         final String leafId = k.key.substring(kComboSplitKeyPrefix.length);
-        if (tree.contains(leafId) && tree.node(leafId).isLeaf) {
+        if (tree.lookup(leafId)?.isLeaf ?? false) {
           splitLeaves.add(leafId);
         }
       }
@@ -130,6 +131,18 @@ DecodedComboRows decodeComboRows(
   );
 }
 
+/// 组合行的角色与要做的事不相容（例：要把默认组合按「被拆叶子」差异文档写出）。角色来自
+/// 落库的 `role` 行，算数据问题而不是调用方写错，所以是 [Exception]：落库 / 恢复的边界
+/// 照常按失败处理（不让一个 [Error] 越过 `on Exception` 的边界）。
+class ComboRoleException implements Exception {
+  const ComboRoleException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'ComboRoleException: $message';
+}
+
 /// 把非默认组合 [document] 编成 `profile_settings` 行（全量替换用）：被拆叶子的值 +
 /// `split:*` 标记 + `role`。叶子里混进的别家键（坏数据）不写出去。
 Map<SettingKey, String> encodeComboRows(
@@ -138,9 +151,7 @@ Map<SettingKey, String> encodeComboRows(
   required ComboRole role,
 }) {
   if (role == ComboRole.defaults) {
-    throw ArgumentError.value(
-      role,
-      'role',
+    throw const ComboRoleException(
       'the default combo stores full values, not a split document',
     );
   }

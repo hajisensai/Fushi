@@ -1,7 +1,7 @@
 import 'package:flutter_exit_app/flutter_exit_app.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi_platform/fushi_platform.dart';
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:restart_app/restart_app.dart';
 
 class AndroidLifecycleService implements PlatformLifecycleService {
@@ -25,4 +25,9 @@ class AndroidLifecycleService implements PlatformLifecycleService {
   @override
   Future<void> moveTaskToBack() async =>
       FushiChannels.lifecycle.invokeMethod<void>('moveTaskToBack');
+
+  /// 原生侧（`DatabaseHolderProcesses.kt`）结束 `:popup` / `:second_screen` 并等到它们退出。
+  @override
+  Future<void> stopDatabaseHolderProcesses() async =>
+      FushiChannels.lifecycle.invokeMethod<void>('stopDatabaseHolderProcesses');
 }

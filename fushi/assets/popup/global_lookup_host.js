@@ -3794,11 +3794,11 @@
   // 更新线程键状态表，覆盖窗又是 WS_EX_NOACTIVATE、不在前台输入队列里。于是修饰键
   // 只能作为**数据**送到这一层，由 JS 合成一条带显式 flag 的 WheelEvent。
   //
-  // 判定语义仍然全部留在既有 JS 里，host 不做策略（绑定真值 __fushiEntryWheelBindings
+  // 判定语义仍然全部留在既有 JS 里，host 不做策略（绑定真值 __fushiPopupWheelBindings
   // 在 popup.js，用户可改键位；缩放档距在 Dart）：
   //   ctrlKey → _globalLookupZoomWheelJs 的 window wheel 监听 → callHandler
   //             ('popupZoomFontStep') → jsMessage → Dart maybeHandleOverlayZoomFontStep
-  //   altKey  → popup.js __fushiPopupWheelListener 的 popupEntryWheelAction → 换词条
+  //   altKey  → popup.js __fushiPopupWheelListener 的 popupWheelAction → 弹窗动作
   //
   // (x, y) 与 handleGlobalClick 同一坐标系（窗口内 CSS px）；deltaY 已由 C++ 转成
   // **DOM 约定**（向上滚为负），所以 JS 侧收到的与真滚轮完全同构。
@@ -3873,8 +3873,9 @@
 
   // 手柄重设计 P5 — Dart 侧手柄独占路由（GamepadService → native gamepadAction
   // → 本 host）：把动作转发进**顶层**卡片帧的 popup.js 既有入口，与滚轮/键盘
-  // 同一批执行体（fushiFocusDictionaryEntryMove / fushiPopupMineFirstEntry /
-  // fushiPopupPlayFirstAudio / fushiPopupScrollBy），不另起桥。帧不可用 /
+  // 同一个执行体 fushiPopupRunAction（next / prev / mine / audio，内部即
+  // fushiFocusDictionaryEntryMove / fushiPopupMineFirstEntry / fushiPopupPlayFirstAudio），
+  // 右摇杆滚动走 fushiPopupScrollBy，不另起桥。帧不可用 /
   // 入口缺席一律返回 false（no-op），绝不抛——本函数由 fire-and-forget 的
   // ExecuteScript 调用，异常只会淹死在 WebView 控制台里。
   function gamepadAction(action, dy) {
@@ -3895,20 +3896,7 @@
     // wheel 之后也显式调了同一句（见该函数末尾）。
     var acted = false;
     try {
-      if (action === 'next' || action === 'prev') {
-        acted = typeof win.fushiFocusDictionaryEntryMove === 'function' &&
-            win.fushiFocusDictionaryEntryMove(action) === 'moved';
-      } else if (action === 'mine') {
-        if (typeof win.fushiPopupMineFirstEntry === 'function') {
-          win.fushiPopupMineFirstEntry();
-          acted = true;
-        }
-      } else if (action === 'audio') {
-        if (typeof win.fushiPopupPlayFirstAudio === 'function') {
-          win.fushiPopupPlayFirstAudio();
-          acted = true;
-        }
-      } else if (action === 'scroll') {
+      if (action === 'scroll') {
         if (typeof win.fushiPopupScrollBy === 'function') {
           win.fushiPopupScrollBy(dy || 0);
           acted = true;
@@ -3920,6 +3908,8 @@
             acted = true;
           }
         }
+      } else if (typeof win.fushiPopupRunAction === 'function') {
+        acted = win.fushiPopupRunAction(action) === true;
       }
     } catch (e) {
       return false;

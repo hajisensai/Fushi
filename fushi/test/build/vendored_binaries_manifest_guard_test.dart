@@ -1,7 +1,15 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: native/**
+// tests-for-changes: third_party/**
+
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../tool/test_flow/ci_workflows.dart';
+import '../helpers/native_registry.dart'
+    show githubPathFilterMatches, workflowInJobPathFilters;
 
 /// Guard: prebuilt third-party binaries stay OUT of git (2026-11-01).
 ///
@@ -436,13 +444,62 @@ void main() {
       ).readAsStringSync();
       expect(action, contains('tool/vendored_binaries.py digest'));
       expect(action, contains('uses: ./.github/actions/native-artifact-store'));
-      // Saved only from trusted refs: the store trusts develop / main entries everywhere.
-      expect(
-        action,
-        contains(
-          "github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",
-        ),
-      );
+      // The action only restores: inside a composite `success()` sees the action's own
+      // steps only, so it cannot name the calling job's checks
+      // (fushi/tool/test_flow/ci_step_independence.dart). Callers save it as a `cache`
+      // step that names the fetch and the checks that name it.
+      expect(action, isNot(contains('mode: save')));
+      for (final String output in <String>[
+        'store-hit:',
+        'store-name:',
+        'store-path:',
+      ]) {
+        expect(action, contains(output));
+      }
+      releaseJobs.forEach((String workflow, List<String> jobNames) {
+        final Map<String, CiWorkflow> all = readCiWorkflows(repo);
+        for (final CiJob job in all[workflow]!.jobs.where(
+          (CiJob j) => jobNames.contains(j.id),
+        )) {
+          for (final CiStep fetch in job.sequence.where(
+            (CiStep s) =>
+                s.uses == './.github/actions/fetch-vendored-binaries' &&
+                s.inputs['durable'] == 'true',
+          )) {
+            expect(fetch.id, isNotNull, reason: '$workflow:${job.id}');
+            final List<CiStep> saves = job.sequence
+                .where(
+                  (CiStep s) =>
+                      s.inputs['name'] ==
+                      '\${{ steps.${fetch.id}.outputs.store-name }}',
+                )
+                .toList();
+            expect(saves, hasLength(1), reason: '$workflow:${job.id}');
+            final CiStep save = saves.single;
+            expect(save.inputs['mode'], 'save');
+            expect(
+              save.inputs['path'],
+              '\${{ steps.${fetch.id}.outputs.store-path }}',
+            );
+            // Saved only from trusted refs (the store trusts develop / main entries
+            // everywhere), only on a miss, and only when the fetch itself is green
+            // (an input-addressed cache: a red elsewhere in the job does not stop it).
+            expect(
+              save.condition,
+              allOf(
+                startsWith(
+                  "\${{ !cancelled() && steps.${fetch.id}.outcome == 'success' && ",
+                ),
+                contains("steps.${fetch.id}.outputs.store-hit == 'false'"),
+                contains(
+                  "github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",
+                ),
+              ),
+              reason: '$workflow:${job.id}',
+            );
+          }
+        }
+      });
     });
 
     test(
@@ -502,6 +559,16 @@ void main() {
                 globs.any((String g) => globMatches(g, path)),
                 isTrue,
                 reason: '$name: the paths filter at line ${i + 1} misses $path',
+              );
+            }
+          }
+          // 挪进 job 里判定的路径门（FUSHI_PATH_FILTER，见 main.yml 的 plan job）。
+          for (final List<String> filter in workflowInJobPathFilters(text)) {
+            for (final String path in changed) {
+              expect(
+                githubPathFilterMatches(filter, path),
+                isTrue,
+                reason: '$name: the FUSHI_PATH_FILTER list misses $path',
               );
             }
           }

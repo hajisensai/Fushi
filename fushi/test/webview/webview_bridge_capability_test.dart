@@ -4,10 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/srs/srs_review_gestures.dart' show kSrsGestureHandler;
 import 'package:fushi/src/webview/webview_bridge_capability.dart';
+import 'package:fushi/src/srs/srs_card_origin.dart';
 
 import '../helpers/node_runtime.dart';
 
-/// BUG-5638：敏感 handler 是页面脚本拿不到的能力。node 里跑真实生成的文档起始脚本：页面
+/// BUG-5962：敏感 handler 是页面脚本拿不到的能力。node 里跑真实生成的文档起始脚本：页面
 /// hook 齐 builtin / 原型 / getter / setter / toJSON / 传输之后，看不到秘密名字；没有真实用户
 /// 输入时网关不转发；trusted 按键照真实键值转发（页面改 getter 无效）；外站文档不装；SW 注册
 /// 被拒。跑手：webview_bridge_capability_test.mjs。
@@ -31,18 +32,27 @@ void main() {
       kSrsGestureHandler: WebViewBridgeGate.recentInput,
     });
     final WebViewBridgeCapability cap = WebViewBridgeCapability();
-    final String core = srsCardCapabilityScript(cap, const <String>[' ']);
+    final String core = srsCardCapabilityScript(cap, const <String>[
+      ' ',
+    ], shellUrl: SrsCardOrigin.interceptHttps.shellUrl);
     expect(core, contains(cap.secret));
     expect(core, contains("'use strict';"));
-    expect(core, contains(jsonQuote(srsCardShellUrl.toString())));
+    expect(core, contains(jsonQuote(SrsCardOrigin.interceptHttps.shellUrl)));
     // 秘密只进文档起始用户脚本：外壳 HTML（页面 fetch(location.href) 读得回）里没有。
     final String shell = srsCardShellHtml(
       themeCss: '',
       classes: '',
-      bridgeScript: srsCardBridgeKeysScript(const <String>[' ']),
+      bridgeScript: srsCardBridgeKeysScript(
+        const <String>[' '],
+        popupKeys: const <String>['Ctrl+Enter'],
+      ),
     );
     expect(shell, isNot(contains(cap.secret)));
-    expect(shell, contains('window.$kSrsCardKeysGlobal([" "])'));
+    // 两张表一起下发：恒截获键表 + 只在查词弹窗可见时截获的弹窗键表（BUG-5968）。
+    expect(
+      shell,
+      contains('window.$kSrsCardKeysGlobal([" "], ["Ctrl+Enter"])'),
+    );
   });
 
   test('按前缀装：不给前缀时判据与加参数前逐字相同；前缀必须写到路径', () {

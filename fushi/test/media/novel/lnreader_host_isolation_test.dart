@@ -1,3 +1,6 @@
+@Tags(<String>['chrome'])
+library;
+
 import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -26,15 +29,24 @@ void main() {
     expect(lnReaderHostHtml, contains('content="$lnReaderHostCsp"'));
   });
 
-  test('宿主页加载完之前放行（它自己），之后的导航一律取消', () {
-    expect(
-      lnReaderHostNavigationPolicy(hostDocumentLoaded: false),
-      NavigationActionPolicy.ALLOW,
-    );
-    expect(
-      lnReaderHostNavigationPolicy(hostDocumentLoaded: true),
-      NavigationActionPolicy.CANCEL,
-    );
+  test('宿主页加载完之前放行（它自己），之后的导航一律取消（有没有手势都一样）', () {
+    for (final bool? gesture in <bool?>[null, false, true]) {
+      expect(
+        lnReaderHostNavigationPolicy(
+          hostDocumentLoaded: false,
+          hasGesture: gesture,
+        ),
+        NavigationActionPolicy.ALLOW,
+      );
+      expect(
+        lnReaderHostNavigationPolicy(
+          hostDocumentLoaded: true,
+          hasGesture: gesture,
+        ),
+        NavigationActionPolicy.CANCEL,
+        reason: 'hasGesture=$gesture',
+      );
+    }
   });
 
   test('运行时接线：导航拦截打开、判据接上、onLoadStop 先置位、window.open 不开窗', () {
@@ -47,13 +59,14 @@ void main() {
       src,
       matches(
         RegExp(
-          r'shouldOverrideUrlLoading:\s*\(InAppWebViewController _, NavigationAction _\) '
-          r'async =>\s*lnReaderHostNavigationPolicy\(\s*hostDocumentLoaded: hostDocumentLoaded,',
+          r'shouldOverrideUrlLoading:\s*\(InAppWebViewController _, NavigationAction action\) '
+          r'async =>\s*lnReaderHostNavigationPolicy\(\s*hostDocumentLoaded: hostDocumentLoaded,'
+          r'\s*hasGesture: action\.hasGesture,',
         ),
       ),
       reason: 'shouldOverrideUrlLoading 必须走判据',
     );
-    // 不开窗只经 declineWebViewNewWindow 应答（BUG-5639，见
+    // 不开窗只经 declineWebViewNewWindow 应答（BUG-5963，见
     // webview_new_window_decline_guard_test.dart）。
     expect(
       src,

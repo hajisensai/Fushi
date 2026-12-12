@@ -7,9 +7,10 @@ import 'anki_settings_store.dart';
 import 'anki_note_type_definition.dart';
 import 'anki_synchronized_clip_template.dart';
 import 'card_source_link.dart';
-import 'fushi_card_fields.dart';
+import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
+import 'mining_request_overrides.dart';
 
 export 'anki_settings_store.dart';
 export 'anki_note_composer.dart'
@@ -63,7 +64,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   static const String _miscInfoMappingWithSource =
       '{document-title} {clip-timestamp} {source-link}';
   static const String _miscInfoMappingWithLinkedTitle =
-      FushiCardFields.sourceDefaultMapping;
+      kFushiSourceDefaultMapping;
 
   /// 读原始设置 JSON 的**唯一通道**：载入期迁移（W2-2 别名改写 + MiscInfo 补片段
   /// 时间窗）都收敛在这里，改写结果经 [store] 回写——换成 Drift 存储后照样生效。
@@ -207,6 +208,17 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     String reading,
   ) async => const <MinedNoteRef>[];
 
+  /// [findMatchingNotes] 的制卡方案版（与 [isDuplicateFor] 同一判据）：制卡方案按钮已制卡
+  /// 时的操作单（覆写 / 新增 / 查看）要列的是**这种卡**的同词卡。默认实现同
+  /// [isDuplicateFor]：不改身份就是 [findMatchingNotes]，问不了就空列表。
+  Future<List<MinedNoteRef>> findMatchingNotesFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => overrides == null || !overrides.changesNoteIdentity
+      ? findMatchingNotes(expression, reading)
+      : const <MinedNoteRef>[];
+
   /// 这个后端能不能回读 Anki、核对「某张卡现在到底还在不在」。
   ///
   /// `true`（AnkiConnect / AnkiDroid）：[isDuplicate] 每次都真问 Anki，用户在 Anki 里
@@ -271,7 +283,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   }) async {
     final Map<String, String>? fields =
         existingFields ?? await noteFields(noteId);
-    if (fields == null) throw StateError('Existing note could not be read');
+    if (fields == null) throw const AnkiNoteUnreadableException();
     final Map<String, CardSourceLink> sources = <String, CardSourceLink>{
       for (final String field in fields.values)
         for (final CardSourceLink link in CardSourceLink.fromHtml(field))
@@ -287,13 +299,51 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     );
   }
 
-  /// Prepare mapped fields/media for an explicit field-diff editor. Never adds
-  /// a note or changes an existing note. Uploaded unused media may be cleaned
-  /// by Anki's normal unused-media cleanup if the user cancels the editor.
+  /// Whether this backend can find, read and patch the note carrying a card's
+  /// source link ([readSourceNote] / [patchSourceNote] /
+  /// [prepareSourceNoteFields]). A backend that cannot (AnkiMobile only opens
+  /// the app through x-callback URLs) leaves source review to a paired device
+  /// that holds the same collection (`miningChainBase` in the app).
+  bool get supportsSourceNotes => false;
+
+  /// Whether this repository's notes live on a paired device it forwards to
+  /// rather than on this device's own backend (configuration — settings,
+  /// decks, field mappings — still reads the local backend). Decorators report
+  /// their inner repository's answer, so callers ask the whole chain instead of
+  /// checking the outermost runtime type.
+  bool get forwardsToPairedDevice => false;
+
+  /// Rebind [sourceId] to the paired device a saved draft came from. A
+  /// repository that never forwards source notes cannot honour it.
+  Future<void> bindSourcePeer(
+    String sourceId,
+    String peerUrl, {
+    required String pairingIdentity,
+  }) async => throw UnsupportedError(
+    'Source notes are not forwarded to a paired device',
+  );
+
+  /// Prepare mapped fields/media for an explicit field-diff editor, rendered
+  /// for the note [original] was read from (its [AnkiSourceNote.location]).
+  /// Never adds a note or changes an existing note. Uploaded unused media may
+  /// be cleaned by Anki's normal unused-media cleanup if the user cancels the
+  /// editor.
   Future<Map<String, String>> prepareSourceNoteFields({
+    required AnkiSourceNote original,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => throw UnsupportedError('Source note editing is unavailable');
+
+  /// A source note handed back to this device's own backend must have been read
+  /// here (or carry no location: decoded from the wire / a draft). A handle read
+  /// on a paired device or in review is never written through local Anki.
+  @protected
+  void requireLocalSourceNote(AnkiSourceNote original) {
+    final AnkiSourceNoteLocation? location = original.location;
+    if (location != null && location is! LocalAnkiSourceNoteLocation) {
+      throw StateError('The source note was read on another device');
+    }
+  }
 
   /// Candidate notes whose fields contain the source ID substring (see
   /// [CardSourceLink.searchQueryForSourceId]). Must propagate backend failure
@@ -347,6 +397,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
       sourceId: sourceId,
       noteId: match.key,
       fields: match.value,
+      location: const LocalAnkiSourceNoteLocation(),
     );
   }
 
@@ -359,6 +410,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     required Map<String, String> fields,
   }) async {
     if (fields.isEmpty) return;
+    requireLocalSourceNote(original);
     final Map<String, String> patch = Map<String, String>.of(fields);
     final AnkiSourceNote? current = await readSourceNote(original.sourceId);
     if (current == null || current.noteId != original.noteId) {
@@ -448,6 +500,23 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   Future<Set<int>> findDeletedNotes(Set<int> noteIds) async => const <int>{};
 
   Future<bool> isDuplicate(String expression, String reading);
+
+  /// 按**这一次请求的制卡方案**查重（查词弹窗每颗制卡方案按钮各画各的 ✓，拍板台
+  /// b1JDe8McbS）：方案换了卡组 / 笔记类型 / 第一字段模板时，「这张卡是否已存在」要按
+  /// 它算（[AnkiSettings.forRequest]、[AnkiSettings.duplicateKeyFor]）。
+  ///
+  /// [overrides] 不改卡的身份（null / 只调音频画面）→ 就是 [isDuplicate]。
+  ///
+  /// **默认实现**：本后端没法按方案问（互联 / 串流对端、AnkiMobile 账本只记词形）→
+  /// `false`，与 [isDuplicate] 的 fail-soft 同口径（画可点的 +，不谎报 ✓）。能问的后端
+  /// （AnkiConnect / AnkiDroid）覆写；委派层原样转给里层。
+  Future<bool> isDuplicateFor(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  ) async => overrides == null || !overrides.changesNoteIdentity
+      ? isDuplicate(expression, reading)
+      : false;
 
   /// 反馈 JAEwvc6Lmr：[isDuplicate] 的**三态**版本——`true` / `false` 是后端明确
   /// 应答的结论，`null` = 这次**没问到**（后端不可达、未授权、collection 打不开、

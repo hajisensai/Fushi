@@ -34,6 +34,7 @@ import 'package:fushi_engine/tts/render/tts_cast.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
 import 'package:fushi/src/media/audiobook/audiobook_volume_slider.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
@@ -243,28 +244,23 @@ class MangaAudioPlaybackBar extends StatefulWidget {
   State<MangaAudioPlaybackBar> createState() => _MangaAudioPlaybackBarState();
 }
 
-class _MangaAudioPlaybackBarState extends State<MangaAudioPlaybackBar> {
+class _MangaAudioPlaybackBarState extends State<MangaAudioPlaybackBar>
+    with StateResourceScope<MangaAudioPlaybackBar> {
   /// 拖动中的进度（松手才 seek）。
   double? _dragFraction;
-
-  /// 播放中位置流不是每个 tick 都通知（控制器只在换句 / 换状态时通知）：进度线自己
-  /// 按固定节拍刷新。
-  Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
-    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      if (mounted && widget.driver.isPlaying && _dragFraction == null) {
-        setState(() {});
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
+    // 播放中位置流不是每个 tick 都通知（控制器只在换句 / 换状态时通知）：进度线自己
+    // 按固定节拍刷新。
+    ownTimer(
+      Timer.periodic(const Duration(milliseconds: 250), (_) {
+        if (mounted && widget.driver.isPlaying && _dragFraction == null) {
+          setState(() {});
+        }
+      }),
+    );
   }
 
   @override
@@ -291,7 +287,8 @@ class _MangaAudioPlaybackBarState extends State<MangaAudioPlaybackBar> {
     final int total = d.totalMs;
     final double live = total <= 0
         ? 0
-        : (d.positionMs / total).clamp(0.0, 1.0).toDouble();
+        // 汇点：播放条显示。
+        : (d.positionMs.sinkMs / total).clamp(0.0, 1.0).toDouble();
     final double? drag = _dragFraction;
     final double fraction = drag ?? live;
     final MangaRenderedLine? line = d.currentLine;
@@ -436,7 +433,7 @@ class _BarLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     final Color color = switch (tone) {
       _LabelTone.accent => colors.accent,
       _LabelTone.secondary => colors.secondaryForeground,
@@ -524,7 +521,7 @@ class _MangaPlayBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     final Duration motion = fushiMotionDuration(context, FushiMotion.short);
     final Widget? labelWidget = label;
     final Widget? middleWidget = middle;
@@ -659,7 +656,7 @@ class _PrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return FushiPressScale(
       enabled: action.onPressed != null,
       child: FushiIconButton(
@@ -707,7 +704,7 @@ class _ScrubLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double width = constraints.maxWidth;
@@ -925,7 +922,7 @@ class _SpeedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return Row(
       children: <Widget>[
         FushiIcon(
@@ -956,7 +953,7 @@ class _VolumeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final MangaChromePalette colors = MangaChromePalette.of(context);
+    final MangaChromeSkin colors = MangaChromeSkin.of(context);
     return Row(
       children: <Widget>[
         FushiIcon(

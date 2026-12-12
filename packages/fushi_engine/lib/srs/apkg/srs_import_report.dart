@@ -161,7 +161,7 @@ class SrsImportReport {
   final Set<String> mediaMissing = <String>{};
 
   /// 运行时媒体别名超出单个笔记类型的上限（`kSrsMediaAliasesMaxPairs` / `kSrsMediaAliasesMaxBytes`）、
-  /// 没记下的：笔记类型（来源名字）→ 丢掉的别名个数。这些名字卡面脚本运行时拼出来也找不到文件（BUG-5618）。
+  /// 没记下的：笔记类型（来源名字）→ 丢掉的别名个数。这些名字卡面脚本运行时拼出来也找不到文件（BUG-5950）。
   final Map<String, int> mediaAliasesDropped = <String, int>{};
 
   /// 新格式（collection.anki21b）。

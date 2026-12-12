@@ -162,7 +162,7 @@ final Uint8List _mp3 = Uint8List.fromList(<int>[
   3,
 ]);
 
-/// 测试服务在本机回环上：现有用例显式放行这一个地址（生产判据只认公网单播，BUG-5624）。
+/// 测试服务在本机回环上：现有用例显式放行这一个地址（生产判据只认公网单播，BUG-5951）。
 bool _testServerOnly(InternetAddress a) => a.address == '127.0.0.1';
 
 /// 测试服务收到的请求路径（SSRF 用例据此断言「被拒的目标根本没被请求」）。
@@ -290,7 +290,7 @@ void main() {
       );
     });
 
-    // BUG-5624：候选地址来自卡片模板脚本，宿主不能替它摸本机 / 局域网。
+    // BUG-5951：候选地址来自卡片模板脚本，宿主不能替它摸本机 / 局域网。
     test('缺省判据：本机 / 局域网地址一律不连，请求根本发不出去', () async {
       _served.clear();
       await expectLater(

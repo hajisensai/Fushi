@@ -6,6 +6,7 @@
 library;
 
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -150,6 +151,10 @@ class NebbiaSpotFrame {
 }
 
 /// 画一个光点：高斯模糊的圆（或横向拖影的椭圆），加色混合。
+///
+/// 模糊半径与光点半径成正比（sigma = 0.7 × 半径），所以任意大小的光点都是同一长宽比「单位光点」的等比放大：
+/// 单位光点按长宽比预先糊成贴图（[NebbiaGlowSprites]），每帧只把贴图拉伸着色画上去，与逐个椭圆加
+/// `MaskFilter.blur` 画出的结果一致，却省掉窗外几百个光点每帧各做一次 GPU 模糊（那是窗外的大头）。
 void nebbiaGlow(
   Canvas canvas,
   Offset c,
@@ -160,30 +165,106 @@ void nebbiaGlow(
   double stretchY = 1,
 }) {
   if (k <= 0.004 || r <= 0.2) return;
-  final Paint p = Paint()
-    ..blendMode = BlendMode.plus
-    ..color = color.withValues(alpha: nebbiaClamp(k * 0.85))
-    ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.7);
-  canvas.drawOval(
-    Rect.fromCenter(
-      center: c,
-      width: 2 * (r + streak),
-      height: 2 * r * stretchY,
-    ),
-    p,
+  NebbiaGlowSprites.instance.draw(
+    canvas,
+    c,
+    r,
+    (r + streak) / r,
+    stretchY,
+    color.withValues(alpha: nebbiaClamp(k * 0.85)),
   );
   if (k > 1.2) {
-    // 亮核：比光晕小、偏白。
-    canvas.drawOval(
-      Rect.fromCenter(center: c, width: r + 2 * streak, height: r * stretchY),
+    // 亮核：比光晕小、偏白（半宽 r/2 + 拖影、半高 r/2 × 拉伸，模糊 0.35r = 0.7 × r/2）。
+    NebbiaGlowSprites.instance.draw(
+      canvas,
+      c,
+      r / 2,
+      (r / 2 + streak) / (r / 2),
+      stretchY,
+      Color.lerp(
+        color,
+        const Color(0xFFFFFFFF),
+        0.5,
+      )!.withValues(alpha: nebbiaClamp((k - 1.2) * 0.5)),
+    );
+  }
+}
+
+/// 糊好的单位光点贴图：半轴 (ax, ay)（以半径为单位）的椭圆，按 sigma 0.7 高斯模糊，白色。
+///
+/// 长宽比按对数量化（步长约 2%，肉眼分不出），最近用过的留 [_capacity] 张。
+class NebbiaGlowSprites {
+  NebbiaGlowSprites._();
+
+  static final NebbiaGlowSprites instance = NebbiaGlowSprites._();
+
+  /// 贴图里每个单位半径占的像素：糊开的光点是低频图像，放大画也看不出像素。
+  static const double _pxPerUnit = 24;
+
+  /// 模糊向外铺开的余量（以半径为单位）：高斯 3 sigma 之外已为 0。
+  static const double _margin = 0.7 * 3.2;
+  static const int _capacity = 96;
+  static const double _quantum = 50;
+
+  final Map<int, ui.Image> _sprites = <int, ui.Image>{};
+
+  static int _q(double v) => (math.log(v) * _quantum).round();
+
+  ui.Image _spriteFor(int qx, int qy) {
+    final int key = qx * 100003 + qy;
+    final ui.Image? hit = _sprites.remove(key);
+    if (hit != null) {
+      _sprites[key] = hit;
+      return hit;
+    }
+    final double ax = math.exp(qx / _quantum);
+    final double ay = math.exp(qy / _quantum);
+    // 半宽取到半像素，贴图正中就是椭圆中心。
+    final double hw = ((ax + _margin) * _pxPerUnit * 2).ceil() / 2;
+    final double hh = ((ay + _margin) * _pxPerUnit * 2).ceil() / 2;
+    final ui.PictureRecorder rec = ui.PictureRecorder();
+    Canvas(rec).drawOval(
+      Rect.fromCenter(
+        center: Offset(hw, hh),
+        width: 2 * ax * _pxPerUnit,
+        height: 2 * ay * _pxPerUnit,
+      ),
+      Paint()
+        ..color = const Color(0xFFFFFFFF)
+        ..maskFilter = MaskFilter.blur(BlurStyle.normal, 0.7 * _pxPerUnit),
+    );
+    final ui.Picture pic = rec.endRecording();
+    final ui.Image image = pic.toImageSync((2 * hw).round(), (2 * hh).round());
+    pic.dispose();
+    if (_sprites.length >= _capacity) {
+      _sprites.remove(_sprites.keys.first)?.dispose();
+    }
+    return _sprites[key] = image;
+  }
+
+  /// 在 [c] 画半径 [r]、半轴 (ax·r, ay·r) 的光点，颜色（含不透明度）[color]，加色混合。
+  void draw(
+    Canvas canvas,
+    Offset c,
+    double r,
+    double ax,
+    double ay,
+    Color color,
+  ) {
+    final int qx = _q(ax);
+    final int qy = _q(ay);
+    final ui.Image sprite = _spriteFor(qx, qy);
+    // 贴图按实际像素尺寸（取整后）映射回去，椭圆中心与 [c] 对齐。
+    final double sx = sprite.width / 2 / _pxPerUnit * r;
+    final double sy = sprite.height / 2 / _pxPerUnit * r;
+    canvas.drawImageRect(
+      sprite,
+      Rect.fromLTWH(0, 0, sprite.width.toDouble(), sprite.height.toDouble()),
+      Rect.fromLTRB(c.dx - sx, c.dy - sy, c.dx + sx, c.dy + sy),
       Paint()
         ..blendMode = BlendMode.plus
-        ..color = Color.lerp(
-          color,
-          const Color(0xFFFFFFFF),
-          0.5,
-        )!.withValues(alpha: nebbiaClamp((k - 1.2) * 0.5))
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.35),
+        ..filterQuality = FilterQuality.medium
+        ..colorFilter = ColorFilter.mode(color, BlendMode.srcIn),
     );
   }
 }
@@ -446,6 +527,9 @@ class NebbiaWindow {
     final double y0 = roof * h + fh * 0.8;
     final double y1 = base * h - fh;
     final math.Random rnd = math.Random((n * 977).round());
+    // 窗格互不重叠：整栋合成一次 drawVertices（逐顶点着色），与逐个 drawRect 结果相同，draw call 从几百降到 1。
+    final List<double> pos = <double>[];
+    final List<int> cols = <int>[];
     for (int row = 0; y0 + row * fh < y1; row++) {
       final double wy = y0 + row * fh;
       if (rnd.nextDouble() < 0.18) continue;
@@ -462,11 +546,32 @@ class NebbiaWindow {
                   : colors.pick(rnd.nextDouble()));
         final double lum =
             (0.55 + 0.6 * rnd.nextDouble()) * (near == 0 ? 0.7 : 1);
-        c.drawRect(
-          Rect.fromLTWH(wx + wc * 0.18, wy + fh * 0.2, wc * 0.64, fh * 0.6),
-          Paint()..color = fade(wcol).withValues(alpha: nebbiaClamp(lum)),
+        final Rect r = Rect.fromLTWH(
+          wx + wc * 0.18,
+          wy + fh * 0.2,
+          wc * 0.64,
+          fh * 0.6,
         );
+        pos.addAll(<double>[
+          r.left, r.top, r.right, r.top, r.left, r.bottom, //
+          r.right, r.top, r.right, r.bottom, r.left, r.bottom,
+        ]);
+        final int argb = fade(
+          wcol,
+        ).withValues(alpha: nebbiaClamp(lum)).toARGB32();
+        cols.addAll(List<int>.filled(6, argb));
       }
+    }
+    if (cols.isNotEmpty) {
+      c.drawVertices(
+        ui.Vertices.raw(
+          ui.VertexMode.triangles,
+          Float32List.fromList(pos),
+          colors: Int32List.fromList(cols),
+        ),
+        BlendMode.modulate,
+        Paint()..color = const Color(0xFFFFFFFF),
+      );
     }
     return rec.endRecording();
   }

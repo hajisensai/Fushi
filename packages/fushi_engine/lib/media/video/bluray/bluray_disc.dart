@@ -34,6 +34,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show pathContextFor;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_disc_meta_files.dart';
@@ -236,20 +237,21 @@ Future<bool> _looksLikeBlurayRoot(String dirPath) async {
 /// `readBlurayDisc` 返回 null 被静默跳过——整张盘一条都不剩。不认的盘退回散装 m2ts，
 /// 至少还能播（PR #1604 审查）。文件名（`index.bdmv` / 扩展名）照旧不分大小写。
 String? blurayDiscRootForFile(String filePath) {
-  final List<String> parts = p.split(p.normalize(filePath));
+  final p.Context path = pathContextFor(filePath);
+  final List<String> parts = path.split(path.normalize(filePath));
   if (parts.length < 3) return null;
   // .../BDMV/index.bdmv 或 .../BDMV/MovieObject.bdmv
   final String fileName = parts.last.toUpperCase();
   if (parts[parts.length - 2] == 'BDMV' &&
       (fileName == 'INDEX.BDMV' || fileName == 'MOVIEOBJECT.BDMV')) {
-    return p.joinAll(parts.sublist(0, parts.length - 2));
+    return path.joinAll(parts.sublist(0, parts.length - 2));
   }
   if (parts.length < 4) return null;
   const Set<String> contentDirs = <String>{'PLAYLIST', 'STREAM', 'CLIPINF'};
   if (!contentDirs.contains(parts[parts.length - 2])) return null;
   if (parts[parts.length - 3] != 'BDMV') return null;
   // `BDMV/BACKUP/PLAYLIST/...` 会在这里被挡下：它的上上层是 BACKUP 不是 BDMV。
-  return p.joinAll(parts.sublist(0, parts.length - 3));
+  return path.joinAll(parts.sublist(0, parts.length - 3));
 }
 
 /// 从一批文件路径里认出盘根。纯函数，不碰文件系统。

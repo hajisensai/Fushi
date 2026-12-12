@@ -48,7 +48,10 @@ void main() {
       database,
     );
     final _PhonePlayer player = _PhonePlayer();
-    final VideoRemoteHost host = VideoRemoteHost(favorites: () => favorites);
+    final VideoRemoteHost host = VideoRemoteHost(
+      favorites: () => favorites,
+      pauseOnLookup: () => true,
+    );
     host.register(player.binding);
     final _RecordedService recording = _RecordedService(host);
     final _PhoneDictionary dictionary = _PhoneDictionary();
@@ -89,7 +92,11 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             theme: ThemeData.light(useMaterial3: true),
-            home: VideoRemotePage(repository: repository, peer: peer),
+            home: VideoRemotePage(
+              repository: repository,
+              peer: peer,
+              hostKey: peer.hostId ?? '',
+            ),
           ),
         ),
       ),
@@ -238,6 +245,15 @@ final class _RecordedService implements VideoRemoteService {
 final class _PhoneDictionary implements FushiRemoteLookupService {
   final List<String> terms = <String>[];
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -259,10 +275,8 @@ final class _PhoneDictionary implements FushiRemoteLookupService {
   }
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 final class _PhonePlayer {

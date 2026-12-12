@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: fushi/test/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/test/**
+// tests-for-changes: packages/*/*
 // 守卫：入库的 .dart 源文件里不得出现**裸 NUL 字节**。
 //
 // 背景（真实事故，本守卫因它而生）：`packages/fushi_core/lib/src/database/database.dart`
@@ -22,7 +27,9 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根。
 Directory _repoRoot() {
@@ -55,8 +62,17 @@ const Set<String> _vendoredPackages = <String>{
 ///
 /// 含 `test/` 是因为 NUL 的危害是**文件层面**的（git 判 binary → 拒绝三方合并 →
 /// 静默丢改动），跟这个文件是产品代码还是测试代码毫无关系。
-List<String> _scanRoots(Directory root) {
-  final List<String> roots = <String>['fushi/lib', 'fushi/test'];
+///
+/// `lib` 根（app 与各包，相对 `fushi/`）经共享语料取文件清单：[productSourceRoots] 去掉
+/// vendored 包。
+List<String> _libRoots() => <String>[
+  for (final String r in productSourceRoots())
+    if (r == 'lib' || !_vendoredPackages.contains(r.split('/')[2])) r,
+];
+
+/// `test` 根（仓库根相对）自己列：`fushi/test` 加各非 vendored 包真实存在的 `test/`。
+List<String> _testRoots(Directory root) {
+  final List<String> roots = <String>['fushi/test'];
 
   final Directory packages = Directory('${root.path}/packages');
   final List<String> names =
@@ -69,12 +85,10 @@ List<String> _scanRoots(Directory root) {
         ..sort();
 
   for (final String name in names) {
-    for (final String sub in const <String>['lib', 'test']) {
-      // 只登记真实存在的目录：这样扫描根数就是**实测的覆盖面**，不会被
-      // 「有目录名但没源码」的空壳撑出一个虚高的数去骗过下面的哨兵。
-      if (Directory('${root.path}/packages/$name/$sub').existsSync()) {
-        roots.add('packages/$name/$sub');
-      }
+    // 只登记真实存在的目录：这样扫描根数就是**实测的覆盖面**，不会被
+    // 「有目录名但没源码」的空壳撑出一个虚高的数去骗过下面的哨兵。
+    if (Directory('${root.path}/packages/$name/test').existsSync()) {
+      roots.add('packages/$name/test');
     }
   }
   return roots;
@@ -87,35 +101,48 @@ void main() {
     final List<String> offenders = <String>[];
     int scanned = 0;
 
-    final List<String> scanRoots = _scanRoots(root);
+    final List<String> libRoots = _libRoots();
+    final List<String> testRoots = _testRoots(root);
 
-    for (final String rel in scanRoots) {
+    void checkBytes(File entity) {
+      scanned++;
+
+      final List<int> bytes = entity.readAsBytesSync();
+      final int nulCount = bytes.where((int b) => b == 0).length;
+      if (nulCount > 0) {
+        offenders.add('${entity.path}（$nulCount 个裸 NUL）');
+      }
+    }
+
+    // `lib` 根经共享语料取文件清单（仍按字节读）。NUL 的危害是文件层面的，生成文件
+    // （`*.g.dart`）一样会让 git 判二进制，所以这条守卫要管生成文件。
+    for (final SourceFile src in <SourceFile>[
+      for (final String corpusRoot in libRoots)
+        ...dartSourcesUnder(corpusRoot, generated: GeneratedSources.include),
+    ]) {
+      checkBytes(src.file);
+    }
+    for (final String rel in testRoots) {
       final Directory dir = Directory('${root.path}/$rel');
       if (!dir.existsSync()) continue;
-
-      for (final FileSystemEntity entity in dir.listSync(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (entity is! File) continue;
-        if (!entity.path.endsWith('.dart')) continue;
-        scanned++;
-
-        final List<int> bytes = entity.readAsBytesSync();
-        final int nulCount = bytes.where((int b) => b == 0).length;
-        if (nulCount > 0) {
-          offenders.add('${entity.path}（$nulCount 个裸 NUL）');
-        }
+      for (final File entity
+          in dir
+              .listSync(recursive: true, followLinks: false)
+              .whereType<File>()
+              .where((File f) => f.path.endsWith('.dart'))) {
+        checkBytes(entity);
       }
     }
 
     // 两条哨兵缺一不可：文件总数挡不住「packages 整片没扫到」——`fushi/{lib,test}`
     // 一家就有 4300+ 个 .dart，足够单独顶穿任何总数下界，而那时 packages 的覆盖
     // 已经归零、守卫已经瞎了。所以包数要单独钉。
-    final Set<String> scannedPackages = scanRoots
-        .where((String r) => r.startsWith('packages/'))
-        .map((String r) => r.split('/')[1])
-        .toSet();
+    final Set<String> scannedPackages = <String>{
+      for (final String r in libRoots)
+        if (r != 'lib') r.split('/')[2],
+      for (final String r in testRoots)
+        if (r.startsWith('packages/')) r.split('/')[1],
+    };
     expectScanScale(
       scannedPackages.length,
       what: 'packages/ 下枚举到的非 vendored 包',
@@ -125,7 +152,7 @@ void main() {
 
     expectScanScale(
       scanned,
-      what: '${scanRoots.length} 个扫描根下的 .dart',
+      what: '${libRoots.length + testRoots.length} 个扫描根下的 .dart',
       atLeast: 3600,
       measured: 4589,
     );

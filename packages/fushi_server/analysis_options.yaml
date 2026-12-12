@@ -1,6 +1,13 @@
 include: package:lints/recommended.yaml
 
 analyzer:
+  # CLI 的退出码是构造函数私有的 extension type `ExitCode`（fushi_cli 的 cli_output.dart）：
+  # 静态类型是 int 的值交不进去，strict-casts 再把「dynamic 隐式向下转换」这条路堵上——
+  # 从 jsonDecode / Map<String, dynamic> 取出的值必须在边界处按类型解析，不能直接当
+  # ExitCode（或任何具体类型）用。守卫 packages/fushi_cli/test/cli_output_convention_guard_test.dart
+  # 要求每个 CLI 包都开着它。
+  language:
+    strict-casts: true
   errors:
     unnecessary_import: warning
     unused_element: warning

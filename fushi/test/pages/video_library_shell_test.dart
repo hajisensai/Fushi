@@ -1,7 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/video/online/video_online_sources_gate.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
@@ -187,7 +187,7 @@ void main() {
     expect(strip.labels, <String>[
       t.library_view_media,
       // 在线组只有发现一段时用它自己的名字。
-      if (isVideoOnlineSourcesAvailable)
+      if (OnlineSourceKind.anime.isAvailable)
         t.library_view_online
       else
         t.library_view_discover,
@@ -326,7 +326,7 @@ void main() {
       VideoLibrarySection.allVideos,
       VideoLibrarySection.mediaServers,
       VideoLibrarySection.discover,
-      if (isVideoOnlineSourcesAvailable) ...<VideoLibrarySection>[
+      if (OnlineSourceKind.anime.isAvailable) ...<VideoLibrarySection>[
         VideoLibrarySection.onlineSources,
         VideoLibrarySection.extensions,
       ],

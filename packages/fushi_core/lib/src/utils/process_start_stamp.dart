@@ -17,6 +17,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 
 int? _cached;
 
@@ -27,7 +28,8 @@ int _read() {
   if (Platform.isWindows) return _windows();
   if (Platform.isLinux || Platform.isAndroid) return _procSelfStat();
   if (Platform.isMacOS || Platform.isIOS) return _darwin();
-  throw UnsupportedError(
+  // 五个目标平台之外没有宿主：走到这里是构建 / 平台门控写错了。
+  throw InvariantError(
     'process start time is not available on ${Platform.operatingSystem}',
   );
 }

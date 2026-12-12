@@ -1,3 +1,5 @@
+// tests-for-changes: .github/workflows/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -100,6 +102,24 @@ void main() {
       final RegExpMatch? m = commentPrefix.firstMatch(l);
       return m == null ? l : '${m.group(1)!}${l.substring(m.end)}';
     }).toList();
+
+    // 挪进 job 里判定的路径门（`FUSHI_PATH_FILTER: |`，每行一个 glob，`#` 行是注释；见
+    // main.yml 的 plan job）：清单项同样必须指向真实路径。按原始行读，注释不还原。
+    final List<String> raw = workflow.readAsLinesSync();
+    for (int i = 0; i < raw.length; i++) {
+      final RegExpMatch? head = RegExp(
+        r'^(\s*)FUSHI_PATH_FILTER:\s*\|\s*$',
+      ).firstMatch(raw[i]);
+      if (head == null) continue;
+      final int indent = head.group(1)!.length;
+      for (int j = i + 1; j < raw.length; j++) {
+        final String line = raw[j];
+        if (line.trim().isEmpty) continue;
+        if (line.length - line.trimLeft().length <= indent) break;
+        if (line.trimLeft().startsWith('#')) continue;
+        allFilterEntries.add(_FilterEntry(name, j + 1, line.trim()));
+      }
+    }
 
     for (int i = 0; i < logical.length; i++) {
       final RegExpMatch? filterHeader = filterHeaderPattern.firstMatch(

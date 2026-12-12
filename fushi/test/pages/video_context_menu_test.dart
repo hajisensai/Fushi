@@ -40,9 +40,9 @@ void main() {
         reason: '按下处的 globalPosition 作 showMenu 锚点',
       );
       expect(
-        page.contains('ladder: _VideoFushiPageState.kVideoMouseLadder'),
+        page.contains('surface: ShortcutSurface.video'),
         isTrue,
-        reason: '必须用视频页那条阶梯，右键改绑本页动作时菜单才会让位',
+        reason: '必须用视频页的分派计划，右键改绑本页动作时菜单才会让位',
       );
     });
 
@@ -86,16 +86,16 @@ void main() {
         isTrue,
         reason: 'showMenu 须用 controls 子树 context，全屏路由复用同一 builder 才能弹出',
       );
-      // 玻璃重设计：菜单走共享 showFushiMenu（同 showMenu 签名的自绘菜单）。
+      // 右键菜单走统一入口 showFushiContextMenu（指针处、M3E 菜单行）。
       expect(
-        body.contains('showFushiMenu<VoidCallback>('),
+        body.contains('showFushiContextMenu<VoidCallback>('),
         isTrue,
         reason: '用 showMenu 弹 PopupMenu，自带锚点定位',
       );
       expect(
-        body.contains('RelativeRect.fromLTRB('),
+        body.contains('globalPosition: globalPosition'),
         isTrue,
-        reason: '右键位置须转成 RelativeRect 作菜单锚点',
+        reason: '右键位置（窗口坐标）原样交给统一入口换算成菜单锚点',
       );
     });
 
@@ -107,33 +107,17 @@ void main() {
     // 修复：用 `localToGlobal(..., ancestor: overlay)` 把右键点沿真实渲染变换链映射到
     // showMenu 所用 Overlay 的 RenderBox 坐标系——FittedBox 缩放被 ancestor 变换自动吸收，
     // 与查词浮层 charRect 走同一「锚点跟随真实渲染几何」范式，对任意 scale 自洽无残差。
-    test('菜单锚点用 Overlay 相对变换吃掉界面缩放残差（BUG-260）', () {
-      final String body = showContextMenu;
-      // 取 showMenu 实际使用的 Navigator(rootNavigator:false) 的 Overlay RenderBox。
+    test('菜单锚点不在调用点手算（BUG-260 → 反馈 LfgX1EKRTa 收口）', () {
+      // 换算（中和器还原 + 全局 FittedBox 缩放）由 showFushiContextMenu 在菜单路由
+      // 自己所在的 Overlay 上做，真行为见 fushi_context_menu_anchor_test.dart；调用点
+      // 再取 Overlay / 算 RelativeRect 就可能与菜单实际所在的 Overlay 不是同一个。
+      final String body = _flat(showContextMenu);
+      expect(body.contains('RelativeRect'), isFalse);
+      expect(body.contains('findRenderObject()'), isFalse);
+      // 不得回退到旧的「直接拿 controls 盒子真实 local 当锚点」写法（BUG-260 偏移源）。
       expect(
-        _flat(
-          body,
-        ).contains(_flat('Overlay.of(ctx).context.findRenderObject()')),
-        isTrue,
-        reason: '锚点须落在 showMenu 所用 Overlay 的坐标系，故取该 Overlay 的 RenderBox',
-      );
-      // 用 ancestor 变换把右键点映射到 Overlay 空间，沿真实渲染链吸收 FittedBox 缩放。
-      expect(
-        _flat(body).contains(_flat('ancestor: overlayObject')),
-        isTrue,
-        reason: 'localToGlobal(..., ancestor: overlay) 让锚点与菜单宿主同坐标系（吃掉缩放残差）',
-      );
-      // RelativeRect 须基于 Overlay 尺寸 + 映射后的 anchor，而非中和后真实视口的尺寸/local。
-      expect(
-        _flat(body).contains(_flat('overlaySize.width - anchor.dx')),
-        isTrue,
-        reason: 'right/bottom 须以 Overlay 尺寸算（缩放画布空间），与 anchor 同系',
-      );
-      // 不得回退到旧的「直接拿 controls 盒子真实 local 当锚点」写法（那正是 BUG-260 偏移源）。
-      expect(
-        _flat(body).contains(_flat('renderObject.size.width - local.dx')),
+        body.contains(_flat('renderObject.size.width - local.dx')),
         isFalse,
-        reason: '旧的真实空间 local 锚点会偏离鼠标 factor≈scale，必须已替换',
       );
     });
 

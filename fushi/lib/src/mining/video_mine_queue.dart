@@ -56,6 +56,8 @@ class VideoMineQueue {
       cueEndMs: context.clipEndMs ?? 0,
       sentence: context.sentence,
       cueSentence: context.cueSentence,
+      // 主 / 副字幕原文进队列行的 v187 列（与网页档入队同一处落点），不再放 meta.json。
+      subtitleTracks: context.subtitleTracks,
       fields: fields,
     );
     try {
@@ -230,6 +232,7 @@ class VideoMineQueue {
     final AnkiMiningContext context = AnkiMiningContext(
       sentence: row.sentence,
       cueSentence: row.cueSentence,
+      subtitleTracks: row.subtitleTracks,
       documentTitle: meta.documentTitle,
       coverPath: coverPath,
       sentenceAudioPath: audioPath,

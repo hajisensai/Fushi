@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/notice_dwell.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 制卡结果卡片上的一颗动作按钮（撤销 / 重试 / 仍要添加 / 查看队列…）。
 @immutable
@@ -209,7 +210,7 @@ class _FushiMineNoticeCardState extends State<FushiMineNoticeCard>
       onAccent: eink || glass != null ? Colors.white : tone.onAccent,
       action: eink ? Colors.black : glass?.accent ?? tone.actionColor,
     );
-    final Duration morph = _motion ? FushiMotion.medium : Duration.zero;
+    final Duration morph = fushiMotionDuration(context, FushiMotion.medium);
     return TweenAnimationBuilder<Color?>(
       tween: ColorTween(end: colors.container),
       duration: morph,
@@ -476,7 +477,10 @@ class _FushiMineNoticeCardState extends State<FushiMineNoticeCard>
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxHeight: 200),
               child: SingleChildScrollView(
-                child: SelectableText(widget.message, style: supportingStyle),
+                child: FushiSelectableText(
+                  widget.message,
+                  style: supportingStyle,
+                ),
               ),
             ),
           ),
@@ -585,7 +589,7 @@ class _FushiMineNoticeCardState extends State<FushiMineNoticeCard>
       // 有按钮时不能吞掉子树语义，否则读屏 / 键盘用户够不到按钮。
       excludeSemantics: !trailingButtons,
       child: FushiAnimatedSize(
-        duration: _motion ? FushiMotion.medium : Duration.zero,
+        duration: fushiMotionDuration(context, FushiMotion.medium),
         curve: FushiMotion.standard,
         alignment: Alignment.topCenter,
         child: Container(

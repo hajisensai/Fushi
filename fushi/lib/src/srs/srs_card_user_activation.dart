@@ -1,4 +1,4 @@
-/// 卡面页面的「这一下是不是用户亲手做的」判据（BUG-5626）：卡面里跑的是导入牌组的第三方
+/// 卡面页面的「这一下是不是用户亲手做的」判据（BUG-5953）：卡面里跑的是导入牌组的第三方
 /// 模板脚本，凡是页面事件会变成宿主动作的地方（打开外链、跳来源、查词、放大图片……），都只认
 /// 真实的用户操作，模板脚本自己合成的 `a.click()` / `dispatchEvent(new MouseEvent(...))`
 /// 不算。
@@ -17,10 +17,18 @@
 /// 不可写、不可重配置的属性挂到 `window` 上——模板脚本之后改 `navigator.userActivation`、
 /// `UserActivation.prototype.isActive` 或覆盖 `window.__fushiSrsUserActivated` 都改不动它。
 ///
+/// 同一份判据还拆成两半给卡面别的闸门用（卡面里「是不是用户操作」只有这一处定义）：
+/// - `window.__fushiSrsInGesture()`：此刻正处在一次可信点按 / 按键的派发之中。自动播放闸门
+///   （srs_card_autoplay.dart 的 `kSrsCardAutoplayGateScript`）只认这一半——瞬时激活有约 5 秒，
+///   翻面按键之后模板 `oncanplay` 里的 `play()` 也在窗口内，认它等于没关自动播放；
+/// - `window.__fushiSrsTransientActivation()`：绑死的瞬时用户激活（原生播放控件的点按页面看不到，
+///   自动播放闸门靠它认「用户点了控件」）。
+/// 两个都以不可写、不可重配置的属性挂上，篡改面与 `__fushiSrsUserActivated` 相同。
+///
 /// 局限（写明，不假装）：卡片脚本与这些判据同在一个 JS 世界里，宿主 JS 桥
 /// （`window.flutter_inappwebview.callHandler`）对页面里的任何脚本都开放，执意绕过的脚本可以
 /// 不经事件、直接调桥。这里收口的是「合成事件被当成用户操作」这条路；直接调桥的那一半要
-/// 宿主侧能拿到页面伪造不了的信号才能堵（见 BUG-5626 的残留项）。
+/// 宿主侧能拿到页面伪造不了的信号才能堵（见 BUG-5953 的残留项）。
 library;
 
 /// 外壳里的用户激活判据（定义 `window.__fushiSrsUserActivated`）。幂等。
@@ -53,17 +61,23 @@ const String kSrsCardUserActivationScript = r'''
       isActive = Function.prototype.call.bind(active.get, ua);
     }
   } catch (err) { isActive = null; }
+  function gesture(){ return inGesture; }
+  function transient(){
+    if (!isActive) return false;
+    try { return isActive() === true; } catch (err) { return false; }
+  }
   function activated(e){
     if (e && e.isTrusted === true) return true;
-    if (inGesture) return true;
-    if (isActive) {
-      try { return isActive() === true; } catch (err) { return false; }
-    }
-    return false;
+    return inGesture || transient();
   }
-  Object.defineProperty(window, '__fushiSrsUserActivated', {
-    value: activated, writable: false, configurable: false, enumerable: false
-  });
+  function pin(name, fn){
+    Object.defineProperty(window, name, {
+      value: fn, writable: false, configurable: false, enumerable: false
+    });
+  }
+  pin('__fushiSrsInGesture', gesture);
+  pin('__fushiSrsTransientActivation', transient);
+  pin('__fushiSrsUserActivated', activated);
 })();
 ''';
 

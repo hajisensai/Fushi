@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -22,13 +23,14 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsFieldDef, SrsNoteTypeView;
 import 'package:fushi_engine/srs/srs_miner.dart';
+import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi/src/anki/anki_backup_word_reader.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_dialogs.dart';
+import 'package:fushi/src/anki/ankiconnect_probe_message.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickFilesByExtensions;
@@ -36,7 +38,6 @@ import 'package:file_picker/file_picker.dart' show FilePickerResult;
 import 'package:fushi/src/anki/anki_media_dedup_dialogs.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
 import 'package:fushi/src/anki/lapis_backup_retention.dart';
-import 'package:fushi/src/anki/mining_media_quality_labels.dart';
 import 'package:fushi/src/anki/lapis_style_editor_page.dart';
 import 'package:fushi/src/anki/anki_config_controls.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -44,26 +45,17 @@ import 'package:fushi/src/anki/anki_video_template_entry.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_client_section.dart';
-import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
-    show kMiningPadMaxMs;
-import 'package:fushi_engine/mining/immersion_mining_request.dart'
-    show
-        MiningAnimatedFormat,
-        MiningClipFormat,
-        MiningStillFormat,
-        VideoMiningImageMode;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/mining/gal_mining_settings.dart';
-import 'package:fushi/src/mining/gal_mining_settings_text.dart';
-import 'package:fushi/src/mining/video_online_mining_mode.dart';
-import 'package:fushi/src/mining/sentence_audio_source_text.dart';
-import 'package:fushi_engine/mining/sentence_audio_source.dart'
-    show SentenceAudioSourcePick;
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/profile/profile_selector.dart';
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/settings/settings_renderer.dart';
+import 'package:fushi/src/settings/settings_schema_card_creation.dart'
+    show cardMediaVideoClipFormatItem, cardMediaVideoImageModeItem;
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart'
     show kSrsBuiltinFushiCardKey, srsBuiltinNoteTypeSpec;
@@ -72,14 +64,17 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dar
 import 'package:fushi/src/pages/implementations/srs/srs_note_type_editor_page.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
 
-enum AnkiSettingsPanel { connection, lapis, maintenance, fields, media }
+enum AnkiSettingsPanel { connection, lapis, maintenance, fields }
 
 /// 设置 › 制卡「Anki」分组里的一行。分组本身是 schema 的折叠分组
 /// （settings_schema_card_creation.dart 的 `_ankiSection`），各行经
 /// `SettingsCustomItem.rows` 逐行渲染（每行一个 [AnkiSettingsBody]，与同组的子页
 /// 入口行同一分段规则）；哪些行出现由 schema 侧的 `ankiSectionRowsFor` 决定。
 enum AnkiSectionRow {
+  app,
   profile,
   fetch,
   createLapis,
@@ -129,8 +124,14 @@ class AnkiSettingsBody extends ConsumerStatefulWidget {
   ConsumerState<AnkiSettingsBody> createState() => _AnkiSettingsBodyState();
 }
 
-class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
+class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
+    with
+        StateResourceScope<AnkiSettingsBody>,
+        SettingsContextHost<AnkiSettingsBody> {
   AppModel get appModel => ref.watch(appProvider);
+
+  /// 本页读写偏好的唯一取用口。
+  PreferencesRepository get _prefs => appModel.prefsRepo;
   ThemeData get theme => Theme.of(context);
   TextTheme get textTheme => theme.textTheme;
 
@@ -215,7 +216,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     if (widget.row == null ||
         widget.row == AnkiSectionRow.reposition ||
         widget.row == AnkiSectionRow.autoReposition) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (!mounted) return;
         ref.read(ankiViewModelProvider.notifier).probeDeckReposition();
       });
@@ -227,7 +228,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     // 媒体去重区的门控要的是「此刻真能不能用」，不是后端类型（手机连局域网
     // 桌面 Anki 时后端类型说支持、媒体目录本机却不存在）。探测要一次网络往返，
     // 只在真正需要这个结论的设置页发起，不塞进 vm 构造。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       ref.read(ankiViewModelProvider.notifier).probeMediaMaintenance();
     });
@@ -254,7 +255,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           uiState.isConfigured
               ? _buildFieldsPanel(uiState, vm)
               : const SizedBox.shrink(),
-        AnkiSettingsPanel.media => _buildMediaPanel(uiState, vm),
       };
     }
 
@@ -266,7 +266,13 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     // 字段映射；否则它只剩一行目标（或「开启 Fushi 复习」入口）。Anki 专属项全在
     // schema 的「Anki」折叠分组里，不在正文。
     final bool srsEnabled = ref.watch(srsModuleEnabledProvider);
-    final bool toReview = ref.watch(srsMiningToReviewProvider);
+    // 分段行选中哪一档读挖词目标的有效值（[MiningDestination.reviewsInFushi]）；「Fushi 复习」
+    // 分组只在卡真落进本机复习时展开（[MiningDestination.landsInLocalReview]；开着「制卡到
+    // 已配对设备」时落点由主机决定，本机牌组 / 笔记类型不生效）。
+    final AnkiSettingsReviewLayout layout = ankiSettingsReviewLayoutFor(
+      ref.watch(miningDestinationProvider),
+    );
+    final bool toReview = layout.targetRowSelectsReview;
 
     // 首屏各分组错峰进场（M3E spring；墨水屏 / 减弱动态效果下瞬间到位）。
     int entrance = 0;
@@ -297,7 +303,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               ],
             ),
           ),
-          if (toReview)
+          if (layout.showsReviewSection)
             enter(
               'card_section_srs',
               AdaptiveSettingsSection(
@@ -313,9 +319,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
                       showIcon: true,
                       title: t.srs_mining_background_title,
                       subtitle: t.srs_mining_background_hint,
-                      value: appModel.srsMiningBackground,
+                      value: _prefs.srsMiningBackground,
                       onChanged: (bool v) async {
-                        await appModel.setSrsMiningBackground(v);
+                        await _prefs.setSrsMiningBackground(value: v);
                         if (mounted) setState(() {});
                       },
                     ),
@@ -363,7 +369,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           unawaited(_enableFushiReview());
           return;
         }
-        unawaited(ref.read(appProvider).setSrsMiningTarget(target));
+        unawaited(
+          ref.read(preferencesRepositoryProvider).setSrsMiningTarget(target),
+        );
       },
     );
   }
@@ -380,7 +388,55 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     if (!ok || !mounted) return;
     final AppModel app = ref.read(appProvider);
     await app.setModuleEnabled(ModuleId.srs, true);
-    await app.setSrsMiningTarget(SrsMiningTarget.srs);
+    await app.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
+  }
+
+  /// 「Anki 应用」：装了好几份 AnkiDroid API 应用（官方、并行版、kuma3 Anki）时选
+  /// 卡片发到哪一份。选项与当前结果都来自 native 快照（[ankiDroidAppsProvider]）；
+  /// 选完由 [AnkiViewModel.chooseAnkiDroidApp] 交给 native 并重新拉取牌组 / 笔记类型
+  /// （新那份的权限框也在这一步弹）。
+  Widget _buildAnkiAppRow(AnkiViewModel vm) {
+    final AnkiDroidApps apps = ref.watch(ankiDroidAppsSnapshotProvider);
+    final String? active = apps.activePackage;
+    final String activeLabel = apps.appFor(active)?.label ?? active ?? '';
+    final String? preferred = apps.preferredPackage;
+    final String? subtitle = apps.preferredUnavailable
+        ? (active == null
+              ? t.anki_app_unavailable_none(preferred: preferred!)
+              : t.anki_app_unavailable(preferred: preferred!, app: activeLabel))
+        : (active == null ? null : t.anki_app_using(app: activeLabel));
+    return AdaptiveSettingsPickerRow<String?>(
+      key: const ValueKey<String>('anki-app-picker'),
+      title: t.anki_app_title,
+      subtitle: subtitle,
+      icon: FushiIcons.phone,
+      showIcon: true,
+      selected: preferred,
+      options: <AdaptiveSettingsPickerOption<String?>>[
+        AdaptiveSettingsPickerOption<String?>(
+          value: null,
+          label: t.anki_app_automatic,
+        ),
+        for (final AnkiDroidApp app in apps.apps)
+          AdaptiveSettingsPickerOption<String?>(
+            value: app.packageName,
+            label: app.label,
+          ),
+        // 指定的那份不在了：仍列出来，选中态如实显示用户的选择（副标题说明已回退）。
+        if (apps.preferredUnavailable && apps.appFor(preferred) == null)
+          AdaptiveSettingsPickerOption<String?>(
+            value: preferred,
+            label: preferred!,
+          ),
+      ],
+      onChanged: (String? packageName) {
+        if (packageName == preferred) return;
+        unawaited(() async {
+          await vm.chooseAnkiDroidApp(packageName);
+          ref.invalidate(ankiDroidAppsProvider);
+        }());
+      },
+    );
   }
 
   /// 「Anki」分组的一行（见 [AnkiSectionRow]）。
@@ -392,6 +448,10 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   ) {
     final AnkiSettings settings = uiState.settings;
     return switch (row) {
+      AnkiSectionRow.app => SettingsSearchTarget(
+        id: 'card_creation.anki.app',
+        child: _buildAnkiAppRow(vm),
+      ),
       // showIcon 与同组的刷新 / Lapis 行一致，左栏图标对齐。
       AnkiSectionRow.profile => SettingsSearchTarget(
         id: 'card_creation.anki.profile',
@@ -507,9 +567,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         child: AdaptiveSettingsSwitchRow(
           title: t.card_creation_notice_success,
           subtitle: t.card_creation_notice_success_hint,
-          value: appModel.mineNoticeSuccess,
+          value: _prefs.mineNoticeSuccess,
           onChanged: (bool value) async {
-            await appModel.setMineNoticeSuccess(value);
+            await _prefs.setMineNoticeSuccess(value);
             if (mounted) setState(() {});
           },
         ),
@@ -519,9 +579,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         child: AdaptiveSettingsSwitchRow(
           title: t.card_creation_notice_duplicate,
           subtitle: t.card_creation_notice_duplicate_hint,
-          value: appModel.mineNoticeDuplicate,
+          value: _prefs.mineNoticeDuplicate,
           onChanged: (bool value) async {
-            await appModel.setMineNoticeDuplicate(value);
+            await _prefs.setMineNoticeDuplicate(value);
             if (mounted) setState(() {});
           },
         ),
@@ -567,9 +627,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
         child: AdaptiveSettingsSwitchRow(
           title: t.auto_add_book_name_to_tags,
           icon: FushiIcons.tag,
-          value: appModel.autoAddBookNameToTags,
+          value: _prefs.autoAddBookNameToTags,
           onChanged: (bool value) {
-            appModel.toggleAutoAddBookNameToTags();
+            _prefs.toggleAutoAddBookNameToTags();
             setState(() {});
           },
         ),
@@ -582,9 +642,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           title: t.anki_char_position_misc_info,
           subtitle: t.anki_char_position_misc_info_hint,
           icon: FushiIcons.pin,
-          value: appModel.autoAddCharPositionToTags,
+          value: _prefs.autoAddCharPositionToTags,
           onChanged: (bool value) {
-            appModel.toggleAutoAddCharPositionToTags();
+            _prefs.toggleAutoAddCharPositionToTags();
             setState(() {});
           },
         ),
@@ -671,7 +731,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               AdaptiveSettingsPickerOption<String?>(value: id, label: name),
           ],
           onChanged: (String? id) {
-            if (id != null) unawaited(appModel.setSrsMiningDeckId(id));
+            if (id != null) {
+              unawaited(_prefs.setSrsMiningDeckId(id));
+            }
           },
         ),
       ),
@@ -692,7 +754,9 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
               AdaptiveSettingsPickerOption<String?>(value: v.id, label: v.name),
           ],
           onChanged: (String? id) {
-            if (id != null) unawaited(appModel.setSrsMiningNoteTypeId(id));
+            if (id != null) {
+              unawaited(_prefs.setSrsMiningNoteTypeId(id));
+            }
           },
         ),
       ),
@@ -884,9 +948,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
             value: settings.ankiConnectApiKey,
             hint: t.anki_connect_api_key_hint,
             obscureText: true,
-            // 不直接接 vm：移动端清空 key 会让「改用 AnkiConnect」失去前提，
-            // 必须当场处置（见 [_updateAnkiConnectApiKey]）。
-            onChanged: _updateAnkiConnectApiKey,
+            onChanged: vm.updateAnkiConnectApiKey,
           ),
         ),
         // 没有 AnkiConnect，上面这三个字段填得再对也连不上——而装它原本要
@@ -1077,9 +1139,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
                     ),
               ),
             ),
-            _buildVideoMiningImageModePicker(),
-            if (appModel.videoMiningImageMode.isVideoClip)
-              _buildVideoMiningClipFormatPicker(),
+            ..._buildVideoClipSettingRows(),
           ],
         ),
         SettingsSearchTarget(
@@ -1090,6 +1150,30 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 视频模板行旁的封面模式 / 片段格式两行：渲染「卡片媒体」页 schema 里的同一份声明
+  /// （[cardMediaVideoImageModeItem] / [cardMediaVideoClipFormatItem]），不另写一份；
+  /// 片段格式只在选了片段时出现。改了值就作废「笔记类型能否播放片段」的探测结论，
+  /// 本页随之重探。
+  List<Widget> _buildVideoClipSettingRows() {
+    final SettingsContext settingsContext = createSettingsContext(
+      ref: ref,
+      beforeRefresh: _resetClipSupportProbe,
+    );
+    return resolveSettingsRenderer(context).buildSectionRows(
+      settingsContext: settingsContext,
+      showIcons: false,
+      section: SettingsSection(
+        items: <SettingsItem>[
+          cardMediaVideoImageModeItem(),
+          cardMediaVideoClipFormatItem(
+            visible: (SettingsContext c) =>
+                c.prefs.videoMiningImageMode.isVideoClip,
+          ),
+        ],
+      ),
     );
   }
 
@@ -1117,7 +1201,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
 
   /// 只有选了同步片段、且后端能读写模板时才探测；其它情况恒「无提示」。
   Future<bool?>? _clipSupportProbeOf(AnkiSettings settings, AnkiViewModel vm) {
-    if (!appModel.videoMiningImageMode.isVideoClip ||
+    if (!_prefs.videoMiningImageMode.isVideoClip ||
         !vm.videoTemplateService.supportsEditing) {
       return null;
     }
@@ -1143,549 +1227,6 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     // 适配可能没改设置对象（只改了模板），身份缓存挡不住旧结论，显式重探。
     setState(_resetClipSupportProbe);
     await vm.refreshSettingsFromStore();
-  }
-
-  Widget _buildMediaPanel(AnkiUiState uiState, AnkiViewModel vm) {
-    return AdaptiveSettingsSection(
-      children: [
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_image_quality',
-          child: _buildMiningImageQualityRow(),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_audio_quality',
-          child: _buildMiningAudioQualityRow(),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_audio_head_pad',
-          child: _buildMiningAudioPadRow(
-            title: t.mining_audio_head_pad,
-            subtitle: t.mining_audio_head_pad_hint,
-            icon: FushiIcons.skipPrevious,
-            value: appModel.miningAudioHeadPadMs,
-            onChanged: appModel.setMiningAudioHeadPadMs,
-          ),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_audio_tail_pad',
-          child: _buildMiningAudioPadRow(
-            title: t.mining_audio_tail_pad,
-            subtitle: t.mining_audio_tail_pad_hint,
-            icon: FushiIcons.skipNext,
-            value: appModel.miningAudioTailPadMs,
-            onChanged: appModel.setMiningAudioTailPadMs,
-          ),
-        ),
-        // 有声书倍速制卡：句子音频跟随播放倍速（变速不变调）。只有小说有声书链读它，
-        // 但与其余句子音频设置同区——用户找「卡片音频长什么样」只会来这里找。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_audio_follow_playback_speed',
-          child: AdaptiveSettingsSwitchRow(
-            title: t.mining_audio_follow_playback_speed,
-            subtitle: t.mining_audio_follow_playback_speed_hint,
-            icon: FushiIcons.speed,
-            value: appModel.miningAudioFollowPlaybackSpeed,
-            onChanged: (bool value) {
-              appModel.toggleMiningAudioFollowPlaybackSpeed();
-              setState(() {});
-            },
-          ),
-        ),
-        // 反馈 d7mXlstcv9：句子音频跟随播放音量（歌曲 ReplayGain + 音量、有声书音量）。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_audio_follow_playback_volume',
-          child: AdaptiveSettingsSwitchRow(
-            title: t.mining_audio_follow_playback_volume,
-            subtitle: t.mining_audio_follow_playback_volume_hint,
-            icon: FushiIcons.volumeUp,
-            value: appModel.miningAudioFollowPlaybackVolume,
-            onChanged: (bool value) {
-              appModel.toggleMiningAudioFollowPlaybackVolume();
-              setState(() {});
-            },
-          ),
-        ),
-        // 反馈 pNF2ZL7Kfc：视频卡句子音频从哪里取（当前播放音轨 / 中置声道 / 指定音轨）。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.video_mining_audio_source',
-          child: _buildVideoMiningAudioSourcePicker(),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.video_mining_image_mode',
-          child: _buildVideoMiningImageModePicker(),
-        ),
-        // 非 videoClip 模式下这一行不参与制卡，理由同下面两行照常渲染。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.video_mining_clip_format',
-          child: _buildVideoMiningClipFormatPicker(),
-        ),
-        // videoClip 模式下这两行不参与制卡，但仍渲染：设置行按 item-id 被覆盖守卫
-        // 枚举，按模式从树上抽掉会让焦点驱动的守卫在切换那一刻账目对不上。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.video_mining_animated_format',
-          child: _buildVideoMiningAnimatedFormatPicker(),
-        ),
-        // 反馈 ZxyIMK-C5V：动图在 Anki 里默认无限循环；打开后与视频片段一样只播一遍。
-        // 视频 cue 动图与 galgame 窗口动图共用，所以不分平台、不随格式隐藏。
-        SettingsSearchTarget(
-          id: 'card_creation.anki.mining_animated_play_once',
-          child: AdaptiveSettingsSwitchRow(
-            title: t.mining_animated_play_once,
-            subtitle: t.mining_animated_play_once_hint,
-            value: appModel.miningAnimatedPlayOnce,
-            onChanged: (bool value) async {
-              await appModel.setMiningAnimatedPlayOnce(value);
-              if (mounted) setState(() {});
-            },
-          ),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.video_mining_still_format',
-          child: _buildVideoMiningStillFormatPicker(),
-        ),
-        SettingsSearchTarget(
-          id: 'card_creation.anki.video_online_mining_mode',
-          child: _buildVideoOnlineMiningModePicker(),
-        ),
-        if (Platform.isWindows) ...[
-          SettingsSearchTarget(
-            id: 'card_creation.anki.gal_mining_image_mode',
-            child: _buildGalMiningImageModePicker(),
-          ),
-          SettingsSearchTarget(
-            id: 'card_creation.anki.gal_mining_clip_format',
-            child: _buildGalMiningClipFormatPicker(),
-          ),
-          SettingsSearchTarget(
-            id: 'card_creation.anki.gal_mining_animated_format',
-            child: _buildGalMiningAnimatedFormatPicker(),
-          ),
-          SettingsSearchTarget(
-            id: 'card_creation.anki.gal_mining_still_format',
-            child: _buildGalMiningStillFormatPicker(),
-          ),
-          // 反馈 II3jOBIhT5：无配音游戏截到的只有 BGM，可限长 / 定长 / 不截。
-          // 秒数行常显（理由同上面按模式不抽行的守卫约定），说明里写清只对两档生效。
-          SettingsSearchTarget(
-            id: 'card_creation.anki.gal_mining_audio_mode',
-            child: _buildGalMiningAudioModePicker(),
-          ),
-          SettingsSearchTarget(
-            id: 'card_creation.anki.gal_mining_audio_seconds',
-            child: _buildGalMiningAudioSecondsSlider(),
-          ),
-        ],
-      ],
-    );
-  }
-
-  /// TODO-1650 图片/GIF 清晰度滑块（4 档 0..3，透传 [AppModel.miningImageQuality]）。
-  /// 只管截图分辨率/质量 + GIF 帧率/宽度；满档=最高（截图原图直通，GIF 封顶）。滑块值即档位下标，
-  /// `divisions/step=1` 让它按档吸附，`readout`/`label` 显示当前档名。
-  ///
-  /// 副标题首行给出当前档的具体参数（截图长边 / GIF 宽度与帧率），用户不用猜
-  /// 「省流」「高清」到底多清楚（反馈 28v5dFPrr0）。
-  Widget _buildMiningImageQualityRow() {
-    final List<String> labels = miningImageQualityTierNames();
-    final int tier = appModel.miningImageQuality.clamp(0, labels.length - 1);
-    return AdaptiveSettingsSliderRow(
-      title: t.mining_image_quality,
-      subtitle:
-          '${miningImageQualityTierDetail(tier)}\n${t.mining_image_quality_hint}',
-      icon: FushiIcons.image,
-      value: tier.toDouble(),
-      min: 0,
-      max: (labels.length - 1).toDouble(),
-      divisions: labels.length - 1,
-      step: 1,
-      label: labels[tier],
-      readout: labels[tier],
-      onChanged: (double value) {
-        appModel.setMiningImageQuality(value.round());
-        setState(() {});
-      },
-    );
-  }
-
-  /// TODO-1650 音频质量滑块（3 档 0..2，透传 [AppModel.miningAudioQuality]）。只管句子/cue
-  /// 音频声道 + 比特率；满档=最高（立体声 192k）。
-  Widget _buildMiningAudioQualityRow() {
-    final List<String> labels = miningAudioQualityTierNames();
-    final int tier = appModel.miningAudioQuality.clamp(0, labels.length - 1);
-    return AdaptiveSettingsSliderRow(
-      title: t.mining_audio_quality,
-      subtitle:
-          '${miningAudioQualityTierDetail(tier)}\n${t.mining_audio_quality_hint}',
-      icon: FushiIcons.audio,
-      value: tier.toDouble(),
-      min: 0,
-      max: (labels.length - 1).toDouble(),
-      divisions: labels.length - 1,
-      step: 1,
-      label: labels[tier],
-      readout: labels[tier],
-      onChanged: (double value) {
-        appModel.setMiningAudioQuality(value.round());
-        setState(() {});
-      },
-    );
-  }
-
-  /// 制卡句子音频头/尾 padding 滑块（对齐 asbplayer 的 audio padding）。0..[kMiningPadMaxMs]
-  /// 毫秒、步进 50；透传 [AppModel.miningAudioHeadPadMs] / [miningAudioTailPadMs]，视频字幕与
-  /// 有声书两条制卡链共用。实际裁剪时还会夹在相邻 cue 边界内（[padSentenceRange]），所以填
-  /// 大了也不会把邻句混进来——hint 文案即由此而来。
-  Widget _buildMiningAudioPadRow({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required int value,
-    required void Function(int ms) onChanged,
-  }) {
-    const int step = 50;
-    final int clamped = value.clamp(0, kMiningPadMaxMs);
-    final String readout = t.mining_audio_pad_readout(ms: clamped);
-    return AdaptiveSettingsSliderRow(
-      title: title,
-      subtitle: subtitle,
-      icon: icon,
-      value: clamped.toDouble(),
-      min: 0,
-      max: kMiningPadMaxMs.toDouble(),
-      divisions: kMiningPadMaxMs ~/ step,
-      step: step.toDouble(),
-      label: readout,
-      readout: readout,
-      onChanged: (double v) {
-        onChanged((v / step).round() * step);
-        setState(() {});
-      },
-    );
-  }
-
-  /// 视频制卡封面模式：videoClip（默认）将同一时间段的画面与例句声音封装为一个片段
-  /// （格式见 [_buildVideoMiningClipFormatPicker]）；gif=字幕区间动图；currentFrame=
-  /// 制卡那一刻的当前解码帧（点词已自动暂停）；subtitleStart=当前字幕 cue 起始时间点的帧。
-  /// 全局设置，透传 [AppModel.videoMiningImageMode]，所有视频制卡生效。
-  Widget _buildVideoMiningImageModePicker() {
-    return AdaptiveSettingsPickerRow<VideoMiningImageMode>(
-      title: t.video_mining_image_mode,
-      subtitle: appModel.videoMiningImageMode.isVideoClip
-          ? t.video_mining_image_mode_video_clip_inline_hint
-          : null,
-      icon: FushiIcons.image,
-      controlBelow: true,
-      selected: appModel.videoMiningImageMode,
-      options: [
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.gif,
-          label: t.video_mining_image_mode_gif,
-        ),
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.videoClip,
-          label: t.video_mining_image_mode_video_clip,
-        ),
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.currentFrame,
-          label: t.video_mining_image_mode_current_frame,
-        ),
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.subtitleStart,
-          label: t.video_mining_image_mode_subtitle_start,
-        ),
-      ],
-      onChanged: (VideoMiningImageMode mode) {
-        appModel.setVideoMiningImageMode(mode);
-        setState(_resetClipSupportProbe);
-      },
-    );
-  }
-
-  /// 视频制卡句子音频来源（反馈 pNF2ZL7Kfc）：当前播放音轨（默认 = 改动前）/ 多声道的
-  /// 中置声道（人声）/ 指定第 N 条音轨。某个视频没有所选来源时制卡回退当前播放音轨并
-  /// OSD 提示。高级制卡对话框可只对这一张卡临时改，不动这里。透传
-  /// [AppModel.videoMiningAudioSource]。
-  Widget _buildVideoMiningAudioSourcePicker() {
-    return AdaptiveSettingsPickerRow<SentenceAudioSourcePick>(
-      title: t.video_mining_audio_source,
-      subtitle: t.video_mining_audio_source_hint,
-      icon: FushiIcons.audio,
-      controlBelow: true,
-      selected: appModel.videoMiningAudioSource,
-      options: <AdaptiveSettingsPickerOption<SentenceAudioSourcePick>>[
-        for (final SentenceAudioSourcePick pick
-            in sentenceAudioSourceSettingChoices())
-          AdaptiveSettingsPickerOption<SentenceAudioSourcePick>(
-            value: pick,
-            label: sentenceAudioSourceLabel(pick),
-          ),
-      ],
-      onChanged: (SentenceAudioSourcePick value) async {
-        await appModel.setVideoMiningAudioSource(value);
-        if (mounted) setState(() {});
-      },
-    );
-  }
-
-  /// 在线视频（媒体服务器 / 在线源扩展等网络流）点制卡后卡往哪去：后台写入（默认）/
-  /// 看完再制卡。弹窗不陪等（反馈 OeS0m8tLHc 删了「等待完成」档）。副标题随选中项说明
-  /// 取舍，透传 [AppModel.videoOnlineMiningMode]。本地视频恒后台写入，不受影响。
-  Widget _buildVideoOnlineMiningModePicker() {
-    final VideoOnlineMiningMode mode = appModel.videoOnlineMiningMode;
-    return AdaptiveSettingsPickerRow<VideoOnlineMiningMode>(
-      title: t.video_online_mining_mode,
-      subtitle: switch (mode) {
-        VideoOnlineMiningMode.background =>
-          t.video_online_mining_mode_background_hint,
-        VideoOnlineMiningMode.deferred =>
-          t.video_online_mining_mode_deferred_hint,
-      },
-      icon: FushiIcons.cloudDownload,
-      controlBelow: true,
-      selected: mode,
-      options: [
-        AdaptiveSettingsPickerOption<VideoOnlineMiningMode>(
-          value: VideoOnlineMiningMode.background,
-          label: t.video_online_mining_mode_background,
-        ),
-        AdaptiveSettingsPickerOption<VideoOnlineMiningMode>(
-          value: VideoOnlineMiningMode.deferred,
-          label: t.video_online_mining_mode_deferred,
-        ),
-      ],
-      onChanged: (VideoOnlineMiningMode value) async {
-        await appModel.setVideoOnlineMiningMode(value);
-        if (mounted) setState(() {});
-      },
-    );
-  }
-
-  /// galgame 场景卡封面模式，与视频那项**分开存**（`gal_mining_image_mode`）：视频
-  /// 动图能拍出口型和动作，galgame 一句台词内画面基本静止，动图多半只是把同一帧存
-  /// 二十遍。共用一个开关会逼用户为一边将就另一边。
-  ///
-  /// galgame 没有「字幕区间」，所以给 gif / 静态截图 / 视频片段三档——不渲染
-  /// subtitleStart，免得暗示能选一个对这个场景无意义的模式。这里的视频片段（mp4）
-  /// 来自 hook 会话的窗口录制 + 台词时间戳；普通视频页直接截取源视频。
-  Widget _buildGalMiningImageModePicker() {
-    final VideoMiningImageMode current = appModel.galMiningImageMode;
-    return AdaptiveSettingsPickerRow<VideoMiningImageMode>(
-      title: t.gal_mining_image_mode,
-      icon: FushiIcons.image,
-      controlBelow: true,
-      // 历史值可能是 subtitleStart（与视频项共用枚举）：按 isStill 归到静态截图，
-      // 不让 picker 落在一个没渲染的选项上。
-      selected: current.isVideoClip
-          ? VideoMiningImageMode.videoClip
-          : current.isStill
-          ? VideoMiningImageMode.currentFrame
-          : VideoMiningImageMode.gif,
-      options: [
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.gif,
-          label: t.video_mining_image_mode_gif,
-        ),
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.currentFrame,
-          label: t.gal_mining_image_mode_screenshot,
-        ),
-        AdaptiveSettingsPickerOption<VideoMiningImageMode>(
-          value: VideoMiningImageMode.videoClip,
-          label: t.gal_mining_image_mode_video_clip,
-        ),
-      ],
-      onChanged: (VideoMiningImageMode mode) {
-        appModel.setGalMiningImageMode(mode);
-        setState(() {});
-      },
-    );
-  }
-
-  /// 动图**编码格式**，与上面两个「封面模式」正交：模式决定用不用动图，格式决定动图
-  /// 怎么编码。视频 / gal 各存一份（同 image mode 的分法）。
-  ///
-  /// 三档共用一套 option 文案（[t.mining_animated_format_avif] 等）——格式本身的含义与
-  /// 场景无关，没必要为两个页面各写一份会漂开的文案。
-  Widget _buildAnimatedFormatPicker({
-    required String title,
-    String? subtitle,
-    required MiningAnimatedFormat selected,
-    required void Function(MiningAnimatedFormat) onChanged,
-  }) {
-    return AdaptiveSettingsPickerRow<MiningAnimatedFormat>(
-      title: title,
-      subtitle: subtitle,
-      icon: FushiIcons.playCircle,
-      controlBelow: true,
-      selected: selected,
-      options: [
-        AdaptiveSettingsPickerOption<MiningAnimatedFormat>(
-          value: MiningAnimatedFormat.avif,
-          label: t.mining_animated_format_avif,
-        ),
-        AdaptiveSettingsPickerOption<MiningAnimatedFormat>(
-          value: MiningAnimatedFormat.webp,
-          label: t.mining_animated_format_webp,
-        ),
-        AdaptiveSettingsPickerOption<MiningAnimatedFormat>(
-          value: MiningAnimatedFormat.gif,
-          label: t.mining_animated_format_gif,
-        ),
-      ],
-      onChanged: (MiningAnimatedFormat format) {
-        onChanged(format);
-        setState(() {});
-      },
-    );
-  }
-
-  Widget _buildVideoMiningAnimatedFormatPicker() => _buildAnimatedFormatPicker(
-    title: t.video_mining_animated_format,
-    selected: appModel.videoMiningAnimatedFormat,
-    onChanged: appModel.setVideoMiningAnimatedFormat,
-  );
-
-  Widget _buildGalMiningAnimatedFormatPicker() => _buildAnimatedFormatPicker(
-    title: t.gal_mining_animated_format,
-    selected: appModel.galMiningAnimatedFormat,
-    onChanged: appModel.setGalMiningAnimatedFormat,
-  );
-
-  /// 静图（截图）**编码格式**，与上面两轴正交：封面模式选「用不用动图 / 静帧取
-  /// 哪一帧」，动图格式选「动图怎么编码」，本项只管「那一帧怎么编码」。
-  ///
-  /// 常显（不按 imageMode 隐藏）：动图抽取失败会降级成静帧，所以即使选着动图，
-  /// 本项也仍然决定那张降级图的格式；时隐时现反而让用户以为它不生效。
-  ///
-  /// 视频 / gal 各存一份（同 image mode、animated format 的分法）：gal 的静图来自
-  /// 窗口抓图（本身就是 PNG），与视频帧的取舍不同，共用一个开关会逼用户将就。
-  /// 三档共用一套 option 文案 —— 格式含义与场景无关。
-  Widget _buildStillFormatPicker({
-    required String title,
-    String? subtitle,
-    required MiningStillFormat selected,
-    required void Function(MiningStillFormat) onChanged,
-  }) {
-    return AdaptiveSettingsPickerRow<MiningStillFormat>(
-      title: title,
-      subtitle: subtitle,
-      icon: FushiIcons.image,
-      controlBelow: true,
-      selected: selected,
-      options: [
-        AdaptiveSettingsPickerOption<MiningStillFormat>(
-          value: MiningStillFormat.jpg,
-          label: t.mining_still_format_jpg,
-        ),
-        AdaptiveSettingsPickerOption<MiningStillFormat>(
-          value: MiningStillFormat.png,
-          label: t.mining_still_format_png,
-        ),
-      ],
-      onChanged: (MiningStillFormat format) {
-        onChanged(format);
-        setState(() {});
-      },
-    );
-  }
-
-  Widget _buildVideoMiningStillFormatPicker() => _buildStillFormatPicker(
-    title: t.video_mining_still_format,
-    subtitle: t.video_mining_still_format_hint,
-    selected: appModel.videoMiningStillFormat,
-    onChanged: appModel.setVideoMiningStillFormat,
-  );
-
-  Widget _buildGalMiningStillFormatPicker() => _buildStillFormatPicker(
-    title: t.gal_mining_still_format,
-    selected: appModel.galMiningStillFormat,
-    onChanged: appModel.setGalMiningStillFormat,
-  );
-
-  /// 音画同步片段**容器 + 编码**（与动图 / 静图两轴正交，只在封面模式为 videoClip 时
-  /// 生效）。视频 / gal 各存一份（同上两轴的分法），共用一套 option 文案。
-  ///
-  /// 默认值不在这里：偏好层按「老用户是不是显式选过 MP4 片段」推导（见
-  /// `PreferencesRepository.videoMiningClipFormat`）。
-  Widget _buildClipFormatPicker({
-    required String title,
-    required MiningClipFormat selected,
-    required void Function(MiningClipFormat) onChanged,
-  }) {
-    return AdaptiveSettingsPickerRow<MiningClipFormat>(
-      title: title,
-      subtitle: t.mining_clip_format_hint,
-      icon: FushiIcons.video,
-      controlBelow: true,
-      selected: selected,
-      options: [
-        for (final MiningClipFormat format in MiningClipFormat.values)
-          AdaptiveSettingsPickerOption<MiningClipFormat>(
-            value: format,
-            label: miningClipFormatLabel(format),
-          ),
-      ],
-      onChanged: (MiningClipFormat format) {
-        onChanged(format);
-        setState(() {});
-      },
-    );
-  }
-
-  Widget _buildVideoMiningClipFormatPicker() => _buildClipFormatPicker(
-    title: t.video_mining_clip_format,
-    selected: appModel.videoMiningClipFormat,
-    onChanged: appModel.setVideoMiningClipFormat,
-  );
-
-  Widget _buildGalMiningClipFormatPicker() => _buildClipFormatPicker(
-    title: t.gal_mining_clip_format,
-    selected: appModel.galMiningClipFormat,
-    onChanged: appModel.setGalMiningClipFormat,
-  );
-
-  /// galgame 制卡句子音频长度策略（全局默认；单游戏在游戏详情页「本游戏制卡设置」
-  /// 覆盖）。选项文案与详情页共用 [galMiningAudioModeLabel]。
-  Widget _buildGalMiningAudioModePicker() {
-    return AdaptiveSettingsPickerRow<GalMiningAudioMode>(
-      title: t.gal_mining_audio_mode,
-      subtitle: t.gal_mining_audio_mode_hint,
-      icon: FushiIcons.audio,
-      controlBelow: true,
-      selected: appModel.galMiningAudioMode,
-      options: <AdaptiveSettingsPickerOption<GalMiningAudioMode>>[
-        for (final GalMiningAudioMode mode in GalMiningAudioMode.values)
-          AdaptiveSettingsPickerOption<GalMiningAudioMode>(
-            value: mode,
-            label: galMiningAudioModeLabel(mode),
-          ),
-      ],
-      onChanged: (GalMiningAudioMode mode) async {
-        await appModel.setGalMiningAudioMode(mode);
-        if (mounted) setState(() {});
-      },
-    );
-  }
-
-  Widget _buildGalMiningAudioSecondsSlider() {
-    final int seconds = appModel.galMiningAudioSeconds;
-    final String readout = t.gal_mining_audio_seconds_readout(seconds: seconds);
-    return AdaptiveSettingsSliderRow(
-      title: t.gal_mining_audio_seconds,
-      subtitle: t.gal_mining_audio_seconds_hint,
-      icon: FushiIcons.timer,
-      value: seconds.toDouble(),
-      min: kGalMiningAudioSecondsMin.toDouble(),
-      max: kGalMiningAudioSecondsMax.toDouble(),
-      divisions: kGalMiningAudioSecondsMax - kGalMiningAudioSecondsMin,
-      step: 1,
-      label: readout,
-      readout: readout,
-      onChanged: (double value) async {
-        await appModel.setGalMiningAudioSeconds(value.round());
-        if (mounted) setState(() {});
-      },
-    );
   }
 
   Widget _buildAnkiBackupImportRow() {
@@ -1733,6 +1274,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       if (!mounted) return;
       setState(() => _ankiBackupImportedCount = count);
       FushiToast.show(msg: t.anki_backup_import_done(count: count));
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('AnkiSettings.importAnkiBackup', e, stack);
       if (mounted) FushiToast.show(msg: t.anki_backup_import_failed);
@@ -1783,56 +1326,18 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     await promptCreateLapisIfCannotMine(context: context, viewModel: vm);
   }
 
-  /// AnkiConnect 的 API key 编辑入口。
+  /// 移动端「改用 AnkiConnect」开关。
   ///
-  /// BUG-1608：移动端在开关已打开的情况下**清空** API key，会让「改用
-  /// AnkiConnect」失去前提。此前这里直接接 `vm.updateAnkiConnectApiKey`，于是
-  /// 存储与运行时都还声称开着，一直到下次启动 `PlatformServices.init()` 才把
-  /// 设置悄悄改回 false——用户回来发现开关自己关了、Lapis 区不见了，全程零提示。
-  /// 现在在清空的那一刻就把开关关掉、换回原生后端、并明确告诉用户为什么。
-  Future<void> _updateAnkiConnectApiKey(String apiKey) async {
-    final AnkiViewModel vm = ref.read(ankiViewModelProvider.notifier);
-    final AnkiSettings before = ref.read(ankiViewModelProvider).settings;
-    await vm.updateAnkiConnectApiKey(apiKey);
-    if (!mounted) return;
-    final bool losesPrerequisite =
-        _isMobileAnkiPlatform &&
-        before.useAnkiConnectOnMobile &&
-        apiKey.trim().isEmpty;
-    if (!losesPrerequisite) return;
-    await _applyMobileAnkiBackend(vm, useAnkiConnect: false, apiKey: '');
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      FushiSnackBar(content: Text(t.anki_connect_mobile_disabled_key_cleared)),
-    );
-  }
-
+  /// 打开前先用**当前填的** host / port / API key 向插件发一条探测（BUG-5899）：
+  /// 要不要 key、key 对不对，只有插件配置说了算。此前这里只查「key 非空」——插件
+  /// 默认不设 `apiKey`，于是用户被逼着随手填一串没人校验的数字；插件设了 key 时
+  /// 填错也照样放行，要到第一次制卡才报错。探测不过就不打开，并说清是哪种原因。
+  /// 关闭不需要探测：退回原生后端不依赖网络。
   Future<void> _updateMobileAnkiBackend(
     AnkiViewModel vm,
     AnkiSettings settings,
     bool useAnkiConnect,
   ) async {
-    if (_ankiBackendBusy) return;
-    if (useAnkiConnect && settings.ankiConnectApiKey.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        FushiSnackBar(content: Text(t.anki_connect_mobile_api_key_required)),
-      );
-      return;
-    }
-    await _applyMobileAnkiBackend(
-      vm,
-      useAnkiConnect: useAnkiConnect,
-      apiKey: settings.ankiConnectApiKey,
-    );
-  }
-
-  /// 后端切换的**唯一**落地路径：持久化 → 更新运行时选择 → 重建仓库 provider。
-  /// 三步必须一起走完，任何一处单独发生都会制造「存储与运行时不一致」。
-  Future<void> _applyMobileAnkiBackend(
-    AnkiViewModel vm, {
-    required bool useAnkiConnect,
-    required String apiKey,
-  }) async {
     if (_ankiBackendBusy) return;
     final PlatformServices platformServices = ref.read(
       platformServicesProvider,
@@ -1843,11 +1348,28 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
     );
     setState(() => _ankiBackendBusy = true);
     try {
+      if (useAnkiConnect) {
+        final String? rejection = mobileAnkiConnectProbeMessage(
+          await AnkiConnectService(
+            host: settings.ankiConnectHost,
+            port: settings.ankiConnectPort,
+            apiKey: settings.ankiConnectApiKey,
+            useHttps: settings.ankiConnectUseHttps,
+          ).probe(),
+        );
+        if (rejection != null) {
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(FushiSnackBar(content: Text(rejection)));
+          }
+          return;
+        }
+      }
+      // 后端切换的**唯一**落地路径：持久化 → 更新运行时选择 → 重建仓库 provider。
+      // 三步必须一起走完，任何一处单独发生都会制造「存储与运行时不一致」。
       await vm.updateUseAnkiConnectOnMobile(useAnkiConnect);
-      platformServices.setUseAnkiConnectOnMobile(
-        useAnkiConnect,
-        apiKey: apiKey,
-      );
+      platformServices.setUseAnkiConnectOnMobile(useAnkiConnect);
       // Every mining entry point creates its repository through PlatformServices.
       // Rebuild the settings repository immediately as well. Switching clears
       // deck/model data so the target backend cannot consume the previous
@@ -1908,37 +1430,41 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
       debugPrint('Lapis 预览基线读取失败，退回内置副本: $e');
     }
     if (!mounted) return;
-    final LapisVisualEditorResult?
-    result = await Navigator.of(context).push<LapisVisualEditorResult>(
-      adaptivePageRoute<LapisVisualEditorResult>(
-        context: context,
-        builder: (BuildContext context) => LapisStyleEditorPage(
-          initialCustomCss: settings.lapisCustomCss,
-          fontScalePercent: settings.lapisFontScalePercent,
-          noteTypeFields: noteTypeFields,
-          initialFieldMappings: settings.fieldMappings,
-          initialBlocks: settings.lapisCustomBlocks,
-          baseCss: baseCss,
-          // 映射编辑仍按**本地**卡型门控：远端字段候选只服务区域摆放，映射
-          // 本身是本地制卡配置，本地没选卡型就没有可写的映射目标。
-          pickHandlebar: localNoteTypeFields.isEmpty
-              ? null
-              : (String field, String currentValue) =>
-                    _pickHandlebar(field, currentValue),
-          // 「让 AI 帮忙」的提供商按功能指派解析；编辑器本身零 Riverpod 依赖，
-          // 所以在这里读偏好再传进去。
-          aiEnabled: isAiModuleEnabled(ref.read(appProvider).moduleVisibility),
-          savedPromptStoreOf: () => ref.read(appProvider).prefsRepo,
-          resolveAiProvider: () {
-            final PreferencesRepository prefs = ref.read(appProvider).prefsRepo;
-            return prefs.aiFeatureAssignments.resolve(
-              AiFeature.lapisStyle,
-              prefs.aiProviders,
-            );
-          },
-        ),
-      ),
-    );
+    final LapisVisualEditorResult? result = await Navigator.of(context)
+        .push<LapisVisualEditorResult>(
+          adaptivePageRoute<LapisVisualEditorResult>(
+            context: context,
+            builder: (BuildContext context) => LapisStyleEditorPage(
+              initialCustomCss: settings.lapisCustomCss,
+              fontScalePercent: settings.lapisFontScalePercent,
+              noteTypeFields: noteTypeFields,
+              initialFieldMappings: settings.fieldMappings,
+              initialBlocks: settings.lapisCustomBlocks,
+              baseCss: baseCss,
+              // 映射编辑仍按**本地**卡型门控：远端字段候选只服务区域摆放，映射
+              // 本身是本地制卡配置，本地没选卡型就没有可写的映射目标。
+              pickHandlebar: localNoteTypeFields.isEmpty
+                  ? null
+                  : (String field, String currentValue) =>
+                        _pickHandlebar(field, currentValue),
+              // 「让 AI 帮忙」的提供商按功能指派解析；编辑器本身零 Riverpod 依赖，
+              // 所以在这里读偏好再传进去。
+              aiEnabled: isAiModuleEnabled(
+                ref.read(appProvider).moduleVisibility,
+              ),
+              savedPromptStoreOf: () => ref.read(preferencesRepositoryProvider),
+              resolveAiProvider: () {
+                final PreferencesRepository prefs = ref.read(
+                  preferencesRepositoryProvider,
+                );
+                return prefs.aiFeatureAssignments.resolve(
+                  AiFeature.lapisStyle,
+                  prefs.aiProviders,
+                );
+              },
+            ),
+          ),
+        );
     if (result == null) return;
     await applyLapisVisualEditorResult(vm, result);
   }
@@ -2469,7 +1995,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody> {
   /// 只负责「让用户选一个占位符」，不落盘。设置页选完立即写回；可视化编辑器
   /// 里的选择要跟样式一起走保存/取消，所以落盘时机必须由调用方决定。
   Future<String?> _pickHandlebar(String field, String currentValue) async {
-    final dictionaryNames = appModel.termDictionaries
+    final dictionaryNames = appModel.dictRepo.termDictionaries
         .map((d) => d.name)
         .toList();
     // 隐藏没被用到的旧别名；当前字段正用着的旧别名仍会出现（并标「已弃用」）。
@@ -2665,65 +2191,44 @@ String ankiHandlebarLabel(String option) {
 }
 
 /// [ankiHandlebarLabel] 的裸标签部分（不含「已弃用」标注）。
+///
+/// 按登记表 [AnkiHandlebar] 穷举分派：新加一个占位符没配标签会在编译期报错，选择器里
+/// 不会出现裸字面量。登记表外（带参数的模式等）原样返回。
 String _ankiHandlebarBaseLabel(String option) {
-  switch (option) {
-    case '{card-video}':
-      return t.anki_video_template_title;
-    case '{expression}':
-      return t.handlebar_expression;
-    case '{reading}':
-      return t.handlebar_reading;
-    case '{furigana-plain}':
-      return t.handlebar_furigana_plain;
-    case '{audio}':
-      return t.handlebar_audio;
-    case '{glossary}':
-      return t.handlebar_glossary;
-    case '{glossary-first}':
-      return t.handlebar_glossary_first;
-    case '{glossary-first-2}':
-      return t.handlebar_glossary_first_n(count: 2);
-    case '{glossary-first-3}':
-      return t.handlebar_glossary_first_n(count: 3);
-    case '{selected-glossary}':
-      return t.handlebar_selected_glossary;
-    case '{popup-selection-text}':
-      return t.handlebar_popup_selection_text;
-    case '{popup-selection-html}':
-      return t.handlebar_popup_selection_html;
-    case '{sentence}':
-      return t.handlebar_sentence;
-    case '{cue-sentence}':
-      return t.handlebar_cue_sentence;
-    case '{frequencies}':
-      return t.handlebar_frequencies;
-    case '{frequency-harmonic-rank}':
-      return t.handlebar_frequency_harmonic_rank;
-    case '{pitch-accent-positions}':
-      return t.handlebar_pitch_accent_positions;
-    case '{pitch-accent-positions-inline}':
-      return t.handlebar_pitch_accent_positions_inline;
-    case '{pitch-accent-categories}':
-      return t.handlebar_pitch_accent_categories;
-    case '{phonetic-transcriptions}':
-      return t.handlebar_phonetic_transcriptions;
-    case '{document-title}':
-      return t.handlebar_document_title;
-    case '{clip-timestamp}':
-      return t.handlebar_clip_timestamp;
-    case '{source-link}':
-      return t.handlebar_source_link;
-    case '{card-image}':
-      return t.handlebar_card_image;
-    case '{book-cover}':
-      return t.handlebar_book_cover;
-    case '{video-clip}':
-      return t.handlebar_video_clip;
-    case '{sentence-audio}':
-      return t.handlebar_sentence_audio;
-    default:
-      return option;
-  }
+  final AnkiHandlebar? handlebar = AnkiHandlebar.fromWire(option);
+  if (handlebar == null) return option;
+  return switch (handlebar) {
+    AnkiHandlebar.cardVideo => t.anki_video_template_title,
+    AnkiHandlebar.expression => t.handlebar_expression,
+    AnkiHandlebar.reading => t.handlebar_reading,
+    AnkiHandlebar.furiganaPlain => t.handlebar_furigana_plain,
+    AnkiHandlebar.audio => t.handlebar_audio,
+    AnkiHandlebar.glossary => t.handlebar_glossary,
+    AnkiHandlebar.glossaryFirst => t.handlebar_glossary_first,
+    AnkiHandlebar.glossaryFirst2 => t.handlebar_glossary_first_n(count: 2),
+    AnkiHandlebar.glossaryFirst3 => t.handlebar_glossary_first_n(count: 3),
+    AnkiHandlebar.selectedGlossary => t.handlebar_selected_glossary,
+    AnkiHandlebar.popupSelectionText => t.handlebar_popup_selection_text,
+    AnkiHandlebar.popupSelectionHtml => t.handlebar_popup_selection_html,
+    AnkiHandlebar.sentence => t.handlebar_sentence,
+    AnkiHandlebar.cueSentence => t.handlebar_cue_sentence,
+    AnkiHandlebar.primarySubtitle => t.handlebar_primary_subtitle,
+    AnkiHandlebar.secondarySubtitle => t.handlebar_secondary_subtitle,
+    AnkiHandlebar.frequencies => t.handlebar_frequencies,
+    AnkiHandlebar.frequencyHarmonicRank => t.handlebar_frequency_harmonic_rank,
+    AnkiHandlebar.pitchAccentPositions => t.handlebar_pitch_accent_positions,
+    AnkiHandlebar.pitchAccentPositionsInline =>
+      t.handlebar_pitch_accent_positions_inline,
+    AnkiHandlebar.pitchAccentCategories => t.handlebar_pitch_accent_categories,
+    AnkiHandlebar.phoneticTranscriptions => t.handlebar_phonetic_transcriptions,
+    AnkiHandlebar.documentTitle => t.handlebar_document_title,
+    AnkiHandlebar.clipTimestamp => t.handlebar_clip_timestamp,
+    AnkiHandlebar.sourceLink => t.handlebar_source_link,
+    AnkiHandlebar.cardImage => t.handlebar_card_image,
+    AnkiHandlebar.bookCover => t.handlebar_book_cover,
+    AnkiHandlebar.videoClip => t.handlebar_video_clip,
+    AnkiHandlebar.sentenceAudio => t.handlebar_sentence_audio,
+  };
 }
 
 /// 默认标签回调：恒等返回原字面量（const 构造器默认值需顶层函数）。
@@ -2874,3 +2379,22 @@ class _AnkiHandlebarPickerDialogState extends State<AnkiHandlebarPickerDialog> {
     );
   }
 }
+
+/// 制卡设置正文里「挖词目标」分段行与「Fushi 复习」分组的形态（由制卡目标投影）。
+typedef AnkiSettingsReviewLayout = ({
+  /// 分段行选中「Fushi 复习」：读挖词目标的有效值（[MiningDestination.reviewsInFushi]），
+  /// 转发给已配对设备时同样反映本机挖词目标。
+  bool targetRowSelectsReview,
+
+  /// 展开「Fushi 复习」分组（牌组 / 笔记类型 / 字段映射）：只在卡真落进本机复习时
+  /// （[MiningDestination.landsInLocalReview]）——转发给已配对设备时落点由主机决定，本机
+  /// 牌组 / 笔记类型不生效。
+  bool showsReviewSection,
+});
+
+AnkiSettingsReviewLayout ankiSettingsReviewLayoutFor(
+  MiningDestination destination,
+) => (
+  targetRowSelectsReview: destination.reviewsInFushi,
+  showsReviewSection: destination.landsInLocalReview,
+);

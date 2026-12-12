@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/tool/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -9,11 +11,13 @@ FlutterSdkExecutables _sdk({
   String running = '',
   bool windows = true,
   Set<String> files = const <String>{},
+  String? recorded,
 }) => FlutterSdkExecutables(
   environment: env,
   resolvedExecutable: running,
   isWindows: windows,
   fileExists: files.contains,
+  recordedRoot: recorded,
 );
 
 const String _runningWin =
@@ -32,6 +36,40 @@ void main() {
           r'E:\pinned\bin\flutter.bat',
           r'D:\root\bin\flutter.bat',
           r'D:\sdk\flutter_3.47.6\bin\flutter.bat',
+        },
+      );
+      expect(sdk.flutter(), r'E:\pinned\bin\flutter.bat');
+    });
+
+    test(
+      "the checkout's recorded SDK entry beats FLUTTER_ROOT and the running SDK",
+      () {
+        // The installed SDK is never patched (flutter_sdk_store.dart): a
+        // FLUTTER_ROOT / running dart of the installed SDK must not win over
+        // the entry built for this checkout's patch set.
+        final FlutterSdkExecutables sdk = _sdk(
+          env: <String, String>{'FLUTTER_ROOT': r'D:\root'},
+          running: _runningWin,
+          recorded: 'C:/store/3.50.0-abc',
+          files: <String>{
+            r'C:\store\3.50.0-abc\bin\flutter.bat',
+            r'C:\store\3.50.0-abc\bin\dart.bat',
+            r'D:\root\bin\flutter.bat',
+            r'D:\sdk\flutter_3.47.6\bin\flutter.bat',
+          },
+        );
+        expect(sdk.flutter(), r'C:\store\3.50.0-abc\bin\flutter.bat');
+        expect(sdk.dart(), r'C:\store\3.50.0-abc\bin\dart.bat');
+      },
+    );
+
+    test('FUSHI_FLUTTER still beats the recorded entry', () {
+      final FlutterSdkExecutables sdk = _sdk(
+        env: <String, String>{'FUSHI_FLUTTER': r'E:\pinned\bin\flutter.bat'},
+        recorded: 'C:/store/3.50.0-abc',
+        files: <String>{
+          r'E:\pinned\bin\flutter.bat',
+          r'C:\store\3.50.0-abc\bin\flutter.bat',
         },
       );
       expect(sdk.flutter(), r'E:\pinned\bin\flutter.bat');

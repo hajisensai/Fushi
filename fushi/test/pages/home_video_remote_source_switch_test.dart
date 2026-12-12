@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -26,6 +27,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-1202 行为守卫：换远端来源之后，视频库里出现的必须是**当前来源**的条目。
@@ -115,7 +117,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  setUp(() => homeShellTabNotifier.value = HomeTab.video);
+  setUp(() => showShellTabForTest(HomeTab.video));
 
   testWidgets('BUG-1202: 关掉互联后视频库显示云盘的片子，不是上一个来源的', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -149,8 +151,8 @@ void main() {
                 repo: repo,
                 // #792 起混排墙在 series 分区(home 是 dashboard)。
                 section: VideoLibrarySection.allVideos,
-                // 互联启用时给互联 client；关掉后返 null → 页面回退云盘分支，
-                // 与生产的 `_resolveRemoteVideoClient` 语义一致。
+                // 互联启用时给互联 client；关掉后返 null → 只剩云盘来源（互联与
+                // 云盘并存，拍板台 pr4581-remote-sources）。
                 remoteVideoClientLoader: () async =>
                     interconnectEnabled ? interconnect : null,
                 cloudRemoteVideoClientLoader: () async => cloud,
@@ -162,13 +164,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // ① 互联来源：对端的片子在场。
+    // ① 互联与云盘并存：两边的片子都在场，各自的清单进各自的缓存槽。
     expect(
       find.byKey(const ValueKey<String>('remote_video_card_peer-only-vid')),
       findsOneWidget,
       reason: '前提：互联启用时先渲染出对端条目，缓存里因此装着互联的清单',
     );
+    expect(
+      find.byKey(const ValueKey<String>('remote_video_card_cloud-only-vid')),
+      findsOneWidget,
+      reason: '拍板台 pr4581-remote-sources：互联在线时云盘的片子也在（并存）',
+    );
     expect(interconnect.listCalls, 1);
+    expect(cloud.listCalls, 1);
 
     // ② 用户关掉互联开关。时钟没动，互联那份缓存仍在 60s TTL 内。
     interconnectEnabled = false;
@@ -189,7 +197,7 @@ void main() {
     );
     expect(find.text('云盘才有的片子'), findsOneWidget);
     expect(find.text('对端才有的片子'), findsNothing);
-    expect(cloud.listCalls, 1, reason: '云盘是另一个槽，必须真去问云盘要清单，而不是复用互联那份缓存');
+    expect(cloud.listCalls, 1, reason: '云盘是另一个槽：TTL 内复用的是云盘自己那份，不是互联的');
   });
 
   testWidgets('BUG-1202: 反向——云盘视图开启互联后显示对端的片子', (tester) async {
@@ -250,8 +258,13 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey<String>('remote_video_card_cloud-only-vid')),
-      findsNothing,
-      reason: 'BUG-1202：开启互联后不得再看到云盘的条目（缓存串味）',
+      findsOneWidget,
+      reason: '拍板台 pr4581-remote-sources：开启互联后云盘的片子仍在（并存，不被顶替）',
+    );
+    expect(
+      find.text('云盘才有的片子'),
+      findsOneWidget,
+      reason: 'BUG-1202：两个来源各占自己的缓存槽，不互相串味（不会出现两份同一清单）',
     );
   });
 
@@ -332,7 +345,7 @@ class _FakeInterconnectVideoClient implements RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => throw UnimplementedError();
 
   @override
@@ -340,14 +353,14 @@ class _FakeInterconnectVideoClient implements RemoteVideoClient {
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async => throw UnimplementedError();
 
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -355,7 +368,7 @@ class _FakeInterconnectVideoClient implements RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }
 

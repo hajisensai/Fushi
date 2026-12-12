@@ -1,7 +1,7 @@
 /// 卡面 HTML 的按语境改写：照 HTML 词法把一段 HTML 切成「文字 / 注释 / 标签 / 原始文本元素
 /// 内容（`<script>`、`<style>` 等）」，只在调用方关心的语境里换内容，其余**逐字节原样**输出。
 ///
-/// 为什么不用正则一把扫（BUG-5617）：卡面改写以前对整段 HTML 跑 `src=` / `url(` 正则，
+/// 为什么不用正则一把扫（BUG-5949）：卡面改写以前对整段 HTML 跑 `src=` / `url(` 正则，
 /// `<script>` 里的 JS 也被当成 HTML / CSS 改——导入模板的 `function glyphUrl(c, i)` 被改成
 /// `function glyphurl("https://srs.local/media/c%2C%20i")`，整段脚本语法错误。按「跳过 script」
 /// 的正则修也不行：注释里写着字面的 `<script>`（同一个模板的文件头注释就有）会让正则从注释
@@ -59,6 +59,25 @@ String srsRewriteHtml(
   return s.changed ? s.out.toString() : html;
 }
 
+/// [html] 里每个 [tag]（小写；须是 [kSrsHtmlRawTextElements] 之一）元素的区间 `[start, end)`，
+/// 含开始与结束标签（没有结束标签时到 HTML 结尾）。按同一套词法定位：注释里、属性值里、别的
+/// 原始文本元素里写着的 `<script>` 字样都不算（按正则找 `<script>…</script>` 做不到这点）。
+List<(int, int)> srsHtmlRawElementSpans(String html, String tag) {
+  assert(kSrsHtmlRawTextElements.contains(tag), tag);
+  final List<(int, int)> spans = <(int, int)>[];
+  if (!html.contains('<')) return spans;
+  _Scanner(
+    html,
+    null,
+    null,
+    null,
+    onRawElement: (String t, int start, int end) {
+      if (t == tag) spans.add((start, end));
+    },
+  ).run();
+  return spans;
+}
+
 bool _isAsciiLetter(int c) =>
     (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
 
@@ -66,12 +85,21 @@ bool _isSpace(int c) =>
     c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0C || c == 0x0D;
 
 class _Scanner {
-  _Scanner(this.html, this.attribute, this.rawText, this.rawElement);
+  _Scanner(
+    this.html,
+    this.attribute,
+    this.rawText,
+    this.rawElement, {
+    this.onRawElement,
+  });
 
   final String html;
   final SrsHtmlAttrRewrite? attribute;
   final SrsHtmlRawTextRewrite? rawText;
   final SrsHtmlRawElementRewrite? rawElement;
+
+  /// 每遇到一个原始文本元素报一次它的区间（[srsHtmlRawElementSpans] 用；只观察，不改写）。
+  final void Function(String tag, int start, int end)? onRawElement;
   final StringBuffer out = StringBuffer();
   bool changed = false;
 
@@ -215,6 +243,7 @@ class _Scanner {
     final int contentEnd = _rawTextEnd(tag, contentStart);
     final bool closed = contentEnd < _n;
     final int elementEnd = closed ? _gtEnd(contentEnd) : _n;
+    onRawElement?.call(tag, lt, elementEnd);
     final String content = html.substring(contentStart, contentEnd);
     final String? whole = rawElement?.call(
       tag,

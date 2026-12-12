@@ -12,7 +12,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
-import 'package:fushi/src/storage/sandbox_relocation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:path/path.dart' as p;
@@ -147,7 +146,6 @@ void main() {
       await db.close();
     });
     tearDown(() {
-      DataRootMigrator.debugFailMidRebase = false;
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
@@ -188,20 +186,6 @@ void main() {
       );
     });
 
-    test('DB 改写失败 → resume 写回原字节、随旧根回滚', () async {
-      DataRootMigrator.debugFailMidRebase = true;
-      await expectLater(
-        const DataRootMigrator().migrate(request()),
-        throwsA(isA<DataRootMigrationException>()),
-      );
-      final String resumeDir =
-          DataRootMigrator.embeddedTorrentFastResumeDirectory(oldDocs.path);
-      expect(
-        savePathOf(File(p.join(resumeDir, 'aaaa.resume'))),
-        p.join(oldDocs.path, 'anime_downloads', 'content'),
-      );
-    });
-
     test('提交位置失败 → resume 反向改写回旧根', () async {
       await expectLater(
         const DataRootMigrator().migrate(
@@ -220,35 +204,35 @@ void main() {
       );
       expect(savePathOf(File(p.join(resumeDir, 'bbbb.resume'))), externalRoot);
     });
-  });
 
-  test('沙箱重定位同样改写 fast-resume（台账记着旧根）', () async {
-    final Directory tmp = Directory.systemTemp.createTempSync(
-      'fushi_fastresume_sbx_',
-    );
-    addTearDown(() => tmp.deleteSync(recursive: true));
-    final String oldRoot = p.join(tmp.path, 'AAAA-1111', 'Documents');
-    final String newRoot = p.join(tmp.path, 'BBBB-2222', 'Documents');
-    final Directory resume = Directory(
-      DataRootMigrator.embeddedTorrentFastResumeDirectory(newRoot),
-    )..createSync(recursive: true);
-    final File file = File(p.join(resume.path, 'cccc.resume'))
-      ..writeAsBytesSync(
-        resumeBytes(p.join(oldRoot, 'anime_downloads', 'content')),
+    test('提交位置失败 → resume 按第 ③ 步的记录逐字节还原，不靠反向规则（正向改写会规范化写法）', () async {
+      // 同一个目录的另一种写法（分隔符不同）：正向改写认得它、改到新根时按新根的写法拼；
+      // 再跑一遍「新根 → 旧根」的反向规则只能得到规范写法，还原不出原字节。
+      final String sameDirOtherSpelling = Platform.isWindows
+          ? p
+                .join(oldDocs.path, 'anime_downloads', 'content')
+                .replaceAll(r'\', '/')
+          : p
+                .join(oldDocs.path, 'anime_downloads', 'content')
+                .replaceAll('/', r'\');
+      final File spelled = File(
+        p.join(
+          DataRootMigrator.embeddedTorrentFastResumeDirectory(oldDocs.path),
+          'cccc.resume',
+        ),
+      )..writeAsBytesSync(resumeBytes(sameDirOtherSpelling));
+      final List<int> before = spelled.readAsBytesSync();
+      await expectLater(
+        const DataRootMigrator().migrate(
+          request(
+            commit: (DataRootMigrationTarget _) async =>
+                throw StateError('pref write failed'),
+          ),
+        ),
+        throwsA(isA<DataRootMigrationException>()),
       );
-    final Directory support = Directory(p.join(tmp.path, 'support'))
-      ..createSync(recursive: true);
-    final FushiDatabase db = FushiDatabase(support.path);
-    addTearDown(db.close);
-    await db.setPref(SandboxRelocation.lastDocumentsRootPrefKey, oldRoot);
-
-    final SandboxRelocationOutcome outcome = await SandboxRelocation.reconcile(
-      db: db,
-      documentsRoot: newRoot,
-      supportRoot: support.path,
-    );
-
-    expect(outcome.rebased, isTrue);
-    expect(savePathOf(file), p.join(newRoot, 'anime_downloads', 'content'));
+      expect(spelled.readAsBytesSync(), before);
+      expect(savePathOf(spelled), sameDirOtherSpelling);
+    });
   });
 }

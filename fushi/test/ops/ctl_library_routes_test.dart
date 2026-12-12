@@ -41,6 +41,7 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/ops/ctl_library_tasks.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 路由表构造期不碰 ref；只为满足 [OpContext] 的签名。
 class _UnusedWidgetRef implements WidgetRef {
@@ -121,7 +122,7 @@ CtlRoute _route(List<CtlRoute> routes, String method, String pattern) => routes
 Future<Object?> _call(
   CtlRoute route, {
   Map<String, Object?> body = const <String, Object?>{},
-}) => route.handler(
+}) => route.invoke(
   CtlCall(method: route.method, path: route.pattern, body: body),
 );
 
@@ -144,6 +145,8 @@ LibraryCtlEntry _entry(
 );
 
 void main() {
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   group('路由表', () {
     final List<CtlRoute> routes = buildLibraryCtlRoutes(
       OpContext(ref: _UnusedWidgetRef(), focusMainWindow: () async {}),
@@ -912,7 +915,7 @@ void main() {
           bookKey: bookKey,
           title: bookKey,
           epubPath: '/x/$bookKey.epub',
-          extractDir: '/x/$bookKey',
+          extractDir: rootRegistry.toStored('/x/$bookKey'),
           chapterCount: chapters,
           chaptersJson: '[]',
           importedAt: 1000,
@@ -928,7 +931,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: uid,
             title: uid,
-            videoPath: '/v/$uid.mkv',
+            videoPath: rootRegistry.toStored('/v/$uid.mkv'),
           ),
         );
 
@@ -1013,6 +1016,36 @@ void main() {
       expect(
         () => shelf.addMembers(id, <LibraryCtlKey>[key('book:没有')]),
         _ctlFailure(404),
+      );
+    });
+
+    test('合集：条目已删、成员行还在的死成员也能移出', () async {
+      // 只删视频行、成员行留着（配对设备副本 / 备份恢复的单删路径）。原先移出前要
+      // 先在库里查到条目，死成员报 404，用户与 AI 管家都清不掉它。
+      await addVideo('v1');
+      await addVideo('v2');
+      final int id = (await shelf.createCollection('盘'))['id']! as int;
+      await shelf.addMembers(id, <LibraryCtlKey>[
+        key('video:v1'),
+        key('video:v2'),
+      ]);
+      await db.deleteVideoBooks(<String>['v1'], removeFromCollections: false);
+
+      final Map<String, Object?> removed = await shelf.removeMembers(
+        id,
+        <LibraryCtlKey>[key('video:v1'), key('video:没有')],
+      );
+      expect(
+        (removed['results']! as List<Object?>).map(
+          (Object? r) => (r! as Map<String, Object?>)['status'],
+        ),
+        <String>['removed', 'absent'],
+      );
+      expect(
+        (await db.getCollectionItems(
+          id,
+        )).map((MediaCollectionItemRow i) => i.entryKey),
+        <String>['v2'],
       );
     });
 

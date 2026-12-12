@@ -107,7 +107,7 @@ Future<Map<String, Map<String, String>>> referenceBackfill(
       <String, Map<String, String>>{};
   if (owners.isEmpty) return fills;
   final List<String> ids = noteIds ?? await s.noteIdsOfType(to.id);
-  final Map<String, SrsNoteView?> views = await s.notes(ids);
+  final Map<String, SrsNoteView?> views = await s.notesForTesting(ids);
   for (final String id in ids) {
     final SrsNoteView? n = views[id];
     if (n == null || n.deletedAt != null || n.noteTypeId != to.id) continue;

@@ -25,6 +25,7 @@ const Map<String, bool> _frozen = <String, bool>{
   'deckSummaries': false,
   'limitUnitLegacyDecks': false,
   'todayReviewSummary': false,
+  'dueCost': false,
   'deckSummary': false,
   'studyState': false,
   'cardRow': false,
@@ -42,11 +43,15 @@ const Map<String, bool> _frozen = <String, bool>{
   'expandFields': false,
   'syncConflicts': false,
   'instantDueCardIds': false,
+  'instantRecallNow': false,
+  'instantRecallAt': false,
   'previewNoteTypeChange': false,
   'editHistory': false,
   'canonicalIds': false,
   'deviceNames': false,
   'noteIdsOfType': false,
+  'sourceTypeOf': false,
+  'noteStates': false,
   'browseCommand': false,
   'answerAndStudy': true,
   'undo': true,
@@ -128,6 +133,10 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.todayReviewSummary.encodeRequest(null),
     '{}',
   ),
+  SrsCollectionOp.dueCost => (
+    SrsCollectionOp.dueCost.encodeRequest(null),
+    '{}',
+  ),
   SrsCollectionOp.deckSummary => (
     SrsCollectionOp.deckSummary.encodeRequest('d'),
     '{"deck":"d"}',
@@ -157,8 +166,11 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     '{"card":"c"}',
   ),
   SrsCollectionOp.renderCard => (
-    SrsCollectionOp.renderCard.encodeRequest('c'),
-    '{"card":"c"}',
+    SrsCollectionOp.renderCard.encodeRequest((
+      card: 'c',
+      tts: const SrsCardTtsOptions.review(templateTags: false),
+    )),
+    '{"card":"c","tts":{"tags":false,"fill":true}}',
   ),
   SrsCollectionOp.preview => (
     SrsCollectionOp.preview.encodeRequest('c'),
@@ -209,6 +221,17 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.instantDueCardIds.encodeRequest(null),
     '{}',
   ),
+  SrsCollectionOp.instantRecallNow => (
+    SrsCollectionOp.instantRecallNow.encodeRequest(null),
+    '{}',
+  ),
+  SrsCollectionOp.instantRecallAt => (
+    SrsCollectionOp.instantRecallAt.encodeRequest((
+      cardId: 'c',
+      atMs: <int>[1, 2],
+    )),
+    '{"cardId":"c","at":[1,2]}',
+  ),
   SrsCollectionOp.previewNoteTypeChange => (
     SrsCollectionOp.previewNoteTypeChange.encodeRequest(_typeChange),
     _typeChangeJson,
@@ -232,6 +255,14 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.noteIdsOfType.encodeRequest((type: 't', limit: 5)),
     '{"type":"t","limit":5}',
   ),
+  SrsCollectionOp.sourceTypeOf => (
+    SrsCollectionOp.sourceTypeOf.encodeRequest(<String>['n1', 'n2']),
+    '{"ids":["n1","n2"]}',
+  ),
+  SrsCollectionOp.noteStates => (
+    SrsCollectionOp.noteStates.encodeRequest(<String>['n1', 'n2']),
+    '{"ids":["n1","n2"]}',
+  ),
   SrsCollectionOp.browseCommand => (
     SrsCollectionOp.browseCommand.encodeRequest((
       op: SrsKernelOp.browseClose,
@@ -244,12 +275,14 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
       card: 'c',
       rating: 3,
       durationMs: 1200,
+      questionMs: 800,
       deck: 'd',
       custom: _custom,
       checkBase: true,
       base: 'l0',
     )),
-    '{"card":"c","rating":3,"durationMs":1200,"deck":"d","custom":$_customJson,'
+    '{"card":"c","rating":3,"durationMs":1200,"questionMs":800,"deck":"d",'
+        '"custom":$_customJson,'
         '"checkBase":true,"base":"l0"}',
   ),
   SrsCollectionOp.undo => (
@@ -398,68 +431,84 @@ const String _kernelViewsJson =
 
 /// 线格式金样（回包）：形状由目录 / 线格式层自己定的操作，给回包 `result` 的字面量；null = 形状是领域类型的
 /// （见测试里的说明）。对目录穷举。
-List<String>? _resultGoldens(SrsCollectionOp<Object?, Object?> op) =>
-    switch (op) {
-      SrsCollectionOp.hello ||
-      SrsCollectionOp.rwkvStart ||
-      SrsCollectionOp.resetCard ||
-      SrsCollectionOp.changeNoteType ||
-      SrsCollectionOp.updateNote ||
-      SrsCollectionOp.deleteNote ||
-      SrsCollectionOp.restoreNote ||
-      SrsCollectionOp.setSuspended ||
-      SrsCollectionOp.buryUntil ||
-      SrsCollectionOp.setFlag ||
-      SrsCollectionOp.moveCard ||
-      SrsCollectionOp.resetDeckParams => <String>['null'],
-      SrsCollectionOp.deckTree ||
-      SrsCollectionOp.notes ||
-      SrsCollectionOp.noteTypeViews => <String>[_kernelViewsJson, '[]'],
-      SrsCollectionOp.noteTypeRefs ||
-      SrsCollectionOp.allNoteTypeRefs => <String>['[{"id":"t","tag":"g"}]'],
-      SrsCollectionOp.limitUnitLegacyDecks ||
-      SrsCollectionOp.canonicalIds ||
-      SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
-      SrsCollectionOp.instantDueCardIds => <String>['null', '["c"]'],
-      SrsCollectionOp.expandFields ||
-      SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
-      SrsCollectionOp.entityEdits => <String>[
-        '[["{}",5],["{\\"k\\":1}",null]]',
-      ],
-      SrsCollectionOp.undo => <String>['true', 'false'],
-      SrsCollectionOp.migrateLegacyLapis ||
-      SrsCollectionOp.rescheduleDeck ||
-      SrsCollectionOp.undoLogs => <String>['2'],
-      SrsCollectionOp.createNote => <String>['"n"'],
-      SrsCollectionOp.extendTodayLimits => <String>['{"n":3,"r":4}'],
-      SrsCollectionOp.editFieldsUndoable => <String>['[$_undoItemJson]', '[]'],
-      SrsCollectionOp.editHistory => <String>[
-        '[{"key":"f/x","value":{"a":1},"writer":"w","device":"d","at":42,'
-            '"machine":true,"tagAdded":"t","purged":true}]',
-      ],
-      SrsCollectionOp.dayContext ||
-      SrsCollectionOp.deckSummaries ||
-      SrsCollectionOp.todayReviewSummary ||
-      SrsCollectionOp.deckSummary ||
-      SrsCollectionOp.studyState ||
-      SrsCollectionOp.cardRow ||
-      SrsCollectionOp.cardRows ||
-      SrsCollectionOp.cardsOfNote ||
-      SrsCollectionOp.cardDetail ||
-      SrsCollectionOp.renderCard ||
-      SrsCollectionOp.preview ||
-      SrsCollectionOp.history ||
-      SrsCollectionOp.syncConflicts ||
-      SrsCollectionOp.previewNoteTypeChange ||
-      SrsCollectionOp.browseCommand ||
-      SrsCollectionOp.answerAndStudy ||
-      SrsCollectionOp.resetCards ||
-      SrsCollectionOp.setDueDays ||
-      SrsCollectionOp.editFields ||
-      SrsCollectionOp.editFieldsBatch ||
-      SrsCollectionOp.revertEdits ||
-      SrsCollectionOp.writeEdits => null,
-    };
+List<String>? _resultGoldens(
+  SrsCollectionOp<Object?, Object?> op,
+) => switch (op) {
+  SrsCollectionOp.hello ||
+  SrsCollectionOp.rwkvStart ||
+  SrsCollectionOp.resetCard ||
+  SrsCollectionOp.changeNoteType ||
+  SrsCollectionOp.updateNote ||
+  SrsCollectionOp.deleteNote ||
+  SrsCollectionOp.restoreNote ||
+  SrsCollectionOp.setSuspended ||
+  SrsCollectionOp.buryUntil ||
+  SrsCollectionOp.setFlag ||
+  SrsCollectionOp.moveCard ||
+  SrsCollectionOp.resetDeckParams => <String>['null'],
+  SrsCollectionOp.deckTree ||
+  SrsCollectionOp.notes ||
+  SrsCollectionOp.noteTypeViews => <String>[_kernelViewsJson, '[]'],
+  SrsCollectionOp.noteTypeRefs ||
+  SrsCollectionOp.allNoteTypeRefs => <String>['[{"id":"t","tag":"g"}]'],
+  // BUG-5940：预演只有卡片计数，不再逐条笔记带新字段值过线。
+  SrsCollectionOp.previewNoteTypeChange => <String>[
+    '{"from":{"id":"a","tag":"g"},"to":{"id":"b","tag":"h"},"linked":1,"dropped":2}',
+  ],
+  SrsCollectionOp.sourceTypeOf => <String>[
+    '{"type":{"id":"t","tag":"g"}}',
+    '{"mixed":true}',
+    '{"missing":"n"}',
+  ],
+  // BUG-6013：只读笔记缓存行的几项，不带正文与修改记录。
+  SrsCollectionOp.noteStates => <String>[
+    '{"n":{"type":"t","tags":["a"],"deletedAt":null,"createdAt":5}}',
+    '{"n":{"type":"t","tags":[],"deletedAt":7,"createdAt":5}}',
+    '{}',
+  ],
+  SrsCollectionOp.limitUnitLegacyDecks ||
+  SrsCollectionOp.canonicalIds ||
+  SrsCollectionOp.noteIdsOfType => <String>['["a","b"]'],
+  SrsCollectionOp.instantDueCardIds => <String>['null', '["c"]'],
+  SrsCollectionOp.instantRecallNow => <String>['null', '{"c":0.42}'],
+  SrsCollectionOp.instantRecallAt => <String>['null', '[0.9,0.42]'],
+  SrsCollectionOp.expandFields ||
+  SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
+  SrsCollectionOp.entityEdits => <String>['[["{}",5],["{\\"k\\":1}",null]]'],
+  SrsCollectionOp.undo => <String>['true', 'false'],
+  SrsCollectionOp.migrateLegacyLapis ||
+  SrsCollectionOp.rescheduleDeck ||
+  SrsCollectionOp.undoLogs => <String>['2'],
+  SrsCollectionOp.createNote => <String>['"n"'],
+  SrsCollectionOp.extendTodayLimits => <String>['{"n":3,"r":4}'],
+  SrsCollectionOp.editFieldsUndoable => <String>['[$_undoItemJson]', '[]'],
+  SrsCollectionOp.editHistory => <String>[
+    '[{"key":"f/x","value":{"a":1},"writer":"w","device":"d","at":42,'
+        '"machine":true,"tagAdded":"t","purged":true}]',
+  ],
+  SrsCollectionOp.dayContext ||
+  SrsCollectionOp.deckSummaries ||
+  SrsCollectionOp.todayReviewSummary ||
+  SrsCollectionOp.dueCost ||
+  SrsCollectionOp.deckSummary ||
+  SrsCollectionOp.studyState ||
+  SrsCollectionOp.cardRow ||
+  SrsCollectionOp.cardRows ||
+  SrsCollectionOp.cardsOfNote ||
+  SrsCollectionOp.cardDetail ||
+  SrsCollectionOp.renderCard ||
+  SrsCollectionOp.preview ||
+  SrsCollectionOp.history ||
+  SrsCollectionOp.syncConflicts ||
+  SrsCollectionOp.browseCommand ||
+  SrsCollectionOp.answerAndStudy ||
+  SrsCollectionOp.resetCards ||
+  SrsCollectionOp.setDueDays ||
+  SrsCollectionOp.editFields ||
+  SrsCollectionOp.editFieldsBatch ||
+  SrsCollectionOp.revertEdits ||
+  SrsCollectionOp.writeEdits => null,
+};
 
 void main() {
   test('主机分派表：每个操作绑的处理函数就是它自己的', () {
@@ -551,6 +600,7 @@ void main() {
             card: 'c',
             rating: 3,
             durationMs: 1200,
+            questionMs: 700,
             deck: null,
             custom: null,
             checkBase: true,
@@ -560,22 +610,31 @@ void main() {
     expect(answer.card, 'c');
     expect(answer.rating, 3);
     expect(answer.durationMs, 1200);
+    expect(answer.questionMs, 700);
     // 「核对基准，且基准是『还没有日志』」与「不核对」是两回事。
     expect(answer.checkBase, isTrue);
     expect(answer.base, isNull);
     expect(
-      SrsCollectionOp.answerAndStudy
-          .encodeRequest((
-            card: 'c',
-            rating: 3,
-            durationMs: 0,
-            deck: null,
-            custom: null,
-            checkBase: false,
-            base: null,
-          ))
-          .containsKey('checkBase'),
-      isFalse,
+      SrsCollectionOp.answerAndStudy.encodeRequest((
+        card: 'c',
+        rating: 3,
+        durationMs: 0,
+        questionMs: null,
+        deck: null,
+        custom: null,
+        checkBase: false,
+        base: null,
+      )).keys,
+      isNot(anyOf(contains('checkBase'), contains('questionMs'))),
+    );
+    // 旧客户端不发翻面前用时：解出来是 null（没记），不是 0。
+    expect(
+      SrsCollectionOp.answerAndStudy.decodeRequest(<String, Object?>{
+        'card': 'c',
+        'rating': 3,
+        'durationMs': 900,
+      }).questionMs,
+      isNull,
     );
 
     final SrsNoteTypeChangeRequest change = SrsCollectionOp.changeNoteType
@@ -671,6 +730,27 @@ void main() {
         'ids': List<String>.filled(100000, 'x'),
       }),
       badRequest(),
+    );
+    expect(
+      () => SrsCollectionOp.noteStates.decodeRequest(<String, Object?>{
+        'ids': List<String>.filled(100000, 'x'),
+      }),
+      badRequest(),
+    );
+    // BUG-6013：一次物化的笔记视图有上限（与本机 notes() 同一个 kSrsNoteViewsMax）；按不同的 ID 计。
+    final List<String> views = <String>[
+      for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i',
+    ];
+    expect(
+      () =>
+          SrsCollectionOp.notes.decodeRequest(<String, Object?>{'ids': views}),
+      badRequest(),
+    );
+    expect(
+      SrsCollectionOp.notes.decodeRequest(<String, Object?>{
+        'ids': <String>[...views.sublist(1), 'n1'],
+      }),
+      hasLength(kSrsNoteViewsMax + 1),
     );
   });
 

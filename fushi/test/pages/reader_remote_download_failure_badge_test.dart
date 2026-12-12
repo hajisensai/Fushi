@@ -22,6 +22,9 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// BUG-1693 批审计 P1（BUG-1561 书侧补齐）：远端书 / 纯 SRT 有声书下载此前挂在书架页
 /// State（`_downloadingBooks`），失败反馈只有一条被 `if (!mounted) return;` 守着的
@@ -73,6 +76,7 @@ void main() {
     container = ProviderContainer(
       overrides: <Override>[
         appProvider.overrideWith((ref) => appModel),
+        completedEpubBookKeysOneShotOverride(),
         fushiBooksProvider.overrideWith(
           (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
         ),
@@ -93,17 +97,19 @@ void main() {
   Widget host(Widget body) => UncontrolledProviderScope(
     container: container,
     child: TranslationProvider(
-      child: MaterialApp(
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(body: body),
+      child: withShortcutScope(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(body: body),
+        ),
       ),
     ),
   );
 
   ReaderFushiHistoryPage buildPage(RemoteBookClient client) =>
       ReaderFushiHistoryPage(
-        remoteBookClientLoader: () async => client,
+        remoteBookSourcesLoader: () async => <RemoteBookClient>[client],
         remoteBookDownloadDestination: (RemoteBookInfo book) async =>
             File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
         remoteBookImporter: (File file) async => null,
@@ -191,13 +197,13 @@ void main() {
     // getTemporaryDirectory / 临时文件删除是真实 IO，须在 runAsync 里驱动。
     await tester.runAsync(() async {
       await tester.tap(find.byKey(ValueKey<String>('remote_srt_card_$key')));
-      for (int i = 0; i < 100; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-        if (manager.taskFor(taskId)?.status ==
-            InterconnectDownloadStatus.failed) {
-          break;
-        }
-      }
+      await untilReal(
+        () =>
+            manager.taskFor(taskId)?.status ==
+            InterconnectDownloadStatus.failed,
+        what: 'download task $taskId failed',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pump();
 

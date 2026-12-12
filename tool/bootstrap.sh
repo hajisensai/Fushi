@@ -26,9 +26,17 @@ fi
 
 # Before pub get: the root pubspec overrides the patched packages with paths
 # under .dart_tool/fushi_patched/ that this links (fushi/tool/patched_pub.dart);
-# it also applies the Flutter SDK patches. The pub cache is not written.
-echo "==> Patched packages + Flutter SDK patches"
+# it also builds this checkout's Flutter SDK entry (fushi/tool/flutter_sdk_store.dart:
+# the installed SDK + ci/patches/flutter-sdk, content-addressed in a machine-wide
+# store). Neither the pub cache nor the installed SDK is written.
+echo "==> Patched packages + Flutter SDK entry"
 bash ci/apply-patches.sh
+
+# Everything below builds with that entry, not the flutter on PATH.
+# shellcheck source=flutter_sdk_env.sh
+. tool/flutter_sdk_env.sh
+fushi_use_sdk_entry "$ROOT_DIR"
+echo "Flutter SDK entry: $FLUTTER_ROOT"
 
 echo "==> flutter pub get (fushi/)"
 (cd fushi && flutter pub get)
@@ -40,7 +48,7 @@ bash tool/pub_get_standalone.sh
 # fushi/lib/i18n/strings.g.dart is not tracked: generate it from the i18n json
 # (stamped, a no-op when nothing changed).
 echo "==> Generating i18n (fushi/tool/gen_i18n.dart)"
-# The SDK pub get just used (flutter on PATH), not some other dart on PATH.
+# The SDK pub get just used (the entry, first on PATH now), not some other dart.
 "$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart
 # A later branch switch / merge deletes or outdates it again: post-checkout /
 # post-merge hooks regenerate it (marked block, existing hook lines kept).

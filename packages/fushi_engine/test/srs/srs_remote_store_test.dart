@@ -3,12 +3,12 @@
 // - 写操作同一请求 id 重发只执行一次；作答带基准时卡变了回 stale；
 // - 主机切了配置回 profile_changed；路由的错误码；
 // - V2：信封带集合与规范内置 ID、归一问主机；V1 请求与代号不对一律 426；白名单拒绝越权命令。
-import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
@@ -44,7 +44,7 @@ Future<(SrsDbStore, SrsRemoteStoreService, String)> _setUp({
   await importAnkiPackage(
     store: store,
     bytes: benchApkg(6),
-    storeMedia: (String name, Uint8List b) async => name,
+    storeMedia: (String name, Uint8List b, String _) async => name,
     options: kFullOptions,
     zstdDecompress: (Uint8List b) => null,
   );
@@ -129,6 +129,8 @@ const Map<String, String> _kReadSkeletons = <String, String>{
       '[{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}|{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:str,r:int,rp:bool,rs:bool,total:int}]',
   'limitUnitLegacyDecks': 'list',
   'todayReviewSummary': '{again:int,ms:int,n:int}',
+  'dueCost':
+      '{all:{learn:int,new:int,review:int,samples:int},roots:map<{learn:int,new:int,review:int,samples:int}>}',
   'deckSummary':
       '{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}',
   'studyState':
@@ -155,8 +157,12 @@ const Map<String, String> _kReadSkeletons = <String, String>{
   'expandFields': 'map',
   'syncConflicts': '{edits:map,items:list}',
   'instantDueCardIds': 'null',
+  'instantRecallNow': 'null',
+  'instantRecallAt': 'null',
   'previewNoteTypeChange':
-      '{from:{id:str,tag:str},plans:[{dropped:list,fields:map,links:map,note:str}],to:{id:str,tag:str}}',
+      '{dropped:int,from:{id:str,tag:str},linked:int,to:{id:str,tag:str}}',
+  'sourceTypeOf': '{type:{id:str,tag:str}}',
+  'noteStates': 'map<{createdAt:int,deletedAt:null,tags:[str],type:str}>',
   'editHistory':
       '[{at:int,device:str,key:str,tagAdded:str,value:null,writer:str}|{at:int,device:str,key:str,value:str,writer:str}]',
   'canonicalIds': '[str]',
@@ -248,7 +254,7 @@ void main() {
     });
   });
 
-  // BUG-5618：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
+  // BUG-5950：运行时媒体别名随渲染结果发给客户端（`ma`），客户端在本地把别名换成本机名再取媒体。
   group('运行时媒体别名 ma 线格式', () {
     SrsRenderedCard card(SrsMediaAliases a) => SrsRenderedCard(
       question: 'q',
@@ -395,6 +401,10 @@ void main() {
           SrsCollectionOp.noteTypeViews: <String, Object?>{
             'ids': <String>[type],
           },
+          SrsCollectionOp.instantRecallAt: <String, Object?>{
+            'cardId': card,
+            'at': <int>[0],
+          },
           SrsCollectionOp.history: <String, Object?>{'card': card},
           SrsCollectionOp.entityEdits: <String, Object?>{
             'kind': SrsEntityKind.note.wire,
@@ -414,6 +424,12 @@ void main() {
             'ids': <String>[note],
           },
           SrsCollectionOp.noteIdsOfType: <String, Object?>{'type': type},
+          SrsCollectionOp.sourceTypeOf: <String, Object?>{
+            'ids': <String>[note],
+          },
+          SrsCollectionOp.noteStates: <String, Object?>{
+            'ids': <String>[note],
+          },
           SrsCollectionOp.browseCommand: <String, Object?>{
             'request': <String, Object?>{'op': SrsKernelOp.browseClose.wire},
           },
@@ -856,6 +872,17 @@ void main() {
     expect((await store.history(cardId)).lastEffective?.id, isNot(logId));
   });
 
+  test('执行途中主机关了库（SrsCoreClosedException）：409 failed，不落成 500 internal', () async {
+    // BUG-5724：Dart 侧已关从 StateError 改成 SrsCoreClosedException 后，`_run` 的 `on StateError` 接不到它。
+    final (SrsDbStore store, SrsRemoteStoreService service, _) = await _setUp();
+    await store.core.close();
+    final (int status, Map<String, Object?> body) = await _route(
+      service,
+      <String, Object?>{'profile': _uid, 'op': 'deckTree'},
+    );
+    expect((status, body['error']), (409, SrsRemoteStoreError.failed));
+  });
+
   test('错误码：配置变了、不认识的操作、参数不对、模块关着', () async {
     final (_, SrsRemoteStoreService service, _) = await _setUp();
     Future<(int, Object?)> err(Map<String, Object?> body) async {
@@ -1098,18 +1125,19 @@ void main() {
             }),
           ),
           (
-            'result.plans[0].dropped',
+            'result.dropped',
             () => SrsRemoteWire.noteTypeChangeFrom(<String, Object?>{
               'from': <String, Object?>{'id': 'a', 'tag': 't'},
               'to': <String, Object?>{'id': 'b', 'tag': 't'},
-              'plans': <Object?>[
-                <String, Object?>{
-                  'note': 'n',
-                  'fields': <String, Object?>{},
-                  'links': <String, Object?>{},
-                  'dropped': 'x',
-                },
-              ],
+              'linked': 0,
+              'dropped': 'x',
+            }),
+          ),
+          (
+            'result',
+            () => SrsRemoteWire.sourceTypeFrom(<String, Object?>{
+              'type': <String, Object?>{'id': 'a', 'tag': 't'},
+              'mixed': true,
             }),
           ),
           (
@@ -1226,7 +1254,7 @@ void main() {
       await importAnkiPackage(
         store: store,
         bytes: benchApkg(6),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );
@@ -1504,6 +1532,39 @@ void main() {
         },
       );
       expect((status, body['error']), (400, SrsRemoteStoreError.badRequest));
+    });
+
+    test('notes 一次至多 kSrsNoteViewsMax 条（BUG-6013）；noteStates 与本机同值', () async {
+      final (SrsDbStore store, SrsRemoteStoreService service, _) =
+          await _setUp();
+      final (int status, Map<String, Object?> body) = await _route(
+        service,
+        <String, Object?>{
+          'profile': _uid,
+          'op': 'notes',
+          'args': <String, Object?>{
+            'ids': <String>[for (int i = 0; i <= kSrsNoteViewsMax; i++) 'n$i'],
+          },
+        },
+      );
+      expect((status, body['error']), (400, SrsRemoteStoreError.badRequest));
+      final List<String> ids = (await store.entityIds(
+        SrsEntityKind.note,
+      )).toList();
+      expect(ids, isNotEmpty);
+      final Map<String, SrsNoteState> remote = SrsRemoteWire.noteStatesFrom(
+        await _call(service, 'noteStates', <String, Object?>{
+          'ids': <String>[...ids, 'no-such-note'],
+        }),
+      );
+      final Map<String, SrsNoteState> local = await store.noteStates(ids);
+      expect(remote.keys.toSet(), local.keys.toSet());
+      for (final String id in ids) {
+        expect(remote[id]!.tags, local[id]!.tags);
+        expect(remote[id]!.noteTypeId, local[id]!.noteTypeId);
+        expect(remote[id]!.deletedAt, local[id]!.deletedAt);
+        expect(remote[id]!.createdAt, local[id]!.createdAt);
+      }
     });
 
     test('写操作带的集合与主机此刻的不同：409 profile_changed，不执行', () async {

@@ -22,6 +22,7 @@ void main() {
   late Directory docsRoot;
   late Directory workDir;
   late List<({String bookKey, List<String> cueTexts})> rebuildCalls;
+  late List<List<String>> rebuildAudioPaths;
 
   setUp(() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -32,17 +33,20 @@ void main() {
     // 真实重建要跑 isolate 解压 + path_provider 临时目录，单测跑不动；这里只记录
     // 「有没有被调用、拿到的是不是新 cue」，判据本身照常由生产代码决定。
     rebuildCalls = <({String bookKey, List<String> cueTexts})>[];
+    rebuildAudioPaths = <List<String>>[];
     debugBodyRebuilder =
         ({
           required FushiDatabase db,
           required EpubBookRow row,
           required SrtBook book,
           required List<AudioCue> cues,
+          required List<String> audioPaths,
         }) async {
           rebuildCalls.add((
             bookKey: row.bookKey,
             cueTexts: cues.map((AudioCue c) => c.text).toList(),
           ));
+          rebuildAudioPaths.add(audioPaths);
           return true;
         };
   });
@@ -285,7 +289,7 @@ void main() {
         bookKey: bookKey,
         title: 'User EPUB',
         epubPath: 'user.epub',
-        extractDir: p.join(workDir.path, 'extract'),
+        extractDir: rootRegistry.toStored(p.join(workDir.path, 'extract')),
         chapterCount: 1,
         chaptersJson: chaptersJson,
         importedAt: 1,
@@ -323,6 +327,17 @@ void main() {
     expect(row, isNotNull);
     expect(row!.chaptersJson, chaptersJson);
     expect(row.chapterCount, 1);
+
+    // 只剩配对行（没有 audiobooks 行）的书：身份绑在正文书上，新 cue 落在正文 bookKey
+    // 命名空间（会话与 cuesFor 读的那个），uid 命名空间一条不留（v183 I1 复审）。
+    expect(
+      (await db.getCuesForBook(bookKey)).map((AudioCueRow c) => c.cueText),
+      <String>['新句一'],
+    );
+    expect(await db.getCuesForBook(uid), isEmpty);
+    expect((await repo.cuesFor(uid)).map((AudioCue c) => c.text), <String>[
+      '新句一',
+    ]);
   });
 
   test('普通字幕书换字幕：正文必须跟着用新 cue 重建', () async {
@@ -332,7 +347,7 @@ void main() {
         bookKey: bookKey,
         title: 'Generated',
         epubPath: 'generated.epub',
-        extractDir: p.join(workDir.path, 'gen-extract'),
+        extractDir: rootRegistry.toStored(p.join(workDir.path, 'gen-extract')),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -363,6 +378,60 @@ void main() {
     // 正文必须由**新**字幕的 cue 生成——阅读器把 cue 配回正文靠文本相等，
     // 拿旧 cue 重建等于什么都没换。
     expect(rebuildCalls.single.cueTexts, <String>['新句一', '新句二']);
+  });
+
+  test('换字幕重建正文：章节按这本书的音频定（与首次导入同一组输入）', () async {
+    const String bookKey = 'generated-body-audio';
+    await db.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: bookKey,
+        title: 'Generated',
+        epubPath: 'generated.epub',
+        extractDir: rootRegistry.toStored(
+          p.join(workDir.path, 'gen-audio-extract'),
+        ),
+        chapterCount: 1,
+        chaptersJson: '[]',
+        importedAt: 1,
+      ),
+    );
+    final File oldSrt = writeSubtitle('ga-old.srt', <(String, String, String)>[
+      ('00:00:01,000', '00:00:02,000', '旧句'),
+    ]);
+    final List<String> bookAudio = <String>[
+      writeAudio('01 Start.mp3').path,
+      writeAudio('02 End.mp3').path,
+    ];
+    await seedBook(
+      uid: 'srtbook_gen_audio',
+      bookKey: bookKey,
+      srtPath: oldSrt.path,
+      audioPaths: bookAudio,
+    );
+
+    // 只换字幕：章节结构来自书现有的音频。
+    await reimportSrtBook(
+      db: db,
+      repo: repo,
+      uid: 'srtbook_gen_audio',
+      subtitlePath: writeSubtitle('ga-new.srt', <(String, String, String)>[
+        ('00:00:03,000', '00:00:04,000', '新句'),
+      ]).path,
+    );
+    expect(rebuildAudioPaths, <List<String>>[bookAudio]);
+
+    // 字幕与音频一起换：正文按**新**音频重建（cue 也是按它切的）。
+    final List<String> newAudio = <String>[writeAudio('single.m4b').path];
+    await reimportSrtBook(
+      db: db,
+      repo: repo,
+      uid: 'srtbook_gen_audio',
+      subtitlePath: writeSubtitle('ga-new2.srt', <(String, String, String)>[
+        ('00:00:05,000', '00:00:06,000', '再新句'),
+      ]).path,
+      audioPaths: newAudio,
+    );
+    expect(rebuildAudioPaths.last, newAudio);
   });
 
   test('换音频：audioPaths 整组替换并复制进持久目录', () async {
@@ -476,7 +545,7 @@ void main() {
         bookKey: bookKey,
         title: 'Generated',
         epubPath: 'generated.epub',
-        extractDir: p.join(workDir.path, 'gen-extract'),
+        extractDir: rootRegistry.toStored(p.join(workDir.path, 'gen-extract')),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -525,7 +594,7 @@ void main() {
         bookKey: bookKey,
         title: 'Generated',
         epubPath: 'generated.epub',
-        extractDir: p.join(workDir.path, 'gen-extract'),
+        extractDir: rootRegistry.toStored(p.join(workDir.path, 'gen-extract')),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,
@@ -544,6 +613,7 @@ void main() {
           required EpubBookRow row,
           required SrtBook book,
           required List<AudioCue> cues,
+          required List<String> audioPaths,
         }) async => throw StateError('rebuild failed');
     final File newSrt = writeSubtitle('next.srt', <(String, String, String)>[
       ('00:00:03,000', '00:00:04,000', '新句一'),

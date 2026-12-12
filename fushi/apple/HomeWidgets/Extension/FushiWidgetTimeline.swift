@@ -1,3 +1,4 @@
+import AppIntents
 import ImageIO
 import SwiftUI
 import WidgetKit
@@ -12,9 +13,16 @@ struct FushiWidgetEntry: TimelineEntry {
   let date: Date
   let snapshot: FushiWidgetSnapshot?
 
-  /// 快照里 Dart 预翻译好的文案（跟随 app 语言）；没有快照时用英文兜底。
-  func label(_ key: String, _ fallback: String) -> String {
-    snapshot?.label(key, fallback) ?? fallback
+  /// 快照里 Dart 预翻译好的文案（跟随 app 语言）；没有快照时用 app 自己的英文（[fushiWidgetLabelFallbacks]）。
+  func label(_ key: String) -> String { fushiWidgetLabel(key, in: snapshot?.labels) }
+
+  /// `kind_<kind>` 种类名；app 没有这个种类的文案时首字母大写显示。
+  func kindLabel(_ kind: String) -> String { fushiWidgetKindLabel(kind, in: snapshot?.labels) }
+
+  /// [label] 加上配置名（[FushiWidgetSnapshot.withProfile(_:)]）。
+  func profileLabel(_ key: String) -> String {
+    let title = label(key)
+    return snapshot?.withProfile(title) ?? title
   }
 }
 
@@ -49,6 +57,65 @@ struct FushiSnapshotProvider: TimelineProvider {
   }
 }
 
+// MARK: - 配置（Profile）
+
+/// 内容随配置变的组件（复习、连续学习）在「编辑小组件」里多一个「配置」选项；不选 = 跟随
+/// 激活配置。选项列表来自快照的 `profiles`（app 每次发布都会刷新）。选了配置的实例读
+/// [FushiWidgetSnapshot.pinned(to:)]，其余与 [FushiSnapshotProvider] 完全相同。
+struct FushiProfileEntity: AppEntity {
+  // AppIntents 元数据在编译期从源码里抽取（appintentsmetadataprocessor），这几个静态成员只认
+  // 字面量（或字面量参数的初始化器调用）；引用别处的常量（以前的 FushiGallery.profileTitle）会报
+  // "must be initialized with a call to its initializer"，整个扩展编不过（iOS / macOS 构建红）。
+  // 所以直接写 Localizable.xcstrings 的键：源语言 en 有译文，系统按键本地化。
+  static var typeDisplayRepresentation: TypeDisplayRepresentation { "widget.profile.title" }
+  static var defaultQuery: FushiProfileQuery { FushiProfileQuery() }
+
+  var id: Int
+  var name: String
+
+  var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct FushiProfileQuery: EntityQuery {
+  func entities(for identifiers: [Int]) async throws -> [FushiProfileEntity] {
+    Self.all().filter { identifiers.contains($0.id) }
+  }
+
+  func suggestedEntities() async throws -> [FushiProfileEntity] { Self.all() }
+
+  private static func all() -> [FushiProfileEntity] {
+    (FushiWidgetSnapshot.load()?.profiles ?? []).map { FushiProfileEntity(id: $0.id, name: $0.name) }
+  }
+}
+
+struct FushiProfileIntent: WidgetConfigurationIntent {
+  // 同上（FushiProfileEntity）：只能写字面量，键见 Localizable.xcstrings 的 widget.profile.*。
+  static var title: LocalizedStringResource { "widget.profile.title" }
+  static var description: IntentDescription { IntentDescription("widget.profile.description") }
+
+  @Parameter(title: LocalizedStringResource("widget.profile.title", defaultValue: "Profile"))
+  var profile: FushiProfileEntity?
+}
+
+struct FushiPinnedSnapshotProvider: AppIntentTimelineProvider {
+  func placeholder(in context: Context) -> FushiWidgetEntry {
+    FushiWidgetEntry(date: Date(), snapshot: FushiWidgetPreview.snapshot)
+  }
+
+  func snapshot(for configuration: FushiProfileIntent, in context: Context) async -> FushiWidgetEntry {
+    let now = Date()
+    let snapshot =
+      FushiWidgetSnapshot.load()?.pinned(to: configuration.profile?.id)
+      ?? (context.isPreview ? FushiWidgetPreview.snapshot : nil)
+    return FushiWidgetEntry(date: now, snapshot: snapshot?.resolved(at: now))
+  }
+
+  func timeline(for configuration: FushiProfileIntent, in context: Context) async -> Timeline<FushiWidgetEntry> {
+    FushiSnapshotProvider.timeline(
+      snapshot: FushiWidgetSnapshot.load()?.pinned(to: configuration.profile?.id), now: Date())
+  }
+}
+
 /// 小组件库预览 / 首次添加时的示例数据（文字是虚构的示意）。
 enum FushiWidgetPreview {
   static var snapshot: FushiWidgetSnapshot {
@@ -64,7 +131,9 @@ enum FushiWidgetPreview {
       month: .init(
         minutes: (0..<35).map { ($0 * 37 + 11) % 90 }, time: "21 h", activeDays: 29, firstWeekday: 1),
       streak: .init(current: 17, longest: 40, week: [true, true, false, true, true, true, false]),
-      srs: .init(provider: "fushi", due: 48, newCount: 12, learn: 6, review: 30, reviewedToday: 20),
+      srs: .init(
+        provider: "fushi", due: 48, newCount: 12, learn: 6, review: 30, reviewedToday: 20,
+        etaShort: "9m", etaLong: "~9 min"),
       vocab: [.init(term: "言葉", definition: "word; language")],
       nowPlaying: .init(
         kind: "audiobook", title: "Audiobook", subtitle: "Author", positionMs: 30, durationMs: 100,

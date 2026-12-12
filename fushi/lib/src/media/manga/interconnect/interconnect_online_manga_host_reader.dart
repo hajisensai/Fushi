@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show MangaPageChanged;
@@ -20,7 +20,7 @@ import 'package:fushi_engine/sync/online_manga_host_reader.dart';
 class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
   InterconnectOnlineMangaHostReader(this._serviceFor);
 
-  /// 按 runtime 取书架服务（生产 = `AppModel.onlineMangaLibraryService`）。
+  /// 按 runtime 取书架服务（生产 = `OnlineSourcesHost.onlineMangaLibraryService`）。
   final OnlineMangaLibraryService Function(OnlineMangaRuntimeKind runtime)
   _serviceFor;
 
@@ -171,14 +171,14 @@ class InterconnectOnlineMangaHostReader implements OnlineMangaHostReader {
     return entry;
   }
 
-  /// 判据不碰 `AppModel.mihonManager`：它在没有 Mihon 宿主的平台上直接抛。
+  /// 判据不碰 `OnlineSourcesHost.mihonManager`：它在没有 Mihon 宿主的平台上直接抛。
   static bool _runtimeAvailable(OnlineMangaRuntimeKind runtime) {
-    if (!StoreRestrictedCapability.onlineMangaSource.isAvailable) return false;
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:
-        return MihonRuntimeFactory.isSupported;
+        return OnlineSourceKind.manga.isAvailable;
       case OnlineMangaRuntimeKind.web:
-        return true;
+        // 网页漫画不需要扩展宿主，只过合规门。
+        return StoreRestrictedCapability.onlineMangaSource.isAvailable;
       case OnlineMangaRuntimeKind.aidoku:
       case OnlineMangaRuntimeKind.interconnect:
       // Kavita 条目在本机直连用户自己的服务器读，互联 host 不代读。

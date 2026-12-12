@@ -41,6 +41,7 @@ import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
@@ -723,7 +724,7 @@ class _FeedbackDevDetailPageState extends ConsumerState<FeedbackDevDetailPage> {
                           message: t.feedback_dev_untrusted,
                         ),
                         SizedBox(height: tokens.spacing.gap),
-                        SelectableText(feedbackSafeText(d.body)),
+                        FushiSelectableText(feedbackSafeText(d.body)),
                         SizedBox(height: tokens.spacing.gap),
                         Text(
                           '${t.feedback_dev_reporter}：'
@@ -731,7 +732,7 @@ class _FeedbackDevDetailPageState extends ConsumerState<FeedbackDevDetailPage> {
                           style: tokens.type.metadata,
                         ),
                         if (d.contact.isNotEmpty)
-                          SelectableText(
+                          FushiSelectableText(
                             '${t.feedback_dev_contact}：'
                             '${feedbackSafeText(d.contact)}',
                             style: tokens.type.metadata,
@@ -860,7 +861,7 @@ class _FeedbackDevDetailPageState extends ConsumerState<FeedbackDevDetailPage> {
                   FushiSectionTitle(t.feedback_dev_origin),
                   FushiCard(
                     key: const ValueKey<String>('feedback-dev-origin'),
-                    child: SelectableText(
+                    child: FushiSelectableText(
                       _keyValues(d.origin),
                       style: tokens.type.metadata,
                     ),
@@ -870,7 +871,7 @@ class _FeedbackDevDetailPageState extends ConsumerState<FeedbackDevDetailPage> {
                   SizedBox(height: tokens.spacing.card),
                   FushiSectionTitle(t.feedback_dev_meta_self_reported),
                   FushiCard(
-                    child: SelectableText(
+                    child: FushiSelectableText(
                       _keyValues(d.meta),
                       style: tokens.type.metadata,
                     ),
@@ -1016,7 +1017,7 @@ class _FeedbackFixCard extends StatelessWidget {
             children: <Widget>[
               FushiTooltip(
                 message: fix.sha,
-                child: SelectableText(
+                child: FushiSelectableText(
                   t.feedback_dev_fix_commit(sha: fix.shortSha),
                   key: const ValueKey<String>('feedback-dev-fix-sha'),
                   style: tokens.type.metadata.copyWith(
@@ -1037,7 +1038,7 @@ class _FeedbackFixCard extends StatelessWidget {
                   style: tokens.type.metadata,
                 )
               else
-                SelectableText(
+                FushiSelectableText(
                   lines.join('\n'),
                   key: const ValueKey<String>('feedback-dev-fix-releases'),
                   style: tokens.type.metadata,
@@ -1083,7 +1084,7 @@ class _FeedbackAiSummaryCard extends StatelessWidget {
                       message: t.feedback_dev_ai_summary_untrusted,
                     ),
                     SizedBox(height: tokens.spacing.gap),
-                    SelectableText(feedbackSafeText(summary)),
+                    FushiSelectableText(feedbackSafeText(summary)),
                     if (at != null) ...<Widget>[
                       SizedBox(height: tokens.spacing.gap),
                       Text(
@@ -1128,7 +1129,7 @@ class _FeedbackDevLogPageState extends ConsumerState<FeedbackDevLogPage> {
     try {
       final Uint8List bytes = await client.devFeedbackAttachment(
         widget.feedbackId,
-        'log',
+        FeedbackLimits.logSlot,
         asText: true,
       );
       final String text = utf8.decode(bytes, allowMalformed: true);
@@ -1186,7 +1187,7 @@ class _FeedbackDevLogPageState extends ConsumerState<FeedbackDevLogPage> {
             );
           }
           if (text == null) return const FushiLoadingView();
-          return SelectionArea(
+          return FushiSelectionArea(
             child: ListView.builder(
               padding: padding,
               itemCount: _lines.length,

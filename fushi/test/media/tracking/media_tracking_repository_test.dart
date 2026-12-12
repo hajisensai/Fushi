@@ -6,8 +6,10 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
-import 'package:fushi/src/media/video/video_duration_pref.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+
+import '../../helpers/video_progress_seed.dart';
+import '../../helpers/video_progress_fields.dart';
 
 void main() {
   late FushiDatabase db;
@@ -26,10 +28,10 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'old-video',
         title: '以前看过的番剧',
-        videoPath: 'C:/video/old.mkv',
-        completedAt: Value<DateTime?>(completedAt),
+        videoPath: rootRegistry.toStored('C:/video/old.mkv'),
       ),
     );
+    await seedVideoProgress(db, 'old-video', completedAt: completedAt);
 
     List<MediaTrackingUnlinkedItem> unlinked = await repository
         .listUnlinkedHistory();
@@ -58,7 +60,7 @@ void main() {
         bookKey: '化物語（上）',
         title: '化物語（上）',
         epubPath: 'x',
-        extractDir: 'd',
+        extractDir: rootRegistry.toStored('d'),
         chapterCount: 10,
         chaptersJson: '[]',
         importedAt: 0,
@@ -69,8 +71,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'sstx',
         name: 'sstx',
-        exePath: 'C:\\games\\sstx.exe',
-        workdir: 'C:\\games',
+        exePath: rootRegistry.toStored('C:\\games\\sstx.exe'),
+        workdir: rootRegistry.toStored('C:\\games'),
         addedAt: 1000,
         playStatus: const Value<int>(2),
       ),
@@ -121,7 +123,7 @@ void main() {
         bookKey: key,
         title: key,
         epubPath: 'x',
-        extractDir: 'd',
+        extractDir: rootRegistry.toStored('d'),
         chapterCount: 300,
         chaptersJson: '[]',
         importedAt: 0,
@@ -162,11 +164,13 @@ void main() {
     test('${format.dbValue} 的 chapter 模式映射不进持久化进度（调用点②）', () async {
       final String key = 'p-${format.dbValue}';
       await seedBook(key, format);
-      await db.upsertReaderPosition(
-        ReaderPositionsCompanion.insert(
+      // 书级写入口：PDF 落 reader_positions，漫画落本地卷那一章的状态（设计 §3.9）。
+      await db.putBookPosition(
+        BookPosition(
           bookUid: (await db.resolveEpubBookUid(key))!,
           sectionIndex: 137, // 第 137 页
-          normCharOffset: 9990,
+          normCharOffset: 0,
+          charOffset: 0,
           updatedAt: 5000,
         ),
       );
@@ -530,8 +534,8 @@ void main() {
       GalgamesCompanion.insert(
         id: id,
         name: name,
-        exePath: 'C:\\games\\$id.exe',
-        workdir: 'C:\\games',
+        exePath: rootRegistry.toStored('C:\\games\\$id.exe'),
+        workdir: rootRegistry.toStored('C:\\games'),
         addedAt: addedAt,
         playStatus: Value<int>(playStatus),
       ),
@@ -712,15 +716,19 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: 'C:/Anime/$uid.mkv',
-          lastPositionMs: Value<int>(positionMs),
-          lastPlayedAt: Value<int?>(lastPlayedAt),
-          completedAt: Value<DateTime?>(completedAt),
+          videoPath: rootRegistry.toStored('C:/Anime/$uid.mkv'),
         ),
       );
+      await seedVideoProgress(
+        db,
+        uid,
+        positionMs: positionMs,
+        playedAt: lastPlayedAt,
+        completedAt: completedAt,
+      );
       if (durationMs != null) {
-        // The same write the player does (PreferencesRepository encoding).
-        await prefs.setPref(videoDurationPrefKey(uid), durationMs);
+        // The duration the player records next to the position.
+        await setTestVideoDurationMs(db, uid, durationMs);
       }
     }
 

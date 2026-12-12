@@ -14,8 +14,8 @@ Its complete corresponding source is:
    download locations are listed in scripts/source.sh at that commit and
    on https://github.com/arthenica/ffmpeg-kit-next/wiki/Source.
 3. Fushi's modifications and build recipe, applied on top of the above:
-   https://github.com/hajisensai/Fushi/tree/3c77822a2f33ffc20da207fdc5239b196cf81c54/tool/ffmpeg-unified
-   (repository https://github.com/hajisensai/Fushi, commit 3c77822a2f33ffc20da207fdc5239b196cf81c54)
+   https://github.com/hajisensai/Fushi/tree/1bf1e226cae4d1f270697d32a217e9ebe3a4935c/tool/ffmpeg-unified
+   (repository https://github.com/hajisensai/Fushi, commit 1bf1e226cae4d1f270697d32a217e9ebe3a4935c)
    - recipe.env                      version pins
    - patches/ffmpeg/0001-avformat-tls-add-tls_pin_sha256-certificate-pinning-.patch
    - patches/ffmpeg/0002-avutil-log-primary-secondary-log-callback-for-in-pro.patch

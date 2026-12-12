@@ -1,9 +1,14 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_error_text.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
+
+import '../../../helpers/source_corpus.dart';
 
 /// 「视频刮削资料正在清理」从写死的中文 `StateError` 改成类型化错误 + 本地化文案
 /// （gap-scanner-11 遗留）。
@@ -34,16 +39,16 @@ void main() {
 
   test('app 与引擎里不再有写死中文串的 StateError（一律抛类型化错误）', () {
     final List<String> offenders = <String>[];
-    for (final String root in <String>['lib', '../packages/fushi_engine/lib']) {
-      for (final FileSystemEntity entity in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        if (entity.path.endsWith('.g.dart')) continue;
-        final String source = entity.readAsStringSync();
-        if (source.contains("StateError('视频刮削资料正在清理')")) {
-          offenders.add(entity.path);
-        }
+    for (final SourceFile entity in <SourceFile>[
+      for (final String corpusRoot in <String>[
+        'lib',
+        '../packages/fushi_engine/lib',
+      ])
+        ...dartSourcesUnder(corpusRoot),
+    ]) {
+      final String source = entity.text;
+      if (source.contains("StateError('视频刮削资料正在清理')")) {
+        offenders.add(entity.path);
       }
     }
     expect(

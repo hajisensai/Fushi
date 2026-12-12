@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
 /// BUG-3507 守卫：app 代码不得在 UI 线程上同步碰 mpv 内核锁。
@@ -29,15 +32,11 @@ void main() {
 
   test('fushi/lib never calls libmpv synchronously', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      if (notMpv.containsKey(entity.path.replaceAll(r'\', '/'))) continue;
-      final String source = entity.readAsStringSync();
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      if (notMpv.containsKey(entity.path)) continue;
+      final String source = entity.text;
       // 掩码串与原串逐字节等长、换行同位，可按行对照回原文。
-      final List<String> masked = maskComments(source).split('\n');
+      final List<String> masked = entity.masked.split('\n');
       final List<String> lines = source.split('\n');
       for (int i = 0; i < lines.length; i++) {
         if (forbidden.hasMatch(masked[i])) {

@@ -280,9 +280,8 @@ void main() {
 
     test('注入侧产的每条字体 URL，拦截器都必须放行（两侧同源的端到端断言）', () async {
       // 注入侧：与 popup_settings_injection 完全同一条取值 + 同一个 URL 构造器。
-      final ReaderSettings? injected =
+      final ReaderSettings injected =
           ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-      expect(injected, isNotNull);
       final ({
         String fontFamily,
         String fontFaces,
@@ -290,7 +289,7 @@ void main() {
         List<DictionaryFontFaceSource> faceSources,
       })
       css = DictionaryFontCss.build(
-        injected!.dictionaryFonts,
+        injected.dictionaryFonts,
         allowedDirectories: <String>[allowed.path],
         fontUrlBuilder: dictionaryFontUrl,
       );
@@ -315,8 +314,28 @@ void main() {
       }
     });
 
-    test('DB / prefs 未就绪时返回空集而不是抛异常', () {
-      expect(configuredDictionaryFontPaths(_UnreadyAppModel()), isEmpty);
+    // BUG-6036：弹窗界面文案走软件界面字体（appUi 目标），注入侧同样以 /dictfonts/ URL 引用
+    // 它的 @font-face——白名单漏了这一份就是「CSS 引了、拦截器回 403」的哑失败。
+    test('软件界面字体（appUi）启用的文件也进白名单', () async {
+      final File uiFont = File(p.join(allowed.path, 'Ui.ttf'));
+      await uiFont.writeAsBytes(ttfBytes());
+      final ReaderSettings settings =
+          ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
+      await settings.addFontForTarget(
+        FontTarget.appUi,
+        name: 'Ui',
+        path: uiFont.path,
+      );
+      final Set<String> whitelist = configuredDictionaryFontPaths(appModel);
+      expect(whitelist, contains(p.canonicalize(uiFont.path)));
+      expect(whitelist, contains(p.canonicalize(goodFont.path)));
+    });
+
+    test('偏好没装载就取白名单直接抛专用错误，不拿空集冒充用户设置', () {
+      expect(
+        () => configuredDictionaryFontPaths(_UnreadyAppModel()),
+        throwsA(isA<PrefsNotLoadedError>()),
+      );
     });
 
     // BUG-2916：iOS / macOS 不再把字体 base64 内联进静态段。注入侧在这两个平台
@@ -330,7 +349,7 @@ void main() {
         try {
           expect(kInAppPopupFontUrlSupported, isTrue);
           final ReaderSettings injected =
-              ReaderFushiSource.resolveEffectiveReaderSettings(appModel)!;
+              ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
           final String fontFaces = DictionaryFontCss.build(
             injected.dictionaryFonts,
             allowedDirectories: <String>[allowed.path],
@@ -527,19 +546,17 @@ void main() {
 /// `ReaderFushiSource.readerSettings` 恒为 null（`initialiseForDictionaryPopup()`
 /// 从不给它赋值）。
 class _PopupProcessAppModel extends AppModel {
-  _PopupProcessAppModel(this._db, this._prefs) : super(testPlatformServices());
+  _PopupProcessAppModel(this._db, PreferencesRepository prefs)
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(prefs);
+  }
 
   final FushiDatabase _db;
-  final PreferencesRepository _prefs;
 
   @override
   bool get isDatabaseReady => true;
   @override
   FushiDatabase get database => _db;
-  @override
-  bool get isPreferencesReady => true;
-  @override
-  PreferencesRepository get prefsRepo => _prefs;
 }
 
 /// 初始化早期 / 测试 seam：late 字段还没赋值，读它会抛 LateInitializationError。

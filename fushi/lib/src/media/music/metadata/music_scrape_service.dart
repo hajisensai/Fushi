@@ -12,7 +12,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
@@ -101,7 +100,10 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   if (durationMs == null || durationMs <= 0) return null;
   // 网络音乐来源的曲目（反馈 QAondMh4M5）：FFmpeg 拿不到 SFTP 连接 / WebDAV 认证 /
   // AList 临期直链，不解码——没有声纹，识别走标签文本检索。
-  if (isMusicRemoteSourceTrack(sourceId: track.sourceId, path: track.path)) {
+  if (isMusicRemoteSourceTrack(
+    sourceId: track.sourceId,
+    path: rootRegistry.localPathOrEmpty(track.path),
+  )) {
     return null;
   }
   final Directory dir = appScratchDirectory(AppStorageArea.musicAcoustidTemp);
@@ -112,14 +114,14 @@ MusicAcoustidFingerprinter defaultMusicAcoustidFingerprinter({
   );
   try {
     await decoder.decodeToRawPcm(
-      input: track.path,
+      input: rootRegistry.localPathOrEmpty(track.path),
       output: raw,
       startMs: track.cueStartMs,
       durationMs: durationMs < kMusicAcoustidFingerprintLength.inMilliseconds
           ? durationMs
           : kMusicAcoustidFingerprintLength.inMilliseconds,
     );
-    final String encoded = await Isolate.run(() {
+    final String encoded = await runIsolateWithRoots(() {
       final AudioFingerprinter fp = AudioFingerprinter.instance;
       final Uint32List print = fp.computeRawPcmFile(raw);
       return fp.acoustidEncode(print);
@@ -475,7 +477,7 @@ class MusicScrapeService {
       await file.writeAsBytes(bytes, flush: true);
       await db.setMusicAlbumScrapedCover(
         albumUid: album.albumUid,
-        coverPath: file.path,
+        coverPath: rootRegistry.toStored(file.path),
         updatedAt: _clock(),
       );
     } on Exception {

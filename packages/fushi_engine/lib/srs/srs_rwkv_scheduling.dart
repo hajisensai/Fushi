@@ -30,6 +30,9 @@ abstract interface class SrsRwkvScheduling {
   /// 回忆率（即时头，按当前状态查询），与 [cards] 同序；某张卡没法打分时是 NaN。「今天内会降到目标线下」= 今天
   /// 到期。实现可以把分数记进按这一个时刻维护的常驻分数表，所以别的时刻一律走 [currentRetrievability]。
   /// 没准备好 / 状态落后需要重建时返回 null（并在后台开始准备）。
+  ///
+  /// **不以错误结束**：内核起不来（原生库加载失败等）、中途出错、打分失败一律回 null，原因只走状态
+  /// 事件（[SrsRwkvStatusSource.statusChanges] 的 `failed`）。所以「只为触发准备」的调用可以不等它。
   Future<List<double>?> instantRetrievability(
     List<SrsRwkvCandidate> cards, {
     required int atMs,
@@ -40,10 +43,19 @@ abstract interface class SrsRwkvScheduling {
   /// - 排队里**今天已答过**的卡：同日重出看此刻的 R（刚答完 R 高，真掉到目标线下才再出）。按今天结束时的 R
   ///   判的话，答完它在模型看来仍撑不到今天结束，同日间隔守卫一过就又合格，一天里被反复刷、计数降不下来；
   /// - 统计页的可提取度（此刻的 R）。
-  /// 其余契约（同序同长、NaN、null）同 [instantRetrievability]。
+  /// 其余契约（同序同长、NaN、null、不以错误结束）同 [instantRetrievability]。
   Future<List<double>?> currentRetrievability(
     List<SrsRwkvCandidate> cards, {
     required int nowMs,
+  });
+
+  /// [cards] 在 [atMs] 各个时刻的回忆率（同 [currentRetrievability]：直接查询、不经排队的常驻分数表），外层与 [atMs]
+  /// 同序、内层与 [cards] 同序。几个时刻是**一次**查询（只对齐一次日志、一次内核往返）：统计页的各个视野、浏览检查器
+  /// 的保持率曲线（一张卡几十个取样点）都走这里，不按时刻逐个调 [currentRetrievability]（BUG-5999）。
+  /// 其余契约（NaN、null、不以错误结束）同 [currentRetrievability]。
+  Future<List<List<double>>?> currentRetrievabilityAt(
+    List<SrsRwkvCandidate> cards, {
+    required List<int> atMs,
   });
 
   /// 本机评分已落库（[log] 是这张卡新的最后一条有效日志）。

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -413,6 +414,43 @@ typedef _RgbaFitJpegDart =
       Pointer<Size>,
     );
 
+typedef _BgraEncodeC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Uint32,
+      Size,
+      Uint32,
+      Uint32,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+typedef _BgraEncodeDart =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      int,
+      int,
+      int,
+      int,
+      int,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+
+/// [FushiComputeImage.bgraEncode] 的输出格式（与 image.rs 的 `BGRA_ENCODE_*` 一致）。
+enum FfcBgraEncoding {
+  /// RGB JPEG（4:4:4，按 quality 有损）。
+  jpeg(0),
+
+  /// RGB PNG（无损）。
+  png(1);
+
+  const FfcBgraEncoding(this.code);
+  final int code;
+}
+
 /// 解码出的图像格式（与 image.rs 的 `FORMAT_*` 一致）。
 enum FfcImageFormat { jpeg, png, gif, webp, bmp, tiff, tga, ico, pnm, avif }
 
@@ -455,107 +493,129 @@ typedef FfcDbComponent = ({
 /// 调用方拿到的就是已释放的内存（实测：同一张字幕位图每次合成出的内容指纹都不同）。
 class FushiComputeImage {
   FushiComputeImage._(FushiCompute lib)
-    : _resize = lib.library.lookupFunction<_ResizeC, _ResizeDart>(
+    : _resize = NativeFn(
         'ffc_image_resize',
+        (String s) => lib.library.lookupFunction<_ResizeC, _ResizeDart>(s),
       ),
-      _resizeChw = lib.library.lookupFunction<_ResizeChwC, _ResizeChwDart>(
+      _resizeChw = NativeFn(
         'ffc_image_resize_chw',
+        (String s) =>
+            lib.library.lookupFunction<_ResizeChwC, _ResizeChwDart>(s),
       ),
-      _toRgba = lib.library.lookupFunction<_ToRgbaC, _ToRgbaDart>(
+      _toRgba = NativeFn(
         'ffc_image_to_rgba8',
+        (String s) => lib.library.lookupFunction<_ToRgbaC, _ToRgbaDart>(s),
       ),
-      _mosaic = lib.library.lookupFunction<_MosaicC, _MosaicDart>(
+      _mosaic = NativeFn(
         'ffc_image_mosaic_rgba8',
+        (String s) => lib.library.lookupFunction<_MosaicC, _MosaicDart>(s),
       ),
-      _dhash = lib.library.lookupFunction<_DhashC, _DhashDart>(
+      _dhash = NativeFn(
         'ffc_image_dhash',
+        (String s) => lib.library.lookupFunction<_DhashC, _DhashDart>(s),
       ),
-      _decode = lib.library.lookupFunction<_DecodeC, _DecodeDart>(
+      _decode = NativeFn(
         'ffc_image_decode',
+        (String s) => lib.library.lookupFunction<_DecodeC, _DecodeDart>(s),
       ),
-      _probe = lib.library.lookupFunction<_ProbeC, _ProbeDart>(
+      _probe = NativeFn(
         'ffc_image_probe',
+        (String s) => lib.library.lookupFunction<_ProbeC, _ProbeDart>(s),
       ),
-      _toJpeg = lib.library.lookupFunction<_ToJpegC, _ToJpegDart>(
+      _toJpeg = NativeFn(
         'ffc_image_to_jpeg',
+        (String s) => lib.library.lookupFunction<_ToJpegC, _ToJpegDart>(s),
       ),
-      _fitJpeg = lib.library.lookupFunction<_FitJpegC, _FitJpegDart>(
+      _fitJpeg = NativeFn(
         'ffc_image_fit_jpeg',
+        (String s) => lib.library.lookupFunction<_FitJpegC, _FitJpegDart>(s),
       ),
-      _fitJpegHq = lib.library.lookupFunction<_FitJpegHqC, _FitJpegHqDart>(
+      _fitJpegHq = NativeFn(
         'ffc_image_fit_jpeg_hq',
+        (String s) =>
+            lib.library.lookupFunction<_FitJpegHqC, _FitJpegHqDart>(s),
       ),
-      _edge = lib.library.lookupFunction<_EdgeC, _EdgeDart>(
+      _edge = NativeFn(
         'ffc_image_edge_similarity',
+        (String s) => lib.library.lookupFunction<_EdgeC, _EdgeDart>(s),
       ),
-      _db = lib.library.lookupFunction<_DbC, _DbDart>(
+      _db = NativeFn(
         'ffc_image_db_components',
+        (String s) => lib.library.lookupFunction<_DbC, _DbDart>(s),
       ),
-      _decodePng = lib.library.lookupFunction<_DecodePngC, _DecodePngDart>(
+      _decodePng = NativeFn(
         'ffc_image_decode_png',
+        (String s) =>
+            lib.library.lookupFunction<_DecodePngC, _DecodePngDart>(s),
       ),
-      _coverSig = lib.library.lookupFunction<_CoverSigC, _CoverSigDart>(
+      _coverSig = NativeFn(
         'ffc_image_cover_signature',
+        (String s) => lib.library.lookupFunction<_CoverSigC, _CoverSigDart>(s),
       ),
-      _coverCmp = lib.library.lookupFunction<_CoverCmpC, _CoverCmpDart>(
+      _coverCmp = NativeFn(
         'ffc_image_cover_compare',
+        (String s) => lib.library.lookupFunction<_CoverCmpC, _CoverCmpDart>(s),
       ),
-      _aiCrops = lib.library.lookupFunction<_AiCropsC, _AiCropsDart>(
+      _aiCrops = NativeFn(
         'ffc_image_ai_crops',
+        (String s) => lib.library.lookupFunction<_AiCropsC, _AiCropsDart>(s),
       ),
       _lib = lib;
 
-  final _ResizeDart _resize;
-  final _ResizeChwDart _resizeChw;
-  final _ToRgbaDart _toRgba;
-  final _MosaicDart _mosaic;
-  final _DhashDart _dhash;
-  final _DecodeDart _decode;
-  final _ProbeDart _probe;
-  final _ToJpegDart _toJpeg;
-  final _FitJpegDart _fitJpeg;
-  final _FitJpegHqDart _fitJpegHq;
-  final _EdgeDart _edge;
-  final _DbDart _db;
-  final _DecodePngDart _decodePng;
-  final _CoverSigDart _coverSig;
-  final _CoverCmpDart _coverCmp;
-  final _AiCropsDart _aiCrops;
+  final NativeFn<_ResizeDart> _resize;
+  final NativeFn<_ResizeChwDart> _resizeChw;
+  final NativeFn<_ToRgbaDart> _toRgba;
+  final NativeFn<_MosaicDart> _mosaic;
+  final NativeFn<_DhashDart> _dhash;
+  final NativeFn<_DecodeDart> _decode;
+  final NativeFn<_ProbeDart> _probe;
+  final NativeFn<_ToJpegDart> _toJpeg;
+  final NativeFn<_FitJpegDart> _fitJpeg;
+  final NativeFn<_FitJpegHqDart> _fitJpegHq;
+  final NativeFn<_EdgeDart> _edge;
+  final NativeFn<_DbDart> _db;
+  final NativeFn<_DecodePngDart> _decodePng;
+  final NativeFn<_CoverSigDart> _coverSig;
+  final NativeFn<_CoverCmpDart> _coverCmp;
+  final NativeFn<_AiCropsDart> _aiCrops;
   final FushiCompute _lib;
 
   // 独立延迟绑定：旧库仍可用既有图像操作；真正调用新功能时缺符号照硬依赖报错。
-  _CompositeRgbaJpegDart? _compositeRgbaJpeg;
+  NativeFn<_CompositeRgbaJpegDart>? _compositeRgbaJpeg;
 
-  _CompositeRgbaJpegDart get _compositeRgbaJpegFunction {
+  NativeFn<_CompositeRgbaJpegDart> get _compositeRgbaJpegFunction {
     try {
-      return _compositeRgbaJpeg ??= _lib.library
-          .lookupFunction<_CompositeRgbaJpegC, _CompositeRgbaJpegDart>(
-            'ffc_image_composite_rgba_jpeg',
-          );
+      return _compositeRgbaJpeg ??= NativeFn(
+        'ffc_image_composite_rgba_jpeg',
+        (String s) => _lib.library
+            .lookupFunction<_CompositeRgbaJpegC, _CompositeRgbaJpegDart>(s),
+      );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image composite', e.message ?? e);
     }
   }
 
-  _BgraToRgbaDart? _bgraToRgba;
+  NativeFn<_BgraToRgbaDart>? _bgraToRgba;
 
-  _BgraToRgbaDart get _bgraToRgbaFunction {
+  NativeFn<_BgraToRgbaDart> get _bgraToRgbaFunction {
     try {
-      return _bgraToRgba ??= _lib.library
-          .lookupFunction<_BgraToRgbaC, _BgraToRgbaDart>(
-            'ffc_image_bgra_to_rgba8_inplace',
-          );
+      return _bgraToRgba ??= NativeFn(
+        'ffc_image_bgra_to_rgba8_inplace',
+        (String s) =>
+            _lib.library.lookupFunction<_BgraToRgbaC, _BgraToRgbaDart>(s),
+      );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image bgra to rgba', e.message ?? e);
     }
   }
 
-  _ToPngDart? _toPng;
+  NativeFn<_ToPngDart>? _toPng;
 
-  _ToPngDart get _toPngFunction {
+  NativeFn<_ToPngDart> get _toPngFunction {
     try {
-      return _toPng ??= _lib.library.lookupFunction<_ToPngC, _ToPngDart>(
+      return _toPng ??= NativeFn(
         'ffc_image_to_png',
+        (String s) => _lib.library.lookupFunction<_ToPngC, _ToPngDart>(s),
       );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image to png', e.message ?? e);
@@ -564,12 +624,12 @@ class FushiComputeImage {
 
   static FushiComputeImage? _instance;
 
-  /// 默认库上的图像域绑定。库不可用或缺图像域符号抛 [FushiComputeUnavailableError]
+  /// 默认库上的图像域绑定。库不可用或缺图像域符号抛 [NativeLibraryUnavailableError]
   /// （图像内核没有 Dart 回退）。
   static FushiComputeImage get instance =>
       _instance ??= bind(FushiCompute.require());
 
-  /// 在指定库上绑定图像域（测试用）。缺符号抛 [FushiComputeUnavailableError]。
+  /// 在指定库上绑定图像域（测试用）。缺符号抛 [NativeLibraryUnavailableError]。
   static FushiComputeImage bind(FushiCompute lib) {
     try {
       return FushiComputeImage._(lib);
@@ -578,11 +638,18 @@ class FushiComputeImage {
     }
   }
 
-  /// 非 0 状态码：参数已在 Dart 侧校验，走到这里是调用方传了自相矛盾的尺寸 / 缓冲区。
-  void _check(String symbol, int status) {
-    if (status != FfcStatus.ok) {
-      throw StateError('fushi_compute $symbol failed: status $status');
+  /// AI 裁剪（`ffc_image_ai_crops*`）的失败：框来自检测模型的输出（运行期），坐标是 Infinity / NaN 时内核按输入拒收
+  /// （调用时声明 `invalidArgument` 为输入码）→ [FormatException]；其余原样抛。
+  static Never _throwAiCropsFailure(NativeCallException failed) {
+    if (failed is NativeInputRejected) {
+      throw FormatException(failed.explain('ai crop box is Infinity or NaN'));
     }
+    throw failed;
+  }
+
+  /// 非 0 状态码：参数已在 Dart 侧校验，走到这里是调用方传了自相矛盾的尺寸 / 缓冲区。
+  void _check<F extends Object>(NativeFn<F> fn, int Function(F f) invoke) {
+    FushiCompute.require().calls.check(fn, invoke);
   }
 
   /// 把输入拷进本 isolate 的输入暂存区（[NativeScratch.input]，不需要释放）。
@@ -612,14 +679,14 @@ class FushiComputeImage {
     int height,
   ) {
     if (channels < 1 || channels > 4) {
-      throw ArgumentError.value(channels, 'channels', 'must be 1..4');
+      throw ContractError.value(channels, 'channels', 'must be 1..4');
     }
     if (width <= 0 || height <= 0 || x < 0 || y < 0) {
-      throw ArgumentError('invalid rect ${width}x$height at ($x, $y)');
+      throw ContractError('invalid rect ${width}x$height at ($x, $y)');
     }
     if ((x + width) * channels > stride ||
         (y + height - 1) * stride + (x + width) * channels > pixels.length) {
-      throw ArgumentError(
+      throw ContractError(
         'rect ${width}x$height at ($x, $y) exceeds pixel buffer '
         '(${pixels.length} bytes, stride $stride, $channels ch)',
       );
@@ -642,7 +709,7 @@ class FushiComputeImage {
   }) {
     _checkPixels(pixels, stride, channels, cropX, cropY, cropWidth, cropHeight);
     if (dstWidth <= 0 || dstHeight <= 0) {
-      throw ArgumentError('invalid target size ${dstWidth}x$dstHeight');
+      throw ContractError('invalid target size ${dstWidth}x$dstHeight');
     }
     final int outLen = dstWidth * dstHeight * channels;
     if (interpolation == FfcInterpolation.nearest &&
@@ -667,8 +734,8 @@ class FushiComputeImage {
         return _intoDart(
           outLen,
           (Pointer<Uint8> out) => _check(
-            'ffc_image_resize',
-            _resize(
+            _resize,
+            (f) => f(
               rows,
               view.length,
               rowBytes,
@@ -691,8 +758,8 @@ class FushiComputeImage {
     return _intoDart(
       outLen,
       (Pointer<Uint8> out) => _check(
-        'ffc_image_resize',
-        _resize(
+        _resize,
+        (f) => f(
           src,
           pixels.length,
           stride,
@@ -742,12 +809,12 @@ class FushiComputeImage {
     final int chh = canvasHeight ?? dstHeight;
     final int pw = planeWidth ?? cw;
     if (dstWidth <= 0 || dstHeight <= 0 || cw <= 0 || chh <= 0 || pw < cw) {
-      throw ArgumentError(
+      throw ContractError(
         'invalid target ${dstWidth}x$dstHeight on ${cw}x$chh (plane $pw)',
       );
     }
     if (mean.length != 3 || std.length != 3) {
-      throw ArgumentError('mean / std must have 3 entries');
+      throw ContractError('mean / std must have 3 entries');
     }
     final int n = 3 * chh * pw;
     final Pointer<Float> outPtr = NativeScratch.output.reserve(n * 4).cast();
@@ -759,8 +826,8 @@ class FushiComputeImage {
         norm[3 + i] = std[i];
       }
       _check(
-        'ffc_image_resize_chw',
-        _resizeChw(
+        _resizeChw,
+        (f) => f(
           src,
           pixels.length,
           stride,
@@ -793,7 +860,7 @@ class FushiComputeImage {
   /// 行紧排的 3 / 4 通道像素 → RGBA8888（3 通道补 a = 255）。
   Uint8List toRgba8(Uint8List pixels, int channels, int width, int height) {
     if (channels != 3 && channels != 4) {
-      throw ArgumentError.value(channels, 'channels', 'must be 3 or 4');
+      throw ContractError.value(channels, 'channels', 'must be 3 or 4');
     }
     _checkPixels(pixels, width * channels, channels, 0, 0, width, height);
     final int outLen = width * height * 4;
@@ -801,8 +868,8 @@ class FushiComputeImage {
     return _intoDart(
       outLen,
       (Pointer<Uint8> out) => _check(
-        'ffc_image_to_rgba8',
-        _toRgba(src, pixels.length, channels, width, height, out, outLen),
+        _toRgba,
+        (f) => f(src, pixels.length, channels, width, height, out, outLen),
       ),
     );
   }
@@ -823,10 +890,10 @@ class FushiComputeImage {
     int headerBytes = 0,
   }) {
     if (x < 0 || y < 0 || width <= 0 || height <= 0 || headerBytes < 0) {
-      throw ArgumentError('bad rect ($x, $y, $width, $height) / header');
+      throw ContractError('bad rect ($x, $y, $width, $height) / header');
     }
     if ((x + width) * 4 > stride) {
-      throw ArgumentError.value(stride, 'stride', 'row exceeds stride');
+      throw ContractError.value(stride, 'stride', 'row exceeds stride');
     }
     // 矩形覆盖的字节段：首行左缘到末行右缘（中间行带上 stride 余下的部分），一次 memmove
     // 拷进暂存区；Rust 在同一块上就地去掉行尾并换通道，只用一块暂存区（截帧 isolate 每次
@@ -834,17 +901,14 @@ class FushiComputeImage {
     final int start = y * stride + x * 4;
     final int span = (height - 1) * stride + width * 4;
     if (start + span > bgra.length) {
-      throw ArgumentError.value(bgra.length, 'bgra', 'shorter than the rect');
+      throw ContractError.value(bgra.length, 'bgra', 'shorter than the rect');
     }
-    final _BgraToRgbaDart call = _bgraToRgbaFunction;
+    final NativeFn<_BgraToRgbaDart> call = _bgraToRgbaFunction;
     final Pointer<Uint8> buf = NativeScratch.input.reserve(span);
     buf
         .asTypedListOutOfLine(span)
         .setRange(0, span, Uint8List.sublistView(bgra, start, start + span));
-    _check(
-      'ffc_image_bgra_to_rgba8_inplace',
-      call(buf, span, stride, width, height),
-    );
+    _check(call, (f) => f(buf, span, stride, width, height));
     final int n = width * height * 4;
     return Uint8List(headerBytes + n)
       ..setRange(headerBytes, headerBytes + n, buf.asTypedListOutOfLine(n));
@@ -860,12 +924,12 @@ class FushiComputeImage {
     List<({int x0, int y0, int x1, int y1})> rects,
   ) {
     if (width <= 0 || height <= 0 || rgba.length != width * height * 4) {
-      throw ArgumentError(
+      throw ContractError(
         'expected ${width * height * 4} RGBA bytes for ${width}x$height, '
         'got ${rgba.length}',
       );
     }
-    if (blockSize <= 0) throw ArgumentError.value(blockSize, 'blockSize');
+    if (blockSize <= 0) throw ContractError.value(blockSize, 'blockSize');
     if (rects.isEmpty) return;
     // 只搬被碰到的块所在的矩形带：网格锚在图像原点，带的左 / 上沿取块边界，右 / 下沿取块
     // 边界或图像边，带内网格与整图一致（被图像边截断的块在带里同样被截断）。
@@ -874,10 +938,10 @@ class FushiComputeImage {
         math.min(limit, ((end - 1) ~/ blockSize + 1) * blockSize);
     for (final ({int x0, int y0, int x1, int y1}) r in rects) {
       if (r.x0 < 0 || r.y0 < 0 || r.x1 > width || r.y1 > height) {
-        throw ArgumentError('mosaic rect $r outside ${width}x$height');
+        throw ContractError('mosaic rect $r outside ${width}x$height');
       }
       if (r.x1 <= r.x0 || r.y1 <= r.y0) {
-        throw ArgumentError('empty mosaic rect $r');
+        throw ContractError('empty mosaic rect $r');
       }
       bandLeft = math.min(bandLeft, r.x0 ~/ blockSize * blockSize);
       bandTop = math.min(bandTop, r.y0 ~/ blockSize * blockSize);
@@ -902,8 +966,8 @@ class FushiComputeImage {
         r[i * 4 + 3] = rects[i].y1 - bandTop;
       }
       _check(
-        'ffc_image_mosaic_rgba8',
-        _mosaic(buf, view.length, bw, bh, blockSize, r, rects.length),
+        _mosaic,
+        (f) => f(buf, view.length, bw, bh, blockSize, r, rects.length),
       );
       for (int y = 0; y < bh; y++) {
         final int to = ((bandTop + y) * width + bandLeft) * 4;
@@ -927,8 +991,8 @@ class FushiComputeImage {
     final Pointer<Uint8> out = malloc<Uint8>(8);
     try {
       _check(
-        'ffc_image_dhash',
-        _dhash(src, pixels.length, stride, channels, width, height, out),
+        _dhash,
+        (f) => f(src, pixels.length, stride, channels, width, height, out),
       );
       return Uint8List.fromList(out.asTypedListOutOfLine(8));
     } finally {
@@ -955,16 +1019,14 @@ class FushiComputeImage {
     final Pointer<Size> outLen = malloc<Size>();
     final Pointer<Uint32> meta = malloc<Uint32>(4);
     try {
-      final int status = _decode(
-        src,
-        bytes.length,
-        orient ? 1 : 0,
-        outPtr,
-        outLen,
-        meta,
+      final NativeCallException? failed = _lib.calls.failure(
+        _decode,
+        (f) => f(src, bytes.length, orient ? 1 : 0, outPtr, outLen, meta),
       );
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_decode', status);
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return (
         pixels: _takeBytes(outPtr, outLen),
         width: meta[0],
@@ -987,9 +1049,14 @@ class FushiComputeImage {
     final Pointer<Uint8> src = _copyIn(bytes);
     final Pointer<Uint32> meta = malloc<Uint32>(3);
     try {
-      final int status = _probe(src, bytes.length, orient ? 1 : 0, meta);
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_probe', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        _probe,
+        (f) => f(src, bytes.length, orient ? 1 : 0, meta),
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return (
         width: meta[0],
         height: meta[1],
@@ -1003,15 +1070,20 @@ class FushiComputeImage {
   /// 解码（转正）后编码成 JPEG（4:4:4，[quality] 1..100，忽略 alpha）；解不开返回 null。
   Uint8List? toJpeg(Uint8List bytes, {required int quality}) {
     if (quality < 1 || quality > 100) {
-      throw ArgumentError.value(quality, 'quality', 'must be 1..100');
+      throw ContractError.value(quality, 'quality', 'must be 1..100');
     }
     final Pointer<Uint8> src = _copyIn(bytes);
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = _toJpeg(src, bytes.length, quality, outPtr, outLen);
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_to_jpeg', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        _toJpeg,
+        (f) => f(src, bytes.length, quality, outPtr, outLen),
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return _takeBytes(outPtr, outLen);
     } finally {
       malloc.free(outPtr);
@@ -1022,14 +1094,19 @@ class FushiComputeImage {
   /// 解码（转正 EXIF / TIFF 方向）后无损编码成 PNG（灰度源出 8 位灰度 PNG，16 位截成
   /// 8 位，多页 TIFF 只取首页）；认不出 / 解不开返回 null。漫画导入把 TIFF 页图落盘成 PNG 用。
   Uint8List? toPng(Uint8List bytes) {
-    final _ToPngDart toPng = _toPngFunction;
+    final NativeFn<_ToPngDart> toPng = _toPngFunction;
     final Pointer<Uint8> src = _copyIn(bytes);
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = toPng(src, bytes.length, outPtr, outLen);
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_to_png', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        toPng,
+        (f) => f(src, bytes.length, outPtr, outLen),
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return _takeBytes(outPtr, outLen);
     } finally {
       malloc.free(outPtr);
@@ -1047,26 +1124,23 @@ class FushiComputeImage {
     required int quality,
   }) {
     if (quality < 1 || quality > 100) {
-      throw ArgumentError.value(quality, 'quality', 'must be 1..100');
+      throw ContractError.value(quality, 'quality', 'must be 1..100');
     }
     if (width <= 0 || height <= 0) return null;
     final Pointer<Uint8> src = _copyIn(bytes);
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = _fitJpeg(
-        src,
-        bytes.length,
-        width,
-        height,
-        quality,
-        outPtr,
-        outLen,
+      final NativeCallException? failed = _lib.calls.failure(
+        _fitJpeg,
+        (f) => f(src, bytes.length, width, height, quality, outPtr, outLen),
+        // 坏数据（badInput）与尺寸 / 参数被内核拒收（invalidArgument，值来自图片本身）都是输入被拒收。
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
-      if (status == FfcStatus.badInput || status == FfcStatus.invalidArgument) {
-        return null;
+      if (failed != null) {
+        if (failed is NativeInputRejected) return null;
+        throw failed;
       }
-      _check('ffc_image_fit_jpeg', status);
       return _takeBytes(outPtr, outLen);
     } finally {
       malloc.free(outPtr);
@@ -1091,12 +1165,12 @@ class FushiComputeImage {
     Float32List? textAwareGammaBoxes,
   }) {
     if (quality < 1 || quality > 100) {
-      throw ArgumentError.value(quality, 'quality', 'must be 1..100');
+      throw ContractError.value(quality, 'quality', 'must be 1..100');
     }
     final Float32List? boxes = textAwareGammaBoxes;
     if (boxes != null &&
         (boxes.length % 4 != 0 || boxes.length ~/ 4 > kFitHqMaxTextBoxes)) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         boxes.length,
         'textAwareGammaBoxes',
         'must hold 4 floats per box, at most $kFitHqMaxTextBoxes boxes',
@@ -1112,23 +1186,28 @@ class FushiComputeImage {
         : malloc<Float>(boxFloats);
     if (boxFloats > 0) boxPtr.asTypedListOutOfLine(boxFloats).setAll(0, boxes!);
     try {
-      final int status = _fitJpegHq(
-        src,
-        bytes.length,
-        width,
-        height,
-        quality,
-        filter.code,
-        boxes == null ? 0 : _kFitHqTextAwareGamma,
-        boxPtr,
-        boxFloats ~/ 4,
-        outPtr,
-        outLen,
+      final NativeCallException? failed = _lib.calls.failure(
+        _fitJpegHq,
+        (f) => f(
+          src,
+          bytes.length,
+          width,
+          height,
+          quality,
+          filter.code,
+          boxes == null ? 0 : _kFitHqTextAwareGamma,
+          boxPtr,
+          boxFloats ~/ 4,
+          outPtr,
+          outLen,
+        ),
+        // 坏数据（badInput）与尺寸 / 参数被内核拒收（invalidArgument，值来自图片本身）都是输入被拒收。
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
-      if (status == FfcStatus.badInput || status == FfcStatus.invalidArgument) {
-        return null;
+      if (failed != null) {
+        if (failed is NativeInputRejected) return null;
+        throw failed;
       }
-      _check('ffc_image_fit_jpeg_hq', status);
       return _takeBytes(outPtr, outLen);
     } finally {
       if (boxPtr != nullptr) malloc.free(boxPtr);
@@ -1141,27 +1220,95 @@ class FushiComputeImage {
   /// [overlay] 后编码成 JPEG（4:4:4）。不放大源图，宽高各限 1..1280，质量限 1..100。
   /// 坏图或非法尺寸 / 覆盖层长度返回 null；缺库 / 缺符号抛硬依赖异常。失败不可改发原图。
   /// 此操作须由调用方放后台 isolate，覆盖层长度恰为 `width * height * 4`。
-  _AiCropsRgbaDart? _aiCropsRgba;
+  NativeFn<_AiCropsRgbaDart>? _aiCropsRgba;
 
-  _AiCropsRgbaDart get _aiCropsRgbaFunction {
+  NativeFn<_AiCropsRgbaDart> get _aiCropsRgbaFunction {
     try {
-      return _aiCropsRgba ??= _lib.library
-          .lookupFunction<_AiCropsRgbaC, _AiCropsRgbaDart>(
-            'ffc_image_ai_crops_rgba',
-          );
+      return _aiCropsRgba ??= NativeFn(
+        'ffc_image_ai_crops_rgba',
+        (String s) =>
+            _lib.library.lookupFunction<_AiCropsRgbaC, _AiCropsRgbaDart>(s),
+      );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image ai crops rgba', e.message ?? e);
     }
   }
 
-  _RgbaFitJpegDart? _rgbaFitJpeg;
+  NativeFn<_BgraEncodeDart>? _bgraEncode;
 
-  _RgbaFitJpegDart get _rgbaFitJpegFunction {
+  NativeFn<_BgraEncodeDart> get _bgraEncodeFunction {
     try {
-      return _rgbaFitJpeg ??= _lib.library
-          .lookupFunction<_RgbaFitJpegC, _RgbaFitJpegDart>(
-            'ffc_image_rgba_fit_jpeg',
-          );
+      return _bgraEncode ??= NativeFn(
+        'ffc_image_bgra_encode',
+        (String s) =>
+            _lib.library.lookupFunction<_BgraEncodeC, _BgraEncodeDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image bgra encode', e.message ?? e);
+    }
+  }
+
+  /// 不透明 BGRA8888（[width]×[height]，行跨度 [stride]，缺省紧排 `width * 4`；PDFium 渲染出的
+  /// 页图就是这个布局）原尺寸编码成 [encoding]（JPEG 用 [quality] 1..100）。alpha 丢弃。
+  /// 一次跨 FFI 完成换通道与编码；整页 1600 宽约几十毫秒，调用方放后台 isolate。参数不合法抛
+  /// [ArgumentError]。
+  Uint8List bgraEncode(
+    Uint8List bgra, {
+    required int width,
+    required int height,
+    int? stride,
+    required FfcBgraEncoding encoding,
+    int quality = 90,
+  }) {
+    final int rowBytes = stride ?? width * 4;
+    if (width <= 0 ||
+        height <= 0 ||
+        width > 0xFFFF ||
+        height > 0xFFFF ||
+        rowBytes < width * 4 ||
+        bgra.length < (height - 1) * rowBytes + width * 4 ||
+        quality < 1 ||
+        quality > 100) {
+      throw ArgumentError(
+        'invalid BGRA encode: ${width}x$height stride $rowBytes '
+        '(${bgra.length} B) q$quality',
+      );
+    }
+    final NativeFn<_BgraEncodeDart> encode = _bgraEncodeFunction;
+    final Pointer<Uint8> src = _copyIn(bgra);
+    final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
+    final Pointer<Size> outLen = malloc<Size>();
+    try {
+      _check(
+        encode,
+        (f) => f(
+          src,
+          bgra.length,
+          width,
+          height,
+          rowBytes,
+          encoding.code,
+          quality,
+          outPtr,
+          outLen,
+        ),
+      );
+      return _takeBytes(outPtr, outLen);
+    } finally {
+      malloc.free(outPtr);
+      malloc.free(outLen);
+    }
+  }
+
+  NativeFn<_RgbaFitJpegDart>? _rgbaFitJpeg;
+
+  NativeFn<_RgbaFitJpegDart> get _rgbaFitJpegFunction {
+    try {
+      return _rgbaFitJpeg ??= NativeFn(
+        'ffc_image_rgba_fit_jpeg',
+        (String s) =>
+            _lib.library.lookupFunction<_RgbaFitJpegC, _RgbaFitJpegDart>(s),
+      );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image rgba fit jpeg', e.message ?? e);
     }
@@ -1169,7 +1316,7 @@ class FushiComputeImage {
 
   /// 不透明 RGBA（[width]×[height]，行跨度 [stride]，缺省紧排 `width * 4`）→ 面积平均缩到
   /// [dstWidth]×[dstHeight]（与源同尺寸则不缩）→ RGB JPEG（[quality] 1..100，4:4:4，alpha
-  /// 丢弃）。不经整帧编码 / 解码；只缩不放，参数不合法抛 [ArgumentError]。
+  /// 丢弃）。不经整帧编码 / 解码；只缩不放，参数不合法抛 [ContractError]。
   Uint8List rgbaFitJpeg(
     Uint8List rgba, {
     required int width,
@@ -1190,29 +1337,31 @@ class FushiComputeImage {
         dstHeight > height ||
         quality < 1 ||
         quality > 100) {
-      throw ArgumentError(
+      throw ContractError(
         'invalid RGBA fit: ${width}x$height stride $rowBytes '
         '(${rgba.length} B) -> ${dstWidth}x$dstHeight q$quality',
       );
     }
-    final _RgbaFitJpegDart fit = _rgbaFitJpegFunction;
+    final NativeFn<_RgbaFitJpegDart> fit = _rgbaFitJpegFunction;
     final Pointer<Uint8> src = _copyIn(rgba);
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
     final Pointer<Size> outLen = malloc<Size>();
     try {
-      final int status = fit(
-        src,
-        rgba.length,
-        width,
-        height,
-        rowBytes,
-        dstWidth,
-        dstHeight,
-        quality,
-        outPtr,
-        outLen,
+      _check(
+        fit,
+        (f) => f(
+          src,
+          rgba.length,
+          width,
+          height,
+          rowBytes,
+          dstWidth,
+          dstHeight,
+          quality,
+          outPtr,
+          outLen,
+        ),
       );
-      _check('ffc_image_rgba_fit_jpeg', status);
       return _takeBytes(outPtr, outLen);
     } finally {
       malloc.free(outPtr);
@@ -1237,7 +1386,8 @@ class FushiComputeImage {
         overlay.length != width * height * 4) {
       return null;
     }
-    final _CompositeRgbaJpegDart composite = _compositeRgbaJpegFunction;
+    final NativeFn<_CompositeRgbaJpegDart> composite =
+        _compositeRgbaJpegFunction;
     final Pointer<Uint8> src = _copyIn(bytes);
     // 两份输入不能共用 NativeScratch.input；覆盖层单独分配、调用结束立即释放。
     final Pointer<Uint8> layer = malloc<Uint8>(overlay.length);
@@ -1245,21 +1395,26 @@ class FushiComputeImage {
     final Pointer<Size> outLen = malloc<Size>();
     try {
       layer.asTypedListOutOfLine(overlay.length).setAll(0, overlay);
-      final int status = composite(
-        src,
-        bytes.length,
-        layer,
-        overlay.length,
-        width,
-        height,
-        quality,
-        outPtr,
-        outLen,
+      final NativeCallException? failed = _lib.calls.failure(
+        composite,
+        (f) => f(
+          src,
+          bytes.length,
+          layer,
+          overlay.length,
+          width,
+          height,
+          quality,
+          outPtr,
+          outLen,
+        ),
+        // 坏数据（badInput）与尺寸 / 参数被内核拒收（invalidArgument，值来自图片本身）都是输入被拒收。
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
-      if (status == FfcStatus.badInput || status == FfcStatus.invalidArgument) {
-        return null;
+      if (failed != null) {
+        if (failed is NativeInputRejected) return null;
+        throw failed;
       }
-      _check('ffc_image_composite_rgba_jpeg', status);
       return _takeBytes(outPtr, outLen);
     } finally {
       malloc.free(layer);
@@ -1277,7 +1432,7 @@ class FushiComputeImage {
     required int sampleHeight,
   }) {
     if (stripWidth < 0 || sampleHeight <= 0) {
-      throw ArgumentError('invalid strip $stripWidth / height $sampleHeight');
+      throw ContractError('invalid strip $stripWidth / height $sampleHeight');
     }
     // 两份输入不能共用一块暂存区：右图单独 malloc。
     final Pointer<Uint8> l = _copyIn(left);
@@ -1285,17 +1440,15 @@ class FushiComputeImage {
     final Pointer<Double> out = malloc<Double>();
     try {
       r.asTypedListOutOfLine(right.length).setAll(0, right);
-      final int status = _edge(
-        l,
-        left.length,
-        r,
-        right.length,
-        stripWidth,
-        sampleHeight,
-        out,
+      final NativeCallException? failed = _lib.calls.failure(
+        _edge,
+        (f) =>
+            f(l, left.length, r, right.length, stripWidth, sampleHeight, out),
       );
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_edge_similarity', status);
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return out.value;
     } finally {
       malloc.free(r);
@@ -1313,7 +1466,7 @@ class FushiComputeImage {
     required double boxThresh,
   }) {
     if (width <= 0 || height <= 0 || prob.length != width * height) {
-      throw ArgumentError(
+      throw ContractError(
         'prob has ${prob.length} values, expected ${width}x$height',
       );
     }
@@ -1325,8 +1478,17 @@ class FushiComputeImage {
     try {
       src.asTypedListOutOfLine(prob.length).setAll(0, prob);
       _check(
-        'ffc_image_db_components',
-        _db(src, prob.length, width, height, thresh, boxThresh, outPtr, outLen),
+        _db,
+        (f) => f(
+          src,
+          prob.length,
+          width,
+          height,
+          thresh,
+          boxThresh,
+          outPtr,
+          outLen,
+        ),
       );
       final int bytes = outLen.value;
       final Pointer<Uint8> data = outPtr.value;
@@ -1373,9 +1535,14 @@ class FushiComputeImage {
     final Pointer<Size> outLen = malloc<Size>();
     final Pointer<Uint32> meta = malloc<Uint32>(3);
     try {
-      final int status = _decodePng(src, bytes.length, outPtr, outLen, meta);
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_decode_png', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        _decodePng,
+        (f) => f(src, bytes.length, outPtr, outLen, meta),
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return (
         pixels: _takeBytes(outPtr, outLen),
         width: meta[0],
@@ -1398,9 +1565,14 @@ class FushiComputeImage {
     final Pointer<Uint8> src = _copyIn(bytes);
     final Pointer<Double> out = malloc<Double>(coverGrid * coverGrid);
     try {
-      final int status = _coverSig(src, bytes.length, out);
-      if (status == FfcStatus.badInput) return null;
-      _check('ffc_image_cover_signature', status);
+      final NativeCallException? failed = _lib.calls.failure(
+        _coverSig,
+        (f) => f(src, bytes.length, out),
+      );
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        throw failed;
+      }
       return Float64List.fromList(
         out.asTypedListOutOfLine(coverGrid * coverGrid),
       );
@@ -1416,7 +1588,7 @@ class FushiComputeImage {
   ) {
     const int n = coverGrid * coverGrid;
     if (a.length != n || b.length != n) {
-      throw ArgumentError('cover signatures must have $n values');
+      throw ContractError('cover signatures must have $n values');
     }
     final Pointer<Double> pa = malloc<Double>(n * 2 + 2);
     try {
@@ -1424,7 +1596,7 @@ class FushiComputeImage {
       final Pointer<Double> out = pa + n * 2;
       pa.asTypedListOutOfLine(n).setAll(0, a);
       pb.asTypedListOutOfLine(n).setAll(0, b);
-      _check('ffc_image_cover_compare', _coverCmp(pa, pb, out));
+      _check(_coverCmp, (f) => f(pa, pb, out));
       return (ncc: out[0], detailNcc: out[1]);
     } finally {
       malloc.free(pa);
@@ -1434,7 +1606,7 @@ class FushiComputeImage {
   /// 解码整页（按 EXIF 转正）并裁出 [boxes]（每条 ltrb，坐标系为 [pageWidth]×[pageHeight]，
   /// `<= 0` 时按解码尺寸）：外扩 [padding]，长边超过 [maxSide] 均值缩小、短边不足 [minSide]
   /// 立方放大（`package:image` 的 cubic 逐位复刻），各编码成 PNG。裁不出的块为 null；整页解
-  /// 不开返回 null。坐标换算后非有限抛 [UnsupportedError]（同旧 `floor()` / `ceil()`）。
+  /// 不开返回 null。坐标换算后非有限抛 [FormatException]（[_throwAiCropsFailure]）。
   List<Uint8List?>? aiCrops(
     Uint8List bytes, {
     required double pageWidth,
@@ -1456,24 +1628,28 @@ class FushiComputeImage {
         rects[i * 4 + 2] = boxes[i].right;
         rects[i * 4 + 3] = boxes[i].bottom;
       }
-      final int status = _aiCrops(
-        src,
-        bytes.length,
-        pageWidth,
-        pageHeight,
-        rects,
-        boxes.length,
-        padding,
-        maxSide,
-        minSide,
-        outPtr,
-        outLen,
+
+      final NativeCallException? failed = _lib.calls.failure(
+        _aiCrops,
+        (f) => f(
+          src,
+          bytes.length,
+          pageWidth,
+          pageHeight,
+          rects,
+          boxes.length,
+          padding,
+          maxSide,
+          minSide,
+          outPtr,
+          outLen,
+        ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
-      if (status == FfcStatus.badInput) return null;
-      if (status == FfcStatus.invalidArgument) {
-        throw UnsupportedError('Infinity or NaN toInt');
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) return null;
+        _throwAiCropsFailure(failed);
       }
-      _check('ffc_image_ai_crops', status);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];
@@ -1498,7 +1674,7 @@ class FushiComputeImage {
 
   /// [aiCrops] 的原始像素版：输入是**不透明** RGBA（[width]×[height]，行跨度 [stride]，缺省
   /// 紧排），不经解码；裁出的块编成 RGB PNG。尺寸 / 跨度 / 长度不合法抛 [ArgumentError]，
-  /// 坐标换算后非有限抛 [UnsupportedError]（同 [aiCrops]）。
+  /// 坐标换算后非有限抛 [FormatException]（同 [aiCrops]）。
   List<Uint8List?> aiCropsRgba(
     Uint8List rgba, {
     required int width,
@@ -1517,12 +1693,12 @@ class FushiComputeImage {
         height <= 0 ||
         rowBytes < width * 4 ||
         rgba.length < (height - 1) * rowBytes + width * 4) {
-      throw ArgumentError(
+      throw ContractError(
         'invalid RGBA page: ${width}x$height stride $rowBytes '
         '(${rgba.length} B)',
       );
     }
-    final _AiCropsRgbaDart crop = _aiCropsRgbaFunction;
+    final NativeFn<_AiCropsRgbaDart> crop = _aiCropsRgbaFunction;
     final Pointer<Uint8> src = _copyIn(rgba);
     final Pointer<Double> rects = malloc<Double>(math.max(1, boxes.length * 4));
     final Pointer<Pointer<Uint8>> outPtr = malloc<Pointer<Uint8>>();
@@ -1534,26 +1710,28 @@ class FushiComputeImage {
         rects[i * 4 + 2] = boxes[i].right;
         rects[i * 4 + 3] = boxes[i].bottom;
       }
-      final int status = crop(
-        src,
-        rgba.length,
-        width,
-        height,
-        rowBytes,
-        pageWidth,
-        pageHeight,
-        rects,
-        boxes.length,
-        padding,
-        maxSide,
-        minSide,
-        outPtr,
-        outLen,
+
+      final NativeCallException? failed = _lib.calls.failure(
+        crop,
+        (f) => f(
+          src,
+          rgba.length,
+          width,
+          height,
+          rowBytes,
+          pageWidth,
+          pageHeight,
+          rects,
+          boxes.length,
+          padding,
+          maxSide,
+          minSide,
+          outPtr,
+          outLen,
+        ),
+        inputStatuses: const <int>{FfiStatus.invalidArgument},
       );
-      if (status == FfcStatus.invalidArgument) {
-        throw UnsupportedError('Infinity or NaN toInt');
-      }
-      _check('ffc_image_ai_crops_rgba', status);
+      if (failed != null) _throwAiCropsFailure(failed);
       final Uint8List blob = _takeBytes(outPtr, outLen);
       final ByteData view = ByteData.sublistView(blob);
       final List<Uint8List?> crops = <Uint8List?>[];

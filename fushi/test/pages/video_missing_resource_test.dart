@@ -17,10 +17,12 @@ import 'package:fushi/src/pages/implementations/video_loading_overlay.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
 
 /// TODO-897 widget 行为守卫：本地视频文件缺失（被移动/删除/盘未挂载）时，页面进入
 /// 「资源缺失」态而**不是无限转圈**，并给出重新导入 / 删除条目动作（无真 libmpv）。
@@ -29,15 +31,20 @@ import '../helpers/test_platform_services.dart';
 /// libmpv；故能在 widget 环境跑通真实 `_init → _loadSingle → _applyLoad` 链。
 class _MissingTestAppModel extends AppModel {
   _MissingTestAppModel(PlatformServices platformServices, this._db)
-    : super(platformServices);
+    : super(platformServices) {
+    themeNotifier = _MissingTestAppModelTheme();
+  }
 
   final FushiDatabase _db;
 
   @override
-  double get appUiScale => 1.0;
-
-  @override
   FushiDatabase get database => _db;
+}
+
+/// [_MissingTestAppModel] 覆写的 [ThemeNotifier] 成员。
+class _MissingTestAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  double get appUiScale => 1.0;
 }
 
 void main() {
@@ -90,7 +97,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value(bookUid),
         title: Value(title),
-        videoPath: Value(videoPath),
+        videoPath: Value(rootRegistry.toStored(videoPath)),
       ),
     );
   }
@@ -131,27 +138,27 @@ void main() {
   // `pumpAndSettle` 等不到稳态会超时，故 runAsync 跑完 _init 异步链后用有界 pump
   // 落帧。缺失分支在 controller.load 之前短路，全程不碰 libmpv。
   //
-  // `_init → _loadSingle → _relocateSingleMediaPaths → _applyLoad` 是一串**顺序**
-  // 真实 IO await（getByBookUid / relocateMissingAppDocumentPath×N / loadCues /
-  // isLocalVideoResourceMissing）。单个固定时长的 runAsync 窗口只能推进落在窗口内
-  // 那几跳；末尾的 isLocalVideoResourceMissing 若被排到窗口关闭之后，后续假时钟
-  // pump 不驱动真实 dart:io，missing 短路永不触发、spinner 残留（PR 在链中加了
-  // relocateMissingAppDocumentPath 的额外真实 IO 跳数后，Windows 上恰好越窗）。
+  // `_init → _loadSingle → _applyLoad` 是一串**顺序**真实 IO await（getByBookUid /
+  // loadCues / isLocalVideoResourceMissing）。单个固定时长的 runAsync 窗口只能推进落在
+  // 窗口内那几跳；末尾的 isLocalVideoResourceMissing 若被排到窗口关闭之后，后续假时钟
+  // pump 不驱动真实 dart:io，missing 短路永不触发、spinner 残留（链里每多一跳真实 IO，
+  // Windows 上就可能越窗）。
   // 故交替 runAsync + pump 多轮：每一段顺序真实 IO 都拿到自己的 real-async 窗口，
-  // 直到加载态消失（缺失态落定）或轮数耗尽——与「链里有几跳 IO」解耦，不再脆弱。
+  // 直到加载态消失（缺失态落定），不按轮数封顶——与「链里有几跳 IO」解耦，不再脆弱。
   //
   // 加载态的判据是页面真实的加载视图 [VideoLoadingOverlay]（TODO-1213），不是裸
   // `CircularProgressIndicator`：overlay 换成 `FushiCircularProgressIndicator` 后
   // 树里再没有裸转圈，旧判据让循环第一轮就无条件退出、下面的 findsNothing 恒真，
   // 用例是否通过全看加载链能否塞进第一个 100 ms 窗口（PR #2012 合并后越窗）。
   Future<void> drive(WidgetTester tester) async {
-    for (int round = 0; round < 12; round++) {
-      await tester.runAsync(() async {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      });
-      await tester.pump(const Duration(milliseconds: 50));
-      if (find.byType(VideoLoadingOverlay).evaluate().isEmpty) break;
-    }
+    await pumpRealUntil(
+      tester,
+      () => find.byType(VideoLoadingOverlay).evaluate().isEmpty,
+      what: 'VideoLoadingOverlay gone (load chain settled)',
+      realStep: const Duration(milliseconds: 100),
+      pumpStep: const Duration(milliseconds: 50),
+      minRounds: 1,
+    );
   }
 
   testWidgets(

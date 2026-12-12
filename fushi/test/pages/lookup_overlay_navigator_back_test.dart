@@ -60,18 +60,9 @@ class _HostPageState extends State<_HostPage> {
     BuildContext popupContext,
     Offset globalPosition,
   ) async {
-    final RenderBox overlayBox =
-        Overlay.of(popupContext).context.findRenderObject()! as RenderBox;
-    final Offset anchor = overlayBox.globalToLocal(globalPosition);
-    final Size size = overlayBox.size;
     widget.probe.selected = await showFushiMenu<String>(
       context: popupContext,
-      position: RelativeRect.fromLTRB(
-        anchor.dx,
-        anchor.dy,
-        size.width - anchor.dx,
-        size.height - anchor.dy,
-      ),
+      positionBuilder: fushiMenuPointerPosition(globalPosition),
       items: const <PopupMenuEntry<String>>[
         PopupMenuItem<String>(value: 'copy', child: Text('COPY')),
       ],
@@ -282,7 +273,6 @@ void main() {
     ).readAsStringSync();
     for (final String fn in <String>[
       'KeyEventResult _handleGlobalBack(',
-      'KeyEventResult _handleEscapeWithoutRegistry(',
       'bool _executeGlobalMouseAction(',
     ]) {
       final int start = nav.indexOf(fn);
@@ -302,7 +292,7 @@ void main() {
     // TODO-700 T1：返回键不再裸判 `case GamepadButton.b:`，由注册表解析成
     // ShortcutAction.globalBack 时才返回（用户可改绑）。
     final int caseB = gamepad.indexOf(
-      'scope: ShortcutScope.universal) ==\n        ShortcutAction.globalBack',
+      'if (action == ShortcutAction.globalBack) {',
     );
     final int ask = gamepad.indexOf(
       'LookupOverlayNavigator.popActiveMenu()',

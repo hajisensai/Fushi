@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// TODO-154 防回归源码守卫：跨字幕录制特性（TODO-102，参考 asbplayer 的多句拼接制卡）
 /// 已整特性下线（用户决策档 B，字幕列表可替代）。本守卫钉死该特性的所有 symbol /
@@ -64,16 +65,15 @@ void main() {
   });
 
   test('i18n 源文件无任何跨字幕录制 key', () {
-    final Directory i18nDir = Directory('lib/i18n');
-    for (final FileSystemEntity entity in i18nDir.listSync()) {
-      if (entity is! File) continue;
-      if (!entity.path.endsWith('.i18n.json')) continue;
-      final String content = entity.readAsStringSync();
+    final List<String> locales = appI18nLocales();
+    expect(locales.length, 17);
+    for (final String locale in locales) {
+      final String content = appI18nText(locale);
       for (final String key in bannedI18nKeys) {
         expect(
           content.contains(key),
           isFalse,
-          reason: '${entity.path} 仍含已下线的跨字幕录制 i18n key「$key」',
+          reason: '$locale 仍含已下线的跨字幕录制 i18n key「$key」',
         );
       }
     }

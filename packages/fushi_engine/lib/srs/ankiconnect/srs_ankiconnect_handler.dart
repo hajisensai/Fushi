@@ -29,6 +29,7 @@ import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_media.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/srs_note_card_gate.dart';
 
 /// 兼容的 AnkiConnect API 版本。
@@ -135,7 +136,82 @@ class _NoteCandidate {
   }
 }
 
+/// 按 AnkiConnect 数字 id 查一条笔记的结局（[SrsAnkiConnectHandler._notesByNums]，与输入按位置对应）。
+sealed class _NoteByNum {
+  const _NoteByNum();
+}
+
+final class _NoteFound extends _NoteByNum {
+  const _NoteFound(this.id, this.note);
+  final String id;
+
+  /// 只为标签：笔记缓存行（[SrsCollection.noteStates]），不物化笔记（BUG-6013）。
+  final SrsNoteState note;
+}
+
+/// 逐条查时会抛的错误（不是整数 / 不存在 / 已删除），由调用方按序抛出。
+final class _NoteNotFound extends _NoteByNum {
+  const _NoteNotFound(this.error);
+  final _AcError error;
+}
+
+/// 一条候选笔记的准备结局，与输入按位置一一对应。
+sealed class _Prepared {
+  const _Prepared();
+}
+
+/// 不能加：AnkiConnect 的错误（解析失败、空首字段、重复、内核不可用）。
+final class _PrepareRejected extends _Prepared {
+  const _PrepareRejected(this.error);
+  final _AcError error;
+}
+
+/// 能加：解析好的候选、它首字段的查重规范形（addNotes 判批内重复用）与原始笔记对象（取媒体用）。
+final class _PrepareAccepted extends _Prepared {
+  const _PrepareAccepted(this.candidate, this.norm, this.raw);
+  final _NoteCandidate candidate;
+  final String norm;
+  final Map<String, Object?> raw;
+}
+
+/// [SrsAnkiConnectHandler._prepareAll] 里一条候选的中间状态：各阶段往自己的槽位上写，
+/// 结局由 [outcome] 一处收口。
+final class _PrepSlot {
+  _PrepSlot.parse((_NoteCandidate, Map<String, Object?>) Function() parse) {
+    try {
+      final (_NoteCandidate c, Map<String, Object?> note) = parse();
+      candidate = c;
+      raw = note;
+    } on _AcError catch (e) {
+      error = e;
+    }
+  }
+
+  _NoteCandidate? candidate;
+  Map<String, Object?>? raw;
+  _AcError? error;
+  String? norm;
+  bool duplicate = false;
+
+  _Prepared get outcome => switch (this) {
+    _PrepSlot(:final _AcError error) => _PrepareRejected(error),
+    _PrepSlot(
+      :final _NoteCandidate candidate,
+      :final String norm,
+      :final Map<String, Object?> raw,
+    ) =>
+      duplicate && !candidate.allowDuplicate
+          ? const _PrepareRejected(_AcError(kSrsAnkiDuplicateError))
+          : _PrepareAccepted(candidate, norm, raw),
+    // 解析成功的槽位必定已规范化（或已记错误）：走到这里是本函数自己的流程漏了一步。
+    _ => throw InvariantError('anki prepare slot left without outcome'),
+  };
+}
+
 class SrsAnkiConnectHandler {
+  /// [store] 交回宿主当前的复习库；[mediaSink] 把媒体落进它的媒体目录。复习库此刻不可用（模块关着、
+  /// 库没打开 / 已关、profile 不在了）时两者**一律抛 [SrsUnavailableException]**——这是本类认「库不可用」
+  /// 的唯一形状：[close] 见到它静默返回，请求回包的 `error` 给它的 `message`。别的失败照常上抛 / 回包。
   SrsAnkiConnectHandler({
     required Future<SrsDbStore> Function() store,
     required this.instanceId,
@@ -161,6 +237,7 @@ class SrsAnkiConnectHandler {
        _resolveHost = resolveHost,
        _fetchUrl = fetchUrl;
 
+  /// 宿主此刻的复习库；没有（模块关着 / 存储不可用 / 服务端没提供这份 profile）时抛 [SrsUnavailableException]。
   final Future<SrsDbStore> Function() _store;
 
   /// 兼容层在原生浏览会话（与浏览页共用）上的持有者名。
@@ -172,7 +249,7 @@ class SrsAnkiConnectHandler {
     final SrsDbStore store;
     try {
       store = await _store();
-    } on StateError {
+    } on SrsUnavailableException {
       return;
     }
     if (store.core.isClosed) return;
@@ -180,8 +257,8 @@ class SrsAnkiConnectHandler {
       await store.browseCommand(SrsKernelOp.browseClose, <String, Object?>{
         'owner': browseOwner,
       });
-    } on SrsCoreException catch (e) {
-      if (!e.message.contains('store is closed')) rethrow;
+    } on SrsCoreClosedException {
+      // 检查之后、命令到达之前关的库：会话随内核释放了，同样不用做。
     }
   }
 
@@ -308,7 +385,9 @@ class SrsAnkiConnectHandler {
       return <String, Object?>{'result': null, 'error': e.message};
     } on SrsAnkiMediaException catch (e) {
       return <String, Object?>{'result': null, 'error': e.message};
-    } on Object catch (e) {
+    } on SrsUnavailableException catch (e) {
+      return <String, Object?>{'result': null, 'error': e.message};
+    } on Exception catch (e) {
       return <String, Object?>{'result': null, 'error': '$e'};
     }
   }
@@ -446,15 +525,19 @@ class SrsAnkiConnectHandler {
         await _editTags(p, add: false);
         return null;
       case 'getTags':
-        return <String>[
-          for (final Object? t
-              in (await (await _store()).browseCommand(
-                    SrsKernelOp.ankiTags,
-                    <String, Object?>{'owner': browseOwner},
-                  )).map['tags']!
-                  as List<Object?>)
-            t! as String,
-        ];
+        final Map<String, Object?> tags = (await (await _store()).browseCommand(
+          SrsKernelOp.ankiTags,
+          <String, Object?>{'owner': browseOwner},
+        )).map;
+        // 内核回包是契约数据：形状不符是编程错误（InvariantError），不折成 AnkiConnect 的错误回包。
+        return parseContract(
+          'anki_tags',
+          tags,
+          (reply) => <String>[
+            for (final Object? t in reply['tags']! as List<Object?>)
+              t! as String,
+          ],
+        );
       case 'suspend':
         return _setSuspended(_requireIntList(p, 'cards'), true);
       case 'unsuspend':
@@ -477,11 +560,13 @@ class SrsAnkiConnectHandler {
         final Future<void> Function(String?, List<String>)? browse =
             _onGuiBrowse;
         if (browse == null) throw const _AcError('guiBrowse is not available');
-        final Object? q = p['query'];
-        final ({List<int> ids, List<String> cards}) found = q == null
+        // 请求参数是不可信数据：只校验一次（不是串就回 AnkiConnect 错误），之后只用校验过的值。
+        final Object? raw = p['query'];
+        final String? query = raw == null ? null : _asString(raw, 'query');
+        final ({List<int> ids, List<String> cards}) found = query == null
             ? (ids: const <int>[], cards: const <String>[])
-            : await _find(_asString(q, 'query'), notes: false, uuids: true);
-        await browse(q as String?, found.cards);
+            : await _find(query, notes: false, uuids: true);
+        await browse(query, found.cards);
         return found.ids;
       case 'guiEditNote':
         final Future<void> Function(String)? edit = _onGuiEditNote;
@@ -733,11 +818,17 @@ class SrsAnkiConnectHandler {
           for (int i = 0; i < bytes.length ~/ 8; i++)
             d.getInt64(i * 8, Endian.little),
         ],
-        cards: <String>[
-          if (uuids)
-            for (final Object? id in r.map['cards']! as List<Object?>)
-              id! as String,
-        ],
+        // 内核回包是契约数据：形状不符是编程错误（InvariantError）。
+        cards: uuids
+            ? parseContract(
+                'anki_find cards',
+                r.map,
+                (reply) => <String>[
+                  for (final Object? id in reply['cards']! as List<Object?>)
+                    id! as String,
+                ],
+              )
+            : <String>[],
       );
     } on SrsSearchUnsupported catch (e) {
       throw _searchError(e);
@@ -760,69 +851,67 @@ class SrsAnkiConnectHandler {
   /// 一批候选笔记各自能不能加：能加为 null，不能加为 AnkiConnect 的错误串，按输入顺序。
   Future<List<String?>> _tryPrepareAll(_Ctx s, List<Object?> raws) async =>
       <String?>[
-        for (final Object r in await _prepareAll(s, raws))
-          r is _AcError ? r.message : null,
+        for (final _Prepared r in await _prepareAll(s, raws))
+          switch (r) {
+            _PrepareRejected(:final _AcError error) => error.message,
+            _PrepareAccepted() => null,
+          },
       ];
 
   /// AnkiConnect `createNote` + `isNoteDuplicateOrEmptyInScope`（不写库、不存媒体）。
   Future<_PreparedNote> _prepare(_Ctx s, Map<String, Object?> note) async =>
       switch ((await _prepareAll(s, <Object?>[note])).single) {
-        final _AcError e => throw e,
-        final Object r => r as _PreparedNote,
+        _PrepareRejected(:final _AcError error) => throw error,
+        _PrepareAccepted(:final _NoteCandidate candidate) => candidate.note,
       };
 
-  /// 一批候选笔记逐个 [_prepare]，结果按输入顺序：[_PreparedNote] 或 [_AcError]。语义与逐条做
+  /// 一批候选笔记逐个 [_prepare]，结果与 [raws] 按位置一一对应（[_Prepared]）。语义与逐条做
   /// 相同，只是候选首字段的查重规范形先收齐、整批一次算完（一次 FFI），库内查重整批一条原生命令
   /// （`anki_dupes`），不在候选循环里逐条跨边界。
   ///
-  /// [candidates] / [norms]（与 [raws] 等长）给了就按位置记下解析好的候选与它首字段的规范形
-  /// （addNotes 判批内重复用）。
-  Future<List<Object>> _prepareAll(
-    _Ctx s,
-    List<Object?> raws, {
-    List<_NoteCandidate?>? candidates,
-    List<String?>? norms,
-  }) async {
-    final List<Object> out = <Object>[];
-    final List<int> pendingAt = <int>[];
-    final List<String> pendingRaw = <String>[];
-    for (final Object? raw in raws) {
-      try {
-        final _NoteCandidate c = _parseNote(s, _asNoteMap(raw));
-        final String? first = c.firstFieldRaw;
-        if (first != null) {
-          pendingAt.add(out.length);
-          pendingRaw.add(first);
-        }
-        out.add(c);
-      } on _AcError catch (e) {
-        out.add(e);
-      }
-    }
-    final Map<int, String> normAt = <int, String>{};
+  /// 每条候选的中间状态挂在它自己的 [_PrepSlot] 上，各阶段只遍历槽位、不靠下标对齐几张平行表
+  /// （BUG-5711：平行表的下标访问在形状上无担保）。
+  Future<List<_Prepared>> _prepareAll(_Ctx s, List<Object?> raws) async {
+    final List<_PrepSlot> slots = <_PrepSlot>[
+      for (final Object? raw in raws)
+        _PrepSlot.parse(() {
+          final Map<String, Object?> note = _asNoteMap(raw);
+          return (_parseNote(s, note), note);
+        }),
+    ];
+    final List<(_PrepSlot, String)> pending = <(_PrepSlot, String)>[
+      for (final _PrepSlot slot in slots)
+        if (slot.candidate?.firstFieldRaw case final String first)
+          (slot, first),
+    ];
     try {
-      final List<String> norms = _normAll(pendingRaw);
-      for (int k = 0; k < pendingAt.length; k++) {
-        normAt[pendingAt[k]] = norms[k];
+      final List<String> norms = _normAll(<String>[
+        for (final (_, String first) in pending) first,
+      ]);
+      if (norms.length != pending.length) {
+        throw InvariantError(
+          'dupe_norm_batch returned ${norms.length} forms for '
+          '${pending.length} fields',
+        );
+      }
+      for (final (int k, (_PrepSlot slot, _)) in pending.indexed) {
+        slot.norm = norms[k];
       }
     } on _AcError catch (e) {
       // 内核不可用：逐条做时每个要规范化的候选都会报同一个错。
-      for (final int i in pendingAt) {
-        out[i] = e;
+      for (final (_PrepSlot slot, _) in pending) {
+        slot.error = e;
       }
     }
     // 空首字段先判；要查库的候选（范围牌组存在）收齐成一条原生命令。
-    final Map<int, bool> dupAt = <int, bool>{};
-    final List<int> lookupAt = <int>[];
+    final List<_PrepSlot> lookupSlots = <_PrepSlot>[];
     final List<Map<String, Object?>> lookups = <Map<String, Object?>>[];
-    for (int i = 0; i < out.length; i++) {
-      final Object c = out[i];
-      if (c is! _NoteCandidate) continue;
-      candidates?[i] = c;
-      norms?[i] = normAt[i];
-      final String? norm = normAt[i];
+    for (final _PrepSlot slot in slots) {
+      final _NoteCandidate? c = slot.candidate;
+      if (c == null || slot.error != null) continue;
+      final String? norm = slot.norm;
       if (c.note.type.fields.isEmpty || norm == null || norm.isEmpty) {
-        out[i] = const _AcError(kSrsAnkiEmptyError);
+        slot.error = const _AcError(kSrsAnkiEmptyError);
         continue;
       }
       final Set<String>? dids = _scopeDecks(
@@ -833,11 +922,8 @@ class SrsAnkiConnectHandler {
         checkChildren: c.checkChildren,
       );
       // 范围牌组不存在 → 不可能重复（同 AnkiConnect）。
-      if (dids != null && dids.isEmpty) {
-        dupAt[i] = false;
-        continue;
-      }
-      lookupAt.add(i);
+      if (dids != null && dids.isEmpty) continue;
+      lookupSlots.add(slot);
       lookups.add(<String, Object?>{
         'norm': norm,
         'type': c.note.type.id,
@@ -846,28 +932,29 @@ class SrsAnkiConnectHandler {
       });
     }
     if (lookups.isNotEmpty) {
-      final List<Object?> dup =
-          (await s.store.browseCommand(SrsKernelOp.ankiDupes, <String, Object?>{
-                'owner': browseOwner,
-                'first': <String, Object?>{
-                  for (final SrsNoteTypeView t in s.types)
-                    if (t.fields.isNotEmpty) t.id: t.fields.first.id,
-                },
-                'cands': lookups,
-              })).map['dup']!
-              as List<Object?>;
-      for (int k = 0; k < lookupAt.length; k++) {
-        dupAt[lookupAt[k]] = dup[k]! as bool;
+      final SrsSync2Result dupes = await s.store.browseCommand(
+        SrsKernelOp.ankiDupes,
+        <String, Object?>{
+          'owner': browseOwner,
+          'first': <String, Object?>{
+            for (final SrsNoteTypeView t in s.types)
+              if (t.fields.isNotEmpty) t.id: t.fields.first.id,
+          },
+          'cands': lookups,
+        },
+      );
+      // 内核回包是契约数据：每个候选一个标记，形状 / 条数不符是编程错误（InvariantError）。
+      final List<bool> dup = parseContract('anki_dupes', dupes.map, (reply) {
+        final List<Object?> flags = reply['dup']! as List<Object?>;
+        return <bool>[
+          for (int k = 0; k < lookupSlots.length; k++) flags[k]! as bool,
+        ];
+      });
+      for (final (int k, _PrepSlot slot) in lookupSlots.indexed) {
+        slot.duplicate = dup[k];
       }
     }
-    for (int i = 0; i < out.length; i++) {
-      final Object c = out[i];
-      if (c is! _NoteCandidate) continue;
-      out[i] = (dupAt[i]! && !c.allowDuplicate)
-          ? const _AcError(kSrsAnkiDuplicateError)
-          : c.note;
-    }
-    return out;
+    return <_Prepared>[for (final _PrepSlot slot in slots) slot.outcome];
   }
 
   /// 按名字解析一条候选笔记（模型 / 牌组 / 字段 / 标签 / 查重选项），不查重。
@@ -878,9 +965,8 @@ class SrsAnkiConnectHandler {
         : null;
     if (type == null) throw _AcError('model was not found: $modelName');
     final Object? deckName = note['deckName'];
-    final String? deckId = deckName is String
-        ? _deckByName(s.tree, deckName)
-        : null;
+    if (deckName is! String) throw _AcError('deck was not found: $deckName');
+    final String? deckId = _deckByName(s.tree, deckName);
     if (deckId == null) throw _AcError('deck was not found: $deckName');
     final Object? rawFields = note['fields'];
     if (rawFields is! Map) {
@@ -946,7 +1032,7 @@ class SrsAnkiConnectHandler {
     // Yomitan 的 deck-root：查重范围 = 根牌组及其全部子牌组（它自己在发送前也这样展开）。
     if (scope == 'deck-root') {
       scope = 'deck';
-      scopeDeck = (deckName as String).split('::').first;
+      scopeDeck = deckName.split('::').first;
       checkChildren = true;
     }
 
@@ -1018,17 +1104,7 @@ class SrsAnkiConnectHandler {
     List<Object?> raws,
     SrsAnkiConnectCaller caller,
   ) async {
-    final List<_NoteCandidate?> candidates = List<_NoteCandidate?>.filled(
-      raws.length,
-      null,
-    );
-    final List<String?> norms = List<String?>.filled(raws.length, null);
-    final List<Object> prepared = await _prepareAll(
-      s,
-      raws,
-      candidates: candidates,
-      norms: norms,
-    );
+    final List<_Prepared> prepared = await _prepareAll(s, raws);
     final String? url = caller.sourceUrl;
     final List<int?> out = List<int?>.filled(raws.length, null);
     // 本批已经接受的笔记（候选、首字段规范形）：后面的候选还要和它们查重。
@@ -1036,17 +1112,17 @@ class SrsAnkiConnectHandler {
         <(_NoteCandidate, String)>[];
     final List<SrsEventDraft> drafts = <SrsEventDraft>[];
     final List<(int, String)> created = <(int, String)>[];
-    for (int i = 0; i < raws.length; i++) {
-      final Object r = prepared[i];
-      if (r is! _PreparedNote) continue;
-      final _NoteCandidate c = candidates[i]!;
-      final String norm = norms[i]!;
+    for (final (int i, _Prepared p) in prepared.indexed) {
+      if (p is! _PrepareAccepted) continue;
+      final _NoteCandidate c = p.candidate;
+      final _PreparedNote r = c.note;
+      final String norm = p.norm;
       if (!c.allowDuplicate && _duplicateInBatch(s, c, norm, accepted)) {
         continue;
       }
       try {
         final Map<String, String> fields = Map<String, String>.of(r.fieldsById);
-        await _attachNoteMedia(r.type, fields, _asNoteMap(raws[i]));
+        await _attachNoteMedia(r.type, fields, p.raw);
         if (!srsNoteProducesCard(r.type, fields)) continue;
         final String guid = newNoteGuid();
         final String noteId = s.store.kernelIds.note(guid);
@@ -1284,13 +1360,15 @@ class SrsAnkiConnectHandler {
     // BUG-3543）。中途遇到不存在的笔记：前面算好的照写再报错，与逐条写同结果。
     final Map<String, List<String>> next = <String, List<String>>{};
     try {
-      for (final Object r in await _notesByNums(
+      for (final _NoteByNum r in await _notesByNums(
         store,
         _requireList(p, 'notes'),
       )) {
-        if (r is _AcError) throw r;
-        final SrsNoteView note = r as SrsNoteView;
-        final List<String> before = next[note.id] ?? note.tags;
+        final (String id, SrsNoteState note) = switch (r) {
+          _NoteFound(:final String id, :final SrsNoteState note) => (id, note),
+          _NoteNotFound(:final _AcError error) => throw error,
+        };
+        final List<String> before = next[id] ?? note.tags;
         final List<String> tags = List<String>.of(before);
         for (final String t in changes) {
           final String lower = t.toLowerCase();
@@ -1299,7 +1377,7 @@ class SrsAnkiConnectHandler {
           if (!add) tags.removeWhere((String x) => x.toLowerCase() == lower);
         }
         if (!const ListEquality<String>().equals(tags, before)) {
-          next[note.id] = tags;
+          next[id] = tags;
         }
       }
     } finally {
@@ -1317,9 +1395,10 @@ class SrsAnkiConnectHandler {
     }
   }
 
-  /// [_noteByNum] 的成批版本：按序给出每项的笔记（[SrsNoteView]），或逐条查时它会抛的错误
-  /// （[_AcError]，由调用方按序抛出）。笔记按块一次预读。
-  Future<List<Object>> _notesByNums(
+  /// [_noteByNum] 的成批版本（只为标签）：按序给出每项的 (笔记 ID, [SrsNoteState])（[_NoteFound]），或逐条查时
+  /// 它会抛的错误（[_NoteNotFound]，由调用方按序抛出）。只读笔记缓存行，不物化笔记（BUG-6013：客户端给多少条就
+  /// 整批物化多少条）。
+  Future<List<_NoteByNum>> _notesByNums(
     SrsDbStore store,
     List<Object?> raws,
   ) async {
@@ -1336,20 +1415,19 @@ class SrsAnkiConnectHandler {
       for (int i = 0; i < nums.length; i++)
         (nums[i], nums[i] == null ? null : mapped[i]),
     ];
-    final Map<String, SrsNoteView?> views = await store.notes(<String>[
+    final Map<String, SrsNoteState> states = await store.noteStates(<String>[
       for (final (int?, String?) e in ids)
         if (e.$2 != null) e.$2!,
     ]);
-    return <Object>[
+    return <_NoteByNum>[
       for (final (int? n, String? id) in ids)
         if (n == null)
-          const _AcError('note id must be an integer')
-        else if (id == null ||
-            views[id] == null ||
-            views[id]!.deletedAt != null)
-          _AcError('Note was not found: $n')
+          const _NoteNotFound(_AcError('note id must be an integer'))
+        else if (states[id] case final SrsNoteState state
+            when state.deletedAt == null)
+          _NoteFound(id!, state)
         else
-          views[id]!,
+          _NoteNotFound(_AcError('Note was not found: $n')),
     ];
   }
 
@@ -1520,18 +1598,40 @@ class SrsAnkiConnectHandler {
     return (type, queue);
   }
 
-  /// cardsInfo：按 id 读卡片缓存行与所属笔记（寄存器物化），一批一次读。
+  /// cardsInfo：按 id 读卡片缓存行与所属笔记（寄存器物化）。按块（每块 [kSrsNoteViewsMax] 张卡）读：一块的笔记
+  /// 视图用完即丢，不按客户端给的整张单子一次收齐（BUG-6013）。
   Future<List<Object?>> _cardsInfo(List<int> ids) async {
     final _Ctx s = await _ctx();
     final SrsDayContext day = await s.store.dayContext();
     final int today = day.dayIndexOf(s.store.now().$1);
+    final List<Object?> out = <Object?>[];
+    for (int at = 0; at < ids.length; at += kSrsNoteViewsMax) {
+      out.addAll(
+        await _cardsInfoChunk(
+          s,
+          today,
+          ids.sublist(at, min(at + kSrsNoteViewsMax, ids.length)),
+        ),
+      );
+    }
+    return out;
+  }
+
+  /// [_cardsInfo] 的一块（至多 [kSrsNoteViewsMax] 张卡，所以至多这么多条笔记）。
+  Future<List<Object?>> _cardsInfoChunk(
+    _Ctx s,
+    int today,
+    List<int> ids,
+  ) async {
     final Map<String, SrsCardCacheRow> rows = await _cardRowsByNums(
       s.store,
       ids,
     );
-    final Map<String, SrsNoteView?> notes = await s.store.notes(<String>{
+    // 至多 [kSrsNoteViewsMax] 张卡，笔记也就至多一块视图（[SrsNoteViewChunks.forEachNoteViews]）。
+    final Map<String, SrsNoteView?> notes = <String, SrsNoteView?>{};
+    await s.store.forEachNoteViews(<String>[
       for (final SrsCardCacheRow c in rows.values) c.noteId,
-    });
+    ], notes.addAll);
     final List<Object?> out = <Object?>[];
     for (int k = 0; k < ids.length; k++) {
       final int n = ids[k];
@@ -1602,11 +1702,12 @@ class SrsAnkiConnectHandler {
 
   Map<String, Object?> _apiReflect(Map<String, Object?> p) {
     final Object? scopes = p['scopes'];
-    final Object? actions = p['actions'];
     if (scopes is! List) throw const _AcError('scopes has invalid value');
-    if (actions != null && actions is! List) {
-      throw const _AcError('actions has invalid value');
-    }
+    final List<Object?>? actions = switch (p['actions']) {
+      null => null,
+      final List<Object?> list => list,
+      _ => throw const _AcError('actions has invalid value'),
+    };
     final List<String> scopes2 = <String>[];
     final Map<String, Object?> out = <String, Object?>{'scopes': scopes2};
     if (scopes.contains('actions')) {
@@ -1614,7 +1715,7 @@ class SrsAnkiConnectHandler {
       out['actions'] = actions == null
           ? List<String>.of(supportedActions)
           : <String>[
-              for (final Object? a in actions as List)
+              for (final Object? a in actions)
                 if (a is String && supportedActions.contains(a)) a,
             ];
     }

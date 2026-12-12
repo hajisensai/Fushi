@@ -9,7 +9,6 @@ void main() {
         expect(
           onboardingSampleLanguage(
             dictionarySourceLanguages: <String?>['', null, 'xx', 'de', 'ja'],
-            recommendedPackSelected: true,
           ),
           'de',
         );
@@ -24,25 +23,18 @@ void main() {
       expect(
         onboardingSampleLanguage(
           dictionarySourceLanguages: <String?>['zh-Hant'],
-          recommendedPackSelected: false,
         ),
         'zh',
       );
     });
 
-    test('falls back to Japanese with the recommended pack, else English', () {
+    test('falls back to English', () {
       expect(
-        onboardingSampleLanguage(
-          dictionarySourceLanguages: const <String?>[],
-          recommendedPackSelected: true,
-        ),
-        'ja',
+        onboardingSampleLanguage(dictionarySourceLanguages: const <String?>[]),
+        'en',
       );
       expect(
-        onboardingSampleLanguage(
-          dictionarySourceLanguages: <String?>['xx'],
-          recommendedPackSelected: false,
-        ),
+        onboardingSampleLanguage(dictionarySourceLanguages: <String?>['xx']),
         'en',
       );
     });
@@ -61,10 +53,7 @@ void main() {
           expect(entry.value.trim(), isNotEmpty);
         }
         expect(
-          onboardingSampleSentence(
-            dictionarySourceLanguages: <String?>['ko'],
-            recommendedPackSelected: true,
-          ),
+          onboardingSampleSentence(dictionarySourceLanguages: <String?>['ko']),
           kOnboardingSampleSentences['ko'],
         );
       },

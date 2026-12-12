@@ -1,0 +1,1321 @@
+// The placement policy: the one place that decides what runs where.
+//
+// Pure functions over [SchedWorld] (sched_model.dart). The daemon calls
+// [schedPlace] whenever something changes (a submission, a task ending, a
+// node's health changing) and starts what it returns; `heavy.dart --replay`
+// and [schedEta] drive the same function over simulated time.
+//
+// Rules (docs/specs/2026-11-30-compute-scheduler-redesign.md §3.3):
+//  - Feasibility: node healthy; node in job.nodes (when set); local only if
+//    job.localAllowed, remote only if job.remoteAllowed; platform /
+//    capabilities of the unit; remote node's flutterVersion == job's;
+//    job.prepareKey not in node.cannotPrepare; unit not in job.avoid[node];
+//    on a node with a memBudgetMb, what one batch of the job books there
+//    (SchedJob.memMbOn: what it measured there, else an estimate held to
+//    the budget, so only a measurement can exceed it) within that budget
+//    (its booking there, SchedJob.bookMbOn, is that held to the node's
+//    room, so it never outgrows an empty node: BUG-6031)
+//    -- a job past a node's limit cannot run there at all: it is not queued for it, not counted in its
+//    ETA, and every kind of job is judged by this one rule (2026-12-02: a
+//    full analyze booking 14 GB queued for the 10 GB workers as "remote
+//    slots busy" and waited 72 min); a free slot (analyze: light lane first,
+//    then a regular slot; others: regular slots only; foreignSlots count as
+//    taken); booked (running + foreignBookedMb) + memMb <= budget (less
+//    what a reserving job holds here); a remote node whose worker found the
+//    machine short of memory for a batch of the job (SchedJob.memShortWhy)
+//    takes no batch of that job until its backoff ends -- other jobs still
+//    go there (BUG-5969) -- unavailable for now, never a "cannot": its budget is held to
+//    what the worker could ever admit (sched_model.dart
+//    schedRemoteLimitMb), so a refusal says only that something else holds
+//    the memory now; a unit kept off that way is bounded by the daemon's
+//    kSchedStalledFor -- memory nobody here booked there (a slot someone
+//    else holds) is the worker's to judge by what the machine has available
+//    (worker_proc.sh wp_mem_admit); worktreeExclusive local tasks of the
+//    same worktree never overlap. [schedWaits] says which of these keeps a
+//    job off each node, for its queued line.
+//  - Priority: jobs of a higher class (SchedJob.priority, SchedPriority:
+//    the merge gate's `gate` above everyone's `normal`) are served before
+//    any job of a lower class -- every slot that frees goes to them first;
+//    nothing running is preempted. Fairness applies within a class.
+//  - Fairness: repeatedly pick the job with the fewest running
+//    (non-speculative) batches, then the least pending weight, then the
+//    earliest submission, and give it its best feasible slot. A job no node
+//    can serve right now is skipped, not waited for.
+//  - Best slot: the earliest estimated finish = batch weight x node speed
+//    (+ kSchedColdPrepareMs on a remote slot whose SchedNode.warm[slot] is
+//    not the job's snapshot commit, SchedWorldExtras.jobCommit).
+//    Ties: local node last for remote-allowed test
+//    jobs (keep this machine free for work only it can do), else by name.
+//  - Hold back: a single-unit job does not start on a node when another
+//    eligible node that is busy now would, by the estimates of this
+//    scheduler's own running tasks, free a slot and finish it earlier than
+//    this node would. Only those estimates count: a slot held by someone
+//    else (foreignSlots / foreignLanes here, busySlots on a remote node) or
+//    on a node that is unhealthy / failed the job has no expected end and is
+//    never a reason to wait.
+//  - Batch size (test / itest): distChunkBudgetMs over the job's pending
+//    weight eligible for that node, the node's speed, and the summed speed
+//    of the nodes the job runs on (including this one); units cut like
+//    DistSuiteQueue.take (pinned first, heaviest first, at least one). A
+//    node on trial after a quarantine (SchedNode.trialOnly) gets one unit.
+//    A quarantined node is unhealthy (the daemon folds the quarantine into
+//    its unhealthyWhy), so it takes no batch at all.
+//  - Memory reservation: a job whose next unit was first blocked by this
+//    machine's memory longer than [kSchedReserveAfter] ago
+//    ([schedBlockedSince]), and a gate job the moment this machine's
+//    memory is what keeps it off here ([_Round.memoryBlockedHere]),
+//    reserves its memMb: other jobs may then take local capacity only
+//    within budget - reserved. Reservations hold against the jobs behind
+//    the reserving one ([_Round.holdsAgainst]): a lower class always, the
+//    same class when it does not reserve or reserved later; a lower class's
+//    reservation never holds against a higher one.
+//  - Speculation: when a job has nothing pending and a task of it is
+//    expected ([schedExpectedEndUs]: a straggler far past its estimate
+//    needs as long again) to need more than [kSchedSpeculateMinMs] more, and a feasible
+//    slot elsewhere would finish a copy at least [kSchedSpeculateGainMs]
+//    earlier, and no other job can use that slot, place a copy
+//    (duplicateOf). At most one copy per task; never copies of copies.
+//    Only for jobs whose verdict is a function of their snapshot
+//    ([schedKindSpeculates]): the first copy to finish stands for both.
+
+import '../test_flow/dist_plan.dart'
+    show
+        DistBatch,
+        DistPlatform,
+        DistSpeed,
+        DistSuiteQueue,
+        DistUnit,
+        distChunkBudgetMs;
+import '../test_flow/heavy_budget.dart' show kLightSlotBase;
+import 'sched_model.dart';
+
+/// Whether a job of [kind] may get speculative copies. The first copy to
+/// come to a verdict stands for the units and the other stops, so only
+/// work whose verdict is a function of its snapshot qualifies: analyze and
+/// compile checks. Tests do not -- a suite can pass on one run and fail or
+/// hang on another, and a copy that passes first would hide the original's
+/// red (or the hang, itself a finding) behind a green that also goes into
+/// heavy.dart's result cache. A test batch that overruns ends at its
+/// timeout as an infrastructure failure and is rerun like any other.
+bool schedKindSpeculates(SchedJobKind kind) => switch (kind) {
+  SchedJobKind.analyze || SchedJobKind.build => true,
+  SchedJobKind.test || SchedJobKind.itest || SchedJobKind.other => false,
+};
+
+/// How long a job may be blocked only by local memory before it reserves.
+const Duration kSchedReserveAfter = Duration(minutes: 5);
+
+/// The job's [SchedJob.blockedSinceUs] after a round in which it did not
+/// start: the first round local memory kept it out starts the clock, and
+/// the clock runs on until a batch of the job starts (the daemon clears it
+/// then) -- whatever it waits for meanwhile. A slot that small jobs keep
+/// taking first turns the reason into "all slots busy" for a round; had
+/// that reset the clock (2026-11-30, review of #4694), a steady stream of
+/// small jobs kept a big one from ever reserving. A job whose booking is
+/// more than the whole budget is never blocked by memory: it cannot run
+/// here at all ([schedWaits] SchedWaitKind.cannot) and reserves nothing.
+int? schedBlockedSince({
+  required int? previousUs,
+  required bool memoryBlocked,
+  required int nowUs,
+}) => previousUs ?? (memoryBlocked ? nowUs : null);
+
+/// A task must be expected to run at least this much longer to be copied.
+const int kSchedSpeculateMinMs = 90 * 1000;
+
+/// A copy must be expected to finish at least this much earlier.
+const int kSchedSpeculateGainMs = 60 * 1000;
+
+/// Added to a batch's estimate on a slot not warm with the job's snapshot
+/// (checkout + worker_prepare with unchanged dependencies).
+const int kSchedColdPrepareMs = 20 * 1000;
+
+/// A running task past this many times its estimate is a straggler: its
+/// remaining time is then taken to be as long as it has run so far.
+const double kSchedStragglerFactor = 1.5;
+
+/// When [r] is expected to end, seen at [nowUs], for the decisions that
+/// must not be optimistic (speculation, hold-back): its estimate while it
+/// is within it; [kSchedStragglerFactor] x its estimate while it is a
+/// little over; and once past that, a straggler, now + what it has run so
+/// far (it went that slowly, nothing says it speeds up). [schedEta] keeps
+/// its own optimistic rule (an overdue task ends now) on purpose -- the
+/// two must not share one: 2026-11-30 a 25-suite local batch estimated at
+/// 1-2 min ran 923 s under load while a remote node sat idle, because
+/// speculation took "overdue" to mean "about to end" as the ETA does.
+int schedExpectedEndUs(SchedRunning r, int nowUs) {
+  final int estUs = r.estMs * 1000;
+  final int ran = nowUs - r.startedUs;
+  if (ran <= estUs) return r.startedUs + estUs;
+  final int straggleUs = (estUs * kSchedStragglerFactor).round();
+  if (ran < straggleUs) return r.startedUs + straggleUs;
+  return nowUs + ran;
+}
+
+/// A node's speed factor (wall ms per weight ms, SchedNode.speed) from the
+/// [measured] average of its finished batches, corrected by its batches
+/// running now: one that has already taken longer per weight than
+/// [measured] says (a loaded machine) proves the node is at least that
+/// slow now, without waiting for the batch to end and be recorded.
+double schedLiveSpeed(
+  double measured,
+  Iterable<({int ranMs, int weightMs})> running,
+) {
+  double out = measured;
+  for (final ({int ranMs, int weightMs}) r in running) {
+    if (r.weightMs <= 0) continue;
+    final double now = r.ranMs / r.weightMs;
+    if (now > out) out = now;
+  }
+  return out;
+}
+
+/// Facts the policy needs that are not about one node or one job alone.
+class SchedWorldExtras {
+  const SchedWorldExtras({this.jobCommit = const <String, String>{}});
+
+  /// Job id -> snapshot commit; a slot is warm for the job when
+  /// SchedNode.warm[slot] equals it. Jobs without a snapshot (local only)
+  /// are absent.
+  final Map<String, String> jobCommit;
+}
+
+/// Everything that should start now, in the order to start it.
+List<SchedPlacement> schedPlace(
+  SchedWorld world, {
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) {
+  final _Round round = _Round(world, extras);
+  final List<SchedPlacement> out = <SchedPlacement>[];
+  round.placeFair(out);
+  round.placeSpeculative(out);
+  return out;
+}
+
+/// How long [jobId] is expected to wait before its first batch starts, by
+/// simulating [schedPlace] forward with every running task ending at its
+/// estimate and nothing new arriving; optimistic on purpose (a task already
+/// past its estimate ends now). Null when it can start now or no node can
+/// ever serve it with the current nodes (the daemon says which).
+Duration? schedEta(
+  SchedWorld world,
+  String jobId, {
+  SchedWorldExtras extras = const SchedWorldExtras(),
+}) {
+  SchedJob? target;
+  for (final SchedJob j in world.jobs) {
+    if (j.id == jobId) target = j;
+  }
+  if (target == null || target.pending.isEmpty) return null;
+  final SchedJob job = target;
+  if (job.pending.every(
+    (SchedUnit u) => schedNeverPlaceable(job, u, world.nodes) != null,
+  )) {
+    return null;
+  }
+  SchedWorld w = world;
+  int taskSeq = 0;
+  // Every step either starts something or ends at least one task, and a
+  // task started here ends in a later step, so this bound is generous.
+  for (int step = 0; step < 100000; step++) {
+    final List<SchedPlacement> placed = schedPlace(w, extras: extras);
+    if (placed.any(
+      (SchedPlacement p) => p.job == jobId && p.duplicateOf == null,
+    )) {
+      if (identical(w, world)) return null;
+      return Duration(microseconds: w.nowUs - world.nowUs);
+    }
+    final List<SchedRunning> running = <SchedRunning>[...w.running];
+    final Map<String, SchedJob> jobs = <String, SchedJob>{
+      for (final SchedJob j in w.jobs) j.id: j,
+    };
+    for (final SchedPlacement p in placed) {
+      running.add(
+        SchedRunning(
+          task: '~eta-${taskSeq++}',
+          job: p.job,
+          node: p.node,
+          slot: p.slot,
+          units: p.units,
+          memMb: p.memMb,
+          startedUs: w.nowUs,
+          estMs: p.estMs,
+          light: p.light,
+          worktreeExclusive: p.node == kSchedLocalNode
+              ? jobs[p.job]!.worktreeExclusive
+              : null,
+          duplicateOf: p.duplicateOf,
+        ),
+      );
+      jobs[p.job] = _jobStarted(jobs[p.job]!, p);
+    }
+    if (running.isEmpty) return null;
+    // Optimistic: an overdue task ends now; the next end is the earliest.
+    int nextUs = -1;
+    for (final SchedRunning r in running) {
+      final int end = _endUs(r) < w.nowUs ? w.nowUs : _endUs(r);
+      if (nextUs < 0 || end < nextUs) nextUs = end;
+    }
+    final Set<String> ended = <String>{
+      for (final SchedRunning r in running)
+        if (_endUs(r) <= nextUs) r.task,
+    };
+    // First to finish wins: the copy or original of an ended task stops too.
+    for (final SchedRunning r in running) {
+      if (r.duplicateOf != null && ended.contains(r.duplicateOf)) {
+        ended.add(r.task);
+      }
+    }
+    for (final SchedRunning r in running) {
+      if (r.duplicateOf != null && ended.contains(r.task)) {
+        ended.add(r.duplicateOf!);
+      }
+    }
+    final List<SchedRunning> left = <SchedRunning>[];
+    for (final SchedRunning r in running) {
+      if (!ended.contains(r.task)) {
+        left.add(r);
+        continue;
+      }
+      final SchedJob? j = jobs[r.job];
+      if (j != null) jobs[r.job] = _jobEnded(j, r);
+    }
+    w = SchedWorld(
+      nowUs: nextUs,
+      nodes: w.nodes,
+      jobs: <SchedJob>[for (final SchedJob j in w.jobs) jobs[j.id]!],
+      running: left,
+    );
+  }
+  return null;
+}
+
+/// Why no node can ever run [unit] of [job] with [nodes] as they are (all
+/// healthy or not), or null when one can. The static part of
+/// [schedUnitOutlet].
+String? schedNeverPlaceable(
+  SchedJob job,
+  SchedUnit unit,
+  List<SchedNode> nodes,
+) => _never(job, unit, nodes, avoid: true);
+
+String? _never(
+  SchedJob job,
+  SchedUnit unit,
+  List<SchedNode> nodes, {
+  required bool avoid,
+}) {
+  if (nodes.isEmpty) return '${unit.path}: no nodes';
+  final List<String> why = <String>[];
+  for (final SchedNode n in nodes) {
+    final String? bar =
+        _nodeBar(job, n, now: false) ?? _unitBar(job, unit, n, avoid: avoid);
+    if (bar == null) return null;
+    why.add('${n.name}: $bar');
+  }
+  return '${unit.path}: no node can run it (${why.join('; ')})';
+}
+
+/// Where a pending unit stands: some node may take it now ([open]), none
+/// ever will ([never]), or none may now but one may later ([stalled]:
+/// every node that could is unhealthy, has failed to prepare the job, has
+/// not said its Flutter version yet, or has every slot busy with someone
+/// else's run, SchedNode.busySlots). Slots taken by this
+/// scheduler's own work do not count: a unit waiting for one is open.
+class SchedOutlet {
+  const SchedOutlet.open()
+    : never = null,
+      noNode = false,
+      stalled = null,
+      congested = false;
+  const SchedOutlet.never(String this.never, {required this.noNode})
+    : stalled = null,
+      congested = false;
+  const SchedOutlet.stalled(String this.stalled, {this.congested = false})
+    : never = null,
+      noNode = false;
+
+  /// Why no node can ever run it.
+  final String? never;
+
+  /// With [never]: no configured node has the unit's platform and
+  /// capabilities at all ([schedNoConfiguredNode]) -- a fact of the config,
+  /// not of this job. A node that exists but is barred for this job (not in
+  /// its `--workers`, remote not allowed because no snapshot was made, a
+  /// different Flutter, failed it) leaves this false: the unit is then not
+  /// run, never "left to CI".
+  final bool noNode;
+
+  /// Why no node may run it now although one could later.
+  final String? stalled;
+
+  /// With [stalled]: every node that could run it is healthy and kept from
+  /// it only by other work there -- every slot held by another run, or its
+  /// worker short of memory for this job while other admitted or running
+  /// work held the machine's memory (SchedJob.memShortCongested). That
+  /// work ends and frees it: congestion, which the daemon waits out for
+  /// kSchedCongestedFor, not the kSchedStalledFor a node that is down,
+  /// cannot prepare, or has no room even with nothing else on it gets
+  /// (BUG-5969: three Mac-only suites of a local_gate were handed back NOT
+  /// RUN after 600 s while the Mac was only busy with other gates' work).
+  final bool congested;
+
+  bool get open => never == null && stalled == null;
+}
+
+/// The one judgment of whether [unit] of [job] still has a way out with
+/// [nodes]: the same feasibility [schedPlace] uses (health, the job's
+/// nodes, local / remote allowed, Flutter version, a failed prepare,
+/// platform, capabilities, the job's avoid list, every slot busy with
+/// someone else's run), slots of this scheduler's own work free or not. The
+/// daemon asks it after every change and hands back a never-placeable unit
+/// at once and a stalled one after a bounded wait (sched_daemon.dart
+/// kSchedStalledFor), so no unit queues forever.
+SchedOutlet schedUnitOutlet(
+  SchedJob job,
+  SchedUnit unit,
+  List<SchedNode> nodes,
+) {
+  final String? never = _never(job, unit, nodes, avoid: true);
+  if (never != null) {
+    return SchedOutlet.never(never, noNode: schedNoConfiguredNode(unit, nodes));
+  }
+  final List<String> why = <String>[];
+  bool congested = true;
+  for (final SchedNode n in nodes) {
+    if (_nodeBar(job, n, now: false) != null ||
+        _unitBar(job, unit, n, avoid: true) != null) {
+      continue;
+    }
+    final String? bar = _nodeBar(job, n, now: true);
+    if (bar == null) return const SchedOutlet.open();
+    why.add('${n.name}: $bar');
+    if (!_congestedOnly(job, n)) congested = false;
+  }
+  return SchedOutlet.stalled(
+    '${unit.path}: no node may run it now (${why.join('; ')})',
+    congested: congested && why.isNotEmpty,
+  );
+}
+
+/// Whether what keeps [node] from [job] now is only other work there: a
+/// healthy node, its Flutter known, the job's prepare not failed there,
+/// and every slot held by another run or its worker short of memory for
+/// the job while other work held it (SchedJob.memShortCongested).
+bool _congestedOnly(SchedJob job, SchedNode node) {
+  if (!node.healthy) return false;
+  if (!node.local && node.flutterVersion == null) return false;
+  final String? key = job.prepareKey;
+  if (key != null && node.cannotPrepare.contains(key)) return false;
+  final bool slotsTaken = node.slots > 0 && node.busySlots.length >= node.slots;
+  final bool memHeld =
+      job.memShortWhy.containsKey(node.name) &&
+      job.memShortCongested.contains(node.name);
+  if (job.memShortWhy.containsKey(node.name) && !memHeld) return false;
+  return slotsTaken || memHeld;
+}
+
+/// Whether none of [nodes] (the whole config, healthy or not) could ever
+/// run [unit] by the unit's own needs -- platform and capabilities --
+/// whatever job it belongs to. The one structural judgment: a suite the
+/// config has no node for at all may be left to CI (sched_dist_job.dart,
+/// dist_plan.dart DistNoWorker.forUnit); a node that exists but is
+/// unavailable to this job, or right now, never makes it so.
+bool schedNoConfiguredNode(SchedUnit unit, List<SchedNode> nodes) =>
+    !nodes.any((SchedNode n) => _unitNeedsBar(unit, n) == null);
+
+/// The nodes that may run some pending unit of [job] now, by the same
+/// feasibility [schedPlace] uses (health, the job's nodes, local / remote
+/// allowed, Flutter version, a failed prepare of its prepare key, a unit's
+/// platform / capabilities / avoid list), slots free or not. The daemon
+/// pushes a job's snapshot ahead (prefetch) only to these: a node the
+/// policy would never give the job need not get its snapshot nor have its
+/// slots locked for it.
+Set<String> schedFeasibleNodes(SchedJob job, List<SchedNode> nodes) => <String>{
+  for (final SchedNode n in nodes)
+    if (_nodeBar(job, n, now: true) == null &&
+        job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
+      n.name,
+};
+
+/// The other machines among [nodes] that could run some pending unit of
+/// [job] at all: healthy, their Flutter known and the job's, and nothing
+/// that does not change by itself keeping the job off ([_nodeBar] with
+/// `now: false`: the job's nodes, its memory measured past the node's
+/// budget, no platform / capability for any unit). What runs there now does
+/// not count. heavy.dart splits a whole-app analyze into parts only when one
+/// part has such a machine (sched_daemon.dart `placeable`): without one the
+/// parts all run here, and each resolves nearly the whole app, together far
+/// more than the one whole run (review of #4794).
+Set<String> schedRemoteCandidates(SchedJob job, List<SchedNode> nodes) =>
+    <String>{
+      for (final SchedNode n in nodes)
+        if (!n.local &&
+            n.healthy &&
+            n.flutterVersion != null &&
+            _nodeBar(job, n, now: false) == null &&
+            job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null))
+          n.name,
+    };
+
+/// What keeps a job off a node now ([schedWaits]).
+enum SchedWaitKind {
+  /// The job leaves the node out: not in its nodes, local or remote not
+  /// allowed. Nothing to say about it in a queued line.
+  excluded,
+
+  /// The node can never run the job as things are: past its memory limit,
+  /// another Flutter, no platform / capability for any pending unit, every
+  /// pending unit failed there.
+  cannot,
+
+  /// Not now: unhealthy, a failed prepare, its Flutter not known yet, every
+  /// slot held by someone else's run, its worker found it short of memory.
+  unavailable,
+
+  /// Every slot (and light lane) taken.
+  slots,
+
+  /// A slot is free but the job's booking does not fit next to what runs.
+  memory,
+
+  /// A run of the same worktree is going on this machine.
+  worktree,
+}
+
+/// Why [job] does not start on [node] now ([schedWaits]).
+class SchedNodeWait {
+  const SchedNodeWait(this.node, this.kind, this.why);
+
+  final String node;
+  final SchedWaitKind kind;
+  final String why;
+}
+
+/// Why job [jobId] of [world] does not start on each node now, by the very
+/// rules [schedPlace] applies -- the daemon's queued line and the
+/// reservation clock read it, so what they say cannot drift from what the
+/// policy does (2026-12-02: they had their own copy, which kept telling a
+/// job past every remote node's limit that the "remote slots" were busy).
+/// A node the job could start on this moment is left out (the job then
+/// waits for its turn, or holds back for a faster node). Empty for an
+/// unknown job.
+List<SchedNodeWait> schedWaits(SchedWorld world, String jobId) {
+  final _Round round = _Round(world, const SchedWorldExtras());
+  _JobState? state;
+  for (final _JobState s in round.states) {
+    if (s.job.id == jobId) state = s;
+  }
+  if (state == null) return const <SchedNodeWait>[];
+  final SchedJob job = state.job;
+  final List<SchedNodeWait> out = <SchedNodeWait>[];
+  for (final SchedNode n in world.nodes) {
+    final String? scope = _scopeBar(job, n);
+    if (scope != null) {
+      out.add(SchedNodeWait(n.name, SchedWaitKind.excluded, scope));
+      continue;
+    }
+    final String? never =
+        _nodeBar(job, n, now: false) ??
+        (job.pending.isEmpty ||
+                job.pending.any((SchedUnit u) => _unitBar(job, u, n) == null)
+            ? null
+            : _unitBar(job, job.pending.first, n));
+    if (never != null) {
+      out.add(SchedNodeWait(n.name, SchedWaitKind.cannot, never));
+      continue;
+    }
+    final String? now = _nodeBar(job, n, now: true);
+    if (now != null) {
+      out.add(SchedNodeWait(n.name, SchedWaitKind.unavailable, now));
+      continue;
+    }
+    final ({SchedWaitKind kind, String why})? slot = _slotBar(
+      job,
+      n,
+      round.runs,
+      round.reservedOn(n, state),
+    );
+    if (slot != null) out.add(SchedNodeWait(n.name, slot.kind, slot.why));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Feasibility.
+
+bool _splits(SchedJobKind kind) =>
+    kind == SchedJobKind.test || kind == SchedJobKind.itest;
+
+int _endUs(SchedRunning r) => r.startedUs + r.estMs * 1000;
+
+/// Why [node] cannot take any unit of [job]; [now] adds the conditions that
+/// may change by themselves (health, a failed prepare, an unprobed Flutter).
+String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
+  final String? scope = _scopeBar(job, node);
+  if (scope != null) return scope;
+  if (now && !node.healthy) {
+    return 'unhealthy${node.unhealthyWhy == null ? '' : ': ${node.unhealthyWhy}'}';
+  }
+  if (!node.local) {
+    final String? v = node.flutterVersion;
+    if (v == null) {
+      if (now) return 'Flutter version unknown';
+    } else if (v != job.flutterVersion) {
+      return 'Flutter $v, job needs ${job.flutterVersion}';
+    }
+  }
+  final String? limit = _memoryLimitBar(job, node);
+  if (limit != null) return limit;
+  final String? key = job.prepareKey;
+  if (now && key != null && node.cannotPrepare.contains(key)) {
+    return 'cannot prepare $key';
+  }
+  if (now && node.slots > 0 && node.busySlots.length >= node.slots) {
+    return 'every slot busy with another run';
+  }
+  final String? short = job.memShortWhy[node.name];
+  if (now && short != null) return 'short of memory: $short';
+  final bool lanes = job.light && node.local && node.lightSlots > 0;
+  if (node.slots <= 0 && !lanes) return 'no slots';
+  return null;
+}
+
+/// Why [job] leaves [node] out by its own scope (its nodes, local / remote
+/// allowed).
+String? _scopeBar(SchedJob job, SchedNode node) {
+  final Set<String>? only = job.nodes;
+  if (only != null && !only.contains(node.name)) return 'not in job nodes';
+  if (node.local && !job.localAllowed) return 'local not allowed';
+  if (!node.local && !job.remoteAllowed) {
+    return job.remoteWhy ?? 'remote not allowed';
+  }
+  return null;
+}
+
+/// Why [node] cannot run any batch of [job] by memory: one batch books more
+/// there ([SchedJob.memMbOn]) than the node's whole budget, its limit (a
+/// remote node's: schedRemoteLimitMb, its share of the RAM held to the RAM
+/// less what the machine keeps free, the most its worker could ever
+/// admit). Null when it fits or the node's RAM is unknown. The one
+/// structural feasibility rule by memory, for every kind of job and every
+/// node, this machine included; what a worker finds short at run time
+/// (SchedJob.memShortWhy) only makes the node unavailable to that job for
+/// a while.
+String? _memoryLimitBar(SchedJob job, SchedNode node) {
+  final int? budget = node.memBudgetMb;
+  if (budget == null) return null;
+  final int need = job.memMbOn(node);
+  if (need <= budget) return null;
+  return 'its limit $budget MB < the $need MB this needs';
+}
+
+/// Why [node] lacks what [unit] itself needs (platform, capabilities).
+String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
+  final Set<DistPlatform>? ps = unit.platforms;
+  if (ps != null && !ps.contains(node.platform)) {
+    return 'platform ${node.platform.name}';
+  }
+  if (!node.capabilities.containsAll(unit.capabilities)) {
+    return 'missing ${unit.capabilities.difference(node.capabilities).join(',')}';
+  }
+  return null;
+}
+
+/// Why [node] cannot take [unit] of [job] at all.
+String? _unitBar(
+  SchedJob job,
+  SchedUnit unit,
+  SchedNode node, {
+  bool avoid = true,
+}) {
+  final String? needs = _unitNeedsBar(unit, node);
+  if (needs != null) return needs;
+  if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
+    return 'avoided (failed it there)';
+  }
+  return null;
+}
+
+/// A task occupying a slot: running now or placed earlier in this round.
+class _Run {
+  _Run({
+    required this.job,
+    required this.node,
+    required this.slot,
+    required this.light,
+    required this.memMb,
+    required this.endUs,
+    required this.worktreeExclusive,
+  });
+
+  final String job;
+  final String node;
+  final int slot;
+  final bool light;
+  final int memMb;
+  final int endUs;
+  final SchedWorktree? worktreeExclusive;
+}
+
+/// A free slot a job may take.
+typedef _Slot = ({int slot, bool light});
+
+/// Why [job] gets no slot on [node] given [runs] (keeping [reservedMb] of
+/// its memory for others), or null when [_slotFor] has one: a
+/// worktree-exclusive run of the same worktree is on this machine, the
+/// booking does not fit next to what runs there, or every slot is taken.
+/// A job past the node's limit never gets here ([_memoryLimitBar]); what it
+/// books is held to the node's room ([SchedJob.bookMbOn]), so with nothing
+/// else booked there it always fits and a memory wait here is only ever
+/// for other work to end (BUG-6031).
+({SchedWaitKind kind, String why})? _slotBar(
+  SchedJob job,
+  SchedNode node,
+  List<_Run> runs,
+  int reservedMb,
+) {
+  final Set<int> regular = <int>{};
+  final Set<int> lanes = <int>{};
+  int booked = 0;
+  for (final _Run r in runs) {
+    if (r.node == node.name) {
+      (r.light ? lanes : regular).add(r.slot);
+      booked += r.memMb;
+    }
+  }
+  final SchedWorktree? wx = job.worktreeExclusive;
+  if (node.local && wx != null) {
+    for (final _Run r in runs) {
+      if (r.node == node.name && r.worktreeExclusive == wx) {
+        return (
+          kind: SchedWaitKind.worktree,
+          why: 'this worktree already has a run going',
+        );
+      }
+    }
+  }
+  final bool lane =
+      job.light &&
+      node.local &&
+      <int>[
+        for (int i = 0; i < node.lightSlots; i++) kLightSlotBase + i,
+      ].any((int l) => !lanes.contains(l) && !node.foreignLanes.contains(l));
+  final Set<int> busy = node.busySlots;
+  final int free =
+      node.slots -
+      node.foreignSlots -
+      regular.length -
+      busy.where((int i) => !regular.contains(i)).length;
+  if (!lane && free <= 0) {
+    return (kind: SchedWaitKind.slots, why: 'all ${node.slots} slots busy');
+  }
+  final int? budget = node.memRoomOrBudgetMb;
+  final int need = job.bookMbOn(node);
+  if (budget != null &&
+      !schedBudgetFits(
+        node,
+        bookedMb: booked,
+        needMb: need,
+        reservedMb: reservedMb,
+      )) {
+    final int taken = booked + node.foreignBookedMb;
+    return (
+      kind: SchedWaitKind.memory,
+      why:
+          '$taken/$budget MB booked, needs $need MB'
+          '${reservedMb > 0 ? ' ($reservedMb MB held for a job ahead of it)' : ''}',
+    );
+  }
+  return null;
+}
+
+/// Whether a batch booking [needMb] fits [node]'s budget next to the
+/// [bookedMb] this scheduler's tasks book there, what others booked there
+/// ([SchedNode.foreignBookedMb]) and [reservedMb] held for a job waiting
+/// longer. A node without a budget (RAM unknown) always fits. The one
+/// budget rule: the policy's slot choice and the daemon's last check before
+/// starting a local task (sched_daemon.dart _fitsBudget) both ask this.
+/// Slots someone else holds on a remote node carry memory nobody here
+/// booked: the node's worker admits by what the machine really has
+/// (worker_proc.sh wp_mem_admit). A remote node's budget here is held to
+/// its room (SchedNode.memRoomOrBudgetMb): what its worker admits with no
+/// fushi work there, which already counts this scheduler's own work there
+/// as free, so the bookings of that work are summed against it.
+bool schedBudgetFits(
+  SchedNode node, {
+  required int bookedMb,
+  required int needMb,
+  int reservedMb = 0,
+}) {
+  final int? budget = node.memRoomOrBudgetMb;
+  return budget == null ||
+      bookedMb + node.foreignBookedMb + needMb <= budget - reservedMb;
+}
+
+/// The slot [job] would take on [node] given [runs], or null when
+/// [_slotBar] says why none.
+_Slot? _slotFor(
+  SchedJob job,
+  SchedNode node,
+  List<_Run> runs,
+  int reservedMb,
+  String? commit,
+) {
+  if (_slotBar(job, node, runs, reservedMb) != null) return null;
+  final Set<int> regular = <int>{};
+  final Set<int> lanes = <int>{};
+  for (final _Run r in runs) {
+    if (r.node == node.name) (r.light ? lanes : regular).add(r.slot);
+  }
+  if (job.light && node.local) {
+    for (int i = 0; i < node.lightSlots; i++) {
+      final int lane = kLightSlotBase + i;
+      if (!lanes.contains(lane) && !node.foreignLanes.contains(lane)) {
+        return (slot: lane, light: true);
+      }
+    }
+  }
+  final Set<int> busy = node.busySlots;
+  int? first;
+  for (int i = 0; i < node.slots; i++) {
+    if (regular.contains(i) || busy.contains(i)) continue;
+    if (!node.local && commit != null && node.warm[i] == commit) {
+      return (slot: i, light: false);
+    }
+    first ??= i;
+  }
+  return first == null ? null : (slot: first, light: false);
+}
+
+/// Wall ms of [weightMs] on [slot] of [node], cold prepare included.
+int _estMs(int weightMs, SchedNode node, int slot, String? commit) {
+  final int cold = !node.local && (commit == null || node.warm[slot] != commit)
+      ? kSchedColdPrepareMs
+      : 0;
+  return (weightMs * node.speed).round() + cold;
+}
+
+int _weightOf(List<SchedUnit> units) =>
+    units.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);
+
+/// A measured [DistSpeed] of exactly [factor] (SchedNode.speed is already
+/// the measured average, so the probe cap does not apply).
+DistSpeed _speedOf(double factor) =>
+    DistSpeed(prior: factor)
+      ..record(wallMs: (factor * 1000000).round(), weightMs: 1000000);
+
+/// The next batch of [job] for [node] out of [eligible] (not empty):
+/// dist_plan's guided self-scheduling budget and DistSuiteQueue's cut.
+List<SchedUnit> _cut(
+  SchedJob job,
+  List<SchedUnit> eligible,
+  SchedNode node,
+  double otherSpeedSum,
+) {
+  if (!_splits(job.kind)) return <SchedUnit>[eligible.first];
+  // A node on trial after a quarantine gets one unit, the units only some
+  // nodes may run last: what it holds if it fails again is one suite that
+  // another node can take.
+  if (node.trialOnly) {
+    return <SchedUnit>[
+      eligible.firstWhere(
+        (SchedUnit u) => !u.pinned,
+        orElse: () => eligible.first,
+      ),
+    ];
+  }
+  // No more heavy suites than the batch's ceiling there holds
+  // (schedMemHeavyMost): the rest wait for the next batches.
+  final int heavyMost = schedMemHeavyMost(_batchCeilingMb(job, node));
+  final List<SchedUnit> pool = _heavyHeld(eligible, heavyMost);
+  final int budget = distChunkBudgetMs(
+    remainingEligibleMs: _weightOf(eligible),
+    speed: _speedOf(node.speed),
+    liveSpeedSum: otherSpeedSum + 1 / node.speed,
+  );
+  final Map<DistUnit, SchedUnit> back = Map<DistUnit, SchedUnit>.identity();
+  for (final SchedUnit u in pool) {
+    back[DistUnit(
+          path: u.path,
+          weightMs: u.weightMs,
+          capabilities: u.pinned ? const <String>{'pinned'} : const <String>{},
+        )] =
+        u;
+  }
+  final DistBatch batch = DistSuiteQueue(
+    back.keys,
+  ).take(eligible: (DistUnit _) => true, budgetMs: budget)!;
+  final List<SchedUnit> units = <SchedUnit>[
+    for (final DistUnit d in batch.units) back[d]!,
+  ];
+  final int? most = job.memShortUnits[node.name];
+  if (most == null) return units;
+  // Its worker refused a bigger batch of this job for memory: what fits,
+  // the units only some nodes may run first (SchedJob.memShortUnits).
+  return _heavyHeld(<SchedUnit>[
+    ...pool.where((SchedUnit u) => u.pinned),
+    ...units.where((SchedUnit u) => !u.pinned),
+  ], heavyMost).take(most).toList();
+}
+
+/// The ceiling a batch of [job] runs under on [node]: the kind's, held to
+/// the node's budget (sched_model.dart schedRemoteCapMb, whose limit the
+/// budget is; this machine: its budget too).
+int _batchCeilingMb(SchedJob job, SchedNode node) {
+  final int? budget = node.memBudgetMb;
+  return budget != null && budget < job.capMb ? budget : job.capMb;
+}
+
+/// [units] in order, without the [SchedUnit.memHeavy] ones past the first
+/// [most].
+List<SchedUnit> _heavyHeld(List<SchedUnit> units, int most) {
+  int heavy = 0;
+  return <SchedUnit>[
+    for (final SchedUnit u in units)
+      if (!u.memHeavy || ++heavy <= most) u,
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// One placement round.
+
+class _JobState {
+  _JobState(this.job)
+    : pending = <SchedUnit>[...job.pending],
+      batches = job.running - job.runningSpeculative,
+      reserving = false;
+
+  final SchedJob job;
+  final List<SchedUnit> pending;
+
+  /// Non-speculative batches running, this round's included.
+  int batches;
+
+  /// 1 / speed of each node slot running a non-speculative batch of it.
+  double speedSum = 0;
+
+  /// Holds back [SchedJob.memMb] of this machine for itself.
+  bool reserving;
+
+  int get pendingMs => _weightOf(pending);
+}
+
+class _Choice {
+  _Choice({
+    required this.node,
+    required this.slot,
+    required this.units,
+    required this.estMs,
+    required this.score,
+  });
+
+  final SchedNode node;
+  final _Slot slot;
+  final List<SchedUnit> units;
+  final int estMs;
+
+  /// Wall ms per weight ms of the batch: comparable across nodes whose
+  /// batches are cut to different sizes.
+  final double score;
+}
+
+class _Round {
+  _Round(this.world, this.extras)
+    : runs = <_Run>[
+        for (final SchedRunning r in world.running)
+          _Run(
+            job: r.job,
+            node: r.node,
+            slot: r.slot,
+            light: r.light,
+            memMb: r.memMb,
+            endUs: schedExpectedEndUs(r, world.nowUs),
+            worktreeExclusive: r.worktreeExclusive,
+          ),
+      ],
+      states = <_JobState>[for (final SchedJob j in world.jobs) _JobState(j)] {
+    final Map<String, double> speedOf = <String, double>{
+      for (final SchedNode n in world.nodes) n.name: n.speed,
+    };
+    final Map<String, _JobState> byId = <String, _JobState>{
+      for (final _JobState s in states) s.job.id: s,
+    };
+    for (final SchedRunning r in world.running) {
+      final _JobState? s = byId[r.job];
+      final double? sp = speedOf[r.node];
+      if (s != null && sp != null && r.duplicateOf == null) {
+        s.speedSum += 1 / sp;
+      }
+    }
+    final int after = kSchedReserveAfter.inMicroseconds;
+    for (final _JobState s in states) {
+      if (s.pending.isEmpty) continue;
+      final int? since = s.job.blockedSinceUs;
+      s.reserving = switch (s.job.priority) {
+        SchedPriority.gate => memoryBlockedHere(s),
+        SchedPriority.normal => since != null && world.nowUs - since > after,
+      };
+    }
+  }
+
+  /// Whether this machine's memory, and nothing else, keeps [s] off it now:
+  /// it may run here, a unit of it is eligible, a slot is free, and what
+  /// is booked leaves no room for one batch of it (no reservation counted:
+  /// what really runs). A gate job reserves on that alone; a normal one
+  /// only once the daemon's clock ([schedBlockedSince]) has run past
+  /// [kSchedReserveAfter].
+  bool memoryBlockedHere(_JobState s) {
+    for (final SchedNode n in world.nodes) {
+      if (!n.local) continue;
+      if (_nodeBar(s.job, n, now: true) != null) return false;
+      if (eligibleOn(s, n).isEmpty) return false;
+      return _slotBar(s.job, n, runs, 0)?.kind == SchedWaitKind.memory;
+    }
+    return false;
+  }
+
+  final SchedWorld world;
+  final SchedWorldExtras extras;
+  final List<_Run> runs;
+  final List<_JobState> states;
+
+  /// Memory [s] must leave free on this machine ([local]): what the
+  /// reserving jobs that hold against it ([holdsAgainst]) hold. A job past
+  /// this machine's limit holds nothing: it can never run here.
+  int reservedFor(_JobState s, SchedNode local) {
+    int sum = 0;
+    for (final _JobState r in states) {
+      if (!r.reserving || identical(r, s)) continue;
+      if (_memoryLimitBar(r.job, local) != null) continue;
+      if (!holdsAgainst(r, s)) continue;
+      sum += r.job.bookMbOn(local);
+    }
+    return sum;
+  }
+
+  /// Whether reserving [r]'s memory is kept free from [s]: [r] is of a
+  /// higher class; or of the same one and [s] does not reserve, or reserved
+  /// after it (gate: submitted later -- gates go in their order of arrival;
+  /// normal: blocked later, [SchedJob.blockedSinceUs]). Never from a job of
+  /// a higher class: the gate is not held off by an ordinary job's claim.
+  static bool holdsAgainst(_JobState r, _JobState s) {
+    final int byClass = r.job.priority.index.compareTo(s.job.priority.index);
+    if (byClass != 0) return byClass > 0;
+    if (!s.reserving) return true;
+    return _reservedBefore(r.job, s.job);
+  }
+
+  static bool _reservedBefore(SchedJob a, SchedJob b) {
+    final int c = switch (a.priority) {
+      SchedPriority.gate => a.submittedUs.compareTo(b.submittedUs),
+      SchedPriority.normal => a.blockedSinceUs!.compareTo(b.blockedSinceUs!),
+    };
+    return c != 0 ? c < 0 : a.id.compareTo(b.id) < 0;
+  }
+
+  int reservedOn(SchedNode node, _JobState s) =>
+      node.local ? reservedFor(s, node) : 0;
+
+  List<SchedUnit> eligibleOn(_JobState s, SchedNode node) => <SchedUnit>[
+    for (final SchedUnit u in s.pending)
+      if (_unitBar(s.job, u, node) == null) u,
+  ];
+
+  /// The best slot for [s]'s next batch right now, or null.
+  _Choice? best(_JobState s) {
+    final String? commit = extras.jobCommit[s.job.id];
+    final bool localLast = s.job.remoteAllowed && _splits(s.job.kind);
+    _Choice? top;
+    for (final SchedNode n in world.nodes) {
+      if (_nodeBar(s.job, n, now: true) != null) continue;
+      final List<SchedUnit> eligible = eligibleOn(s, n);
+      if (eligible.isEmpty) continue;
+      final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
+      if (slot == null) continue;
+      final List<SchedUnit> units = _cut(s.job, eligible, n, s.speedSum);
+      final int weight = _weightOf(units);
+      final int est = _estMs(weight, n, slot.slot, commit);
+      final _Choice c = _Choice(
+        node: n,
+        slot: slot,
+        units: units,
+        estMs: est,
+        score: weight > 0 ? est / weight : est.toDouble(),
+      );
+      if (top == null || _better(c, top, localLast)) top = c;
+    }
+    return top;
+  }
+
+  static bool _better(_Choice a, _Choice b, bool localLast) {
+    final double eps = 1e-9 * (a.score.abs() + b.score.abs() + 1);
+    if ((a.score - b.score).abs() > eps) return a.score < b.score;
+    if (localLast && a.node.local != b.node.local) return !a.node.local;
+    final int byName = a.node.name.compareTo(b.node.name);
+    return byName != 0 ? byName < 0 : a.slot.slot < b.slot.slot;
+  }
+
+  /// Hold back: [s] is a single unit, and a node busy now with this
+  /// scheduler's own tasks would, by their estimates, free a slot and
+  /// finish it before [c] would. [runs] holds only those tasks (and this
+  /// round's placements); what others hold (SchedNode.foreignSlots,
+  /// SchedNode.busySlots) stays taken in [_slotFor] whatever ends, so it is
+  /// never waited for.
+  bool holdBack(_JobState s, _Choice c) {
+    if (s.pending.length != 1 || s.job.running > 0 || s.batches > 0) {
+      return false;
+    }
+    final SchedUnit unit = s.pending.single;
+    final String? commit = extras.jobCommit[s.job.id];
+    final int hereUs = world.nowUs + c.estMs * 1000;
+    for (final SchedNode m in world.nodes) {
+      if (identical(m, c.node)) continue;
+      if (_nodeBar(s.job, m, now: true) != null) continue;
+      if (_unitBar(s.job, unit, m) != null) continue;
+      final int reserved = reservedOn(m, s);
+      if (_slotFor(s.job, m, runs, reserved, commit) != null) continue;
+      // Busy: let its tasks end one by one in estimate order.
+      final List<_Run> left = <_Run>[...runs];
+      final List<_Run> mine = <_Run>[
+        for (final _Run r in runs)
+          if (r.node == m.name) r,
+      ]..sort((_Run a, _Run b) => a.endUs.compareTo(b.endUs));
+      for (final _Run r in mine) {
+        left.remove(r);
+        final _Slot? slot = _slotFor(s.job, m, left, reserved, commit);
+        if (slot == null) continue;
+        final int freeUs = r.endUs < world.nowUs ? world.nowUs : r.endUs;
+        final int thereUs =
+            freeUs + _estMs(unit.weightMs, m, slot.slot, commit) * 1000;
+        if (thereUs < hereUs) return true;
+        break;
+      }
+    }
+    return false;
+  }
+
+  void placeFair(List<SchedPlacement> out) {
+    final Set<_JobState> skipped = Set<_JobState>.identity();
+    while (true) {
+      final List<_JobState> open = <_JobState>[
+        for (final _JobState s in states)
+          if (s.pending.isNotEmpty && !skipped.contains(s)) s,
+      ];
+      if (open.isEmpty) return;
+      open.sort(_fairOrder);
+      final _JobState s = open.first;
+      final _Choice? c = best(s);
+      if (c == null || holdBack(s, c)) {
+        skipped.add(s);
+        continue;
+      }
+      out.add(start(s, c, null));
+      for (final SchedUnit u in c.units) {
+        s.pending.remove(u);
+      }
+      s.batches++;
+      s.speedSum += 1 / c.node.speed;
+      s.reserving = false;
+    }
+  }
+
+  /// Class first ([SchedPriority], higher first), then fairness within it.
+  static int _fairOrder(_JobState a, _JobState b) {
+    int c = b.job.priority.index.compareTo(a.job.priority.index);
+    if (c != 0) return c;
+    c = a.batches.compareTo(b.batches);
+    if (c != 0) return c;
+    c = a.pendingMs.compareTo(b.pendingMs);
+    if (c != 0) return c;
+    c = a.job.submittedUs.compareTo(b.job.submittedUs);
+    return c != 0 ? c : a.job.id.compareTo(b.job.id);
+  }
+
+  SchedPlacement start(_JobState s, _Choice c, String? duplicateOf) {
+    final int mem = s.job.bookMbOn(c.node);
+    runs.add(
+      _Run(
+        job: s.job.id,
+        node: c.node.name,
+        slot: c.slot.slot,
+        light: c.slot.light,
+        memMb: mem,
+        endUs: world.nowUs + c.estMs * 1000,
+        worktreeExclusive: c.node.local ? s.job.worktreeExclusive : null,
+      ),
+    );
+    return SchedPlacement(
+      job: s.job.id,
+      node: c.node.name,
+      slot: c.slot.slot,
+      units: <int>[for (final SchedUnit u in c.units) u.id],
+      memMb: mem,
+      estMs: c.estMs,
+      light: c.slot.light,
+      duplicateOf: duplicateOf,
+    );
+  }
+
+  /// Whether a job other than [s] that still has pending work could start
+  /// on [node] now.
+  bool wantedByOthers(_JobState s, SchedNode node) {
+    for (final _JobState o in states) {
+      if (identical(o, s) || o.pending.isEmpty) continue;
+      if (_nodeBar(o.job, node, now: true) != null) continue;
+      if (eligibleOn(o, node).isEmpty) continue;
+      final String? commit = extras.jobCommit[o.job.id];
+      if (_slotFor(o.job, node, runs, reservedOn(node, o), commit) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void placeSpeculative(List<SchedPlacement> out) {
+    final Map<String, _JobState> byId = <String, _JobState>{
+      for (final _JobState s in states) s.job.id: s,
+    };
+    final Map<String, SchedNode> nodeOf = <String, SchedNode>{
+      for (final SchedNode n in world.nodes) n.name: n,
+    };
+    final Set<String> copied = <String>{
+      for (final SchedRunning r in world.running)
+        if (r.duplicateOf != null) r.duplicateOf!,
+    };
+    final List<SchedRunning> tails =
+        <SchedRunning>[
+          for (final SchedRunning r in world.running)
+            if (r.duplicateOf == null &&
+                !copied.contains(r.task) &&
+                (byId[r.job]?.pending.isEmpty ?? false) &&
+                schedKindSpeculates(byId[r.job]!.job.kind) &&
+                nodeOf.containsKey(r.node) &&
+                schedExpectedEndUs(r, world.nowUs) - world.nowUs >
+                    kSchedSpeculateMinMs * 1000)
+              r,
+        ]..sort(
+          (SchedRunning a, SchedRunning b) => schedExpectedEndUs(
+            b,
+            world.nowUs,
+          ).compareTo(schedExpectedEndUs(a, world.nowUs)),
+        );
+    for (final SchedRunning r in tails) {
+      final _JobState s = byId[r.job]!;
+      final Map<int, SchedUnit> known = <int, SchedUnit>{
+        for (final SchedUnit u in s.job.runningUnits) u.id: u,
+      };
+      if (!r.units.every(known.containsKey)) continue;
+      final List<SchedUnit> units = <SchedUnit>[
+        for (final int id in r.units) known[id]!,
+      ];
+      final int weight = _weightOf(units);
+      final String? commit = extras.jobCommit[s.job.id];
+      _Choice? top;
+      for (final SchedNode n in world.nodes) {
+        if (n.name == r.node) continue;
+        // A copy is a whole batch: never the trial of a quarantined node.
+        if (n.trialOnly) continue;
+        if (_nodeBar(s.job, n, now: true) != null) continue;
+        if (units.any((SchedUnit u) => _unitBar(s.job, u, n) != null)) {
+          continue;
+        }
+        final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
+        if (slot == null) continue;
+        final int est = _estMs(weight, n, slot.slot, commit);
+        if (world.nowUs + est * 1000 >
+            schedExpectedEndUs(r, world.nowUs) - kSchedSpeculateGainMs * 1000) {
+          continue;
+        }
+        if (wantedByOthers(s, n)) continue;
+        final _Choice c = _Choice(
+          node: n,
+          slot: slot,
+          units: units,
+          estMs: est,
+          score: est.toDouble(),
+        );
+        if (top == null || _better(c, top, false)) top = c;
+      }
+      if (top != null) out.add(start(s, top, r.task));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// schedEta's bookkeeping.
+
+SchedJob _jobWith(
+  SchedJob j, {
+  required List<SchedUnit> pending,
+  required int running,
+  required int runningSpeculative,
+  required List<SchedUnit> runningUnits,
+}) => SchedJob(
+  id: j.id,
+  session: j.session,
+  kind: j.kind,
+  submittedUs: j.submittedUs,
+  pending: pending,
+  running: running,
+  runningSpeculative: runningSpeculative,
+  localAllowed: j.localAllowed,
+  remoteAllowed: j.remoteAllowed,
+  remoteWhy: j.remoteWhy,
+  nodes: j.nodes,
+  avoid: j.avoid,
+  memMb: j.memMb,
+  capMb: j.capMb,
+  memMeasured: j.memMeasured,
+  memScope: j.memScope,
+  light: j.light,
+  worktreeExclusive: j.worktreeExclusive,
+  flutterVersion: j.flutterVersion,
+  prepareKey: j.prepareKey,
+  blockedSinceUs: j.blockedSinceUs,
+  runningUnits: runningUnits,
+  memShortWhy: j.memShortWhy,
+  memShortUnits: j.memShortUnits,
+  memShortCongested: j.memShortCongested,
+  priority: j.priority,
+);
+
+SchedJob _jobStarted(SchedJob j, SchedPlacement p) {
+  final Set<int> ids = p.units.toSet();
+  final bool dup = p.duplicateOf != null;
+  return _jobWith(
+    j,
+    pending: dup
+        ? j.pending
+        : <SchedUnit>[
+            for (final SchedUnit u in j.pending)
+              if (!ids.contains(u.id)) u,
+          ],
+    running: j.running + 1,
+    runningSpeculative: j.runningSpeculative + (dup ? 1 : 0),
+    runningUnits: dup
+        ? j.runningUnits
+        : <SchedUnit>[
+            ...j.runningUnits,
+            for (final SchedUnit u in j.pending)
+              if (ids.contains(u.id)) u,
+          ],
+  );
+}
+
+SchedJob _jobEnded(SchedJob j, SchedRunning r) {
+  final Set<int> ids = r.units.toSet();
+  final bool dup = r.duplicateOf != null;
+  return _jobWith(
+    j,
+    pending: j.pending,
+    running: j.running > 0 ? j.running - 1 : 0,
+    runningSpeculative: dup && j.runningSpeculative > 0
+        ? j.runningSpeculative - 1
+        : j.runningSpeculative,
+    runningUnits: <SchedUnit>[
+      for (final SchedUnit u in j.runningUnits)
+        if (!ids.contains(u.id)) u,
+    ],
+  );
+}

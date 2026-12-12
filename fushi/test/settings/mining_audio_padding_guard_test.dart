@@ -10,6 +10,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show ImmersionMiningRequest;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/prefs_access.dart';
 
 /// 制卡句子音频头/尾 padding 设置（对齐 asbplayer 的 audio padding）守卫。
 ///
@@ -162,8 +163,8 @@ void main() {
         'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
       ).readAsStringSync();
       expect(src, contains('padSentenceRange('));
-      expect(src, contains('headPadMs: appModel.miningAudioHeadPadMs'));
-      expect(src, contains('tailPadMs: appModel.miningAudioTailPadMs'));
+      expect(src, readsPrefs('miningAudioHeadPadMs', prefix: 'headPadMs: '));
+      expect(src, readsPrefs('miningAudioTailPadMs', prefix: 'tailPadMs: '));
       expect(
         src,
         contains('controller.cueStreamOwning(cue)'),
@@ -191,10 +192,12 @@ void main() {
         reason: '锚点 = 未 pad 的合并区间起点，经同一 A/V 逆变换',
       );
       // BUG-3319：无区间时锚在当前播放位置（播放器轴），不再落 0 抽片头黑帧。
+      // b227b01e0e 起「无字幕时间」的句子音频（untimed）先行：锚在查词那一刻的位置。
       expect(
         src.replaceAll(RegExp(r'\s+'), ' '),
         contains(
-          'stillFrameAtMs: mergedRange == null ? (controller.positionMs ?? 0)',
+          'stillFrameAtMs: untimed != null ? untimed.lookupPositionMs '
+          ': mergedRange == null ? (controller.positionMs ?? 0)',
         ),
         reason: '无 cue 无草稿时封面锚点 = 当前播放位置',
       );
@@ -260,22 +263,13 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
       ).readAsStringSync();
-      expect(src, contains('headPadMs: appModel.miningAudioHeadPadMs'));
-      expect(src, contains('tailPadMs: appModel.miningAudioTailPadMs'));
+      expect(src, readsPrefs('miningAudioHeadPadMs', prefix: 'headPadMs: '));
+      expect(src, readsPrefs('miningAudioTailPadMs', prefix: 'tailPadMs: '));
     });
 
-    test('Anki 设置页：两个滑块行 + 搜索条目，上限与偏好 clamp 共用 kMiningPadMaxMs', () {
-      final String page = File(
-        'lib/src/pages/implementations/anki_settings_page.dart',
-      ).readAsStringSync();
-      expect(page, contains("id: 'card_creation.anki.mining_audio_head_pad'"));
-      expect(page, contains("id: 'card_creation.anki.mining_audio_tail_pad'"));
-      expect(page, contains('value: appModel.miningAudioHeadPadMs'));
-      expect(page, contains('onChanged: appModel.setMiningAudioHeadPadMs'));
-      expect(page, contains('value: appModel.miningAudioTailPadMs'));
-      expect(page, contains('onChanged: appModel.setMiningAudioTailPadMs'));
-      expect(page, contains('max: kMiningPadMaxMs.toDouble()'));
-
+    // 「卡片媒体」页整页是 schema（拍板项 design-card-media-panel-to-schema）：两行只在
+    // settings_schema_card_creation.dart 声明一次，渲染 / 搜索 / ctl 都从那里派生。
+    test('卡片媒体页：两个 schema 滑条行，上限与偏好 clamp 共用 kMiningPadMaxMs', () {
       final String schema = File(
         'lib/src/settings/settings_schema_card_creation.dart',
       ).readAsStringSync();
@@ -287,6 +281,11 @@ void main() {
         schema,
         contains("id: 'card_creation.anki.mining_audio_tail_pad'"),
       );
+      expect(schema, readsPrefs('miningAudioHeadPadMs'));
+      expect(schema, readsPrefs('setMiningAudioHeadPadMs'));
+      expect(schema, readsPrefs('miningAudioTailPadMs'));
+      expect(schema, readsPrefs('setMiningAudioTailPadMs'));
+      expect(schema, contains('max: kMiningPadMaxMs.toDouble()'));
 
       final String prefs = File(
         'lib/src/models/preferences_repository.dart',

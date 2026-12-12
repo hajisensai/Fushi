@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 
 /// 插件执行失败（插件自己抛的异常 / 宿主找不到插件 / 网络失败），消息原样来自 JS。
@@ -36,21 +37,43 @@ const String lnReaderHostHtml =
     '<meta http-equiv="Content-Security-Policy" content="$lnReaderHostCsp">'
     '</head><body></body></html>';
 
+/// 插件页背后没有用户：任何离开宿主页的请求都不放（[webViewMayEscape] 的 never 档）。
+const WebViewEscapePermission lnReaderEscapePermission =
+    WebViewEscapePermission.never;
+
 /// 宿主 WebView 的导航判据（BUG-5636）：宿主页（`initialData`）加载完之前放行（那就是它自己），
-/// 之后的一切导航——插件 `location = …` / `form.submit()` / `window.open` / iframe——都取消：插件
-/// 网络只许经取数桥，也不许把宿主页换成一份没有 CSP、却仍挂着桥的文档。
+/// 之后的一切导航——插件 `location = …` / `form.submit()` / iframe——按 [lnReaderEscapePermission]
+/// 判，一律取消：插件网络只许经取数桥，也不许把宿主页换成一份没有 CSP、却仍挂着桥的文档。
+///
+/// Windows fork 的 `shouldOverrideUrlLoading` 由 CDP `Fetch.requestPaused`（resourceType
+/// Document、request 阶段）驱动，脚本发起的顶层导航与表单提交都是 Document 请求，取消即
+/// `Fetch.failRequest`（`in_app_webview.cpp`）；BUG-117 说的「点击不触发」是 NavigationStarting
+/// 路径，与此无关。
 NavigationActionPolicy lnReaderHostNavigationPolicy({
   required bool hostDocumentLoaded,
-}) => hostDocumentLoaded
-    ? NavigationActionPolicy.CANCEL
-    : NavigationActionPolicy.ALLOW;
+  required bool? hasGesture,
+}) {
+  if (!hostDocumentLoaded) return NavigationActionPolicy.ALLOW;
+  return webViewMayEscape(
+        permission: lnReaderEscapePermission,
+        activation: webViewPlatformActivation(
+          hasGesture: hasGesture,
+          request: WebViewEscapeRequest.navigation,
+        ),
+      )
+      ? NavigationActionPolicy.ALLOW
+      : NavigationActionPolicy.CANCEL;
+}
 
 /// 装载插件所需的源码与持久化存储快照。
 typedef LnReaderPluginSource = ({String code, Map<String, Object?> storage});
 
-/// LNReader 插件的执行面。调用方只和这个接口打交道，生产实现是
-/// [WebViewLnReaderRuntime]；测试注入假实现。
-abstract interface class LnReaderRuntime {
+/// LNReader 插件执行面对外的部分：装载 / 详情 / 正文 / 地址 / XHTML / 生命周期。
+///
+/// 取目录（[LnReaderRuntime.popular] / [LnReaderRuntime.search]）不在这里，只经
+/// `LnReaderSourceSession`；`LnReaderManager.runtime` 对外就是这个窄类型（架构重构
+/// M3，审计 ops-reimplements-catalog）。
+abstract interface class LnReaderHostRuntime {
   /// 确保插件已装载（运行时重建后会自动重新装载），返回插件自报的元数据。
   Future<LnReaderPluginInfo> ensureLoaded(
     String pluginId,
@@ -59,19 +82,6 @@ abstract interface class LnReaderRuntime {
 
   /// 卸载 / 更新插件后调用：下次 [ensureLoaded] 重新读源码。
   Future<void> forget(String pluginId);
-
-  Future<List<LnReaderNovelItem>> popular(
-    String pluginId, {
-    required int page,
-    required bool latest,
-    Map<String, Object?>? filters,
-  });
-
-  Future<List<LnReaderNovelItem>> search(
-    String pluginId, {
-    required String query,
-    required int page,
-  });
 
   /// 作品详情。多页目录（`totalPages > 1` 且插件有 `parsePage`）已合并成完整
   /// 章节表。
@@ -95,6 +105,23 @@ abstract interface class LnReaderRuntime {
   });
 
   Future<void> dispose();
+}
+
+/// LNReader 插件的完整执行面：[LnReaderHostRuntime] 加上取目录。生产实现是
+/// [WebViewLnReaderRuntime]；测试注入假实现。
+abstract interface class LnReaderRuntime implements LnReaderHostRuntime {
+  Future<List<LnReaderNovelItem>> popular(
+    String pluginId, {
+    required int page,
+    required bool latest,
+    Map<String, Object?>? filters,
+  });
+
+  Future<List<LnReaderNovelItem>> search(
+    String pluginId, {
+    required String query,
+    required int page,
+  });
 }
 
 /// 「哪些插件装在当前这一代宿主里」的账本（审查 B2）。
@@ -252,11 +279,13 @@ class WebViewLnReaderRuntime implements LnReaderRuntime {
         useShouldOverrideUrlLoading: true,
       ),
       shouldOverrideUrlLoading:
-          (InAppWebViewController _, NavigationAction _) async =>
+          (InAppWebViewController _, NavigationAction action) async =>
               lnReaderHostNavigationPolicy(
                 hostDocumentLoaded: hostDocumentLoaded,
+                hasGesture: action.hasGesture,
               ),
-      // 插件 window.open 不开任何窗口（[declineWebViewNewWindow]，BUG-5639）。
+      // 插件 window.open 不开任何窗口（[lnReaderEscapePermission]；不开窗的应答只经
+      // [declineWebViewNewWindow]，BUG-5963）。
       onCreateWindow: (InAppWebViewController c, CreateWindowAction a) =>
           declineWebViewNewWindow(c, a),
       onWebViewCreated: (InAppWebViewController controller) {

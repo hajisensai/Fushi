@@ -33,8 +33,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 /// 与后台任务面板、来源摘要行共用的 run 状态文案。
 String videoSourceScrapeRunStatusLabel(String status) => switch (status) {
@@ -84,7 +87,8 @@ class _VideoSourceScrapeRunDetailDialog extends StatefulWidget {
 }
 
 class _VideoSourceScrapeRunDetailDialogState
-    extends State<_VideoSourceScrapeRunDetailDialog> {
+    extends State<_VideoSourceScrapeRunDetailDialog>
+    with StateResourceScope<_VideoSourceScrapeRunDetailDialog> {
   late final SourceScrapeReport? _report = decodeSourceScrapeReport(
     widget.run.summaryJson,
   );
@@ -99,17 +103,15 @@ class _VideoSourceScrapeRunDetailDialogState
   @override
   void initState() {
     super.initState();
-    widget.controller?.addListener(_taskChanged);
+    final VideoSourceScrapeTaskController? controller = widget.controller;
+    listenTo(
+      controller == null ? null : EngineListenable(controller),
+      _taskChanged,
+    );
   }
 
   void _taskChanged() {
     if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    widget.controller?.removeListener(_taskChanged);
-    super.dispose();
   }
 
   bool get _canBindManually =>
@@ -189,7 +191,7 @@ class _VideoSourceScrapeRunDetailDialogState
                         children: <Widget>[
                           const FushiIcon(FushiIcons.error, size: 20),
                           const SizedBox(width: 10),
-                          Expanded(child: SelectableText(error)),
+                          Expanded(child: FushiSelectableText(error)),
                         ],
                       ),
                     ),
@@ -279,7 +281,7 @@ class _VideoSourceScrapeRunDetailDialogState
           ),
           if (lastError != null && lastError.isNotEmpty) ...<Widget>[
             const SizedBox(height: 6),
-            SelectableText(
+            FushiSelectableText(
               lastError,
               style: type.bodySmall.copyWith(color: onCard),
             ),
@@ -335,7 +337,7 @@ class _VideoSourceScrapeRunDetailDialogState
                   ],
                 ),
                 const SizedBox(height: 4),
-                SelectableText(
+                FushiSelectableText(
                   issue.path == null
                       ? describeVideoScrapeIssueMessage(issue.message)
                       : '${describeVideoScrapeIssueMessage(issue.message)}\n${issue.path}',
@@ -838,7 +840,7 @@ class _ManualBindingDialogState extends State<_ManualBindingDialog> {
                       children: <Widget>[
                         const FushiIcon(FushiIcons.error, size: 20),
                         const SizedBox(width: 10),
-                        Expanded(child: SelectableText(error)),
+                        Expanded(child: FushiSelectableText(error)),
                       ],
                     ),
                   ),

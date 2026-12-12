@@ -6,7 +6,8 @@
 // （[DialogWorkbenchAction.emphasized]）。
 //
 // 只管菜单构建（顺序、层级、外观主次）；各入口点下去走的仍是原来的流程，回调由
-// 书架页传进来。合集详情页的成员卡复用同一份书卡菜单（BUG-2969），所以两边一致。
+// 书架页传进来。合集详情页的成员卡复用同一份书卡菜单（BUG-2969），顶替书卡的有声书卡
+// 也由同一张登记表派生（[BookMenuAction]，BUG-5827），所以几处一致。
 //
 // 独立成 part 而非单独的库：它要用 [DialogWorkbenchAction]（media_item_dialog_page
 // 在 lib/ 的 import 大环里），单独成库会让大环多一个文件
@@ -16,12 +17,18 @@ part of '../reader_fushi_history_page.dart';
 /// 按「导入在上、制作紧随」排好的有声工作台入口；回调为 null 的入口不出现。
 ///
 /// * [importAudiobook]：小说「导入有声书」（按正文匹配字幕的导入对话框）；
+/// * [reimportAudiobook]：有声书卡 / 字幕书卡「重新导入」（音频 + 字幕两半；书已有有声书
+///   时它占「导入」位，BUG-5827；独立字幕书卡同样进工作台，拍板 pr4881c）；
+/// * [removeAudiobook]：有声书卡「移除有声书」（只删有声书、保留书，拍板 pr4880b），
+///   排在「重新导入」之后，同为工作台级、中性色；
 /// * [makeAudiobook]：小说「制作有声书」（TTS 有声书工作室）；
 /// * [importMangaAudio]：漫画「导入漫画有声」（选成品清单登记，与工作台里
 ///   「导入漫画有声」步骤同一个函数）；
 /// * [openMangaWorkbench]：有声漫画工作台，[mangaWorkbenchStatus] 是它的进度副行。
 List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   VoidCallback? importAudiobook,
+  VoidCallback? reimportAudiobook,
+  VoidCallback? removeAudiobook,
   VoidCallback? makeAudiobook,
   VoidCallback? importMangaAudio,
   VoidCallback? openMangaWorkbench,
@@ -49,6 +56,12 @@ List<DialogWorkbenchAction> bookCardAudioWorkbenchActions({
   // 导入在上（主入口）。
   if (importAudiobook != null) {
     add(t.audiobook_import, FushiIcons.audiobook, importAudiobook);
+  }
+  if (reimportAudiobook != null) {
+    add(t.srt_book_reimport, FushiIcons.audiobook, reimportAudiobook);
+  }
+  if (removeAudiobook != null) {
+    add(t.audiobook_card_remove, FushiIcons.delete, removeAudiobook);
   }
   if (importMangaAudio != null) {
     add(t.manga_audio_import, FushiIcons.importFile, importMangaAudio);

@@ -70,6 +70,7 @@ final List<String> _keys = <String>[
   SrsFieldKeys.deckPosition,
   SrsFieldKeys.deckAutoplay,
   SrsFieldKeys.deckReplayQuestion,
+  SrsFieldKeys.deckTtsFill,
   SrsFieldKeys.deckRwkvQueue,
   SrsFieldKeys.deckNewOrder,
   SrsFieldKeys.deckReviewOrder,

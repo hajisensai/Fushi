@@ -4,6 +4,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -216,7 +217,8 @@ class FushiSearchBar extends StatefulWidget {
   State<FushiSearchBar> createState() => _FushiSearchBarState();
 }
 
-class _FushiSearchBarState extends State<FushiSearchBar> {
+class _FushiSearchBarState extends State<FushiSearchBar>
+    with StateResourceScope<FushiSearchBar> {
   TextEditingController? _ownedController;
   FocusNode? _ownedFocusNode;
   late FushiSearchQueryDriver _driver;
@@ -232,7 +234,7 @@ class _FushiSearchBarState extends State<FushiSearchBar> {
   void initState() {
     super.initState();
     _driver = _createDriver();
-    _focusNode.addListener(_onFocus);
+    listenTo(_focusNode, _onFocus, slot: #focus);
   }
 
   FushiSearchQueryDriver _createDriver() => FushiSearchQueryDriver(
@@ -251,15 +253,15 @@ class _FushiSearchBarState extends State<FushiSearchBar> {
       _driver.debounce = widget.debounce;
     }
     if (oldWidget.focusNode != widget.focusNode) {
-      (oldWidget.focusNode ?? _ownedFocusNode)?.removeListener(_onFocus);
-      _focusNode.addListener(_onFocus);
+      listenTo(_focusNode, _onFocus, slot: #focus);
     }
   }
 
   @override
   void dispose() {
     _driver.dispose();
-    _focusNode.removeListener(_onFocus);
+    // 先摘焦点监听，再释放自有对象。
+    releaseResources();
     _ownedController?.dispose();
     _ownedFocusNode?.dispose();
     super.dispose();
@@ -468,7 +470,6 @@ Future<String?> showFushiSearchView({
   }
   final String? result = await navigator.push<String>(
     _FushiSearchViewRoute(
-      motionEnabled: fushiMotionEnabled(context),
       appleFade: isGlassDesign(context)
           ? context.fushiMotion.effectsDefault
           : null,
@@ -527,18 +528,17 @@ class _FushiSearchViewConfig {
   final FushiSearchViewMode mode;
 }
 
+/// MD3 搜索视图从搜索栏展开到全屏的时长（M3 规范的 SearchView 展开节奏）。
+const Duration _kSearchViewOpenDuration = Duration(milliseconds: 500);
+
 class _FushiSearchViewRoute extends PopupRoute<String> {
   _FushiSearchViewRoute({
     required this.capturedThemes,
     required this.config,
     required this.anchorRect,
     required this.barrierLabel,
-    required this.motionEnabled,
     required this.appleFade,
   });
-
-  /// 打开时的动效资格（墨水屏 / 系统减弱动效 → false，路由瞬开瞬关）。
-  final bool motionEnabled;
 
   /// Apple 设计系统的淡入淡出弹簧（effects，临界阻尼）；null = MD3 容器变换。
   final FushiSpringSpec? appleFade;
@@ -557,16 +557,16 @@ class _FushiSearchViewRoute extends PopupRoute<String> {
   Color? get barrierColor => null;
 
   @override
-  Duration get transitionDuration {
-    if (!motionEnabled) return Duration.zero;
-    return appleFade?.duration ?? const Duration(milliseconds: 500);
-  }
+  Duration get transitionDuration => fushiRouteMotionDuration(
+    this,
+    appleFade?.duration ?? _kSearchViewOpenDuration,
+  );
 
   @override
-  Duration get reverseTransitionDuration {
-    if (!motionEnabled) return Duration.zero;
-    return appleFade?.duration ?? FushiMotion.longReverse;
-  }
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    appleFade?.duration ?? FushiMotion.longReverse,
+  );
 
   @override
   Widget buildPage(

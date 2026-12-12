@@ -9,12 +9,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_picker.dart';
 import 'package:fushi/src/focus/webview_key_bridge.dart'
     show hostOwnsWebViewHoverLookup;
@@ -43,6 +44,7 @@ import 'package:fushi/src/web_browser/tab_view/web_browser_downloader.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_incognito_profile.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_load_errors.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_new_window_policy.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_popup_notice.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_scripts.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_page_settings.dart';
 import 'package:fushi/src/web_browser/tab_view/web_browser_permissions.dart';
@@ -56,6 +58,7 @@ import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 import 'package:fushi/src/webview/web_payload_limits.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 /// 一个标签页的网页视图：持有该标签页的 `InAppWebView` 与控制器生命周期，把页面
 /// 状态全部写进 [WebBrowserTab]（进度、地址、标题、图标、前进后退、失败、全屏）。
@@ -99,6 +102,7 @@ class WebBrowserTabView extends ConsumerStatefulWidget {
 }
 
 class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
+    with StateResourceScope<WebBrowserTabView>
     implements SrsCardLookupSurface, PopupBodyWebViewProvider {
   late final WebViewDeathGuard _deathGuard = WebViewDeathGuard(
     surface: 'web-browser-tab',
@@ -174,7 +178,9 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   WebBrowserTab get _tab => widget.tab;
 
   /// initState 里取一次：dispose 期间不能再经 ref 往上查（Riverpod 禁止）。
-  late final PreferencesRepository _prefs = ref.read(appProvider).prefsRepo;
+  late final PreferencesRepository _prefs = ref.read(
+    preferencesRepositoryProvider,
+  );
   bool get _mobile =>
       _platform == TargetPlatform.android || _platform == TargetPlatform.iOS;
 
@@ -212,8 +218,8 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         ),
       );
     }
-    _tab.addListener(_onTabChanged);
-    _prefs.addListener(_onPrefsChanged);
+    listenTo(_tab, _onTabChanged);
+    listenTo(_prefs, _onPrefsChanged);
     if (WebBrowserTabView.debugWebViewBuilder == null) {
       _settings = _buildSettings();
       if (_mobile) {
@@ -273,8 +279,8 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   @override
   void dispose() {
     _closed = true;
-    _tab.removeListener(_onTabChanged);
-    _prefs.removeListener(_onPrefsChanged);
+    // 监听在摘控制器（会 notify 标签页）之前撤掉。
+    releaseResources();
     _lookup?.unregister(this);
     _recorder?.flush();
     // 插件的前后台 / 关闭回调只由标签控制器（WebBrowserTabsController）发：视图被
@@ -318,7 +324,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   bool _readFullscreenTakeover() {
     try {
       return webBrowserFullscreenTakeover(_prefs);
-    } on Object {
+    } on Exception {
       return kWebBrowserFullscreenTakeoverDefault;
     }
   }
@@ -331,7 +337,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
   bool _readForceDark() {
     try {
       return webBrowserForceDark(_prefs);
-    } on Object {
+    } on Exception {
       return false;
     }
   }
@@ -342,9 +348,10 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       sharedCookiesEnabled: !_tab.incognito,
       incognito: _tab.incognito,
       supportMultipleWindows: true,
-      // BUG-5637：iOS / macOS 不上报手势，交 WebKit 自己的弹窗拦截。
+      // BUG-5637：iOS / macOS 不上报手势，交 WebKit 自己的弹窗拦截（[webBrowserNewWindowVerdict]
+      // 把那两端的新窗口算作已确认手势的前提）。
       javaScriptCanOpenWindowsAutomatically:
-          webBrowserJavaScriptOpensWindowsAutomatically(_platform),
+          webViewJavaScriptCanOpenWindowsAutomatically(_platform),
       useOnDownloadStart: true,
       disableLongPressContextMenuOnLinks: true,
       allowsLinkPreview: false,
@@ -783,25 +790,50 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         : WebBrowserSiteSettings(
             _prefs,
           ).decision(origin, WebBrowserSitePermission.popups);
-    // BUG-5637：没记住时只开用户手势发起的新窗口（弹窗拦截）。不开时经 [declineWebViewNewWindow]
-    // 应答（BUG-5639：false 在 Android 以外会把地址载进当前标签页）。
-    if (!webBrowserAllowsNewWindow(
+    // BUG-5637：没记住时只开用户手势发起的新窗口（弹窗拦截）。不开时经
+    // [declineWebViewNewWindow] 应答（BUG-5963：false 在 Android 以外会把地址载进当前标签页）。
+    switch (webBrowserNewWindowVerdict(
       decision: decision,
       hasGesture: action.hasGesture,
       platform: _platform,
     )) {
-      return declineWebViewNewWindow(controller, action);
+      case WebBrowserNewWindowVerdict.open:
+        break;
+      case WebBrowserNewWindowVerdict.decline:
+        return declineWebViewNewWindow(controller, action);
+      case WebBrowserNewWindowVerdict.declineAndNotify:
+        _notifyPopupBlocked(origin, _popupTarget(action.request.url));
+        return declineWebViewNewWindow(controller, action);
     }
-    final WebUri? raw = action.request.url;
     widget.host.openTab(
-      raw == null || raw.toString().isEmpty || raw.toString() == 'about:blank'
-          ? null
-          : Uri.tryParse(raw.toString()),
+      _popupTarget(action.request.url),
       openerId: _tab.id,
       windowId: action.windowId,
       incognito: _tab.incognito,
     );
     return true;
+  }
+
+  /// 新窗口请求的目标地址；空白页（脚本先开空窗再写内容）为 null。
+  Uri? _popupTarget(WebUri? raw) {
+    final String text = raw?.toString() ?? '';
+    if (text.isEmpty || text == 'about:blank') return null;
+    return Uri.tryParse(text);
+  }
+
+  /// 默认档下被弹窗拦截拦下的新窗口：提示并给「允许并打开」（在新标签页打开被拦的地址）。
+  void _notifyPopupBlocked(String? origin, Uri? target) {
+    if (!mounted) return;
+    showWebBrowserPopupBlockedNotice(
+      context: context,
+      prefs: _prefs,
+      origin: origin,
+      target: target,
+      open: (Uri url) {
+        if (!mounted) return;
+        widget.host.openTab(url, openerId: _tab.id, incognito: _tab.incognito);
+      },
+    );
   }
 
   String? _originOf(Uri? url) => url == null ? null : webBrowserOriginOf(url);
@@ -963,21 +995,19 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       ocrAvailable: ocr,
     );
     if (items.isEmpty) return;
-    final RenderBox? overlay =
-        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
-    if (overlay == null) return;
-    final Offset at =
+    // 没有指针坐标（键盘 / 手柄唤出）时锚在网页视图（或本页）中央；窗口坐标到菜单
+    // 路由 Overlay 的换算由 showFushiContextMenu 做。
+    final RenderObject? fallbackBox = _webViewBox ?? context.findRenderObject();
+    final Offset? at =
         globalPosition ??
-        (_webViewBox?.localToGlobal(_webViewBox!.size.center(Offset.zero)) ??
-            overlay.size.center(Offset.zero));
-    final Offset local = overlay.globalToLocal(at);
+        (fallbackBox is RenderBox && fallbackBox.hasSize
+            ? fallbackBox.localToGlobal(fallbackBox.size.center(Offset.zero))
+            : null);
+    if (at == null) return;
     final WebBrowserContextMenuItem? picked =
-        await showFushiMenu<WebBrowserContextMenuItem>(
+        await showFushiContextMenu<WebBrowserContextMenuItem>(
           context: context,
-          position: RelativeRect.fromRect(
-            Rect.fromLTWH(local.dx, local.dy, 0, 0),
-            Offset.zero & overlay.size,
-          ),
+          globalPosition: at,
           items: <PopupMenuEntry<WebBrowserContextMenuItem>>[
             for (final WebBrowserContextMenuItem item in items)
               FushiPopupMenuItem<WebBrowserContextMenuItem>(
@@ -1114,7 +1144,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
         bytes,
         language: _prefs.screenOcrLanguage,
       );
-    } on Object catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebBrowserTabView.ocr', error, stack);
       FushiToast.show(
         msg: t.floating_ball_ocr_failed,

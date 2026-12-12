@@ -1,12 +1,13 @@
-// BUG-5639：`onCreateWindow` 不开窗时没有平台无关的字面答案——`false` 在 Android 以外把地址载进
+// tests-for-changes: fushi/lib/**
+// BUG-5963：`onCreateWindow` 不开窗时没有平台无关的字面答案——`false` 在 Android 以外把地址载进
 // 打开方自己，`true` 在 Windows 上把打开方的 `window.open` 挂到它销毁为止。凡不开窗的应答都必须经
 // [declineWebViewNewWindow]；只有真用 `windowId` 建窗口 WebView 的处理器可以答 `true`。
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
+import '../helpers/source_corpus.dart';
 
 /// 处理器体里允许出现 `return true` 的文件：它们在同一处理器里用 `windowId` 建窗口 WebView。
 const Set<String> _windowCreatingHandlers = <String>{
@@ -73,12 +74,12 @@ void main() {
   test('fushi/lib 里每个 onCreateWindow 处理器：不开窗只经 declineWebViewNewWindow', () {
     final List<String> offenders = <String>[];
     int handlers = 0;
-    for (final FileSystemEntity e in Directory(
+    for (final SourceFile e in dartSourcesUnder(
       'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String rel = e.path.replaceAll(r'\', '/');
-      final String source = e.readAsStringSync();
+      generated: GeneratedSources.include,
+    )) {
+      final String rel = e.path;
+      final String source = e.text;
       final List<(int, int)> spans = <(int, int)>[
         for (final Match m in RegExp(r'onCreateWindow:').allMatches(source))
           (m.start, m.end),

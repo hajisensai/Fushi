@@ -1,7 +1,9 @@
 import 'package:fushi_cli/fushi_cli.dart' show isHttpUrl;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_formats.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show AudiobookStorage, orderAudiobookFiles;
 import 'package:fushi_engine/media/media_extensions.dart'
-    show isAudioOnlyMediaPath;
+    show isAudioOnlyMediaPath, kPlaylistManifestExtensions, kVideoExtensions;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show blurayDiscRootForFile;
 import 'package:fushi_engine/utils/archive/archive_volumes.dart'
@@ -34,33 +36,23 @@ const Set<String> kDragBookExtensions = <String>{
 /// 字幕扩展名（不带点，小写）= 有声书字幕唯一真相源 [kAudiobookSubtitleExtensions]。
 const Set<String> kDragSubtitleExtensions = kAudiobookSubtitleExtensions;
 
-/// 视频扩展名（不带点，小写）。镜像 [kVideoExtensions]（media_extensions.dart
-/// 共享真相源，文件夹扫描 / 刮削同用一份），守卫测试钉死两者同步——否则拖入
-/// .mts/.vob/.rmvb 等容器格式的视频会被分到 unknown，识别不出（TODO-558 / BUG-326）。
-const Set<String> kDragVideoExtensions = <String>{
-  'mp4',
-  'mkv',
-  'avi',
-  'mov',
-  'webm',
-  'm4v',
-  'ts',
-  'm2ts',
-  'mts',
-  'flv',
-  'wmv',
-  'mpg',
-  'mpeg',
-  'ogv',
-  'rmvb',
-  'rm',
-  'vob',
-};
+/// 引擎带点扩展名表的不带点视图（拖放分类按不带点的小写扩展名比）。
+Set<String> _withoutDot(Iterable<String> dotted) => Set<String>.unmodifiable(
+  <String>{for (final String ext in dotted) ext.replaceFirst('.', '')},
+);
 
-/// 播放列表扩展名（不带点，小写）。扩展 M3U（m3u8/m3u）= 多集视频清单，语义不同于
+/// 视频扩展名（不带点，小写）= 引擎 [kVideoExtensions] 的不带点视图（文件夹扫描 / 刮削
+/// 同用那一份，这里不另抄，BUG-5659）——拖入 .mts/.vob/.rmvb 等容器格式的视频不会被分到
+/// unknown（TODO-558 / BUG-326）。
+final Set<String> kDragVideoExtensions = _withoutDot(kVideoExtensions);
+
+/// 播放列表扩展名（不带点，小写）= 引擎 [kPlaylistManifestExtensions] 的不带点视图
+/// （来源扫描认清单用同一份，BUG-5659）。扩展 M3U（m3u8/m3u）= 多集视频清单，语义不同于
 /// 单个视频文件：拖入后走 [parseM3u8] 解析成 playlist VideoBook（多集 + 各集进度），
 /// 不能当单视频导入。故单列一类，与 [kDragVideoExtensions] 区分。
-const Set<String> kDragPlaylistExtensions = <String>{'m3u8', 'm3u'};
+final Set<String> kDragPlaylistExtensions = _withoutDot(
+  kPlaylistManifestExtensions,
+);
 
 /// 词典包扩展名（不带点，小写）。= 词典管理页文件选择器实际能导入的格式
 /// （Yomitan/Migaku/mdict/dsl 的 zip + 裸 .dsl/.mdx），见 DictionaryImportManager
@@ -170,26 +162,12 @@ Set<String> dragImageArchiveProbeExtensionsFor({required bool preferManga}) =>
 /// Superseded by the supported set above; RAR/CBR/CB7 no longer enter here.
 const Set<String> kDragUnsupportedMangaExtensions = <String>{};
 
-/// 音频扩展名（不带点，小写）。镜像 AudiobookStorage.audioExtensions（守卫测试钉死同步）：
-/// 这是**有声书素材**的口径（书架挂书卡、`.mp4` 也算）。「是不是纯音频、要不要交给音乐
-/// 库」不看本表，看 [DroppedFiles.pureAudios]（[isAudioOnlyMediaPath]，范围更宽：有声书
-/// 播放器 just_audio 在 Android 上解不了的 ape / dsf / tta / wv / mka 也算纯音频）。
-const Set<String> kDragAudioExtensions = <String>{
-  'mp3',
-  'm4a',
-  'm4b',
-  'aac',
-  'ogg',
-  'opus',
-  'flac',
-  'wav',
-  'wma',
-  'ac3',
-  'eac3',
-  'aiff',
-  'aif',
-  'mp4',
-};
+/// 音频扩展名（不带点，小写）= [AudiobookStorage.audioExtensionsNoDot]（有声书素材的唯一
+/// 真相源，不另抄，BUG-5659）：这是**有声书素材**的口径（书架挂书卡、`.mp4` 也算）。
+/// 「是不是纯音频、要不要交给音乐库」不看本表，看 [DroppedFiles.pureAudios]
+/// （[isAudioOnlyMediaPath]，范围更宽：有声书播放器 just_audio 在 Android 上解不了的
+/// ape / dsf / tta / wv / mka 也算纯音频）。
+final Set<String> kDragAudioExtensions = AudiobookStorage.audioExtensionsNoDot;
 
 /// BT 种子扩展名（不带点，小写）。拖入后走下载中心「添加任务」对话框
 /// （`ManualDownloadTaskDialog`）预填种子——与该对话框「选 .torrent 文件」按钮
@@ -245,6 +223,10 @@ class DroppedFiles {
   final List<String> books;
   final List<String> videos;
   final List<String> subtitles;
+
+  /// 拖入的音频，已按播放顺序排好（[orderAudiobookFiles]）：拖放给出的是系统的
+  /// 拖拽顺序（Windows 资源管理器里是选中顺序、以按住的那个文件打头），不是名字
+  /// 顺序；有声书导入把这份列表的下标当 `audioFileIndex`（BUG-6018）。
   final List<String> audios;
   final List<String> playlists;
   final List<String> dictionaries;
@@ -505,7 +487,7 @@ DroppedFiles classifyDroppedFiles(
     books: books,
     videos: videos,
     subtitles: subtitles,
-    audios: audios,
+    audios: orderAudiobookFiles(audios),
     playlists: playlists,
     dictionaries: dictionaries,
     urls: urls,

@@ -27,9 +27,56 @@ class TtsRenderVoice {
   final Map<String, Object?> identity;
 }
 
+/// 一个声音预设能不能用来制作：制作流程（[resolveTtsRenderVoice]）、制作台的「开始」
+/// 与操作目录（`tts.studio.*`）同一个判据。
+class TtsVoiceCheck {
+  const TtsVoiceCheck({
+    required this.preset,
+    required this.descriptor,
+    required this.problems,
+  });
+
+  final TtsVoicePreset preset;
+
+  /// 引擎描述符；预设指着已不在的引擎时为 null。
+  final TtsProviderDescriptor? descriptor;
+
+  /// 预设缺的 / 非法的参数 key（[TtsProviderDescriptor.validate]）。
+  final List<String> problems;
+
+  /// 不能用的原因：`voice_unavailable`（引擎不在 / 本平台不可用）/
+  /// `voice_incomplete`（配置不完整）；能用时为 null。
+  String? get failureCode {
+    final TtsProviderDescriptor? d = descriptor;
+    if (d == null || !d.isAvailable) return 'voice_unavailable';
+    if (problems.isNotEmpty) return 'voice_incomplete';
+    return null;
+  }
+
+  bool get usable => failureCode == null;
+
+  /// 走在线服务（可能按量计费）。
+  bool get online => descriptor?.category == TtsProviderCategory.online;
+}
+
+/// 查一个声音预设（制作侧描述符：注册表里的引擎 + 声音包）。
+TtsVoiceCheck ttsVoiceCheck(TtsServices tts, TtsVoicePreset preset) {
+  final TtsProviderDescriptor? descriptor = tts.productionDescriptor(
+    preset.providerId,
+  );
+  return TtsVoiceCheck(
+    preset: preset,
+    descriptor: descriptor,
+    problems: descriptor == null
+        ? const <String>[]
+        : descriptor.validate(preset),
+  );
+}
+
 /// 按 id 解析声音预设：缺失 / 引擎不可用 / 配置不完整分别抛 `voice_missing` /
-/// `voice_unavailable` / `voice_incomplete`（[TtsRenderFailure]）。[presets] 是制作侧
-/// 可选的全部声音（`ttsProductionPresets`：声音预设 + 声音包虚拟预设）。
+/// `voice_unavailable` / `voice_incomplete`（[TtsRenderFailure]，判据见
+/// [TtsVoiceCheck]）。[presets] 是制作侧可选的全部声音（`ttsProductionPresets`：
+/// 声音预设 + 声音包虚拟预设）。
 TtsRenderVoice resolveTtsRenderVoice(
   TtsServices tts,
   String presetId, {
@@ -40,15 +87,9 @@ TtsRenderVoice resolveTtsRenderVoice(
     if (candidate.id == presetId) preset = candidate;
   }
   if (preset == null) throw const TtsRenderFailure('voice_missing');
-  final TtsProviderDescriptor? descriptor = tts.productionDescriptor(
-    preset.providerId,
-  );
-  if (descriptor == null || !descriptor.isAvailable) {
-    throw const TtsRenderFailure('voice_unavailable');
-  }
-  if (descriptor.validate(preset).isNotEmpty) {
-    throw const TtsRenderFailure('voice_incomplete');
-  }
+  final TtsVoiceCheck check = ttsVoiceCheck(tts, preset);
+  if (check.failureCode case final String code) throw TtsRenderFailure(code);
+  final TtsProviderDescriptor descriptor = check.descriptor!;
   return TtsRenderVoice(
     preset: preset,
     descriptor: descriptor,

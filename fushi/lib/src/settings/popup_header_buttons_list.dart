@@ -1,0 +1,651 @@
+import 'dart:async';
+
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:material_ui/material_ui.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:fushi/src/utils/components/fushi_dropdown.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/srs/srs_mining_choices.dart';
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiDeck, AnkiNoteType, AnkiSettings, MiningRequestOverrides;
+import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
+
+/// 设置 → 制卡 → 查词弹窗按钮（拍板台 b1JDe8McbS）：词条头上每颗按钮一行，整块可拖动
+/// 排序（鼠标按下即拖、触屏长按拖），每行一个「在弹窗中显示」开关，外加「上移 / 下移」
+/// 两颗可聚焦按钮与同名无障碍动作（手柄 / 键盘抓不住拖拽把手），与导航模块排序同一套。
+///
+/// 额外的制卡按钮（制卡方案）也是这里的行：点行编辑，行尾可删；列表末尾「添加制卡按钮」。
+/// 方案只记它和字段映射不一样的项，落卡时作为单次请求的覆盖项随 fields map 走。
+///
+/// 依赖收窄成偏好仓库 + 两个回调（由设置 schema 注入），不收 `SettingsContext`、不读
+/// Riverpod：`SettingsContext` 持有 AppModel，收它会让本文件进 AppModel 的 import 环
+/// （import_cycle_guard_test）。
+class PopupHeaderButtonsList extends StatefulWidget {
+  const PopupHeaderButtonsList({
+    required this.prefs,
+    required this.onChanged,
+    required this.loadSchemeTarget,
+    super.key,
+  });
+
+  /// 排布读写的偏好仓库（[PreferencesRepository.popupHeaderButtons]）。
+  final PreferencesRepository prefs;
+
+  /// 排布落库后通知宿主重建（设置页的 `SettingsContext.refresh`）。
+  final VoidCallback onChanged;
+
+  /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。
+  final Future<PopupMiningSchemeTarget> Function() loadSchemeTarget;
+
+  @override
+  State<PopupHeaderButtonsList> createState() => _PopupHeaderButtonsListState();
+}
+
+/// 内置按钮的行标题与图标。
+({String label, IconData icon}) popupHeaderButtonIdentity(
+  PopupHeaderButton button,
+) => switch (button) {
+  PopupHeaderButton.audio => (
+    label: t.popup_header_button_audio,
+    icon: FushiIcons.volumeUp,
+  ),
+  PopupHeaderButton.favorite => (
+    label: t.popup_header_button_favorite,
+    icon: FushiIcons.star,
+  ),
+  PopupHeaderButton.srsStatus => (
+    label: t.popup_header_button_srs,
+    icon: FushiIcons.restart,
+  ),
+  PopupHeaderButton.mine => (
+    label: t.popup_header_button_mine,
+    icon: FushiIcons.ankiCard,
+  ),
+  PopupHeaderButton.openInAnki => (
+    label: t.popup_header_button_open_anki,
+    icon: FushiIcons.openInNew,
+  ),
+  PopupHeaderButton.sentenceContext => (
+    label: t.popup_header_button_context,
+    icon: FushiIcons.quote,
+  ),
+  PopupHeaderButton.crossAppAudio => (
+    label: t.popup_header_button_cross_app_audio,
+    icon: FushiIcons.mic,
+  ),
+  PopupHeaderButton.advancedMining => (
+    label: t.popup_header_button_advanced,
+    icon: FushiIcons.settings,
+  ),
+};
+
+class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
+  /// 拖拽提交后、偏好落库前的乐观排布（同 NavModuleOrderList：FushiReorderableColumn
+  /// 提交即复位成恒等映射，父级按旧值重建会让行先弹回原位）。
+  PopupHeaderButtonsConfig? _pending;
+
+  PopupHeaderButtonsConfig get _config =>
+      _pending ?? widget.prefs.popupHeaderButtons;
+
+  Future<void> _save(PopupHeaderButtonsConfig next) async {
+    setState(() => _pending = next);
+    try {
+      await widget.prefs.setPopupHeaderButtons(next);
+    } finally {
+      if (mounted) {
+        setState(() => _pending = null);
+        widget.onChanged();
+      }
+    }
+  }
+
+  /// 同步回调里的提交入口：落库失败进全局错误日志，而不是变成无人接的 Future 错误。
+  void _commit(PopupHeaderButtonsConfig next) {
+    unawaited(
+      _save(next).catchError((Object error, StackTrace stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'settings',
+            context: ErrorDescription('while saving the lookup popup buttons'),
+          ),
+        );
+      }),
+    );
+  }
+
+  void _move(int index, int delta) {
+    final int target = index + delta;
+    if (target < 0 || target >= _config.order.length) return;
+    _commit(_config.moved(index, target));
+  }
+
+  Future<void> _editScheme(PopupMiningScheme? existing) async {
+    final PopupMiningSchemeTarget target = await widget.loadSchemeTarget();
+    if (!mounted) return;
+    final PopupMiningScheme? edited = await showPopupMiningSchemeEditor(
+      context: context,
+      existing: existing,
+      target: target,
+    );
+    if (edited == null || !mounted) return;
+    _commit(_config.withScheme(edited));
+  }
+
+  Future<void> _deleteScheme(PopupMiningScheme scheme) async {
+    final bool ok = await showFushiConfirmDialog(
+      context: context,
+      title: t.popup_mining_scheme_delete,
+      message: t.popup_mining_scheme_delete_confirm(name: scheme.label),
+      confirmLabel: t.popup_mining_scheme_delete,
+      icon: FushiIcons.delete,
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    _commit(_config.withoutScheme(scheme.id));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final PopupHeaderButtonsConfig config = _config;
+    final List<String> slots = config.order;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        // 自实现的 FushiReorderableColumn（不是 SDK ReorderableListView）：整棵树活在
+        // FushiAppUiScale 的 Transform.scale 之下，SDK 拖拽浮层不认祖先缩放会漂移。
+        FushiReorderableColumn(
+          itemCount: slots.length,
+          keyForIndex: (int index) =>
+              ValueKey<String>('popup-header-button-${slots[index]}'),
+          onReorder: (int from, int to) => _commit(config.moved(from, to)),
+          itemBuilder: (BuildContext context, int index) =>
+              FushiStaggeredEntrance(
+                index: index,
+                child: _buildRow(context, config, index),
+              ),
+        ),
+        FushiStaggeredEntrance(
+          index: slots.length,
+          child: FushiListItem(
+            key: const ValueKey<String>('popup-header-button-add-scheme'),
+            leading: const FushiListLeadingIcon(
+              FushiIcons.add,
+              tone: FushiCardTone.primary,
+            ),
+            title: Text(t.popup_mining_scheme_add),
+            onTap: () => unawaited(_editScheme(null)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRow(
+    BuildContext context,
+    PopupHeaderButtonsConfig config,
+    int index,
+  ) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final String slot = config.order[index];
+    final bool shown = !config.isHidden(slot);
+    final bool canMoveUp = index > 0;
+    final bool canMoveDown = index < config.order.length - 1;
+
+    final PopupMiningScheme? miningScheme =
+        slot.startsWith(kPopupMiningSchemeSlotPrefix)
+        ? config.schemeById(slot.substring(kPopupMiningSchemeSlotPrefix.length))
+        : null;
+    final PopupHeaderButton? builtin = PopupHeaderButton.fromWire(slot);
+    final String label;
+    final IconData icon;
+    final String? subtitle;
+    if (miningScheme != null) {
+      label = '+${miningScheme.label}';
+      icon = FushiIcons.ankiCard;
+      subtitle = _schemeSummary(miningScheme);
+    } else if (builtin != null) {
+      final ({String label, IconData icon}) identity =
+          popupHeaderButtonIdentity(builtin);
+      label = identity.label;
+      icon = identity.icon;
+      subtitle = null;
+    } else {
+      // normalized() 之后不会出现；防御性地不画。
+      return const SizedBox.shrink();
+    }
+
+    return Semantics(
+      key: ValueKey<String>('popup-header-button-semantics-$slot'),
+      customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
+        if (canMoveUp)
+          CustomSemanticsAction(label: t.move_up): () => _move(index, -1),
+        if (canMoveDown)
+          CustomSemanticsAction(label: t.move_down): () => _move(index, 1),
+      },
+      child: FushiListItem(
+        key: ValueKey<String>('popup-header-button-row-$slot'),
+        leading: FushiListLeadingIcon(
+          icon,
+          tone: shown ? FushiCardTone.secondary : FushiCardTone.neutral,
+        ),
+        title: Text(
+          label,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: shown ? scheme.onSurface : scheme.onSurfaceVariant,
+          ),
+        ),
+        subtitle: subtitle == null ? null : Text(subtitle),
+        onTap: miningScheme != null
+            ? () => unawaited(_editScheme(miningScheme))
+            : () => _commit(config.withHidden(slot, shown)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (miningScheme != null)
+              FushiIconButton(
+                key: ValueKey<String>('popup-header-button-delete-$slot'),
+                icon: FushiIcons.delete,
+                size: 18,
+                tooltip: t.popup_mining_scheme_delete,
+                isWideTapArea: true,
+                onTap: () => unawaited(_deleteScheme(miningScheme)),
+              ),
+            FushiTooltip(
+              message: t.popup_header_button_show,
+              child: FushiSwitch(
+                key: ValueKey<String>('popup-header-button-switch-$slot'),
+                value: shown,
+                onChanged: (bool value) =>
+                    _commit(config.withHidden(slot, !value)),
+              ),
+            ),
+            FushiIconButton(
+              key: ValueKey<String>('popup-header-button-up-$slot'),
+              icon: FushiIcons.expandLess,
+              size: 18,
+              tooltip: t.move_up,
+              enabled: canMoveUp,
+              isWideTapArea: true,
+              onTap: () => _move(index, -1),
+            ),
+            FushiIconButton(
+              key: ValueKey<String>('popup-header-button-down-$slot'),
+              icon: FushiIcons.expandMore,
+              size: 18,
+              tooltip: t.move_down,
+              enabled: canMoveDown,
+              isWideTapArea: true,
+              onTap: () => _move(index, 1),
+            ),
+            ExcludeSemantics(
+              child: FushiIcon(
+                FushiIcons.dragIndicator,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _schemeSummary(PopupMiningScheme s) => <String>[
+    t.popup_mining_scheme_subtitle,
+    if (s.deckName != null) s.deckName!,
+    if (s.noteTypeName != null) s.noteTypeName!,
+    if (s.fieldTemplates.isNotEmpty)
+      t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
+    if (s.omitAudio) t.popup_mining_scheme_omit_audio,
+    if (s.omitImage) t.popup_mining_scheme_omit_image,
+  ].join(' · ');
+}
+
+/// 制卡方案编辑器里的一个字段：方案按 [name] 记模板，[template] 是不覆盖时继承的模板。
+typedef PopupMiningSchemeField = ({String name, String template});
+
+/// 制卡方案编辑器看到的制卡落点（拍板台 b1JDe8McbS）：能选的卡组、能选的笔记类型与
+/// 每个类型的字段。按「卡落进哪」二选一组装——落进本机 Fushi 复习
+/// （`MiningDestination.landsInLocalReview`）列复习的牌组 / 笔记类型，否则列 Anki 的；
+/// 字段名与继承模板都取制卡时同一份口径（Anki：[AnkiSettings.forRequest]；复习：
+/// [SrsMiningChoices.schemeFieldsByType]），编辑器里看到的就是那颗按钮真正会写的。
+@immutable
+class PopupMiningSchemeTarget {
+  const PopupMiningSchemeTarget({
+    required this.decks,
+    required this.noteTypes,
+    required this.inheritedFields,
+  });
+
+  /// 从 Anki 制卡设置组装。
+  factory PopupMiningSchemeTarget.fromAnki(AnkiSettings settings) {
+    final AnkiNoteType? current = settings.selectedNoteType;
+    return PopupMiningSchemeTarget(
+      decks: <String>[for (final AnkiDeck d in settings.availableDecks) d.name],
+      noteTypes: <String, List<PopupMiningSchemeField>>{
+        for (final AnkiNoteType type in settings.availableNoteTypes)
+          type.name: _ankiFields(
+            settings.forRequest(
+              MiningRequestOverrides(noteTypeName: type.name),
+            ),
+            type,
+          ),
+      },
+      inheritedFields: _ankiFields(settings, current),
+    );
+  }
+
+  /// 从本机复习的制卡选项组装。只列有类型记录的笔记类型（方案按名字点名，
+  /// `resolveSrsMiningDestination` 只认得出有记录的）。
+  factory PopupMiningSchemeTarget.fromSrs(SrsMiningChoices choices) =>
+      PopupMiningSchemeTarget(
+        decks: <String>[
+          for (final (String, String) deck in choices.decks) deck.$2,
+        ],
+        noteTypes: <String, List<PopupMiningSchemeField>>{
+          for (final SrsNoteTypeView type in choices.noteTypes)
+            if (choices.schemeFieldsByType[type.id]
+                case final List<PopupMiningSchemeField> fields)
+              type.name: fields,
+        },
+        inheritedFields:
+            choices.schemeFieldsByType[choices.resolved.noteType?.id ??
+                choices.lapisNoteTypeId] ??
+            const <PopupMiningSchemeField>[],
+      );
+
+  /// 能选的卡组全名。
+  final List<String> decks;
+
+  /// 笔记类型名 → 它的字段（按字段顺序）。
+  final Map<String, List<PopupMiningSchemeField>> noteTypes;
+
+  /// 不换笔记类型（跟随设置）时的字段。
+  final List<PopupMiningSchemeField> inheritedFields;
+
+  /// [noteTypeName] 为 null（跟随设置）或这里没有的名字时给 [inheritedFields]。
+  List<PopupMiningSchemeField> fieldsFor(String? noteTypeName) =>
+      (noteTypeName == null ? null : noteTypes[noteTypeName]) ??
+      inheritedFields;
+
+  static List<PopupMiningSchemeField> _ankiFields(
+    AnkiSettings settings,
+    AnkiNoteType? type,
+  ) => <PopupMiningSchemeField>[
+    for (final String name in type?.fields ?? settings.fieldMappings.keys)
+      (name: name, template: settings.fieldMappings[name] ?? ''),
+  ];
+}
+
+/// 新建 / 编辑一套制卡方案。返回 null = 取消。
+///
+/// 卡组 / 笔记类型下拉第一项是「跟随设置」。字段按这颗按钮写入的笔记类型列出，每个字段
+/// 三态：输入框空着 = 继承（提示文字是继承来的模板，不写进方案）；填了 = 改用这份模板；
+/// 点行尾「留空」= 这颗按钮刻意让该字段留空（方案里记空串）。
+Future<PopupMiningScheme?> showPopupMiningSchemeEditor({
+  required BuildContext context,
+  required PopupMiningSchemeTarget target,
+  PopupMiningScheme? existing,
+}) => showAppDialog<PopupMiningScheme>(
+  context: context,
+  builder: (_) => _PopupMiningSchemeEditor(existing: existing, target: target),
+);
+
+class _PopupMiningSchemeEditor extends StatefulWidget {
+  const _PopupMiningSchemeEditor({
+    required this.existing,
+    required this.target,
+  });
+
+  final PopupMiningScheme? existing;
+  final PopupMiningSchemeTarget target;
+
+  @override
+  State<_PopupMiningSchemeEditor> createState() =>
+      _PopupMiningSchemeEditorState();
+}
+
+class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
+  late final TextEditingController _label = TextEditingController(
+    text: widget.existing?.label ?? '',
+  )..addListener(_onChanged);
+
+  /// 字段名 → 输入框。按需建（换笔记类型时新类型的字段才出现），换回来时输入还在。
+  final Map<String, TextEditingController> _fields =
+      <String, TextEditingController>{};
+
+  /// 这颗按钮刻意留空的字段。
+  late final Set<String> _blank = <String>{
+    for (final MapEntry<String, String> e
+        in widget.existing?.fieldTemplates.entries ??
+            const <MapEntry<String, String>>[])
+      if (e.value.isEmpty) e.key,
+  };
+
+  /// 空串 = 跟随设置。
+  late String _deck = widget.existing?.deckName ?? '';
+  late String _noteType = widget.existing?.noteTypeName ?? '';
+  late bool _omitAudio = widget.existing?.omitAudio ?? false;
+  late bool _omitImage = widget.existing?.omitImage ?? false;
+
+  void _onChanged() => setState(() {});
+
+  TextEditingController _controllerFor(String name) =>
+      _fields.putIfAbsent(name, () {
+        final String existing = widget.existing?.fieldTemplates[name] ?? '';
+        return TextEditingController(text: existing);
+      });
+
+  /// 当前笔记类型的字段；方案里有、这个类型已经没有的字段也列出来（只在没换类型时），
+  /// 免得编辑一次就把它静默丢掉。
+  List<PopupMiningSchemeField> get _visibleFields {
+    final List<PopupMiningSchemeField> fields = widget.target.fieldsFor(
+      _noteType.isEmpty ? null : _noteType,
+    );
+    final bool sameType = _noteType == (widget.existing?.noteTypeName ?? '');
+    final Set<String> names = <String>{
+      for (final PopupMiningSchemeField f in fields) f.name,
+    };
+    return <PopupMiningSchemeField>[
+      ...fields,
+      if (sameType)
+        for (final String name
+            in widget.existing?.fieldTemplates.keys ?? const <String>[])
+          if (!names.contains(name)) (name: name, template: ''),
+    ];
+  }
+
+  @override
+  void dispose() {
+    _label.dispose();
+    for (final TextEditingController c in _fields.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  bool get _canSubmit => _label.text.trim().isNotEmpty;
+
+  void _submit() {
+    if (!_canSubmit) return;
+    final Map<String, String> templates = <String, String>{
+      for (final PopupMiningSchemeField f in _visibleFields)
+        if (_blank.contains(f.name))
+          f.name: ''
+        else if (_controllerFor(f.name).text.trim().isNotEmpty)
+          f.name: _controllerFor(f.name).text.trim(),
+    };
+    Navigator.of(context).pop(
+      PopupMiningScheme(
+        id:
+            widget.existing?.id ??
+            DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+        label: _label.text.trim(),
+        deckName: _deck.isEmpty ? null : _deck,
+        noteTypeName: _noteType.isEmpty ? null : _noteType,
+        fieldTemplates: templates,
+        omitAudio: _omitAudio,
+        omitImage: _omitImage,
+      ),
+    );
+  }
+
+  /// 下拉选项：「跟随设置」+ 落点里有的 + 方案记着、落点里已经没有的（不静默丢）。
+  static List<String> _options(Iterable<String> available, String current) =>
+      <String>[
+        '',
+        ...available,
+        if (current.isNotEmpty && !available.contains(current)) current,
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final TextTheme text = Theme.of(context).textTheme;
+    final List<PopupMiningSchemeField> fields = _visibleFields;
+    return FushiAlertDialog(
+      icon: const FushiDialogHeroIcon(icon: FushiIcons.ankiCard),
+      title: Text(
+        widget.existing == null
+            ? t.popup_mining_scheme_add
+            : t.popup_mining_scheme_edit,
+      ),
+      scrollable: true,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          FushiTextFieldControl(
+            key: const ValueKey<String>('popup-mining-scheme-label'),
+            controller: _label,
+            autofocus: widget.existing == null,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: t.popup_mining_scheme_label,
+              hintText: t.popup_mining_scheme_label_hint,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(t.anki_deck, style: text.labelLarge),
+          const SizedBox(height: 4),
+          FushiDropdown<String>(
+            key: const ValueKey<String>('popup-mining-scheme-deck'),
+            options: _options(widget.target.decks, _deck),
+            initialOption: _deck,
+            generateLabel: (String d) =>
+                d.isEmpty ? t.popup_mining_scheme_inherit : d,
+            onChanged: (String? d) => setState(() => _deck = d ?? ''),
+          ),
+          const SizedBox(height: 16),
+          Text(t.anki_note_type, style: text.labelLarge),
+          const SizedBox(height: 4),
+          FushiDropdown<String>(
+            key: const ValueKey<String>('popup-mining-scheme-note-type'),
+            options: _options(widget.target.noteTypes.keys, _noteType),
+            initialOption: _noteType,
+            generateLabel: (String n) =>
+                n.isEmpty ? t.popup_mining_scheme_inherit : n,
+            onChanged: (String? n) => setState(() => _noteType = n ?? ''),
+          ),
+          const SizedBox(height: 8),
+          FushiSwitchListTile(
+            key: const ValueKey<String>('popup-mining-scheme-omit-audio'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(t.popup_mining_scheme_omit_audio),
+            value: _omitAudio,
+            onChanged: (bool v) => setState(() => _omitAudio = v),
+          ),
+          FushiSwitchListTile(
+            key: const ValueKey<String>('popup-mining-scheme-omit-image'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(t.popup_mining_scheme_omit_image),
+            value: _omitImage,
+            onChanged: (bool v) => setState(() => _omitImage = v),
+          ),
+          const SizedBox(height: 8),
+          Text(t.popup_mining_scheme_fields, style: text.labelLarge),
+          const SizedBox(height: 4),
+          Text(
+            fields.isEmpty
+                ? t.popup_mining_scheme_no_fields
+                : t.popup_mining_scheme_fields_hint,
+            style: text.bodySmall,
+          ),
+          for (final PopupMiningSchemeField field in fields)
+            Padding(
+              key: ValueKey<String>(
+                'popup-mining-scheme-field-row-${field.name}',
+              ),
+              padding: const EdgeInsets.only(top: 12),
+              child: _buildFieldRow(field),
+            ),
+        ],
+      ),
+      actions: <Widget>[
+        FushiDialogAction(
+          label: t.dialog_cancel,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        FushiDialogAction(
+          key: const ValueKey<String>('popup-mining-scheme-save'),
+          label: t.dialog_save,
+          kind: FushiDialogActionKind.primary,
+          onPressed: _canSubmit ? _submit : null,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFieldRow(PopupMiningSchemeField field) {
+    final bool blank = _blank.contains(field.name);
+    return Row(
+      children: <Widget>[
+        Expanded(
+          child: FushiTextFieldControl(
+            key: ValueKey<String>('popup-mining-scheme-field-${field.name}'),
+            controller: _controllerFor(field.name),
+            enabled: !blank,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: field.name,
+              hintText: blank
+                  ? t.popup_mining_scheme_field_blank_hint
+                  : field.template,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ),
+        FushiIconButton(
+          key: ValueKey<String>(
+            'popup-mining-scheme-field-blank-${field.name}',
+          ),
+          icon: FushiIcons.block,
+          tooltip: t.popup_mining_scheme_field_blank,
+          selected: blank,
+          isWideTapArea: true,
+          onTap: () => setState(() {
+            if (!_blank.remove(field.name)) _blank.add(field.name);
+          }),
+        ),
+      ],
+    );
+  }
+}

@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-1565：删除远端书是**两次**远端调用（书 + 有声书），旧实现只有一个 `failed`
 /// 布尔。书删成功、有声书删失败时它弹「无法在对端设备上删除」并直接 return 不刷新
@@ -65,14 +65,11 @@ void main() {
 
   test('部分成功文案在 17 个语言文件里齐全（Slang 缺 key 直接编译失败）', () {
     int seen = 0;
-    for (final FileSystemEntity f in Directory('lib/i18n').listSync()) {
-      if (f is! File || !f.path.endsWith('.i18n.json')) continue;
-      final Map<String, dynamic> map =
-          jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+    for (final String locale in appI18nLocales()) {
       expect(
-        map.containsKey('remote_delete_audiobook_partial'),
+        appI18nTable(locale).containsKey('remote_delete_audiobook_partial'),
         isTrue,
-        reason: '${f.path} 缺 remote_delete_audiobook_partial',
+        reason: '$locale 缺 remote_delete_audiobook_partial',
       );
       seen++;
     }

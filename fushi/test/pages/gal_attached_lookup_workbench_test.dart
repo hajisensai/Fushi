@@ -8,7 +8,7 @@ import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/pages/implementations/gal_attached_lookup_workbench.dart';
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -140,8 +140,8 @@ void main() {
     'workbench is persistent and calibration entry is manual-mode gated',
     (WidgetTester tester) async {
       final GalAttachedTextController controller = GalAttachedTextController(
-        preferenceReader: (_) => null,
-        preferenceWriter: (_, __) async {},
+        profileReader: (_) => null,
+        profileWriter: (_, __) async {},
         surfacePort: _PartialNativeSurfacePort(),
       );
       addTearDown(() async {
@@ -262,7 +262,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final _CalibrationSurfacePort port = _CalibrationSurfacePort();
       final GalAttachedTextController controller = GalAttachedTextController(
-        preferenceReader: (_) => jsonEncode(
+        profileReader: (_) => jsonEncode(
           GalLookupSurfaceProfileV1(
             exePath: r'c:\games\sample\game.exe',
             exeSha256: _sha,
@@ -271,7 +271,7 @@ void main() {
             variants: const <GalLookupSurfaceVariantV1>[],
           ).toJson(),
         ),
-        preferenceWriter: (_, __) async {},
+        profileWriter: (_, __) async {},
         surfacePort: port,
         calibrationLog: (_) {},
       );
@@ -446,7 +446,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final _CalibrationSurfacePort port = _CalibrationSurfacePort();
     final GalAttachedTextController controller = GalAttachedTextController(
-      preferenceReader: (_) => jsonEncode(
+      profileReader: (_) => jsonEncode(
         GalLookupSurfaceProfileV1(
           exePath: r'c:\games\sample\game.exe',
           exeSha256: _sha,
@@ -455,7 +455,7 @@ void main() {
           variants: const <GalLookupSurfaceVariantV1>[],
         ).toJson(),
       ),
-      preferenceWriter: (_, __) async {},
+      profileWriter: (_, __) async {},
       surfacePort: port,
       calibrationLog: (_) {},
     );

@@ -1891,7 +1891,7 @@ fn with_media(d: &Device) {
         "",
     ));
     events.push(edit("notetype", MGC_NT_DEAD, "deleted", json!(MT)));
-    // 媒体别名表（BUG-5618）：存储名是存活引用，迁移前后同一份。
+    // 媒体别名表（BUG-5950）：存储名是存活引用，迁移前后同一份。
     events.push(edit(
         "notetype",
         MGC_NT,

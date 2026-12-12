@@ -1,9 +1,9 @@
-/// 不可信页面脚本拿不到的 JS handler 能力（BUG-5638）。
+/// 不可信页面脚本拿不到的 JS handler 能力（BUG-5962）。
 ///
 /// 背景：卡面（导入的 Anki 模板脚本）这类 WebView 里，宿主脚本与不可信脚本同处一个 realm，
 /// `window.flutter_inappwebview.callHandler` 对谁都开放。页内脚本先判 `isTrusted` / 用户激活再
 /// `callHandler`，不可信脚本却可以跳过判断直接 `callHandler('onSrsCardLink', ...)`——页内门控
-/// 形同虚设（BUG-5625 / BUG-5626 的残留）。
+/// 形同虚设（BUG-5952 / BUG-5953 的残留）。
 ///
 /// 做法（能力模型）：
 /// * 敏感 handler 只以**每个 WebView 各自的秘密名字**注册（[handlerName]：基名 + 128 位随机
@@ -11,14 +11,20 @@
 /// * 秘密只在 [script] 生成的文档起始用户脚本（`UserScriptInjectionTime.AT_DOCUMENT_START`）的
 ///   strict 闭包里：不在 DOM 里（不是 `<script>` 元素，`document.scripts` / `outerHTML` /
 ///   `fetch(location.href)` 都读不到），不挂在任何全局上，闭包函数 strict（`.caller` 拿不到）。
-///   闭包在任何页面脚本之前抓好 `callHandler`（插件桥已闭包安全，BUG-5632）、事件 getter、
+///   闭包在任何页面脚本之前抓好 `callHandler`（插件桥已闭包安全，BUG-5959）、事件 getter、
 ///   `addEventListener` 等原语，之后的页面 hook 影响不到它。
 /// * 闭包对外只给两个不可写、不可重配置的入口：
 ///   - `window.<gate>(基名, 参数)`：按 [WebViewBridgeGate] 判这次调用有没有真实用户输入撑腰
 ///     （闭包自己在 window 捕获阶段最先听到的 trusted 事件），通过才用秘密名字转发。参数先经
-///     `JSON` 往返拷成纯数据，之后不再读页面对象。
-///   - `window.<setKeys>(键表)`：键盘桥的 token 表（宿主热更新用；页面改它只影响「哪些键交给
-///     宿主」，宿主按自己的快捷键表解释）。
+///     `JSON` 往返拷成纯数据，之后不再读页面对象。放行返回 true、不放行返回 false；可选的
+///     第三个参数 `receipt(回执)` 在放行时收到 `callHandler` 的回执（Promise），要宿主回包的
+///     发送方（如阅读器的鼠标按住连发背压）照常等它。参数是位置参数表（数组）时，
+///     [WebViewBridgeGate.activationIfExternal] 看第一项的 `kind`（阅读器经
+///     `fushiBridge.emit` 转来的事件就是这个形状）。
+///   - `window.<setKeys>(键表, 弹窗键表)`：键盘桥的两张 token 表（宿主热更新用；页面改它只影响
+///     「哪些键交给宿主」，宿主按自己的快捷键表解释）。弹窗键表只在文档级开关
+///     `window.__fushiDictionaryPopupVisible`（[kWebViewDictionaryPopupVisibleFlag]）为 true 时
+///     生效（BUG-5968）；开关由闭包以访问器属性持有，keydown 时读闭包变量、不调页面代码。
 ///   键盘桥本身在闭包里：只认 trusted `keydown`，键值用抓好的原生 getter 读，页面改
 ///   `KeyboardEvent.prototype` 也改不了交给宿主的 token。
 /// * 只在 [script] 的 `documentUrl`（去掉 fragment 比较）的主框架里装：脚本导航到别的页面时那页
@@ -36,17 +42,20 @@ library;
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:fushi/src/focus/webview_key_bridge.dart'
+    show kWebViewDictionaryPopupVisibleFlag;
+
 /// 网关对一次调用要求的用户输入。
 enum WebViewBridgeGate {
   /// 一次用户激活（trusted 点击 / 按键 / 触摸抬起，或 `navigator.userActivation.isActive`），
   /// 且每次激活只放行一次（外部打开链接这类）。
   activation,
 
-  /// 最近 1 秒内有 trusted 指针 / 按键输入，或指针正按着（手势回报、选区、点图）。
+  /// 最近 1 秒内有 trusted 指针 / 按键 / 滚轮输入，或指针正按着（手势回报、选区、点图、滚轮翻页）。
   recentInput,
 
-  /// 参数是 `{kind: 'external', ...}` 时按 [activation]，否则按 [recentInput]（卡面链接：
-  /// 外部打开与查词共用一个 handler）。
+  /// 参数（或位置参数表的第一项）是 `{kind: 'external', ...}` 时按 [activation]，否则按
+  /// [recentInput]（卡面链接：外部打开与查词共用一个 handler）。
   activationIfExternal,
 }
 
@@ -55,6 +64,7 @@ class WebViewBridgeKeys {
   const WebViewBridgeKeys({
     required this.handler,
     this.keys = const <String>[],
+    this.popupKeys = const <String>[],
     this.yieldActivationToKeyboardFocus = true,
     this.forwardRepeats = false,
   });
@@ -64,6 +74,11 @@ class WebViewBridgeKeys {
 
   /// 初始 token 表（`[Ctrl+][Shift+][Alt+][Meta+]<key 或 code>`，与 webViewKeyBridgeScript 同格式）。
   final List<String> keys;
+
+  /// 初始的查词弹窗动作 token 表：只在有可见查词弹窗时截获（BUG-5968，与
+  /// `webViewKeyBridgeScript` 的 `popupKeys` 同义）。开关是文档级的
+  /// [kWebViewDictionaryPopupVisibleFlag]，宿主用 `DictionaryPopupKeyBridgeSync` 推送。
+  final List<String> popupKeys;
 
   /// 焦点在页内按钮 / 链接 / summary 上（`:focus-visible`）时 Enter / 空格归控件自己。
   final bool yieldActivationToKeyboardFocus;
@@ -116,6 +131,9 @@ class WebViewBridgeCapability {
     });
     final String keyHandler = keys == null ? 'null' : _js(keys.handler);
     final String initialKeys = keys == null ? '[]' : jsonEncode(keys.keys);
+    final String initialPopupKeys = keys == null
+        ? '[]'
+        : jsonEncode(keys.popupKeys);
     final bool yieldFocus = keys?.yieldActivationToKeyboardFocus ?? false;
     final bool forwardRepeats = keys?.forwardRepeats ?? false;
     final String doc = _js(_stripFragment(documentUrl));
@@ -153,7 +171,7 @@ function read(get, obj, fallback){
   if (get === null) return fallback;
   try { return get(obj); } catch (err) { return fallback; }
 }
-var jsonParse = JSON.parse, jsonStringify = JSON.stringify;
+var jsonParse = JSON.parse, jsonStringify = JSON.stringify, isArray = Array.isArray;
 var now = bind.call(Date.now, Date);
 var later = bind.call(W.setTimeout, W);
 var cancel = bind.call(W.clearTimeout, W);
@@ -176,7 +194,7 @@ var callHandler = bridge && typeof bridge.callHandler === 'function'
   ? bind.call(bridge.callHandler, bridge) : null;
 if (callHandler === null) return;
 function send(base, data){
-  try { callHandler(base + '__' + SECRET, data); } catch (err) {}
+  try { return callHandler(base + '__' + SECRET, data); } catch (err) { return null; }
 }
 
 var isActive = null;
@@ -211,7 +229,7 @@ function onInput(type){
 }
 var INPUT_TYPES = ['pointerdown', 'pointerup', 'pointercancel', 'pointermove',
   'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'touchstart', 'touchmove',
-  'touchend', 'touchcancel', 'keydown', 'keyup'];
+  'touchend', 'touchcancel', 'keydown', 'keyup', 'wheel'];
 for (var i = 0; i < INPUT_TYPES.length; i++) {
   var opts = create(null);
   opts.capture = true;
@@ -231,7 +249,7 @@ function recentInput(){
 var GATES = create(null);
 var table = $gateTable;
 for (var name in table) { if (hasOwn(table, name)) GATES[name] = table[name]; }
-function gated(base, arg){
+function gated(base, arg, receipt){
   if (typeof base !== 'string' || !hasOwn(GATES, base)) return false;
   var data = null;
   if (arg !== undefined) {
@@ -239,8 +257,9 @@ function gated(base, arg){
   }
   var gate = GATES[base];
   if (gate === 2) {
-    gate = data !== null && typeof data === 'object' && hasOwn(data, 'kind') &&
-      data.kind === 'external' ? 0 : 1;
+    var head = isArray(data) ? (data.length > 0 ? data[0] : null) : data;
+    gate = head !== null && typeof head === 'object' && hasOwn(head, 'kind') &&
+      head.kind === 'external' ? 0 : 1;
   }
   if (gate === 0) {
     if (!activated()) return false;
@@ -248,14 +267,17 @@ function gated(base, arg){
   } else if (!recentInput()) {
     return false;
   }
-  send(base, data);
+  var sent = send(base, data);
+  if (typeof receipt === 'function') {
+    try { receipt(sent); } catch (err) {}
+  }
   return true;
 }
 defProp(W, ${_js(gateGlobal)}, {value: gated, writable: false, configurable: false, enumerable: false});
 
 var KEY_HANDLER = $keyHandler;
-var KEYS = create(null);
-function setKeys(list){
+var KEYS = create(null), POPUP_KEYS = create(null);
+function tokenSet(list){
   var next = create(null);
   try {
     var n = list ? list.length : 0;
@@ -264,11 +286,28 @@ function setKeys(list){
       if (typeof k === 'string') next[k] = true;
     }
   } catch (err) {}
-  KEYS = next;
+  return next;
 }
-setKeys($initialKeys);
+function setKeys(list, popupList){
+  KEYS = tokenSet(list);
+  POPUP_KEYS = tokenSet(popupList);
+}
+setKeys($initialKeys, $initialPopupKeys);
 defProp(W, ${_js(keysGlobal)}, {value: setKeys, writable: false, configurable: false, enumerable: false});
 if (KEY_HANDLER !== null) {
+  // 查词弹窗可见开关（BUG-5968）：宿主照常写 `window.<flag> = true/false`，落进闭包变量；
+  // keydown 只读闭包变量，不经页面可替换的 getter。
+  var POPUP_VISIBLE = false;
+  try {
+    defProp(W, ${_js(kWebViewDictionaryPopupVisibleFlag)}, {
+      get: function(){ return POPUP_VISIBLE; },
+      set: function(v){ POPUP_VISIBLE = v === true; },
+      configurable: false, enumerable: false
+    });
+  } catch (err) {}
+  function bound(token){
+    return KEYS[token] === true || (POPUP_VISIBLE && POPUP_KEYS[token] === true);
+  }
   var YIELD_FOCUS = $yieldFocus;
   var FORWARD_REPEATS = $forwardRepeats;
   function focusedControl(t){
@@ -302,8 +341,8 @@ if (KEY_HANDLER !== null) {
     if (read(kAlt, e, false) === true) mods += 'Alt+';
     if (read(kMeta, e, false) === true) mods += 'Meta+';
     var hit = null;
-    if (key !== '' && KEYS[mods + key] === true) hit = mods + key;
-    else if (code !== '' && code !== key && KEYS[mods + code] === true) hit = mods + code;
+    if (key !== '' && bound(mods + key)) hit = mods + key;
+    else if (code !== '' && code !== key && bound(mods + code)) hit = mods + code;
     if (hit === null) return;
     preventDefault(e);
     stopImmediate(e);

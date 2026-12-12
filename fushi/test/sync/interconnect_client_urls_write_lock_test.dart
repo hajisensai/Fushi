@@ -1,4 +1,4 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,7 +6,7 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/source_corpus.dart';
 
 /// 客户端候选地址列表（`sync_hibiki_client_urls`）的所有读改写都必须经
 /// [SyncRepository.updateFushiClientUrls] 串行：后台地址学习、链接配对、设置页编辑
@@ -106,12 +106,9 @@ void main() {
 
   test('lib/ 里只有串行入口本身直接写地址列表', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
+    for (final SourceFile e in dartSourcesUnder('lib')) {
       // 注释里提到 setFushiClientUrls 不算；块注释 / 行尾注释一并剥掉。
-      final List<String> lines = maskComments(e.readAsStringSync()).split('\n');
+      final List<String> lines = e.masked.split('\n');
       for (int i = 0; i < lines.length; i++) {
         final String line = lines[i];
         if (!line.contains('setFushiClientUrls(')) continue;

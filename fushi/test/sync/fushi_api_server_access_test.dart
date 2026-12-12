@@ -12,6 +12,15 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
 class _NoLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -19,10 +28,8 @@ class _NoLookup implements FushiRemoteLookupService {
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }
 
 /// 本机一个非回环 IPv4：连它时服务端看到的来源就是该地址（不是 127.0.0.1），

@@ -1,3 +1,9 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_anki/lib/**
+// tests-for-changes: packages/fushi_audio/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_dictionary/lib/**
+// tests-for-changes: packages/fushi_platform/lib/**
 // 命名统一轮 G8 + BUG-1122：单一 MIME 映射表守卫。
 //
 // 6 份「扩展名 → MIME」switch 副本收敛到 fushi_core `kMimeTypeByExtension`：
@@ -15,8 +21,6 @@
 // ③ anki 镜像逐项一致守卫——改任一侧表必须同步另一侧。
 // ④ 源码扫描守卫——lib 下不得再新增「扩展名→image MIME」的 switch 副本。
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart'
     show dictionaryMediaMimeType;
@@ -28,18 +32,7 @@ import 'package:fushi_core/fushi_core.dart'
     show kFallbackMimeType, kMimeTypeByExtension, mimeTypeForFilePath;
 
 import '../helpers/scan_scale.dart';
-
-/// 从当前 cwd 向上找含 docs/BUGS.md 的仓库根（与 bugs_per_file_guard_test 同法）。
-Directory _repoRoot() {
-  var dir = Directory.current;
-  for (var i = 0; i < 6; i++) {
-    if (File('${dir.path}/docs/BUGS.md').existsSync()) return dir;
-    final parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
-  fail('找不到含 docs/BUGS.md 的仓库根（从 ${Directory.current.path} 向上）');
-}
+import '../helpers/source_corpus.dart';
 
 void main() {
   group('BUG-1122：webp 在所有 MIME 入口推成 image/webp', () {
@@ -160,15 +153,16 @@ void main() {
 
   group('源码扫描守卫：不得再新增扩展名→image MIME 的 switch 副本', () {
     test('lib 下 image 扩展名 case 标签只允许出现在白名单文件', () {
-      final Directory root = _repoRoot();
       // 允许保留的例外（各自注释说明了不并表的原因）：
-      // - manga_fushi_page.dart：漫画图片服务，刻意 jpeg 兜底（非 octet-stream）。
-      //   PR#474 把实现从 `pages/implementations/` 搬到 `media/manga/reader/`
-      //   （旧路径只剩 3 行 re-export shim），`_mangaMimeForPath` 逐字未变，
-      //   所以豁免**跟随文件移动**，不是新开豁免；旧路径同时移出名单，免得
-      //   将来真有人在那条路径上新写一份 switch 却被这条陈旧条目放行。
+      // - manga_page_resource_server.dart：漫画图片服务，刻意 jpeg 兜底（非
+      //   octet-stream）。PR#474 把实现从 `pages/implementations/` 搬到
+      //   `media/manga/reader/manga_fushi_page.dart`，第 4 批拆漫画页 State 又把页图
+      //   服务整块搬进 `reader/page/manga_page_resource_server.dart`，
+      //   `_mangaMimeForPath` 逐字未变，所以豁免**跟随文件移动**，不是新开豁免；
+      //   旧路径同时移出名单，免得将来真有人在那条路径上新写一份 switch 却被这条
+      //   陈旧条目放行。
       const Set<String> allowlist = <String>{
-        'fushi/lib/src/media/manga/reader/manga_fushi_page.dart',
+        'fushi/lib/src/media/manga/reader/page/manga_page_resource_server.dart',
       };
       final RegExp caseRe = RegExp(
         r"case\s+'\.?(?:png|jpe?g|webp|gif|svg)'\s*:",
@@ -176,23 +170,20 @@ void main() {
       final List<String> offenders = <String>[];
       int scanned = 0;
       for (final String libDir in <String>[
-        'fushi/lib',
-        'packages/fushi_anki/lib',
-        'packages/fushi_core/lib',
-        'packages/fushi_audio/lib',
-        'packages/fushi_dictionary/lib',
-        'packages/fushi_platform/lib',
+        'lib',
+        '../packages/fushi_anki/lib',
+        '../packages/fushi_core/lib',
+        '../packages/fushi_audio/lib',
+        '../packages/fushi_dictionary/lib',
+        '../packages/fushi_platform/lib',
       ]) {
-        final Directory dir = Directory('${root.path}/$libDir');
-        if (!dir.existsSync()) continue;
-        for (final FileSystemEntity e in dir.listSync(recursive: true)) {
-          if (e is! File || !e.path.endsWith('.dart')) continue;
-          final String rel = e.path
-              .substring(root.path.length + 1)
-              .replaceAll('\\', '/');
+        for (final SourceFile e in dartSourcesUnder(libDir)) {
+          final String rel = e.path.startsWith('../')
+              ? e.path.substring(3)
+              : 'fushi/${e.path}';
           if (allowlist.contains(rel)) continue;
           scanned++;
-          if (caseRe.hasMatch(e.readAsStringSync())) offenders.add(rel);
+          if (caseRe.hasMatch(e.text)) offenders.add(rel);
         }
       }
       expectScanScale(

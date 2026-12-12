@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/mining/sentence_audio_format.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 /// galgame 一键制卡（docs/specs/galgame-mining）音频编码：把 loopback 抓到的**裸 PCM**
@@ -118,13 +119,15 @@ void _writeAscii(ByteData data, int offset, String ascii) {
   }
 }
 
-/// 把裸 PCM 切片编码成 AAC/m4a 容器字节（供 `providedAudioBytes`）。
+/// 把裸 PCM 切片编码成句子音频容器字节（供 `providedAudioBytes`；格式随
+/// [outputExtension]，见 [SentenceAudioFormat]）。
 ///
-/// 流程：拼 WAV → 落临时文件 → [extractAudioSegmentViaFfmpeg] 转全段 AAC → 读回字节 →
+/// 流程：拼 WAV → 落临时文件 → [extractAudioSegmentViaFfmpeg] 转全段 → 读回字节 →
 /// 清理临时目录。任何一步失败（PCM 空 / ffmpeg 不可用 / 转码丢音）返回 null（fail-open，
 /// 调用方据此提示「音频编码失败」，不塞裸流假装成功）。
 ///
-/// [outputExtension] 桌面/Android 传 `aac`、iOS 传 `m4a`（见 [immersionMiningAudioExtension]）。
+/// [outputExtension] 传 `compression.audioFormat.extension`（[SentenceAudioFormat.extension]：
+/// 默认桌面/Android `aac`、iOS `m4a`，选了 MP3 为 `mp3`）。
 Future<Uint8List?> pcmSliceToAacBytes({
   required Uint8List pcm,
   required PcmFormat format,
@@ -168,14 +171,6 @@ Future<Uint8List?> pcmSliceToAacBytes({
   }
 }
 
-/// 这个容器格式是否「字节首尾相接仍是合法流」。
-///
-/// ADTS（`.aac`）每帧自带同步字与帧长，多段直接拼起来就是一段连续音频，播放器与 Anki
-/// 都当作一个流解。MP4/M4A 有全局 `moov` 索引，拼接只会得到废文件——所以那边只能退回
-/// 单段。判据写成函数而不是散在调用点，是因为它决定「多语音能不能合成」这一整条分支。
-bool isSelfSynchronizingAudioContainer(String outputExtension) =>
-    outputExtension.toLowerCase() == 'aac';
-
 /// 按顺序把多段音频字节接成一段。纯函数，可单测。空段自动跳过；全空返回空。
 Uint8List concatAudioStreams(List<Uint8List> streams) {
   int total = 0;
@@ -205,7 +200,7 @@ Uint8List concatAudioStreams(List<Uint8List> streams) {
 ///  - 对制卡本身，两个人的台词分开听比叠在一起更能听清——这正是用户要的。
 ///
 /// [resourcePaths] 首元素是主语音（配对层已排好序，见 [pickPairedGameResources]）。
-/// 单个资源、或输出容器不是自同步格式（[isSelfSynchronizingAudioContainer]）时退回
+/// 单个资源、或输出容器不是自同步格式（[isSelfSynchronizingSentenceAudioExtension]）时退回
 /// 单段转码，语义与旧行为逐字节一致。任何一段转码失败就跳过它（Never break：宁可少一
 /// 个声音，也不能整句没音频）；全部失败返回 null。
 Future<Uint8List?> transcodeVoiceResourcesToMiningAudio({
@@ -219,7 +214,7 @@ Future<Uint8List?> transcodeVoiceResourcesToMiningAudio({
     return null;
   }
   if (resourcePaths.length == 1 ||
-      !isSelfSynchronizingAudioContainer(outputExtension)) {
+      !isSelfSynchronizingSentenceAudioExtension(outputExtension)) {
     return transcodeVoiceResourceToMiningAudio(
       resourcePath: resourcePaths.first,
       tempDir: tempDir,
@@ -257,9 +252,9 @@ Future<Uint8List?> transcodeVoiceResourcesToMiningAudio({
 /// 为什么统一转码：`ImmersionMiningEngine` 把 `providedAudioBytes` 逐字节写成
 /// `immersion_audio.<扩展>`（引擎固定用制卡管线扩展名，桌面 = `aac`），Anki 按该扩展识别
 /// 媒体。原始 OGG/WAV/xWMA 字节直接塞进卡片会造成扩展名与容器不一致，或让手机播放器无法
-/// 解码；转成与句子音频同一条 AAC 容器（[extractAudioSegmentViaFfmpeg] 同款 `-c:a aac`）
-/// 最稳。语音行本就短，整段转、不做区间裁剪。[outputExtension] 由调用方按运行平台传（此
-/// 路径 Windows 专属，恒为 `aac`）。ffmpeg 缺失 / 转码失败 / 空产出返回 null（调用方回退
+/// 解码；转成与句子音频同一种容器（编码器随扩展名，[sentenceAudioCodecArgs]）
+/// 最稳。语音行本就短，整段转、不做区间裁剪。[outputExtension] 由调用方按本次媒体档的
+/// 句子音频格式传（此路径 Windows 专属：`aac`，选了 MP3 为 `mp3`）。ffmpeg 缺失 / 转码失败 / 空产出返回 null（调用方回退
 /// PCM 采集链，Never break）。
 Future<Uint8List?> transcodeVoiceResourceToMiningAudio({
   required String resourcePath,
@@ -282,14 +277,13 @@ Future<Uint8List?> transcodeVoiceResourceToMiningAudio({
       '-i',
       resourcePath,
       '-vn',
-      '-ac',
-      '$audioChannels',
       '-ar',
       '44100',
-      '-c:a',
-      'aac',
-      '-b:a',
-      audioBitrate,
+      ...sentenceAudioCodecArgs(
+        outputPath: outPath,
+        channels: audioChannels,
+        bitrate: audioBitrate,
+      ),
       outPath,
     ], const Duration(seconds: 30));
     final File out = File(outPath);

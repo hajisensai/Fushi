@@ -1,8 +1,15 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/fushi_core/lib/**
+// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/fushi_server/lib/**
+// tests-for-changes: packages/fushi_srs/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// 复习同步 v2 替换了旧同步层与旧定时备份层（docs/specs/2026-10-25-srs-sync-v2-plan.md P7：「无双份实现」）。
 /// 旧实现已整体删除：任何生产代码重新引用它们的符号或文件，就是又长出了第二套同步 / 备份。
@@ -23,27 +30,29 @@ void main() {
   final RegExp lineComment = RegExp(r'//.*$', multiLine: true);
 
   test('生产源码不再引用旧 SRS 同步引擎 / 旧定时备份', () {
-    final List<Directory> roots = <Directory>[
-      Directory('lib'),
+    final List<String> roots = <String>[
+      'lib',
       for (final String pkg in <String>[
         'fushi_engine',
         'fushi_srs',
         'fushi_core',
         'fushi_server',
       ])
-        Directory('../packages/$pkg/lib'),
+        '../packages/$pkg/lib',
     ];
     int scanned = 0;
     final List<String> offenders = <String>[];
-    for (final Directory root in roots) {
-      expect(root.existsSync(), isTrue, reason: '请从 fushi/ 包根跑测试：${root.path}');
-      for (final FileSystemEntity e in root.listSync(recursive: true)) {
-        if (e is! File || !e.path.endsWith('.dart')) continue;
-        if (e.path.endsWith('.g.dart')) continue;
+    for (final String root in roots) {
+      expect(
+        Directory(root).existsSync(),
+        isTrue,
+        reason: '请从 fushi/ 包根跑测试：$root',
+      );
+      for (final SourceFile e in dartSourcesUnder(root)) {
         scanned++;
-        final String code = e.readAsStringSync().replaceAll(lineComment, '');
+        final String code = e.text.replaceAll(lineComment, '');
         for (final RegExpMatch m in removed.allMatches(code)) {
-          offenders.add('${e.path.replaceAll('\\', '/')}: ${m.group(0)}');
+          offenders.add('${e.path}: ${m.group(0)}');
         }
       }
     }

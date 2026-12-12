@@ -524,9 +524,18 @@ impl<'e, 'a> Entity<'e, 'a> {
     }
 
     /// 内容类待裁决（Dart `SrsNoteView.hasPendingDecision`）。
+    ///
+    /// 已删除的实体只看「与删除并发的修改」：删除是这条记录上最后的决定，被删的内容既看不见也没法编辑，上面遗留的字段
+    /// 冲突此刻没有要用户决定的事（BUG-5881：两台设备各改过同一字段、之后一台删掉，「确认删除」只再写一次删除，
+    /// 字段冲突那一半判据不受删除影响，行一直挂在「等你决定的笔记」里）。恢复（删除寄存器回到 null）后字段冲突照旧
+    /// 算待裁决——寄存器本身没动，恢复写的是删除键，实体照常重算。改这里的判据要同时升两代缓存的修订号
+    /// （新代 `store/gen4/cache.rs` `CACHE_RULES`，协议 3 `store/cache_rev.rs` `CACHE_REVISION`）。
     fn pending_decision(&self, concurrent: &[usize]) -> bool {
-        self.regs.iter().any(|r| r.conflicted)
-            || (self.deleted_at().is_some() && !concurrent.is_empty())
+        if self.deleted_at().is_some() {
+            !concurrent.is_empty()
+        } else {
+            self.regs.iter().any(|r| r.conflicted)
+        }
     }
 
     fn registers_json(&self) -> Value {
@@ -897,6 +906,11 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
     // 显式设的 `freq`（字段还在时），否则名为 `FreqSort` / `FrequencyRank` 的字段（去首尾空白、不分大小写——Lapis 及其衍生类型、
     // 从 Anki 导入的同类笔记都用这个名字）；都没有 = None。
     let freq_effective = effective_frequency_field(freq.as_deref(), &live_fields);
+    // 实际生效的单词字段（笔记缓存行 `term_key` 的来源：查词弹窗的复习标记与制卡查重都按它匹配；编辑页「单词字段」
+    // 的「自动」也显示它，规则只在这里写一次）：显式设的 / 内置默认的 `term`（字段还在时），否则第一个名字像单词
+    // 字段的字段（[WORD_FIELD_NAMES]）；都没有 = None。从 Anki 导入、AnkiConnect 建的笔记类型没有显式设置，以前
+    // 这里一律 None，整类笔记查不到（BUG-5943）。
+    let term_effective = effective_term_field(term.as_deref(), &live_fields);
     // 排序字段（Anki 的 sort field `sortf`）：浏览页的主字段、排序列与笔记缓存 `sort_field` 都读它。显式设的字段
     // 还在就用它，否则第一个字段（规则只在这里写一次，`se` 是生效值）。
     let sort = as_str(ent.value("sortField"), "sortField")?.map(str::to_owned);
@@ -913,7 +927,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         &live_fields,
         sort_effective.as_deref(),
     )?;
-    // 媒体别名表（BUG-5618，Dart `SrsMediaAliases`）：Anki 原媒体名 → 内容寻址的存储名。机器写的，值坏了不让整个
+    // 媒体别名表（BUG-5950，Dart `SrsMediaAliases`）：Anki 原媒体名 → 内容寻址的存储名。机器写的，值坏了不让整个
     // 笔记类型物化失败：不是列表 / 校验后一对都不剩 = null（Dart 读成空表）。
     let media_aliases = media_aliases(ent.value("mediaAliases"));
     Ok(json!({
@@ -926,6 +940,7 @@ fn note_type_view(ent: &Entity<'_, '_>, payload: &Value, builtin: &Value) -> Res
         "dt": defined_templates.items.iter().map(template_json).collect::<Vec<_>>(),
         "css": css,
         "tf": term,
+        "te": term_effective,
         "qf": freq,
         "qe": freq_effective,
         "sf": sort,
@@ -1019,6 +1034,57 @@ fn browse_fields(
     // 选过的字段一个都不剩（被删 / 后来被选成排序字段 / 同步来的别名对不上）：回到自动，而不是悄悄变成
     // 「不显示副字段」——那只有显式存空列表才算。
     Ok(if live.is_empty() { None } else { Some(live) })
+}
+
+/// 单词字段的候选名（已按 [normalize_field_role_name] 归一），见 [note_type_view] 里 `te` 的说明。
+///
+/// 名单的唯一登记源是 Dart 的字段角色表（`packages/fushi_anki/lib/src/fushi_field_role.dart` 的
+/// `FieldRoleConsumer.reviewWordField`）；这里是内核要用的副本，两边由
+/// `packages/fushi_anki/test/review_word_field_names_parity_test.dart` 对表，改名单两边一起改。
+pub(crate) const WORD_FIELD_NAMES: &[&str] = &[
+    "expression",
+    "term",
+    "word",
+    "vocab",
+    "vocabulary",
+    "headword",
+    "front",
+    "target",
+    "targetword",
+    "单词",
+    "單詞",
+    "生词",
+    "词语",
+    "詞語",
+    "単語",
+    "見出し語",
+    "词汇",
+    "語彙",
+    "正面",
+    "表面",
+    "단어",
+];
+
+/// 字段名归一（Dart `normalizeFieldRoleName`）：小写，去掉空白与常见分隔符（`Target Word` = `target_word`）。
+fn normalize_field_role_name(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !"_-.:/·・（）()[]【】「」".contains(*c))
+        .collect()
+}
+
+/// 见 [note_type_view] 里 `te` 的说明。多个字段都像单词字段时取字段顺序最前的（Anki 笔记类型的单词字段
+/// 几乎总在前面，且与「排序字段」默认取第一个字段同一取向）。
+fn effective_term_field(explicit: Option<&str>, fields: &[FieldDef]) -> Option<String> {
+    if let Some(id) = explicit {
+        if fields.iter().any(|f| f.id == id) {
+            return Some(id.to_owned());
+        }
+    }
+    fields
+        .iter()
+        .find(|f| WORD_FIELD_NAMES.contains(&normalize_field_role_name(&f.name).as_str()))
+        .map(|f| f.id.clone())
 }
 
 /// 见 [note_type_view] 里 `qe` 的说明。
@@ -1118,6 +1184,8 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         "ro": as_str(ent.value("reviewOrder"), "reviewOrder")?,
         "mx": as_str(ent.value("newMix"), "newMix")?,
         "rq": *ent.value("replayQuestion") != Value::Bool(false),
+        // 没有音频就出朗读键的音频字段（Dart `SrsFieldKeys.deckTtsFill`）：原样透传，认哪些字段名由渲染方筛。
+        "tf": ent.value("ttsFill"),
         "rw": rwkv_queue,
         "npl": ent.value("newPlan"),
         // 自定义学习「提升今日上限」（`{"day", "new", "review"}`；store/study.rs `today_extension`）。
@@ -1469,7 +1537,16 @@ fn entity_json(ent: &Entity<'_, '_>, view: Option<Value>) -> Value {
 /// (落库 JSON 或瘦存 `jslim`, 服务器时刻, 瘦存时同一行的列)。
 pub(crate) type StoredEdit<'a> = (&'a str, Option<i64>, Option<&'a EditCols>);
 
+#[cfg(test)]
+thread_local! {
+    /// 测试钩子：本线程上 [parse_stored] 解析过的修改行条数（成本守卫：一批里同一个实体逐键判「没变」时只解析一遍，
+    /// `store/gen4/cmd/writes_retype_cost_tests.rs`）。
+    pub(crate) static PARSED_LINES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn parse_stored<'a>(edits: &[StoredEdit<'a>]) -> Result<Vec<Edit<'a>>, String> {
+    #[cfg(test)]
+    PARSED_LINES.with(|c| c.set(c.get() + edits.len() as u64));
     let ns = uuid_bytes(SRS_NAMESPACE);
     edits
         .iter()
@@ -1621,22 +1698,60 @@ pub(crate) fn has_registers(
     Ok(keys.iter().map(|k| ent.reg(k).is_some()).collect())
 }
 
-/// 往某实体的字段键 [key] 写 [value] 是不是什么都不改（Dart 旧 `srsEditIsNoop`）：这个键有生效记录、没有冲突，且
-/// 生效值与它「相同」（[same_value]）。没有记录、或有冲突待裁决的一律要写。
+/// 往某实体的字段键 [key] 写 [value] 是不是什么都不改（Dart 旧 `srsEditIsNoop`）：这个键有生效记录、不在待裁决里，且
+/// 生效值与它「相同」（[same_value]）。没有记录、或这个键上有待裁决的一律要写——新写的记录见过全部候选，写下它就是
+/// 裁决：寄存器有冲突；或者是删除键、而有与删除并发的修改（[Entity::pending_decision] 的删除那一半，BUG-5881：
+/// 「以删除为准」再写一次同值的删除也要落库，否则并发修改照旧挂在待裁决里）。
 pub(crate) fn write_is_noop(
     edits: &[StoredEdit<'_>],
     key: &str,
     value: &Value,
 ) -> Result<bool, String> {
-    let parsed = parse_stored(edits)?;
-    let ent = Entity::build(&parsed);
-    Ok(match ent.reg(key) {
-        Some(r) if !r.conflicted => r
-            .live
-            .first()
-            .is_some_and(|&i| same_value(&parsed[i].value, value)),
-        _ => false,
-    })
+    Ok(EntityJudge::of(edits)?.write_is_noop(key, value))
+}
+
+/// 一个实体的修改行解析一次、合并一次，之后逐键回答 [write_is_noop]：一批里同一个实体写好几个键（换笔记类型一条笔记
+/// 二十几个字段、批量改字段、合并笔记）时，不再每问一个键就把整个实体的修改行（字段正文可能几十 KB）重新解析、
+/// 重新合并一遍——那是每个实体 O(写的键数 × 修改行数) 的解析量。
+///
+/// 判据只有这一份（[write_is_noop]、`store/gen4/cmd/writes_intent.rs`、`drop_noops` 都走这里）：删除键上「已删除且有与删除
+/// 并发的修改」（BUG-5881）是整个实体的性质，构造时随寄存器一起算好，逐键判定不再重建 [Entity]。
+pub(crate) struct EntityJudge<'a> {
+    edits: Vec<Edit<'a>>,
+    regs: Vec<Register>,
+    /// 已删除、且有与删除并发的内容修改（[Entity::pending_decision] 的删除那一半）：这时再写一次同值的删除也要落库。
+    delete_pending: bool,
+}
+
+impl<'a> EntityJudge<'a> {
+    pub(crate) fn of(edits: &[StoredEdit<'a>]) -> Result<Self, String> {
+        let edits = parse_stored(edits)?;
+        let (regs, delete_pending) = {
+            let ent = Entity::build(&edits);
+            let delete_pending =
+                ent.deleted_at().is_some() && !ent.concurrent_with_delete().is_empty();
+            (ent.regs, delete_pending)
+        };
+        Ok(EntityJudge {
+            edits,
+            regs,
+            delete_pending,
+        })
+    }
+
+    /// 往字段键 [key] 写 [value] 是不是什么都不改（[write_is_noop] 的判据）。
+    pub(crate) fn write_is_noop(&self, key: &str, value: &Value) -> bool {
+        if key == KEY_DELETED && self.delete_pending {
+            return false;
+        }
+        match self.regs.iter().find(|r| r.key == key) {
+            Some(r) if !r.conflicted => r
+                .live
+                .first()
+                .is_some_and(|&i| same_value(&self.edits[i].value, value)),
+            _ => false,
+        }
+    }
 }
 
 /// 撤销校验里「我们写的那条」：dot（写入者, 序号）与它落库的值。
@@ -1792,6 +1907,60 @@ pub(crate) fn card_lineage_flags(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 一条笔记修改记录（向量的线格式）：写入者 [w] 的第 [s] 条，见过 [vv]。
+    fn note_edit(n: u8, w: &str, s: i64, vv: Value, key: &str, v: Value) -> String {
+        json!({
+            "ctx": {"vv": vv}, "e": "N", "f": key, "hlc": format!("{}:0:{w}", 100 + n as i64),
+            "k": "note", "p": "p",
+            "s": s, "ts": "wall", "v": v, "w": w,
+        })
+        .to_string()
+    }
+
+    fn pending_and_noop(texts: &[String], key: &str, v: &Value) -> (bool, Option<i64>, bool) {
+        let stored: Vec<StoredEdit<'_>> = texts.iter().map(|j| (j.as_str(), None, None)).collect();
+        let parsed = parse_stored(&stored).unwrap();
+        let ent = Entity::build(&parsed);
+        let pending = ent.pending_decision(&ent.concurrent_with_delete());
+        let noop = write_is_noop(&stored, key, v).unwrap();
+        // 批量路径（drop_noops / writes_intent / 换笔记类型）同一实体逐键复用一个 [EntityJudge]：先问别的键、再问这个键，
+        // 判据必须与单键 [write_is_noop] 一致（BUG-5881 的删除规则不能在批量路径上丢掉）。
+        let judge = EntityJudge::of(&stored).unwrap();
+        let _ = judge.write_is_noop("f/x", &json!("A"));
+        assert_eq!(
+            judge.write_is_noop(key, v),
+            noop,
+            "EntityJudge 与 write_is_noop 同一判据"
+        );
+        (pending, ent.deleted_at(), noop)
+    }
+
+    /// BUG-5881：已删除的实体只看与删除并发的修改——看过两边字段冲突的删除之后不待裁决（字段冲突留着，恢复后照旧算）；
+    /// 与删除并发的修改仍待裁决，这时再写一次同值的删除也要落库（写下就是裁决），不当空写。
+    #[test]
+    fn a_deleted_entity_is_pending_only_on_edits_concurrent_with_the_delete() {
+        let a1 = note_edit(1, "a", 1, json!({}), "f/x", json!("A"));
+        let b1 = note_edit(2, "b", 1, json!({}), "f/x", json!("B"));
+        let (pending, deleted, _) = pending_and_noop(&[a1.clone(), b1.clone()], "f/x", &json!("A"));
+        assert_eq!((pending, deleted), (true, None), "字段冲突待裁决");
+        let del = note_edit(3, "a", 2, json!({"a": 1, "b": 1}), "deleted", json!(900));
+        let all = [a1.clone(), b1.clone(), del.clone()];
+        let (pending, deleted, noop) = pending_and_noop(&all, "deleted", &json!(900));
+        assert_eq!(
+            (pending, deleted, noop),
+            (false, Some(900), true),
+            "看过两边的删除"
+        );
+        let restore = note_edit(4, "a", 3, json!({"a": 2, "b": 1}), "deleted", Value::Null);
+        let (pending, deleted, _) =
+            pending_and_noop(&[a1.clone(), b1.clone(), del, restore], "f/x", &json!("A"));
+        assert_eq!((pending, deleted), (true, None), "恢复后字段冲突照旧");
+        // 与删除并发的修改：待裁决；同值的删除不是空写。
+        let blind = note_edit(5, "c", 1, json!({}), "deleted", json!(950));
+        let (pending, deleted, noop) = pending_and_noop(&[a1, blind], "deleted", &json!(950));
+        assert_eq!((pending, deleted, noop), (true, Some(950), false));
+    }
 
     /// 卡片血统与继承后的标志（[card_lineage_flags] / [cards_group]）：tests/fixtures/card_lineage_vectors.json 是
     /// packages/fushi_srs/test/registers/fixtures/register_vectors.json.gz 里的 300 个 `card` 用例（由**删除前的
@@ -2151,6 +2320,71 @@ mod tests {
         ]);
         assert_eq!(v["sf"], "c");
         assert_eq!(v["se"], "a");
+    }
+
+    /// 单词字段（BUG-5943）：`tf` 是显式 / 内置默认的设置，`te` 是生效值——没设时按字段名认（归一后比，字段顺序最前的
+    /// 那个），显式设的优先，显式设的字段删了回到按名字认；`Kanji` 不认（汉字卡组的字段是单个汉字）；都认不出 = None。
+    #[test]
+    fn word_field_is_detected_by_name_when_not_set() {
+        let edit = |seq: i64, key: &str, v: Value| {
+            json!({
+                "p": "p", "k": "notetype", "e": "NT", "f": key, "w": "dev", "s": seq,
+                "v": v, "hlc": format!("{}:0:dev", 1_700_000_000_000i64 + seq),
+            })
+            .to_string()
+        };
+        let payload = json!({"ankiNum": 1, "ntKind": "standard"});
+        let view = |all: &[String]| -> Value {
+            let stored: Vec<StoredEdit<'_>> =
+                all.iter().map(|j| (j.as_str(), None, None)).collect();
+            note_type_view_of(&payload, &stored, &Value::Null).unwrap()
+        };
+        let kaishi = [
+            edit(1, "fieldDef/k", json!({"name": "Kanji", "ord": 0})),
+            edit(2, "fieldDef/w", json!({"name": " Target_Word ", "ord": 1})),
+            edit(3, "fieldDef/x", json!({"name": "Word", "ord": 2})),
+            edit(4, "fieldDef/m", json!({"name": "Meaning", "ord": 3})),
+        ];
+        let v = view(&kaishi);
+        assert_eq!(v["tf"], Value::Null);
+        assert_eq!(v["te"], "w", "Kanji 不认；两个都像时取字段顺序最前的");
+
+        let mut set = kaishi.to_vec();
+        set.push(edit(5, "termField", json!("m")));
+        let v = view(&set);
+        assert_eq!((v["tf"].as_str(), v["te"].as_str()), (Some("m"), Some("m")));
+
+        set.push(edit(
+            6,
+            "fieldDef/m",
+            json!({"name": "Meaning", "ord": 3, "deleted": true}),
+        ));
+        assert_eq!(view(&set)["te"], "w", "显式设的字段删了：回到按名字认");
+
+        let v = view(&[
+            edit(1, "fieldDef/a", json!({"name": "単語", "ord": 0})),
+            edit(2, "fieldDef/b", json!({"name": "Front", "ord": 1})),
+        ]);
+        assert_eq!(v["te"], "a");
+
+        let v = view(&[
+            edit(1, "fieldDef/a", json!({"name": "Kanji", "ord": 0})),
+            edit(2, "fieldDef/b", json!({"name": "Notes", "ord": 1})),
+        ]);
+        assert_eq!(v["te"], Value::Null);
+
+        // 内置类型的默认单词字段照旧算「设了」（`tf` 不空），不按名字另认。
+        let builtin = json!({
+            "name": "B", "css": "", "termFieldId": "b",
+            "fields": [
+                {"id": "a", "name": "Word", "ord": 0},
+                {"id": "b", "name": "Sentence", "ord": 1},
+            ],
+            "templates": [],
+        });
+        let none: Vec<StoredEdit<'_>> = Vec::new();
+        let v = note_type_view_of(&payload, &none, &builtin).unwrap();
+        assert_eq!((v["tf"].as_str(), v["te"].as_str()), (Some("b"), Some("b")));
     }
 
     /// 媒体别名表（视图键 `ma`，Dart `SrsMediaAliases.fromWire` 同一套校验）：没设 / 不是列表 / 一对都不剩 = null；

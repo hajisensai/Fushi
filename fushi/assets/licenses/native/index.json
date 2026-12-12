@@ -1,24 +1,26 @@
 {
   "schema": 1,
   "generatedBy": "fushi/tool/native_licenses.dart",
-  "regenerate": "cd fushi && dart run tool/native_licenses.dart",
+  "regenerate": "cd fushi && dart tool/native_licenses.dart",
   "inputs": {
     "native/fushi_anki_sync/Cargo.lock": "0423cf9ecbaa664832285f4f5230d9b0c691ea29c8c035b847a970ba077d398f",
     "native/fushi_anki_sync/Cargo.toml": "5e2fab544da4eb3ff0b9481130104a95c8ed094d7c54da1fe8959d3b1e22aecb",
-    "native/fushi_compute/Cargo.lock": "f95bfe6870167a12ce5b24da467eb51b15b0d31aaf821fc8e1edf47d66b3e879",
-    "native/fushi_compute/Cargo.toml": "d56aea1dd8eb5762ee311c941c4dfa0eecc429e1d6971b7a8a2584ca8da46d1a",
-    "native/fushi_corpus/Cargo.lock": "4695a11421e561835f0a2dd874cef58caff88b3ddee493b8a7287c8836c309cf",
-    "native/fushi_corpus/Cargo.toml": "1c892a3a2775a105af6922d82ae6528ce2974fa4dd36b493753daa2dae690cb7",
+    "native/fushi_compute/Cargo.lock": "413c5d3ee14c67664ede9b307a03208c45ea30e10308c31d826adf0f1a1de97f",
+    "native/fushi_compute/Cargo.toml": "7b0dcd64b020de52396ad0ce329eb38badebc785ddd38c930a1497836f8ad6f7",
+    "native/fushi_corpus/Cargo.lock": "05c524f4af891d942678fc8f5dffaf2c8cc1ebc9202757bfe7d34eaf8113bf21",
+    "native/fushi_corpus/Cargo.toml": "6f3dd0283cce59a9c3f469c21cf9f00cb6ec76d01fd773224f84f29a07c84cf2",
+    "native/fushi_ffi_core/Cargo.lock": "698ac7e5725df52ea85bf7c487541e0c01ed7b44125ce50a2cf0849b30656586",
+    "native/fushi_ffi_core/Cargo.toml": "9ce190af4d932c3923b25f4f53631ab077e756f6e624b8d6a98a6e38fc9ac0ed",
     "native/fushi_fsrs/Cargo.lock": "a41cf85bae681992d6378ef97de8684a8ed029a29a1a5aa1f397b9b7a8720dab",
     "native/fushi_fsrs/Cargo.toml": "c20a5a4442458761e924c29083b4aaf1bc57cb74cc4266763295adcc56f07b2b",
-    "native/fushi_ios_umbrella/Cargo.lock": "1da95ba2afc6ded1a3bc1e8af0d153caf1fb82fb4d8b11dc97c62f1b733dd214",
+    "native/fushi_ios_umbrella/Cargo.lock": "f0a1027a53376be25409044f63b4445e96ed514f2e166ee0bfd80e32953d3cf3",
     "native/fushi_ios_umbrella/Cargo.toml": "4ed339300c28218efbd798edb160922a79d1b77b2069937ae85c9a4455e1e9c7",
-    "native/fushi_music/Cargo.lock": "75a053345ab749fb1ffbeb67d1f8abf6440ff6e8df22401fa455c3d259314679",
-    "native/fushi_music/Cargo.toml": "98833bb05bc0dc5553a334229348460c99b7c3da329c619130ab4b4c1281a088",
+    "native/fushi_music/Cargo.lock": "9e4b648e94c06379eb0abda1555172b0959ebe5d8cc43f187a6f089df5aeb1d6",
+    "native/fushi_music/Cargo.toml": "01a89ffe930b4a5fa854dc056b134301029e278e1e460abf686d220254604616",
     "native/fushi_p2p/Cargo.lock": "e50e51d44154f56bc3771a7278dbae39ba260f5d884fa68f9e98d0dd501be4e4",
     "native/fushi_p2p/Cargo.toml": "4c1cd272cf7d1ebbaa774a8cf9f17ae771bd6f36d2607fb3a4590447178d68a2",
-    "native/fushi_rwkv/Cargo.lock": "ce1a9dad3dbd707abb5adaeb9ca69dbc0cc6825cc4af7e881ca95f973fd2eccf",
-    "native/fushi_rwkv/Cargo.toml": "388876641dcaee1d98cc5bb12bd1388becbcede4c738d1184a0fd9baa5405102",
+    "native/fushi_rwkv/Cargo.lock": "beb27d2cca7ac869f349d40290e14abf4ba65d8d9a3b49afd043d656561d557a",
+    "native/fushi_rwkv/Cargo.toml": "e83b8ab4fac4b22c3bf9a8271556cb69010a6c673eac1ab2b04cf3b448f3933b",
     "native/fushi_shell_thumbs/Cargo.lock": "8ad693ab716b9423318e8770e1cf757eb734e67b52f8f81681d77520142df231",
     "native/fushi_shell_thumbs/Cargo.toml": "5eacbca565465ebc55c4e186f52f0d23a44ccb6350f3cbe196c307df25189315",
     "native/fushi_web_core/Cargo.lock": "e30d43026fc6eb9659c25154abe52a012c4123a61a03263c1ba43c66d0d46064",
@@ -35,7 +37,7 @@
     "native/galgame_hook/third_party/locale_emulator/LICENSE-LGPL.txt": "ea8af5e789cb2d4e9b10bce3874982ade163b749b6bfbdb32e2df21c4d106de1",
     "native/galgame_hook/third_party/lunahook/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "native/galgame_hook/third_party/minhook/LICENSE.txt": "2bfff5fa29fc5d1cb2745acfaad9d930e983f5c8dd97e0ec5735d9199cf8f416",
-    "native/third_party_licenses/manifest.json": "7b1c90839a3666e5d9def3ee0869aeeb4525147538abffec58a0348a1a47e061",
+    "native/third_party_licenses/manifest.json": "eddf4fadb517ed47bf9d4ba292e3138a097f006bfe61e457938b3f3ddf79cf17",
     "native/third_party_licenses/texts/7zip-26.02/DOC-copying.txt": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
     "native/third_party_licenses/texts/7zip-26.02/License.txt": "32369594a3a9f7c643d124035120eaa6a7707e75e57c4386ef509f801447bc49",
     "native/third_party_licenses/texts/boost-1.91.0-LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
@@ -328,6 +330,7 @@
     "third_party/ffmpeg_kit_next_flutter/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
     "third_party/ffmpeg_kit_next_flutter/LICENSE-GPLv3.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
     "third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavcodec.xcframework/ios-arm64/libavcodec.framework/LICENSE.DAV1D": "dd92c3c2247c5651606fc23a5e2d6a1ebc5ace9a3e49cbde0e12f05ad1cb1ee5",
+    "third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavcodec.xcframework/ios-arm64/libavcodec.framework/LICENSE.LAME": "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd",
     "third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavcodec.xcframework/ios-arm64/libavcodec.framework/LICENSE.LIBSVTAV1": "0acc2fcb27472bdc9aaf8b71f37055bbdac4f54671b7d922f241bd7fcd0dd3e6",
     "third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavcodec.xcframework/ios-arm64/libavcodec.framework/LICENSE.LIBVPX": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
     "third_party/ffmpeg_kit_next_flutter/ios/ffmpeg_kit_next_flutter/Frameworks/libavcodec.xcframework/ios-arm64/libavcodec.framework/LICENSE.LIBWEBP": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
@@ -1551,7 +1554,8 @@
     {
       "file": "4528ea5b7199d6da.txt",
       "packages": [
-        "lame"
+        "lame",
+        "LAME"
       ]
     },
     {
@@ -6985,7 +6989,7 @@
         "ios",
         "macos"
       ],
-      "source": "tool/ffmpeg-unified/recipe.env FFMPEG_TAG=n9.0.1 / FFMPEG_COMMIT=bf1b838f…；fushi 仓 .github/workflows/ffmpeg-unified-mobile.yml：Android / iOS / macOS run 40064825841（unified-ffmpeg-9.0.1-r2，含 tool/dvd 共享 DVD 库；首版落地见 docs/specs/2026-10-17-unified-ffmpeg.md「落地实测」）。二进制内嵌版本串：Android libavutil.so 'n9.0.1-4-ge8feddf'、iOS libavutil 'n9.0.1-4-g3dcaa13'、macOS libavutil 'n9.0.1-4-ga0085b8'（n9.0.1 之上 4 个补丁提交）；三平台 configure 串均含 '--enable-gpl' 与 '--enable-version3'，无 --enable-nonfree （Android 另有 --enable-mediacodec --enable-jni，Apple 有 --enable-videotoolbox --enable-audiotoolbox --enable-bzlib，macOS 有 --enable-ffmpeg --enable-ffprobe）；外部库开关 --enable-libx264 --enable-libvpx --enable-libopus --enable-libdav1d --enable-libsvtav1 --enable-libwebp --enable-openssl --enable-libxml2 --enable-iconv --enable-zlib（tool/ffmpeg-unified/mobile/kit_options.sh），以及 FFmpegKitNext 补丁 0003 加的 --enable-libdvdnav --enable-libdvdread（dvdvideo 解复用器，DVD 库见 libdvdcss / libdvdread / libdvdnav 条目）",
+      "source": "tool/ffmpeg-unified/recipe.env FFMPEG_TAG=n9.0.1 / FFMPEG_COMMIT=bf1b838f…；fushi 仓 .github/workflows/ffmpeg-unified-mobile.yml：Android / iOS / macOS run 47649066183（unified-ffmpeg-9.0.1-r3：r2 + LAME，拍板 KVaud-OVEf；含 tool/dvd 共享 DVD 库；首版落地见 docs/specs/2026-10-17-unified-ffmpeg.md「落地实测」）。二进制内嵌版本串：Android libavutil.so 'n9.0.1-4-geb0cda6'、iOS libavutil 'n9.0.1-4-ge1215a2'、macOS libavutil 'n9.0.1-4-gb58874c'（n9.0.1 之上 4 个补丁提交）；三平台 configure 串均含 '--enable-gpl' 与 '--enable-version3'，无 --enable-nonfree （Android 另有 --enable-mediacodec --enable-jni，Apple 有 --enable-videotoolbox --enable-audiotoolbox --enable-bzlib，macOS 有 --enable-ffmpeg --enable-ffprobe）；外部库开关 --enable-libx264 --enable-libvpx --enable-libopus --enable-libmp3lame --enable-libdav1d --enable-libsvtav1 --enable-libwebp --enable-openssl --enable-libxml2 --enable-iconv --enable-zlib（tool/ffmpeg-unified/mobile/kit_options.sh），以及 FFmpegKitNext 补丁 0003 加的 --enable-libdvdnav --enable-libdvdread（dvdvideo 解复用器，DVD 库见 libdvdcss / libdvdread / libdvdnav 条目）",
       "note": "统一 FFmpeg：同一平台上播放器 libmpv 与制卡 / 导出共用这一份。--enable-gpl + --enable-version3 → 按 LICENSE.md 为 GPL v3（or later）。Android：AAR android/libs/ffmpeg-kit-next.aar 的 jni/<abi>/libav{codec,device,filter,format,util}.so + libsw{resample,scale}.so（arm64-v8a / armeabi-v7a / x86_64）；iOS：ios/ffmpeg_kit_next_flutter/Frameworks/libav*.xcframework（ios-arm64 + ios-arm64_x86_64-simulator）；macOS：third_party/media_kit_libs_macos_video/native/ffmpeg-unified-macos.tar.gz 的 Frameworks/libav*.framework 与 MacOS/ffmpeg、MacOS/ffprobe（arm64）。zlib / bzip2 / iconv 在 Apple 上链系统库（LC_LOAD_DYLIB /usr/lib/libz.1.dylib、libbz2.1.0.dylib、libiconv.2.dylib），Android 的 zlib 链系统 libz.so（DT_NEEDED），均不随包。FFmpegKitNext 为 libwebp 一并构建并在 AAR res/raw 与 framework Resources 里附了 giflib / libjpeg-turbo / libpng / libtiff 的许可文件，但二进制里查不到这些库的特征串，判定未链接，不登记。Windows 的 FFmpeg 9.0.1 见 pub:media_kit_libs_windows_video 条目。"
     },
     {
@@ -7022,7 +7026,7 @@
         "android",
         "ios"
       ],
-      "source": "tool/ffmpeg-unified/recipe.env FFMPEG_KIT_NEXT_TAG=v9.0.0 / FFMPEG_KIT_NEXT_COMMIT=a724ed99…，补丁 tool/ffmpeg-unified/patches/ffmpeg-kit-next/；fushi 仓 .github/workflows/ffmpeg-unified-mobile.yml：Android / iOS / macOS run 40064825841（unified-ffmpeg-9.0.1-r2，含 tool/dvd 共享 DVD 库；首版落地见 docs/specs/2026-10-17-unified-ffmpeg.md「落地实测」）。Android libffmpegkit.so / iOS ffmpegkit 二进制内嵌 '9.0.0'；源文件头（android/ffmpeg-kit-next-android-lib/src/main/cpp/ffmpegkit.c）为 'GNU Lesser General License ... either version 3 of the License, or (at your option) any later version'；third_party/ffmpeg_kit_next_flutter/LICENSE 与上游 a724ed99 根目录 LICENSE 逐字节一致（LGPL v3）",
+      "source": "tool/ffmpeg-unified/recipe.env FFMPEG_KIT_NEXT_TAG=v9.0.0 / FFMPEG_KIT_NEXT_COMMIT=a724ed99…，补丁 tool/ffmpeg-unified/patches/ffmpeg-kit-next/；fushi 仓 .github/workflows/ffmpeg-unified-mobile.yml：Android / iOS / macOS run 47649066183（unified-ffmpeg-9.0.1-r3：r2 + LAME，拍板 KVaud-OVEf；含 tool/dvd 共享 DVD 库；首版落地见 docs/specs/2026-10-17-unified-ffmpeg.md「落地实测」）。Android libffmpegkit.so / iOS ffmpegkit 二进制内嵌 '9.0.0'；源文件头（android/ffmpeg-kit-next-android-lib/src/main/cpp/ffmpegkit.c）为 'GNU Lesser General License ... either version 3 of the License, or (at your option) any later version'；third_party/ffmpeg_kit_next_flutter/LICENSE 与上游 a724ed99 根目录 LICENSE 逐字节一致（LGPL v3）",
       "note": "进程内命令执行器：Android libffmpegkit.so + libffmpegkit_abidetect.so（每 ABI 一份），iOS ffmpegkit.xcframework。本身 LGPL v3，但链接的是 GPL 构建的 FFmpeg，随包分发按 GPL-3.0（ffmpegkit.framework/LICENSE 与 AAR res/raw/license.txt 即 GPL v3 全文）。macOS 不用它（CliFfmpegBackend 直接跑 ffmpeg / ffprobe 程序）。AAR 另带一份 NDK 的 libc++_shared.so，与 fushi/android 的 libc++_shared.so 条目是同一组件。"
     },
     {
@@ -8936,6 +8940,25 @@
       ],
       "source": "MSYS2 mingw-w64-x86_64-lame 3.100-3 (native-dependency-packages.json); texts: upstream source in the MSYS2 source package mingw-w64-lame-3.100-3.src.tar.zst",
       "note": "DLLs: libmp3lame-0.dll."
+    },
+    {
+      "name": "LAME",
+      "version": "3.100",
+      "license": "LGPL-2.0-or-later",
+      "origin": [
+        "third_party/ffmpeg_kit_next_flutter, third_party/media_kit_libs_macos_video"
+      ],
+      "textSource": "manifest",
+      "texts": [
+        "4528ea5b7199d6da.txt"
+      ],
+      "platforms": [
+        "android",
+        "ios",
+        "macos"
+      ],
+      "source": "FFmpegKitNext v9.0.0（a724ed99）scripts/source.sh 钉的 arthenica/lame tag RELEASE__3_100（--enable-lib-lame，tool/ffmpeg-unified/mobile/kit_options.sh；拍板 KVaud-OVEf）；libavcodec 内嵌 LAME 自身的版本串 '3.100' 与报错串 'MAX_HEADER_BUF too small'（三平台；verify_mobile_outputs.py 按后者证明 LAME 真链入），configure 串含 '--enable-libmp3lame'。LICENSE.LAME（= AAR res/raw/license_lame.txt = macOS libavcodec.framework Resources/LICENSE.LAME）与上游 lame 3.100 COPYING（native/third_party_licenses/texts/msys2/lame-3.100-3/COPYING）逐字节一致（GNU LGPL v2）",
+      "note": "制卡句子音频的 MP3 编码器（libmp3lame）。Android 静态链入 AAR 的 libavcodec.so；iOS 静态链入 xcframework 的 libavcodec.framework；macOS 静态链入 ffmpeg-unified-macos.tar.gz 的 libavcodec.framework（ffmpeg / ffprobe 程序动态链接它）。Windows 的 LAME 见 lame（MSYS2 libmp3lame-0.dll）条目。"
     },
     {
       "name": "lazy_static",
@@ -14685,6 +14708,7 @@
       "license": "Zlib OR Apache-2.0 OR MIT",
       "origin": [
         "fushi_anki_sync",
+        "fushi_compute",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -15129,6 +15153,21 @@
       "texts": [
         "143368af9701a24e.txt",
         "df1f99b244a610d4.txt"
+      ]
+    },
+    {
+      "name": "unicode-normalization",
+      "version": "0.1.22",
+      "license": "MIT/Apache-2.0",
+      "origin": [
+        "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "23860c2a7b5d96b2.txt",
+        "143368af9701a24e.txt",
+        "7b63ecd5f1902af1.txt"
       ]
     },
     {

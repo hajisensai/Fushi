@@ -1,31 +1,37 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/highlight_style_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
-import 'package:fushi/src/reader/reader_tap_zones.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
-import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
+import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_status_bar_actions.dart';
+import 'package:fushi/src/reader/reader_status_bar_layout.dart';
+import 'package:fushi/src/reader/reader_status_bar_layout_editor.dart';
+import 'package:fushi/src/reader/reader_tap_zones.dart';
+import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_labels.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
-import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/volume_key_channel.dart';
-import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/platform/host_platform.dart';
+import 'package:material_ui/material_ui.dart';
 
 SettingsDestination buildReadingDestination() {
   bool isVertical(SettingsContext c) =>
@@ -34,7 +40,7 @@ SettingsDestination buildReadingDestination() {
   // _paginatedLayoutCss，连续(continuous)滚动与 VN 模式恒单页（resolveReaderSpreadLayout）。
   // 故非翻页模式下把该项隐藏，避免用户改了没反应、误判「功能坏了」。
   bool isPaginated(SettingsContext c) =>
-      c.readerSource.readerViewMode == 'paginated';
+      c.readerSource.readerViewMode == ReaderViewMode.paginated;
   // 「中缝折痕」只在本次排版实际一屏两页时有效果（与正文 CSS 同一判据
   // resolveReaderSpreadLayout）。「自动」看窗口尺寸与折叠状态，所以把当前窗口算进去
   // （读 MediaQuery，姿态 / 尺寸变化时宿主重建）。
@@ -50,9 +56,9 @@ SettingsDestination buildReadingDestination() {
   }
 
   bool isContinuous(SettingsContext c) =>
-      c.readerSource.readerViewMode == 'continuous';
+      c.readerSource.readerViewMode == ReaderViewMode.continuous;
   bool isVisualNovel(SettingsContext c) =>
-      c.readerSource.readerViewMode == 'vn';
+      c.readerSource.readerViewMode == ReaderViewMode.vn;
   bool isVisualNovelSentenceMode(SettingsContext c) =>
       isVisualNovel(c) &&
       c.readerSource.readerVisualNovelScreenMode == 'sentences';
@@ -70,7 +76,7 @@ SettingsDestination buildReadingDestination() {
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.reading_section_mode,
         items: <SettingsItem>[
-          SettingsSegmentedItem<String>(
+          SettingsSegmentedItem<ReaderViewMode>(
             id: 'reading_display.view_mode',
             title: t.reader_view_mode_label,
             icon: FushiIcons.readerMode,
@@ -78,25 +84,25 @@ SettingsDestination buildReadingDestination() {
             // TODO-725：翻页/滚动从「外观」迁到「布局与显示」组（用户最直指的
             // 「滚动/翻页应放进布局与显示」）。仅改展示分类/排序，onChanged 不变。
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 0),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'paginated',
+            options: <SettingsSegmentOption<ReaderViewMode>>[
+              SettingsSegmentOption<ReaderViewMode>(
+                value: ReaderViewMode.paginated,
                 label: t.reader_paginated,
                 tooltip: t.reader_paginated,
               ),
-              SettingsSegmentOption<String>(
-                value: 'continuous',
+              SettingsSegmentOption<ReaderViewMode>(
+                value: ReaderViewMode.continuous,
                 label: t.reader_scroll,
                 tooltip: t.reader_scroll,
               ),
-              SettingsSegmentOption<String>(
-                value: 'vn',
+              SettingsSegmentOption<ReaderViewMode>(
+                value: ReaderViewMode.vn,
                 label: t.reader_vn,
                 tooltip: t.reader_vn,
               ),
             ],
             selected: (SettingsContext c) => c.readerSource.readerViewMode,
-            onChanged: (SettingsContext c, String v) async {
+            onChanged: (SettingsContext c, ReaderViewMode v) async {
               // Persist the structural mode before asking the live reader to
               // reload.  The setter is asynchronous; firing the reload first
               // lets the WebView rebuild with the previous mode (especially
@@ -817,7 +823,7 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_controls.wheel_page_turn_interval',
             titleReadout: true,
             title: t.wheel_page_turn_interval,
-            // 滚动模式的滚轮是无极滚动、不翻页（kContinuousWheelScrollJs），
+            // 滚动模式的滚轮是无极滚动、不翻页（install.js 的 CONTINUOUS_WHEEL_SCROLL 段），
             // 「翻页间隔」在那里无从谈起；分页与 VN 仍按它限速。
             visible: (SettingsContext c) => !isContinuous(c),
             icon: FushiIcons.mouse,
@@ -861,7 +867,7 @@ SettingsDestination buildReadingDestination() {
               notifyReaderSettingsChanged(settingsContext);
             },
           ),
-          // 翻页动画（View Transitions 快照翻页，见 reader_page_turn_script.dart）。只在
+          // 翻页动画（View Transitions 快照翻页，见 assets/reader_engine/part_page_turn.js）。只在
           // 翻页模式生效：滚动 / VN 模式下置灰并说明原因（不隐藏——让用户知道有这项、
           // 切回翻页模式就能用）。改值走 notifyReaderSettingsChanged → updateLive 热下发。
           SettingsSegmentedItem<PageTurnAnimation>(
@@ -1116,9 +1122,10 @@ SettingsDestination buildReadingDestination() {
                 icon: FushiIcons.webAsset,
               ),
             ],
-            selected: (SettingsContext c) => c.appModel.readerToolbarStyle,
+            selected: (SettingsContext c) =>
+                c.appModel.prefsRepo.readerToolbarStyle,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setReaderToolbarStyle(value);
+              await c.appModel.prefsRepo.setReaderToolbarStyle(value);
               notifyReaderChromeReanchored(c);
             },
           ),
@@ -1226,56 +1233,22 @@ SettingsDestination buildReadingDestination() {
               // 空号，避免与 volume_page_turning_speed(6)/keep_screen_awake(7) 撞号。
               order: 13,
             ),
-            value: (SettingsContext c) => c.appModel.reverseReaderBottomBar,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.reverseReaderBottomBar,
             onChanged: (SettingsContext c, bool value) {
-              c.appModel.toggleReverseReaderBottomBar();
+              c.appModel.prefsRepo.toggleReverseReaderBottomBar();
               notifyReaderChromeChanged(c);
             },
           ),
-          // 阅读器顶栏 / 底栏按钮拖拽编辑器（与视频页 video.player.controls_editor
-          // 同一套泛型编辑器，用户 2026-09-13 要求「和视频一样支持可视化调整」）。
-          // 写 appModel.setReaderControlLayout → prefsRepo 通知 → 阅读器页重建，
-          // 开着的书立即换布局。底栏「空 ↔ 非空」会翻转挤压态的底栏预留高
-          // （_bottomChromeReserve），所以走重锚通道重下 chrome insets。
-          SettingsCustomItem(
-            id: 'reading_controls.controls_editor',
-            searchTitle: t.reader_control_editor_title,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 14,
-            ),
-            cliValue: readerControlLayoutCli,
-            builder: buildReaderControlLayoutEditor,
-          ),
-          SettingsActionItem(
-            id: 'reading_controls.reset_control_layout',
-            title: t.reader_control_reset_layout,
-            icon: FushiIcons.restart,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 15,
-            ),
-            // 2026-10 体验优化：重置会丢掉用户自定义的控件排列，先确认
-            // （destructive），完成后给一条提示，否则点了看不出有没有生效。
-            // CLI：确认改由 --yes 给出。
-            cli: SettingsCliAction(
-              confirm: true,
-              run: (SettingsContext c, Map<String, String> args) async {
-                await resetReaderControlLayouts(c);
-                return null;
-              },
-            ),
-            onTap: (SettingsContext c) async {
-              final bool confirmed = await showSettingsConfirmationDialog(
-                c,
-                title: t.reader_control_reset_layout,
-                body: t.reader_control_layout_reset_confirm,
-                destructive: true,
-              );
-              if (!confirmed) return;
-              await resetReaderControlLayouts(c);
-              FushiToast.show(msg: t.reader_control_layout_reset_done);
-            },
+          // 工具栏按钮布局编辑器已收进独立子页（反馈 JONk4qmF8V：自定义布局集中管理，
+          // 「设置 › 外观 › 自定义布局」链到同一子页）。编辑器 item 本身保留
+          // ReaderPlacement，阅读器快捷面板照旧直接出现编辑器。
+          SettingsNavigationItem(
+            id: 'reading_controls.open_toolbar_layout',
+            title: t.reader_control_editor_title,
+            subtitle: t.settings_custom_layouts_reader_toolbar_hint,
+            icon: FushiIcons.dashboardCustomize,
+            child: buildReaderToolbarLayoutDestination,
           ),
         ],
       ),
@@ -1301,6 +1274,14 @@ SettingsDestination buildReadingDestination() {
               // 18px），走重锚通道保住连续模式滚动位置。
               notifyReaderChromeReanchored(settingsContext);
             },
+          ),
+          // 常驻页眉 / 页脚（反馈 JONk4qmF8V）：左中右槽位拖放，内容默认全空。
+          SettingsNavigationItem(
+            id: 'reading_controls.open_status_bar',
+            title: t.reader_status_bar_title,
+            subtitle: t.reader_status_bar_subtitle,
+            icon: FushiIcons.viewAgenda,
+            child: buildReaderStatusBarDestination,
           ),
           // 读数胶囊（底部右下角）的各段开关 + 常驻开关。开关段数会改变读数是否整条
           // 不画（四段都关时回收预留），常驻会改变悬浮态预留 → 都走重锚通道。
@@ -1479,10 +1460,10 @@ List<SettingsItem> buildStudyClockItems() {
       max: PreferencesRepository.readingIdleTimeoutMinutesMax.toDouble(),
       step: 1,
       value: (SettingsContext c) =>
-          c.appModel.readingIdleTimeoutMinutes.toDouble(),
+          c.appModel.prefsRepo.readingIdleTimeoutMinutes.toDouble(),
       format: (double value) => '${value.round()} min',
       onChanged: (SettingsContext c, double value) async {
-        await c.appModel.setReadingIdleTimeoutMinutes(value.round());
+        await c.appModel.prefsRepo.setReadingIdleTimeoutMinutes(value.round());
         c.refresh();
       },
     ),
@@ -1511,9 +1492,10 @@ List<SettingsItem> buildStudyClockItems() {
           tooltip: t.reading_stats_clock_start_on_page_turn,
         ),
       ],
-      selected: (SettingsContext c) => c.appModel.readerStudyClockStartMode,
+      selected: (SettingsContext c) =>
+          c.appModel.prefsRepo.readerStudyClockStartMode,
       onChanged: (SettingsContext c, ReaderStudyClockStartMode mode) async {
-        await c.appModel.setReaderStudyClockStartMode(mode);
+        await c.appModel.prefsRepo.setReaderStudyClockStartMode(mode);
         c.refresh();
       },
     ),
@@ -1524,9 +1506,220 @@ List<SettingsItem> buildStudyClockItems() {
 /// 立刻写穿偏好；桌面按鼠标手感、其余按触屏。
 /// 阅读器顶栏 / 底栏布局恢复出厂（宽窗 + 窄窗两份），并重锚 chrome。设置页
 /// 重置按钮与控制通道共用。
+/// 「阅读器按钮布局」子页：顶栏 / 底栏 / ⋯ 菜单拖放编辑器 + 重置。从「阅读」页与
+/// 「外观 › 自定义布局」两处链入（反馈 JONk4qmF8V 拍板集中管理）。子页共用父分类 id。
+SettingsDestination buildReaderToolbarLayoutDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.reading,
+    title: t.reader_control_editor_title,
+    summary: t.settings_custom_layouts_reader_toolbar_hint,
+    icon: FushiIcons.dashboardCustomize,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'reading.section.toolbar_layout',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          // 阅读器顶栏 / 底栏按钮拖拽编辑器（与视频页 video.player.controls_editor
+          // 同一套泛型编辑器，用户 2026-09-13 要求「和视频一样支持可视化调整」）。
+          // 写 appModel.setReaderControlLayout → prefsRepo 通知 → 阅读器页重建，
+          // 开着的书立即换布局。底栏「空 ↔ 非空」会翻转挤压态的底栏预留高
+          // （_bottomChromeReserve），所以走重锚通道重下 chrome insets。
+          SettingsCustomItem(
+            id: 'reading_controls.controls_editor',
+            searchTitle: t.reader_control_editor_title,
+            reader: const ReaderPlacement(
+              group: ReaderGroup.behavior,
+              order: 14,
+            ),
+            cliValue: readerControlLayoutCli,
+            builder: buildReaderControlLayoutEditor,
+          ),
+          SettingsActionItem(
+            id: 'reading_controls.reset_control_layout',
+            title: t.reader_control_reset_layout,
+            icon: FushiIcons.restart,
+            reader: const ReaderPlacement(
+              group: ReaderGroup.behavior,
+              order: 15,
+            ),
+            // 2026-10 体验优化：重置会丢掉用户自定义的控件排列，先确认
+            // （destructive），完成后给一条提示，否则点了看不出有没有生效。
+            // CLI：确认改由 --yes 给出。
+            cli: SettingsCliAction(
+              confirm: true,
+              run: (SettingsContext c, Map<String, String> args) async {
+                await resetReaderControlLayouts(c);
+                return null;
+              },
+            ),
+            onTap: (SettingsContext c) async {
+              final bool confirmed = await showSettingsConfirmationDialog(
+                c,
+                title: t.reader_control_reset_layout,
+                body: t.reader_control_layout_reset_confirm,
+                destructive: true,
+              );
+              if (!confirmed) return;
+              await resetReaderControlLayouts(c);
+              FushiToast.show(msg: t.reader_control_layout_reset_done);
+            },
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 「页眉与页脚」子页（反馈 JONk4qmF8V）：常驻状态栏的左 / 中 / 右槽位拖放编辑器
+/// + 清空。默认两条都空；改动立即生效（走重锚通道重下 chrome insets——页眉空 ↔
+/// 非空会改变顶部预留，页脚同理）。
+SettingsDestination buildReaderStatusBarDestination() {
+  return SettingsDestination(
+    id: SettingsDestinationId.reading,
+    title: t.reader_status_bar_title,
+    summary: t.reader_status_bar_subtitle,
+    icon: FushiIcons.viewAgenda,
+    sections: <SettingsSection>[
+      SettingsSection(
+        id: 'reading.section.status_bar',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        items: <SettingsItem>[
+          SettingsCustomItem(
+            id: 'reading_controls.status_bar_editor',
+            searchTitle: t.reader_status_bar_title,
+            cliValue: readerStatusBarLayoutCli,
+            builder: buildReaderStatusBarLayoutEditor,
+          ),
+          SettingsActionItem(
+            id: 'reading_controls.reset_status_bar',
+            title: t.reader_status_bar_reset,
+            icon: FushiIcons.restart,
+            cli: SettingsCliAction(
+              confirm: true,
+              run: (SettingsContext c, Map<String, String> args) async {
+                await resetReaderStatusBarLayout(c);
+                return null;
+              },
+            ),
+            onTap: (SettingsContext c) async {
+              final bool confirmed = await showSettingsConfirmationDialog(
+                c,
+                title: t.reader_status_bar_reset,
+                body: t.reader_status_bar_reset_confirm,
+                destructive: true,
+              );
+              if (!confirmed) return;
+              await resetReaderStatusBarLayout(c);
+              FushiToast.show(msg: t.reader_status_bar_reset_done);
+            },
+          ),
+        ],
+      ),
+      // 分区手势（拍板「都加上」）：六个分区 × 点按 / 长按，各一行下拉。动作表与
+      // 键盘 / 手柄 / 鼠标绑定同一张（[readerStatusBarBindableActions]），默认全空。
+      SettingsSection(
+        id: 'reading.section.status_bar_actions',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.reader_status_bar_actions_title,
+        footer: t.reader_status_bar_actions_hint,
+        items: <SettingsItem>[
+          for (final ReaderStatusBarSlot zone in ReaderStatusBarActions.zones)
+            for (final ReaderStatusBarGesture gesture
+                in ReaderStatusBarGesture.values)
+              _readerStatusBarActionItem(zone, gesture),
+        ],
+      ),
+    ],
+  );
+}
+
+/// 一个分区一种手势的动作下拉。值是 [ShortcutAction.key]，空串 = 默认（没绑）。
+SettingsSegmentedItem<String> _readerStatusBarActionItem(
+  ReaderStatusBarSlot zone,
+  ReaderStatusBarGesture gesture,
+) {
+  return SettingsSegmentedItem<String>(
+    id:
+        'reading_controls.status_bar_action.'
+        '${zone.storageValue}.${gesture.storageValue}',
+    title: t.reader_status_bar_zone_gesture(
+      zone: readerStatusBarSlotLabel(zone),
+      gesture: switch (gesture) {
+        ReaderStatusBarGesture.tap => t.reader_status_bar_gesture_tap,
+        ReaderStatusBarGesture.longPress =>
+          t.reader_status_bar_gesture_long_press,
+      },
+    ),
+    dropdown: true,
+    controlBelow: false,
+    defaultValue: '',
+    options: <SettingsSegmentOption<String>>[
+      SettingsSegmentOption<String>(
+        value: '',
+        label: t.reader_status_bar_action_none,
+      ),
+      for (final ShortcutAction action in readerStatusBarBindableActions())
+        SettingsSegmentOption<String>(value: action.key, label: action.label),
+    ],
+    selected: (SettingsContext c) =>
+        c.readerSource.statusBarActions.actionFor(zone, gesture)?.key ?? '',
+    onChanged: (SettingsContext c, String value) async {
+      await c.readerSource.setStatusBarActions(
+        c.readerSource.statusBarActions.withAction(
+          zone,
+          gesture,
+          value.isEmpty ? null : ShortcutAction.fromKey(value),
+        ),
+      );
+      notifyReaderChromeChanged(c);
+    },
+  );
+}
+
+Future<void> resetReaderStatusBarLayout(SettingsContext c) async {
+  await c.readerSource.setStatusBarLayout(ReaderStatusBarLayout.defaults);
+  notifyReaderChromeReanchored(c);
+  c.refresh();
+}
+
+/// 页眉页脚布局在控制通道上的读写：值就是 [ReaderStatusBarLayout.encode] 的 JSON。
+final SettingsCliValue readerStatusBarLayoutCli = SettingsCliValue(
+  read: (SettingsContext c) => c.readerSource.statusBarLayout.encode(),
+  write: (SettingsContext c, String raw) async {
+    // 先校验是 JSON（坏载荷 → FormatException → 400），再按宽松解码落盘。
+    jsonDecode(raw);
+    await c.readerSource.setStatusBarLayout(ReaderStatusBarLayout.decode(raw));
+    notifyReaderChromeReanchored(c);
+  },
+);
+
+Widget buildReaderStatusBarLayoutEditor(SettingsContext context) {
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(
+          t.reader_status_bar_editor_hint,
+          style: controlLayoutEditorHintStyle(context.context),
+        ),
+      ),
+      ReaderStatusBarLayoutEditor(
+        layout: context.readerSource.statusBarLayout,
+        onLayoutChanged: (ReaderStatusBarLayout layout) async {
+          await context.readerSource.setStatusBarLayout(layout);
+          notifyReaderChromeReanchored(context);
+        },
+      ),
+    ],
+  );
+}
+
 Future<void> resetReaderControlLayouts(SettingsContext c) async {
-  await c.appModel.setReaderControlLayout(ReaderControlLayout.defaults);
-  await c.appModel.setReaderCompactControlLayout(
+  await c.appModel.prefsRepo.setReaderControlLayout(
+    ReaderControlLayout.defaults,
+  );
+  await c.appModel.prefsRepo.setReaderCompactControlLayout(
     ReaderControlLayout.compactDefaults,
   );
   notifyReaderChromeReanchored(c);
@@ -1568,9 +1761,9 @@ final SettingsCliValue readerControlLayoutCli = SettingsCliValue(
 
     final ReaderControlLayout? wide = parse(decoded['wide'], 'wide');
     final ReaderControlLayout? compact = parse(decoded['compact'], 'compact');
-    if (wide != null) await c.appModel.setReaderControlLayout(wide);
+    if (wide != null) await c.appModel.prefsRepo.setReaderControlLayout(wide);
     if (compact != null) {
-      await c.appModel.setReaderCompactControlLayout(compact);
+      await c.appModel.prefsRepo.setReaderCompactControlLayout(compact);
     }
     notifyReaderChromeReanchored(c);
   },
@@ -1592,13 +1785,15 @@ Widget buildReaderControlLayoutEditor(SettingsContext context) {
             context.appModel.readerControlLayoutFor(compact: compact),
         write: (bool compact, ReaderControlLayout layout) async {
           if (compact) {
-            await context.appModel.setReaderCompactControlLayout(layout);
+            await context.appModel.prefsRepo.setReaderCompactControlLayout(
+              layout,
+            );
           } else {
-            await context.appModel.setReaderControlLayout(layout);
+            await context.appModel.prefsRepo.setReaderControlLayout(layout);
           }
           notifyReaderChromeReanchored(context);
         },
-        floating: context.appModel.readerToolbarStyle != 'docked',
+        floating: context.appModel.prefsRepo.readerToolbarStyle != 'docked',
         isTouchControls: !isDesktopPlatform,
       ),
     ],

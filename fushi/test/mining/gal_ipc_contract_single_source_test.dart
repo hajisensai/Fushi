@@ -1,9 +1,11 @@
+// tests-for-changes: fushi/windows/**
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// galgame voice hook 的**进程间契约只能有一份真相源**：
 /// `native/galgame_hook/include/voice_hook_ipc.h`。
@@ -200,22 +202,19 @@ void main() {
     /// 捕获组件自 BUG-1196 起随主包内置、零网络（守卫见
     /// `gal_helper_no_network_guard_test.dart`），用户手上**没有**「单独更新/重装捕获组件」
     /// 这个动作。文案里再写它，用户只会照做一遍然后发现毫无变化——处置必须是「更新本体」。
-    String valueOf(String file, String key) {
-      final File json = File(
-        p.join(repoRoot().path, 'fushi', 'lib', 'i18n', file),
-      );
-      expect(json.existsSync(), isTrue, reason: '$file 不存在，扫描范围是空的');
-      final RegExpMatch? match = RegExp(
-        '"$key"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"',
-      ).firstMatch(json.readAsStringSync());
-      expect(match, isNotNull, reason: '$file 里没有 $key');
-      return match!.group(1)!;
+    String valueOf(String locale, String key) {
+      final String? value = appI18nTable(
+        locale,
+        appDir: p.join(repoRoot().path, 'fushi'),
+      )[key];
+      expect(value, isNotNull, reason: '$locale 里没有 $key');
+      return value!;
     }
 
     test('zh-CN / en 的处置必须是真能做的动作，不提「重新安装捕获组件」', () {
       const String key = 'game_hook_reason_protocol_mismatch';
-      final String zh = valueOf('strings_zh-CN.i18n.json', key);
-      final String en = valueOf('strings.i18n.json', key);
+      final String zh = valueOf('zh-CN', key);
+      final String en = valueOf('en', key);
       // ① 没有独立的组件安装包可重装（BUG-1196 起零网络、随主包内置）。
       expect(zh, isNot(contains('重新安装')), reason: '没有独立的捕获组件安装包可重装，这句处置是空头支票');
       expect(
@@ -238,8 +237,8 @@ void main() {
 
     test('BUG-1675：还必须给出「磁盘上的组件本身就是旧的」这条处置', () {
       const String key = 'game_hook_reason_protocol_mismatch';
-      final String zh = valueOf('strings_zh-CN.i18n.json', key);
-      final String en = valueOf('strings.i18n.json', key);
+      final String zh = valueOf('zh-CN', key);
+      final String en = valueOf('en', key);
       // 上面那条只覆盖「游戏进程里挂着旧组件」，重开游戏能清掉。但真实用户报的那次是
       // 另一种：更新 Fushi 时游戏正开着，Inno 换不掉被游戏持有的
       // voice_hook\<arch>\fushi_voice_hook.dll / fushi_voice_injector.exe，而应用内更新的

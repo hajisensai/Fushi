@@ -16,6 +16,7 @@ import 'package:fushi/src/pages/implementations/home_page.dart'
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/sync/cloud_remote_book_client.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -26,6 +27,9 @@ import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
+import '../helpers/real_until.dart';
+import '../helpers/book_stream_overrides.dart';
 
 // 反馈 ecNgkRQcTk：云盘同步里未下载的漫画（`<title>.manga.zip`）以「远端 · 未下载」
 // 占位卡出现在**书籍**书架而不是漫画书架。本文件走真实 [CloudRemoteBookClient]
@@ -92,6 +96,7 @@ void main() {
   Widget buildApp({required bool mangaOnly}) => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(const <MediaItem>[]),
       ),
@@ -100,20 +105,24 @@ void main() {
       ),
     ],
     child: TranslationProvider(
-      child: MaterialApp(
-        builder: (BuildContext context, Widget? child) =>
-            child ?? const SizedBox.shrink(),
-        home: Scaffold(
-          body: ReaderFushiHistoryPage(
-            mangaOnly: mangaOnly,
-            remoteBookClientLoader: () async => CloudRemoteBookClient(
-              backend: backend,
-              backendType: SyncBackendType.oneDrive,
-              rootFolderId: 'root',
-              database: db,
+      child: withShortcutScope(
+        MaterialApp(
+          builder: (BuildContext context, Widget? child) =>
+              child ?? const SizedBox.shrink(),
+          home: Scaffold(
+            body: ReaderFushiHistoryPage(
+              mangaOnly: mangaOnly,
+              remoteBookSourcesLoader: () async => <RemoteBookClient>[
+                CloudRemoteBookClient(
+                  backend: backend,
+                  backendType: SyncBackendType.oneDrive,
+                  rootFolderId: 'root',
+                  database: db,
+                ),
+              ],
+              remoteBookDownloadDestination: (RemoteBookInfo book) async =>
+                  File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
             ),
-            remoteBookDownloadDestination: (RemoteBookInfo book) async =>
-                File('${pathProviderDir.path}/${book.title.hashCode}.epub'),
           ),
         ),
       ),
@@ -164,15 +173,11 @@ void main() {
     InterconnectDownloadTask? finished;
     await tester.runAsync(() async {
       await tester.tap(card);
-      final Stopwatch watch = Stopwatch()..start();
-      while (watch.elapsed < const Duration(seconds: 15)) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
+      await untilReal(() {
         final InterconnectDownloadTask? task = manager.tasks[taskId];
-        if (task != null && !task.isRunning) {
-          finished = task;
-          break;
-        }
-      }
+        return task != null && !task.isRunning;
+      }, what: '下载任务结束');
+      finished = manager.tasks[taskId];
     });
     await tester.pumpAndSettle();
     // 落地后的远端清单重载（去重）是真实 DB IO：先让 FakeAsync 把它排上，再给真时钟跑完。

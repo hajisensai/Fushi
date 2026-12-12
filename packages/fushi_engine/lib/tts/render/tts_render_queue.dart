@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show ManagedFileWrites;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/tts/tts_provider.dart' show kTtsMaxConcurrency;
@@ -151,6 +152,7 @@ class TtsRenderJob {
     this.done = 0,
     this.total = 0,
     this.error,
+    this.errorDetail,
     this.flags = const <TtsRenderFlag>[],
     this.verified = false,
   });
@@ -211,6 +213,10 @@ class TtsRenderJob {
   /// 失败原因（稳定错误码或简短诊断，不含凭据 / 响应正文）。
   String? error;
 
+  /// 失败的附加短参数名 / 安全细节（如 `unsupported_parameter` 对应的白名单参数名
+  /// `instructions`，不含凭据与响应正文；用于 UI 提示与一键补救）。
+  String? errorDetail;
+
   /// 校对结果：被标出的句子。
   List<TtsRenderFlag> flags;
 
@@ -250,6 +256,7 @@ class TtsRenderJob {
     'done': done,
     'total': total,
     'error': error,
+    if (errorDetail != null) 'errorDetail': errorDetail,
     'flags': <Object?>[for (final TtsRenderFlag f in flags) f.toJson()],
     'verified': verified,
   };
@@ -320,6 +327,7 @@ class TtsRenderJob {
         done: (json['done'] as int?) ?? 0,
         total: (json['total'] as int?) ?? 0,
         error: json['error'] as String?,
+        errorDetail: json['errorDetail'] as String?,
         flags: <TtsRenderFlag>[
           if (flags is List)
             for (final Object? f in flags)
@@ -528,6 +536,8 @@ class TtsRenderQueue extends EngineChangeNotifier {
     for (final TtsRenderJob job in _jobs) {
       if (!job.isTerminal && job.bookKey == bookKey) return job;
     }
+    // 制作成品落在数据目录里（并随后登记进库）：与库同一道存储只读门。
+    ManagedFileWrites.ensureWritable('tts render $bookKey');
     final String? rejected = _admission?.call(bookKey);
     if (rejected != null) throw TtsRenderRejected(bookKey, rejected);
     final int now = _now().millisecondsSinceEpoch;
@@ -588,6 +598,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
       ..status = TtsRenderJobStatus.queued
       ..phase = null
       ..error = null
+      ..errorDetail = null
       ..updatedAt = _now().millisecondsSinceEpoch;
     await _persist();
     notifyListeners();
@@ -639,11 +650,14 @@ class TtsRenderQueue extends EngineChangeNotifier {
       ..done = 0
       ..total = 0
       ..error = null
+      ..errorDetail = null
       ..unvoiced = 0
       ..updatedAt = _now().millisecondsSinceEpoch;
     await _persist();
     notifyListeners();
     try {
+      // 排队期间存储转成只读的任务（含从清单恢复的）同样不写成品。
+      ManagedFileWrites.ensureWritable('tts render ${job.bookKey}');
       final ({bool verified, List<TtsRenderFlag> flags}) result = await _runner
           .run(
             job,
@@ -672,6 +686,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
       }
     } on TtsRenderFailure catch (e) {
       job.error = e.code;
+      job.errorDetail = e.detail;
       _finish(job, TtsRenderJobStatus.failed);
     } catch (e, stack) {
       engineLog.log('TtsRenderQueue.run(${job.bookKey})', e, stack);

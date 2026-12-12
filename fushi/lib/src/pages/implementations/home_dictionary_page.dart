@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
@@ -15,6 +16,7 @@ import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
 import 'package:fushi/src/pages/base_tab_page.dart';
@@ -28,7 +30,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:fushi/src/lookup/lookup_ime_binding.dart';
 import 'package:fushi/src/lookup/source_lookup_sentence.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show lookupEntryMatchedText;
+    show WordAudioRequest;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
@@ -43,6 +45,7 @@ import 'package:fushi/src/pages/implementations/shared_lookup_popup_host.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
@@ -73,6 +76,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
 
 /// 测试可见的查词状态探针：让 widget 行为测试直接断言「查词后 _isSearching 已复位」
 /// 与「_loadMore 不再被永久阻塞」，从而钉住 [TODO-555] 的回归不变量
@@ -180,10 +184,21 @@ class HomeDictionaryPage extends BaseTabPage {
 }
 
 class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
-    with DictionaryPageMixin, WidgetsBindingObserver
-    implements HomeDictionarySearchDebug, SharedLookupPopupOwner {
+    with
+        DictionaryPageMixin,
+        WidgetsBindingObserver,
+        SharedLookupPopupOwnerState<HomeDictionaryPage>
+    implements HomeDictionarySearchDebug {
   @override
   AppModel get mixinAppModel => appModel;
+
+  /// 首页查词不属于任何功能模块：停靠与制卡后行为都听查词那一行。
+  @override
+  ModuleId? get lookupHostModule => null;
+
+  /// 首页查词没有自己的播放，查词不按住任何东西，没有暂停标记可撤。
+  @override
+  void dropLookupPauseMark() {}
 
   @override
   ThemeData get mixinTheme => theme;
@@ -225,10 +240,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 后的弹窗坐标系（真实屏幕空间）统一（TODO-617）。
   final GlobalKey<DictionaryPopupWebViewState> _resultWebViewKey =
       GlobalKey<DictionaryPopupWebViewState>();
-
-  /// State 正被摘下（切模块销毁 / GlobalKey 换父节点途中）：根 Overlay 的浮层
-  /// 这时不能再读本 State，空渲染兜底（BUG-121）。
-  bool _deactivated = false;
 
   /// 本页所在的保活 tab 此刻是否是当前 tab（[SectionVisibility]；不在首页外壳里
   /// ——独立查词路由、新手引导——恒为 true）。藏着时不消费待查词与聚焦请求，
@@ -363,40 +374,48 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   void initState() {
     super.initState();
     // BUG-5489：词典文件状态变了（装载判定 / 重新导入后）就重画空态说明与结果上方横幅。
-    DictionaryFileHealthMonitor.instance.addListener(_onDictionaryFileHealth);
+    listenTo(DictionaryFileHealthMonitor.instance, _onDictionaryFileHealth);
     _popupHost =
         SharedLookupPopupScope.maybeOf(context) ??
         (_ownedPopupHost = SharedLookupPopupHost());
+    // 私有宿主随本页销毁：先于 detach 登记 = 逆序撤销时先 detach、后释放（摘根
+    // Overlay 浮层 entry 再释放 controller，见 dispose）。initState 半途抛错时同样
+    // 按这个顺序撤（BUG-5604）。
+    final SharedLookupPopupHost? ownedPopupHost = _ownedPopupHost;
+    if (ownedPopupHost != null) onTeardown(ownedPopupHost.dispose);
     // 登记为宿主页；成为渲染方时经 [onSharedLookupPopupClaimed] 接线查词计数。
     _popupHost.attach(this);
+    onTeardown(() => _popupHost.detach(this));
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     // 挂载时键盘可能已经弹着（从别的输入框切过来），补读一次初值。
-    WidgetsBinding.instance.addPostFrameCallback((_) => didChangeMetrics());
-    appModelNoUpdate.dictionarySearchAgainNotifier.addListener(_searchAgain);
-    appModelNoUpdate.dictionaryEntriesNotifier.addListener(
+    schedulePostFrame((_) => didChangeMetrics());
+    listenTo(appModelNoUpdate.dictionarySearchAgainNotifier, _searchAgain);
+    listenTo(
+      appModelNoUpdate.dictionaryEntriesNotifier,
       _onDictionaryEntriesChanged,
     );
     _searchFocusNode.addListener(_onFocusChanged);
     _imeBinding.attach(focusNode: _searchFocusNode);
-    widget.focusSignal?.addListener(_consumeFocusRequest);
-    DesktopLookupService.instance.addListener(_onDesktopLookupPending);
+    listenTo(widget.focusSignal, _consumeFocusRequest);
+    listenTo(DesktopLookupService.instance, _onDesktopLookupPending);
     // TODO-376：挂载即消费一次挂载前已排入的 pending。桌面悬浮字幕点词 / 深链在切到
     // 本 tab *之前* 就把待查词排进 pendingText 并 notify，那次 notify 发生在本页
     // addListener 之前收不到。故挂载即排一次后帧消费已存在的 pending（有 pending 才
     // 消费，无 pending 则 no-op，不会乱消费）。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _onDesktopLookupPending();
     });
     // 同理，导航点进本 tab 的聚焦请求也排在本页挂载**之前**（本页不保活，点击那
     // 一刻它还不存在），挂载即消费一次已排入的 pending。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _consumeFocusRequest();
     });
     // 新手引导的练习句子：挂载后当作用户输入查一次（不写历史），源文本条随即显示
     // 整句供点词。
     final String? initialQuery = widget.initialQuery;
     if (initialQuery != null && initialQuery.trim().isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) _search(initialQuery, writeHistory: false);
       });
     }
@@ -405,7 +424,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // inappwebview fork 里 use-after-free 崩溃。与 reader（base_source_page）/ video 一致，
     // 开页 seed 一个常驻隐藏热槽：弹窗 WebView 冷加载一次后全程复用，消除「每次查词销毁+重建
     // WebView」的高频 create/destroy。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) _seedWarmPopup();
     });
   }
@@ -417,12 +436,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 词条 WebView）。
   void _seedWarmPopup() {
     if (!mounted) return;
-    // 生产里 HomeDictionaryPage 只在 LoadingPage→HomePage（isInitialised=true）之后才挂载，
-    // 故 seed 时 AppModel 必已初始化；未初始化（早帧 / widget 测试桩）则 prefsRepo 为 null，
-    // 读 lowMemoryMode / popupBottomDocked 会抛，此刻也没有真实查词，直接跳过 seed（无热槽，
-    // 等价旧行为），不引入新崩溃。与 video `_seedWarmPopup` 的「成功路径必已初始化」同范式。
-    if (!appModel.isInitialised) return;
-    _popup.lowMemory = appModel.lowMemoryMode;
+    // 本页只在 AppModel 初始化完成后才挂载（根组件在那之前只画加载态）。
+    _popup.lowMemory = appModel.prefsRepo.lowMemoryMode;
     setState(() => _popup.seedWarmSlot());
   }
 
@@ -586,7 +601,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _resultWebViewKey,
       lookupContext: () => _resultLookupContext,
       sentenceSection: _capturedSentenceSection,
-    )?.call(index, handoff.matched, handoff.expression, handoff.reading);
+    )?.call(index, handoff.matched, handoff.expression, handoff.wordAudio);
   }
 
   /// 主窗结果里没有这个词条（两边词典配置不同步、读音对不上之类）。结果已经摆在
@@ -610,7 +625,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final trimmed = _controller.text.trim();
     if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) return;
     _historyWritten = true;
-    appModel.addToSearchHistory(
+    appModel.mediaHistoryRepo.addToSearchHistory(
       historyKey: mediaType.uniqueKey,
       searchTerm: trimmed,
     );
@@ -622,7 +637,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final model = appModelNoUpdate;
     if (!model.isMediaOpen &&
         DictionaryMediaType.instance ==
-            model.mediaTypes.values.toList()[model.currentHomeTabIndex]) {
+            model.mediaTypes.values
+                .toList()[model.prefsRepo.currentHomeTabIndex]) {
       setState(() {});
     }
   }
@@ -639,7 +655,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   //     子树上，比 HomePage / app 根的 globalBack 更近，先到先认领；
   //   · 弹窗持焦（用户点过结果卡片，焦点在根 Overlay 的 WebView 子树里，按键**永远
   //     到不了**本页与 HomePage 的 Focus，BUG-1347）：既有的弹窗输入桥
-  //     [dictionaryPopupInputScope] → [onDictionaryPopupInputToken]。
+  //     [dictionaryPopupInputSurface] → [onDictionaryPopupInputToken]。
   // 两边都解析注册表里的 [ShortcutAction.globalBack]，不硬编码 Esc——改键跟着走。
   // 落地在本页而不是 HomePage：tab 承载与独立路由承载（查词模块关掉时）都是同一个
   // HomeDictionaryPage，放这里两种承载天然一致。
@@ -647,7 +663,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 偏好开着且当前平台真有「最小化」这回事。
   bool get _escapeMinimizesWindow =>
       DesktopLookupService.isDesktop &&
-      appModel.lookupPageEscapeMinimizesWindow;
+      appModel.prefsRepo.lookupPageEscapeMinimizesWindow;
 
   /// 最小化主窗；返回是否真的发出（非桌面 / 插件缺席返回 false，按键不认领）。
   Future<bool> _minimizeWindowFromLookupPage() =>
@@ -659,13 +675,16 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // TODO-847 同款：IME 组字时 logicalKey 被改写成 process，传 physicalKey 让注册
     // 表走物理键回退；搜索框正在组字（focusedEditableText != null）时传 null 关闭回
     // 退——那一下 Esc 是在取消组字，不是要收窗。
-    final ShortcutAction? action = appModel.shortcutRegistry.resolveKeyboard(
-      event.logicalKey,
-      modifiers: activeModifierKeys(),
-      scope: ShortcutScope.universal,
-      physicalKey: focusedEditableText() == null ? event.physicalKey : null,
-    );
-    if (action != ShortcutAction.globalBack) return KeyEventResult.ignored;
+    if (!appModel.shortcutRegistry.triggers(
+      ShortcutAction.globalBack,
+      KeyboardShortcutInput(
+        event.logicalKey,
+        modifiers: activeModifierKeys(),
+        physicalKey: focusedEditableText() == null ? event.physicalKey : null,
+      ),
+    )) {
+      return KeyEventResult.ignored;
+    }
     unawaited(_minimizeWindowFromLookupPage());
     return KeyEventResult.handled;
   }
@@ -673,8 +692,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 弹窗持焦时把「返回上一级」交回本页（偏好关着时不装桥：空表 = 弹窗那边什么都
   /// 不拦，Esc 照旧沿根 Overlay 冒到 app 根，行为与改动前逐字相同）。
   @override
-  ShortcutScope? get dictionaryPopupInputScope =>
-      _escapeMinimizesWindow ? ShortcutScope.home : null;
+  ShortcutSurface? get dictionaryPopupInputSurface =>
+      _escapeMinimizesWindow ? ShortcutSurface.home : null;
 
   @override
   Set<ShortcutAction> get dictionaryPopupForwardedActions =>
@@ -684,13 +703,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   bool onDictionaryPopupInputToken(String token) {
-    // home scope 未命中时函数内部回落 universal（「返回上一级」就在那里）。
-    final ShortcutAction? action = resolveDictionaryPopupInputToken(
+    // 首页分派计划含 universal 层（「返回上一级」就在那里）。
+    final SurfaceShortcutHit? hit = resolveDictionaryPopupInputToken(
       registry: appModel.shortcutRegistry,
       token: token,
-      scope: ShortcutScope.home,
+      surface: ShortcutSurface.home,
     );
-    if (action != ShortcutAction.globalBack) return false;
+    if (hit == null) return false;
+    if (hit.ranOnPopup) return true;
+    if (hit.action != ShortcutAction.globalBack) return false;
     if (!_escapeMinimizesWindow) return false;
     unawaited(_minimizeWindowFromLookupPage());
     return true;
@@ -702,20 +723,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   void dispose() {
-    DictionaryFileHealthMonitor.instance.removeListener(
-      _onDictionaryFileHealth,
-    );
     _advancedMiningGate.dispose();
     _sourceScrollController.dispose();
-    WidgetsBinding.instance.removeObserver(this);
-    widget.focusSignal?.removeListener(_consumeFocusRequest);
-    DesktopLookupService.instance.removeListener(_onDesktopLookupPending);
     _searchFocusNode.removeListener(_onFocusChanged);
     _imeBinding.detach();
-    appModelNoUpdate.dictionarySearchAgainNotifier.removeListener(_searchAgain);
-    appModelNoUpdate.dictionaryEntriesNotifier.removeListener(
-      _onDictionaryEntriesChanged,
-    );
     _commitHistory();
     _debounceTimer?.cancel();
     _searchFocusNode.dispose();
@@ -723,20 +734,24 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 共用宿主：注销即可（渲染方是本页时宿主把栈交给 texthooker 并收回热槽）。私有
     // 宿主随本页销毁：先摘根 Overlay 浮层 entry 再释放 controller（TODO-617：entry 移除后
     // 不会再被根 Overlay 重建，杜绝销毁期用失效 State 重建浮层；TODO-058：controller 的
-    // 挂起层兜底 Timer 随之取消）。
-    _popupHost.detach(this);
-    _ownedPopupHost?.dispose();
+    // 挂起层兜底 Timer 随之取消）。两步都登记在 initState（detach 先撤、私有宿主
+    // 后释放），在这里跑完整份撤销清单。
+    releaseResources();
     super.dispose();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _ownerRoute = ModalRoute.of(context);
     // 根 Overlay 的浮层不跟宿主路由一起隐藏：普通不透明路由完成转场后，以及
     // 保活 tab 隐藏时，宿主的 TickerMode 会关闭。把这一可见性信号上报宿主，本页是
     // 渲染方而不可见时浮层让位（inert），保留查词会话供返回时恢复；非不透明菜单不
     // 关闭宿主的 TickerMode。宿主帧后刷新浮层（根 Overlay 是祖先，不能当帧反向标脏）。
-    _popupHost.setOwnerVisible(this, TickerMode.of(context) && !_deactivated);
+    _popupHost.setOwnerVisible(
+      this,
+      TickerMode.of(context) && sharedLookupPopupOwnerActive,
+    );
     // 保活 tab 由藏转显：补做「切入查词页」时要做的事——消费切过来之前排入的
     // 待查词（TODO-376）与聚焦请求。本页不保活时这两件事靠每次切入重新挂载、在
     // initState 的后帧回调里做；现在是同一条路换了个触发点。排后帧：外层分区此刻
@@ -745,7 +760,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     if (visible != _sectionVisible) {
       _sectionVisible = visible;
       if (visible) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
+        schedulePostFrame((_) {
           if (!mounted || !_sectionVisible) return;
           _onDesktopLookupPending();
           _consumeFocusRequest();
@@ -754,22 +769,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }
   }
 
-  /// TODO-617：切 tab 销毁本页的根 Overlay 兜底（BUG-121 同范式）。本 State deactivate
-  /// 当帧根 Overlay 仍可能重建 entry → 读失效 State 红屏；置位让浮层空渲染。
+  /// TODO-617 / BUG-121：失活当帧根 Overlay 仍可能重建 entry，失活态由
+  /// [SharedLookupPopupOwnerState] 统一置位（浮层空渲染、inert）。
   @override
-  void deactivate() {
-    _deactivated = true;
-    _popupHost.setOwnerVisible(this, false);
-    super.deactivate();
-  }
-
-  @override
-  void activate() {
-    super.activate();
-    // GlobalKey 重挂等重新激活：恢复正常渲染，下次 build 的 _syncPopupOverlay 重建浮层。
-    _deactivated = false;
-    _popupHost.setOwnerVisible(this, true);
-  }
+  SharedLookupPopupHost get sharedLookupPopupHost => _popupHost;
 
   bool get _hasActiveQuery => _controller.text.isNotEmpty;
 
@@ -780,7 +783,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// （keepQuery / selectQuery）不经过这里，照常聚焦。
   void _clearSearch() {
     _resetQuery();
-    if (appModel.lookupPageAutoShowKeyboard) _focusSearchField();
+    if (appModel.prefsRepo.lookupPageAutoShowKeyboard) _focusSearchField();
   }
 
   /// 清掉查询串、结果与扫描状态（不碰焦点）。[_clearSearch] 清完把用户送回
@@ -805,7 +808,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   void _clearSearchFromResultPull() {
     // 反馈 3D-JH966Kr：往上翻结果顶到头会被甩回搜索历史——查词设置里可关。
-    if (!appModel.lookupPagePullToClear) return;
+    if (!appModel.prefsRepo.lookupPagePullToClear) return;
     // TODO-931：常驻热槽使 entries 永不空，可见性判据改用 hasVisiblePopup（隐藏热槽不算）。
     if (_hasVisiblePopup || (_ownsPopup && _popup.isSearchingUi)) return;
     _clearSearch();
@@ -823,7 +826,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   ///
   /// 与书架 / 视频页不同，词典页没有「远端词典列表」这种视图——词典资源是被**同步进
   /// 来的**（同步流程的 dictionaries 阶段，互联通道走 listRemoteDictionaries）。所以这里
-  /// 下拉只有同步一件事，跑完 setState 重读 `appModel.dictionaries` /
+  /// 下拉只有同步一件事，跑完 setState 重读 `appModel.dictRepo.dictionaries` /
   /// `dictionaryHistory`（本页不走 Riverpod，数据直读 AppModel），让同步落地的新词典
   /// 和新查词历史立刻显示。
   ///
@@ -862,12 +865,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 「去掉大标题」），清空历史仍在搜索栏那一行。
   bool _mastheadHeader(BuildContext context) => shellRedesignActive(context);
 
-  /// Apple（iOS）搜索中折叠大标题：搜索区持焦或已有查询时收起，把高度让给建议与
-  /// 结果（UISearchController 搜索态隐藏导航栏大标题的同款）。只在窄屏——桌面 /
-  /// 平板的大标题不挤占结果区。独立路由不折叠：它的返回键在页头里，是 iOS 上唯一的
-  /// 出口（见 [build] 注释）。
-  bool _collapsesLargeTitle(BuildContext context) =>
-      isGlassDesign(context) &&
+  /// 窄屏根页（不是独立路由）正处在搜索态：搜索区持焦或已有查询。只在窄屏——
+  /// 桌面 / 平板的大标题不挤占结果区；独立路由的返回键在页头里，是 iOS 上唯一的
+  /// 出口（见 [build] 注释）。页头在搜索态收不收由 [_LookupPageSkin.searchHeader] 定。
+  bool _compactRootSearching(BuildContext context) =>
       !widget.showBackButton &&
       MediaQuery.sizeOf(context).width < 600 &&
       (_searchRegionFocused || _hasActiveQuery);
@@ -884,9 +885,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// BUG-3685（反馈 5yWS2o6U6q）：查词浮层挂在根 Overlay、跟随本页路由。别的整页
   /// 推上来（设置 / 反馈……）时本页不再是栈顶，[DictionaryPageMixin] 把浮层停靠屏外、
   /// 撤掉整屏 barrier——否则 `Overlay.rearrange` 把浮层排回最顶，压住新页面、吃掉点击。
+  /// 本页所在路由，在 [didChangeDependencies]（element 仍 active）里取：[lookupOwnerRoute]
+  /// 由根 Overlay 浮层在它自己的 build 里读，那时本页可能已 deactivate（换宿主 / 卸载
+  /// 的同一帧），不能再从本页 context 往上找。
+  ModalRoute<Object?>? _ownerRoute;
+
   @override
-  ModalRoute<Object?>? get lookupOwnerRoute =>
-      mounted ? ModalRoute.of(context) : null;
+  ModalRoute<Object?>? get lookupOwnerRoute => mounted ? _ownerRoute : null;
 
   /// [LookupOwnerRouteProbe] 回报本页路由栈顶状态变了：帧后刷新根 Overlay 浮层 entry
   /// （它只在自己 build 时读 [lookupOwnerRoute]；探针回调在 build 阶段，不能同步刷新）。
@@ -940,9 +945,12 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               // 关掉侧滑，藏掉页头就等于把用户锁在查词页里。
               // MD3 窄屏同理不画页头（见 [_hidesCompactPageHeader]）。
               if (!_hidesCompactPageHeader(context) || widget.showBackButton)
-                _buildCollapsibleHeader(
-                  collapsed: _collapsesLargeTitle(context),
-                  child: _buildPageHeader(),
+                _LookupPageSkin.of(context).searchHeader(
+                  searching: _compactRootSearching(context),
+                  build: (bool collapsed) => _buildCollapsibleHeader(
+                    collapsed: collapsed,
+                    child: _buildPageHeader(),
+                  ),
                 ),
               Expanded(
                 child: DesktopContentLayout(
@@ -1042,16 +1050,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         padding: EdgeInsets.zero,
         borderRadius: _resultCardRadius(),
         pressScale: false,
-        child: isGlassDesign(context) || isEinkTheme(context)
-            ? Center(
-                child: FushiPlaceholderMessage(
-                  icon: isGlassDesign(context)
-                      ? CupertinoIcons.search
-                      : FushiIcons.manageSearch,
-                  message: t.floating_ball_lookup_hint,
-                ),
-              )
-            : _LookupIdleState(onLookupClipboard: _lookupClipboard),
+        child: switch (_LookupPageSkin.of(
+          context,
+        ).idlePlaceholderIcon(eink: isEinkTheme(context))) {
+          final IconData icon => Center(
+            child: FushiPlaceholderMessage(
+              icon: icon,
+              message: t.floating_ball_lookup_hint,
+            ),
+          ),
+          null => _LookupIdleState(onLookupClipboard: _lookupClipboard),
+        },
       ),
     );
   }
@@ -1103,13 +1112,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       actions: <Widget>[
         // Apple：词典管理（导入 / 排序 / 启用）放在大标题的页头动作里——iOS 搜索栏
         // 右侧只留「取消」。MD3 把它放在搜索栏尾部的 tonal 圆钮（见搜索区）。
-        if (isGlassDesign(context))
-          FushiIconButton(
-            key: const ValueKey<String>('home-dictionary-manage'),
-            tooltip: t.dictionaries,
-            icon: CupertinoIcons.book,
-            onTap: appModel.showDictionaryMenu,
-          ),
+        ..._LookupPageSkin.of(
+          context,
+        ).headerManageActions(onTap: appModel.showDictionaryMenu),
         // 收藏夹入口已收敛到首页 dashboard（用户定案 2026-10-14）。
         FushiIconButton(
           tooltip: t.clear_dictionary_title,
@@ -1138,13 +1143,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
-        if (isGlassDesign(context))
-          FushiIconButton(
-            key: const ValueKey<String>('home-dictionary-manage'),
-            tooltip: t.dictionaries,
-            icon: CupertinoIcons.book,
-            onTap: appModel.showDictionaryMenu,
-          ),
+        ..._LookupPageSkin.of(
+          context,
+        ).headerManageActions(onTap: appModel.showDictionaryMenu),
         FushiIconButton(
           tooltip: t.clear_dictionary_title,
           icon: FushiIcons.deleteSweep,
@@ -1183,10 +1184,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   Widget _buildSearchHeader() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final _LookupPageSkin skin = _LookupPageSkin.of(context);
     final double horizontalPadding = tokens.spacing.page;
-    // Apple 搜索栏的「取消」：搜索中（持焦或已有查询）才滑出，点了退出搜索。
-    final bool showCancel = glass && (_searchRegionFocused || _hasActiveQuery);
+    final bool searching = _searchRegionFocused || _hasActiveQuery;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
@@ -1199,8 +1199,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: _SearchFocusLift(
-              enabled: !glass && !isEinkTheme(context),
+            child: skin.searchFieldFrame(
+              eink: isEinkTheme(context),
               focused: _searchRegionFocused,
               child: FushiSearchField(
                 fieldKey: const ValueKey<String>(
@@ -1223,8 +1223,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 // 墨水屏不铺 tonal 底。Apple 下没有这枚钮（与原来一致）。
                 trailing: <Widget>[
                   if (_showsHideKeyboardButton) _buildHideKeyboardButton(),
-                  if (!glass)
-                    FushiIconButton(
+                  ...skin.searchBarManageButton(
+                    () => FushiIconButton(
                       key: const ValueKey<String>(
                         'home_dictionary_manage_button',
                       ),
@@ -1242,6 +1242,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                       ),
                       onTap: appModel.showDictionaryMenu,
                     ),
+                  ),
                 ],
               ),
             ),
@@ -1251,20 +1252,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
             alignment: AlignmentDirectional.centerStart,
-            child: showCancel
-                ? Padding(
-                    padding: EdgeInsetsDirectional.only(
-                      start: tokens.spacing.gap,
-                    ),
-                    child: FushiTextButton(
-                      key: const ValueKey<String>(
-                        'home_dictionary_search_cancel',
-                      ),
-                      onPressed: _cancelSearch,
-                      child: Text(t.dialog_cancel),
-                    ),
-                  )
-                : const SizedBox.shrink(),
+            child: skin.searchCancel(
+              searching: searching,
+              build: () => Padding(
+                padding: EdgeInsetsDirectional.only(start: tokens.spacing.gap),
+                child: FushiTextButton(
+                  key: const ValueKey<String>('home_dictionary_search_cancel'),
+                  onPressed: _cancelSearch,
+                  child: Text(t.dialog_cancel),
+                ),
+              ),
+            ),
           ),
           if (_hidesCompactPageHeader(context))
             FushiIconButton(
@@ -1291,10 +1289,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   Widget _buildHistoryOrPlaceholder() {
-    if (appModel.dictionaryHistory.isNotEmpty) return _buildDictionaryHistory();
+    if (appModel.dictRepo.dictionaryHistory.isNotEmpty) {
+      return _buildDictionaryHistory();
+    }
     // 冷启动头几百毫秒历史还在后台装载：这时画「还没查过词」会先闪空态再跳成列表。
     // 留白到装载落定（AppModel 会通知重画）；没装词典的引导不依赖历史，照常画。
-    if (appModel.dictionaryHistoryLoading && appModel.dictionaries.isNotEmpty) {
+    if (appModel.dictRepo.dictionaryHistoryLoading &&
+        appModel.dictRepo.dictionaries.isNotEmpty) {
       return const SizedBox.expand();
     }
     return _buildPlaceholder();
@@ -1362,7 +1363,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   Widget _buildPlaceholder() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool noDictionaries = appModel.dictionaries.isEmpty;
+    final bool noDictionaries = appModel.dictRepo.dictionaries.isEmpty;
     // 一本词典都没有：与库页导入面同一套引导首块 + 方式块（IM23，与词典管理页空态
     // 共用 [DictionaryImportEmptySurface]）。方式块推进词典管理页并让它跑对应的
     // 那条导入流程（实现只有管理页一份）；整页拖放已由本页外层落点接住。
@@ -1406,11 +1407,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   // ── recent searches (SearchView suggestions) ───────────────────────
 
-  /// 最近搜索（新的在前），给搜索区的建议面板用。AppModel 未初始化（早帧 / 只桩了
-  /// 部分接口的 widget 测试）时没有历史仓库可读，按「没有最近搜索」处理。
+  /// 最近搜索（新的在前），给搜索区的建议面板用。
   List<String> _recentSearches() {
-    if (!appModel.isInitialised) return const <String>[];
-    return appModel
+    return appModel.mediaHistoryRepo
         .getSearchHistory(historyKey: mediaType.uniqueKey)
         .reversed
         .where((String term) => term.trim().isNotEmpty)
@@ -1433,7 +1432,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   void _removeRecentSearch(String term) {
     // 仓库先同步删缓存再异步落库，这一帧重建时被滑走的那行已经不在列表里。
     unawaited(
-      appModel.removeFromSearchHistory(
+      appModel.mediaHistoryRepo.removeFromSearchHistory(
         historyKey: mediaType.uniqueKey,
         searchTerm: term,
       ),
@@ -1444,7 +1443,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   void _clearRecentSearches() {
-    appModel.clearSearchHistory(historyKey: mediaType.uniqueKey);
+    appModel.mediaHistoryRepo.clearSearchHistory(
+      historyKey: mediaType.uniqueKey,
+    );
     if (!_searchFocusNode.hasFocus && _searchFocusNode.canRequestFocus) {
       _searchFocusNode.requestFocus();
     }
@@ -1475,8 +1476,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   Widget _buildRecentSearches(List<String> recents) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
     final Widget title = _buildSectionTitle(
       t.lookup_recent_searches,
       trailing: FushiTextButton(
@@ -1485,45 +1484,56 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         child: Text(t.clear),
       ),
     );
-    if (!glass) {
-      // MD3：建议 chip（全胶囊、tonal 面），点即查、× 删一条。
-      return Padding(
-        padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            title,
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-              child: Wrap(
-                spacing: tokens.spacing.gap,
-                runSpacing: tokens.spacing.gap,
-                children: <Widget>[
-                  for (int i = 0; i < recents.length; i++)
-                    FushiStaggeredEntrance(
-                      key: ValueKey<String>(
-                        'home_dictionary_recent_${recents[i]}',
-                      ),
-                      index: i,
-                      child: FushiPressScale(
-                        child: FushiTagChip(
-                          label: recents[i].replaceAll('\n', ' '),
-                          tone: FushiTagChipTone.surface,
-                          onTap: () => _searchRecent(recents[i]),
-                          onDeleted: () => _removeRecentSearch(recents[i]),
-                        ),
+    // 设计系统在根上分派：MD3 建议 chip，Apple inset grouped 行。
+    return FushiSkinSwitch(
+      material: (_) => _buildRecentSearchChips(recents, title),
+      apple: (_) => _buildRecentSearchRows(recents, title),
+    );
+  }
+
+  /// MD3 最近搜索：建议 chip（全胶囊、tonal 面），点即查、× 删一条。
+  Widget _buildRecentSearchChips(List<String> recents, Widget title) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          title,
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.spacing.page),
+            child: Wrap(
+              spacing: tokens.spacing.gap,
+              runSpacing: tokens.spacing.gap,
+              children: <Widget>[
+                for (int i = 0; i < recents.length; i++)
+                  FushiStaggeredEntrance(
+                    key: ValueKey<String>(
+                      'home_dictionary_recent_${recents[i]}',
+                    ),
+                    index: i,
+                    child: FushiPressScale(
+                      child: FushiTagChip(
+                        label: recents[i].replaceAll('\n', ' '),
+                        tone: FushiTagChipTone.surface,
+                        onTap: () => _searchRecent(recents[i]),
+                        onDeleted: () => _removeRecentSearch(recents[i]),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
-          ],
-        ),
-      );
-    }
-    // Apple：inset grouped 最近搜索——时钟图标 + 词，左滑删除一条，标题行「清除」
-    // 清空全部（键盘 / 手柄删除走它）。
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Apple 最近搜索：inset grouped——时钟图标 + 词，左滑删除一条，标题行「清除」
+  /// 清空全部（键盘 / 手柄删除走它）。
+  Widget _buildRecentSearchRows(List<String> recents, Widget title) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final List<String> rows = recents
@@ -1594,10 +1604,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// semibold secondaryLabel 并缩进到行文字起点。[trailing] 放标题行尾的动作。
   Widget _buildSectionTitle(String text, {Widget? trailing}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
-    final double inset = glass
-        ? FushiAppleMetrics.of(context).rowHorizontal
-        : tokens.spacing.gap / 2;
+    final _LookupPageSkin skin = _LookupPageSkin.of(context);
+    final double inset = skin.sectionTitleInset(context, tokens);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page + inset,
@@ -1612,9 +1620,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               text,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: glass
-                  ? settingsAppleSectionTitleStyle(context)
-                  : tokens.type.sectionLabel,
+              style: skin.sectionTitleStyle(context, tokens),
             ),
           ),
           if (trailing != null) trailing,
@@ -1630,6 +1636,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 空结果条目本来就画成 SizedBox.shrink，这里直接滤掉：分组要按可见行判首尾
     // （圆角 / 分隔线），不能被看不见的空行打断。
     final List<DictionarySearchResult> historyResults = appModel
+        .dictRepo
         .dictionaryHistory
         .reversed
         .where((DictionarySearchResult r) => r.entries.isNotEmpty)
@@ -1640,8 +1647,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 设计系统在根上分派：Apple 一套（inset grouped + 色点 + Apple 菜单），M3E
     // 重设计外壳是色条行，旧外壳 / 墨水屏是分段分组行。三者的数据与动作都来自
     // [_historyRowData]。
-    final bool glass = isGlassDesign(context) && !isEinkTheme(context);
-    final bool collage = !glass && shellRedesignActive(context);
+    final bool collage = shellRedesignActive(context);
     final int count = historyResults.length;
     final EdgeInsets margin = EdgeInsets.symmetric(
       horizontal: tokens.spacing.page,
@@ -1667,8 +1673,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           final int row = index - 1;
           final DictionarySearchResult result = historyResults[row];
           final LookupHistoryRowData data = _historyRowData(result);
-          if (glass) {
-            return AppleLookupHistoryRow(
+          return FushiSkinSwitch(
+            apple: (_) => AppleLookupHistoryRow(
               key: ValueKey<String>(
                 'home_dictionary_history_${row}_${data.term}',
               ),
@@ -1676,51 +1682,67 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               index: row,
               count: count,
               margin: margin,
-            );
-          }
-          if (collage) {
-            // 重设计外壳的查词历史（设计稿 #lookup L1）：左侧按词取色的色条、完整
-            // 词形（不截断）、写法 / 读音、行尾命中词典数，悬停 / 聚焦露出「⋯」。
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                0,
-                tokens.spacing.page,
-                2,
-              ),
-              child: LookupHistoryCollageRow(
-                key: ValueKey<String>(
-                  'home_dictionary_history_${row}_${data.term}',
-                ),
-                term: data.term,
-                subtitle: data.subtitle('・'),
-                dictionaryCount: data.dictionaryCount,
-                selected: data.selected,
-                onOpen: data.onOpen,
-                onFavorite: data.onFavorite,
-                onRemove: data.onRemove,
-              ),
-            );
-          }
-          // M3E 分段分组：titleMedium 词 + bodySmall 读音，行尾 tonal 计数胶囊；
-          // 没有箭头（整行可点，状态层 / 选中 secondaryContainer + 形变由分段外壳
-          // 负责）；悬停 / 聚焦时行尾露出「⋯」（收藏 / 移出历史）。
-          return FushiGroupedListItem(
-            index: row,
-            count: count,
-            margin: margin,
-            selected: data.selected,
-            onTap: data.onOpen,
-            child: _LookupHistoryRow(
-              term: data.term,
-              subtitle: data.subtitle('  '),
-              dictionaryCount: data.dictionaryCount,
-              selected: data.selected,
-              onFavorite: data.onFavorite,
-              onRemove: data.onRemove,
+            ),
+            material: (_) => _buildMaterialHistoryRow(
+              data,
+              row: row,
+              count: count,
+              margin: margin,
+              collage: collage,
             ),
           );
         }),
+      ),
+    );
+  }
+
+  /// M3E 查词历史行：重设计外壳（[collage]）是色条行，旧外壳 / 墨水屏是分段分组行。
+  Widget _buildMaterialHistoryRow(
+    LookupHistoryRowData data, {
+    required int row,
+    required int count,
+    required EdgeInsets margin,
+    required bool collage,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    if (collage) {
+      // 重设计外壳的查词历史（设计稿 #lookup L1）：左侧按词取色的色条、完整
+      // 词形（不截断）、写法 / 读音、行尾命中词典数，悬停 / 聚焦露出「⋯」。
+      return Padding(
+        padding: EdgeInsets.fromLTRB(
+          tokens.spacing.page,
+          0,
+          tokens.spacing.page,
+          2,
+        ),
+        child: LookupHistoryCollageRow(
+          key: ValueKey<String>('home_dictionary_history_${row}_${data.term}'),
+          term: data.term,
+          subtitle: data.subtitle('・'),
+          dictionaryCount: data.dictionaryCount,
+          selected: data.selected,
+          onOpen: data.onOpen,
+          onFavorite: data.onFavorite,
+          onRemove: data.onRemove,
+        ),
+      );
+    }
+    // M3E 分段分组：titleMedium 词 + bodySmall 读音，行尾 tonal 计数胶囊；
+    // 没有箭头（整行可点，状态层 / 选中 secondaryContainer + 形变由分段外壳
+    // 负责）；悬停 / 聚焦时行尾露出「⋯」（收藏 / 移出历史）。
+    return FushiGroupedListItem(
+      index: row,
+      count: count,
+      margin: margin,
+      selected: data.selected,
+      onTap: data.onOpen,
+      child: _LookupHistoryRow(
+        term: data.term,
+        subtitle: data.subtitle('  '),
+        dictionaryCount: data.dictionaryCount,
+        selected: data.selected,
+        onFavorite: data.onFavorite,
+        onRemove: data.onRemove,
       ),
     );
   }
@@ -1771,8 +1793,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _clearSearch();
       return;
     }
-    if (!appModel.autoSearchEnabled) return;
-    final int delay = appModel.searchDebounceDelay;
+    if (!appModel.prefsRepo.autoSearchEnabled) return;
+    final int delay = appModel.prefsRepo.searchDebounceDelay;
     if (delay <= 0) {
       if (mounted) _search(query, writeHistory: false);
     } else {
@@ -1866,7 +1888,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           _result != null &&
           _result!.entries.isNotEmpty) {
         _historyWritten = true;
-        appModel.addToSearchHistory(
+        appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
         );
@@ -1939,11 +1961,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // （否则 _buildQueryBody 永久转圈、_loadMore 永久阻塞）。finally 始终复位，
     // 但只对仍是当前 generation 的请求 setState，避免污染已被新请求覆盖的状态。
     try {
-      final DictionarySearchResult result = await appModel.searchDictionary(
-        searchTerm: trimmed,
-        searchWithWildcards: true,
-        overrideMaximumTerms: overrideMaximumTerms,
-      );
+      final DictionarySearchResult result = await ref
+          .read(dictionaryLookupProvider)
+          .lookup(
+            LookupQuery(
+              rawTerm: trimmed,
+              maxTerms: overrideMaximumTerms,
+              wildcards: true,
+            ),
+          );
       if (!mounted ||
           searchGeneration != _searchGeneration ||
           _controller.text != inputTextAtDispatch) {
@@ -1956,7 +1982,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
       if (writeHistory) {
         _historyWritten = true;
-        appModel.addToSearchHistory(
+        appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
         );
@@ -1973,10 +1999,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           final entry = result.entries.first;
           if (entry.word.isNotEmpty) {
             autoReadWord(
-              entry.word,
-              entry.reading,
+              WordAudioRequest.fromEntry(entry),
               popupState: () => _resultWebViewKey.currentState,
-              matched: lookupEntryMatchedText(entry),
             );
           }
         }
@@ -2128,13 +2152,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                   ),
                   child: SourceLookupTextPanel(
                     text: _sourceLookupText,
-                    // 与下方结果 WebView 同一口径：Material（非玻璃 / 非墨水屏）挂
-                    // html.fushi-m3e，卡内命中走 primaryContainer，本条同色。
-                    tonalHighlight:
-                        !isGlassDesign(context) && !isEinkTheme(context),
                     dictionaryHeadwordScale:
-                        appModel.dictionaryFontSize /
-                        appModel.defaultDictionaryFontSize,
+                        appModel.prefsRepo.dictionaryFontSize /
+                        appModel.prefsRepo.defaultDictionaryFontSize,
                     highlight: _sourceHighlight,
                     // 换原文 / 点字后把命中的字（无高亮时是首字）滚进原文视口，只滚这个视口。
                     revealHighlight: true,
@@ -2196,6 +2216,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                       ),
                       DictionaryPopupWebView(
                         key: _resultWebViewKey,
+                        // 结果区是查词页的正文、不是弹窗：弹窗动作只作用于从它点出来的
+                        // 浮层栈（[SharedLookupPopupHost] 的 controller 登记）。它若也
+                        // 登记，查词页一有结果就算「弹窗可见」，键盘 / 手柄的弹窗键会
+                        // 落到结果区而不是盖在上面的浮层。
+                        shortcutRouting: DictionaryPopupShortcutRouting.none,
                         result: _result!,
                         // TODO-617：顶层查词把 WebView 局部 localRect 经结果 WebView 的 render box
                         // localToGlobal 映成屏幕坐标（popupWordScreenRect），与根 Overlay 弹窗同系。
@@ -2296,9 +2321,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   // Apple：与全 app 分组容器同一圆角 token（FushiAppleMetrics.groupRadius，经
   // fushiCardBorderRadius）；FushiCard 的 Apple 面是 FushiAppleGroupSurface 的
   // RoundedSuperellipseBorder（连续曲率）。
-  BorderRadius _resultCardRadius() => isGlassDesign(context)
-      ? fushiCardBorderRadius(context)
-      : const BorderRadius.all(Radius.circular(_kResultCardRadiusMd3));
+  BorderRadius _resultCardRadius() =>
+      _LookupPageSkin.of(context).resultCardRadius(context);
 
   /// TODO-617：把结果区 WebView 报的局部 [localRect]（CSS px，原点=WebView 左上）映成屏幕
   /// 坐标，供提到根 Overlay 的弹窗按真实屏幕空间定位。Zero（无 rect 的 textSelected）直传
@@ -2351,6 +2375,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             touchSwipeEnabled:
                 ReaderFushiSource.instance.enableTouchSwipeToClose,
             sensitivity: ReaderFushiSource.instance.dismissSwipeSensitivity,
+            shortcutSurface: dictionaryPopupInputSurface,
             // 弹窗可见时 barrier 吃掉全部指针，页面根收不到——「浮窗矩形
             // 之外」按鼠标非主键这半边只能在这里接（见钩子文档）。
             onNonPrimaryButtonDown: onDismissBarrierNonPrimaryButton,
@@ -2367,9 +2392,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   ThemeData? get sharedLookupPopupTheme => appModel.overrideDictionaryTheme;
-
-  @override
-  bool get sharedLookupPopupOwnerAlive => mounted && !_deactivated;
 
   /// TODO-1204：成为弹窗栈渲染方时接线查词计数（每次查词 +1 → lookup_mining_counters）。
   @override
@@ -2859,4 +2881,169 @@ class _LookupIdleState extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 查词页在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
+sealed class _LookupPageSkin implements FushiSkinStyle {
+  const _LookupPageSkin();
+
+  static _LookupPageSkin of(BuildContext context) =>
+      fushiStyleBySkin<_LookupPageSkin>(
+        context,
+        material: () => const _LookupPageMaterialSkin(),
+        apple: () => const _LookupPageAppleSkin(),
+      );
+
+  /// 页头在搜索态（[searching]：窄屏根页、搜索区持焦或已有查询）的形态，[build]
+  /// 按「收起」建页头。
+  Widget searchHeader({
+    required bool searching,
+    required Widget Function(bool collapsed) build,
+  });
+
+  /// 包住搜索栏（[child]）的那一层：持焦时的抬升效果。
+  Widget searchFieldFrame({
+    required bool eink,
+    required bool focused,
+    required Widget child,
+  });
+
+  /// 搜索栏尾部的词典管理钮（[build] 建钮）。
+  List<Widget> searchBarManageButton(Widget Function() build);
+
+  /// 搜索栏右侧的「取消」（[build] 建钮）；[searching] = 持焦或已有查询。结构恒定：
+  /// 外面的 AnimatedSize 一直在，这里只给钮或零尺寸。
+  Widget searchCancel({
+    required bool searching,
+    required Widget Function() build,
+  });
+
+  /// 空态的占位图标；null = M3E 的「粘贴剪贴板查词」空态（墨水屏除外）。
+  IconData? idlePlaceholderIcon({required bool eink});
+
+  /// 页头动作里的词典管理入口（导入 / 排序 / 启用）：只在 Apple——iOS 搜索栏右侧
+  /// 只留「取消」。
+  List<Widget> headerManageActions({required VoidCallback onTap});
+
+  /// 分组外标题（「最近搜索」「查词历史」）缩进与字样：MD3 = sectionLabel；Apple =
+  /// 13 号 semibold secondaryLabel，缩进到行文字起点。
+  double sectionTitleInset(BuildContext context, FushiDesignTokens tokens);
+
+  TextStyle? sectionTitleStyle(BuildContext context, FushiDesignTokens tokens);
+
+  /// 结果卡圆角。
+  BorderRadius resultCardRadius(BuildContext context);
+}
+
+final class _LookupPageMaterialSkin extends _LookupPageSkin {
+  const _LookupPageMaterialSkin();
+
+  /// M3E 页头不随搜索收起。
+  @override
+  Widget searchHeader({
+    required bool searching,
+    required Widget Function(bool collapsed) build,
+  }) => build(false);
+
+  /// 持焦时 spring 微放大 + level2 投影（[_SearchFocusLift]）；墨水屏不套。
+  @override
+  Widget searchFieldFrame({
+    required bool eink,
+    required bool focused,
+    required Widget child,
+  }) => _SearchFocusLift(enabled: !eink, focused: focused, child: child);
+
+  /// SearchBar 尾部一枚 tonal 圆钮直达词典管理（导入 / 排序 / 启用）。
+  @override
+  List<Widget> searchBarManageButton(Widget Function() build) => <Widget>[
+    build(),
+  ];
+
+  @override
+  Widget searchCancel({
+    required bool searching,
+    required Widget Function() build,
+  }) => const SizedBox.shrink();
+
+  @override
+  IconData? idlePlaceholderIcon({required bool eink}) =>
+      eink ? FushiIcons.manageSearch : null;
+
+  @override
+  List<Widget> headerManageActions({required VoidCallback onTap}) =>
+      const <Widget>[];
+
+  @override
+  double sectionTitleInset(BuildContext context, FushiDesignTokens tokens) =>
+      tokens.spacing.gap / 2;
+
+  @override
+  TextStyle? sectionTitleStyle(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => tokens.type.sectionLabel;
+
+  @override
+  BorderRadius resultCardRadius(BuildContext context) =>
+      const BorderRadius.all(Radius.circular(_kResultCardRadiusMd3));
+}
+
+final class _LookupPageAppleSkin extends _LookupPageSkin {
+  const _LookupPageAppleSkin();
+
+  /// 搜索中折叠大标题，把高度让给建议与结果（iOS UISearchController 搜索态隐藏导航栏
+  /// 大标题的同款）。
+  @override
+  Widget searchHeader({
+    required bool searching,
+    required Widget Function(bool collapsed) build,
+  }) => build(searching);
+
+  @override
+  Widget searchFieldFrame({
+    required bool eink,
+    required bool focused,
+    required Widget child,
+  }) => child;
+
+  /// iOS 搜索栏右侧只留「取消」，词典管理在页头动作里（[headerManageActions]）。
+  @override
+  List<Widget> searchBarManageButton(Widget Function() build) =>
+      const <Widget>[];
+
+  /// iOS 搜索栏的「取消」：搜索中才滑出，点了退出搜索。
+  @override
+  Widget searchCancel({
+    required bool searching,
+    required Widget Function() build,
+  }) => searching ? build() : const SizedBox.shrink();
+
+  @override
+  IconData? idlePlaceholderIcon({required bool eink}) => CupertinoIcons.search;
+
+  @override
+  List<Widget> headerManageActions({required VoidCallback onTap}) => <Widget>[
+    FushiIconButton(
+      key: const ValueKey<String>('home-dictionary-manage'),
+      tooltip: t.dictionaries,
+      icon: CupertinoIcons.book,
+      onTap: onTap,
+    ),
+  ];
+
+  @override
+  double sectionTitleInset(BuildContext context, FushiDesignTokens tokens) =>
+      FushiAppleMetrics.of(context).rowHorizontal;
+
+  @override
+  TextStyle? sectionTitleStyle(
+    BuildContext context,
+    FushiDesignTokens tokens,
+  ) => settingsAppleSectionTitleStyle(context);
+
+  /// 与全 app 分组容器同一圆角 token（FushiAppleMetrics.groupRadius，经
+  /// fushiCardBorderRadius）。
+  @override
+  BorderRadius resultCardRadius(BuildContext context) =>
+      fushiCardBorderRadius(context);
 }

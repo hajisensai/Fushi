@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-2496：本地图片渲染点必须自带解码失败兜底。
@@ -36,21 +39,13 @@ void main() {
     RegExp(r'\bprecacheImage\(\s*(?:ResizeImage\(\s*)?FileImage\('): 'onError:',
   };
 
-  List<File> dartFilesUnderLib() =>
-      Directory('lib')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.dart'))
-          .toList()
-        ..sort((File a, File b) => a.path.compareTo(b.path));
-
   test(
     'lib/ 下每个裸 Image.file / Image(image: FileImage) 带 errorBuilder、precacheImage(FileImage) 带 onError',
     () {
       final List<String> offenders = <String>[];
       int hits = 0;
-      for (final File f in dartFilesUnderLib()) {
-        final String src = f.readAsStringSync().replaceAll('\r\n', '\n');
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final String src = f.text.replaceAll('\r\n', '\n');
         final String code = maskComments(src);
         for (final MapEntry<RegExp, String> form in bareForms.entries) {
           for (final Match m in form.key.allMatches(code)) {
@@ -61,7 +56,7 @@ void main() {
             if (!maskComments(call.text).contains(form.value)) {
               final int line =
                   '\n'.allMatches(src.substring(0, m.start)).length + 1;
-              offenders.add('${f.path.replaceAll('\\', '/')}:$line');
+              offenders.add('${f.path}:$line');
             }
           }
         }
@@ -107,13 +102,16 @@ void main() {
     final String src = File(
       'lib/main.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int at = src.indexOf('FlutterError.onError = (details) {');
-    expect(at, isNonNegative, reason: '必须装 FlutterError.onError');
-    final String body = balancedBlockFrom(
-      src,
-      at,
-      what: 'FlutterError.onError',
+    // 钩子由四个入口共用的 installTopLevelErrorHooks 赋值（只读拒绝先吸收），主界面的
+    // 处理体是交给它的 onFlutterError。
+    final int install = src.indexOf('installTopLevelErrorHooks(');
+    expect(install, isNonNegative, reason: '必须装 FlutterError.onError');
+    final int at = src.indexOf(
+      'onFlutterError: (FlutterErrorDetails details) {',
+      install,
     );
+    expect(at, isNonNegative, reason: '必须给安装器交 onFlutterError');
+    final String body = balancedBlockFrom(src, at, what: 'onFlutterError');
     final String code = maskComments(body);
     // 分流判据是框架自己打的 `details.silent`，不是消息字符串清单。
     expect(

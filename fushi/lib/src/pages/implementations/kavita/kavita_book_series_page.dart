@@ -51,6 +51,11 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 import 'package:fushi/src/media/media_source.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi_failures/fushi_failures.dart'
+    show NativeLibraryUnavailableError;
+import 'package:fushi/src/utils/components/fushi_action_menu.dart'
+    show FushiMenuAction, showFushiActionMenu;
 
 class KavitaBookSeriesPage extends ConsumerStatefulWidget {
   const KavitaBookSeriesPage({
@@ -87,7 +92,7 @@ String kavitaChapterProgressLabel(KavitaChapter chapter) {
 }
 
 class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<KavitaBookSeriesPage> {
   List<KavitaChapter> _chapters = const <KavitaChapter>[];
   Map<int, ({String bookKey, KavitaBookBinding binding})> _bound =
       const <int, ({String bookKey, KavitaBookBinding binding})>{};
@@ -118,6 +123,7 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     unawaited(_load());
   }
 
@@ -129,7 +135,6 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _settleGeneration++;
     for (final KavitaCancelToken token in _tokens.values) {
       token.cancel();
@@ -162,6 +167,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
         _loading = false;
       });
       return true;
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaBookSeries.load', error, stack);
       if (!mounted || silent) return false;
@@ -277,6 +284,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
         read: read,
         totalPages: chapter.pages,
       );
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaBookSeries.mark', error, stack);
       failure = error;
@@ -297,39 +306,29 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     await _load(silent: true);
   }
 
-  /// 章节菜单（长按 / 右键）：标已读 / 未读。
+  /// 章节菜单（长按 / 右键）：标已读 / 未读。右键在指针处弹统一右键菜单，长按走
+  /// 面板（[showFushiActionMenu]）。
   Future<void> _showChapterMenu(KavitaChapter chapter) async {
     final bool read = chapter.isRead;
-    final bool? markRead = await showAppDialog<bool>(
+    final bool? markRead = await showFushiActionMenu<bool>(
       context: context,
-      builder: (BuildContext dialogContext) => FushiAlertDialog(
-        key: const ValueKey<String>('kavita-chapter-menu'),
-        title: Text(
-          chapter.displayName,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (!read)
-              FushiListItem(
-                key: const ValueKey<String>('kavita-chapter-mark-read'),
-                leading: const FushiIcon(FushiIcons.check),
-                title: Text(t.kavita_book_mark_read),
-                onTap: () => Navigator.pop(dialogContext, true),
-              ),
-            if (read || chapter.pagesRead > 0)
-              FushiListItem(
-                key: const ValueKey<String>('kavita-chapter-mark-unread'),
-                leading: const FushiIcon(FushiIcons.visibilityOff),
-                title: Text(t.kavita_book_mark_unread),
-                onTap: () => Navigator.pop(dialogContext, false),
-              ),
-          ],
-        ),
-      ),
+      title: chapter.displayName,
+      actions: <FushiMenuAction<bool>>[
+        if (!read)
+          FushiMenuAction<bool>(
+            key: const ValueKey<String>('kavita-chapter-mark-read'),
+            value: true,
+            icon: FushiIcons.check,
+            label: t.kavita_book_mark_read,
+          ),
+        if (read || chapter.pagesRead > 0)
+          FushiMenuAction<bool>(
+            key: const ValueKey<String>('kavita-chapter-mark-unread'),
+            value: false,
+            icon: FushiIcons.visibilityOff,
+            label: t.kavita_book_mark_unread,
+          ),
+      ],
     );
     if (markRead == null || !mounted) return;
     await _setRead(chapter, read: markRead);
@@ -348,6 +347,8 @@ class _KavitaBookSeriesPageState extends ConsumerState<KavitaBookSeriesPage>
     try {
       final KavitaBookService service = await _ensureService();
       await service.trimCache(keep: keep);
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('KavitaBookSeries.trimCache', error, stack);
     }

@@ -4,13 +4,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_asr_core/asr_core.dart';
-import 'package:fushi/src/asr_host/shared_model_downloads.dart'
-    show SharedModelDownloads;
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi/src/asr_host/asr_model_downloads.dart';
 import 'package:fushi/src/media/audiobook/asr_models_settings_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiCircularProgressIndicator;
+import '../../helpers/pump_real_until.dart';
 
 /// 假服务：每种语言的就绪状态可编程；模型目录落在临时目录里，`deleteAll` 走真
 /// 删除以拿到真实的释放字节数。
@@ -151,7 +153,7 @@ void main() {
       openPackStore: openPackStore,
       serviceForProfile: service.forProfile,
       gpuRuntimeToDownload: () async => null,
-      shared: SharedModelDownloads(),
+      assets: ModelAssetManager(),
     ),
   );
 
@@ -312,18 +314,23 @@ void main() {
       find.byKey(ValueKey<String>('asr-models-delete-${kAsrJapanesePack.id}')),
     );
     await tester.pumpAndSettle();
-    // deleteAll 有真实目录 IO（量目录 + 递归删），要在 runAsync 里让真事件循环跑完。
-    await tester.runAsync(() async {
-      await tester.tap(
-        find.byKey(
-          ValueKey<String>('asr-models-delete-confirm-${kAsrJapanesePack.id}'),
-        ),
-      );
-      for (int i = 0; i < 50 && jaDir.existsSync(); i++) {
-        await tester.pump(const Duration(milliseconds: 20));
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    });
+    // 确认后整条删除流程跑在真实 IO 上（开包目录、量目录 + 递归删、删完 `_refresh` 重查
+    // 状态），fake 时钟推不动：每轮让出真事件循环再 pump。等的是**流程收尾**这个状态——
+    // 目录没了、删除 / 重查的转圈都消失（`deleting` 落下后同一同步段里就进 `_refresh`，
+    // 中间没有无转圈的帧）——不是「目录没了」：那时 deleteAll 与重查还在半路，之后的
+    // pumpAndSettle 只推 fake 时钟，会对着重查的转圈超时。
+    await tester.tap(
+      find.byKey(
+        ValueKey<String>('asr-models-delete-confirm-${kAsrJapanesePack.id}'),
+      ),
+    );
+    await pumpRealUntil(
+      tester,
+      () =>
+          !jaDir.existsSync() &&
+          find.byType(FushiCircularProgressIndicator).evaluate().isEmpty,
+      what: 'delete flow settled (dir gone, no delete / refresh spinner)',
+    );
     await tester.pumpAndSettle();
     expect(jaDir.existsSync(), isFalse);
   });

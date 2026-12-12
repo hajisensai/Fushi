@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/file_test_database.dart';
 import '../helpers/test_platform_services.dart';
 
 class _MetadataInsertGate extends QueryInterceptor {
@@ -33,7 +34,7 @@ class _MetadataInsertGate extends QueryInterceptor {
   }
 }
 
-class _CloseRecordingDatabase extends FushiDatabase {
+final class _CloseRecordingDatabase extends FushiDatabase {
   _CloseRecordingDatabase(QueryExecutor executor) : super.forTesting(executor);
 
   int closeCalls = 0;
@@ -51,7 +52,7 @@ class _CloseRecordingDatabase extends FushiDatabase {
     required List<DictionaryHistoryCompanion> inserted,
   }) {
     if (failHistoryWrite) {
-      throw StateError('injected history flush failure');
+      throw const FileSystemException('injected history flush failure');
     }
     return super.syncDictionaryHistory(retained: retained, inserted: inserted);
   }
@@ -68,7 +69,7 @@ class _RestartBoundaryAppModel extends AppModel {
   @override
   Future<void> initialise() async {
     initialiseCalls++;
-    repoReadyAtInitialise = isDictionaryRepoReady;
+    repoReadyAtInitialise = _hasDictRepo(this);
   }
 }
 
@@ -79,6 +80,17 @@ Future<void> _close(_RestartBoundaryAppModel model, String boundary) =>
       'retryInitialise' => model.retryInitialise(),
       _ => throw ArgumentError.value(boundary),
     };
+
+/// 本代会话有没有词典仓库（`AppModel.dictRepo` 没有开着的会话就抛 [PrefsNotLoadedError]，
+/// BUG-5637 删掉了 `isDictionaryRepoReady`）。
+bool _hasDictRepo(AppModel model) {
+  try {
+    model.dictRepo;
+    return true;
+  } on PrefsNotLoadedError {
+    return false;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -97,7 +109,7 @@ void main() {
         final File databaseFile = File(p.join(scratch.path, 'fixture.sqlite'));
         final _MetadataInsertGate fault = _MetadataInsertGate();
         final _CloseRecordingDatabase db = _CloseRecordingDatabase(
-          NativeDatabase(databaseFile).interceptWith(fault),
+          fileTestNativeDatabase(databaseFile).interceptWith(fault),
         );
         final DictionaryRepository repo = DictionaryRepository(db);
         final _RestartBoundaryAppModel model = _RestartBoundaryAppModel()
@@ -148,7 +160,7 @@ void main() {
           if (boundary == 'retryInitialise') {
             expect(model.initialiseCalls, 1);
             expect(model.repoReadyAtInitialise, isFalse);
-            expect(model.isDictionaryRepoReady, isFalse);
+            expect(_hasDictRepo(model), isFalse);
             expect(
               ExitFlushRegistry.instance.callbackCount,
               0,
@@ -156,7 +168,7 @@ void main() {
             );
           }
           final FushiDatabase reopened = FushiDatabase.forTesting(
-            NativeDatabase(databaseFile),
+            fileTestNativeDatabase(databaseFile),
           );
           try {
             final DictionaryMetaRow stored =
@@ -175,7 +187,9 @@ void main() {
     );
 
     test(
-      '$boundary accepts partial init before the dictionary repo exists',
+      // BUG-5637：词典仓库随会话一起建，没有「库开了、仓库还没建」的窗口；部分初始化
+      // 停在仓库还没装载的地方，三个关库入口照样收得干净。
+      '$boundary accepts partial init before the dictionary repo is loaded',
       () async {
         final _CloseRecordingDatabase db = _CloseRecordingDatabase(
           NativeDatabase.memory(),
@@ -184,7 +198,12 @@ void main() {
           ..wireDatabaseForTesting(db);
         try {
           await db.getAllDictionaryMetadata();
-          expect(model.isDictionaryRepoReady, isFalse);
+          expect(_hasDictRepo(model), isTrue);
+          expect(
+            () => model.dictRepo.dictionaries,
+            throwsA(isA<PrefsNotLoadedError>()),
+            reason: 'an unloaded repository must not read as "no dictionaries"',
+          );
           await _close(model, boundary);
           expect(db.closeCalls, 1);
           if (boundary == 'retryInitialise') {
@@ -233,7 +252,7 @@ void main() {
     );
     final File databaseFile = File(p.join(scratch.path, 'fixture.sqlite'));
     final _CloseRecordingDatabase db = _CloseRecordingDatabase(
-      NativeDatabase(databaseFile),
+      fileTestNativeDatabase(databaseFile),
     );
     final DictionaryRepository repo = DictionaryRepository(db);
     final _RestartBoundaryAppModel model = _RestartBoundaryAppModel()
@@ -251,7 +270,7 @@ void main() {
       await model.retryInitialise();
       expect(db.closeCalls, 0);
       expect(model.initialiseCalls, 0);
-      expect(model.isDictionaryRepoReady, isTrue);
+      expect(_hasDictRepo(model), isTrue);
       expect(ExitFlushRegistry.instance.callbackCount, 1);
       expect(model.initError, contains('injected history flush failure'));
       expect(
@@ -263,9 +282,9 @@ void main() {
       await model.retryInitialise();
       expect(db.closeCalls, 1);
       expect(model.initialiseCalls, 1);
-      expect(model.isDictionaryRepoReady, isFalse);
+      expect(_hasDictRepo(model), isFalse);
       final FushiDatabase reopened = FushiDatabase.forTesting(
-        NativeDatabase(databaseFile),
+        fileTestNativeDatabase(databaseFile),
       );
       try {
         final rows = await reopened.getAllDictionaryHistory();

@@ -1,5 +1,4 @@
 // 反馈视频附件（槽位 v0）：流式写 R2、魔数嗅探、长度封口、开发者 Range 播放 / 下载、到期清理。
-import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import worker from '../src/worker.js';
@@ -98,10 +97,8 @@ describe('视频上传', () => {
   });
 
   it('上限 100 MB（1e8 字节，压在 Cloudflare Free / Pro 的 100 MB 请求体上限内），与客户端常量同值', async () => {
+    // 与客户端同值由唯一来源 contract/feedback_wire.js 保证（app 侧生成，wire_contract.test.js 核对）。
     expect(FEEDBACK_LIMITS.videoMaxBytes).toBe(100 * 1000 * 1000);
-    // 客户端 FeedbackLimits.videoMaxBytes 必须同值：客户端按它决定原样上传还是压缩，不一致就会把服务端拒收的原件传上来。
-    const dart = readFileSync(new URL('../../../packages/fushi_engine/lib/feedback/feedback_models.dart', import.meta.url), 'utf8');
-    expect(dart).toMatch(/static const int videoMaxBytes = 100 \* 1000 \* 1000;/);
     // 恰好等于上限的声明长度过了读体前的检查（实际只发 64 字节，所以是封口失败 400，不是 413）。
     const env = makeEnv();
     const f = (await submit(env)).data;
@@ -412,7 +409,7 @@ describe('视频到期清理', () => {
     expect(await purgeFeedbackVideos(env, NOW + 30 * DAY + 1)).toBe(0);
   });
 
-  it('定时任务会调到视频清理；90 天附件清理清空列表时 has_video 一并归零', async () => {
+  it('定时任务会调到视频清理；附件保留期清理清空列表时 has_video 一并归零', async () => {
     const env = makeEnv();
     const f = (await submit(env)).data;
     await putVideo(env, f, MP4);

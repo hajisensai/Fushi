@@ -2,44 +2,66 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'test_flow/suite_timings.dart';
-import 'test_flow/test_file_shards.dart';
 
-/// Refreshes tool/test_flow/suite_timings.json from `flutter test --reporter
-/// json` event logs (the `unit-test-events-*` artifacts of main.yml /
-/// release.yml unit-test shards). Run from `fushi/`:
+/// Merges `flutter test --reporter json` event logs (the `unit-test-events-*`
+/// artifacts of the main.yml / release.yml unit-test shards) into a suite
+/// timing table. Run from `fushi/`:
+///
+///   dart tool/update_suite_timings.dart [--table=<in>] [--out=<out>]
+///       [--shards=<n>] <flutter_test.jsonl | dir>...
+///
+/// * `--table`: the table to start from (default: the checked-in
+///   tool/test_flow/suite_timings.json; a missing file starts empty).
+/// * `--out`: where to write the merged table (default: `--table`).
+/// * `--shards`: the shard count the prediction at the end is printed for
+///   (default 4).
+///
+/// Suites measured in the logs replace their old entry; suites no longer on
+/// disk are dropped; the rest keep their previous time. Arguments are `.jsonl`
+/// files or directories searched recursively for them.
+///
+/// CI runs this after every full run on develop (release.yml `suite-timings`
+/// job: the table the run was partitioned with + its event logs → the
+/// `suite-timings` artifact the next run partitions by). By hand it refreshes
+/// the checked-in fallback:
 ///
 ///   gh run download <run-id> --repo hajisensai/Fushi --pattern 'unit-test-events-*' --dir ../.codex-test/events
-///   dart run tool/update_suite_timings.dart ../.codex-test/events
-///
-/// Arguments are `.jsonl` files or directories searched recursively for them.
-/// Suites measured in the logs replace their old entry; suites no longer on
-/// disk are dropped; the rest keep their previous time.
+///   dart tool/update_suite_timings.dart ../.codex-test/events
 Future<void> main(List<String> args) async {
-  if (args.isEmpty) {
-    stderr.writeln(
-      'usage: dart run tool/update_suite_timings.dart '
-      '<flutter_test.jsonl | dir>...',
-    );
-    exit(64);
+  String tablePath = kSuiteTimingsPath;
+  String? outPath;
+  int shards = 4;
+  final List<String> inputs = <String>[];
+  for (final String arg in args) {
+    if (arg.startsWith('--table=')) {
+      tablePath = arg.substring('--table='.length);
+    } else if (arg.startsWith('--out=')) {
+      outPath = arg.substring('--out='.length);
+    } else if (arg.startsWith('--shards=')) {
+      final int? parsed = int.tryParse(arg.substring('--shards='.length));
+      if (parsed == null || parsed < 1) _usage('invalid $arg');
+      shards = parsed;
+    } else if (arg.startsWith('--')) {
+      _usage('unknown option $arg');
+    } else {
+      inputs.add(arg);
+    }
   }
-  final Map<String, int> bytes = <String, int>{
-    for (final FileSystemEntity e in Directory(
-      'test',
-    ).listSync(recursive: true, followLinks: false))
-      if (e is File && e.path.endsWith('_test.dart'))
-        e.path.replaceAll(r'\', '/'): e.lengthSync(),
-  };
-  final File table = File(kSuiteTimingsPath);
-  final Map<String, int> timings = readSuiteTimings(table)
+  if (inputs.isEmpty) _usage('no event logs given');
+
+  final Map<String, int> bytes = listTestSuiteBytes();
+  final Map<String, int> timings = readSuiteTimings(File(tablePath))
     ..removeWhere((String path, int _) => !bytes.containsKey(path));
 
   final List<File> logs = <File>[
-    for (final String arg in args)
+    for (final String arg in inputs)
       if (FileSystemEntity.isDirectorySync(arg))
-        ...Directory(arg)
+        ...(Directory(arg)
             .listSync(recursive: true)
             .whereType<File>()
             .where((File f) => f.path.endsWith('.jsonl'))
+            .toList()
+          ..sort((File a, File b) => a.path.compareTo(b.path)))
       else
         File(arg),
   ];
@@ -57,12 +79,13 @@ Future<void> main(List<String> args) async {
   }
   if (measured == 0) {
     stderr.writeln(
-      'No suite timings found in ${logs.length} log(s); '
-      '${table.path} left unchanged.',
+      'No suite timings found in ${logs.length} log(s); nothing written.',
     );
     exit(1);
   }
-  writeSuiteTimings(table, timings);
+  final File out = File(outPath ?? tablePath);
+  out.parent.createSync(recursive: true);
+  writeSuiteTimings(out, timings);
 
   final Map<String, int> weights = suiteShardWeights(bytes, timings);
   final List<MapEntry<String, int>> slowest = weights.entries.toList()
@@ -72,8 +95,8 @@ Future<void> main(List<String> args) async {
     );
   stdout
     ..writeln(
-      'Wrote ${table.path}: ${timings.length} of ${bytes.length} '
-      'suites measured.',
+      'Wrote ${out.path}: ${timings.length} of ${bytes.length} '
+      'suites measured ($measured measured in these logs).',
     )
     ..writeln('Slowest suites:');
   for (final MapEntry<String, int> e in slowest.take(15)) {
@@ -82,15 +105,23 @@ Future<void> main(List<String> args) async {
       '${e.key}',
     );
   }
-  const int shards = 4;
+  final TestFilePartition partition = appTestFilePartition(
+    total: shards,
+    timingsPath: out.path,
+  );
   stdout.writeln('Predicted suite-minutes per shard ($shards shards):');
   for (int i = 0; i < shards; i++) {
-    final int ms = selectTestFileShard(
-      weights,
-      TestFileShard(i, shards),
-    ).fold<int>(0, (int sum, String path) => sum + weights[path]!);
-    stdout.writeln('  $i: ${(ms / 60000).toStringAsFixed(1)}');
+    final double minutes = partition.predictedMs(partition.shards[i]) / 60000;
+    stdout.writeln('  $i: ${minutes.toStringAsFixed(1)}');
   }
+}
+
+Never _usage(String problem) {
+  stderr.writeln(
+    '$problem\nusage: dart tool/update_suite_timings.dart [--table=<in>] '
+    '[--out=<out>] [--shards=<n>] <flutter_test.jsonl | dir>...',
+  );
+  exit(64);
 }
 
 Iterable<Map<String, Object?>> _readEvents(File log) sync* {

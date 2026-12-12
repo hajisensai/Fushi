@@ -47,7 +47,7 @@ function dispatch(env, type, event) {
     },
     defaultPrevented: false,
     propagationStopped: false,
-    // 真实输入派发的事件都是可信的；合成事件的用例显式传 isTrusted: false（BUG-5625）。
+    // 真实输入派发的事件都是可信的；合成事件的用例显式传 isTrusted: false（BUG-5952）。
     isTrusted: true,
     ...event,
   };
@@ -100,7 +100,7 @@ function key(over) {
   assert.ok(!auxOther.defaultPrevented, '未绑定按钮不得干预页面');
 }
 
-// ---- 1b. 页面脚本合成的事件不回传（BUG-5625）----------------------------
+// ---- 1b. 页面脚本合成的事件不回传（BUG-5952）----------------------------
 // 桥回传的是宿主动作（评分、撤销、关窗……），WebView 里跑的常是不可信内容：
 // `dispatchEvent(new KeyboardEvent(...))` 的 isTrusted 恒为 false，不能被当成用户按键。
 {
@@ -344,6 +344,45 @@ function key(over) {
   for (const fn of winListeners.blur || []) fn({});
   await advance(1000);
   assert.strictEqual(env.calls.length, 2, '窗口失焦即停');
+}
+
+// ---- 弹窗动作的键只在有可见弹窗时截获（BUG-5968 续）--------------------
+{
+  const env = makeEnv();
+  run(env, scripts.popupGated);
+  const ctrlEnter = () => key({ key: 'Enter', code: 'Enter', ctrlKey: true });
+
+  let ev = dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [],
+    '开关未定义（新文档 / 弹窗没开）：弹窗键原样留给网页，第三方网站照常收到 Ctrl+Enter');
+  assert.ok(!ev.defaultPrevented, '没截获就不许 preventDefault');
+
+  ev = dispatch(env, 'keydown', key({ key: 's', code: 'KeyS' }));
+  assert.deepStrictEqual(env.calls, [['onWebKeys', 'KeyS']], '恒截获表不受开关影响');
+  assert.ok(ev.defaultPrevented);
+
+  env.calls.length = 0;
+  run(env, scripts.popupVisibleOn);
+  ev = dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [['onWebKeys', 'Ctrl+Enter']],
+    '弹窗可见：弹窗键交回 Dart');
+  assert.ok(ev.defaultPrevented);
+
+  env.calls.length = 0;
+  ev = dispatch(env, 'keydown', { ...ctrlEnter(), target: { tagName: 'textarea' } });
+  assert.deepStrictEqual(env.calls, [], '弹窗可见时输入框里照样放行');
+
+  run(env, scripts.popupVisibleOff);
+  ev = dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [], '弹窗关了：弹窗键又归网页');
+  assert.ok(!ev.defaultPrevented);
+
+  // 重新注入（改键 / 换窗）只换表，不影响开关。
+  run(env, scripts.popupVisibleOn);
+  run(env, scripts.popupGated);
+  dispatch(env, 'keydown', ctrlEnter());
+  assert.deepStrictEqual(env.calls, [['onWebKeys', 'Ctrl+Enter']],
+    '重注键桥不重置文档级开关');
 }
 
 console.log('all assertions passed');

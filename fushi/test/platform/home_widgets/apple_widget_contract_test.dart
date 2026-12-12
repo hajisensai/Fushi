@@ -1,10 +1,18 @@
+// tests-for-changes: fushi/apple/HomeWidgets/**
+
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/app_shortcuts.dart';
 import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';
 import 'package:fushi/src/platform/widget_links.dart';
 import 'package:fushi/src/platform/widget_snapshot.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 /// iOS / macOS 小组件与 Dart 之间的跨语言契约（Swift 在 Windows / Linux CI 上编不了，靠读源码
 /// 守住）：
@@ -103,6 +111,7 @@ void main() {
           target: 30,
         ),
       ],
+      calendar: _kCal,
     ),
     srs: const WidgetSrsInput(
       provider: WidgetSrsProvider.fushi,
@@ -110,7 +119,8 @@ void main() {
       learnCount: 2,
       reviewCount: 3,
       reviewedToday: 4,
-      timeline: <WidgetSrsDueStep>[(at: 5000, due: 9)],
+      etaMs: 60000,
+      timeline: <WidgetSrsDueStep>[(at: 5000, due: 9, etaMs: 120000)],
     ),
     nextDayAt: 9000,
     vocab: const <WidgetVocabInput>[
@@ -134,7 +144,21 @@ void main() {
       playing: true,
     ),
     hideTitles: true,
+    profileName: 'Japanese',
+    multiProfile: true,
+    activeProfileId: 1,
+    otherProfiles: const <WidgetProfileInput>[
+      WidgetProfileInput(
+        id: 2,
+        name: 'Chinese',
+        day: '2026-10-23',
+        goals: WidgetGoalsInput(calendar: _kCal),
+        srs: WidgetSrsInput(provider: WidgetSrsProvider.anki),
+      ),
+    ],
     formatTime: (int ms) => '${ms ~/ 60000}m',
+    formatEta: (int ms) =>
+        (short: '${ms ~/ 60000}m', long: '~${ms ~/ 60000} min'),
     formatChars: (int n) => '$n',
     formatCount: (int n) => '$n',
     formatAge: (int ms) => 'ago',
@@ -155,23 +179,31 @@ void main() {
         snapshot[key]! as Map<String, Object?>;
     Map<String, Object?> first(String key) =>
         (snapshot[key]! as List<Object?>).first! as Map<String, Object?>;
-    final Map<String, Map<String, Object?>> jsonByStruct =
-        <String, Map<String, Object?>>{
-          'FushiWidgetSnapshot': snapshot,
-          'Privacy': block('privacy'),
-          'Media': first('shelf'),
-          'Today': block('today'),
-          'Month': block('month'),
-          'Streak': block('streak'),
-          'Srs': block('srs'),
-          'DueStep':
-              (block('srs')['timeline']! as List<Object?>).first!
-                  as Map<String, Object?>,
-          'Heatmap': block('heatmap'),
-          'Rollover': block('rollover'),
-          'Vocab': first('vocab'),
-          'NowPlaying': block('nowPlaying'),
-        };
+    final Map<String, Map<String, Object?>>
+    jsonByStruct = <String, Map<String, Object?>>{
+      'FushiWidgetSnapshot': snapshot,
+      'Privacy': block('privacy'),
+      'ActiveProfile': block('profile'),
+      'Media': first('shelf'),
+      'Today': block('today'),
+      'Month': block('month'),
+      'Streak': block('streak'),
+      'Srs': block('srs'),
+      'DueStep':
+          (block('srs')['timeline']! as List<Object?>).first!
+              as Map<String, Object?>,
+      'Heatmap': block('heatmap'),
+      'Rollover': block('rollover'),
+      'Vocab': first('vocab'),
+      'NowPlaying': block('nowPlaying'),
+      // `profiles[0]` is the active profile (no blocks); `profiles[1]` carries them.
+      'Profile':
+          (snapshot['profiles']! as List<Object?>)[1]! as Map<String, Object?>,
+      'ProfileBlocks':
+          ((snapshot['profiles']! as List<Object?>)[1]!
+                  as Map<String, Object?>)['blocks']!
+              as Map<String, Object?>,
+    };
     final Map<String, Set<String>> swift = decodedKeysByStruct(snapshotSwift);
     expect(swift.keys.toSet(), jsonByStruct.keys.toSet());
     for (final MapEntry<String, Set<String>> e in swift.entries) {
@@ -210,7 +242,7 @@ void main() {
     ).readAsStringSync();
     // Glance: the same JSON is resolved on every load (no second schema).
     expect(kotlin, contains('resolveRollover('));
-    expect(kotlin, contains('srsDueAt('));
+    expect(kotlin, contains('srsAt('));
     expect(kotlin, contains('optString("link")'));
     final String common = File(
       'android/app/src/main/java/app/fushi/reader/widgets/WidgetCommon.kt',
@@ -219,7 +251,10 @@ void main() {
   });
 
   test('every labels key the Swift widgets read is published by Dart', () {
-    final RegExp labelUse = RegExp(r'''(?:label\(|labels\[)"(\w+)"''');
+    // `profileLabel(` is `label(` plus the profile name (FushiWidgetEntry).
+    final RegExp labelUse = RegExp(
+      r'''(?:\blabel\(|\bprofileLabel\(|labels\[)"(\w+)"''',
+    );
     final Set<String> used = <String>{
       for (final File f in swiftSources())
         ...labelUse

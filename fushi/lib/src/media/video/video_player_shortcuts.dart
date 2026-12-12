@@ -9,9 +9,12 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/shortcuts/input_binding.dart'
-    show GamepadButton, InputBinding, ModifierKey;
+    show GamepadButton, ModifierKey;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
+import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
+    show resolveSurfaceShortcutAction;
 
 /// Coalesces a controller button and the synthetic secondary mouse click that
 /// some desktop controller mappers emit for the same physical press.
@@ -397,12 +400,12 @@ Map<ShortcutAction, VoidCallback> videoActionCallbacks(
 /// 循环 / 隐藏切换；进入选词光标与制卡同属此类（长按不该连发查词 / 连发制卡）。
 ///
 /// **真正逐条生效的只有页级 press-time 通道**：[resolveVideoKeyboardShortcut] 把本集合
-/// 翻译成「[KeyRepeatEvent] 不消费」，5 个成员条条管用。
+/// 翻译成「[KeyRepeatEvent] 不消费」，每个成员条条管用。
 ///
 /// 还在用 activator 表的那条路径（[buildVideoPlayerShortcutsFromRegistry]，只服务字幕
-/// 对轴弹窗与网页视频页）只翻译得到其中 3 个：`videoEnterCaret` 被那个函数显式
-/// `continue` 掉、根本不进表；`popupMineEntry` 属 dictionaryPopup scope，压根不在
-/// [videoActionCallbacks] 里、也就不在被遍历的动作集合里。所以这不是「两条通道逐字
+/// 对轴弹窗与网页视频页）翻译不到其中的 `videoEnterCaret`：它被那个函数显式
+/// `continue` 掉、根本不进表。（查词弹窗动作的长按不连发不在本集合里：它们由
+/// [resolveVideoKeyboardShortcut] 按 scope 整组处理。）所以这不是「两条通道逐字
 /// 等价」的真相源，而是「press-time 通道的真相源 + activator 表尽力翻译的子集」——
 /// 读成前者就会以为往集合里加一个动作两边都生效，那正是漏改一侧的起点。
 const Set<ShortcutAction> kVideoPressEdgeOnlyActions = <ShortcutAction>{
@@ -410,7 +413,6 @@ const Set<ShortcutAction> kVideoPressEdgeOnlyActions = <ShortcutAction>{
   ShortcutAction.videoCycleSubtitleObscure,
   ShortcutAction.videoToggleSubtitleHide,
   ShortcutAction.videoEnterCaret,
-  ShortcutAction.popupMineEntry,
   // BUG-2462：F11 改由本页接管后仍只认按下沿——app 根那条路本就只认
   // [KeyDownEvent]，按住（或卡顿时积压的重复沿）不能来回翻转全屏。
   ShortcutAction.globalToggleFullscreen,
@@ -430,7 +432,7 @@ const Set<ShortcutAction> kVideoPressEdgeOnlyActions = <ShortcutAction>{
 ///
 /// **这不是视频页的主键盘通道**。主通道是 press-time 解析的
 /// [resolveVideoKeyboardShortcut]（挂在视频页最外层 `Focus.onKeyEvent`，与手柄
-/// [FushiShortcutRegistry.resolveGamepad] 派发同构）。本函数只服务**推到 Navigator
+/// 分派计划 [ShortcutSurface.video] 派发同构）。本函数只服务**推到 Navigator
 /// 上的独立弹窗**（字幕波形对轴视图）——那些路由不在视频页 Focus 的祖先链上，收不到
 /// 主通道，只能自带一张表。
 ///
@@ -593,10 +595,54 @@ HoldSpeedKeyTransition resolveHoldSpeedTransition<T extends Object>({
   }
 }
 
+/// 快进键「短按快进、长按临时倍速」（用户请求，对齐 B 站网页播放器）：按住超过这个
+/// 时长仍未松开，就进入临时倍速；在它之前松开算短按，松开时快进一次。
+const Duration kVideoSeekForwardHoldThreshold = Duration(milliseconds: 350);
+
+/// 快进键按下之后，后续按键事件在「短按 / 长按」状态机里的结论
+/// （[resolveSeekForwardTapHoldFollowUp]）。
+enum SeekForwardTapHoldTransition {
+  /// 与这次按住无关：不消费，交回既有解析路径。
+  none,
+
+  /// 按住期间的重复沿（或个别平台报成按下的重复）：消费、什么都不做——不能再让
+  /// OS key-repeat 冒泡成连发快进。
+  swallow,
+
+  /// 阈值前松开：是一次短按，执行一次快进。
+  tapSeek,
+
+  /// 已进入临时倍速后松开：恢复原速，不快进。
+  releaseHold,
+}
+
+/// 快进键按下沿已被接管（[pendingKey] 非空）后，后续事件的判定（纯函数，供视频页
+/// 最外层 Focus.onKeyEvent 调用与单测）。
+///
+/// 只认**触发键本身**、不看修饰键：按住期间松开修饰键时 keyup 仍能命中，绝不把倍速
+/// 卡在加速态（与 [resolveHoldSpeedTransition] 同一条原则）。[holdEngaged] 为 true 表示
+/// 阈值已到、这次按住真的接管了临时倍速。
+SeekForwardTapHoldTransition resolveSeekForwardTapHoldFollowUp({
+  required KeyEvent event,
+  required LogicalKeyboardKey? pendingKey,
+  required bool holdEngaged,
+}) {
+  if (pendingKey == null || event.logicalKey != pendingKey) {
+    return SeekForwardTapHoldTransition.none;
+  }
+  if (event is KeyUpEvent) {
+    return holdEngaged
+        ? SeekForwardTapHoldTransition.releaseHold
+        : SeekForwardTapHoldTransition.tapSeek;
+  }
+  return SeekForwardTapHoldTransition.swallow;
+}
+
 /// keydown 是否命中注册表里 [ShortcutAction.videoHoldSpeed] 的键盘绑定。
 ///
 /// 修饰键取 [HardwareKeyboard] 实时状态（与 SingleActivator 同口径）；physicalKey
-/// 透传给 [FushiShortcutRegistry.resolveKeyboard] 供 IME 改写回退（TODO-847）。
+/// 透传给 [FushiShortcutRegistry.resolve] 供 IME 改写回退（TODO-847）。按视频页分派
+/// 计划解析，与主通道同一个 [_resolveVideoKeyboardAction]。
 /// [hasEditableFocus] 为 true 时按**与主通道同一条** [editableFocusClaimsKey] 判：文本框
 /// 自己会用的键让位（默认裸 E 正是这一类，输入时不会误触加速），它用不上的硬修饰组合
 /// 照常命中。这条通道排在主通道之前，判据必须与主通道同源，否则两条路径会在同一个键上
@@ -616,12 +662,7 @@ bool keyDownMatchesHoldSpeed(
       )) {
     return false;
   }
-  return registry.resolveKeyboard(
-        event.logicalKey,
-        modifiers: modifiers,
-        scope: ShortcutScope.video,
-        physicalKey: event.physicalKey,
-      ) ==
+  return _resolveVideoKeyboardAction(registry, event, modifiers) ==
       ShortcutAction.videoHoldSpeed;
 }
 
@@ -676,6 +717,12 @@ enum VideoKeyboardDispatch {
   /// 命中了某个视频动作，但有可见词典浮层：先关顶层浮层并消费（BUG-924）。
   dismissPopup,
 
+  /// 命中了查词弹窗自己的动作（词条导航 / 制卡 / 发音，[ShortcutScope.dictionaryPopup]）：
+  /// 在可见弹窗上执行 [VideoKeyboardResolution.action] 并消费。单独成一个判决而不是并进
+  /// [run]：执行体不在视频动作表里，消费方的 `switch` 因此被编译器要求显式处理它
+  /// （BUG-5968 之前弹窗动作混在 run 里靠页面手写特例，只接了制卡一个）。
+  popup,
+
   /// 消费掉但**不执行**：命中了一个「长按不该连发」的动作的重复沿。
   ///
   /// 与 [ignore] 的区别是这次按键必须被吃掉。放行会漏给 WidgetsApp 默认的
@@ -695,7 +742,7 @@ class VideoKeyboardResolution {
 
   final VideoKeyboardDispatch dispatch;
 
-  /// 仅 [VideoKeyboardDispatch.run] 时非空。
+  /// 仅 [VideoKeyboardDispatch.run] / [VideoKeyboardDispatch.popup] 时非空。
   final ShortcutAction? action;
 
   static const VideoKeyboardResolution ignored = VideoKeyboardResolution(
@@ -848,7 +895,7 @@ Map<ShortcutActivator, VoidCallback> guardVideoShortcutsWithPopupDismiss(
 }
 
 /// 视频页键盘通道的 **press-time 解析**：每次按键当场问注册表要动作，与手柄通道
-/// （[FushiShortcutRegistry.resolveGamepad] → [videoActionCallbacks] 派发）同构。
+/// （[FushiShortcutRegistry.resolve] → [videoActionCallbacks] 派发）同构。
 ///
 /// 为什么不是一张 activator 表：[CallbackShortcuts] 一旦 activator 匹配就**无条件**
 /// 返回 handled，表达不了「命中了但这次不该消费」。视频页恰恰有三处必须这么表达——
@@ -907,6 +954,17 @@ VideoKeyboardResolution resolveVideoKeyboardShortcut(
   );
   if (action == null) return VideoKeyboardResolution.ignored;
 
+  // 查词弹窗的四个动作（上 / 下一个词条、制卡、发音）：覆盖层只在弹窗可见时参与解析，
+  // 命中就说明弹窗开着。必须绕开下面那条「浮层可见 → 先关浮层」——它们恰恰只在浮层
+  // 可见时才有意义。执行体是页面的 `runDictionaryPopupShortcut`（键盘与手柄同一个）；
+  // 重复沿消费但不执行（长按不连发制卡 / 发音 / 翻词条，与 popup.js 同口径），放行会让
+  // 同键的视频动作在长按期间接手。BUG-5968 之前这里只认制卡一个键。
+  if (action.scope == ShortcutScope.dictionaryPopup) {
+    return event is KeyRepeatEvent
+        ? VideoKeyboardResolution.swallowedRepeat
+        : VideoKeyboardResolution(VideoKeyboardDispatch.popup, action);
+  }
+
   // 长按不连发的动作：重复沿不消费（等价旧表的 includeRepeats:false）。
   if (event is KeyRepeatEvent && kVideoPressEdgeOnlyActions.contains(action)) {
     return VideoKeyboardResolution.ignored;
@@ -926,16 +984,6 @@ VideoKeyboardResolution resolveVideoKeyboardShortcut(
     return VideoKeyboardResolution.ignored;
   }
 
-  // 制卡（popupMineEntry）必须绕开下面那条「浮层可见 → 先关浮层」：它恰恰只在浮层
-  // 可见时才有意义，被守卫吃掉就永远制不了卡（旧实现靠「合并在守卫之后」达到同样
-  // 效果）。浮层不可见时照旧消费成 no-op（执行体自带 idx<0 早返回）。
-  if (action == ShortcutAction.popupMineEntry) {
-    return const VideoKeyboardResolution(
-      VideoKeyboardDispatch.run,
-      ShortcutAction.popupMineEntry,
-    );
-  }
-
   // 进入字级选词光标：命中绑定键（默认 Enter）但**画面不精确持焦**时必须放行，让
   // Enter 继续上浮到 WidgetsApp 的 Enter→ActivateIntent，否则控制条 / 面板上每个
   // 按钮的焦点确认被整片吃掉。浮层可见优先于焦点判据（与旧 decideVideoEnterCaretKey
@@ -950,51 +998,21 @@ VideoKeyboardResolution resolveVideoKeyboardShortcut(
   return VideoKeyboardResolution(VideoKeyboardDispatch.run, action);
 }
 
-/// 按键 → 动作的查表部分（[resolveVideoKeyboardShortcut] 内部）。
-///
-/// 解析顺序 = 旧 activator 表的写入优先级：制卡键最后写入、覆盖同键的视频动作，故这里
-/// 最先查；video scope 未命中才落到 universal（globalBack 的逐级退出），与手柄
-/// [FushiShortcutRegistry.resolveGamepad] 的两段式兜底逐字对应。
+/// 按键 → 动作的查表部分（[resolveVideoKeyboardShortcut] 内部）：视频页分派计划
+/// [ShortcutSurface.video]——弹窗可见时查词弹窗覆盖层（四个弹窗动作）先于同键的视频
+/// 动作 → video → universal（globalBack 的逐级退出）→ global 只认全屏键（BUG-2462：
+/// F11 接成视频自己的全屏切换，其余 global 动作留给 app 根）。与手柄同一张表、同一个
+/// 共享入口（[resolveSurfaceShortcutAction]）。
 ShortcutAction? _resolveVideoKeyboardAction(
   FushiShortcutRegistry registry,
   KeyEvent event,
   Set<ModifierKey> modifiers,
-) {
-  final InputBinding target = InputBinding(
-    key: event.logicalKey,
-    modifiers: modifiers,
-  );
-  for (final InputBinding binding
-      in registry.bindingsFor(ShortcutAction.popupMineEntry).keyboardBindings) {
-    if (binding == target) return ShortcutAction.popupMineEntry;
-  }
-  return registry.resolveKeyboard(
-        event.logicalKey,
-        modifiers: modifiers,
-        scope: ShortcutScope.video,
-        physicalKey: event.physicalKey,
-      ) ??
-      registry.resolveKeyboard(
-        event.logicalKey,
-        modifiers: modifiers,
-        scope: ShortcutScope.universal,
-        physicalKey: event.physicalKey,
-      ) ??
-      _resolveGlobalToggleFullscreen(registry, event, modifiers);
-}
-
-/// global scope 里**只**认领全屏键（BUG-2462）：视频页要把 F11 接成自己的全屏切换，
-/// 其余 global 动作（翻页滚动、右键菜单……）照旧留给 app 根处理，不在这里截胡。
-ShortcutAction? _resolveGlobalToggleFullscreen(
-  FushiShortcutRegistry registry,
-  KeyEvent event,
-  Set<ModifierKey> modifiers,
-) {
-  final ShortcutAction? action = registry.resolveKeyboard(
+) => resolveSurfaceShortcutAction(
+  registry,
+  ShortcutSurface.video,
+  KeyboardShortcutInput(
     event.logicalKey,
     modifiers: modifiers,
-    scope: ShortcutScope.global,
     physicalKey: event.physicalKey,
-  );
-  return action == ShortcutAction.globalToggleFullscreen ? action : null;
-}
+  ),
+);

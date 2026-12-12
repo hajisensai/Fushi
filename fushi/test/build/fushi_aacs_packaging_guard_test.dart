@@ -70,17 +70,12 @@ void main() {
     final String dart = _read('lib/src/media/video/bluray_aacs_module.dart');
     final String source = _read('../native/fushi_aacs/src/fushi_aacs.c');
     // The per-platform file names live in the registry (native/crates.json,
-    // fushi_aacs.platforms.<p>.artifact). The loader's kFushiAacsLibraryNames
-    // repeats them and native_crate_registry_guard_test.dart compares the two
-    // entry for entry; what is pinned here is that the loader takes the name
-    // from that map.
-    expect(
-      dart,
-      contains(
-        'String? fushiAacsLibraryName() =>\n'
-        '    kFushiAacsLibraryNames[Platform.operatingSystem];',
-      ),
-    );
+    // fushi_aacs.platforms.<p>.artifact). The loader's kFushiAacsSpec repeats
+    // them and native_library_spec_registry_guard_test.dart compares the two
+    // entry for entry; what is pinned here is that the module loads through
+    // that spec and checks the native ABI version.
+    expect(dart, contains('NativeLibraryLoader.instance(kFushiAacsSpec)'));
+    expect(dart, contains("abiSymbol: 'fushi_aacs_abi_version',"));
     final RegExpMatch native = RegExp(
       r'#define FUSHI_AACS_ABI_VERSION (\d+)',
     ).firstMatch(source)!;

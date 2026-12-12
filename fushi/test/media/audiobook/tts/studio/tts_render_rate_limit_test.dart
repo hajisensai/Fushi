@@ -137,6 +137,38 @@ void main() {
         t.audiobook_studio_failure_rate_limited_paused,
       );
     });
+
+    test('unsupported parameter keeps only the named param as detail', () {
+      // 服务端没指认参数：detail 留空，不能把 `HTTP 400` 当参数名透给界面。
+      final TtsRenderFailure anonymous = ttsRenderFailureFor(
+        _job(),
+        const TtsFailure.unsupportedParameter(detail: 'HTTP 400'),
+      );
+      expect(anonymous.code, 'tts_unsupportedParameter');
+      expect(anonymous.detail, isNull);
+      expect(
+        ttsRenderFailureText(anonymous.code, anonymous.detail),
+        t.audiobook_tts_failure_unsupported_parameter,
+      );
+
+      final TtsRenderFailure named = ttsRenderFailureFor(
+        _job(),
+        const TtsFailure.unsupportedParameter(
+          param: 'instructions',
+          detail: 'HTTP 400 (instructions)',
+        ),
+      );
+      expect(named.detail, 'instructions');
+
+      // 其它失败照旧带诊断。
+      expect(
+        ttsRenderFailureFor(
+          _job(),
+          const TtsFailure(TtsFailureCode.rejected, 'HTTP 400'),
+        ).detail,
+        'HTTP 400',
+      );
+    });
   });
 
   group('rate limit panel helpers', () {

@@ -10,7 +10,10 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_obfuscator.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/scratch_root.dart'
-    show ProcessDirectoryLock, tryLockProcessDirectory;
+    show
+        ProcessDirectoryLock,
+        kProcessDirectoryWorkName,
+        tryLockProcessDirectory;
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
 
@@ -156,12 +159,14 @@ Directory _testTempRoot() {
   return root;
 }
 
-/// [root] 下残留的混淆临时目录 / 文件（排除槽位骨架：槽位目录本身）。
+/// [root] 下残留的混淆临时目录 / 文件（排除槽位骨架：槽位目录本身与它的工作子目录）。
 Future<List<String>> _leftoverTemps(Directory root) async {
   final List<String> all = await _listRel(root);
   return all.where((String rel) {
     final List<String> parts = rel.split('/');
-    return !(parts.length == 1 && parts[0].startsWith('p_'));
+    final bool slot = parts[0].startsWith('p_');
+    return !(slot && parts.length == 1) &&
+        !(slot && parts.length == 2 && parts[1] == kProcessDirectoryWorkName);
   }).toList();
 }
 
@@ -552,13 +557,20 @@ void main() {
         expect(top, isNot(contains('.registry.lock')));
         expect(top, contains('p_${pid}_sibling'));
         expect(top, contains('keep_me'));
-        // 本进程的临时文件建在自己新认领的槽位里，用完即删。
-        final String own = p.basename(
-          p.dirname(p.dirname(inner.seenPaths.single)),
-        );
+        // 本进程的临时文件建在自己新认领的槽位的工作子目录里，用完即删（BUG-6007：锁住
+        // 的槽位目录里不直接放东西）。
+        final String work = p.dirname(p.dirname(inner.seenPaths.single));
+        expect(p.basename(work), kProcessDirectoryWorkName);
+        final String own = p.basename(p.dirname(work));
         expect(own, startsWith('p_${pid}_'));
         expect(own, isNot('p_${pid}_sibling'));
-        expect(Directory(p.join(root.path, own)).listSync(), isEmpty);
+        expect(work, p.join(root.path, own, kProcessDirectoryWorkName));
+        expect(
+          Directory(
+            p.join(root.path, own, kProcessDirectoryWorkName),
+          ).listSync(),
+          isEmpty,
+        );
         // 自己的槽位目录本身被本进程锁着（另开句柄锁不上）。
         expect(tryLockProcessDirectory(p.join(root.path, own)), isNull);
       },

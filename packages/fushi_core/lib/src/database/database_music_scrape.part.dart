@@ -215,7 +215,7 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
   /// 用户自己放的，优先级最高。返回是否写了。
   Future<bool> setMusicAlbumScrapedCover({
     required String albumUid,
-    required String coverPath,
+    required StoredPath coverPath,
     required int updatedAt,
   }) async {
     final int n =
@@ -225,12 +225,73 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
             ))
             .write(
               MusicAlbumsCompanion(
-                coverPath: Value<String?>(coverPath),
+                coverPath: Value<StoredPath?>(coverPath),
                 updatedAt: Value<int>(updatedAt),
               ),
             );
     return n > 0;
   }
+
+  /// 有封面指针的专辑的瘦投影（存储页「封面」类目按条目列音乐封面）：`album_uid` /
+  /// `title` / 封面的本机绝对路径。指针解析不出本机路径的行不在结果里。
+  Future<List<({String albumUid, String title, String coverPath})>>
+  allMusicAlbumCoverPaths() async {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        selectOnly(musicAlbums)
+          ..addColumns(<Expression<Object>>[
+            musicAlbums.albumUid,
+            musicAlbums.title,
+            musicAlbums.coverPath,
+          ])
+          ..where(musicAlbums.coverPath.isNotNull());
+    return <({String albumUid, String title, String coverPath})>[
+      for (final TypedResult r in await query.get())
+        if (rootRegistry.localPathOrEmpty(
+              r.readWithConverter<StoredPath?, String>(musicAlbums.coverPath),
+            )
+            case final String path when path.isNotEmpty)
+          (
+            albumUid: r.read(musicAlbums.albumUid)!,
+            title: r.read(musicAlbums.title)!,
+            coverPath: path,
+          ),
+    ];
+  }
+
+  /// 释放一张 app 生成的音乐封面（`music_covers` 里的刮削下载 / 远程目录图缓存）的全部
+  /// 引用：同一个事务里把指着 [coverPath] 的专辑封面与播放记录快照里的封面清空。
+  /// 服务器下载行（`music_server_downloads`，封面在下载目录里、不在这里）也指着它时
+  /// 什么都不动，返回 [CoverReleaseOutcome.referencedElsewhere]。
+  ///
+  /// 文件由调用方在事务提交后删（`music_covers` 不归受管文件账本）；这里只保证删文件
+  /// 之前库里已经没有指着它的行。
+  Future<CoverReleaseOutcome> releaseGeneratedMusicCover(
+    StoredPath coverPath,
+  ) => transaction(() async {
+    final Expression<int> n = countAll();
+    final TypedResult downloads =
+        await (selectOnly(musicServerDownloads)
+              ..addColumns(<Expression<Object>>[n])
+              ..where(musicServerDownloads.coverPath.equalsValue(coverPath)))
+            .getSingle();
+    if (downloads.read(n)! > 0) return CoverReleaseOutcome.referencedElsewhere;
+    await (update(musicAlbums)
+          ..where(($MusicAlbumsTable t) => t.coverPath.equalsValue(coverPath)))
+        .write(const MusicAlbumsCompanion(coverPath: Value<StoredPath?>(null)));
+    await (update(musicPlayEvents)..where(
+          ($MusicPlayEventsTable t) => t.coverPath.equalsValue(coverPath),
+        ))
+        .write(
+          const MusicPlayEventsCompanion(coverPath: Value<StoredPath?>(null)),
+        );
+    await (update(musicPlayEvents)..where(
+          ($MusicPlayEventsTable t) => t.sourceCover.equalsValue(coverPath),
+        ))
+        .write(
+          const MusicPlayEventsCompanion(sourceCover: Value<StoredPath?>(null)),
+        );
+    return CoverReleaseOutcome.released;
+  });
 
   // ── MV 绑定（music_videos，v130 已建表）──
 

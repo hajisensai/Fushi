@@ -14,7 +14,6 @@ library;
 
 import 'dart:async';
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassTextField, LiquidRoundedSuperellipse;
@@ -42,6 +41,7 @@ import 'package:fushi/src/media/video/acquisition/remote_video_acquisition_sessi
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -52,8 +52,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show subtitleLanguageNativeName;
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoSeasonToken;
 
 class AiVideoAcquisitionPage extends StatefulWidget {
   const AiVideoAcquisitionPage({
@@ -79,7 +82,8 @@ class AiVideoAcquisitionPage extends StatefulWidget {
   State<AiVideoAcquisitionPage> createState() => _AiVideoAcquisitionPageState();
 }
 
-class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
+class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage>
+    with StateResourceScope<AiVideoAcquisitionPage> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode(debugLabel: 'ai-video-acquire-input');
   final ScrollController _scroll = ScrollController();
@@ -87,7 +91,6 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
   /// 浮在底部的输入栏占的高度（胶囊 + 上下留白）：对话列表底部留出这么多，
   /// 滚到底时最后一条消息落在输入栏上方。
   static const double _kComposerReserve = 84;
-  StreamSubscription<VideoAcquisitionView>? _subscription;
   late VideoAcquisitionView _state = widget.service.view;
 
   /// 当前问题里「以后默认」勾选框的值（问题切换时重置为 `rememberDefault`）。
@@ -102,7 +105,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
   @override
   void initState() {
     super.initState();
-    _subscription = widget.service.views.listen(_onState);
+    ownSubscription(widget.service.views.listen(_onState));
     final String initial = widget.initialQuery?.trim() ?? '';
     if (initial.isNotEmpty && widget.service.view.transcript.isEmpty) {
       unawaited(widget.service.submitText(initial));
@@ -111,7 +114,6 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
 
   @override
   void dispose() {
-    _subscription?.cancel();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -453,7 +455,10 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
           _ => o.id,
         },
       VideoAcquisitionSlot.subtitleLanguage => _languageLabel(o.id),
-      VideoAcquisitionSlot.season => 'S${o.id}',
+      VideoAcquisitionSlot.season => switch (int.tryParse(o.id)) {
+        final int season => videoSeasonToken(season),
+        null => o.id,
+      },
       _ => o.id,
     };
   }
@@ -687,21 +692,12 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
     required Widget child,
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fill;
-    final Color foreground;
-    if (eink) {
-      fill = scheme.surface;
-      foreground = scheme.onSurface;
-    } else if (glass) {
-      fill = fromUser ? apple.accent : apple.secondaryFill;
-      foreground = fromUser ? apple.onAccent : apple.label;
-    } else {
-      fill = fromUser ? scheme.primaryContainer : scheme.surfaceContainerHigh;
-      foreground = fromUser ? scheme.onPrimaryContainer : scheme.onSurface;
-    }
+    final FushiChatColors colors = FushiChatColors.of(context);
+    final Color fill = fromUser ? colors.userBubble : colors.neutralFill;
+    final Color foreground = fromUser
+        ? colors.onUserBubble
+        : colors.onNeutralFill;
     const Radius big = Radius.circular(24);
     const Radius tail = Radius.circular(6);
     final double maxWidth = MediaQuery.sizeOf(context).width * 0.78;
@@ -922,61 +918,59 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
   /// 发送是实心圆钮，取消是普通圆钮。
   Widget _composer(BuildContext context, {required bool enabled}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextStyle? inputStyle = Theme.of(context).textTheme.bodyLarge;
-    final Widget input = glass
-        ? GlassTextField(
-            key: const ValueKey<String>('ai-video-acquire-input'),
-            controller: _input,
-            focusNode: _inputFocus,
-            enabled: enabled,
-            autofocus: true,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => unawaited(_send()),
-            placeholder: t.ai_video_acquire_input_hint,
-            textStyle: inputStyle?.copyWith(
-              color: appleColorsOf(context).label,
+    final Widget input = FushiSkinSwitch(
+      apple: (BuildContext context) => GlassTextField(
+        key: const ValueKey<String>('ai-video-acquire-input'),
+        controller: _input,
+        focusNode: _inputFocus,
+        enabled: enabled,
+        autofocus: true,
+        textInputAction: TextInputAction.send,
+        onSubmitted: (_) => unawaited(_send()),
+        placeholder: t.ai_video_acquire_input_hint,
+        textStyle: inputStyle?.copyWith(color: appleColorsOf(context).label),
+        placeholderStyle: inputStyle?.copyWith(
+          color: appleColorsOf(context).tertiaryLabel,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        shape: const LiquidRoundedSuperellipse(borderRadius: 22),
+        settings: fushiClearGlassSettings(context, bar: true),
+        quality: fushiGlassQuality(context),
+        useOwnLayer: true,
+      ),
+      material: (BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: isEinkTheme(context)
+              ? scheme.surface
+              : scheme.surfaceContainerHigh,
+          borderRadius: BorderRadius.circular(28),
+          border: isEinkTheme(context)
+              ? Border.all(color: scheme.onSurface)
+              : null,
+        ),
+        child: FushiTextFieldControl(
+          key: const ValueKey<String>('ai-video-acquire-input'),
+          controller: _input,
+          focusNode: _inputFocus,
+          enabled: enabled,
+          autofocus: true,
+          textInputAction: TextInputAction.send,
+          onSubmitted: (_) => unawaited(_send()),
+          style: inputStyle,
+          decoration: InputDecoration(
+            hintText: t.ai_video_acquire_input_hint,
+            // 胶囊由外层 DecoratedBox 画；输入框本身无边框无填充。
+            border: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 14,
             ),
-            placeholderStyle: inputStyle?.copyWith(
-              color: appleColorsOf(context).tertiaryLabel,
-            ),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-            shape: const LiquidRoundedSuperellipse(borderRadius: 22),
-            settings: fushiClearGlassSettings(context, bar: true),
-            quality: fushiGlassQuality(context),
-            useOwnLayer: true,
-          )
-        : DecoratedBox(
-            decoration: BoxDecoration(
-              color: isEinkTheme(context)
-                  ? scheme.surface
-                  : scheme.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(28),
-              border: isEinkTheme(context)
-                  ? Border.all(color: scheme.onSurface)
-                  : null,
-            ),
-            child: FushiTextFieldControl(
-              key: const ValueKey<String>('ai-video-acquire-input'),
-              controller: _input,
-              focusNode: _inputFocus,
-              enabled: enabled,
-              autofocus: true,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => unawaited(_send()),
-              style: inputStyle,
-              decoration: InputDecoration(
-                hintText: t.ai_video_acquire_input_hint,
-                // 胶囊由外层 DecoratedBox 画；输入框本身无边框无填充。
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 14,
-                ),
-              ),
-            ),
-          );
+          ),
+        ),
+      ),
+    );
     final Widget row = Row(
       children: <Widget>[
         Expanded(child: input),
@@ -985,7 +979,7 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
           key: const ValueKey<String>('ai-video-acquire-send'),
           tooltip: t.ai_video_acquire_send,
           onPressed: enabled ? () => unawaited(_send()) : null,
-          icon: FushiIcon(glass ? CupertinoIcons.arrow_up : FushiIcons.forward),
+          icon: FushiIcon(fushiSendIcon(context)),
         ),
         SizedBox(width: tokens.spacing.gap),
         FushiIconButtonControl(
@@ -1010,22 +1004,23 @@ class _AiVideoAcquisitionPageState extends State<AiVideoAcquisitionPage> {
     );
     // Apple：玻璃胶囊直接压在对话上；墨水屏：页面底色托住；M3E：浮起的
     // 工具条胶囊（与浮动页头同一套 pill 装饰），对话从它下面滚过。
-    if (glass) return Padding(padding: outer, child: row);
-    if (isEinkTheme(context)) {
-      return ColoredBox(
-        color: scheme.surface,
-        child: Padding(padding: outer, child: row),
-      );
-    }
-    return Padding(
-      padding: outer,
-      child: DecoratedBox(
-        decoration: fushiFloatingPillDecoration(
-          context,
-          color: scheme.surfaceContainer,
-        ),
-        child: Padding(padding: const EdgeInsets.all(6), child: row),
-      ),
+    return FushiSkinSwitch(
+      apple: (_) => Padding(padding: outer, child: row),
+      material: (BuildContext context) => isEinkTheme(context)
+          ? ColoredBox(
+              color: scheme.surface,
+              child: Padding(padding: outer, child: row),
+            )
+          : Padding(
+              padding: outer,
+              child: DecoratedBox(
+                decoration: fushiFloatingPillDecoration(
+                  context,
+                  color: scheme.surfaceContainer,
+                ),
+                child: Padding(padding: const EdgeInsets.all(6), child: row),
+              ),
+            ),
     );
   }
 

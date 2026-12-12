@@ -1,7 +1,13 @@
+import 'package:fushi/src/stats/stat_window.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/media_item_stats_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 StatFact _fact({
   required String kind,
@@ -37,11 +43,11 @@ StatFacts _facts(
 
 void main() {
   final DateTime now = DateTime(2026, 9, 28, 12);
-  final String today = FushiDatabase.statDateKeyOf(now);
-  final String fiveDaysAgo = FushiDatabase.statDateKeyOf(
+  final String today = _kCal.dateKeyOf(now);
+  final String fiveDaysAgo = _kCal.dateKeyOf(
     now.subtract(const Duration(days: 5)),
   );
-  final String longAgo = FushiDatabase.statDateKeyOf(DateTime(2025, 1, 2, 12));
+  final String longAgo = _kCal.dateKeyOf(DateTime(2025, 1, 2, 12));
 
   test('单条目：按种类 + 身份切片，今日 / 近 7 天 / 近 30 天 / 累计各自成立', () {
     final MediaItemStatsSummary s = summarizeMediaItemStats(
@@ -58,7 +64,7 @@ void main() {
         mediaKeys: <String>{'bk1'},
         title: 'Book',
       ),
-      now: now,
+      window: StatWindow(now, _kCal),
     );
     expect(s.totalMs, 180000);
     expect(s.totalChars, 150);
@@ -85,7 +91,7 @@ void main() {
           mediaKeys: <String>{'bk'},
           title: 'Same',
         ),
-        now: now,
+        window: StatWindow(now, _kCal),
       ).totalMs,
       1000,
     );
@@ -110,7 +116,7 @@ void main() {
           ),
         ],
       ),
-      now: now,
+      window: StatWindow(now, _kCal),
     );
     // 视频 + 游戏成员之和；同名的 legacy 书行不被合集名吸进来。
     expect(collection.totalMs, 6000);
@@ -146,7 +152,7 @@ void main() {
         mediaKeys: <String>{'v1'},
         title: 'V',
       ),
-      now: now,
+      window: StatWindow(now, _kCal),
     );
     expect(s.lookups, 3);
     expect(s.cards, 1);

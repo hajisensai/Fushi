@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_fushi/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -6,7 +8,7 @@ import 'package:test/test.dart';
 ///
 /// Windows 上每新建一个 WebView，共享纹理与 WGC 帧池那一份显存在实例销毁后不全数
 /// 归还；旧实现每进出一轮歌词模式就卸载 / 新建一次歌词 WebView（实测每轮约 +60 MB）。
-/// 修法：退出时按 `_lyricsWebViewKey` 把它停进 [ParkedWebViewSlot]，再进入时搬回覆盖层、
+/// 修法：退出时按 `_lyrics.webViewKey` 把它停进 [ParkedWebViewSlot]，再进入时搬回覆盖层、
 /// 重装文档。搬家本身的「同一个 State、停放不绘制 / 不吃输入」由
 /// `test/webview/parked_webview_slot_test.dart` 按真实结构验证；阅读器整页依赖 WebView /
 /// DB，pumpWidget 过重，这里沿用本目录 `reader_lyrics_*_static_test` 的源码切片范式钉住
@@ -16,6 +18,9 @@ void main() {
       'lib/src/pages/implementations/reader_fushi_page.dart';
   const String lyricsPath =
       'lib/src/pages/implementations/reader_fushi/lyrics.part.dart';
+  const String ownerPath =
+      'lib/src/pages/implementations/reader_fushi/controllers/'
+      'reader_lyrics_controller.dart';
 
   String read(String path) =>
       File(path).readAsStringSync().replaceAll('\r\n', '\n');
@@ -38,6 +43,7 @@ void main() {
 
   final String page = read(pagePath);
   final String lyrics = read(lyricsPath);
+  final String owner = read(ownerPath);
   final String allSources = <String>[
     page,
     for (final FileSystemEntity f in Directory(
@@ -46,19 +52,25 @@ void main() {
       if (f is File && f.path.endsWith('.dart')) read(f.path),
   ].join('\n');
 
-  test('_lyricsController 只在歌词模式里非 null（停放中的实例不算）', () {
+  test('_lyrics.controller 只在歌词模式里非 null（停放中的实例不算）', () {
     expect(
-      page,
+      owner,
       contains(
-        'InAppWebViewController? get _lyricsController =>\n'
-        '      _lyricsMode ? _lyricsWebViewController : null;',
+        'InAppWebViewController? get controller => _mode ? _webViewController : null;',
       ),
-      reason: '推 cue / 主题 / caret 的路径都经 _lyricsController，停放期间必须全部短路',
+      reason: '推 cue / 主题 / caret 的路径都经 _lyrics.controller，停放期间必须全部短路',
     );
     expect(
-      RegExp(r'\b_lyricsController\s*=[^=>]').hasMatch(allSources),
+      RegExp(r'\b_webViewController\s*=[^=]').allMatches(owner).length,
+      2,
+      reason: '实例只在 attachWebView 记下、renderer 死亡换代时作废，退出歌词不丢',
+    );
+    expect(
+      RegExp(
+        r'_lyrics\.(controller|webViewController)\s*=[^=>]',
+      ).hasMatch(allSources),
       isFalse,
-      reason: '_lyricsController 是派生 getter，实例写到 _lyricsWebViewController',
+      reason: '_lyrics.controller 是派生 getter，实例只经 attachWebView 写入',
     );
   });
 
@@ -72,7 +84,7 @@ void main() {
       overlay.substring(notLyrics),
       'if (!_lyricsOverlayShown || ctrl == null)',
     );
-    expect(parkedBranch, contains('if (!_lyricsWebViewRetained)'));
+    expect(parkedBranch, contains('if (!_lyrics.webViewRetained)'));
     expect(parkedBranch, contains('ParkedWebViewSlot('));
     expect(
       parkedBranch,
@@ -83,7 +95,7 @@ void main() {
     final String webView = methodBody(lyrics, '  Widget _buildLyricsWebView()');
     expect(
       webView,
-      contains('key: _lyricsWebViewKey,'),
+      contains('key: _lyrics.webViewKey,'),
       reason: 'GlobalKey 是覆盖层 ↔ 停放位搬家的身份，丢了就变成卸载重建',
     );
   });
@@ -91,65 +103,73 @@ void main() {
   test('退出不丢实例；进入时复用实例并重装文档', () {
     final String exit = methodBody(lyrics, '  Future<void> _exitLyricsMode()');
     expect(
-      RegExp(r'_lyricsWebViewController\s*=\s*null').hasMatch(exit),
-      isFalse,
+      exit,
+      contains('_lyrics.resetForExit()'),
+      reason: '歌词侧状态整体复位只经 resetForExit',
+    );
+    final String reset = methodBody(
+      owner,
+      '  ({int chapter, int offset})? resetForExit()',
+    );
+    expect(
+      reset,
+      isNot(contains('_webViewController')),
       reason: '退出时丢掉控制器 = 下次进入只能新建实例',
     );
     final String toggle = methodBody(
       lyrics,
       '  Future<void> _toggleLyricsMode()',
     );
-    final int enterAt = toggle.indexOf('_rebuild(() => _lyricsMode = true);');
+    final int enterAt = toggle.indexOf('_rebuild(_lyrics.enter);');
     expect(enterAt, greaterThanOrEqualTo(0));
     final String afterEnter = toggle.substring(enterAt);
     expect(
       afterEnter,
-      contains(
-        'if (_lyricsWebViewController != null) unawaited(_loadLyricsPage());',
-      ),
+      contains('if (_lyrics.hasWebView) unawaited(_loadLyricsPage());'),
       reason: '复用的实例不会再触发 onWebViewCreated，文档要在进入时装',
     );
-    final String beforeEnter = toggle.substring(0, enterAt);
-    expect(beforeEnter, contains('_lyricsWebViewRetained = true;'));
+    final String enter = methodBody(owner, '  void enter()');
+    expect(enter, contains('_webViewRetained = true;'));
     expect(
-      beforeEnter,
-      contains('_lyricsPageReady = false;'),
+      enter,
+      contains('_pageReady = false;'),
       reason: '就绪前透明，上一轮的旧文档不许露出来',
     );
-    final int exitAt = toggle.indexOf('_rebuild(() => _lyricsMode = false);');
-    expect(exitAt, greaterThan(enterAt));
-    final int measure = toggle.lastIndexOf(
-      '_lyricsWebViewParkedSize =',
-      exitAt,
+    expect(
+      enter.indexOf('_pageReady = false;'),
+      lessThan(enter.indexOf('_mode = true;')),
     );
+    final int exitAt = toggle.indexOf('_rebuild(_lyrics.leave);');
+    expect(exitAt, greaterThan(enterAt));
+    final int measure = toggle.lastIndexOf('_lyrics.park(', exitAt);
     expect(measure, greaterThan(enterAt), reason: '离开覆盖层之前量尺寸，停放时尺寸不变');
   });
 
   test('onWebViewCreated 记下实例；停放中创建完成也不装文档', () {
     final String webView = methodBody(lyrics, '  Widget _buildLyricsWebView()');
-    expect(webView, contains('_lyricsWebViewController = controller;'));
+    expect(webView, contains('_lyrics.attachWebView(controller);'));
     expect(
       webView,
       contains('unawaited(_loadLyricsPage());'),
-      reason: '_loadLyricsPage 经 _lyricsController（停放时为 null）早返回',
+      reason: '_loadLyricsPage 经 _lyrics.controller（停放时为 null）早返回',
     );
     // _loadLyricsPage 只是错误收口包装（调用点全是放飞），装载逻辑在
-    // _loadLyricsPageUnguarded 里。
+    // _loadLyricsPageBody 里。
     final String guarded = methodBody(
       lyrics,
       '  Future<void> _loadLyricsPage()',
     );
-    expect(guarded, contains('await _loadLyricsPageUnguarded();'));
-    expect(guarded, contains('} catch (e, stack) {'));
+    expect(guarded, contains('await _loadLyricsPageBody();'));
+    expect(guarded, contains('} on Exception catch (e, stack) {'));
     expect(guarded, contains("'ReaderFushi.loadLyricsPage'"));
     final String load = methodBody(
       lyrics,
-      '  Future<void> _loadLyricsPageUnguarded()',
+      '  Future<void> _loadLyricsPageBody()',
     );
     expect(
       load,
       contains(
-        'final InAppWebViewController? lyricsController = _lyricsController;',
+        'final InAppWebViewController? lyricsController = _lyrics.controller;',
       ),
     );
   });

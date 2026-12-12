@@ -22,7 +22,8 @@ import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/window_caption_channel.dart';
-import 'package:fushi_core/fushi_core.dart' show MediaKind, VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, VideoBooksCompanion, rootRegistry;
 import 'package:integration_test/integration_test.dart';
 import 'package:media_kit_video/media_kit_video.dart' show Video;
 
@@ -61,11 +62,11 @@ Future<String> _seedEpisode(
     '${dir.path}${Platform.pathSeparator}$title.srt',
   ).writeAsString(srt);
   final String bookUid = singleVideoBookUid(videoFile.path);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(bookUid),
       title: Value(title),
-      videoPath: Value(videoFile.absolute.path),
+      videoPath: Value(rootRegistry.toStored(videoFile.absolute.path)),
     ),
   );
   return bookUid;
@@ -213,7 +214,7 @@ void main() {
 
       final AppModel appModel = await readyAppModel(tester);
       // 关掉连播：本用例只走「列表选集」这一条换集入口。
-      await appModel.setVideoAutoPlayNext(false);
+      await appModel.prefsRepo.setVideoAutoPlayNext(false);
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory dir = await _fixturesDir();
       final String ep1 = await _seedEpisode(

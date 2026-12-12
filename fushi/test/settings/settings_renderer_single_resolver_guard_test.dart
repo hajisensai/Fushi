@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 // 设置渲染器只有 MD3 / 玻璃两个实现，选哪个只由 `resolveSettingsRenderer`
@@ -67,13 +70,9 @@ void main() {
   test('lib 里只有 resolveSettingsRenderer 构造设置渲染器，实现只有两个', () {
     final List<String> offenders = <String>[];
     final Set<String> seen = <String>{};
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      final String path = entity.path.replaceAll(r'\', '/');
-      final String source = entity.readAsStringSync();
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String path = entity.path;
+      final String source = entity.text;
       // 快路径：不提渲染器名字的文件不可能违规，免掉整文件词法扫描。
       if (!source.contains('SettingsRenderer')) continue;
       seen.add(path);
@@ -88,14 +87,15 @@ void main() {
     expect(offenders, isEmpty, reason: offenders.join('\n'));
   });
 
-  test('选择函数只按玻璃判据二选一', () {
+  test('选择函数只按设计系统契约二选一', () {
     final String code = compactCode(File(_resolverFile).readAsStringSync());
     expect(
       code,
       contains(
-        'returnisGlassDesign(context)'
-        '?GlassSettingsRenderer(showDetailHeader:showDetailHeader)'
-        ':MaterialSettingsRenderer(showDetailHeader:showDetailHeader);',
+        'returnfushiStyleBySkin<SettingsRenderer>(context,'
+        'material:()=>MaterialSettingsRenderer(showDetailHeader:showDetailHeader),'
+        'apple:()=>GlassSettingsRenderer(showDetailHeader:showDetailHeader),'
+        ');',
       ),
     );
   });

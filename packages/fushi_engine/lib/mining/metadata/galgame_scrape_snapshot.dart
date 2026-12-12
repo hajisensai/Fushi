@@ -44,7 +44,8 @@ class GalgameScrapeSnapshot {
     required this.source,
     required this.primarySource,
     required this.releaseDate,
-    required this.coverPath,
+    required this.cover,
+    required this.coverOrigin,
     required this.coverStamp,
     required this.coverBackup,
     required this.sourceRow,
@@ -58,12 +59,23 @@ class GalgameScrapeSnapshot {
       throw const FormatException('游戏刮削快照缺 gameId / source');
     }
     final Object? row = raw['sourceRow'];
+    final Object? cover = raw['cover'];
+    final Object? legacyCoverPath = raw['coverPath'];
     return GalgameScrapeSnapshot(
       gameId: gameId,
       source: source,
       primarySource: raw['primarySource'] as String?,
       releaseDate: raw['releaseDate'] as String?,
-      coverPath: raw['coverPath'] as String?,
+      cover: switch (cover) {
+        final String text => StoredPath.parse(text),
+        // 换成逻辑路径之前写下的载荷（`ai_agent_actions` 里持久化的）记的是本机路径：
+        // 抓快照时它在本机解析得了，按本机路径换算回去与当时的列值一致。
+        _ when legacyCoverPath is String && legacyCoverPath.isNotEmpty =>
+          rootRegistry.toStored(legacyCoverPath),
+        _ => null,
+      },
+      // v187 之前写下的载荷没有这个键：执行前那张封面当时也没有来源记录，读成 null 正好。
+      coverOrigin: GalgameCoverOrigin.fromWire(raw['coverOrigin'] as String?),
       coverStamp: raw['coverStamp'] as String?,
       coverBackup: raw['coverBackup'] as String?,
       sourceRow: row is Map ? GalgameScrapeSourceRow.fromJson(row) : null,
@@ -76,7 +88,20 @@ class GalgameScrapeSnapshot {
   final String source;
   final String? primarySource;
   final String? releaseDate;
-  final String? coverPath;
+
+  /// 执行前 `cover_path` 列的原值（逻辑路径）：撤销原样写回它，不经本机路径绕一圈——本机
+  /// 解析不了的逻辑路径绕一圈就成了「没有」（BUG-5812）。
+  final StoredPath? cover;
+
+  /// 执行前 `cover_origin` 列的原值（v187）：撤销与 [cover] 成对写回，来源不跟着指针
+  /// 回退的话，写回的用户封面会挂着这次刮削的来源。
+  final GalgameCoverOrigin? coverOrigin;
+
+  /// [cover] 在本机的路径；没有封面或本机解析不了为 null。
+  String? get coverPath {
+    final String? local = rootRegistry.tryResolveNullable(cover);
+    return (local == null || local.isEmpty) ? null : local;
+  }
 
   /// 执行前封面文件的指纹（[galgameCoverStamp]）。
   final String? coverStamp;
@@ -92,7 +117,8 @@ class GalgameScrapeSnapshot {
     'source': source,
     'primarySource': primarySource,
     'releaseDate': releaseDate,
-    'coverPath': coverPath,
+    'cover': cover?.encode(),
+    'coverOrigin': coverOrigin?.wire,
     'coverStamp': coverStamp,
     'coverBackup': coverBackup,
     'sourceRow': sourceRow?.toJson(),
@@ -194,7 +220,10 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
   for (final GalgameSourceRow row in await db.getGalgameSources(gameId)) {
     if (row.source == source) sourceRow = GalgameScrapeSourceRow.fromRow(row);
   }
-  final String? coverPath = game.coverPath;
+  final String? localCover = rootRegistry.tryResolveNullable(game.coverPath);
+  final String? coverPath = (localCover == null || localCover.isEmpty)
+      ? null
+      : localCover;
   final String? stamp = galgameCoverStamp(coverPath);
   String? backup;
   if (stamp != null) {
@@ -214,7 +243,8 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
     source: source,
     primarySource: game.primarySource,
     releaseDate: game.releaseDate,
-    coverPath: coverPath,
+    cover: game.coverPath,
+    coverOrigin: game.coverOrigin,
     coverStamp: stamp,
     coverBackup: backup,
     sourceRow: sourceRow,
@@ -273,10 +303,15 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   for (final GalgameSourceRow row in await db.getGalgameSources(game.id)) {
     if (row.source == snapshot.source) current = row;
   }
+  // 封面认身份一律在逻辑路径上比：执行后记下的是本机路径文本，换算回逻辑路径再与列值 /
+  // 执行前的逻辑路径比（列值解析成本机文本再比，本机解析不了的逻辑路径会读成「没有」，
+  // 文本形态也随宿主而变）。
+  final StoredPath? afterCover = rootRegistry.toStoredNullable(after.coverPath);
   if (game.primarySource != after.primarySource ||
       game.releaseDate != after.releaseDate ||
-      game.coverPath != after.coverPath ||
-      galgameCoverStamp(game.coverPath) != after.coverStamp ||
+      game.coverPath != afterCover ||
+      galgameCoverStamp(rootRegistry.tryResolveNullable(game.coverPath)) !=
+          after.coverStamp ||
       current == null ||
       current.externalId != after.externalId) {
     return const GalgameScrapeRevertResult(
@@ -285,8 +320,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
     );
   }
   final bool coverChanged =
-      after.coverPath != snapshot.coverPath ||
-      after.coverStamp != snapshot.coverStamp;
+      afterCover != snapshot.cover || after.coverStamp != snapshot.coverStamp;
   final String? backup = snapshot.coverBackup;
   final String? beforePath = snapshot.coverPath;
   if (coverChanged &&
@@ -302,9 +336,11 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   String? staged;
   bool restoredCopy = false;
   final String? afterPath = after.coverPath;
+  // 执行后的封面与执行前是不是同一处（逻辑路径上比）。
+  final bool sameCover = afterCover == snapshot.cover;
   if (coverChanged && snapshot.coverStamp != null) {
     try {
-      if (afterPath == beforePath && File(beforePath!).existsSync()) {
+      if (sameCover && File(beforePath!).existsSync()) {
         staged = '$beforePath.undo_${DateTime.now().microsecondsSinceEpoch}';
         await File(beforePath).rename(staged);
       }
@@ -347,7 +383,11 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
         releaseDate: snapshot.releaseDate,
       );
       if (coverChanged) {
-        await db.setGalgameCoverPath(snapshot.gameId, beforePath);
+        await db.setGalgameCover(
+          snapshot.gameId,
+          path: snapshot.cover,
+          origin: snapshot.cover == null ? null : snapshot.coverOrigin,
+        );
       }
     });
   } on Object catch (e) {
@@ -356,7 +396,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
       if (staged != null) {
         await File(staged).copy(beforePath);
         await File(staged).delete();
-      } else if (beforePath != afterPath && File(beforePath).existsSync()) {
+      } else if (!sameCover && File(beforePath).existsSync()) {
         await File(beforePath).delete();
       }
     }
@@ -380,7 +420,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   // 新图与原路径不同，或执行前根本没有封面文件（同路径时那张就是新下载的）。
   if (coverChanged &&
       afterPath != null &&
-      (afterPath != beforePath || snapshot.coverStamp == null)) {
+      (!sameCover || snapshot.coverStamp == null)) {
     await quietDelete(afterPath);
   }
   await quietDelete(staged);

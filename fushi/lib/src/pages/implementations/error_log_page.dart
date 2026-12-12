@@ -6,23 +6,28 @@ import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/log_exporter.dart';
-import 'package:fushi/src/utils/misc/log_upload_config.dart';
-import 'package:fushi/src/utils/misc/log_uploader.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 class ErrorLogPage extends StatefulWidget {
-  const ErrorLogPage({super.key});
+  const ErrorLogPage({super.key, required this.sendWithFeedback});
+
+  /// 「附带日志提交反馈」：由打开本页的一方注入（设置页传 `openFeedbackWithLogs`）。
+  /// 本页不 import 反馈页面簇——那一簇连着 app_model 的大环
+  /// （`test/build/import_cycle_guard_test.dart`），日志页是叶子页面，不能被拖进去。
+  final Future<void> Function(BuildContext context) sendWithFeedback;
 
   @override
   State<ErrorLogPage> createState() => _ErrorLogPageState();
 }
 
-class _ErrorLogPageState extends State<ErrorLogPage> {
+class _ErrorLogPageState extends State<ErrorLogPage>
+    with StateResourceScope<ErrorLogPage> {
   // TODO-762：把 getFullLog() 的全量拼接移出 build。旧实现是 StatelessWidget，每次
   // rebuild 都在 build() 里同步重拼最大 ~512KB 日志字符串（O(条目数) StringBuffer）。
   // 改 StatefulWidget：initState 拼一次缓存进 _log，并监听 ErrorLogService（新错误
@@ -33,13 +38,7 @@ class _ErrorLogPageState extends State<ErrorLogPage> {
   void initState() {
     super.initState();
     _log = ErrorLogService.instance.getFullLog();
-    ErrorLogService.instance.addListener(_onLogChanged);
-  }
-
-  @override
-  void dispose() {
-    ErrorLogService.instance.removeListener(_onLogChanged);
-    super.dispose();
+    listenTo(ErrorLogService.instance, _onLogChanged);
   }
 
   void _onLogChanged() {
@@ -84,13 +83,11 @@ class _ErrorLogPageState extends State<ErrorLogPage> {
             FushiShare.shareFiles([xFile], subject: t.error_log_share_subject);
           },
         ),
-        if (showUploadLogAction)
-          FushiIconButton(
-            icon: FushiIcons.cloudUpload,
-            tooltip: t.log_upload_action,
-            onTap: () =>
-                uploadLogToServer(context: context, log: _log, kind: 'error'),
-          ),
+        FushiIconButton(
+          icon: FushiIcons.forum,
+          tooltip: t.log_send_with_feedback,
+          onTap: () => widget.sendWithFeedback(context),
+        ),
         if (showSaveLogAction)
           FushiIconButton(
             icon: FushiIcons.save,

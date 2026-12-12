@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 浮层统一（用户 2026-10-05「对话框和底部弹窗也统一成 m3e」）的反向锁：
@@ -76,16 +79,12 @@ void main() {
     final Directory lib = Directory('lib');
     expect(lib.existsSync(), isTrue, reason: '须在 fushi/ 下运行');
     final List<String> violations = <String>[];
-    for (final FileSystemEntity entity in lib.listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      final String rel = entity.path
-          .replaceAll(r'\', '/')
-          .substring('lib/'.length);
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String rel = entity.path.substring('lib/'.length);
       final Set<String> allowed = allowlist[rel] ?? const <String>{};
-      final String source = entity.readAsStringSync();
+      final String source = entity.text;
       final List<String> lines = source.split('\n');
-      final List<String> codeLines = maskCommentsAndStrings(source).split('\n');
+      final List<String> codeLines = entity.maskedCode.split('\n');
       for (int i = 0; i < lines.length; i++) {
         final String code = codeLines[i];
         patterns.forEach((String name, RegExp re) {

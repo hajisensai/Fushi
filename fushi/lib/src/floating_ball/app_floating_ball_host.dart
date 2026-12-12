@@ -18,7 +18,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show compute;
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -27,6 +26,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/camera_ocr_photo.dart';
 import 'package:fushi/src/floating_ball/desktop_system_ball_assets.dart';
 import 'package:fushi/src/utils/components/accent_logo_image.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/floating_ball/floating_ball_channel.dart';
 import 'package:fushi/src/feedback/feedback_diagnostics.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
@@ -47,7 +47,6 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
-import 'package:fushi/src/media/audiobook/floating_lyric_lookup_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ai/agent/ai_agent_ui_context.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
@@ -71,7 +70,7 @@ import 'package:fushi/src/reader/reader_floating_ball.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi_core/fushi_core.dart' show ProfileRow;
+import 'package:fushi_core/fushi_core.dart' show ProfileRow, computeWithRoots;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
@@ -317,6 +316,18 @@ class DesktopSystemBallActionTarget extends MainWindowExcursionPort {
     excursion: excursion,
   );
 
+  /// 在覆盖窗里查一段没有被点字位置的整段文字（剪贴板）：卡片顶部源文本条显示全文、
+  /// 点字原地重查；参数与 [GlobalLookupController.lookupWholeText] 同义。
+  Future<bool> lookupWholeText(
+    String text, {
+    GlobalLookupPhysicalPlacement? physicalPlacement,
+    Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  }) => GlobalLookupController.instance.lookupWholeText(
+    text,
+    physicalPlacement: physicalPlacement,
+    sentenceAudio: sentenceAudio,
+  );
+
   /// 识别一张截图：[engine] 是宿主按截屏识字引擎设置解析出的识别器（本机模型
   /// [LocalScreenOcr] / 设备自带 / [GoogleLensScreenOcr]，见 [resolveScreenOcrEngine]）；
   /// null 时走设备自带（macOS Vision / Windows.Media.Ocr，按屏幕截图识别）。
@@ -387,7 +398,7 @@ class AppFloatingBallHost extends ConsumerStatefulWidget {
 }
 
 class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<AppFloatingBallHost> {
   /// 此刻挂着的宿主。原生回调是进程级、只装一次的（[FloatingBallChannel.installHandler]），
   /// 宿主 State 却会重建（例如新手引导结束换掉整棵树）：回调要是直接绑某个 State 的
   /// 方法，重建后就打到已销毁的那个上（`ref` 抛 deactivated widget）。一律经这里
@@ -445,7 +456,6 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   /// Android 画中画中：Fushi 只剩小窗，应用外球不让位。
   bool _inPictureInPicture = false;
-  StreamSubscription<bool>? _pictureInPictureSub;
 
   /// 最近一次下发给原生的「让位」值（null = 当前这颗原生球还没下发过）。
   bool? _sentSystemBallYield;
@@ -495,29 +505,30 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     super.initState();
     _current = this;
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _lifecycle =
         WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
     if (Platform.isAndroid) {
       _inPictureInPicture = AndroidPictureInPicture.isActive;
-      _pictureInPictureSub = AndroidPictureInPicture.modeChanges.listen((
-        bool active,
-      ) {
-        _inPictureInPicture = active;
-        _pushSystemBallYield();
-      });
+      ownSubscription(
+        AndroidPictureInPicture.modeChanges.listen((bool active) {
+          _inPictureInPicture = active;
+          _pushSystemBallYield();
+        }),
+      );
     }
-    _registry.addListener(_onChanged);
-    pendingExternalLookup.addListener(_onChanged);
-    pendingOpenLookupPage.addListener(_onChanged);
-    pendingCameraOcr.addListener(_onChanged);
-    pendingClipboardLookup.addListener(_onChanged);
-    pendingSync.addListener(_onChanged);
-    pendingOpenAi.addListener(_onChanged);
-    pendingProfileSwitch.addListener(_onChanged);
-    pendingSystemOcrSetup.addListener(_onChanged);
-    feedbackWindowCaptureActive.addListener(_onChanged);
+    listenTo(_registry, _onChanged);
+    listenTo(pendingExternalLookup, _onChanged);
+    listenTo(pendingOpenLookupPage, _onChanged);
+    listenTo(pendingCameraOcr, _onChanged);
+    listenTo(pendingClipboardLookup, _onChanged);
+    listenTo(pendingSync, _onChanged);
+    listenTo(pendingOpenAi, _onChanged);
+    listenTo(pendingProfileSwitch, _onChanged);
+    listenTo(pendingSystemOcrSetup, _onChanged);
+    listenTo(feedbackWindowCaptureActive, _onChanged);
     // 「图标跟随主题色」开关一变，桌面系统球球面要重画。
-    appLogoFollowsAccent.addListener(_onLogoTintChanged);
+    listenTo(appLogoFollowsAccent, _onLogoTintChanged);
     if (Platform.isIOS ||
         Platform.isAndroid ||
         isDesktopSystemBallPlatform ||
@@ -569,7 +580,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     // 「截屏识字」全局快捷键（反馈 vTpcneuvAm）与应用外球的同名按钮共用这条桌面
     // 截屏 OCR：没有球可锚，截光标所在的显示器（原生 anchor 为空时的约定）。
     if (isDesktopSystemBallPlatform) {
-      GlobalLookupController.instance.screenOcrHandler = _screenOcrFromHotKey;
+      final GlobalLookupController lookup = GlobalLookupController.instance;
+      lookup.screenOcrHandler = _screenOcrFromHotKey;
+      onTeardown(() {
+        if (lookup.screenOcrHandler == _screenOcrFromHotKey) {
+          lookup.screenOcrHandler = null;
+        }
+      }, slot: #screenOcrHandler);
     }
     // 处理器（同步装上）先于首次查询：查询在路上时原生若推来新方向，两条消息
     // 按发出顺序到达，不会被后到的旧值盖掉，也不会因为还没处理器而丢。
@@ -583,24 +600,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     if (identical(_current, this)) _current = null;
     unawaited(_screenOcrLocal?.dispose());
     _screenOcrLens?.close();
-    WidgetsBinding.instance.removeObserver(this);
-    unawaited(_pictureInPictureSub?.cancel());
-    _registry.removeListener(_onChanged);
-    pendingExternalLookup.removeListener(_onChanged);
-    pendingOpenLookupPage.removeListener(_onChanged);
-    pendingCameraOcr.removeListener(_onChanged);
-    pendingClipboardLookup.removeListener(_onChanged);
-    pendingSync.removeListener(_onChanged);
-    pendingOpenAi.removeListener(_onChanged);
-    pendingProfileSwitch.removeListener(_onChanged);
-    pendingSystemOcrSetup.removeListener(_onChanged);
-    feedbackWindowCaptureActive.removeListener(_onChanged);
-    appLogoFollowsAccent.removeListener(_onLogoTintChanged);
     _prefs?.removeListener(_onPrefsChanged);
-    final GlobalLookupController lookup = GlobalLookupController.instance;
-    if (lookup.screenOcrHandler == _screenOcrFromHotKey) {
-      lookup.screenOcrHandler = null;
-    }
     // 还在路上的起球闭包作废。
     _systemGeneration++;
     super.dispose();
@@ -1000,7 +1000,11 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         if (target.overlayLookupAvailable) {
           // 原生报来的球矩形是屏幕物理像素：走物理像素通道，不能当逻辑像素再乘
           // 主窗 DPR（spec 2026-09-30「原生 → Dart」）。
-          await target.lookupText(
+          //
+          // 应用外仍走覆盖窗、不抢前台，并带跨应用句子音频（拍板
+          // design-cross-app-audio-desktop）；整段文字走覆盖窗的整句路径（拍板
+          // design-clipboard-overlay-whole）：卡片顶部源文本条显示全文，点字原地重查。
+          await target.lookupWholeText(
             text,
             physicalPlacement: anchor == null
                 ? null
@@ -1009,9 +1013,9 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
             sentenceAudio: CrossAppAudioCapture.instance.snapshot(),
           );
         } else {
-          // 全局查词没开：退回主窗里的查词弹窗。
+          // 全局查词没开：退回主窗，与应用内剪贴板同一条整句路径（源文本条显示全文）。
           await target.bringMainWindowToFront();
-          FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
+          _lookupWholeText(text);
         }
       case 'screen_ocr':
         await _desktopScreenOcr(anchor);
@@ -1155,7 +1159,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         kSystemOcrModelUnavailableReason => t.floating_ball_ocr_model_missing,
         _ => t.floating_ball_ocr_failed,
       };
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       message = t.floating_ball_ocr_failed;
     }
@@ -1297,7 +1301,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
             ? t.floating_ball_ocr_model_missing
             : t.floating_ball_ocr_failed,
       };
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       return <String, Object?>{'message': t.floating_ball_ocr_failed};
     } finally {
@@ -1599,7 +1603,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       final String? current = pendingExternalLookup.value;
       if (current == null) return;
       pendingExternalLookup.value = null;
-      FloatingLyricLookupNotifier.instance.requestLookup(current, 0);
+      _lookupWholeText(current);
     });
   }
 
@@ -1628,7 +1632,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       builder: (BuildContext context) => const _ManualLookupDialog(),
     );
     if (word == null || word.trim().isEmpty) return;
-    FloatingLyricLookupNotifier.instance.requestLookup(word.trim(), 0);
+    _lookupWholeText(word.trim());
   }
 
   Future<void> _clipboardLookup() async {
@@ -1638,7 +1642,17 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       _toast(t.floating_ball_clipboard_empty);
       return;
     }
-    FloatingLyricLookupNotifier.instance.requestLookup(text, 0);
+    _lookupWholeText(text);
+  }
+
+  /// 没有「被点字位置」的整段文字（剪贴板、深链、手输）统一的查词入口：交给主窗
+  /// 查词页，源文本条显示全文、从头查并可点字重查。
+  ///
+  /// 不得再用 `FloatingLyricLookupNotifier.requestLookup(text, 0)`：那条路径按下标
+  /// 0 分词，只查首词、不显示全文（反馈 fHVNnONskc）；守卫见
+  /// `floating_ball_whole_text_lookup_guard_test.dart`。
+  void _lookupWholeText(String text) {
+    ref.read(appProvider).queueExternalLookup(text);
   }
 
   /// 立即同步：与设置页「立即同步」同一个入口，重入（已有同步在跑）、三种结果的
@@ -1656,7 +1670,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   Future<({List<ProfileRow> profiles, int activeId})> _profileChoices() async {
     final ProfileRepository repo = ref.read(profileRepositoryProvider);
     return (
-      profiles: await repo.getAllProfiles(),
+      profiles: await repo.getListedProfiles(),
       activeId: await repo.getActiveProfileId(),
     );
   }
@@ -1840,7 +1854,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       return;
     }
     if (photo == null) return; // 用户在相机里取消。
-    final Uint8List? bytes = await compute(normalizeCameraOcrPhoto, photo);
+    final Uint8List? bytes = await computeWithRoots(
+      normalizeCameraOcrPhoto,
+      photo,
+    );
     if (bytes == null) {
       _toast(t.floating_ball_ocr_failed);
       return;
@@ -1867,7 +1884,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         _toast(t.floating_ball_ocr_failed);
       }
       return;
-    } catch (error, stack) {
+    } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
       _toast(t.floating_ball_ocr_failed);
       return;
@@ -2004,13 +2021,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
 
   @override
   Widget build(BuildContext context) {
+    // 挂在根组件的正常界面里（初始化完成后才建），偏好已装载。
     final AppModel appModel = ref.watch(appProvider);
-    if (!appModel.isInitialised) return const SizedBox.shrink();
     final PreferencesRepository prefs = appModel.prefsRepo;
     _syncSystemBallAppearance(
       Theme.of(context).colorScheme,
-      eink: isEinkTheme(context) || appModel.einkMode,
-      animate: !appModel.einkMode && fushiMotionEnabled(context),
+      eink: isEinkTheme(context) || appModel.themeNotifier.einkMode,
+      animate: !appModel.themeNotifier.einkMode && fushiMotionEnabled(context),
     );
     _attachPrefs(prefs);
     _flushExternalLookup();
@@ -2091,8 +2108,10 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
               actions: actions,
               dock: ReaderFloatingBallDock.decode(prefs.floatingBallDock),
               verticalFraction: prefs.floatingBallVerticalFraction,
-              animate: !appModel.einkMode,
+              animate: !appModel.themeNotifier.einkMode,
               showLabels: prefs.floatingBallShowLabels,
+              ballSize: prefs.floatingBallSize,
+              idleOpacity: prefs.floatingBallIdleOpacity,
               onDockChanged: (ReaderFloatingBallDock dock, double fraction) {
                 unawaited(prefs.setFloatingBallPosition(dock.id, fraction));
               },

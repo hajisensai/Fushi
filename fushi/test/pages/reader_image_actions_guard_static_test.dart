@@ -23,7 +23,7 @@ void main() {
       expect(js, contains('e.preventDefault()'));
       expect(js, contains("document.addEventListener('touchstart'"));
       expect(js, contains('setTimeout'));
-      expect(js, contains("callHandler('onImageLongPress'"));
+      expect(js, contains("fushiBridge.emit('onImageLongPress'"));
       expect(js, contains('clearImageLongPressTimer'));
       expect(js, contains('imageLongPressConsumed'));
       expect(js, contains('_fushiBlockImageUrl(e.target'));
@@ -41,9 +41,9 @@ void main() {
     );
     expect(helper, contains('ReaderFushiSource.kHost'));
     expect(helper, contains("uri.path.startsWith('/epub/')"));
-    expect(helper, contains('p.canonicalize(_extractDir!)'));
-    expect(helper, contains('p.isWithin'));
-    expect(helper, contains('File(filePath)'));
+    // 越界判据只在 EpubExtractRoot.resolve 里（见 epub_path_resolution_guard_test）。
+    expect(helper, contains('root.resolve(epubPath)?.file'));
+    expect(helper, isNot(contains('p.isWithin')));
     expect(helper, contains('file.existsSync()'));
 
     final String viewer = _functionSource(
@@ -57,8 +57,8 @@ void main() {
   test('reader exposes desktop copy and mobile image action handlers', () {
     final String source = readReaderPageSource();
 
-    expect(source, contains("handlerName: 'onImageContextMenu'"));
-    expect(source, contains("handlerName: 'onImageLongPress'"));
+    expect(source, contains('case ReaderImageContextMenu():'));
+    expect(source, contains('case ReaderImageLongPress():'));
     expect(source, contains('Future<void> _showReaderImageContextMenu('));
     expect(
       source,
@@ -66,10 +66,7 @@ void main() {
     );
     expect(source, contains('Future<void> _copyReaderImageToClipboard('));
     // 长按图片：全局图片动作面板（保存 / 分享），阅读器只解析文件再委派。
-    expect(
-      source,
-      contains('await _showReaderImageActions(args[0] as String);'),
-    );
+    expect(source, contains('return _showReaderImageActions(event.url);'));
     expect(
       source,
       contains('await showImageActionsSheet(context, file: file);'),
@@ -136,37 +133,21 @@ void main() {
       "if (action == 'copy') {",
     );
 
-    // 尺寸写常量，且不得再出现任何 menuScale 乘法。
-    expect(menu, contains('minWidth: 112.0'));
-    expect(menu, contains('maxWidth: 280.0'));
-    expect(menu, contains('height: kMinInteractiveDimension,'));
-    expect(menu, contains('horizontal: 16.0'));
-    expect(menu, contains('size: 18.0'));
-    expect(menu, contains('width: 12.0'));
-    expect(menu, contains('fontSize: 14.0'));
+    // 菜单行与尺寸由统一右键菜单（showFushiContextMenu + FushiPopupMenuItem）给，
+    // 不再在这里自拼尺寸常量；不得再出现任何 menuScale 乘法。
+    expect(menu, contains('showFushiContextMenu<String>('));
+    expect(menu, contains('FushiPopupMenuItem<String>('));
     expect(
       containsCodeLine(menu, 'menuScale'),
       isFalse,
       reason: '菜单在缩放画布内已天然跟随界面大小，再乘一次得 scale²（BUG-1438）',
     );
 
-    // The menu anchor must be mapped through the Overlay RenderBox so the global
-    // FushiAppUiScale FittedBox transform is absorbed; scaling the menu must not
-    // also scale or rebase the anchor (BUG-381 — same fix family as BUG-129/261).
-    expect(menu, contains('Rect.fromLTWH('));
-    // Anchor is mapped from real screen coords into the menu host Overlay's local
-    // space via globalToLocal; the Rect must use the mapped `anchor`, not the raw
-    // global position (which would offset the menu by factor≈scale when ui scale
-    // ≠ 100%).
-    expect(menu, contains('overlay.globalToLocal(globalPosition)'));
-    expect(
-      RegExp(r'Rect\.fromLTWH\(\s*anchor\.dx,\s*anchor\.dy').hasMatch(menu),
-      isTrue,
-      reason: 'menu Rect must anchor on overlay-local coords, not raw global',
-    );
-    // 锚点绝不能被任何缩放系数改写——它由 Overlay 的 render transform 负责换算。
-    expect(menu, isNot(contains('anchor.dx *')));
-    expect(menu, isNot(contains('anchor.dy *')));
+    // 锚点换算（BUG-381，与 BUG-129/261 同族；反馈 LfgX1EKRTa）收进统一入口：窗口
+    // 坐标原样交出去，由菜单路由在它自己所在的 Overlay 上 globalToLocal。调用点既
+    // 不自己算 RelativeRect，也绝不能用任何缩放系数改写锚点。
+    expect(menu, contains('globalPosition: globalPosition'));
+    expect(containsCodeLine(menu, 'RelativeRect'), isFalse);
     expect(menu, isNot(contains('globalPosition.dx *')));
     expect(menu, isNot(contains('globalPosition.dy *')));
     expect(menu, isNot(contains('webViewOffset *')));
@@ -202,22 +183,15 @@ void main() {
   );
 
   test('Windows runner registers a native image clipboard channel', () {
-    final String constants = read('lib/src/utils/misc/channel_constants.dart');
+    final String constants = read(
+      '../packages/fushi_platform/lib/src/channels/channel_constants.dart',
+    );
     final String header = read('windows/runner/flutter_window.h');
     final String runner = read('windows/runner/flutter_window.cpp');
 
     expect(constants, contains('clipboardImage'));
-    // 折叠空白后匹配：`dart format` 会把长构造调用拆行并补尾逗号，守卫钉语义不钉排版。
-    expect(
-      RegExp(
-        r"clipboardImage=MethodChannel\('\$_prefix/clipboard_image',?\)",
-      ).hasMatch(compactCode(constants)),
-      isTrue,
-      reason:
-          r"clipboardImage must be MethodChannel('$_prefix/clipboard_image')",
-    );
     expect(header, contains('clipboard_image_channel_'));
-    expect(runner, contains('"app.fushi.reader/clipboard_image"'));
+    expect(runner, contains('fushi_channels::kClipboardImage'));
     expect(runner, contains('copyImageFile'));
     expect(runner, contains('CopyImageFileToClipboard'));
     expect(runner, contains('CF_DIB'));

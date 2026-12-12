@@ -1,3 +1,7 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +11,9 @@ import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 class _UnusedRef implements WidgetRef {
   @override
@@ -43,40 +50,25 @@ const Map<String, String> kRoutePrefixesNotForAi = <String, String>{
 };
 
 /// 源码扫描的范围：app 与各包的 `lib/`（cwd 是 `fushi/`）。
-List<File> _libSources() {
-  final List<Directory> roots = <Directory>[
-    Directory('lib'),
-    for (final FileSystemEntity pkg in Directory('../packages').listSync())
-      if (pkg is Directory) Directory('${pkg.path}/lib'),
-  ];
-  return <File>[
-    for (final Directory root in roots)
-      if (root.existsSync())
-        for (final FileSystemEntity f in root.listSync(recursive: true))
-          if (f is File &&
-              f.path.endsWith('.dart') &&
-              !f.path.endsWith('.g.dart'))
-            f,
-  ];
-}
+List<SourceFile> _libSources() => productDartSources();
 
 /// 仓库根相对的 posix 路径（`fushi/lib/…`、`packages/…`）。
-String _repoPath(File file) {
-  final String path = file.path.replaceAll(r'\', '/');
+String _repoPath(SourceFile file) {
+  final String path = file.path;
   return path.startsWith('../') ? path.substring(3) : 'fushi/$path';
 }
 
 /// 每个文件里 [pattern] 的命中数（0 的不记）；[skip] 是定义这些 API 的文件。
 Map<String, int> _countPerFile(
-  List<File> sources,
+  List<SourceFile> sources,
   RegExp pattern,
   Set<String> skip,
 ) {
   final Map<String, int> out = <String, int>{};
-  for (final File file in sources) {
+  for (final SourceFile file in sources) {
     final String path = _repoPath(file);
     if (skip.contains(path)) continue;
-    final int count = pattern.allMatches(file.readAsStringSync()).length;
+    final int count = pattern.allMatches(file.text).length;
     if (count > 0) out[path] = count;
   }
   return Map<String, int>.fromEntries(
@@ -119,7 +111,7 @@ void main() {
   final Set<CtlRoute> described = <CtlRoute>{
     for (final FushiOp op in catalog.ops) op.route,
   };
-  final List<File> sources = _libSources();
+  final List<SourceFile> sources = _libSources();
 
   test('旧写法的存量只许减不许增（手写路由 / 自拼路径的 CLI 命令 / OpDescription 构造处 / '
       '字符串路由引用）', () {
@@ -189,10 +181,10 @@ void main() {
       r'\b[A-Z]\w*Ops\.(?:\w+\.(?:pattern|method)|root)\b',
     );
     final List<String> offenders = <String>[];
-    for (final File file in sources) {
+    for (final SourceFile file in sources) {
       final String path = _repoPath(file);
       if (!path.startsWith('fushi/lib/')) continue;
-      final String source = file.readAsStringSync();
+      final String source = file.text;
       for (final String pattern in migrated) {
         if (source.contains("'$pattern'") || source.contains('"$pattern"')) {
           offenders.add('$path: $pattern');

@@ -2,7 +2,7 @@
 /// [PrefKeyRegistry]。
 ///
 /// Profile 快照（`ProfileKeys.isExcludedPref`）、出境打码（`PrefRedactionPolicy`）、
-/// 备份（`settingsPrefPredicate` / `progressPrefPredicate` / 设备本地剔除）、设置同步
+/// 备份（`settingsPrefPredicate` / 设备本地剔除）、设置同步
 /// （`PortableSettingsPolicy`）、同步域的设备本地清单都从这一张表派生，而且只走两个入口：
 /// `kFushiPrefRegistry.has(key, trait)`（逐键判定）与 `kFushiPrefRegistry.select(trait)`
 /// （同一条性质的枚举形态）——两者出自同一份生效策略。新增一个有特殊归属的键：在它所属
@@ -17,12 +17,18 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kKnownPreferenceKeys;
 import 'package:fushi/src/prefs/app_pref_keys.dart';
+import 'package:fushi/src/prefs/device_capability_pref_keys.dart'
+    show kDeviceCapabilityPrefKeyDefs;
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi/src/sync/backup_service.dart'
     show backupContentPrefKeyDefs;
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/adaptive/design_system_preference.dart'
+    show kDesignSystemPrefKeyDefs;
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart'
     show kPageBackdropPrefKeyDefs;
+import 'package:fushi/src/utils/adaptive/page_title_style.dart'
+    show kPageTitlePrefKeyDefs;
 import 'package:fushi/src/web_browser/web_browser_prefs.dart'
     show kWebBrowserPrefKeyDefs;
 
@@ -31,13 +37,19 @@ final PrefKeyRegistry kFushiPrefRegistry = PrefKeyRegistry(
   <PrefKeyDef>[
     ...SyncRepository.prefKeyDefs,
     ...ModuleId.prefKeyDefs,
+    ...kDeviceCapabilityPrefKeyDefs,
     ...kWebBrowserPrefKeyDefs,
     ...kPageBackdropPrefKeyDefs,
+    ...kPageTitlePrefKeyDefs,
+    ...kDesignSystemPrefKeyDefs,
     ...backupContentPrefKeyDefs,
     ...kAppPrefKeyDefs,
+    // 第 3 批搬出偏好表的键族（fushi_core，服务端登记表同样展开）。
+    ...kV183RetiredPrefKeyFamilies,
   ],
   shapeRules: const <PrefShapeRule>[
     PrefKeyRegistry.credentialShapeRule,
+    kDeviceChannelShapeRule,
     kNonPortableSettingShapeRule,
   ],
 );
