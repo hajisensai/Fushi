@@ -323,6 +323,10 @@ add_test(NAME yomitan_redirect_lookup_test
          COMMAND yomitan_redirect_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
+# BUG-6053：键比较规则 mdx_keys.flag 每种格式导入都写，存量补记按来源门控（Yomitan 不推断）。
+add_fushi_test(mdx_key_rules_source_gate_test mdx_key_rules_source_gate_test.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_SRC}")
+
 # --- TODO-892: malformed-DEFLATE / null-decompressor / breadcrumb guards ---
 # zip_malformed_deflate_test includes <libdeflate.h> (to forge a real deflate
 # stream) + "zip/zip.hpp" + the public importer header. fushidicts links

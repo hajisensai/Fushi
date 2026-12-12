@@ -1295,6 +1295,10 @@ struct SimpleDictSink {
   std::string title;  // sanitized
   std::string path;
   std::ofstream blobs;
+  // 这本词典的键比较规则（util/mdx_key_compare.hpp 的 mdx_keys.flag），finish_simple_dict
+  // 在完成标记之前写下。默认「不 strip、按原键」——StarDict / DSL / 词条列表没有键比较
+  // 规则这回事；只有 MDX 导入按头部声明改写它。
+  fushi::mdx_key_compare::rules key_rules;
 };
 
 // Incremental builder for the simple-dictionary (MDX / StarDict / DSL) record
@@ -1807,14 +1811,9 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
           accumulator.emplace(sink->blobs);
           accumulator->reserve(meta.entry_count);
           write_description(sink->path, meta.description);
-          // 记下头部的键比较规则（查询端据此决定要不要忽略标点空白比较键，见
-          // util/mdx_key_compare.hpp）。没声明 StripKey 也写（记「不 strip」），这样缺这个
-          // 文件就只意味着「本功能之前导入的存量词典」，由 ensure_mdx_key_rules 从键序补记。
-          // 写失败不让导入失败：之后同样走补记。
-          if (!fushi::mdx_key_compare::write(sink->path, {.strip_key = meta.strip_key,
-                                                          .case_sensitive = meta.key_case_sensitive})) {
-            FUSHI_LOGW("mdx_keys.flag: write failed, left for ensure_mdx_key_rules");
-          }
+          // 头部声明的键比较规则（查询端据此决定要不要忽略标点空白比较键，见
+          // util/mdx_key_compare.hpp）；finish_simple_dict 在完成标记之前写进 mdx_keys.flag。
+          sink->key_rules = {.strip_key = meta.strip_key, .case_sensitive = meta.key_case_sensitive};
         });
 
     if (!accumulator) {
@@ -2322,6 +2321,11 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     // redirect_glossary.flag：本词典有没有纯重定向 glossary（Lookup 据此决定要不要在
     // 查询期逐条检测）。同样写在 marker 之前；写失败只是读侧照旧检测。
     fushi::redirect_glossary::write_flag(path, result.redirect_glossary_present, blobs_size);
+    // mdx_keys.flag：Yomitan 词条按原键精确匹配（没有 StripKey 这回事），同样写下来，
+    // 让「缺这个文件」只意味着存量词典（finish_simple_dict 处同理）。
+    if (!fushi::mdx_key_compare::write(path, {})) {
+      throw std::runtime_error("could not write mdx_keys.flag");
+    }
 
     // v2 记录 = 格式阶梯（fork 首个版本升级）：kanji 记录带 stats 追加段 + term
     // glossary 可能使用 dict.zstd 训练字典。key.index 索引再升一级到 .fushidicts_3
@@ -2476,6 +2480,12 @@ void finish_simple_dict(SimpleDictSink& sink, SimpleDictRecords&& records_in, co
   sink.blobs.close();
   write_headword_index(path);
 
+  // mdx_keys.flag：每种格式导入都写（MDX 取头部声明，其余「不 strip」），所以「有完成标记、
+  // 没这个文件」只意味着本功能之前导入的存量词典（ensure_mdx_key_rules）。写在 marker
+  // 之前：marker 一落地读侧就会加载。
+  if (!fushi::mdx_key_compare::write(path, sink.key_rules)) {
+    throw std::runtime_error("could not write mdx_keys.flag");
+  }
   write_import_marker(path, key_index, 1);
 }
 

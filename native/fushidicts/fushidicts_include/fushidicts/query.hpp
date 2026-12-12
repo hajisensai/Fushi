@@ -122,8 +122,12 @@ int probe_dict_content(const std::string& dir);
 // 下一次 add_term_dict 装载该目录时生效。
 int ensure_redirect_glossary_flag(const std::string& dir);
 
-// 已导入 MDX 的键比较规则（util/mdx_key_compare.hpp 的 mdx_keys.flag）一次性补记：
-// sidecar 已有就直接返回其 StripKey（1 / 0）；否则从记录顺序推断、写回再返回。
+// 存量词典的键比较规则（util/mdx_key_compare.hpp 的 mdx_keys.flag）一次性补记：
+// sidecar 已有就直接返回其 StripKey（1 / 0）。新导入的词典每种格式都写 sidecar，缺它
+// 只意味着本功能之前导入的存量词典。v2 记录（Yomitan）不可能来自 MDX，直接记「不 strip」；
+// v1 记录（MDX / StarDict / DSL 的 write_simple_dict 产物，或 v1 时代的 Yomitan，磁盘上
+// 分不出来源）从记录顺序推断、写回再返回——键序证明按 MDict strip 形编排的 v1 词典
+// 也按 StripKey 查（BUG-6053）。
 // 推断依据：MDX 的键块按头部声明的比较规则排序，导入按原顺序写出词条记录，所以
 // 「按记录偏移排好的键序」在哪种比较形下逆序对最少，就是哪种规则（见
 // infer_mdx_key_rules）。分不出（键里没有会被 StripKey 删掉的字符）就记「不 strip」，

@@ -1291,6 +1291,16 @@ static fushi::mdx_key_compare::rules infer_mdx_key_rules(const hash::dict_index&
 
 int ensure_mdx_key_rules(const std::string& dir) {
   if (const auto known = fushi::mdx_key_compare::read(dir)) return known->strip_key ? 1 : 0;
+  // 来源门控：MDX 只经 write_simple_dict 落盘，产物一律是 v1 记录（util/dict_marker.hpp）；
+  // v2 记录（Yomitan 导入）不可能来自 MDX，直接记「不 strip」，不拿键序猜——从 StripKey
+  // MDX 按原序转出来的 Yomitan 包键序同样是 strip 形，推断会把它误判成 StripKey。
+  // 读不出记录版本（0）= 不是完整导入的词典，同 index 打不开。
+  const int record_version = fushidicts::dict_marker::record_version(dir);
+  if (record_version == 0) return -1;
+  if (record_version != 1) {
+    fushi::mdx_key_compare::write(dir, {});
+    return 0;
+  }
   hash::dict_index index;
   if (!index.open(dir)) return -1;
   const fushi::mdx_key_compare::rules rules = infer_mdx_key_rules(index);
