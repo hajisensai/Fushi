@@ -44,6 +44,7 @@ on:
       - 'native/fushi_anki_sync/**'
       - '.github/actions/setup-fushi-anki-sync/**'
       - '.github/actions/native-artifact-store/**'
+      - '.github/actions/setup-windows-unzip/**'
       - '.github/actions/native-store-names/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/workflows/native-cache-warm.yml'
@@ -102,7 +103,7 @@ jobs:
           touched() { [ "$all" = true ] || grep -Eq "$1" "$files"; }
           if touched "$infra|$anki|$linux_only"; then linux=true; else linux=false; fi
           if touched "$infra|$anki"; then macos=true; else macos=false; fi
-          if touched "$infra|$anki"; then windows=true; else windows=false; fi
+          if touched "$infra|$anki|^\\.github/actions/setup-windows-unzip/"; then windows=true; else windows=false; fi
           echo "linux=$linux macos=$macos windows=$windows"
           {
             echo "linux=$linux"
@@ -219,7 +220,7 @@ jobs:
       # packages with links under .dart_tool/fushi_patched/ that this creates.
       - name: Patched pub packages + Flutter SDK patches (before pub get)
         id: patches
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         run: bash ci/apply-patches.sh
@@ -361,6 +362,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/setup-windows-unzip
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
       - name: Resolve native artifact store names
         if: ${{ success() }}
         id: native_store

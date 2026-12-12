@@ -660,6 +660,17 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
+      # 此处 checkout 的是指定版本的源码，不能依赖它有新版 workflow 的本地 action。
+      - name: Provide unzip for Windows SDK and artifact extraction
+        if: ${{ success() }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          if ! command -v unzip; then
+            choco install unzip --version=6.0.0.20250209 --yes --no-progress
+          fi
+          unzip -v
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ success() }}
         env:

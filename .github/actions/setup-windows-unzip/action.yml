@@ -1,0 +1,14 @@
+name: Set up Windows unzip
+description: Provide Info-ZIP to Git Bash before Flutter, protoc and native artifact extraction.
+runs:
+  using: composite
+  steps:
+    - name: Provide unzip for Windows SDK and artifact extraction
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+      run: |
+        if ! command -v unzip; then
+          choco install unzip --version=6.0.0.20250209 --yes --no-progress
+        fi
+        unzip -v
