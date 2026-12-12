@@ -689,6 +689,74 @@ try {
     passed++;
   }
 
+  step('17');
+  // 17. 竖排释义（BUG-6045）：writing-mode: vertical-rl 的正文不能按内容高度撑 frame——那会
+  //     自锁成一条矮的横向滚动带（列长 = frame 高度）。要拿到固定阅读高度（≥ 240px），内容在
+  //     frame 里横向滚动；同一页横排释义仍按内容高度（场景 3）。
+  {
+    const vertical = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      '冬の季語。'.repeat(120) + '</div><script>0;</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(vertical)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+        [...document.querySelectorAll('iframe')].some((f) => !f.hasAttribute('data-vertical'));) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const f = document.querySelector('iframe');
+      return { height: f.style.height, vertical: f.hasAttribute('data-vertical'),
+        expected: Math.round(Math.max(240, Math.min(window.innerHeight * 0.6, 640))) };
+    })()`);
+    assert.ok(r.vertical, `vertical body must be reported as vertical (${JSON.stringify(r)})`);
+    assert.equal(r.height, `${r.expected}px`,
+      `vertical frame gets the fixed reading height, not its collapsed content height (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('18');
+  // 18. 无可见内容的记录收起（BUG-6046）：同一 headword 的多条记录里，静态空记录、只有脚本的
+  //     占位记录（脚本跑完也没产出）连同序号收起；脚本稍后才填内容的记录照常显示；只剩一条
+  //     可见时不编号。
+  {
+    const items = [
+      '<div></div>',
+      '<div data-stub="1"><script>0;</script></div>',
+      '<div id="late"></div><script>setTimeout(function(){document.getElementById("late").textContent="late text";},300);</script>',
+      '<p>real text</p>',
+    ];
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const contents = ${JSON.stringify(items)}.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      await ${SETTLE};
+      const lis = () => [...document.querySelectorAll('ol > li')];
+      // 等事件而不是等墙钟：只有脚本的占位记录要等沙箱回报 empty 才收起，稍后填内容的
+      // 记录要等它的脚本跑完才重新显示；两件事都发生了再读（真不发生由整份 harness 的看门狗判红）。
+      // 以前「8 s 内等第三条 + 固定 600 ms 等第二条」在负载高的机器上第二条还没收起就读了。
+      while (lis()[1].style.display !== 'none' ||
+        lis()[2].style.display === 'none') {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return { hidden: lis().map((li) => li.style.display === 'none'), listStyle: document.querySelector('ol').style.listStyle };
+    })()`);
+    assert.deepEqual(r.hidden, [true, true, false, false],
+      `empty and script-only records collapse; late-filled and static records stay (${JSON.stringify(r)})`);
+    assert.equal(r.listStyle, '', `two visible records keep their numbering (${JSON.stringify(r)})`);
+    const single = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const contents = ['<div></div>', '<p>only</p>'].map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+      document.body.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      await ${SETTLE};
+      return { hidden: [...document.querySelectorAll('ol > li')].map((li) => li.style.display === 'none'),
+        listStyle: document.querySelector('ol').style.listStyle };
+    })()`);
+    assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
+      `a single visible record is not numbered (${JSON.stringify(single)})`);
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

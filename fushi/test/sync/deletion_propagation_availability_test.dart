@@ -85,6 +85,20 @@ void main() {
       );
     });
 
+    test('互联总开关关着、旧的 host 开关还开着 + 有已配对对端 → 无通道'
+        '（主机服务不跑，没人来读墓碑；review-interconnect-role-single-source）', () async {
+      await repo.setServerEnabled(true);
+      await db.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: 'peer-1',
+          token: 't',
+          pairedAtMs: 0,
+        ),
+      );
+
+      expect(await hasDeletionPropagationChannel(repo), isFalse);
+    });
+
     test('开了 host 但一个对端都没配对 → 无通道', () async {
       await repo.setInterconnectEnabled(true);
       await repo.setServerEnabled(true);

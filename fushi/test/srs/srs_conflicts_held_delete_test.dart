@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
+import '../helpers/pump_real_until.dart';
 
 Future<T> _io<T>(WidgetTester tester, Future<T> Function() body) async =>
     (await tester.runAsync(body)) as T;
@@ -40,17 +41,14 @@ Future<void> _pumpUntilTrue(
   Future<bool> Function() done, {
   String reason = '',
 }) async {
-  for (int i = 0; i < 200; i++) {
-    if (await _io(tester, done)) {
-      await _settle(tester, rounds: 4);
-      return;
-    }
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-  fail('timed out waiting: $reason');
+  await pumpRealUntilAsync(
+    tester,
+    () => _io(tester, done),
+    what: reason.isEmpty ? 'srs 条件' : reason,
+    realStep: const Duration(milliseconds: 20),
+    pumpStep: const Duration(milliseconds: 50),
+  );
+  await _settle(tester, rounds: 4);
 }
 
 Future<void> _pumpUntil(WidgetTester tester, Finder finder) => _pumpUntilTrue(

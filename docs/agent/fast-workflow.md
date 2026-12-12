@@ -105,7 +105,7 @@ PathAccessException: Deletion failed, path = '…\fushi\build\native_assets\wind
 FLUTTER TEST VERDICT: FAILED - … Tests completed: 0
 ```
 
-来源是**上一轮被超时/被 kill 的测试留下的 `flutter_tester` 子进程没跟着死**——父进程标记 killed 不等于它真死。它一直握着 `build/native_assets/windows/sqlite3.dll`，于是**下一轮在同一个 worktree 里必然零测试执行**，看起来像编译失败。TODO-2755 自校验期间实测撞了两次，两次都是自己上一条命令的残留。
+来源是**上一轮被超时/被 kill 的测试留下的 `flutter_tester` 子进程没跟着死**——父进程标记 killed 不等于它真死。（Windows dist worker 上这一形态已由 `worker_proc.sh` 的 `wp_spawn` 把工作放进 Windows job 对象兜住：工作结束、被杀或持有进程被杀时整个 job 一并结束，不再依赖父子链；2026-12-10 wight-win 三个孤儿 tester 锁 `sqlite3.dll` 六小时、整机被隔离即因此。本机直接跑的测试仍按下面手工处置。）它一直握着 `build/native_assets/windows/sqlite3.dll`，于是**下一轮在同一个 worktree 里必然零测试执行**，看起来像编译失败。TODO-2755 自校验期间实测撞了两次，两次都是自己上一条命令的残留。
 
 定性和处置（🔴 **按 worktree 名过滤，别盲杀所有 `dart` / `flutter_tester`——本机有别的 agent 在跑**）：
 

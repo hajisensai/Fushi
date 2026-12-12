@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:test/test.dart';
 
 /// 架构重构 I4（审计 model-provisioning-duplicated）：单飞、依赖顺序、复核、随行资产、
@@ -148,6 +149,24 @@ void main() {
     await a.finish();
     expect(await watched, isA<ModelAssetIncomplete>());
     expect(m.lastErrorOf('asr:p'), contains('still incomplete'));
+  });
+
+  test('BUG-5995：失败原因带上安装方标注的主机与文件', () async {
+    final ModelAssetManager m = ModelAssetManager();
+    final _Asset a = _Asset('asr:p');
+    final Future<Object?> watched = _outcome(m.ensure(a));
+    await pumpEventQueue();
+    final StateError error = StateError('handshake');
+    tagDownloadFailure(
+      error,
+      DownloadFailureOrigin.fromUrls(<String>[
+        'https://github.com/o/r/releases/download/v1/model.onnx',
+      ], fileName: 'model.onnx'),
+    );
+    a.source!.addError(error);
+    expect(await watched, same(error));
+    expect(m.lastErrorOf('asr:p'), contains('github.com'));
+    expect(m.lastErrorOf('asr:p'), contains('model.onnx'));
   });
 
   test('失败转给监听方、记下原因并释放键；下一次 ensure 重新起并清掉原因', () async {

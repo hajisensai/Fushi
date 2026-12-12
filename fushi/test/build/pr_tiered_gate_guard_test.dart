@@ -383,4 +383,142 @@ void main() {
       );
     });
   });
+
+  // 全量单测的工作单元与本机门分摊（2026-12-09，fushi/tool/test_flow/unit_status.dart）：
+  // 单元状态只写 success、两边按同一张钉住的表分片、gate 只在每个单元同一 digest 全绿时写。
+  group('全量单测的工作单元', () {
+    const String headSha =
+        r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}';
+
+    test('unit-plan 钉表，各分片按它取表；只在全量时跑，进 ci-required', () {
+      final String plan = job('unit-plan');
+      expect(plan, contains('    needs: [plan]'));
+      expect(
+        plan,
+        contains(
+          "if: needs.plan.outputs.full == 'true' && "
+          "needs.plan.outputs.relevant == 'true'",
+        ),
+      );
+      expect(plan, contains('statuses: write'));
+      expect(plan, contains('dart fushi/tool/unit_status_ci.dart pin '));
+      expect(
+        plan,
+        contains(r'PICKED: ${{ needs.plan.outputs.suite_timings }}'),
+      );
+      expect(plan, contains(headSha));
+      final String unit = job('unit-tests');
+      expect(unit, contains('    needs: [plan, host-test-libs, unit-plan]'));
+      // 各片取同一份钉住的表，不各自用 plan 的 pick（本机门可能先钉了另一份）。
+      expect(
+        unit,
+        contains(
+          r'SUITE_TIMINGS: ${{ needs.unit-plan.outputs.suite_timings }}',
+        ),
+      );
+      expect(unit, isNot(contains('needs.plan.outputs.suite_timings')));
+    });
+
+    test('分片：先查单元、绿了跳过；测头提交；跑绿才写 success', () {
+      final String unit = job('unit-tests');
+      // 检出 PR 头提交（status 挂在头提交上，本机门测的也是它），fork 照旧；不留凭据。
+      expect(
+        unit,
+        contains(
+          r'ref: ${{ github.event.pull_request.head.repo.fork != true && '
+          "github.event.pull_request.head.sha || '' }}",
+        ),
+      );
+      expect(unit, contains('persist-credentials: false'));
+      final CiStep check = stepOf(
+        'unit-tests',
+        'Is this unit already green on the commit',
+      );
+      expect(
+        check.script.join('\n'),
+        contains(
+          'tool/unit_status_ci.dart check --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
+        ),
+      );
+      final CiStep run = stepOf(
+        'unit-tests',
+        r'Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})',
+      );
+      expect(run.condition, contains("steps.unit.outputs.run == 'true'"));
+      // 准备步骤在单元已绿时省掉（除非第 0 片还要跑 GPU 测试，由 --setup-anyway 并进 setup）。
+      for (final String step in <String>[
+        'Provide baked-in secret stubs',
+        'Flutter pub get',
+        'Generate i18n',
+      ]) {
+        expect(
+          stepOf('unit-tests', step).condition,
+          contains("steps.unit.outputs.setup == 'true'"),
+          reason: step,
+        );
+      }
+      final CiStep post = stepOf(
+        'unit-tests',
+        'Mark this unit green on the commit',
+      );
+      expect(post.condition, contains("steps.tests.outcome == 'success'"));
+      expect(post.condition, contains('success()'));
+      expect(
+        post.condition,
+        contains('github.event.pull_request.head.repo.fork != true'),
+      );
+      expect(
+        post.script.join('\n'),
+        contains(
+          'tool/unit_status_ci.dart post --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
+        ),
+      );
+      expect(post.script.join('\n'), contains(r'"--digest=$DIGEST"'));
+      // 单元只经 unit_status_ci.dart 写（它只写 success）；workflow 里不手写 unit-tests/ 的 status。
+      expect(
+        RegExp(r'context=unit-tests').hasMatch(mainWorkflow),
+        isFalse,
+        reason: '单元 status 只许经 unit_status_ci.dart 写 success',
+      );
+      // 分片数只在矩阵写一次：--file-shard 分母取 strategy.job-total，units-green 从 workflow
+      // 读矩阵（parseUnitShardCount），不再另写一个总数。
+      expect(
+        job('units-green'),
+        contains(
+          'unit_status_ci.dart gate --workflow=.github/workflows/main.yml',
+        ),
+      );
+      expect(job('units-green'), isNot(contains('--total=')));
+      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
+    });
+
+    test('units-green：按 status 核每个单元同一 digest 全绿，进 ci-required，gate 才能写', () {
+      final String u = job('units-green');
+      // unit-tests 跳过（快门）或红时它也跳过；只在本仓（非 fork）的全量上核。
+      expect(u, contains('    needs: [plan, unit-tests]'));
+      expect(
+        u,
+        contains(
+          r'if: ${{ success() && github.event.pull_request.head.repo.fork != true }}',
+        ),
+      );
+      expect(u, contains('statuses: read'));
+      expect(u, isNot(contains('write')), reason: '只读 token');
+      expect(u, contains(headSha));
+      final CiStep step = stepOf(
+        'units-green',
+        'Every unit of the full suite is green on this commit',
+      );
+      expect(
+        step.script.join('\n'),
+        contains(
+          'dart fushi/tool/unit_status_ci.dart gate '
+          '--workflow=.github/workflows/main.yml',
+        ),
+      );
+      // 它红 -> ci-required 红 -> gate-status 不写 gate。
+      expect(job('ci-required'), contains('units-green'));
+      expect(job('gate-status'), contains('    needs: [ci-required]'));
+    });
+  });
 }

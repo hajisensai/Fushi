@@ -1,7 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi/src/media/media_cover_service.dart';
+import 'package:fushi_engine/media/cover_file_writer.dart'
+    show copyCoverFileAtomically, writeCoverBytesAtomically;
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi/src/mining/galgame_exe_icon.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -29,7 +30,7 @@ import 'package:fushi_core/fushi_core.dart'
 /// （`galgame_*`：仓储/刮削/exe 图标解析）都住这里（见仓库地图「galgame 制卡」），
 /// 且它与同目录的 [extractLargestIconPng]（galgame_exe_icon.dart）、
 /// `galgame_cover_download.dart` 成对耦合——单独迁走会把游戏封面链路劈成两半。
-/// 落盘统一走 [MediaCoverService.applyCoverFile] / [MediaCoverService.applyCoverBytes] 收口。
+/// 落盘统一走 [copyCoverFileAtomically] / [writeCoverBytesAtomically] 收口。
 
 /// 一个待验证的封面候选：路径 + 文件名启发式得分（越大越像封面）。
 class GameCoverCandidate {
@@ -302,7 +303,7 @@ Future<ResolvedGameCover?> autoResolveGameCover({
 /// 把 [sourcePath] 的图片拷成本游戏的封面，返回落盘路径；失败返回 null。
 /// 手动「设置封面」与自动获取共用此入口。
 ///
-/// 写盘走统一收口 [MediaCoverService.applyCoverFile]（原子 `.tmp`+rename +
+/// 写盘走统一收口 [copyCoverFileAtomically]（原子 `.tmp`+rename +
 /// 双键驱逐旧解码缓存——换封面常落同一 `<id>.<ext>` 路径，不驱逐则 UI 重建
 /// 仍显示旧图）。[coverDirectory] 是测试接缝：默认落
 /// [AppPaths.gameCoversDirectory]，测试传临时目录即可断言真实落盘行为，
@@ -318,10 +319,7 @@ Future<String?> saveGameCoverFromFile({
         coverDirectory ?? await AppPaths.gameCoversDirectory();
     await dir.create(recursive: true);
     final String dest = p.join(dir.path, '$gameId$extension');
-    await MediaCoverService.applyCoverFile(
-      source: File(sourcePath),
-      destPath: dest,
-    );
+    await copyCoverFileAtomically(source: File(sourcePath), destPath: dest);
     return dest;
   } catch (_) {
     return null;
@@ -329,7 +327,7 @@ Future<String?> saveGameCoverFromFile({
 }
 
 /// 把内存里的图片字节写成本游戏的封面（exe 图标 / 刮削下载路径用），返回落盘
-/// 路径。写盘同样走统一收口 [MediaCoverService.applyCoverBytes]（原子落地 +
+/// 路径。写盘同样走统一收口 [writeCoverBytesAtomically]（原子落地 +
 /// 双键驱逐）。
 Future<String?> saveGameCoverBytes({
   required String gameId,
@@ -342,7 +340,7 @@ Future<String?> saveGameCoverBytes({
         coverDirectory ?? await AppPaths.gameCoversDirectory();
     await dir.create(recursive: true);
     final String dest = p.join(dir.path, '$gameId$extension');
-    await MediaCoverService.applyCoverBytes(bytes: bytes, destPath: dest);
+    await writeCoverBytesAtomically(bytes: bytes, destPath: dest);
     return dest;
   } catch (_) {
     return null;

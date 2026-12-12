@@ -25,6 +25,7 @@ import 'package:fushi/src/media/video/video_continue_watching.dart'
     show debugVideoMembershipInline;
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
+import 'package:fushi_engine/srs/srs_op_ledger.dart' show SrsOpLedger;
 import 'package:fushi_engine/stats/stat_facts.dart' show debugStatFactsInline;
 
 import 'helpers/fake_audiobook_duration_probe.dart';
@@ -76,6 +77,9 @@ import 'helpers/fake_video_specs_probe.dart';
 /// 14. Makes the shared sentence-audio encoder probe fail at once instead of
 ///    spawning `ffmpeg -encoders` (same FakeAsync 20s-timer race as item 4).
 ///    See [installNoSentenceAudioEncoderProbe].
+/// 15. Clears the process-wide SRS operation ledger before every test, so a
+///    kernel round trip parked in a finished test's FakeAsync zone is not
+///    counted as in flight forever. See [installPerTestSrsOpLedger].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -96,6 +100,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installInlineMediaPathProbe();
   installNoNativeChannelHost();
   installPerTestInterconnectCapabilitiesCache();
+  installPerTestSrsOpLedger();
   installEmptyStorageRoots();
   installReaderEngineAssetsFromDisk();
   await testMain();
@@ -141,6 +146,13 @@ void installReaderEngineAssetsFromDisk() {
 /// 前一条用例的假 host 应答不能被后一条用例当缓存命中。每条用例开始前清空。
 void installPerTestInterconnectCapabilitiesCache() =>
     setUp(resetInterconnectCapabilitiesCache);
+
+/// SRS 重活账本（[SrsOpLedger]）是进程级静态表，页面测试按 [SrsOpLedger.inflightCount] 判断内核往返
+/// 是否都落地（`test/srs/srs_test_support.dart` 的 `srsSettle` 等）。上一条用例收尾时还在路上的内核命令，
+/// 回包的后续停在那条用例已经丢弃的 FakeAsync zone 里，`end` 永远不会跑：不清的话每条用例往账本里漏一笔，
+/// 之后同文件每次等待都看到「有在途操作」、空转到轮数上限（srs_browse_page_test 因此 10 s → 303 s）。
+/// 每条用例开始前清空。
+void installPerTestSrsOpLedger() => setUp(SrsOpLedger.reset);
 
 /// 统计事实面（`loadStatFacts`）在整个 app 测试套件里**在调用方 isolate 里**读库与派生
 /// （BUG-4960 起生产路径是一次性后台 isolate）。

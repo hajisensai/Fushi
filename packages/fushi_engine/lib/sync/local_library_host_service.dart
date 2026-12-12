@@ -364,7 +364,7 @@ abstract class _LibraryHostModule {
 /// | [videos] | 上传落盘根、封面目录、封面抽帧、两个字幕语言偏好 |
 /// | [videoMetadata] | 刮削控制器 |
 /// | [syncState] | —（只用上下文） |
-/// | [progressOnly] | —（只用上下文；书 / 有声书 / 视频三个模块持有它） |
+/// | [progressOnly] | —（只用上下文；书 / 有声书 / 视频 / 漫画四个模块持有它） |
 /// | [profile] | 档案传输的开关 / 导出 / 导入 |
 /// | [onlineItems] | 在线书架参与方 |
 ///
@@ -437,6 +437,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     manga = LocalMangaLibraryHost(
       context: context,
       onlineMangaReader: hostDependencies.onlineMangaReader,
+      progressOnly: progressOnly,
     );
     localAudio = LocalAudioSourceLibraryHost(
       context: context,
@@ -488,8 +489,8 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   /// 宿主可以不给的那几样依赖（[LibraryHostDependencies]）：宿主不开库也能把它交给钩子表。
   final LibraryHostDependencies hostDependencies;
 
-  /// progress-only 记录：host 库里没有的书 / 有声书 / 视频的进度（书 / 有声书 / 视频三个模块的写入路径
-  /// 共用它的「建不建、写记录」判定）。
+  /// progress-only 记录：host 库里没有的书 / 有声书 / 视频的进度与在线源漫画的章状态（书 / 有声书 /
+  /// 视频 / 漫画四个模块的写入路径共用它的「建不建、写记录」判定）。
   late final LocalProgressOnlyHost progressOnly;
 
   /// 词典。
@@ -501,7 +502,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   /// 收下对端推来的 PDF 书；宿主装配没接 PDF 导入器就没有这个模块。
   late final HostSlot<PdfBookImportHost> pdfBooks;
 
-  /// 漫画书架与章级进度。
+  /// 漫画书架与章级进度（含 host 书库里没有的在线源漫画的章状态记录）。
   late final LocalMangaLibraryHost manga;
 
   /// 本地音频库。
@@ -540,6 +541,9 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     mangaChapterProgress: HostProvided<MangaChapterProgressHost>(manga),
     livePositionWrite: HostProvided<LivePositionWriteHost>(livePositions),
     progressOnly: HostProvided<ProgressOnlyHost>(progressOnly),
+    progressOnlyMangaChapters: HostProvided<ProgressOnlyMangaChapterHost>(
+      manga,
+    ),
     pdfBooks: pdfBooks,
     tombstones: HostProvided<DeletionTombstoneHost>(syncState),
     peerPushDeletionGate: HostProvided<PeerPushDeletionGate>(syncState),

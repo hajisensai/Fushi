@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/onboarding/recommended_pack_import.dart'
-    show kRecommendedPackImportMode;
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show BackupImportMode, showBackupImportConfirmDialogForTesting;
@@ -64,16 +62,12 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  test('recommended pack preselects merge', () {
-    expect(kRecommendedPackImportMode, BackupImportMode.merge);
-  });
-
   testWidgets('recommended pack: confirming untouched imports as merge', (
     WidgetTester tester,
   ) async {
     final Future<BackupImportMode?> Function() result = await pumpOpener(
       tester,
-      initialMode: kRecommendedPackImportMode,
+      initialMode: BackupImportMode.merge,
     );
     await tapOk(tester);
     expect(await result(), BackupImportMode.merge);
@@ -95,7 +89,7 @@ void main() {
   ) async {
     final Future<BackupImportMode?> Function() result = await pumpOpener(
       tester,
-      initialMode: kRecommendedPackImportMode,
+      initialMode: BackupImportMode.merge,
     );
     await tester.tap(find.text(t.backup_import_mode_overwrite));
     await tester.pumpAndSettle();
@@ -106,7 +100,7 @@ void main() {
   testWidgets('cancel returns null', (WidgetTester tester) async {
     final Future<BackupImportMode?> Function() result = await pumpOpener(
       tester,
-      initialMode: kRecommendedPackImportMode,
+      initialMode: BackupImportMode.merge,
     );
     await tester.tap(find.text(t.dialog_cancel));
     await tester.pumpAndSettle();

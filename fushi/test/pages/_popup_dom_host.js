@@ -287,6 +287,16 @@ function makeElement(tag, log) {
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k) ? this.attributes[k] : null; },
     hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attributes, k); },
     removeAttribute(k) { delete this.attributes[k]; },
+    // 同 DOM Element.toggleAttribute：给了 force 按它设 / 删，没给就翻转；返回最终是否存在。
+    toggleAttribute(k, force) {
+      const want = force === undefined ? !this.hasAttribute(k) : Boolean(force);
+      if (want) {
+        if (!this.hasAttribute(k)) this.attributes[k] = '';
+      } else {
+        delete this.attributes[k];
+      }
+      return want;
+    },
     // 记下监听器，测试用 dispatch(el, 'click') 真跑交互。
     addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
     removeEventListener(type, fn) {

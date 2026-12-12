@@ -73,6 +73,12 @@ Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
   await srsSettle(tester, minRounds: rounds);
 }
 
+/// 任务条上有运行中的导入时，不定进度条一直在动、帧永远排着：只等内核往返落地，不等帧空闲
+/// （否则每次都空转满 [srsSettle] 的轮数上限）。
+Future<void> _settleWithRunningTask(WidgetTester tester) async {
+  await srsSettle(tester, untilFramesIdle: false);
+}
+
 /// 牌组页的宿主 AppModel：偏好接好（生产里页面只在初始化完成后可达；牌组页读迁移提醒等偏好）。
 Future<Override> _srsAppOverride(WidgetTester tester) async {
   final SrsTestAppModel app = SrsTestAppModel();
@@ -448,7 +454,7 @@ void main() {
         media: SrsMediaStore(tmp),
         file: File('${tmp.path}/Japanese.apkg'),
       );
-      await _settle(tester);
+      await _settleWithRunningTask(tester);
       expect(find.text('Importing Japanese.apkg…'), findsOneWidget);
       expect(find.byType(FushiLinearProgressIndicator), findsOneWidget);
 
@@ -683,7 +689,7 @@ void main() {
         media: SrsMediaStore(tmp),
         file: File('${tmp.path}/Kanji.apkg'),
       );
-      await _settle(tester);
+      await _settleWithRunningTask(tester);
       expect(
         find.byKey(const ValueKey<String>('srs-import-tasks')),
         findsOneWidget,
@@ -727,7 +733,7 @@ void main() {
           media: SrsMediaStore(tmp),
           file: File('${tmp.path}/B.apkg'),
         );
-        await _settle(tester);
+        await _settleWithRunningTask(tester);
         final Finder cancelA = find.byKey(
           ValueKey<String>('srs-import-task-cancel-${a.id}'),
         );
@@ -739,7 +745,7 @@ void main() {
         expect(find.text('Waiting to import B.apkg'), findsOneWidget);
 
         await tester.tap(cancel);
-        await _settle(tester);
+        await _settleWithRunningTask(tester);
         expect(b.status, SrsImportTaskStatus.cancelled);
         expect(find.text('Cancelled import of B.apkg'), findsOneWidget);
         expect(cancel, findsNothing);
@@ -750,7 +756,7 @@ void main() {
 
         // 运行中的 A：点取消 → 正在停止（取消按钮收起），引擎在批间停下 → 已取消。
         await tester.tap(cancelA);
-        await _settle(tester);
+        await _settleWithRunningTask(tester);
         expect(a.stopping, isTrue);
         expect(cancelA, findsNothing);
         expect(

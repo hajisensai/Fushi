@@ -32,6 +32,9 @@ import 'package:fushi/src/sync/interconnect_p2p_app.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/src/sync/sync_error_messages.dart';
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show InterconnectRoles, loadInterconnectRoles;
+import 'package:fushi/src/sync/sync_module_gate.dart' show syncModuleGate;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/remote_debug_service.dart';
 import 'package:fushi_engine/sync/remote_debug/remote_debug_module.dart'
@@ -609,6 +612,11 @@ class FushiSyncServerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    if (_followingHostingRole) {
+      SyncRepository.interconnectEnabledRevision.removeListener(
+        _onInterconnectSwitchChanged,
+      );
+    }
     unawaited(_clientSyncWrites.close());
     unawaited(_clientUploads.close());
     final List<LanDiscoveryService> discoveries = _activeDiscoveries.toList(
@@ -685,11 +693,72 @@ class FushiSyncServerController extends ChangeNotifier {
 
   SyncRepository get _repo => SyncRepository(_database());
 
-  /// Start the host on launch iff the user previously enabled it. Fire-and-
-  /// forget friendly: any bind failure self-disables + is reported via the
-  /// returned outcome (callers at init just log it).
-  Future<FushiServerStartOutcome> startIfEnabled() async {
-    if (!await _repo.isServerEnabled()) return const FushiServerStarted();
+  /// Start the host on launch iff this device holds the hosting role
+  /// ([InterconnectRoles.hosting]: interconnect master switch on AND host switch
+  /// on — a stale `serverEnabled=true` under a switched-off interconnect no
+  /// longer brings the server up, review-interconnect-role-single-source).
+  /// Fire-and-forget friendly: any bind failure is reported via the returned
+  /// outcome (callers at init just log it).
+  ///
+  /// From the first call on, the controller also follows the interconnect master
+  /// switch ([SyncRepository.interconnectEnabledRevision]): switching it off
+  /// stops a running host (the host intent stays persisted, so switching it back
+  /// on resumes hosting), switching it on starts the host if the host switch is
+  /// on. Both sides read the same derived role.
+  Future<FushiServerStartOutcome> startIfEnabled() {
+    _followHostingRole();
+    return _reconcileHostingRole();
+  }
+
+  bool _followingHostingRole = false;
+
+  void _followHostingRole() {
+    if (_followingHostingRole || _disposed) return;
+    _followingHostingRole = true;
+    SyncRepository.interconnectEnabledRevision.addListener(
+      _onInterconnectSwitchChanged,
+    );
+  }
+
+  void _onInterconnectSwitchChanged() {
+    if (_disposed) return;
+    unawaited(_reconcileAfterSwitchChange());
+  }
+
+  /// 只兜业务异常（`on Exception`）：原生库加载失败是 `Error`，不在这里吞掉。
+  Future<void> _reconcileAfterSwitchChange() async {
+    try {
+      final FushiServerStartOutcome outcome = await _reconcileHostingRole();
+      final String? failure = switch (outcome) {
+        FushiServerStarted() => null,
+        FushiServerPortInUse(:final int port) => 'port $port in use',
+        FushiServerStartError(:final String message) => message,
+      };
+      if (failure != null) {
+        ErrorLogService.instance.log(
+          'FushiSyncServerController.followHostingRole',
+          failure,
+          StackTrace.current,
+        );
+      }
+    } on Exception catch (e, s) {
+      ErrorLogService.instance.log(
+        'FushiSyncServerController.followHostingRole',
+        e,
+        s,
+      );
+    }
+  }
+
+  /// 让主机服务的运行状态跟上互联角色：不当主机就停（不改存着的主机开关），当主机就起。
+  /// 同步模块关着时不新拉起（与启动时的模块门一致：会话中途关模块不停已在跑的主机）。
+  Future<FushiServerStartOutcome> _reconcileHostingRole() async {
+    final InterconnectRoles roles = await loadInterconnectRoles(_repo);
+    if (!roles.hosting) {
+      if (isRunning || _starting != null) await stop();
+      return const FushiServerStarted();
+    }
+    if (!syncModuleGate.isOpen) return const FushiServerStarted();
     return start();
   }
 

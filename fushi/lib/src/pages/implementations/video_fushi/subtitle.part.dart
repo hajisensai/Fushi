@@ -5727,7 +5727,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
 
   /// 本机 / host 现成的整集音源（同步判据）：本地视频有文件，或互联远端视频能请 host
   /// 裁整集音轨。自动对轴与波形只认它——在线流那两样只从流里裁要看的那一段
-  /// （[_streamAlignAudioSource]），不为它们拉整集。
+  /// （[_streamAlignAudio]），不为它们拉整集。
   bool get _hasLocalOrHostTimingAudio =>
       _hasLocalOrHostTimingAudioOf(_episodeSlot.current);
 
@@ -5861,22 +5861,27 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 媒体服务器（Emby / Jellyfin / Plex）与在线源的流：对轴音源就是播放中的流本身
   /// （用户反馈 5m4b74SHhv）。判据与制卡同一条：[videoMiningInputUsesPlaybackRelay]
   /// 认可的流，制卡已经能经播放中继 + 防盗链头让 ffmpeg 读它。
-  String? get _streamAlignAudioSource {
-    final String? source = _controller?.miningSource;
-    if (source == null) return null;
-    return videoMiningInputUsesPlaybackRelay(
-          remoteClient: _backend.capability<RemoteVideoClient>(),
-          mediaSource: source,
-        )
-        ? source
-        : null;
+  StreamAlignAudioInput? get _streamAlignAudio {
+    final VideoPlayerController? controller = _controller;
+    if (controller == null) return null;
+    final RemoteVideoClient? client = _backend.capability<RemoteVideoClient>();
+    return resolveStreamAlignAudioInput(
+      miningSource: controller.miningSource,
+      miningAudioSource: controller.miningAudioSource,
+      usesPlaybackRelay: (String source) => videoMiningInputUsesPlaybackRelay(
+        remoteClient: client,
+        mediaSource: source,
+      ),
+      currentAudioStreamIndex: controller.currentAudioStreamIndex,
+      realAudioStreamCount: controller.realAudioStreamCount,
+    );
   }
 
   /// 波形 / 自动对轴有没有音源：本机 / host 现成的整集音源（[_hasLocalOrHostTimingAudio]）
   /// 或可读的流。ASR 转录 / 重定时要整集，在线流为它们把整集拉到本机
   /// （[_canResolveSubtitleTimingAudio]）。
   bool get _canResolveSubtitleAlignAudio =>
-      _hasLocalOrHostTimingAudio || _streamAlignAudioSource != null;
+      _hasLocalOrHostTimingAudio || _streamAlignAudio != null;
 
   /// 本次**自动对轴**的探测上界：整集音源（本地文件 / 互联 host）读
   /// [kSubtitleAutoAlignProbeLimitMs]；只能读流时只拉前 [kStreamSubtitleAlignProbeLimitMs]，
@@ -5890,20 +5895,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
   Future<_SubtitleTimingAudio?> _resolveSubtitleAlignAudio() async {
     if (_hasLocalOrHostTimingAudio) return _resolveSubtitleTimingAudio();
     final VideoPlayerController? controller = _controller;
-    final String? source = _streamAlignAudioSource;
+    final StreamAlignAudioInput? input = _streamAlignAudio;
     final int durationMs = controller?.durationMs ?? 0;
-    if (controller == null || source == null || durationMs <= 0) return null;
-    final int? audioStreamIndex = controller.currentAudioStreamIndex;
-    final String key = 'stream|$source|${audioStreamIndex ?? '-'}';
+    if (controller == null || input == null || durationMs <= 0) return null;
+    final String key = input.cacheKey;
     final Future<String?> fetch = _remoteTimingAudioFetches.putIfAbsent(
       key,
       () => _fetchStreamAlignAudio(
         controller,
-        source,
+        input,
         startMs: 0,
         endMs: math.min(durationMs, _subtitleAlignProbeLimitMs),
-        audioStreamIndex: audioStreamIndex,
-        audioStreamCount: controller.realAudioStreamCount,
       ),
     );
     final String? path = await fetch;
@@ -5921,11 +5923,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 加载遮罩，且 OSD 会被对轴弹窗盖住）。
   Future<String?> _fetchStreamAlignAudio(
     VideoPlayerController controller,
-    String source, {
+    StreamAlignAudioInput input, {
     required int startMs,
     required int endMs,
-    required int? audioStreamIndex,
-    required int audioStreamCount,
     bool announce = true,
   }) async {
     if (announce && mounted) {
@@ -5937,8 +5937,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     final Map<String, String> headers = _streamHttpHeaderFields;
     final ({String url, Future<void> ready}) relayed = relayFfmpegRemoteInput(
-      source,
-      isHls: controller.isHlsStream(),
+      input.source,
+      // 外挂音轨播放器不单独报容器（常是伪装成图片的 HLS），交给登记时按正文判。
+      isHls: input.audioOnly ? null : controller.isHlsStream(),
       headers: headers,
     );
     await relayed.ready;
@@ -5954,8 +5955,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
         dir.path,
         'stream_${DateTime.now().microsecondsSinceEpoch}.aac',
       ),
-      audioStreamIndex: audioStreamIndex,
-      audioStreamCount: audioStreamCount,
+      audioStreamIndex: input.audioStreamIndex,
+      audioStreamCount: input.audioStreamCount,
       httpHeaders: headers,
       // 读流至多与实时播放一样慢；再留两分钟连接 / 收尾余量。
       timeout: Duration(milliseconds: endMs - startMs + 120000),
@@ -6137,19 +6138,17 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
       );
     }
-    final String? source = _streamAlignAudioSource;
-    if (source == null) return const <double>[];
+    final StreamAlignAudioInput? input = _streamAlignAudio;
+    if (input == null) return const <double>[];
     return _subtitleWaveformCache.resolve(
-      'stream|$source|$audioStreamIndex',
+      input.cacheKey,
       startMs,
       endMs,
       () => _extractStreamWaveformSegment(
         controller,
-        source,
+        input,
         startMs: startMs,
         endMs: endMs,
-        audioStreamIndex: audioStreamIndex,
-        audioStreamCount: controller.realAudioStreamCount,
       ),
     );
   }
@@ -6157,19 +6156,15 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 流音源的一段波形：只从流里裁出 `[startMs, endMs)` 的音频到临时文件，抽完包络即删。
   Future<List<double>> _extractStreamWaveformSegment(
     VideoPlayerController controller,
-    String source, {
+    StreamAlignAudioInput input, {
     required int startMs,
     required int endMs,
-    required int? audioStreamIndex,
-    required int audioStreamCount,
   }) async {
     final String? path = await _fetchStreamAlignAudio(
       controller,
-      source,
+      input,
       startMs: startMs,
       endMs: endMs,
-      audioStreamIndex: audioStreamIndex,
-      audioStreamCount: audioStreamCount,
       announce: false,
     );
     if (path == null) return const <double>[];

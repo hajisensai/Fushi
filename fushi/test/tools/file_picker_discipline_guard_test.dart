@@ -187,7 +187,7 @@ List<SourceFile> _scannedDartFiles() => dartSourcesUnder('lib');
 Set<String> _filesContaining(String literal) {
   final Set<String> hits = <String>{};
   for (final SourceFile e in _scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(e.text);
+    final String code = e.maskedScriptLines;
     if (code.contains(literal)) hits.add(e.path);
   }
   return hits;
@@ -197,7 +197,7 @@ Set<String> _filesCalling(String member) {
   final RegExp call = RegExp(r'\.\s*' + member + r'\s*\(');
   final Set<String> hits = <String>{};
   for (final SourceFile e in _scannedDartFiles()) {
-    final String code = maskCommentsAndScriptLines(e.text);
+    final String code = e.maskedScriptLines;
     if (call.hasMatch(code)) hits.add(e.path);
   }
   return hits;

@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
@@ -52,10 +51,6 @@ SettingsDestination _torrentPage(
 /// one reusable page, shared with the download center's settings component.
 SettingsDestination buildDownloadsDestination() => SettingsDestination(
   id: SettingsDestinationId.downloads,
-  visible: (SettingsContext context) => isSettingsDestinationVisible(
-    SettingsDestinationId.downloads,
-    context.appModel.moduleVisibility,
-  ),
   title: t.nav_downloads,
   summary: t.settings_downloads_summary,
   icon: FushiIcons.download,

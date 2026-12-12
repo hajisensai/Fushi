@@ -313,13 +313,17 @@ Future<void> _writeDownloadedChapter(
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
-  for (int i = 0; i < 60; i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-    await tester.pump();
-    if (finder.evaluate().isNotEmpty) return;
-  }
-}
+/// 每轮还推 50ms fake 时钟：横幅等控件由 fake zone 里的计时器 / 动画推出来，只 `pump()`
+/// 不推时钟就永远等不到（旧写法靠 3 秒上限静默收场、再由 [_settle] 推出来）。
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
+  () async {
+    if (finder.evaluate().isNotEmpty) return true;
+    await tester.pump(const Duration(milliseconds: 50));
+    return finder.evaluate().isNotEmpty;
+  },
+  what: 'finder 出现',
+  interval: const Duration(milliseconds: 20),
+);
 
 /// 等异步回调落地 + 推进动画时钟（弹出菜单的开合动画不推 duration 不会结束）。
 Future<void> _settle(WidgetTester tester) async {

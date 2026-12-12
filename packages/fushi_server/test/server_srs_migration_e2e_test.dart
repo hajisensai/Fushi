@@ -20,6 +20,7 @@ import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
 import 'support/shelf_admin_invoke.dart';
+import 'support/poll_until.dart';
 
 /// 夹具里有笔记与复习的 profile（native 测试常量 `P`）。
 const String kMain = '0193a1b2-0000-7000-8000-00000000beef';
@@ -85,10 +86,11 @@ void main() {
 
     await srs.start();
     // 迁移在后台跑：start 已返回，等结论。
-    for (int i = 0; i < 1500 && srs.migrationRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    expect(srs.migrationRunning, isFalse);
+    await pollUntil(
+      () => !srs.migrationRunning,
+      reason: '后台迁移跑完',
+      interval: const Duration(milliseconds: 20),
+    );
     await srs.applyConfig();
     final ServerSrsGeneration gen = srs.generation;
     expect(gen.state, ServerSrsGenState.ready, reason: '${gen.toJson()}');
@@ -168,10 +170,11 @@ void main() {
   // retained，服务端经 AdminSrsCtl 挂在 /api/admin/srs/retained[/delete]）。真迁移出来的封存副本走一遍。
   test('迁移后的保留副本：admin 路由看得到；不确认 400 不动文件；确认后换成墓碑，新代库照常可用', () async {
     await srs.start();
-    for (int i = 0; i < 1500 && srs.migrationRunning; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    expect(srs.migrationRunning, isFalse);
+    await pollUntil(
+      () => !srs.migrationRunning,
+      reason: '后台迁移跑完',
+      interval: const Duration(milliseconds: 20),
+    );
     await srs.applyConfig();
     expect(srs.generation.state, ServerSrsGenState.ready);
     final AdminSrsCtl ctl = AdminSrsCtl(() => srs);

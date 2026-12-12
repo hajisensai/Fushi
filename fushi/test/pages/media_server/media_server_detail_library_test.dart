@@ -18,6 +18,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:path/path.dart' as p;
 
 import 'fake_media_server_browser.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 媒体服务器详情页（2026-10-23）：选集用与本地系列详情同一张宽集卡；「加入 /
 /// 移出媒体库」落真库并翻转按钮。
@@ -67,13 +68,13 @@ void main() {
   });
 
   Future<void> settleUntil(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 100; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (i >= 4 && done()) return;
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: '媒体库详情条件',
+      realStep: const Duration(milliseconds: 20),
+      minRounds: 5,
+    );
   }
 
   Finder addButton() =>

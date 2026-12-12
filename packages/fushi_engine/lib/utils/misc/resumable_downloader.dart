@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/sync/repr_digest.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:meta/meta.dart';
 
 typedef ResumableDownloadOpen =
@@ -218,8 +219,20 @@ class ResumableDownloader {
   final bool verifyResponseIntegrity;
 
   Future<File> download() async {
-    final int resumeOffset = await _currentPartLength();
-    return _run(resumeOffset: resumeOffset, restarted: false);
+    try {
+      final int resumeOffset = await _currentPartLength();
+      return await _run(resumeOffset: resumeOffset, restarted: false);
+    } on Object catch (error, stack) {
+      // BUG-5995：握手 / 连接 / 超时异常的文本不含请求地址。原异常类型不变（调用方
+      // 按类型分类重试），来源挂在它身上，展示点用 [describeDownloadFailure] 读。
+      tagDownloadFailure(
+        error,
+        DownloadFailureOrigin.fromUrls(<String>[
+          url,
+        ], fileName: destination.uri.pathSegments.lastOrNull),
+      );
+      Error.throwWithStackTrace(error, stack);
+    }
   }
 
   Future<int> _currentPartLength() async {

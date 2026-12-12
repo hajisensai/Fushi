@@ -108,6 +108,8 @@ void main() {
     'packages/fushi_srs/lib/src/history_kernel.dart:_none': 'i64 的「无」哨兵',
     'packages/fushi_srs/lib/src/register_kernel.dart:_none': 'i64 的「无」哨兵',
     'packages/fushi_engine/lib/srs/srs_browse.dart:none': 'i64 的「无」哨兵',
+    'packages/fushi_engine/lib/srs/apkg/srs_revlog_dataset.dart:_int32Min':
+        'protobuf int32 字段的值域下界（.revlog 编码钳值）',
     'packages/fushi_engine/lib/srs/srs_projections.dart:_none': 'i64 的「无」哨兵',
     'packages/fushi_engine/lib/srs/srs_remote_store.dart:kSrsRemoteDeviceOffsetMinMin':
         '时区偏移下限（分钟）',

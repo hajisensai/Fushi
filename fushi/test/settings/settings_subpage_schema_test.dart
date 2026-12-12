@@ -14,6 +14,7 @@ import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 
 /// C0（同步/互联 UI 排版重组的框架前置）：
@@ -26,11 +27,12 @@ void main() {
 
   Future<void> pumpContext(WidgetTester tester, {Widget? child}) async {
     refreshes = 0;
+    // 整页显隐（SettingsDestination.isVisible）按模块归属读 moduleVisibility，需要已装载的偏好。
+    final _TestAppModel app = _TestAppModel();
+    await wireMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: <Override>[
-          appProvider.overrideWith((Ref ref) => _TestAppModel()),
-        ],
+        overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
         child: MaterialApp(
           home: Scaffold(
             body: Consumer(

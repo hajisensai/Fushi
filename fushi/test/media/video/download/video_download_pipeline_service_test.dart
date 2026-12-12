@@ -55,6 +55,7 @@ import 'package:path/path.dart' as p;
 
 import '../bluray_fixture.dart';
 import '../../../../../packages/fushi_engine/test/support/pipeline_test_hooks.dart';
+import '../../../helpers/real_until.dart';
 
 const String _torrentHash = '0123456789abcdef0123456789abcdef01234567';
 
@@ -190,6 +191,7 @@ void main() {
       final String jobId = await environment.service.enqueue(
         environment.enqueueRequest(),
       );
+      // 屏障：任务到 download 阶段之前检查点回调已经跑过。
       await _waitForJob(
         environment.database,
         jobId,
@@ -811,6 +813,7 @@ void main() {
     );
 
     environment.service.wake();
+    // 屏障：任务完成之前字幕写盘这一步已经走过。
     await _waitForJob(
       environment.database,
       jobId,
@@ -999,6 +1002,7 @@ void main() {
       environment.service.wake();
       // P1 契约：anilist 身份不是 MAL/TMDB 规范身份 → import 后直接完成（进视频页
       // 待确认队列），不再被强制刮到 needsAttention。
+      // 屏障：任务完成之前移动存储的调用已经发生。
       await _waitForJob(
         environment.database,
         jobId,
@@ -4866,6 +4870,7 @@ void main() {
       );
 
       service.wake();
+      // 屏障：任务回到 download 且没人认领时，前一轮的副作用都已落地。
       await _waitForJob(
         database,
         jobId,
@@ -7171,14 +7176,19 @@ Future<VideoDownloadJobRow> _waitForJob(
   String jobId,
   bool Function(VideoDownloadJobRow row) predicate,
 ) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 3));
-  while (DateTime.now().isBefore(deadline)) {
-    final VideoDownloadJobRow? row = await database.getVideoDownloadJob(jobId);
-    if (row != null && predicate(row)) return row;
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  final VideoDownloadJobRow? last = await database.getVideoDownloadJob(jobId);
-  throw TimeoutException('job $jobId did not reach expected state: $last');
+  VideoDownloadJobRow? found;
+  await untilRealAsync(
+    () async {
+      final VideoDownloadJobRow? row = await database.getVideoDownloadJob(
+        jobId,
+      );
+      if (row != null && predicate(row)) found = row;
+      return found != null;
+    },
+    what: 'job $jobId 到达预期状态',
+    interval: const Duration(milliseconds: 10),
+  );
+  return found!;
 }
 
 class _PipelineEnvironment {

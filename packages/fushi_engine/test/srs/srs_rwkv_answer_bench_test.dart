@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 
 import 'support/srs_bulk_fixture.dart';
 import 'support/srs_raw_sql.dart';
+import 'support/srs_rwkv_wait.dart';
 
 String _weights() {
   Directory dir = Directory.current.absolute;
@@ -27,14 +28,8 @@ String _weights() {
   throw StateError('weights missing: run native/fushi_rwkv/fetch_model.*');
 }
 
-Future<void> _settled(SrsRwkvService s) async {
-  while (s.status.phase != SrsRwkvPhase.ready) {
-    if (s.status.phase == SrsRwkvPhase.failed) {
-      fail('RWKV failed: ${s.status.error}');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-}
+Future<void> _settled(SrsRwkvService s) =>
+    srsRwkvAwaitPhase(s, SrsRwkvPhase.ready);
 
 void main() {
   final int? notes = int.tryParse(

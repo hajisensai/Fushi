@@ -31,6 +31,7 @@ List<SubtitleBackfillTarget> scrapedSubtitleTargets({
   required VideoMetadataWork metadata,
   required bool Function(String bookUid) hasExistingSubtitle,
   String? explicitLanguage,
+  Map<String, (int, int)> episodeOverrides = const <String, (int, int)>{},
 }) {
   if (members.isEmpty) return const <SubtitleBackfillTarget>[];
   final bool single = members.length == 1;
@@ -40,13 +41,16 @@ List<SubtitleBackfillTarget> scrapedSubtitleTargets({
     final VideoNameInfo parsed = parseVideoFilename(
       p.basename(storedPathNamingText(book.videoPath)),
     );
+    final (int, int)? override = episodeOverrides[book.bookUid];
     // 单文件电影没有集号：「Doraemon Movie 25」里的 25 是系列序号，当成 S01E25 发给
     // 字幕源只会被按集过滤掉。
     final int? episode = single && metadata.kind == VideoMetadataMediaKind.movie
         ? null
-        : parsed.episode;
+        : (override?.$2 ?? parsed.episode);
     if (episode == null && !single) continue;
-    final int? season = episode == null ? null : (parsed.season ?? 1);
+    final int? season = episode == null
+        ? null
+        : (override?.$1 ?? parsed.season ?? 1);
     out.add(
       SubtitleBackfillTarget(
         bookUid: book.bookUid,

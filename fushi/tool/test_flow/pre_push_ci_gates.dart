@@ -348,6 +348,14 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'merge-approved label) from the live pull request; locally '
       'tool/local_gate.dart --pr applies the same rule before it runs '
       'anything',
+  'main.yml/unit-plan':
+      'pins the timing table the work units of the full suite are partitioned by '
+      '(commit status unit-tests/table); it checks nothing, and '
+      'tool/local_gate.dart pins / adopts the same status',
+  'main.yml/units-green':
+      'reads the unit-tests/<i>-of-<n> statuses: every work '
+      'unit of the full suite green for one partition digest; locally '
+      'tool/local_gate.dart judges the same before it sets gate',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',

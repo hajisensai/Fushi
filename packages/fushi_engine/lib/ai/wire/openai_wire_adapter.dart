@@ -228,6 +228,14 @@ class OpenAiWireAdapter implements AiWireAdapter {
   @override
   Uri modelsUri(Uri baseUrl, String key) => resolveAiUri(baseUrl, 'models');
 
+  /// 内容审核把输出截掉（Azure / OpenAI 都用这个原文）。
+  @override
+  Set<String> get refusalStopReasons => const <String>{'content_filter'};
+
+  /// Chat Completions 的推理在服务端，不需要回放任何块。
+  @override
+  AiProviderContent? parseReplayContent(Map<Object?, Object?> body) => null;
+
   /// - OpenAI 官方 host 上按模型名判（见 [_kOpenAiNonReasoningModelPrefixes]）；
   ///   微调模型 `ft:<基座>:…` 按基座判；
   /// - 其余兼容端点 Fushi 无从得知，信用户显式的选择 → true（不收时服务端的 400 会被

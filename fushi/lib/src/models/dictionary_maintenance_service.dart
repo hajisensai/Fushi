@@ -77,6 +77,9 @@ class DictionaryMaintenanceService {
   /// 本进程是否已经跑过一轮 [_migrateDictionaryRedirectFlags]。
   bool _redirectFlagsMigrated = false;
 
+  /// 本进程是否已经跑过一轮 [_ensureHeadwordIndexes]。
+  bool _headwordIndexesEnsured = false;
+
   /// 本进程是否已经跑过启动期那一轮 [_upgradeDictionaryFormats]。
   bool _dictFormatUpgradeStarted = false;
 
@@ -87,8 +90,9 @@ class DictionaryMaintenanceService {
   final ValueNotifier<int> dictFormatUpgradePending = ValueNotifier<int>(0);
 
   /// 启动期（首帧之后）的词典维护：先检查存量词典的磁盘格式（有待升级的问用户），再
-  /// 补写 redirect 标记。串行：两者都逐本读词典，并发只会互相抢 IO；升级在前，补写
-  /// 标记时读到的就是升级后的记录文件。只挂在主进程 init 路径上（查词弹窗进程不跑）。
+  /// 补写 redirect 标记，最后补建翻阅键表。串行：三者都逐本读词典，并发只会互相抢
+  /// IO；升级在前，后两步读到的就是升级后的记录文件。只挂在主进程 init 路径上（查词
+  /// 弹窗进程不跑）。
   Future<void> runStartupMaintenance() async {
     await WidgetsBinding.instance.endOfFrame;
     if (!_dictFormatUpgradeStarted) {
@@ -96,6 +100,7 @@ class DictionaryMaintenanceService {
       await _upgradeDictionaryFormats(fromUser: false);
     }
     await _migrateDictionaryRedirectFlags();
+    await _ensureHeadwordIndexes();
   }
 
   /// 词典页「升级」按钮：用户点按钮本身就是同意，不再弹确认框。
@@ -212,6 +217,44 @@ class DictionaryMaintenanceService {
       }
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('AppModel.redirectFlagMigration', e, stack);
+    }
+  }
+
+  /// 给存量释义词典补建翻阅键表 `headwords.index`（[FushiDicts.ensureHeadwordIndexes]，
+  /// spec 2026-12-10-mdx-browse-mode §4.4）。
+  ///
+  /// 新导入的词典由导入端顺手写好，这里只补 batch 1 之前导入的 / 键表失效的。逐本在
+  /// 后台维护 isolate 里建（大辞林约 10 s），不占引擎 isolate、不挡查词；建好后下一次
+  /// 翻阅调用直接可用，不重载引擎。已是最新的原生侧只核对头部就返回，非简单词典
+  /// （Yomitan 等）看第一条记录就报不支持，第二次启动起基本零成本。串行化与推迟规则同
+  /// [_migrateDictionaryRedirectFlags]；本轮推迟的下次启动再补。失败只记日志——翻阅页
+  /// 对没建好的词典显示「索引未就绪」，查词不受影响。
+  Future<void> _ensureHeadwordIndexes() async {
+    if (_headwordIndexesEnsured) return;
+    _headwordIndexesEnsured = true;
+    try {
+      final List<String> dirs = <String>[
+        for (final Dictionary d in _dictRepo.dictionaries)
+          if (d.type == DictionaryType.term)
+            path.join(_resourceDirectory.path, d.name),
+      ];
+      if (dirs.isEmpty) return;
+      final HeadwordIndexReport report = await FushiDicts.ensureHeadwordIndexes(
+        dirs,
+      );
+      final List<String> failed = <String>[
+        for (final String dir in report.failed)
+          // 建索引途中被删掉的目录失败是正常的，不记。
+          if (await Directory(dir).exists()) path.basename(dir),
+      ];
+      if (failed.isNotEmpty) {
+        ErrorLogService.instance.log(
+          'AppModel.headwordIndex',
+          'headwords.index 补建失败: ${failed.join(', ')}',
+        );
+      }
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('AppModel.headwordIndex', e, stack);
     }
   }
 

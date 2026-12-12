@@ -4,6 +4,8 @@
 // 两层根因各钉一处：
 // 1. 开关是设备角色，登记成设备本地（不同步、不随 Profile、备份导入不覆盖）；
 // 2. 开关显隐与制卡是否真的转发读同一个判据（[mineToServerApplies]），看不见的开关不起作用。
+//    判据就是互联 client 角色（interconnect_role.dart；主机与 client 可并存，拍板台
+//    review-interconnect-role-single-source 选 B）：一台只当主机、没配过别的 host 的电脑不转发。
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -15,42 +17,6 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 void main() {
-  group('mineToServerAppliesFor', () {
-    test(
-      'only a visible, enabled, non-hosting interconnect client applies',
-      () {
-        for (final bool visible in <bool>[false, true]) {
-          for (final bool enabled in <bool>[false, true]) {
-            for (final bool server in <bool>[false, true]) {
-              final bool expected = visible && enabled && !server;
-              expect(
-                mineToServerAppliesFor(
-                  interconnectModuleVisible: visible,
-                  interconnectEnabled: enabled,
-                  serverEnabled: server,
-                ),
-                expected,
-                reason: 'visible=$visible enabled=$enabled server=$server',
-              );
-            }
-          }
-        }
-      },
-    );
-
-    test('a stale host flag with interconnect off does not count as hosting, '
-        'but interconnect off still does not apply', () {
-      expect(
-        mineToServerAppliesFor(
-          interconnectModuleVisible: true,
-          interconnectEnabled: false,
-          serverEnabled: true,
-        ),
-        isFalse,
-      );
-    });
-  });
-
   group('mineToServerForwards on a real preference cache', () {
     late FushiDatabase db;
     late PreferencesRepository prefs;
@@ -71,20 +37,44 @@ void main() {
 
     tearDown(() => db.close());
 
-    test('#4911: the interconnect host ignores a stale switch', () async {
-      await sync.setInterconnectEnabled(true);
-      await sync.setServerEnabled(true);
-      expect(prefs.mineToServerSwitch, isTrue);
-      expect(mineToServerApplies(withSync, prefs), isFalse);
-      expect(mineToServerForwards(withSync, prefs), isFalse);
-    });
+    Future<void> pairHost() => sync.setFushiClientUrls(<FushiClientUrl>[
+      FushiClientUrl(url: 'https://192.168.1.7:8443'),
+    ]);
+
+    test(
+      '#4911: a host with no paired host of its own ignores a stale switch',
+      () async {
+        await sync.setInterconnectEnabled(true);
+        await sync.setServerEnabled(true);
+        expect(prefs.mineToServerSwitch, isTrue);
+        expect(mineToServerApplies(withSync, prefs), isFalse);
+        expect(mineToServerForwards(withSync, prefs), isFalse);
+      },
+    );
 
     test('a paired client with the switch on forwards', () async {
       await sync.setInterconnectEnabled(true);
+      await pairHost();
       expect(mineToServerForwards(withSync, prefs), isTrue);
     });
 
+    test(
+      'a host that is also paired to another host forwards (roles coexist)',
+      () async {
+        await sync.setInterconnectEnabled(true);
+        await sync.setServerEnabled(true);
+        await pairHost();
+        expect(mineToServerForwards(withSync, prefs), isTrue);
+      },
+    );
+
+    test('interconnect on but no paired host: nowhere to forward', () async {
+      await sync.setInterconnectEnabled(true);
+      expect(mineToServerApplies(withSync, prefs), isFalse);
+    });
+
     test('interconnect off or the sync module hidden: no forwarding', () async {
+      await pairHost();
       expect(mineToServerForwards(withSync, prefs), isFalse);
       await sync.setInterconnectEnabled(true);
       expect(mineToServerForwards(withoutSync, prefs), isFalse);
@@ -92,6 +82,7 @@ void main() {
 
     test('switch off never forwards', () async {
       await sync.setInterconnectEnabled(true);
+      await pairHost();
       await prefs.setMineToServer(false);
       expect(mineToServerForwards(withSync, prefs), isFalse);
     });
@@ -101,19 +92,21 @@ void main() {
       final List<String> changed = <String>[];
       for (final String key in <String>[
         SyncRepository.interconnectEnabledPrefKey,
-        SyncRepository.serverEnabledPrefKey,
+        SyncRepository.fushiClientUrlsPrefKey,
       ]) {
         prefs.core.addKeyListener(key, () => changed.add(key));
       }
       await sync.setInterconnectEnabled(true);
+      expect(mineToServerForwards(withSync, prefs), isFalse);
+      await pairHost();
       expect(mineToServerForwards(withSync, prefs), isTrue);
-      await sync.setServerEnabled(true);
+      await sync.setInterconnectEnabled(false);
       expect(mineToServerForwards(withSync, prefs), isFalse);
       expect(
         changed,
         containsAll(<String>[
           SyncRepository.interconnectEnabledPrefKey,
-          SyncRepository.serverEnabledPrefKey,
+          SyncRepository.fushiClientUrlsPrefKey,
         ]),
       );
     });

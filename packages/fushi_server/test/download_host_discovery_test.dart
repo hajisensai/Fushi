@@ -29,6 +29,7 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'minimal_pdf.dart';
+import 'support/poll_until.dart';
 
 /// 服务端代下载的非视频域：能力位 `kinds` 与真实能执行的一致；小说从入队、
 /// 「下载」（假后端报完成、文件就在磁盘上）到落进服务端书库一条龙；接不了的
@@ -112,15 +113,16 @@ void main() {
     String jobId,
     bool Function(VideoDownloadJobRow row) done,
   ) async {
-    final DateTime deadline = DateTime.now().add(const Duration(seconds: 20));
-    while (DateTime.now().isBefore(deadline)) {
-      final VideoDownloadJobRow? row = await db.getVideoDownloadJob(jobId);
-      if (row != null && done(row)) return row;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    throw TimeoutException(
-      'job $jobId stuck: ${await db.getVideoDownloadJob(jobId)}',
+    VideoDownloadJobRow? row;
+    await pollUntil(
+      () async {
+        row = await db.getVideoDownloadJob(jobId);
+        return row != null && done(row!);
+      },
+      reason: 'job $jobId 到位',
+      interval: const Duration(milliseconds: 20),
     );
+    return row!;
   }
 
   bool settled(VideoDownloadJobRow row) =>

@@ -21,6 +21,7 @@ import 'background_borrow.dart';
 import 'dictionary_buckets.dart'
     show DictionaryType, decodeDictTypeFromBlobHeader;
 import 'engine_load_spec.dart';
+import 'headword_models.dart';
 import 'lookup_scheduler.dart';
 import 'ruby_spans.dart';
 // 变形表资源的读法按宿主分：Flutter app 走 rootBundle（`dart.library.ui` 分支），
@@ -35,11 +36,13 @@ export '../ffi/fushidicts_ffi_bindings.dart'
 export 'fushidicts_models.dart';
 export 'background_borrow.dart' show BackgroundBorrowLedger;
 export 'engine_load_spec.dart';
+export 'headword_models.dart';
 export 'lookup_scheduler.dart' show LookupJobScheduler;
 export 'ruby_spans.dart';
 
 part 'background_lookup.dart';
 part 'engine_isolate.dart';
+part 'headword_engine.dart';
 
 // ── conversion helpers ──────────────────────────────────────────────
 
@@ -692,6 +695,158 @@ abstract final class FushiDicts {
       _CmdMaintain(_Maintenance.metaType, dir),
     );
     return out is ({DictionaryType? type}) ? out : null;
+  }
+
+  // ── 词典翻阅（spec docs/specs/2026-12-10-mdx-browse-mode.md §5.2） ─────────
+  //
+  // 读内容的都是引擎 isolate 的内容命令（先装完待装集合）；Dart 不持键表镜像，列表按
+  // 窗口取。[hiddenKeyPrefixes]：翻阅里隐藏的键（原始键的字节前缀，区分大小写，按词典
+  // 配置；spec 待决 D17）——检索 / 窗口 / 分段 / 付録都排除，[headwordRecords] 与查词不
+  // 受影响。只是查询参数，不改索引、不触发重建；同一份配置在原生侧按（词典, 前缀表）缓存。
+
+  /// 按 [dictionaries] 的顺序逐本检索键表（前方 / 完全一致；后方 / 部分一致属第 3 批，
+  /// 现在返回空），每本一组，每组最多 [rowsPerDictionary] 行。只含索引就绪且有命中的
+  /// 词典——要提示「正在建立索引」另调 [headwordStates]。
+  ///
+  /// [channel]（见 [HeadwordSearchChannel]）：给了就是「同通道新请求取代旧请求」——发出
+  /// 前在本 isolate 直接作废该通道上此前的检索（含正在引擎里跑的那次，它提前结束并以
+  /// [HeadwordSearchResult.superseded] 返回）。[hiddenKeyPrefixes]：词典名 → 隐藏前缀。
+  static Future<HeadwordSearchResult> headwordSearch(
+    String query, {
+    required List<String> dictionaries,
+    HeadwordMatch match = HeadwordMatch.prefix,
+    int rowsPerDictionary = 50,
+    Map<String, List<String>> hiddenKeyPrefixes =
+        const <String, List<String>>{},
+    int? channel,
+  }) async {
+    final int ticket = channel == null ? 0 : headwordCancel(channel);
+    final bool anyHidden = dictionaries.any(
+      (String d) => (hiddenKeyPrefixes[d] ?? const <String>[]).isNotEmpty,
+    );
+    return _content<HeadwordSearchResult>(
+      _CmdHeadwordSearch(
+        query: query,
+        match: match.code,
+        dictionaries: List<String>.of(dictionaries),
+        hidden: anyHidden
+            ? <List<String>>[
+                for (final String d in dictionaries)
+                  List<String>.of(hiddenKeyPrefixes[d] ?? const <String>[]),
+              ]
+            : const <List<String>>[],
+        rowsPerDictionary: rowsPerDictionary < 0 ? 0 : rowsPerDictionary,
+        channel: channel ?? -1,
+        ticket: ticket,
+      ),
+    );
+  }
+
+  /// 作废 [channel] 上此前发出的全部检索（正在跑的那次提前结束），返回下一次检索的
+  /// 票据。原生侧进程全局、不需要句柄，所以在调用方 isolate 上同步执行——经引擎
+  /// isolate 转发的话，它只能排在要取消的那次检索之后。离开翻阅页等「不再要结果」时
+  /// 也可直接调。随包库缺这个导出时抛 [NativeLibraryUnavailableError]。
+  static int headwordCancel(int channel) {
+    final HeadwordCancelDart cancel = _headwordCancelFn ??= _required(
+      lookupHeadwordCancel(),
+      'fushidicts_headword_cancel',
+    );
+    return cancel(channel);
+  }
+
+  static HeadwordCancelDart? _headwordCancelFn;
+
+  /// 以 [rank] 为中心的可见行：中心取 rank >= [rank] 的第一个可见行，其前 [before] 行、
+  /// 其后 [after] 行（每侧最多 10000），按 rank 升序。上一条 / 下一条 = `before: 1` /
+  /// `after: 1`；列表滚动按块取（一次几十到几百行）。
+  static Future<List<HeadwordRow>> headwordWindow(
+    String dictionary,
+    int rank, {
+    int before = 0,
+    int after = 0,
+    List<String> hiddenKeyPrefixes = const <String>[],
+  }) => _content<List<HeadwordRow>>(
+    _CmdHeadwordWindow(
+      dictionary,
+      rank,
+      before,
+      after,
+      List<String>.of(hiddenKeyPrefixes),
+    ),
+  );
+
+  /// 原始键 [key] 在 [dictionary] 键表里的 rank（别名给规范行；规范行被隐藏时给顶替它的
+  /// 代表别名；[key] 自己被隐藏时仍给它的 rank，从它开窗口落到其后第一个可见行）。
+  /// null = 没有这个键 / 不可翻阅。桥、书签、历史、`entry://` 用它定位。
+  static Future<int?> headwordLocate(
+    String dictionary,
+    String key, {
+    List<String> hiddenKeyPrefixes = const <String>[],
+  }) => _content<int?>(
+    _CmdHeadwordLocate(dictionary, key, List<String>.of(hiddenKeyPrefixes)),
+  );
+
+  /// 按首字分段（只含有可见行的桶，计数只数可见行）。
+  static Future<List<HeadwordSection>> headwordSections(
+    String dictionary, {
+    List<String> hiddenKeyPrefixes = const <String>[],
+  }) => _content<List<HeadwordSection>>(
+    _CmdHeadwordSections(dictionary, List<String>.of(hiddenKeyPrefixes)),
+  );
+
+  /// 付録：`:` 开头的特殊键按组分好（组间按组名字节序，组内按页号）。
+  static Future<List<SpecialKeyGroup>> headwordSpecialKeys(
+    String dictionary, {
+    List<String> hiddenKeyPrefixes = const <String>[],
+  }) => _content<List<SpecialKeyGroup>>(
+    _CmdHeadwordSpecialKeys(dictionary, List<String>.of(hiddenKeyPrefixes)),
+  );
+
+  /// [key] 的全部记录的释义（解压后的 HTML），按记录偏移序；别名键给目标内容。经
+  /// `key.index` 精确定位，不需要 `headwords.index`、不受隐藏前缀影响——但词典要在
+  /// 引擎里、索引就绪（[headwordStates] 为 ready）。
+  static Future<List<String>> headwordRecords(String dictionary, String key) =>
+      _content<List<String>>(_CmdHeadwordRecords(dictionary, key));
+
+  /// 「关于」：导入时从 MDX 头部 Description 写出的 `description.html`（HTML）。存量
+  /// 词典、非 MDX、头部没有 Description 时为 null（spec §3.8：存量的要重新导入才有）。
+  static Future<String?> headwordDescription(String dictionary) =>
+      _content<String?>(_CmdHeadwordDescription(dictionary));
+
+  /// 每本词典能不能翻阅（[HeadwordIndexState]），键与 [dictionaries] 相同。
+  static Future<Map<String, HeadwordIndexState>> headwordStates(
+    List<String> dictionaries,
+  ) => _content<Map<String, HeadwordIndexState>>(
+    _CmdHeadwordStates(List<String>.of(dictionaries)),
+  );
+
+  /// 给已导入的词典补建 `headwords.index`（原生 `fushidicts_ensure_headword_index`；新导入
+  /// 的由导入端写好，这里只处理存量 / 失效的）。建好后同一引擎下一次翻阅调用即可用，
+  /// 不重载引擎。不是简单词典（Yomitan 等）的报 [HeadwordIndexOutcome.unsupported]、
+  /// 只看第一条记录就返回。
+  ///
+  /// 逐本在引擎 isolate 起的维护 isolate 里跑（大辞林约 10 s、峰值私有内存约 185 MiB）；
+  /// 串行化、映射释放作用域内推迟、开始前目录已不存在则跳过，与 [ensureRedirectFlags]
+  /// 完全同一套。随包库缺这个导出时以 [NativeLibraryUnavailableError] 结束。
+  static Future<HeadwordIndexReport> ensureHeadwordIndexes(
+    List<String> dictDirs,
+  ) async {
+    final Map<String, HeadwordIndexOutcome> results =
+        <String, HeadwordIndexOutcome>{};
+    final List<String> deferred = <String>[];
+    for (int i = 0; i < dictDirs.length; i++) {
+      final String dir = dictDirs[i];
+      final Object? code = await _EngineClient.instance.request<Object?>(
+        _CmdMaintain(_Maintenance.headwordIndex, dir),
+      );
+      if (code == null) {
+        deferred.addAll(dictDirs.sublist(i));
+        break;
+      }
+      if (code is! int) continue; // 目录已不存在
+      results[dir] = HeadwordIndexOutcome.fromCode(code);
+    }
+    return HeadwordIndexReport(results: results, deferred: deferred);
   }
 
   // ── import (static, no handle needed) ───────────────────────────
@@ -1475,6 +1630,9 @@ class FushiRedirectFlagReport {
       if (e.value < 0) e.key,
   ];
 }
+
+/// [FushiDicts.ensureHeadwordIndexes] 的后台 isolate debugName。
+const String kHeadwordIndexIsolateName = 'fushi-dict-headword-index';
 
 /// [FushiDicts.upgradeDictionaryFormats] 的后台 isolate debugName。
 const String kDictUpgradeIsolateName = 'fushi-dict-format-upgrade';

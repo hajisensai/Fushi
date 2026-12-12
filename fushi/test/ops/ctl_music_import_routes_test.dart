@@ -30,6 +30,7 @@ import 'package:fushi/src/ops/op_descriptions_music_import.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/real_until.dart';
 
 Matcher _status(int status) => throwsA(
   isA<CtlFailure>().having((CtlFailure f) => f.status, 'status', status),
@@ -746,14 +747,16 @@ void main() {
 
   group('音频 CD', () {
     Future<Map<String, Object?>> settle() async {
-      for (int i = 0; i < 50; i++) {
-        final Map<String, Object?> s = asMap(
-          await call('GET', '$kMusicCtlRoot/audio-cd'),
-        );
-        if (s['status'] != 'running') return s;
-        await Future<void>.delayed(Duration.zero);
-      }
-      fail('抓轨任务没结束');
+      late Map<String, Object?> last;
+      await untilRealAsync(
+        () async {
+          last = asMap(await call('GET', '$kMusicCtlRoot/audio-cd'));
+          return last['status'] != 'running';
+        },
+        what: '抓轨任务结束',
+        interval: Duration.zero,
+      );
+      return last;
     }
 
     test('后台抓轨后导入曲库；不是音频 CD 422、抓不了 501、相对路径 400', () async {

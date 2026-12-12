@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
@@ -17,7 +18,6 @@ import 'package:fushi/src/ops/ctl_settings_body_items.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
-import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -136,7 +136,7 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
       onChanged: (SettingsContext c, SrsMiningTarget v) =>
           c.prefs.setSrsMiningTarget(v),
       // 复习模块（默认关）开着时才出现，与页面一致。
-      visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
+      requiresModules: const <ModuleId>[ModuleId.srs],
     ),
     // 反馈 Rl00Di264R：复习目标的「后台制卡」，与页面「Fushi 复习」分组同一个偏好。
     SettingsSwitchItem(
@@ -146,7 +146,7 @@ CtlBodyPage _overviewPage() => CtlBodyPage(
       value: (SettingsContext c) => c.prefs.srsMiningBackground,
       onChanged: (SettingsContext c, bool v) =>
           c.prefs.setSrsMiningBackground(value: v),
-      visible: (SettingsContext c) => c.ref.read(srsModuleEnabledProvider),
+      requiresModules: const <ModuleId>[ModuleId.srs],
     ),
   ],
 );
@@ -705,6 +705,7 @@ SettingsSegmentedItem<T> _choice<T extends Object>({
   required SettingsValueChanged<T> onChanged,
   String? subtitle,
   SettingsVisibility? visible,
+  List<ModuleId> requiresModules = const <ModuleId>[],
 }) => SettingsSegmentedItem<T>(
   id: _id(id),
   title: title,
@@ -713,6 +714,7 @@ SettingsSegmentedItem<T> _choice<T extends Object>({
   selected: selected,
   onChanged: onChanged,
   visible: visible,
+  requiresModules: requiresModules,
 );
 
 SettingsCustomItem _customValue({

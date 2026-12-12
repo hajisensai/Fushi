@@ -30,6 +30,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_complete
     show SubtitleAiRequestFailure;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/asr_host/asr_ai_hosts.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
@@ -809,7 +810,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
     // 按 AI 模块同一份映射给文案，不把 `AiChatFailure: unauthorized` 原样甩给用户。
     final String text = error is AiChatFailure
         ? aiFailureText(error.message)
-        : '$error';
+        : describeDownloadFailure(error);
     if (!_modelDiscarded && isOnnxUnreadableModelFailure(text)) {
       _modelDiscarded = true;
       _refreshPlan();
@@ -864,7 +865,9 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
   }
 
   void _toastGpuFailed(Object error) => FushiToast.show(
-    msg: t.audiobook_transcribe_gpu_failed(reason: '$error'),
+    msg: t.audiobook_transcribe_gpu_failed(
+      reason: describeDownloadFailure(error),
+    ),
     severity: ToastSeverity.warning,
   );
 

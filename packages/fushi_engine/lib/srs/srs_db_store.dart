@@ -180,6 +180,10 @@ class SrsDeckSummary {
 /// `packages/fushi_engine/test/srs/srs_deck_summaries_at_test.dart` 按计数行为钉住。
 const Duration kSrsLearnAhead = Duration(minutes: 20);
 
+/// 浏览内核 RWKV 回忆率表的时间桶（[SrsDbStore.browseCommand]）：同一个桶里、没有新日志时保持率不重新打分，显示最多
+/// 滞后这么久（拍板 srs-browse-recall-on-demand，BUG-5999）。
+const int kSrsBrowseRecallBucketMs = 60000;
+
 /// 每张待复习卡做完的期望用时（毫秒），按卡所在的队列（[SrsDbStore.dueCost]，内核读 `due_cost`）。取样（最近 10 个
 /// 有作答的 SRS 日）与估算（平均作答用时、实测的学习步数、通过率，样本少时向先验收缩）只在内核
 /// `native/fushi_fsrs/src/store/due_cost.rs` 里做；这里只把计数乘上去，各处（小组件、首页）不另写一份估算。
@@ -1246,7 +1250,16 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// RWKV 牌组的复习卡一张都不出（[SrsStudyState.rwkvPending]），**不**退回按 FSRS-7 存下的到期日排队。
   /// null 且没有声明 [hostsRwkv] = 这个宿主根本没有 RWKV 运行时（离线工具 / 裸 store 的单测），RWKV 牌组按到期日排。
   @override
-  SrsRwkvScheduling? rwkv;
+  SrsRwkvScheduling? get rwkv => _rwkv;
+  set rwkv(SrsRwkvScheduling? value) {
+    if (identical(value, _rwkv)) return;
+    _rwkv = value;
+    // 换了服务（换模型档位 / 换库）回忆率全变：浏览内核的回忆率表钥匙随之变（[_browseRecallKey]）。
+    _rwkvAttached++;
+  }
+
+  SrsRwkvScheduling? _rwkv;
+  int _rwkvAttached = 0;
 
   /// 这个宿主有 RWKV 运行时、会给本库装配 [rwkv]（app 在交出库之前声明，[srsAttachRwkv] 也会置上）。声明之后
   /// [rwkv] 暂时为 null（启动时服务还在建、换模型档位 / 换库时旧服务已摘新服务未挂）一律按「RWKV 没准备好」处理：
@@ -2334,11 +2347,55 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<SrsSync2Result> browseCommand(
     SrsKernelOp op, [
     Map<String, Object?> args = const <String, Object?>{},
-  ]) {
+  ]) async {
     if (op.session != SrsKernelOpSession.browse) {
       throw ContractError.value(op.wire, 'op', 'not a browse command');
     }
-    return _sync2Raw(op, args);
+    // 按 RWKV 回忆率排队的卡的保持率由浏览内核按需要（BUG-5999）：内核只在真用到保持率（`prop:r`、按保持率排序、
+    // 取行）且它的回忆率表（按 [_browseRecallKey] 缓存）里缺这些卡时回 `needRecall`，这里只给点名的卡打分、带着
+    // 结果重发同一条命令。远程主机上这一步在主机的库里做（客户端的浏览命令原样转过去）。
+    final String? key = _browseRecallKey();
+    final Map<String, Object?> req = key == null
+        ? args
+        : <String, Object?>{...args, 'recallKey': key};
+    final SrsSync2Result first = await _sync2Raw(op, req);
+    final Object? need = first.map['needRecall'];
+    if (need == null) return first;
+    final List<String> ids = parseContract(
+      'browse needRecall',
+      need,
+      (Object? v) => <String>[
+        for (final Object? id in v! as List<Object?>) id! as String,
+      ],
+    );
+    final Map<String, double>? scores = await instantRecallOf(ids);
+    final SrsSync2Result again = await _sync2Raw(op, <String, Object?>{
+      ...req,
+      if (scores == null)
+        'recallUnavailable': true
+      else
+        'recall': <String, Object?>{
+          'ids': ids,
+          'r': <Object?>[for (final String id in ids) scores[id]],
+        },
+    });
+    if (again.map['needRecall'] != null) {
+      throw InvariantError(
+        'SrsDbStore: browse ${op.wire} still needs RWKV recall after supplying '
+        '${ids.length} cards',
+      );
+    }
+    return again;
+  }
+
+  /// 浏览内核回忆率表的钥匙（BUG-5999）：RWKV 日志版本（[landedFingerprint]：任何事件落库都变，评分与撤销都在里面）
+  /// + 换过几次 RWKV 服务 + [kSrsBrowseRecallBucketMs] 的时间桶。钥匙不变时查询、计数、取行共用一张表，保持率显示
+  /// 最多滞后一个时间桶（拍板 srs-browse-recall-on-demand：1 分钟）。RWKV 用不了时 null：内核照旧按 FSRS 算保持率。
+  String? _browseRecallKey() {
+    final SrsRwkvScheduling? source = rwkv;
+    if (source == null || !source.ready) return null;
+    return '$landedFingerprint|$_rwkvAttached|'
+        '${now().$1 ~/ kSrsBrowseRecallBucketMs}';
   }
 
   /// 开一段收段：先登记（之后来的 [rwkvReplayBytes] 排到它结束），再等在途的回放跑完——收段的投递与整 profile 的
@@ -6348,7 +6405,18 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   @override
-  Future<Map<String, double>?> instantRecallNow() async {
+  Future<Map<String, double>?> instantRecallNow() =>
+      _instantRecallWhere(const <String, Object?>{});
+
+  /// [ids] 这几张卡里按 RWKV 排队的复习卡此刻的 RWKV 回忆率（判据同 [instantRecallNow]，只给点名的卡打分）：浏览
+  /// 内核按需要的那份（[browseCommand]）。不按 RWKV 排队 / 打不了分的卡不在表里；RWKV 用不了时 null。
+  Future<Map<String, double>?> instantRecallOf(List<String> ids) => ids.isEmpty
+      ? Future<Map<String, double>?>.value(const <String, double>{})
+      : _instantRecallWhere(<String, Object?>{'ids': ids});
+
+  Future<Map<String, double>?> _instantRecallWhere(
+    Map<String, Object?> filter,
+  ) async {
     final SrsRwkvScheduling? source = rwkv;
     if (source == null || !source.ready) return null;
     final SrsDeckTree tree = await deckTree();
@@ -6363,7 +6431,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 卡在浏览页没有保持率。牌组已不存在的卡按默认牌组的配置（[_schedulingConfigIn]，与浏览上下文同一条）。
     final SrsColumns c = await cardColumnsWhere(
       const <String>['id', 'note_id', 'deck_id', 'last_log_id'],
-      <String, Object?>{'visibleOnly': true, 'queue': SrsQueue.review.wire},
+      <String, Object?>{
+        ...filter,
+        'visibleOnly': true,
+        'queue': SrsQueue.review.wire,
+      },
     );
     final SrsStringColumn id = c.strings('id');
     final SrsStringColumn note = c.strings('note_id');
@@ -6452,15 +6524,27 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }) async {
     final SrsRwkvScheduling? source = rwkv;
     if (source == null || !source.ready) return null;
+    if (cards.isEmpty) {
+      return <Map<String, double>>[
+        for (int i = 0; i < atMs.length; i++) const <String, double>{},
+      ];
+    }
+    // 今天结束那一刻走排队的分数表；其余时刻**一次**直接查询（BUG-5999：检查器曲线 49 个取样点原先各自一次内核往返）。
+    final List<int> direct = <int>[
+      for (final int at in atMs)
+        if (at != dayEndMs) at,
+    ];
+    final List<List<double>>? current = direct.isEmpty
+        ? const <List<double>>[]
+        : await source.currentRetrievabilityAt(cards, atMs: direct);
+    if (current == null || current.length != direct.length) return null;
+    final List<double>? dayEnd = atMs.contains(dayEndMs)
+        ? await source.instantRetrievability(cards, atMs: dayEndMs!)
+        : null;
     final List<Map<String, double>> out = <Map<String, double>>[];
+    int k = 0;
     for (final int at in atMs) {
-      if (cards.isEmpty) {
-        out.add(const <String, double>{});
-        continue;
-      }
-      final List<double>? scores = at == dayEndMs
-          ? await source.instantRetrievability(cards, atMs: at)
-          : await source.currentRetrievability(cards, nowMs: at);
+      final List<double>? scores = at == dayEndMs ? dayEnd : current[k++];
       if (scores == null || scores.length != cards.length) return null;
       out.add(<String, double>{
         for (int i = 0; i < cards.length; i++) cards[i].id: scores[i],

@@ -610,11 +610,12 @@ assert(calls.length === 0, 'zero delta must not turn a page');
 
 // ── 横扫：阈值 44px / 快速短滑 22px + 900px/s ────────────────────────
 function touchStart(x, y) {
-  fire('touchstart', {touches: [{clientX: x, clientY: y}]});
+  const t = {identifier: 0, clientX: x, clientY: y};
+  fire('touchstart', {touches: [t], changedTouches: [t]});
 }
 function touchEnd(x, y) {
   fire('touchend', {
-    changedTouches: [{clientX: x, clientY: y}],
+    changedTouches: [{identifier: 0, clientX: x, clientY: y}],
     preventDefault() {}
   });
 }

@@ -20,11 +20,9 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/dart/element/type.dart';
-import 'package:analyzer/file_system/overlay_file_system.dart';
-import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:path/path.dart' as p;
 
-import 'sdk_dart_executable.dart';
+import 'analysis_collections.dart';
 
 /// 引用索引的键：同一个声明的不同视图归一（泛型实参替换后的成员取 [Element.baseElement]，
 /// getter / setter 归到它们的变量 / 字段）。
@@ -46,27 +44,8 @@ class ResolvedDartTree {
     Map<String, String> overlays = const <String, String>{},
   }) {
     final String absRoot = p.normalize(p.absolute(root));
-    final String package = _packageRoot(absRoot);
-    final (
-      OverlayResourceProvider provider,
-      AnalysisContextCollection collection,
-    ) = _collections.putIfAbsent(package, () {
-      final OverlayResourceProvider provider = OverlayResourceProvider(
-        PhysicalResourceProvider.INSTANCE,
-      );
-      return (
-        provider,
-        AnalysisContextCollection(
-          includedPaths: <String>[package],
-          resourceProvider: provider,
-          // 在 flutter_tester 里分析器会按正在跑的可执行文件（引擎产物）推 SDK，那不是
-          // Dart SDK。
-          sdkPath: File(sdkDartExecutable()).parent.parent.path,
-        ),
-      );
-    });
     for (final MapEntry<String, String> e in overlays.entries) {
-      provider.setOverlay(
+      analysisResourceProvider.setOverlay(
         _abs(absRoot, e.key),
         content: e.value,
         modificationStamp: 0,
@@ -74,21 +53,10 @@ class ResolvedDartTree {
     }
     return ResolvedDartTree._(
       absRoot,
-      collection,
+      analysisCollectionFor(packageRootOf(absRoot)),
       <String>{...paths, ...overlays.keys},
       <String, String>{...overlays},
     );
-  }
-
-  static final Map<String, (OverlayResourceProvider, AnalysisContextCollection)>
-  _collections =
-      <String, (OverlayResourceProvider, AnalysisContextCollection)>{};
-
-  static String _packageRoot(String dir) {
-    for (String d = dir; ; d = p.dirname(d)) {
-      if (File(p.join(d, 'pubspec.yaml')).existsSync()) return d;
-      if (p.dirname(d) == d) return dir;
-    }
   }
 
   /// [root] 下 [dirs] 目录里的全部 `.dart` 文件（相对 [root]、`/` 分隔）。
@@ -213,6 +181,19 @@ class ResolvedDartTree {
     final File f = File(_abs(root, rel));
     return f.existsSync() ? f.readAsStringSync() : '';
   }();
+
+  /// [rel] 的未解析语法树（`parseString`）；原文为空（读不到）为 null。整棵树共用一份：
+  /// 数据流逐个被扫文件建程序时载入的 helper 大多相同，不每个文件、每遍 [settle] 重解析，
+  /// 节点上记住的遍历结果也跨文件复用。语法树建好后不再变。
+  CompilationUnit? parsed(String rel) {
+    if (_parsed.containsKey(rel)) return _parsed[rel];
+    final String source = text(rel);
+    return _parsed[rel] = source.isEmpty
+        ? null
+        : parseString(content: source, throwIfDiagnostics: false).unit;
+  }
+
+  final Map<String, CompilationUnit?> _parsed = <String, CompilationUnit?>{};
 
   /// [path] 的解析后编译单元；还没解析的记进 [pending] 返回 null，不在树里的返回 null。
   CompilationUnit? unit(String path) {

@@ -5,6 +5,7 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_asr_core/asr_core.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/asr_host/asr_model_catalog.dart';
 import 'package:fushi/src/asr_host/asr_model_downloads.dart';
@@ -26,6 +27,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 设置区「语音识别模型」组的正文（隶属**听**设置分类）。
@@ -70,12 +72,14 @@ final AsrModelDownloads asrModelDownloads = AsrModelDownloads(
   onFinished: (AsrModelPack pack, {Object? error}) {
     if (error == null) return;
     FushiToast.show(
-      msg: t.asr_models_download_failed(error: '$error'),
+      msg: t.asr_models_download_failed(error: describeDownloadFailure(error)),
       severity: ToastSeverity.error,
     );
   },
   onGpuRuntimeError: (AsrModelPack pack, Object error) => FushiToast.show(
-    msg: t.audiobook_transcribe_gpu_failed(reason: '$error'),
+    msg: t.audiobook_transcribe_gpu_failed(
+      reason: describeDownloadFailure(error),
+    ),
     severity: ToastSeverity.warning,
   ),
 );

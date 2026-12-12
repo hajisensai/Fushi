@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
-import 'package:fushi/src/settings/settings_schema_music.dart';
+import 'package:fushi/src/settings/settings_schema_music_lyrics.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -297,9 +297,9 @@ void main() {
     });
   });
 
-  test('music settings expose the lyrics background group', () {
+  test('lyrics settings expose the lyrics background group', () {
     final List<SettingsItem> items = _allItems(
-      buildMusicDestination(),
+      buildMusicLyricsDestination(),
     ).toList();
     SettingsItem byId(String id) =>
         items.firstWhere((SettingsItem i) => i.id == id);

@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'listenable_wait.dart';
+import 'pending_wait.dart';
 import 'real_until.dart';
 
 /// 等待 helper 的契约：条件成立就返回；等不到时按 `what` 报出是哪个条件没满足，
@@ -60,6 +63,37 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('PendingWait：默认没有自己的时限；测试结束仍没等到时按 what 报失败并放弃', () async {
+    FutureOr<void> Function()? end;
+    final PendingWait wait = PendingWait(
+      '永不成立的条件',
+      onTestEnd: (FutureOr<void> Function() cb) => end = cb,
+    );
+    wait.checkTimeout(); // 没给 timeout：永远不因墙钟判失败
+    expect(wait.abandoned, isFalse);
+    expect(
+      () => end!(),
+      throwsA(
+        isA<TestFailure>().having(
+          (TestFailure f) => f.message,
+          'message',
+          contains('永不成立的条件'),
+        ),
+      ),
+    );
+    expect(wait.abandoned, isTrue);
+    await wait.whenAbandoned;
+  });
+
+  test('PendingWait：条件成立（settle）后，测试收尾不再报错', () async {
+    FutureOr<void> Function()? end;
+    PendingWait(
+      '已成立的条件',
+      onTestEnd: (FutureOr<void> Function() cb) => end = cb,
+    ).settle();
+    await end!();
   });
 }
 

@@ -14,15 +14,17 @@ enum _ProgressOnlyCreation {
 }
 
 /// progress-only 记录（[ProgressOnlyHost]，设计稿
-/// `docs/specs/2026-11-28-progress-only-books-design.md`）：书 / 有声书 / 视频写入路径共用的
-/// 「建不建、写记录」判定，记录的收养，以及管理页的列出 / 删除。
+/// `docs/specs/2026-11-28-progress-only-books-design.md`）：书 / 有声书 / 视频 / 在线源漫画章状态
+/// 写入路径共用的「建不建、写记录」判定，记录的收养，以及管理页的列出 / 删除。
 ///
 /// ## 收养
 ///
 /// 记录的键一旦对上 host 书库里的真条目（host 自己导入 / 扫描到 / 对端推来了同一本书），记录
 /// 就经该种进度的**唯一写者**按「严格较新者胜」并进真条目的进度并删掉：书 →
 /// [ReaderProgressStore]（[SourceNewer]，单卷漫画由数据层落到它那一章的章状态，落地照常广播
-/// 给开着的阅读器）；有声书 → [AudiobookStateStore]；视频 → [VideoProgressStore]。不在 fushi_core
+/// 给开着的阅读器）；有声书 → [AudiobookStateStore]；视频 → [VideoProgressStore]；在线源漫画章状态 →
+/// 章状态仓 `MangaProgressStore`（[landMangaChapterStates]，按章「较新者胜」，写下的章广播给开着的
+/// 章会话；单卷作品落不进章状态，记录直接删掉）。不在 fushi_core
 /// 的入库点里搬：那几个写者的裁决与落地广播只在它们自己那里（书级进度的单一写口，BUG-5655），
 /// 入库点也有好几十处（导入、扫描、互联推送、备份合并的整行 SQL……），逐处挂钩迟早漏。
 ///
@@ -31,14 +33,16 @@ enum _ProgressOnlyCreation {
 ///   永远是并过之后的值；
 /// - 本连接第一次碰进度前全量收养一次（旧库、host 停着时入库的条目）；
 /// - 本连接存活期间书库表（书 / 有声书 / 字幕书 / 有声书身份 / 视频）有写入后全量收养一次
-///   （本机作 host 时用户在本机导入了同一本书，打开它就是对端读到的位置）。
+///   （本机作 host 时用户在本机导入了同一本书、把同一部在线漫画加进书架，打开它就是对端读到的
+///   位置）。
 ///
 /// 后两者经 [LibraryHostContext.bind] 绑在当前这条连接上：库换代（恢复备份等）后对着新库
 /// 重建，表写入订阅随旧连接一起收掉。
 ///
-/// 书 / 有声书 / 视频三个模块（[LocalBookLibraryHost] / [LocalAudiobookLibraryHost] /
-/// [LocalVideoLibraryHost]）持有同一个实例，写入路径调它的库内私有方法；对端看到的是模块表里
-/// 的 `progressOnly` 一个能力。
+/// 书 / 有声书 / 视频 / 漫画四个模块（[LocalBookLibraryHost] / [LocalAudiobookLibraryHost] /
+/// [LocalVideoLibraryHost] / [LocalMangaLibraryHost]）持有同一个实例，写入路径调它的库内私有方法；
+/// 对端看到的是模块表里的 `progressOnly`（书 / 有声书 / 视频）与 `progressOnlyMangaChapters`
+/// （在线源漫画章状态，由漫画模块实现）两个能力。
 @hostAssembly
 final class LocalProgressOnlyHost extends _LibraryHostModule
     implements ProgressOnlyHost {
@@ -188,6 +192,41 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
     );
   }
 
+  /// 在线源漫画 [bookKey] 不在库时把 [incoming] 按章写进它的记录（须在调用方的事务与窄锁内）。
+  /// 记录已有就照常按章合并；没有时只在 [createProgressOnly]、[incoming] 非空且未到上限时新建。
+  Future<MangaChapterProgressMerge> _putMangaChapters(
+    String bookKey,
+    Map<String, RemoteMangaChapterState> incoming, {
+    required bool createProgressOnly,
+    required String title,
+  }) async {
+    if (await _db.getProgressOnlyMangaSeries(bookKey) == null) {
+      if (incoming.isEmpty) return const MangaChapterProgressMerge.missing();
+      switch (await _creation(requested: createProgressOnly)) {
+        case _ProgressOnlyCreation.allowed:
+          break;
+        case _ProgressOnlyCreation.notRequested:
+          return const MangaChapterProgressMerge.missing();
+        case _ProgressOnlyCreation.limitReached:
+          return const MangaChapterProgressMerge.limitReached();
+      }
+    }
+    final int nowMs = DateTime.now().millisecondsSinceEpoch;
+    await landProgressOnlyMangaChapters(
+      _db,
+      bookKey: bookKey,
+      title: title,
+      incoming: incoming,
+      nowMs: nowMs,
+      createdAtMs: nowMs,
+    );
+    final Map<String, RemoteMangaChapterState>? record =
+        await _mangaChapterRecord(bookKey);
+    return record == null
+        ? const MangaChapterProgressMerge.missing()
+        : MangaChapterProgressMerge.merged(record);
+  }
+
   // ── 收养 ─────────────────────────────────────────────────────────
 
   /// 书键 [bookKey] 的记录并进书库里的书 [book]（须在调用方的事务里；没有记录是空操作）。
@@ -204,12 +243,18 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
   /// 视频记录 [bookUid] 并进书库里这条视频的整条（第 0 集）位置（须在调用方的事务里）。
   Future<void> _adoptVideo(String bookUid) => _adoptVideoIn(_db, bookUid);
 
+  /// 在线漫画记录 [bookKey] 并进书库里这部作品（uid [bookUid]）的章状态（须在调用方的事务里；
+  /// 没有记录是空操作）。
+  Future<void> _adoptMangaChapters(String bookKey, String bookUid) =>
+      _adoptMangaChaptersIn(_db, bookKey, bookUid);
+
   /// 全量收养：键已对上书库条目的记录全部并进去。
   Future<void> _adoptAllIn(FushiDatabase db) async {
     final ({
       Map<String, String> bookUidByKey,
       List<String> videoKeys,
       List<String> audiobookKeys,
+      Map<String, String> mangaUidByKey,
     })
     candidates = await db.progressOnlyAdoptionCandidates();
     for (final MapEntry<String, String> e in candidates.bookUidByKey.entries) {
@@ -226,6 +271,31 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
     for (final String key in candidates.videoKeys) {
       await _adoptVideoIn(db, key);
     }
+    for (final MapEntry<String, String> e in candidates.mangaUidByKey.entries) {
+      await _adoptMangaChaptersIn(db, e.key, e.value);
+    }
+  }
+
+  static Future<void> _adoptMangaChaptersIn(
+    FushiDatabase db,
+    String bookKey,
+    String bookUid,
+  ) async {
+    final Map<String, RemoteMangaChapterState> record =
+        await readProgressOnlyMangaChapterStates(db, bookKey);
+    if (record.isEmpty &&
+        await db.getProgressOnlyMangaSeries(bookKey) == null) {
+      return;
+    }
+    // 经章状态仓按章「较新者胜」落地（同一个寄存器次序，写下的章广播给开着的章会话）；单卷作品
+    // 的那一章是书级进度，章状态仓不收（返回空），记录落不进任何地方，照样删掉。
+    await landMangaChapterStates(
+      db,
+      bookUid: bookUid,
+      incoming: record,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await db.deleteProgressOnlyMangaSeries(bookKey);
   }
 
   static Future<void> _adoptBookIn(
@@ -349,6 +419,15 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
     return r == null ? null : _bookProgressOfRecord(r);
   }
 
+  /// 在线漫画 [bookKey] 的章记录；没有 → null（作品不在库时 host 的章进度读口用）。
+  Future<Map<String, RemoteMangaChapterState>?> _mangaChapterRecord(
+    String bookKey,
+  ) async {
+    final Map<String, RemoteMangaChapterState> record =
+        await readProgressOnlyMangaChapterStates(_db, bookKey);
+    return record.isEmpty ? null : record;
+  }
+
   /// 全部书记录：书键 → 进度（批量书进度读口合进书库的书之前用）。
   Future<Map<String, RemoteBookProgress>> _allBookRecords() async =>
       <String, RemoteBookProgress>{
@@ -384,6 +463,17 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
             createdAtMs: r.createdAt,
             positionMs: r.positionMs,
           ),
+      for (final ProgressOnlyMangaSeriesSummary m
+          in await _db.getProgressOnlyMangaSeriesSummaries())
+        ProgressOnlyRecordInfo(
+          kind: ProgressOnlyRecordKind.mangaChapters,
+          key: m.bookKey,
+          updatedAtMs: m.updatedAt,
+          createdAtMs: m.createdAt,
+          title: m.title,
+          chapterCount: m.chapterCount,
+          readChapterCount: m.readChapterCount,
+        ),
     ];
     out.sort(
       (ProgressOnlyRecordInfo a, ProgressOnlyRecordInfo b) =>
@@ -400,10 +490,20 @@ final class LocalProgressOnlyHost extends _LibraryHostModule
     late int deleted;
     // 与写入同一把窄锁：删除不插进某条 PUT 的读-比较-写中间。
     await _runSyncStateExclusive(() async {
-      final ProgressOnlyPositionKind? positionKind = kind.positionKind;
-      deleted = positionKind == null
-          ? await _db.deleteProgressOnlyBook(key)
-          : await _db.deleteProgressOnlyPosition(positionKind, key);
+      deleted = switch (kind) {
+        ProgressOnlyRecordKind.book => await _db.deleteProgressOnlyBook(key),
+        ProgressOnlyRecordKind.audiobook =>
+          await _db.deleteProgressOnlyPosition(
+            ProgressOnlyPositionKind.audiobook,
+            key,
+          ),
+        ProgressOnlyRecordKind.video => await _db.deleteProgressOnlyPosition(
+          ProgressOnlyPositionKind.video,
+          key,
+        ),
+        ProgressOnlyRecordKind.mangaChapters =>
+          await _db.deleteProgressOnlyMangaSeries(key),
+      };
     });
     return deleted > 0;
   }

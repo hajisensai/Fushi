@@ -8,8 +8,9 @@
 //  - wrangler（没设密钥，或带 --wrangler / --local）：与 feedback.mjs 一样走本机已登录的 wrangler 直接读写线上 D1 / R2。
 // 开发者留言是可信的维护者输入，但事项里引用的反馈 / PR 原文仍是不可信数据。
 //
-//   node scripts/decisions.mjs list [--stage todo|explain|exec|later|never|closed|all] [--raw]
-//       （默认 --stage action = 等解释 + 待执行，也就是代理该动手的；--raw 输出 JSON）
+//   node scripts/decisions.mjs list [--stage todo|explain|exec|wait|later|never|closed|all] [--raw]
+//       （默认 --stage action = 等解释 + 待执行，也就是代理该动手的，不含 wait 等待中；--raw 输出 JSON；
+//        待执行超过 3 天、最后一条留言是 Claude 的会多一行提示：多半在等人，用 block 标出来）
 //   node scripts/decisions.mjs show <id>
 //   node scripts/decisions.mjs add --json <路径>
 //       （[{id, kind, title, ask, pros?, cons?, choices?, source?, original?, rec}, ...]；original = 来源原文摘录；同 id 已存在的跳过、不覆盖；
@@ -17,7 +18,16 @@
 //   node scripts/decisions.mjs note <id> (--text "<解释>" | --file <路径>)
 //       （以 Claude 身份留言：回答「没看懂」、或说明「开始处理（分支 xxx）」）
 //   node scripts/decisions.mjs close <id> [--dropped] (--text "<处理结果>" | --file <路径>)
-//       （结单：done = 做完 / 不做已回复；--dropped = 撤回、不再需要拍）
+//       （结单：done = 做完 / 不做已回复；--dropped = 撤回、不再需要拍。等着这条的父项同时自动解除等待、回到待执行，并记一条留言）
+//   node scripts/decisions.mjs block <id> --ask --title "追问：…" (--text "<问题>" | --file <路径>) [--choices "a=…|b=…"]
+//       （待执行途中要问维护者：新建一条待拍子事项 <id>-ask<n>（kind 沿用、source 指回本条），本条进「等待中」等它；
+//        维护者答完，按答复把子事项 close 掉，本条自动回到待执行。不要在 note 里问）
+//   node scripts/decisions.mjs block <id> --on <子事项 id> (--text "<等什么>" | --file <路径>)
+//       （等一条已有的未结事项先处理（如等子项拍板）；它结单 / 撤回时本条自动回到待执行）
+//   node scripts/decisions.mjs block <id> --external "<谁 / 哪里>" (--text "<等什么>" | --file <路径>)
+//       （等外部（外部 PR 作者回复、上游发版…）；等到了用 unblock 手动解除）
+//   node scripts/decisions.mjs unblock <id> (--text "<等到了什么>" | --file <路径>)
+//       （解除等待，回到待执行）
 //   node scripts/decisions.mjs verdict <id> <do|skip|later|never|explain|delegate|choice:<key>>
 //       （按开发者留言校正决定（留言与按钮冲突时以留言为准）；记为无署名）
 //   node scripts/decisions.mjs attach <id> <文件> [<文件>…]
@@ -42,16 +52,16 @@ import { basename, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  ADD_NOTE_SQL, CLOSE_DECISION_SQL, DECISION_FILE_TYPES, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS,
-  INSERT_DECISION_SQL, LIST_DECISIONS_SQL, LIST_NOTES_SQL, SET_FILES_SQL, SET_VERDICT_SQL, cleanDecisionText,
-  decisionFileType, decisionMigrationFields, decisionOriginal, decisionStage, inDecisionStage, insertDecisionArgs, normalizeDecision,
-  parseChoices, parseDecisionFiles,
+  ADD_NOTE_SQL, DECISION_FILE_TYPES, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS,
+  INSERT_DECISION_SQL, LIST_DECISIONS_SQL, LIST_NOTES_SQL, SET_FILES_SQL, SET_VERDICT_SQL, blockDecisionPlan, cleanDecisionText,
+  closeDecisionPlan, decisionBlock, decisionFileType, decisionMigrationFields, decisionOriginal, decisionStage, inDecisionStage,
+  insertDecisionArgs, normalizeDecision, parseBlocking, parseChoices, parseDecisionFiles, unblockDecisionPlan,
 } from '../src/decisions.js';
 import { BUCKET, d1, d1Write, inlineSql, r2WhereArgs, wrangler } from './feedback.mjs';
 
-/** argv → { cmd, id, rest, flags }：--stage / --text / --file / --json 吃下一个参数，其余 flag 是布尔。 */
+/** argv → { cmd, id, rest, flags }：--stage / --text / --file / --json / --out / --on / --external / --title / --choices 吃下一个参数，其余 flag 是布尔。 */
 export function parseArgs(argv) {
-  const valued = new Set(['--stage', '--text', '--file', '--json', '--out']);
+  const valued = new Set(['--stage', '--text', '--file', '--json', '--out', '--on', '--external', '--title', '--choices']);
   const flags = {};
   const pos = [];
   for (let i = 0; i < argv.length; i++) {
@@ -77,6 +87,62 @@ function readText(flags, field = '--text') {
 }
 
 const stmt = (sql, args) => `${inlineSql(sql, args)};`;
+
+/**
+ * 写计划（src/decisions.js 的 *Plan）→ wrangler 模式执行的 SQL 文件内容（与 Worker 的 batch 同一组语句）。
+ * @param {import('../src/decisions.js').DecisionStmt[]} plan
+ * @returns {string}
+ */
+export function planSql(plan) {
+  return plan.map(([sql, args]) => stmt(sql, args)).join('\n');
+}
+
+/**
+ * `--choices "a=方案一|b=方案二"`（或 JSON 数组）→ [{key, label}]；校验交给 normalizeDecision。
+ * @param {unknown} raw
+ * @returns {Array<{key: string, label: string}>|string|null}
+ */
+export function parseChoicesFlag(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  if (raw.trim().startsWith('[')) return raw.trim();
+  return raw.split('|').map((part) => {
+    const i = part.indexOf('=');
+    if (i <= 0) throw new Error(`--choices 每项写成 key=标签，用 | 分隔：${part}`);
+    return { key: part.slice(0, i).trim(), label: part.slice(i + 1).trim() };
+  });
+}
+
+/**
+ * block 的目标：--ask / --on / --external 恰好给一个。
+ * @param {Record<string, string|boolean>} flags
+ * @returns {import('../src/decisions.js').DecisionBlockTarget}
+ */
+export function blockTarget(flags) {
+  const given = ['ask', 'on', 'external'].filter((k) => flags[k] !== undefined);
+  if (given.length !== 1) throw new Error('block 要恰好给 --ask / --on <id> / --external "<谁>" 之一');
+  if (flags.ask) {
+    if (typeof flags.title !== 'string') throw new Error('block --ask 需要 --title "追问：…"');
+    return { ask: { title: flags.title, choices: parseChoicesFlag(flags.choices) } };
+  }
+  return given[0] === 'on' ? { on: flags.on } : { external: flags.external };
+}
+
+/** 待执行超过这么多天、最后一条留言是 Claude 的：list 提示「多半在等人」。 */
+export const STALE_EXEC_DAYS = 3;
+
+/**
+ * 可能卡在别人身上却没用 block 标出来的事项：待执行超过 STALE_EXEC_DAYS 天，且最后一条留言是 Claude 写的
+ * （留言里追问了人、之后没下文，是 block 出现前的旧写法）。
+ * @param {Record<string, any>} r
+ * @param {number} now
+ * @returns {boolean}
+ */
+export function maybeWaiting(r, now) {
+  if (decisionStage(r) !== 'exec' || !r.verdict_at || now - r.verdict_at < STALE_EXEC_DAYS * 24 * 3600 * 1000) return false;
+  const notes = r.notes || [];
+  const last = notes[notes.length - 1];
+  return !!last && last.author === 'claude';
+}
 
 /**
  * add 的整批 SQL。条目先全部校验，任一不合法整批不写。迁移字段（verdict / notes）只在新插入时生效：
@@ -123,9 +189,7 @@ export function noteSql(id, text, now) {
 }
 
 export function closeSql(id, state, text, now) {
-  const body = cleanDecisionText(text, DECISION_LIMITS.resolutionMax, '处理结果');
-  if (!body) throw new Error('结单要写处理结果');
-  return stmt(CLOSE_DECISION_SQL, [checkId(id), state, body, now]);
+  return planSql(closeDecisionPlan(checkId(id), state, text, now));
 }
 
 export function verdictSql(id, v, now) {
@@ -161,6 +225,12 @@ export function verdictLabel(r) {
 export function formatItem(r, { full = false } = {}) {
   const lines = [`#${r.id} [${decisionStage(r)} · ${verdictLabel(r)}${r.state !== 'open' ? ` · ${r.state}` : ''}] ${r.kind} · ${r.title}`];
   if (r.source) lines.push(`  来源：${r.source}`);
+  const b = decisionBlock(r);
+  if (b) {
+    const what = b.kind === 'child' ? `子事项 #${b.id}${r.blocked_title ? `（${r.blocked_title}）` : ''}` : `外部 ${b.who}`;
+    lines.push(`  等待：${what}，${fmtTime(r.blocked_at)} 起${r.blocked_note ? `；${r.blocked_note}` : ''}`);
+  }
+  for (const p of parseBlocking(r.blocking)) lines.push(`  阻塞着：#${p.id}（${p.title}）`);
   if (full) {
     lines.push(`  建议：${r.rec}`, `  问题：${r.ask}`);
     if (r.pros) lines.push(`  好处：${r.pros}`);
@@ -212,6 +282,14 @@ export function attachPlan(id, currentRaw, files, nonce = () => randomBytes(4).t
  * @param {'--remote'|'--local'} where
  */
 export function wranglerBackend(where) {
+  /** @type {import('../src/decisions.js').DecisionRead} */
+  const read = async (sql, args) => d1(inlineSql(sql, args), where)[0];
+  /** 写计划整份写进一个文件执行，再回读核对（wrangler 拿不到每条的 changes）。 */
+  const writeChecked = (id, r) => {
+    d1Write(planSql(r.plan), where);
+    const [rows] = d1(inlineSql('SELECT blocked_on FROM decisions WHERE id = ?1', [id]), where);
+    if (!rows.length || (rows[0].blocked_on ?? null) !== r.expect) throw new Error(`#${id} 刚被别人改了，没有生效；重读后再试`);
+  };
   const loadFiles = (id) => {
     const [rows] = d1(inlineSql('SELECT files FROM decisions WHERE id = ?1', [checkId(id)]), where);
     if (!rows.length) throw new Error(`没有这条：${id}`);
@@ -236,6 +314,16 @@ export function wranglerBackend(where) {
     },
     async close(id, state, text, now) {
       d1Write(closeSql(id, state, text, now), where);
+    },
+    async block(id, target, text, now) {
+      const r = await blockDecisionPlan(read, checkId(id), target, text, now);
+      writeChecked(id, r);
+      return { blocked_on: r.blockedOn, child: r.child };
+    },
+    async unblock(id, text, now) {
+      const r = await unblockDecisionPlan(read, checkId(id), text, now);
+      writeChecked(id, r);
+      return { was: r.was };
     },
     async verdict(id, v, now) {
       d1Write(verdictSql(id, v, now), where);
@@ -321,6 +409,12 @@ export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = g
     async close(id, state, text) {
       await call('POST', `/v1/decisions/${checkId(id)}/close`, { body: { state, text } });
     },
+    async block(id, target, text) {
+      return getJson('POST', `/v1/decisions/${checkId(id)}/block`, { body: { ...target, text } });
+    },
+    async unblock(id, text) {
+      return getJson('POST', `/v1/decisions/${checkId(id)}/unblock`, { body: { text } });
+    },
     async verdict(id, v) {
       await call('POST', `/v1/decisions/${checkId(id)}/verdict`, { body: { v } });
     },
@@ -393,6 +487,9 @@ export async function main(argv, out = console.log, deps = {}) {
       return;
     }
     out(`${stage}：${rows.length} 条（全部 ${all.length}）`);
+    for (const r of rows.filter((x) => maybeWaiting(x, now))) {
+      out(`提示：#${r.id} 待执行超过 ${STALE_EXEC_DAYS} 天、最后一条留言是 Claude 的——可能在等人：用 block <id> --ask / --on / --external 标出来`);
+    }
     for (const r of rows) out(formatItem(r, { full: true }));
     return;
   }
@@ -416,6 +513,18 @@ export async function main(argv, out = console.log, deps = {}) {
   if (cmd === 'close') {
     await backend.close(checkId(id), flags.dropped ? 'dropped' : 'done', readText(flags), now);
     out(`#${id} 已${flags.dropped ? '撤回' : '结单'}`);
+    return;
+  }
+  if (cmd === 'block') {
+    const target = blockTarget(flags);
+    const r = await backend.block(checkId(id), target, readText(flags), now);
+    out(r.child && target.ask ? `#${id} 进入等待中：已建追问 #${r.child}，维护者在「待拍」里回答`
+      : `#${id} 进入等待中：等 ${r.child ? `#${r.child}` : r.blocked_on}`);
+    return;
+  }
+  if (cmd === 'unblock') {
+    const r = await backend.unblock(checkId(id), readText(flags), now);
+    out(`#${id} 不再等 ${r.was}，回到待执行`);
     return;
   }
   if (cmd === 'attach') {

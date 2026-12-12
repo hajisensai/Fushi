@@ -42,6 +42,13 @@ class FakeLifecycleService implements PlatformLifecycleService {
   Future<void> moveTaskToBack() async {
     moveTaskToBackCalled = true;
   }
+
+  int stopDatabaseHolderProcessesCalls = 0;
+
+  @override
+  Future<void> stopDatabaseHolderProcesses() async {
+    stopDatabaseHolderProcessesCalls++;
+  }
 }
 
 class FakeClipboardService implements PlatformClipboardService {

@@ -5,6 +5,58 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/ai/ai_provider_config.dart' show AiWireProtocol;
+
+/// 一轮 assistant 应答里必须**逐字**回放给同一家协议的原始内容块。
+///
+/// Anthropic 的思考模型（Claude Opus 5.5 / Sonnet 5.5 / Fable 等思考常开的模型）
+/// 在应答里带 `thinking` / `redacted_thinking` 块，工具循环里要原样回传：思考块的
+/// 签名绑定产出它的那段对话前缀，回放时改一个字节、删掉中间的一块，或只按
+/// 正文 / 工具调用重建这条消息，都会让后面的思考块失效（新账号直接 400），
+/// 不回传则模型每一步都丢掉上一步的推理。只有 [protocol] 与这次请求相同时才回放
+/// [blocks]；换了协议就按 [AiChatMessage.content] / [AiChatMessage.toolCalls]
+/// 重建（换家时思考本来就读不了）。
+class AiProviderContent {
+  const AiProviderContent({required this.protocol, required this.blocks});
+
+  final AiWireProtocol protocol;
+
+  /// 应答里 `content` 数组的原样副本（JSON 值，可直接再编码）。
+  final List<Map<String, Object?>> blocks;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'protocol': protocol.cliName,
+    'blocks': blocks,
+  };
+
+  /// [toJson] 的逆；形状不对（含未知协议）为 null——丢掉回放块只会让这一轮按正文
+  /// 重建，不会让整条消息读不回来。
+  static AiProviderContent? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final Object? name = raw['protocol'];
+    final Object? blocks = raw['blocks'];
+    if (blocks is! List) return null;
+    for (final AiWireProtocol protocol in AiWireProtocol.values) {
+      if (protocol.cliName != name) continue;
+      return AiProviderContent(
+        protocol: protocol,
+        blocks: aiJsonBlocks(blocks),
+      );
+    }
+    return null;
+  }
+}
+
+/// JSON 内容块列表的深拷贝（键统一成 String）：回放块与原应答互不共享可变对象，
+/// 编码请求时给最后一块挂缓存断点不会改到存着的那份。
+List<Map<String, Object?>> aiJsonBlocks(List<Object?> raw) =>
+    <Map<String, Object?>>[
+      for (final Object? block in raw)
+        if (block is Map)
+          (jsonDecode(jsonEncode(block)) as Map<Object?, Object?>)
+              .cast<String, Object?>(),
+    ];
+
 /// 一次应答报告的 token 用量。
 ///
 /// 每个字段都可空：null = 这家没报这一项（**不是 0**）。四项互不重叠——
@@ -143,7 +195,8 @@ class AiChatMessage {
       toolCalls = const <AiChatToolCall>[],
       toolCallId = null,
       toolName = null,
-      isError = false;
+      isError = false,
+      providerContent = null;
 
   /// [images] 只对 user 消息有意义：三家协议都只在用户回合收图。
   const AiChatMessage.user(this.content, {this.images = const <AiChatImage>[]})
@@ -152,8 +205,11 @@ class AiChatMessage {
       toolCalls = const <AiChatToolCall>[],
       toolCallId = null,
       toolName = null,
-      isError = false;
-  const AiChatMessage.assistant(this.content)
+      isError = false,
+      providerContent = null;
+
+  /// [providerContent]：这条回复的原始内容块（见 [AiProviderContent]）。
+  const AiChatMessage.assistant(this.content, {this.providerContent})
     : role = 'assistant',
       images = const <AiChatImage>[],
       cacheable = false,
@@ -164,13 +220,16 @@ class AiChatMessage {
 
   /// 模型上一轮发起了工具调用的那条 assistant 消息（原样回放进历史）。
   /// [content] 是同一轮的正文，可为空串。
-  const AiChatMessage.assistantToolCalls(this.content, this.toolCalls)
-    : role = 'assistant',
-      images = const <AiChatImage>[],
-      cacheable = false,
-      toolCallId = null,
-      toolName = null,
-      isError = false;
+  const AiChatMessage.assistantToolCalls(
+    this.content,
+    this.toolCalls, {
+    this.providerContent,
+  }) : role = 'assistant',
+       images = const <AiChatImage>[],
+       cacheable = false,
+       toolCallId = null,
+       toolName = null,
+       isError = false;
 
   /// 一次工具调用的执行结果。[toolCallId] 对应 [AiChatToolCall.id]（OpenAI /
   /// Anthropic 按它配对），[toolName] 对应 [AiChatToolCall.name]（Gemini 按名配对）。
@@ -184,7 +243,8 @@ class AiChatMessage {
   }) : role = 'tool',
        images = const <AiChatImage>[],
        cacheable = false,
-       toolCalls = const <AiChatToolCall>[];
+       toolCalls = const <AiChatToolCall>[],
+       providerContent = null;
 
   /// `system` / `user` / `assistant` / `tool`。
   final String role;
@@ -203,6 +263,18 @@ class AiChatMessage {
   final String? toolCallId;
   final String? toolName;
   final bool isError;
+
+  /// 只对 assistant 消息有意义：要逐字回放给同一家协议的原始内容块，没有为 null。
+  final AiProviderContent? providerContent;
+
+  /// 去掉 [providerContent] 的同一条 assistant 消息（其余角色原样返回）：历史被
+  /// 改写（上下文压缩）后思考块的签名已失效，只能整段不回放。
+  AiChatMessage withoutProviderContent() {
+    if (providerContent == null) return this;
+    return hasToolCalls
+        ? AiChatMessage.assistantToolCalls(content, toolCalls)
+        : AiChatMessage.assistant(content);
+  }
 
   bool get isSystem => role == 'system';
 

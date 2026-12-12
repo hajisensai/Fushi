@@ -323,6 +323,8 @@ void main() {
           token: 'tk',
         ),
       ]);
+      // client 角色 = 互联开着 + 配了 host；来源共享只在 client 时跑（interconnect_role.dart）。
+      await SyncRepository(phoneDb).setInterconnectEnabled(true);
     });
 
     tearDown(() async {

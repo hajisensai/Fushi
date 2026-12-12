@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -63,47 +64,51 @@ class VideoLoadingOverlay extends StatelessWidget {
               onPressed: onBack,
             ),
           ),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (title.isNotEmpty) ...<Widget>[
+          FloatingBallLane(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (title.isNotEmpty) ...<Widget>[
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 20),
+                    ],
+                    SizedBox(
+                      width: 44,
+                      height: 44,
+                      child: FushiCircularProgressIndicator(value: p),
+                    ),
+                    const SizedBox(height: 16),
                     Text(
-                      title,
+                      p != null
+                          ? '$phaseText  ${(p * 100).round()}%'
+                          : phaseText,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 20),
-                  ],
-                  SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: FushiCircularProgressIndicator(value: p),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    p != null ? '$phaseText  ${(p * 100).round()}%' : phaseText,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: cs.onSurfaceVariant,
-                      fontFeatures: const <FontFeature>[
-                        FontFeature.tabularFigures(),
-                      ],
-                    ),
-                  ),
-                  if (readSpeed != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: VideoReadSpeedLabel(
-                        readSpeed: readSpeed!,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: cs.onSurfaceVariant,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
                       ),
                     ),
-                ],
+                    if (readSpeed != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: VideoReadSpeedLabel(
+                          readSpeed: readSpeed!,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

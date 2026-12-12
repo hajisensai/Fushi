@@ -16,6 +16,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show openInterconnectNetworkCheckPage;
 import 'package:fushi/src/media/downloads/download_source_method.dart';
 import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/download_task_entry.dart';
@@ -30,6 +32,7 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 import 'package:fushi_engine/sync/downloads/download_ops.dart'
     show DownloadDeleteOutcome;
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -437,6 +440,23 @@ class _RemoteDownloadTasksSectionState
                 reason,
                 style: text.bodySmall?.copyWith(color: scheme.error),
               ),
+              if (o.failure == InterconnectHostFailure.unreachable)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: FushiTextButton(
+                    key: ValueKey<String>('$taskId-netcheck'),
+                    onPressed: () => unawaited(
+                      openInterconnectNetworkCheckPage(
+                        context,
+                        services: ref.read(
+                          interconnectNetworkCheckServicesProvider,
+                        ),
+                        focusUrl: o.host.anchorUrl,
+                      ),
+                    ),
+                    child: Text(t.interconnect_netcheck_open_check),
+                  ),
+                ),
             ],
           ),
         );

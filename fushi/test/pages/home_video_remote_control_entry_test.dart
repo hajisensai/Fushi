@@ -162,10 +162,12 @@ void main() {
     expect(remoteButton, findsNothing);
   });
 
-  testWidgets('本机正在做互联 host：生产探测路径不出现按钮', (WidgetTester tester) async {
+  testWidgets('互联总开关关着（配对清单、旧的主机开关都还在）：生产探测路径不出现按钮', (
+    WidgetTester tester,
+  ) async {
     final SyncRepository repo = SyncRepository(db);
     await tester.runAsync(() async {
-      await repo.setInterconnectEnabled(true);
+      await repo.setInterconnectEnabled(false);
       await repo.setServerEnabled(true);
       await repo.setFushiClientUrls(const <FushiClientUrl>[
         FushiClientUrl(

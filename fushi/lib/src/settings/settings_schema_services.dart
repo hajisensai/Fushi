@@ -2,6 +2,7 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_languages.dart';
@@ -18,7 +19,6 @@ import 'package:fushi/src/pages/implementations/opds_server_settings_section.dar
 import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
@@ -58,12 +58,6 @@ import 'package:fushi_engine/media/video/jimaku_client.dart'
 SettingsDestination buildServicesDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.services,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。归属表见 module_registry.dart，别在此另写判据。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.services,
-      c.appModel.moduleVisibility,
-    ),
     title: t.settings_destination_services,
     summary: t.settings_services_summary_accounts,
     icon: FushiIcons.cloud,
@@ -586,8 +580,9 @@ SettingsDestination buildServicesDestination() {
 /// 「搜索字幕的语言」：在线字幕检索（Jimaku 等）用的默认语言。
 ///
 /// 它决定的是视频字幕的行为而不是哪个账号，所以由「视频 › 字幕」放置；定义留在
-/// 本文件以沿用 Jimaku 语言表。因为离开了在线服务分类，分类级的模块门控要在
-/// 这里补上，保证「在线服务」模块关掉时它仍不出现。
+/// 本文件以沿用 Jimaku 语言表。不挂「在线服务」模块：运行时它也是本机字幕的首选语言
+/// （`AppModel.preferredSubtitleLanguageTag`：播放器挑字幕、来源扫描、导入视频挂字幕），
+/// 在线服务关着照样起作用，以前跟着在线服务藏起来就成了看不见却生效的设置。
 SettingsItem buildSubtitleSearchLanguageItem() {
   return SettingsSegmentedItem<String>(
     id: 'services.subtitle_default_language',
@@ -595,10 +590,6 @@ SettingsItem buildSubtitleSearchLanguageItem() {
     subtitle: t.video_setting_jimaku_default_language_hint,
     icon: FushiIcons.language,
     dropdown: true,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.services,
-      c.appModel.moduleVisibility,
-    ),
     options: <SettingsSegmentOption<String>>[
       SettingsSegmentOption<String>(
         value: '',
@@ -698,10 +689,7 @@ SettingsNavigationItem buildOpenServicesItem(String id) {
     // 与它指向的分类同门控：services 模块关掉时整行不渲染。留着就是一条通往已关
     // 模块的暗门（宿主分类——视频 / 下载——可能仍开着，所以宿主的 destination 级
     // 门控盖不住这一行）。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.services,
-      c.appModel.moduleVisibility,
-    ),
+    requiresModules: const <ModuleId>[ModuleId.services],
     onTap: (SettingsContext settingsContext) async {
       await pushSettingsPage(
         settingsContext,
@@ -1068,5 +1056,6 @@ SettingsDestination buildMediaServersDestination() => SettingsDestination(
   id: SettingsDestinationId.services,
   title: t.video_library_media_servers,
   icon: FushiIcons.server,
+  followsModuleOwnership: false,
   sections: <SettingsSection>[buildMediaServersSection()],
 );

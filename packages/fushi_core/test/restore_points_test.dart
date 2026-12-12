@@ -281,6 +281,51 @@ void main() {
       expect(partial.existsSync(), isFalse);
     });
 
+    test('复习库没有元数据的目录归 Rust 内核在写锁里清：Dart 修剪不删（可能正被另一进程写着）', () async {
+      final Directory root = Directory(store().root)..createSync();
+      final Directory srsInProgress = Directory(
+        p.join(root.path, '20200101-000000-000-srs-pre_update'),
+      )..createSync();
+      store().prune(RestorePointDatabase.srs);
+      expect(srsInProgress.existsSync(), isTrue);
+    });
+
+    test('另一方持着升级锁时不清主库残留（那可能是它正在写的点）', () async {
+      await seedDatabase(version: kFushiDbSchemaVersion);
+      final Directory root = Directory(store().root)..createSync();
+      final Directory partial = Directory(
+        p.join(root.path, '20200101-000000-000-fushi-pre_update'),
+      )..createSync();
+      final DatabaseUpgradeLock held = DatabaseUpgradeLock.tryAcquire(
+        dbPath(),
+      )!;
+      try {
+        store().prune(RestorePointDatabase.fushi);
+        expect(partial.existsSync(), isTrue);
+      } finally {
+        held.release();
+      }
+      store().prune(RestorePointDatabase.fushi);
+      expect(partial.existsSync(), isFalse);
+    });
+
+    test('待完成升级标记指着的点不被修剪，哪怕它比 3 个更新的点都旧', () async {
+      await seedDatabase(version: kFushiDbSchemaVersion - 1);
+      final RestorePoint pending = await createPoint();
+      store().markUpgradePending(pending);
+      for (int i = 0; i < 4; i++) {
+        await createPoint();
+      }
+      final List<String> kept = <String>[
+        for (final RestorePoint e in store().list(
+          database: RestorePointDatabase.fushi,
+        ))
+          e.id,
+      ];
+      expect(kept, contains(pending.id));
+      expect(kept, hasLength(4));
+    });
+
     test('id 时间戳是 UTC、定宽、按字典序即按时间', () {
       expect(restorePointTimestamp(0), '19700101-000000-000');
       expect(
@@ -495,6 +540,28 @@ void main() {
       }
       expect(markerIn(dbPath()), 'new');
       expect(store().hasPendingRollback, isFalse);
+    });
+
+    test('回滚日志在时非主进程（:popup）拒绝开库，不在原处建空库', () async {
+      final RestorePoint target = await seedRollbackScene();
+      Directory(store().root).createSync(recursive: true);
+      File(
+        p.join(store().root, kRestorePointRollbackJournalFileName),
+      ).writeAsStringSync('{}');
+      File(dbPath()).renameSync('${dbPath()}.moved');
+      final FushiDatabase popup = FushiDatabase(tmp.path, isMainProcess: false);
+      final Matcher refused = throwsA(
+        isA<V183UpgradeBusyException>().having(
+          (V183UpgradeBusyException e) => e.segmentId,
+          'segmentId',
+          kDatabaseRollbackStepId,
+        ),
+      );
+      await expectLater(popup.customSelect('SELECT 1').get(), refused);
+      // 开库器本身失败时 drift 的 LazyDatabase.close 把同一个失败再抛一次（没有连接可关）。
+      await expectLater(popup.close(), refused);
+      expect(File(dbPath()).existsSync(), isFalse);
+      expect(target.id, isNotEmpty);
     });
 
     test('回滚作废上次升级的「待完成」标记：换回来的库再升级要重拍', () async {

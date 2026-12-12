@@ -52,6 +52,10 @@ import '../../tool/test_flow/pre_push_ci_gates.dart';
 const Set<String> kDeclaredRoleSnapshot = <String>{
   r'actions/native-artifact-store: Restore native artifact (${{ inputs.name }}) [read]',
   'leaderboard-worker-deploy.yml/deploy: Show deploy target [read]',
+  // 全量单测的工作单元（2026-12-09）：分片 job 要写 unit-tests/<i>-of-4，token 因此能写；取钉住的
+  // 耗时表、查本单元是否已绿只读（gh api GET）。
+  'main.yml/unit-tests: Fetch the suite timing table [read]',
+  'main.yml/unit-tests: Is this unit already green on the commit [read]',
   'mirror-releases.yml/mirror: Read current R2 ledger [read]',
   'release-desktop.yml/macos: Notarize and staple macOS app [sign]',
   'release-desktop.yml/macos: Sign and notarize macOS dmg [sign]',

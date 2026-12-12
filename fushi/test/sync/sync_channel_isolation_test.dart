@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show LocalAudioPackageContents;
+import 'interconnect_role_fixture.dart';
 
 /// BUG-1604 守卫：双通道的**循环结构**不变式——「一条通道抛异常，其余通道照跑」。
 ///
@@ -89,6 +90,8 @@ void main() {
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       await repo.setAutoSyncEnabled(true);
+      // 互联通道的自动同步开关只在本机是互联 client 时起作用（interconnect_role.dart）。
+      await becomeInterconnectClient(repo);
 
       final ({_ProbeBackend cloud, _ProbeBackend interconnect}) p =
           _probePair();
@@ -137,6 +140,8 @@ void main() {
     ) async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
+      // 互联通道的自动同步开关只在本机是互联 client 时起作用（互联角色判据）。
+      await becomeInterconnectClient(SyncRepository(db));
       await arrange(SyncRepository(db));
       final _ProbeBackend cloud = _ProbeBackend();
       final _ProbeBackend ic = _ProbeBackend();
@@ -182,6 +187,7 @@ void main() {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
+      await becomeInterconnectClient(repo);
       await repo.setAutoSyncEnabled(true);
       await repo.setInterconnectAutoSyncEnabled(false);
       final List<SyncChannel> pair = quietPair(
@@ -201,6 +207,8 @@ void main() {
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
       await repo.setAutoSyncEnabled(true);
+      // 互联通道的自动同步开关只在本机是互联 client 时起作用（interconnect_role.dart）。
+      await becomeInterconnectClient(repo);
       // per-book 路径要先取到书，取不到会在进入通道循环前就以 nothingToSync 收尾。
       const String bookKey = 'bug1604book';
       await db.insertEpubBook(

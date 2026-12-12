@@ -1075,7 +1075,6 @@ void main() {
       );
 
       final after = FushiDatabase(curDir.path);
-      addTearDown(after.close);
       // 本库位置行仍挂本库 uid（合并只换值不换键）。
       final String afterUid = (await after.resolveEpubBookUid('lwwbook'))!;
       final pos = await after.getReaderPosition(afterUid);
@@ -1098,11 +1097,15 @@ void main() {
       final zip2 = p.join(zipDir.path, 'b2.zip');
       await _exportZip(src2, src2Dir.path, zip2);
       await src2.close();
+      // 合并是换库流程：目标库的连接先关（开着的连接占着开库锁，合并会被拒）。
+      await after.close();
       await BackupRestoreService.mergeRestoreBackup(
         dbDirectory: curDir.path,
         zipPath: zip2,
       );
-      final pos2 = await after.getReaderPosition(afterUid);
+      final reopened = FushiDatabase(curDir.path);
+      addTearDown(reopened.close);
+      final pos2 = await reopened.getReaderPosition(afterUid);
       expect(pos2!.sectionIndex, 9); // unchanged — older backup ignored
     },
   );
@@ -1164,7 +1167,6 @@ void main() {
       zipPath: zip,
     );
     final after = FushiDatabase(curDir.path);
-    addTearDown(after.close);
     final String uid = (await after.resolveEpubBookUid('mvol'))!;
     expect((await after.getBookPosition(uid))!.sectionIndex, 9);
     expect(
@@ -1190,11 +1192,15 @@ void main() {
     final zip2 = p.join(zipDir.path, 'm2.zip');
     await _exportZip(src2, src2Dir.path, zip2);
     await src2.close();
+    // 合并是换库流程：目标库的连接先关（开着的连接占着开库锁，合并会被拒）。
+    await after.close();
     await BackupRestoreService.mergeRestoreBackup(
       dbDirectory: curDir.path,
       zipPath: zip2,
     );
-    expect((await after.getBookPosition(uid))!.sectionIndex, 9);
+    final reopened = FushiDatabase(curDir.path);
+    addTearDown(reopened.close);
+    expect((await reopened.getBookPosition(uid))!.sectionIndex, 9);
   });
 
   test(

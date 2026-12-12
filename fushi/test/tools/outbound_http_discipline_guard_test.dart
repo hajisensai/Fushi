@@ -143,6 +143,11 @@ const Map<String, String> kBareOutboundRegistry = <String, String>{
       '（https 走指纹钉扎，http 需显式允许），与 interconnect_host_channel 同一理由。',
   'packages/fushi_engine/lib/sync/pairing/fushi_ping_client.dart':
       '配对 peer 存活 ping：目标是 mDNS 发现出来的局域网地址。',
+  'fushi/lib/src/sync/interconnect_network_probe.dart':
+      '互联「网络检测」：① 公网出口回显（Fushi 自己的 /v1/ip）故意 findProxy 钉死 DIRECT，'
+      '并按 A / AAAA 各连一次——测的就是本机真实出口 IPv4 / IPv6，走用户代理测到的是代理'
+      '的出口地址，判定（大内网 / 公网 / IPv6 是否出得去）全错；信任根经 createTrustedHttpClient。'
+      '② UPnP GetExternalIPAddress 打局域网里路由器的 SSDP LOCATION，走代理到不了路由器。',
   'fushi/lib/src/sync/interconnect_peer_addresses.dart':
       '互联地址学习（/api/host/addresses）：目标恒为已配对 host 的某条地址（LAN / IPv6 / '
       '组网 / P2P 本地转发口 127.0.0.1），与 interconnect_host_channel 同一理由；隧道口走代理必然取不到。',
@@ -150,7 +155,7 @@ const Map<String, String> kBareOutboundRegistry = <String, String>{
 
 /// 登记在案的文件总数（装配点 + 豁免）。**这是自校验用的哨兵**：改清单必须同步改这个数，
 /// 光靠「新增未登记即红」挡不住「悄悄多登记一条」。
-const int kRegisteredOutboundFileCount = 23;
+const int kRegisteredOutboundFileCount = 24;
 
 /// 裸出站构造的判据。
 ///

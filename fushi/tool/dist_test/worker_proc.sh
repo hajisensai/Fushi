@@ -526,8 +526,11 @@ wp_kill() {
   # --coverage it merges the VM's report in one synchronous loop that runs for
   # minutes at 100% CPU, so the handler only gets its turn after that. Seen
   # 2026-10-30: a timed-out batch's flutter tool outlived the kill by 30 min.
+  # Looked at every tenth of a second (builtins only): a group that goes on
+  # TERM is gone in milliseconds, and a whole second per look made every
+  # kill cost one.
   waited=0
-  while [ "$waited" -lt "${WP_KILL_GRACE:-10}" ]; do
+  while [ "$waited" -lt $(( ${WP_KILL_GRACE:-10} * 10 )) ]; do
     alive=
     for v in $victims; do
       kill -0 "$v" 2>/dev/null && alive=1
@@ -536,7 +539,7 @@ wp_kill() {
       wp_group_alive "$p" && alive=1
     done
     [ -n "$alive" ] || return 0
-    sleep 1
+    sleep 0.1
     waited=$((waited + 1))
   done
   # shellcheck disable=SC2086
@@ -556,9 +559,41 @@ wp_kill() {
 # `kill -- -<child>` hit nothing and only the tree gathered at kill time was
 # ended; a flutter_tester whose flutter tool was already gone sat on
 # self-linux as a child of init for a day and a half (0.9 GB).
+#
+# Windows (Git Bash) has no process group for the Windows programs (dart,
+# flutter_tester), and wp_kill's `taskkill /T` follows Windows' parent links
+# only: a flutter_tester whose flutter tool had already exited hangs off no
+# tree at all. 2026-12-10, wight-win: three of them sat for six hours on
+# a dead parent, one holding the checkout's
+# build/native_assets/windows/sqlite3.dll, so every later run there failed
+# its build with "Deletion failed ... sqlite3.dll" and the machine was put
+# aside. So there the child is started inside a Windows job object
+# (wp_job_hold) before it runs anything: every process it starts is in the
+# job whatever becomes of its parent, and the job ends with the work
+# (wp_reap, or this script's end).
 wp_spawn() {
+  local fifo= winpid
+  wp_job_end
+  if wp_windows; then
+    [ -n "${wp_job_py_cmd:-}" ] || wp_job_py_cmd=$(wp_python) || wp_job_py_cmd=none
+    fifo=$(mktemp -u "${TMPDIR:-/tmp}/wp-job.XXXXXX") && mkfifo "$fifo" || fifo=
+  fi
   set -m
-  "$@" &
+  if [ -n "$fifo" ]; then
+    # Waits for the holder's word before it runs anything; whatever the
+    # word, the work runs (a worker that cannot make the job is no worse
+    # off than before it, and says why).
+    (
+      read -r go reason < "$fifo"
+      rm -f "$fifo"
+      [ "${go:-}" = go ] || echo "dist worker: no Windows job for the work" \
+        "(${reason:-${go:-the holder did not start}}): what it leaves" \
+        "running may outlive it" >&2
+      exec "$@"
+    ) &
+  else
+    "$@" &
+  fi
   wp_child=$!
   set +m
   wp_mem_pid=
@@ -566,14 +601,135 @@ wp_spawn() {
     wp_mem_watch "$wp_child" < /dev/null > /dev/null 2>&1 &
     wp_mem_pid=$!
   fi
+  if [ -n "$fifo" ]; then
+    # Opened after every other fork of this call, so only this script holds
+    # the holder's stdin (wp_job_end).
+    winpid=$(cat "/proc/$wp_child/winpid" 2>/dev/null) || winpid=
+    exec {wp_job_fd}> >(wp_job_hold "$winpid" > "$fifo")
+    wp_job_pid=$!
+  fi
+}
+
+# Ends the job of the last wp_spawn (Windows): tells its holder `end` and
+# waits until the holder has ended what was still in it. Nothing when there
+# is none. A script that dies before this closes the holder's stdin all the
+# same, which ends the job too.
+wp_job_end() {
+  [ -n "${wp_job_fd:-}" ] || return 0
+  ( trap '' PIPE; echo end >&"$wp_job_fd" ) 2> /dev/null
+  exec {wp_job_fd}>&-
+  wp_job_fd=
+  [ -z "${wp_job_pid:-}" ] || wp_wait "$wp_job_pid"
+  wp_job_pid=
+}
+
+# The Windows job holder of wp_spawn, run by Python (wp_python). It puts the
+# process argv[1] (a Windows pid: the work's child, still waiting for the
+# word) in a new job, says `go` on stdout and lets go of it, then waits on
+# stdin for `end` or its end (wp_job_end, or the script gone). Not for that
+# process: an msys program that execs another msys program (`env`, `bash`)
+# leaves its Windows process at once, while the work runs on in the next
+# one. Then whatever is still in the job -- a flutter_tester its flutter
+# tool left, a daemon -- is ended, and said on stderr. The job also ends
+# with its last handle: when the holder itself is killed (wp_kill of the
+# script's tree, worker_kill.sh, worker_slot.sh's end_tree), Windows ends
+# the whole job with it. On any failure it says `fail <why>` instead of
+# `go`, and the work runs without a job.
+# shellcheck disable=SC2016 # Python, not shell
+WP_JOB_PY='
+import ctypes, os, sys
+from ctypes import wintypes as w
+
+def word(text):
+    os.write(1, (text + "\n").encode())
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 1)  # lets go of the fifo
+
+k = ctypes.WinDLL("kernel32", use_last_error=True)
+k.CreateJobObjectW.restype = w.HANDLE
+k.OpenProcess.restype = w.HANDLE
+k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+k.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+k.SetInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+k.QueryInformationJobObject.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.c_void_p]
+k.AssignProcessToJobObject.argtypes = [w.HANDLE, w.HANDLE]
+k.TerminateJobObject.argtypes = [w.HANDLE, w.UINT]
+
+class Basic(ctypes.Structure):
+    _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", w.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", w.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", w.DWORD),
+                ("SchedulingClass", w.DWORD)]
+
+class Extended(ctypes.Structure):
+    _fields_ = [("Basic", Basic),
+                ("Io", ctypes.c_uint64 * 6),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+class Accounting(ctypes.Structure):
+    _fields_ = [("Times", ctypes.c_int64 * 4),
+                ("TotalPageFaultCount", w.DWORD),
+                ("TotalProcesses", w.DWORD),
+                ("ActiveProcesses", w.DWORD),
+                ("TotalTerminatedProcesses", w.DWORD)]
+
+def fail(what):
+    word("fail %s failed (error %d)" % (what, ctypes.get_last_error()))
+    sys.exit(1)
+
+try:
+    pid = int(sys.argv[1])
+except (IndexError, ValueError):
+    word("fail no Windows pid for the child")
+    sys.exit(1)
+job = k.CreateJobObjectW(None, None) or fail("CreateJobObject")
+limits = Extended()
+limits.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)) or fail("SetInformationJobObject")
+# PROCESS_SET_QUOTA | PROCESS_TERMINATE
+proc = k.OpenProcess(0x0100 | 0x0001, False, pid) or fail("OpenProcess")
+k.AssignProcessToJobObject(job, proc) or fail("AssignProcessToJobObject")
+word("go")
+for line in sys.stdin:
+    if line.strip() == "end":
+        break
+acct = Accounting()
+if k.QueryInformationJobObject(job, 1, ctypes.byref(acct), ctypes.sizeof(acct), None) and acct.ActiveProcesses:
+    sys.stderr.write("dist worker: ending what the work left running (%d Windows process(es) of its job)\n" % acct.ActiveProcesses)
+    sys.stderr.flush()
+k.TerminateJobObject(job, 1)
+'
+
+# wp_job_hold <winpid>: runs WP_JOB_PY for the Windows process <winpid>,
+# its word on stdout (wp_spawn's fifo), `end` on stdin (wp_job_end). The
+# program goes as an argument with Git Bash's path conversion off, so it
+# reaches Python as written; wp_spawn looks the Python command up
+# (wp_job_py_cmd) once per script.
+wp_job_hold() {
+  local -a py
+  if [ "${wp_job_py_cmd:-none}" = none ]; then
+    echo "fail no Python 3 on this worker"
+    return 1
+  fi
+  read -r -a py <<< "$wp_job_py_cmd"
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' "${py[@]}" -c "$WP_JOB_PY" "$1"
 }
 
 # After the work's child $1 (from wp_spawn) has exited, whichever way: ends
 # what is left of its process group (a tester its tool did not stop, a
-# daemon it started) and says so on stderr.
+# daemon it started) and says so on stderr. On Windows its job goes the same
+# way (wp_job_end): what is still in it is ended before this returns.
 wp_reap() {
   wp_stop "${wp_mem_pid:-}"
   wp_mem_pid=
+  wp_job_end
   [ -n "${1:-}" ] || return 0
   wp_group_alive "$1" || return 0
   echo "dist worker: ending what the work left running (process group $1)" >&2

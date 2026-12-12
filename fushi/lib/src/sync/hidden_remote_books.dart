@@ -1,6 +1,7 @@
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/sync/cloud_remote_book_client.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/own_library_remote_sources.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -50,11 +51,7 @@ Future<OwnLibraryRemoteSources<RemoteBookClient>> resolveShelfRemoteBookSources(
 Future<RemoteBookClient?> resolveShelfInterconnectBookClient(
   FushiDatabase database,
 ) async {
-  final SyncRepository syncRepo = SyncRepository(database);
-  if (!await syncRepo.isInterconnectEnabled()) return null;
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-  if (!await backend.restoreAuth(syncRepo)) return null;
-  return backend;
+  return authenticatedInterconnectClient(SyncRepository(database));
 }
 
 /// 书架的云盘来源：云备份通道开着、后端是文件箱且鉴权成功 → [CloudRemoteBookClient]，

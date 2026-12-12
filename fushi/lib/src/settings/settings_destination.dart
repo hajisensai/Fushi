@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/module_id.dart' show ModuleId;
+import 'package:fushi/src/models/module_registry.dart'
+    show moduleOfSettingsDestination;
 import 'package:fushi/src/settings/setting_applicability.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -64,6 +67,15 @@ bool settingApplies(
     ) ??
     true;
 
+/// [modules] 在 [context] 这台设备上是否全开着（平台上不存在的模块算关；空 = 不挂模块）。
+///
+/// 一行 / 一组设置属于某些模块的功能时（`requiresModules:`），显隐读这里；运行时由模块
+/// 自己的总闸兜住（模块关掉 = 它的功能入口与后台都不再跑，见 `module_registry.dart` 与
+/// `setting_applicability.dart` 的说明），两边读的是同一份 `ModuleVisibility`。
+bool settingModulesEnabled(List<ModuleId> modules, SettingsContext context) =>
+    modules.isEmpty ||
+    modules.every(context.appModel.moduleVisibility.isEnabled);
+
 /// 渲染时求值的副标题。返回 null = 用静态 [SettingsItem.subtitle]。
 ///
 /// 与 [SettingsItem.titleBuilder] 同一条纪律：schema 树按 locale 缓存、构造期求值，
@@ -90,6 +102,19 @@ typedef SettingsDoubleFormatter = String Function(double value);
 /// [SettingsSliderItem.boundsOf] 返回它；record 自带结构相等，渲染签名可直接比较。
 typedef SettingsSliderBounds = ({double min, double max, int? divisions});
 
+/// 分页页签里的一页（[SettingsDestination.tabs]）：[id] 对上 [SettingsSection.tab]。
+class SettingsDestinationTab {
+  const SettingsDestinationTab({required this.id, required this.label});
+
+  final String id;
+  final String label;
+}
+
+/// 实时预览（[SettingsDestination.preview]）：[tabId] 是当前页签（没有页签时为 null），
+/// 预览据此换内容（例如歌词页「背景」页签让预览直接换背景）。预览只展示、不声明设置项。
+typedef SettingsPreviewBuilder =
+    Widget Function(SettingsContext context, String? tabId);
+
 /// 设置导航里的一页。`final class`：库外不许继承 / 实现——子类的 `super(body: …)`
 /// 会是一处「设置项只声明一次」棘轮之外的 body 逃生口，见
 /// test/helpers/settings_destination_body_scan.dart。
@@ -101,10 +126,13 @@ final class SettingsDestination {
     required this.sections,
     this.summary,
     this.visible,
+    this.followsModuleOwnership = true,
     this.body,
     this.bodyBeforeSections = false,
     this.bodySearchEntries = const <SettingsBodySearchEntry>[],
     this.bodyFillsViewport = false,
+    this.tabs = const <SettingsDestinationTab>[],
+    this.preview,
   });
 
   final SettingsDestinationId id;
@@ -112,6 +140,14 @@ final class SettingsDestination {
   final IconData icon;
   final String? summary;
   final SettingsVisibility? visible;
+
+  /// 整页的模块门是否由 [id] 的归属派生（`moduleOfSettingsDestination`）。默认 true。
+  ///
+  /// 只有「借用父分类 id 的独立子页」才置 false：它的 id 沿用父分类（子页与父分类同 id，
+  /// 见 `SettingsDetailPage.subPage`），但入口在模块之外也要进得去（媒体服务器管理页，
+  /// BUG-5445：「在线服务」模块关着时，书 / 漫画 / 视频里的「去设置添加服务器」仍要能到）。
+  /// 分类里其余条目照旧随模块门控；此页的行自己要跟模块走就用 `requiresModules:`。
+  final bool followsModuleOwnership;
   final List<SettingsSection> sections;
 
   /// 可选的「整页正文」逃生口：非空时，渲染器在渲染完 [sections] 后把
@@ -138,11 +174,61 @@ final class SettingsDestination {
   /// 契约平铺，因为那里本来就没有可占满的视口。
   final bool bodyFillsViewport;
 
+  /// 分页页签：非空时推入的详情页顶上画一排页签，正文只列 [SettingsSection.tab] 等于
+  /// 当前页签的分组（宽屏主从 / 嵌进父级滚动的场合不分页，全部分组照序平铺）。
+  /// 只是**展示**上的分页：设置搜索、控制通道、伴屏照旧遍历全部 [sections]，搜索跳到
+  /// 某一项时页签自动切到它所在的那页（`SettingsPreviewTabsLayout`）。
+  final List<SettingsDestinationTab> tabs;
+
+  /// 实时预览：非空时推入的详情页分成「左边设置 + 右边预览」（窄屏 / 竖屏预览在顶部），
+  /// 改设置即时看到效果。预览不是设置正文逃生口——它不声明任何设置项。
+  final SettingsPreviewBuilder? preview;
+
+  /// 推入的详情页走「页签 + 预览」版面（`SettingsPreviewTabsLayout`）。
+  bool get hasPreviewLayout => tabs.isNotEmpty || preview != null;
+
+  /// 只含页签 [tabId] 那些分组的副本（页签只剩这一个，版面就不再画页签条），预览照旧。
+  /// 版面切页与覆盖测试逐页遍历都走它。
+  SettingsDestination tabPage(String tabId) => SettingsDestination(
+    id: id,
+    title: title,
+    icon: icon,
+    summary: summary,
+    visible: visible,
+    followsModuleOwnership: followsModuleOwnership,
+    sections: <SettingsSection>[
+      for (final SettingsSection section in sections)
+        if (section.tab == tabId) section,
+    ],
+    tabs: <SettingsDestinationTab>[
+      for (final SettingsDestinationTab tab in tabs)
+        if (tab.id == tabId) tab,
+    ],
+    preview: preview,
+  );
+
+  /// 第一个含 [itemId] 的分组所在的页签；不在任何页签里为 null。
+  String? tabOfItem(String itemId) {
+    for (final SettingsSection section in sections) {
+      if (section.items.any((SettingsItem item) => item.id == itemId)) {
+        return section.tab;
+      }
+    }
+    return null;
+  }
+
   /// [bodyFillsViewport] 真正生效的判据（三个渲染器共用，免得各写一份）。
   bool fillsViewport(SettingsContext context) =>
       bodyFillsViewport && body != null && visibleSections(context).isEmpty;
 
-  bool isVisible(SettingsContext context) => visible?.call(context) ?? true;
+  /// 整页出不出现：先看 [id] 归属的模块（唯一归属表 `moduleOfSettingsDestination`，
+  /// 模块关掉 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选，三条渲染路径共用），
+  /// 再叠纯展示的 [visible]。模块门由 [id] 派生，不在各分类里另写一份。
+  bool isVisible(SettingsContext context) =>
+      settingModulesEnabled(<ModuleId>[
+        if (followsModuleOwnership) ?moduleOfSettingsDestination(id),
+      ], context) &&
+      (visible?.call(context) ?? true);
 
   /// 换掉 [body]、其余字段原样保留的副本。替换正文（例如测试里把正文换成接假
   /// 服务器的同一个组件）一律走这里，不按字段手抄——手抄会漏掉
@@ -160,10 +246,13 @@ final class SettingsDestination {
       sections: sections,
       summary: summary,
       visible: visible,
+      followsModuleOwnership: followsModuleOwnership,
       body: body,
       bodyBeforeSections: bodyBeforeSections,
       bodySearchEntries: bodySearchEntries,
       bodyFillsViewport: bodyFillsViewport,
+      tabs: tabs,
+      preview: preview,
     );
   }
 
@@ -219,10 +308,12 @@ class SettingsSection {
     this.footerBuilder,
     this.visible,
     this.applicability,
+    this.requiresModules = const <ModuleId>[],
     bool collapsedByDefault = false,
     SettingsSectionPresentation? presentation,
     this.summaryBuilder,
     this.liveListenable,
+    this.tab,
   }) : presentation =
            presentation ??
            (collapsedByDefault
@@ -243,8 +334,10 @@ class SettingsSection {
     this.footerBuilder,
     this.visible,
     this.applicability,
+    this.requiresModules = const <ModuleId>[],
     this.summaryBuilder,
     this.liveListenable,
+    this.tab,
   }) : _unfiltered = unfiltered;
 
   /// Stable identity independent of translated titles or visible row positions.
@@ -263,6 +356,9 @@ class SettingsSection {
   /// 整组在这台设备上起不起作用（[SettingApplicability]）：显隐由它派生，再叠 [visible]。
   /// 分组里各行的运行时生效值经同一个判据读（见 `setting_applicability.dart`）。
   final SettingApplicability? applicability;
+
+  /// 整组属于哪些模块的功能（全开着才显示）。见 [settingModulesEnabled]。
+  final List<ModuleId> requiresModules;
   final List<SettingsItem> items;
 
   /// 渲染用的组尾说明（[footerBuilder] 优先于静态 [footer]）。
@@ -281,6 +377,9 @@ class SettingsSection {
   /// 消失仍由宿主重建决定）。
   final Listenable? Function(SettingsContext context)? liveListenable;
 
+  /// 所属页签（[SettingsDestination.tabs] 的 id）；页面没有页签时为 null。
+  final String? tab;
+
   final SettingsSection? _unfiltered;
 
   /// 旧调用点的兼容读取；新代码显式使用 presentation。折叠仅影响展示，
@@ -289,6 +388,7 @@ class SettingsSection {
       presentation == SettingsSectionPresentation.collapsed;
 
   bool isVisible(SettingsContext context) =>
+      settingModulesEnabled(requiresModules, context) &&
       settingApplies(applicability, context) &&
       (visible?.call(context) ?? true);
 
@@ -302,9 +402,11 @@ class SettingsSection {
     footerBuilder: footerBuilder,
     visible: visible,
     applicability: applicability,
+    requiresModules: requiresModules,
     presentation: presentation,
     summaryBuilder: summaryBuilder,
     liveListenable: liveListenable,
+    tab: tab,
     items: items,
   );
 
@@ -320,9 +422,11 @@ class SettingsSection {
       footerBuilder: source.footerBuilder,
       visible: source.visible,
       applicability: source.applicability,
+      requiresModules: source.requiresModules,
       presentation: source.presentation,
       summaryBuilder: source.summaryBuilder,
       liveListenable: source.liveListenable,
+      tab: source.tab,
       items: source.items
           .where((SettingsItem item) => item.isVisible(context))
           .toList(growable: false),
@@ -340,6 +444,7 @@ sealed class SettingsItem {
     this.icon,
     this.visible,
     this.applicability,
+    this.requiresModules = const <ModuleId>[],
     this.reader,
     this.video,
   });
@@ -383,6 +488,11 @@ sealed class SettingsItem {
   /// 不读存着的原值——藏起来的开关不能照样起作用。
   final SettingApplicability? applicability;
 
+  /// 这一行属于哪些模块的功能（全开着才显示）：放在别的分类里的模块设置（如「通用」里的
+  /// 「听歌计入学习」属于音乐）用它声明归属，不在 [visible] 里手拼模块判据。见
+  /// [settingModulesEnabled]。
+  final List<ModuleId> requiresModules;
+
   /// 书内快捷面板放置；null = 仅全局可见。
   final ReaderPlacement? reader;
 
@@ -390,6 +500,7 @@ sealed class SettingsItem {
   final VideoPlacement? video;
 
   bool isVisible(SettingsContext context) =>
+      settingModulesEnabled(requiresModules, context) &&
       settingApplies(applicability, context) &&
       (visible?.call(context) ?? true);
 
@@ -430,6 +541,7 @@ class SettingsNavigationItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   }) : assert(builder != null || onTap != null || child != null);
@@ -473,6 +585,7 @@ class SettingsStatusItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.actionLabel,
@@ -513,6 +626,7 @@ class SettingsActionItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   });
@@ -715,6 +829,7 @@ class SettingsSwitchItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.defaultValue,
@@ -787,6 +902,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.controlBelow = true,
@@ -864,6 +980,7 @@ class SettingsSliderItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.min = 0,
@@ -931,6 +1048,7 @@ class SettingsStepperItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
     this.defaultValue,
@@ -966,6 +1084,7 @@ class SettingsTextItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   });
@@ -1009,6 +1128,7 @@ class SettingsNumberItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   });
@@ -1046,6 +1166,7 @@ class SettingsCustomItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   }) : rowsBuilder = null;
@@ -1068,6 +1189,7 @@ class SettingsCustomItem extends SettingsItem {
     super.icon,
     super.visible,
     super.applicability,
+    super.requiresModules,
     super.reader,
     super.video,
   }) : reset = null,

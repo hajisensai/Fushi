@@ -69,13 +69,24 @@ pub enum Phase {
 }
 
 pub enum Command {
-    Start { force: bool },
+    Start {
+        force: bool,
+    },
     Rebuild,
     Refresh,
-    Instant { cards: u32, at_ms: i64 },
-    Current { cards: u32, now_ms: i64 },
+    Instant {
+        cards: u32,
+        at_ms: i64,
+    },
+    /// `cards` 张候选卡在 `times` 各个时刻的回忆率（时刻在外、卡在内）：统计的此刻 / 各个视野、检查器曲线一次算完。
+    Current {
+        cards: u32,
+        times: Vec<i64>,
+    },
     Answered,
-    Purged { ids: Vec<i64> },
+    Purged {
+        ids: Vec<i64>,
+    },
     Close,
 }
 
@@ -203,8 +214,8 @@ impl Kernel {
                     k.host
                         .done(op, Ok(()), |w| write_scores(w, scores.as_deref()));
                 }
-                Command::Current { cards, now_ms } => {
-                    let scores = k.current(op, cards, now_ms).await;
+                Command::Current { cards, times } => {
+                    let scores = k.current(op, cards, &times).await;
                     k.host
                         .done(op, Ok(()), |w| write_scores(w, scores.as_deref()));
                 }
@@ -1174,19 +1185,25 @@ impl Kernel {
         }
     }
 
-    /// 统计 / 今天答过的卡用：此刻的回忆率，直接查询、不进分数表。
-    async fn current(self: &Rc<Self>, op: u32, cards: u32, now_ms: i64) -> Option<Vec<f32>> {
+    /// 统计 / 今天答过的卡 / 检查器曲线用：`cards` 张候选卡在 `times` 各个时刻的回忆率（时刻在外、卡在内，共
+    /// `cards × times` 个），直接查询、不进分数表。几个时刻也只对齐一次日志、向宿主要一次查询行、调一次 runtime：
+    /// 曲线的几十个取样点不再各自一次往返（BUG-5999）。
+    async fn current(self: &Rc<Self>, op: u32, cards: u32, times: &[i64]) -> Option<Vec<f32>> {
         let backend = self.scoring_backend()?;
         let scored: R<Option<Vec<f32>>> = async {
             if !self.refresh().await? {
                 return Ok(None);
             }
-            if cards == 0 {
+            if cards == 0 || times.is_empty() {
                 return Ok(Some(Vec::new()));
             }
-            let (rows, _) = self.host.query_rows(op, None, now_ms).await?;
+            let rows = self.host.query_rows_at(op, times).await?;
             let _serial = self.queue.lock().await;
-            Ok(Some(backend.query(&self.host, &rows).await?))
+            let scores = backend.query(&self.host, &rows).await?;
+            if scores.len() != cards as usize * times.len() {
+                return Err(Fault::new("current: result count mismatch"));
+            }
+            Ok(Some(scores))
         }
         .await;
         match scored {

@@ -65,6 +65,8 @@ struct ContainerShape {
   // uncompressed key block info, 8-bit first/last key lengths and NO terminator
   // after those inline copies.
   int version_major = 2;
+  // Extra raw header attributes appended verbatim (e.g. ` Description="&lt;b&gt;…"`).
+  std::string extra_header_attrs;
 };
 
 // ASCII-only headwords widen to UTF-16LE by interleaving zero bytes, which is
@@ -182,7 +184,8 @@ inline std::vector<uint8_t> build_container_shaped(
   std::string header = std::string("<") + shape.root_element +
                        " GeneratedByEngineVersion=\"" + (v2 ? "2.0" : "1.2") +
                        "\" Encrypted=\"0\" Encoding=\"" +
-                       shape.encoding_attr + "\" Title=\"" + title + "\"/>";
+                       shape.encoding_attr + "\" Title=\"" + title + "\"" +
+                       shape.extra_header_attrs + "/>";
   put_be32(file, uint32_t(header.size()));
   file.insert(file.end(), header.begin(), header.end());
   put_be32(file, 0);  // header adler (ignored)
@@ -274,6 +277,15 @@ inline std::vector<uint8_t> build_mdx_bad_offsets(
 inline std::vector<uint8_t> build_mdx_plain(
     const std::string& title, const std::vector<std::pair<std::string, std::string>>& entries) {
   return build_container(title, entries, /*null_terminate=*/true);
+}
+
+// MDX with extra header attributes (Description etc.), otherwise build_mdx_plain.
+inline std::vector<uint8_t> build_mdx_with_header(
+    const std::string& title, const std::vector<std::pair<std::string, std::string>>& entries,
+    const std::string& extra_header_attrs) {
+  ContainerShape shape;
+  shape.extra_header_attrs = extra_header_attrs;
+  return build_container_shaped(title, entries, /*null_terminate=*/true, shape);
 }
 
 // MDD: binary file records keyed by path, byte-exact (no terminator).

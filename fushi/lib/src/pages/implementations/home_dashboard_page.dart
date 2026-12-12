@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show authenticatedInterconnectClient;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/home_data_changes.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
@@ -1531,10 +1533,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       return;
     }
     final SyncRepository syncRepo = SyncRepository(appModel.database);
-    // 互联是独立开关（已与云备份后端解耦），未启用/未配对直接跳过。
-    if (!await syncRepo.isInterconnectEnabled()) return;
-    final InterconnectSyncBackend backend = InterconnectSyncBackend.instance;
-    if (!await backend.restoreAuth(syncRepo)) return;
+    // 本机不是互联 client（未启用 / 未配对）或鉴权失败直接跳过。
+    final InterconnectSyncBackend? backend =
+        await authenticatedInterconnectClient(syncRepo);
+    if (backend == null) return;
     try {
       // BUG-1180：首页不在 `_keepAliveTabs` 里，每次切回首页整页重建 → 远端请求
       // 原本每次都重发；`_scheduleReload` 的 400ms 防抖重载还会再走一遍。改为

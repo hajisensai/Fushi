@@ -26,7 +26,6 @@ import 'package:fushi/src/ai/agent/ai_agent_controller.dart'
 import 'package:fushi/src/ai/mcp/ai_mcp_access.dart';
 import 'package:fushi/src/ai/mcp/ai_mcp_ui.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/store_compliance.dart';
@@ -79,12 +78,6 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 SettingsDestination buildAiDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.ai,
-    // 「功能模块」门控：关掉本模块 = 整条分类不渲染 / 不进搜索索引 / 主从详情不可选
-    // （三条渲染路径共用 isVisible）。
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.ai,
-      c.appModel.moduleVisibility,
-    ),
     title: t.ai_settings_title,
     summary: t.ai_settings_summary,
     icon: FushiIcons.aiAssistant,
@@ -276,10 +269,10 @@ SettingsDestination buildAiDestination() {
         // 「AI 下视频」= 在线发现 + 下载中心两条能力都在才有意义：iOS 合规砍掉任一
         // 条（判据只在 store_compliance.dart 写一次）或用户关了下载模块，这一段
         // 整个不渲染、不进搜索索引。
+        requiresModules: const <ModuleId>[ModuleId.browse],
         visible: (SettingsContext c) =>
             StoreRestrictedCapability.downloads.isAvailable &&
-            StoreRestrictedCapability.externalDiscovery.isAvailable &&
-            c.appModel.moduleVisibility.isEnabled(ModuleId.browse),
+            StoreRestrictedCapability.externalDiscovery.isAvailable,
         presentation: SettingsSectionPresentation.collapsed,
         summaryBuilder: (SettingsContext c) =>
             _aiSectionModifiedSummary('ai.video_download', c),
@@ -292,10 +285,7 @@ SettingsDestination buildAiDestination() {
             title: t.ai_interconnect_host_title,
             subtitle: t.ai_interconnect_host_link_hint,
             icon: FushiIcons.devices,
-            visible: (SettingsContext c) => isSettingsDestinationVisible(
-              SettingsDestinationId.downloads,
-              c.appModel.moduleVisibility,
-            ),
+            requiresModules: const <ModuleId>[ModuleId.browse],
             onTap: openDownloadExecutionHostSetting,
           ),
           SettingsSegmentedItem<String>(
@@ -685,10 +675,9 @@ SettingsItem buildAiAgentForPeersItem() {
     subtitle: t.ai_agent_peer_access_hint,
     icon: FushiIcons.devices,
     userOnly: true,
-    visible: (SettingsContext c) => isSettingsDestinationVisible(
-      SettingsDestinationId.ai,
-      c.appModel.moduleVisibility,
-    ),
+    // 运行时同一判据：远端会话先问 AI 模块（`createAppAgentAssistantHost` 的
+    // aiModuleEnabled），模块关着这项不起作用。
+    requiresModules: const <ModuleId>[ModuleId.ai],
     value: (SettingsContext c) => c.prefs.aiAgentForPeers,
     onChanged: (SettingsContext c, bool value) =>
         c.prefs.setAiAgentForPeers(value),

@@ -4,7 +4,8 @@
 ///
 /// - 歌词：`MusicLyricsService.resolve`（sidecar → 内嵌 → LRCLIB），`KaraokeLyricsView`
 ///   原生渲染，时钟是本地插值的 [MusicLyricsClock]，逐帧不跨 FFI；
-/// - 偏移：±100 ms 实时生效并持久化到该来源的 `music_lyrics.offset_ms`；
+/// - 偏移：顶栏「歌词显示」快捷面板里 ±100 ms，实时生效并持久化到该来源的
+///   `music_lyrics.offset_ms`（主控件区不再放偏移，用户 2026-12-10）；
 /// - 查词：长按 / 点词 → 既有查词弹窗（本页是 [BaseSourcePage]，弹窗层就在树里），
 ///   查词时按设置自动暂停；
 /// - 制卡（§12）：句子 = 查词所在那行，音频片段 = 该行前后各扩 0.5 s，卡图 = 封面，出处 =
@@ -111,6 +112,8 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
+    show shelfCoverRadius;
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_face.dart';
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
@@ -124,6 +127,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_audio_effects_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_quality_sheet.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart';
 import 'package:fushi/src/pages/implementations/music/music_settings_panel.dart';
 import 'package:fushi/src/media/music/asr/music_server_asr_audio.dart'
@@ -178,9 +182,6 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
-
-/// 一次 ± 按钮调整的偏移步长。
-const int kMusicLyricsOffsetStepMs = 100;
 
 /// 播放项 → 整首音频分析的目标；本机没有这个文件的（插件 / 网络来源 / 服务器曲库 / 试听片段）
 /// 为 null，全屏歌词动画退回歌词包络。
@@ -482,7 +483,12 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 「选择来源 / 搜索在线歌词」置灰，防止用户以为没反应重复触发叠出多个候选框。
   bool _searchingOnline = false;
   Object? _error;
-  int _offsetMs = 0;
+
+  /// 整首偏移（正 = 歌词提前）。歌词显示快捷面板经 [MusicLyricsOffsetControl] 订阅同一个
+  /// 值，面板开着时调偏移 / 换歌都跟着变。
+  final ValueNotifier<int> _offset = ValueNotifier<int>(0);
+  int get _offsetMs => _offset.value;
+  set _offsetMs(int value) => _offset.value = value;
 
   /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
   /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
@@ -627,6 +633,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _rangePreview.dispose();
     _companion.dispose();
     _lyricsExtras.dispose();
+    _offset.dispose();
     _playbackRouteMark.dispose();
     for (final PlaybackHoldReason reason in _pageHoldReasons) {
       if (_lookupHolds.holds(reason)) {
@@ -877,6 +884,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       album: item?.album,
       onExit: _exitVisualizer,
       onPickStyle: () => unawaited(_pickVisualizer()),
+      onOpenSettings: () =>
+          unawaited(showMusicVisualizerQuickPanel(_themedContext)),
       onSeek: (int ms) => unawaited(_engine.seek(Duration(milliseconds: ms))),
     );
   }
@@ -2206,9 +2215,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// A 布局的封面：唱片压在封面（当封套）上、往右错出约四成，播放时转（用户
-  /// 2026-11-22：「显示歌词的这里也有 CD 好看一点」，对比示意后选「唱片压在上面」，
-  /// 整张盘面都看得到，中心孔里透出底下的封面）。只有专辑带盘面扫描图才压唱片；
+  /// A 布局的封面：唱片插在封面（当封套）后面、从封面右边缘错出约四成，播放时转
+  /// （用户 2026-11-22：「显示歌词的这里也有 CD 好看一点」；2026-12-10 拍板 D2 方案
+  /// A「盘在封面后面，像真 CD 套」——原先盘压在封面上、挡住封面右侧大半）。封面
+  /// 完整可见，封面的投影落在露出的盘面上。只有专辑带盘面扫描图才摆唱片；
   /// 没有就只摆封面、不画任何唱片（拍板台 SsFKKF0bo0，2026-11-23：「没有 cd 的
   /// 删掉吧」——银色 CD 兜底被开发者反馈难看，黑胶兜底之前也被否过）。盘面图是
   /// 异步现找的，找到后唱片照常从封面正中滑出。
@@ -2232,9 +2242,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// 有盘面扫描图时的封套 + 唱片：进场时唱片从封面正中滑到右侧；整组随滑出量往
-  /// 左挪半个错出宽度，滑完后整体在左半区居中。3D 倾斜套在整组外面，封面和唱片
-  /// 一起倾斜，不会两层错开。
+  /// 有盘面扫描图时的封套 + 唱片：进场时唱片从封面正中（藏在封面后面）滑到右侧
+  /// 露出；整组随露出量往左挪一半（[musicSleeveCenteringShift]），滑完后整体在左半区
+  /// 居中。3D 倾斜套在整组外面，封面和唱片一起倾斜，不会两层错开。
   Widget _buildSleeve(
     BuildContext context,
     MusicPlayItem? item,
@@ -2251,7 +2261,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       curve: FushiMotion.enter,
       builder: (BuildContext context, double t, Widget? child) =>
           Transform.translate(
-            offset: Offset(-peek * t / 2, 0),
+            offset: Offset(
+              -musicSleeveCenteringShift(inset: inset, slide: peek * t),
+              0,
+            ),
             // 封面与唱片共用这一层倾斜（封面框自带的那层被 group 收掉），
             // 唱片不会留在平面上、两层不会错开。
             child: FushiTilt(
@@ -2261,7 +2274,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: <Widget>[
-                    child!,
+                    // 唱片在下层，封面盖在它上面。
                     Positioned(
                       left: inset + peek * t,
                       top: inset,
@@ -2273,6 +2286,28 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                         spinning: _engine.isPlaying,
                       ),
                     ),
+                    // 封面压在唱片上的投影（往右下落，盖在露出的盘面上）：封面框
+                    // 自带的投影很浅，叠在盘面上分不出前后层次。
+                    Positioned.fill(
+                      child: ShelfCoverMaterialScope(
+                        material: ShelfCoverMaterial.glossyAlbum,
+                        child: Builder(
+                          builder: (BuildContext context) => DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: shelfCoverRadius(context),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.4),
+                                  blurRadius: cover * 0.06,
+                                  offset: Offset(cover * 0.015, cover * 0.025),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    child!,
                   ],
                 ),
               ),
@@ -2556,7 +2591,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               selected: appModel.prefsRepo.musicDesktopLyrics,
               onPressed: () => unawaited(_toggleDesktopLyrics()),
             ),
-          // 歌词显示：翻译（双语 / 单语）、罗马音、注音三个副行开关。
+          // 歌词显示快捷面板：设置 › 音乐 › 歌词的投影（副行 / 字号 / 非当前行 / 背景）+
+          // 这首歌的整首偏移 +「全部歌词设置…」。
           if (_lyrics?.timeline.lines.isNotEmpty ?? false)
             FushiToolbarItem(
               key: const ValueKey<String>('music_lyrics_display'),
@@ -2565,8 +2601,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
               onPressed: () => unawaited(
                 showMusicLyricsDisplaySheet(
                   _themedContext,
-                  prefs: appModelNoUpdate.prefsRepo,
                   extras: _lyricsExtras,
+                  offset: (_lyrics?.timeline.isSynced ?? false)
+                      ? MusicLyricsOffsetControl(
+                          offsetMs: _offset,
+                          nudge: _nudgeOffset,
+                        )
+                      : null,
                 ),
               ),
             ),
@@ -3143,7 +3184,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     }
   }
 
-  /// 偏移 ± / AB 循环（有逐行时间轴才有）；[actions] 时同一行后面接功能图标
+  /// AB 循环（有逐行时间轴才有；偏移在「歌词显示」快捷面板里）；[actions] 时同一行后面接功能图标
   /// （[_buildActionRow]）。
   Widget _buildTools(BuildContext context, {bool actions = false}) {
     final bool synced = _lyrics?.timeline.isSynced ?? false;
@@ -3159,22 +3200,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_lyrics_offset_earlier'),
-              icon: const FushiIcon(FushiIcons.remove),
-              tooltip: t.music_lyrics_offset_later,
-              onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
-            ),
-            Text(
-              t.music_lyrics_offset_value(ms: _offsetMs),
-              style: context.fushiType.bodySmall,
-            ),
-            FushiIconButtonControl(
-              key: const ValueKey<String>('music_lyrics_offset_later'),
-              icon: const FushiIcon(FushiIcons.add),
-              tooltip: t.music_lyrics_offset_earlier,
-              onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
-            ),
             // 托管播放的后端（MusicKit 等）做不了音频时间轴上的循环：不给入口。
             if (_engine.capabilities.abLoop)
               FushiIconButtonControl(
@@ -3207,7 +3232,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
-  /// [_buildTools] 的 Apple 版：偏移 −/数值/+ · AB 循环（· 再加一行）都是
+  /// [_buildTools] 的 Apple 版：AB 循环（· 再加一行）是
   /// secondaryLabel 裸字形，循环开着时 label 色 + 实心字形；[actions] 时同一排接
   /// [_buildActionRow]（音量 · 音质 · 音效 · 队列）。
   Widget _buildAppleTools(BuildContext context, bool actions) {
@@ -3215,26 +3240,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        FushiAppleGlyphButton(
-          key: const ValueKey<String>('music_lyrics_offset_earlier'),
-          icon: FushiIcons.remove,
-          tooltip: t.music_lyrics_offset_later,
-          extent: _kAppleToolExtent,
-          onPressed: () => _nudgeOffset(-kMusicLyricsOffsetStepMs),
-        ),
-        Text(
-          t.music_lyrics_offset_value(ms: _offsetMs),
-          style: context.fushiType.bodySmall.copyWith(
-            color: appleColorsOf(context).secondaryLabel,
-          ),
-        ),
-        FushiAppleGlyphButton(
-          key: const ValueKey<String>('music_lyrics_offset_later'),
-          icon: FushiIcons.add,
-          tooltip: t.music_lyrics_offset_earlier,
-          extent: _kAppleToolExtent,
-          onPressed: () => _nudgeOffset(kMusicLyricsOffsetStepMs),
-        ),
         if (_engine.capabilities.abLoop)
           FushiAppleGlyphButton(
             key: const ValueKey<String>('music_lyrics_ab_loop'),
@@ -3292,8 +3297,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 Row(
                   children: <Widget>[
                     Expanded(
-                      // 偏移 ± 与 AB 循环恒一行（用户 2026-10-29：「放在同一行」）：
-                      // 放不下就等比缩小，不折行。
+                      // AB 循环一行，放不下就等比缩小，不折行。
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: AlignmentDirectional.centerStart,
@@ -3575,24 +3579,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                 ),
         ),
         Expanded(
+          // 用户的歌词显示偏好（字号 / 对齐 / 非当前行 / 逐字高亮 / 三条副行）叠在各设计
+          // 系统的基准外观上：设置页、快捷面板改的都是这一份。
           child: FushiSkinSwitch(
             apple: (BuildContext context) => view(
               musicAppleLyricsAppearance(
                 appleColorsOf(context),
-                blur: appModel.prefsRepo.musicLyricsBlurInactive,
-                showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
-                showRomanization:
-                    appModel.prefsRepo.musicLyricsShowRomanization,
-                showRuby: appModel.prefsRepo.musicLyricsShowRuby,
-              ),
+              ).withDisplay(appModel.prefsRepo.musicLyricsDisplay),
             ),
             material: (BuildContext context) => view(
-              KaraokeLyricsAppearance(
-                blurInactive: appModel.prefsRepo.musicLyricsBlurInactive,
-                showTranslation: appModel.prefsRepo.musicLyricsShowTranslation,
-                showRomanization:
-                    appModel.prefsRepo.musicLyricsShowRomanization,
-                showRuby: appModel.prefsRepo.musicLyricsShowRuby,
+              const KaraokeLyricsAppearance().withDisplay(
+                appModel.prefsRepo.musicLyricsDisplay,
               ),
             ),
           ),
@@ -3639,6 +3636,15 @@ enum MusicLyricsLayout {
     MusicLyricsLayout.disc => t.music_lyrics_layout_disc,
   };
 }
+
+/// 封套 + 唱片整组为在列里居中要往左挪的量：唱片（与封面同心、比封面小一圈，四周
+/// 各缩进 [inset]）往右滑出 [slide] 后，整组外框右缘只多出 `slide - inset`（没滑过
+/// 缩进时唱片还整张藏在封面范围里，外框不变），挪它的一半。唱片在封面前后不影响外框。
+@visibleForTesting
+double musicSleeveCenteringShift({
+  required double inset,
+  required double slide,
+}) => math.max(0.0, slide - inset) / 2;
 
 /// 歌词页封面：专辑材质；[compact] 是顶行小缩略图。
 class _LyricsCover extends StatelessWidget {

@@ -138,10 +138,13 @@ void main() {
         'by SIGKILL after the grace', () async {
       final StepProcesses steps = StepProcesses();
       addTearDown(steps.close);
+      // The member reports its own pid only after its TERM trap is in place:
+      // reading `$!` from the parent raced the trap, and a TERM that landed
+      // first ended the member at once (no grace to wait out).
       final Process p = await steps.start('sh', <String>[
         '-c',
-        r'''sh -c "trap '' TERM; while :; do sleep 1; done" '''
-            r'>/dev/null 2>&1 & echo $!; sleep 300',
+        r'''sh -c 'trap "" TERM; echo $$; while :; do sleep 1; done' '''
+            r'2>/dev/null & sleep 300',
       ]);
       final int stubborn = await _firstPid(p);
       addTearDown(() => Process.killPid(stubborn, ProcessSignal.sigkill));

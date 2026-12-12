@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_p2p/fushi_p2p.dart';
 import 'package:test/test.dart';
+import 'support/poll_until.dart';
 
 const int _blobSize = 8 * 1024 * 1024;
 
@@ -84,12 +85,12 @@ Future<(int, Uint8List)> _request(
 }
 
 Future<List<String>> _waitDirectAddrs(FushiP2pEndpoint ep) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
-  while (true) {
-    final List<String> addrs = ep.info().directAddrs;
-    if (addrs.isNotEmpty || DateTime.now().isAfter(deadline)) return addrs;
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
+  await pollUntil(
+    () => ep.info().directAddrs.isNotEmpty,
+    reason: 'host has direct addrs',
+    interval: const Duration(milliseconds: 100),
+  );
+  return ep.info().directAddrs;
 }
 
 void main() {

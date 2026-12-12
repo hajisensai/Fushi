@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/sync/interconnect_role.dart'
+    show loadInterconnectRoles;
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show interconnectPeerRepresentatives;
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -105,18 +107,15 @@ Future<List<InterconnectHostTarget>> probeInterconnectHostTargets({
 
 /// 本机互联配置此刻允许连的主机（纯本地读库，不走网络；每台 host 只一条，顺序同配对清单）。
 ///
-/// 互联未启用、本机正在做互联 host（`serverEnabled`：host 本身不能再作为客户端
-/// 连出去）时返回空。只列启用的、有凭据、身份是 hostId 的主机（[HostIdentity.of]：
+/// 本机不是互联 client（互联未启用 / 没有已配对的 host，`interconnect_role.dart`）时返回
+/// 空；本机同时当主机不影响它连出去（角色可并存）。只列启用的、有凭据、身份是 hostId 的主机（[HostIdentity.of]：
 /// 被认领到某台 hostId 的老地址算那台）；认不出 hostId 的老条目（凭据作用域）不列——
 /// 调用方按 hostId 记住所选主机。缓存了主机列表的调用方每次复用前都要用它重新对账：
 /// 请求层只按 hostId + 凭据挑地址，不看总开关与服务端模式。
 Future<List<InterconnectHostTarget>> configuredInterconnectHostTargets(
   SyncRepository repository,
 ) async {
-  if (!await repository.isInterconnectEnabled()) {
-    return const <InterconnectHostTarget>[];
-  }
-  if (await repository.isServerEnabled()) {
+  if (!(await loadInterconnectRoles(repository)).client) {
     return const <InterconnectHostTarget>[];
   }
   final HostIdentityBook<FushiClientUrl> book = await repository

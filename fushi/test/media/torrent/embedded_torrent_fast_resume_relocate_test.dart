@@ -13,6 +13,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
 import 'package:path/path.dart' as p;
+import '../../helpers/real_until.dart';
 
 String? _resolveLibPath() {
   final String? env = Platform.environment['FUSHI_TORRENT_LIB'];
@@ -26,17 +27,17 @@ Future<FtTorrentStatus> _waitForComplete(
   EmbeddedTorrentSession session, {
   required String what,
 }) async {
-  final Stopwatch sw = Stopwatch()..start();
-  while (sw.elapsed < const Duration(seconds: 30)) {
-    final List<FtTorrentStatus> listed = session.listTorrents();
-    if (listed.isNotEmpty &&
-        (listed.single.isSeeding || listed.single.isFinished) &&
-        listed.single.progress >= 1) {
-      return listed.single;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
-  throw StateError('timed out waiting for $what: ${session.listTorrents()}');
+  await untilReal(
+    () {
+      final List<FtTorrentStatus> listed = session.listTorrents();
+      return listed.isNotEmpty &&
+          (listed.single.isSeeding || listed.single.isFinished) &&
+          listed.single.progress >= 1;
+    },
+    what: what,
+    interval: const Duration(milliseconds: 100),
+  );
+  return session.listTorrents().single;
 }
 
 void main() {
