@@ -66,18 +66,31 @@ List<OpDescription> describeLibraryScrapeOps(
     undo: opCustomUndo(
       capture: (CtlCall call) async =>
           captureItemScrapeUndo(kit.context.appModel, call),
-      payloadOf: (CtlCall call, Map<String, Object?> before, Object? _) =>
-          <String, Object?>{'key': call.params['key'], 'before': before},
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+          <String, Object?>{
+            'key': call.params['key'],
+            'before': before,
+            'expected': result,
+            'changes': itemScrapeChanges(call),
+          },
       describe: (Map<String, Object?> payload) =>
           opUndoDisplay(<String, Object?>{'key': payload['key']}),
-      revert: (Map<String, Object?> payload) async {
-        await restoreItemScrapeState(
+      ownedFields: itemScrapeOwnedFields,
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final Object? expected = payload['expected'];
+        if (expected is! Map) return const OpUndoOutcome.superseded();
+        final Set<String> changed = opUndoStrings(payload['changes']).toSet();
+        return restoreItemScrapeState(
           kit.context.appModel,
           '${payload['key']}',
-          Map<String, Object?>.from(payload['before'] as Map? ?? const {}),
+          Map<String, Object?>.from(payload['before']! as Map),
+          expected: Map<String, Object?>.from(expected),
+          fields: fields.intersection(changed),
         );
-        return const OpUndoOutcome.done();
-      },
+      }),
     ),
   ),
   const OpDescription(

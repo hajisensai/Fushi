@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/widgets.dart' show NavigatorState;
 import 'package:fushi_cli/fushi_cli.dart';
@@ -78,7 +79,13 @@ abstract interface class WebAdblockCtlPort {
 
   Future<void> setEnabled(bool enabled);
   Future<void> setListEnabled(String id, bool enabled);
-  void setAllowlist(String raw);
+  AdblockSnapshot setAllowlist(String raw);
+  Future<bool> restoreIfCurrent(
+    AdblockSetting field, {
+    required Object expected,
+    required Object previous,
+    String? listId,
+  });
   Future<bool> updateNow();
 }
 
@@ -98,7 +105,19 @@ class ServiceWebAdblockPort implements WebAdblockCtlPort {
   Future<void> setListEnabled(String id, bool enabled) =>
       service.setListEnabled(id, enabled);
   @override
-  void setAllowlist(String raw) => service.setAllowlist(raw);
+  AdblockSnapshot setAllowlist(String raw) => service.setAllowlist(raw);
+  @override
+  Future<bool> restoreIfCurrent(
+    AdblockSetting field, {
+    required Object expected,
+    required Object previous,
+    String? listId,
+  }) => service.restoreIfCurrent(
+    field,
+    expected: expected,
+    previous: previous,
+    listId: listId,
+  );
   @override
   Future<bool> updateNow() => service.updateNow();
 }
@@ -188,6 +207,15 @@ Map<String, Object?> webCtlAdblockJson(AdblockSnapshot s) => <String, Object?>{
       },
   ],
 };
+
+/// 记下实际写入前后的单字段值，避免同步期间的下一次手动修改被误记成操作结果。
+/// 旧值仅供进程内撤销记账，不增加 HTTP 或模型看到的 JSON 字段。
+final class WebAdblockWriteResult extends MapView<String, Object?> {
+  WebAdblockWriteResult(super.map, this.previous, this.expected);
+
+  final Object previous;
+  final Object expected;
+}
 
 class _WebCtl {
   _WebCtl({
@@ -459,8 +487,13 @@ class _WebCtl {
   Future<Object?> setAdblockEnabled(CtlCall call) async {
     final bool enabled = _requireBool(call, 'enabled');
     final WebAdblockCtlPort port = _adblock();
+    final bool before = port.snapshot.enabled;
     await port.setEnabled(enabled);
-    return webCtlAdblockJson(port.snapshot);
+    return WebAdblockWriteResult(
+      webCtlAdblockJson(port.snapshot),
+      before,
+      enabled,
+    );
   }
 
   /// `web adblock-list <id> --on|--off`：订阅 / 取消订阅一份内置列表。与设置页开关一样
@@ -475,12 +508,17 @@ class _WebCtl {
         '${port.catalog.map((AdblockCatalogEntry e) => e.id).join(' / ')}）',
       );
     }
+    final bool before = port.snapshot.isListEnabled(id);
     unawaited(port.setListEnabled(id, enabled));
-    return <String, Object?>{
-      'id': id,
-      'enabled': port.snapshot.isListEnabled(id),
-      'adblock': webCtlAdblockJson(port.snapshot),
-    };
+    return WebAdblockWriteResult(
+      <String, Object?>{
+        'id': id,
+        'enabled': port.snapshot.isListEnabled(id),
+        'adblock': webCtlAdblockJson(port.snapshot),
+      },
+      before,
+      enabled,
+    );
   }
 
   /// `web adblock-update`：「立即更新」——强制联网核对全部订阅列表。
@@ -495,8 +533,13 @@ class _WebCtl {
     final Object? raw = call.body['allowlist'] ?? call.query['allowlist'];
     if (raw == null) throw const CtlFailure.badRequest('allowlist 缺失');
     final WebAdblockCtlPort port = _adblock();
-    port.setAllowlist('$raw'.trim());
-    return webCtlAdblockJson(port.snapshot);
+    final String before = port.snapshot.allowlist;
+    final AdblockSnapshot after = port.setAllowlist('$raw'.trim());
+    return WebAdblockWriteResult(
+      webCtlAdblockJson(after),
+      before,
+      after.allowlist,
+    );
   }
 
   /// `web adblock-allow <站点>`：白名单加一个站点（原文末尾追加，Rust 解析归一化）。
@@ -509,17 +552,30 @@ class _WebCtl {
     final AdblockSnapshot before = port.snapshot;
     // 已在白名单（含写法不同的同一主机）：不动原文。
     if (before.allowlistHosts.contains(_norm(host))) {
-      return webCtlAdblockJson(before);
+      return WebAdblockWriteResult(
+        webCtlAdblockJson(before),
+        before.allowlist,
+        before.allowlist,
+      );
     }
     final String raw = before.allowlist.trim();
-    port.setAllowlist(raw.isEmpty ? host : '$raw, $host');
-    final AdblockSnapshot after = port.snapshot;
+    final AdblockSnapshot after = port.setAllowlist(
+      raw.isEmpty ? host : '$raw, $host',
+    );
     if (!after.allowlistHosts.contains(_norm(host))) {
       // Rust 没解析出这个站点（输入不是主机名）：写回原文，不留半截改动。
-      port.setAllowlist(before.allowlist);
+      await port.restoreIfCurrent(
+        AdblockSetting.allowlist,
+        expected: after.allowlist,
+        previous: before.allowlist,
+      );
       throw CtlFailure.badRequest('不是站点：$host');
     }
-    return webCtlAdblockJson(after);
+    return WebAdblockWriteResult(
+      webCtlAdblockJson(after),
+      before.allowlist,
+      after.allowlist,
+    );
   }
 
   /// `web adblock-disallow <站点>`：从白名单删一个站点（按 Rust 解析出的主机名删，
@@ -527,12 +583,19 @@ class _WebCtl {
   Future<Object?> disallowSite(CtlCall call) async {
     final String host = _norm(call.params['host'] ?? '');
     final WebAdblockCtlPort port = _adblock();
-    final List<String> hosts = port.snapshot.allowlistHosts;
+    final AdblockSnapshot before = port.snapshot;
+    final List<String> hosts = before.allowlistHosts;
     if (!hosts.contains(host)) {
       throw CtlFailure.notFound('白名单里没有 $host');
     }
-    port.setAllowlist(hosts.where((String h) => h != host).join(', '));
-    return webCtlAdblockJson(port.snapshot);
+    final AdblockSnapshot after = port.setAllowlist(
+      hosts.where((String h) => h != host).join(', '),
+    );
+    return WebAdblockWriteResult(
+      webCtlAdblockJson(after),
+      before.allowlist,
+      after.allowlist,
+    );
   }
 
   /// 与 Rust 白名单解析同口径的单个站点归一化（小写、去协议 / 路径 / 端口 / `*.` 前缀），

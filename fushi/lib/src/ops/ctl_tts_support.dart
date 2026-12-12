@@ -12,6 +12,7 @@
 ///   制作台的「撤回」）。
 library;
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -43,6 +44,7 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/ai/ai_manga_audio_assistant.dart'
     show resolveMangaAudioProvider;
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart'
@@ -88,6 +90,12 @@ typedef MangaLineRegenerator =
       required int seed,
       required String voice,
     });
+
+/// 路由的公开返回值原样序列化。仅本地记账方能取到锁内抓取的前态与后态。
+final class TtsMutationResult extends MapView<String, Object?> {
+  TtsMutationResult(super.map, this.undoPayload);
+  final Map<String, Object?> undoPayload;
+}
 
 /// 路由与撤销共用的依赖。测试经 [debugOverrideTtsCtlDeps] 换假实现。
 class TtsCtlDeps {
@@ -183,10 +191,24 @@ class TtsCtlDeps {
   /// 导出包里记的导出方（`fushi <版本>`）。
   final String Function() appLabel;
 
-  /// 标注任务结束时演出稿的指纹（`<bookKey>@<startedAt>` → 指纹）：撤销标注时据此判断
-  /// 之后有没有被手改过。进程内有效；app 重启后撤销报 superseded，不盲目覆盖。
-  final Map<String, Future<String?>> annotateResults =
-      <String, Future<String?>>{};
+  /// 只在任务持有卷锁时抓取，结束后才通知等待者。重启或任务被替换后
+  /// 不再信任这份凭据；任务被释放时也释放稿子。
+  final Expando<Map<String, Object?>> annotateResults =
+      Expando<Map<String, Object?>>();
+
+  Future<void> captureAnnotation(MangaAnnotateTask task) async {
+    annotateResults[task] = await captureMangaAnnotateSnapshot(
+      this,
+      task.bookKey,
+    );
+  }
+
+  Future<void> finishAnnotation(MangaAnnotateTask task) async {
+    annotateResults[task]!['revision'] = await _annotationRevision(
+      this,
+      task.bookKey,
+    );
+  }
 
   AppModel get appModel => app();
 
@@ -218,6 +240,32 @@ void debugOverrideTtsCtlDeps(OpContext context, TtsCtlDeps deps) =>
 // ─────────────────────────────────────────────────────────────────────────
 // 门与键
 // ─────────────────────────────────────────────────────────────────────────
+
+/// retry 在第一次 await 前同步把已取消的任务转为 queued。
+/// 读取状态与调用 retry 之间不得 await，以免重复排队或认领后来的任务。
+Future<OpUndoOutcome> restoreCancelledTtsJob(
+  TtsRenderQueue queue,
+  Map<String, Object?> payload,
+  Set<String> fields,
+) async {
+  if (!fields.contains('status')) return const OpUndoOutcome.failed('缺任务状态字段');
+  await queue.load();
+  final TtsRenderJob? job = queue.jobs
+      .where((TtsRenderJob j) => j.id == payload['id'])
+      .firstOrNull;
+  if (job == null ||
+      queue.latestFor(job.bookKey)?.id != job.id ||
+      (payload['key'] != null &&
+          payload['key'] != ttsMangaWireKey(job.bookKey))) {
+    return const OpUndoOutcome.superseded('制作任务已被替换');
+  }
+  if (!job.isTerminal) return const OpUndoOutcome.failed('任务还在运行');
+  if (job.status != TtsRenderJobStatus.cancelled) {
+    return const OpUndoOutcome.superseded('制作任务已不再是取消状态');
+  }
+  await queue.retry(job.id);
+  return const OpUndoOutcome.done();
+}
 
 /// 漫画模块开着（漫画有声挂在漫画模块下；本地漫画不受 iOS 上架合规门约束）。
 OpGate ttsMangaGate(TtsCtlDeps deps) =>
@@ -313,9 +361,22 @@ Future<MangaAudioEditTarget> mangaUndoTarget(
   AppModel appModel,
   String bookKey,
   Object? manifestPath,
-) async => manifestPath is String && manifestPath.isNotEmpty
-    ? MangaAudioEditTarget.forManifest(appModel, bookKey, File(manifestPath))
-    : mangaAudioEditTarget(appModel, bookKey);
+) async {
+  final MangaAudioEditTarget target = await mangaAudioEditTarget(
+    appModel,
+    bookKey,
+  );
+  if (target.kind == MangaAudioProductKind.drama ||
+      (manifestPath is String &&
+          manifestPath.isNotEmpty &&
+          !p.equals(
+            p.normalize(target.manifestFile.absolute.path),
+            p.normalize(File(manifestPath).absolute.path),
+          ))) {
+    throw const CtlFailure.notFound('这卷已改用其它成品，没有覆盖');
+  }
+  return target;
+}
 
 /// 说话人的线上名：旁白 / 不明用 `narrator` / `unknown`。
 String ttsSpeakerWire(String speaker) => switch (speaker) {
@@ -502,14 +563,6 @@ Map<String, Object?> ttsRenderJobJson(TtsRenderJob job) => <String, Object?>{
 String ttsScriptFingerprint(MangaAudioScript script) =>
     sha1.convert(utf8.encode(jsonEncode(script.toJson()))).toString();
 
-/// 盘上演出稿的指纹。
-Future<String> ttsStoredScriptFingerprint(
-  TtsCtlDeps deps,
-  String bookKey,
-) async => ttsScriptFingerprint(
-  await mangaAudioScriptStoreFor(deps.appModel).load(bookKey),
-);
-
 /// 某页的行（落盘 JSON，保持顺序）。
 List<Object?> ttsPageLinesJson(MangaAudioScript script, int page) => <Object?>[
   for (final MangaScriptLine l in script.linesOnPage(page)) l.toJson(),
@@ -520,22 +573,180 @@ String ttsPageRevision(MangaAudioScript script, int page) => sha1
     .convert(utf8.encode(jsonEncode(ttsPageLinesJson(script, page))))
     .toString();
 
-/// 改一句前的快照：这一句所在页的行。行不在 404。
-Future<Map<String, Object?>> captureMangaLineSnapshot(
-  TtsCtlDeps deps,
-  String bookKey,
-  String lineId,
-) async {
-  final MangaAudioScript script = await mangaAudioScriptStoreFor(
-    deps.appModel,
-  ).load(bookKey);
-  final MangaScriptLine? line = script.lineById(lineId);
-  if (line == null) throw CtlFailure.notFound('演出稿里没有这一句：$lineId');
+/// 用稳定的行 ID 与角色名寻址，页内顺序独立比较。声音表的 JSON 部分字段
+/// 会直接引用可变 Map，前态须深拷贝。
+Map<String, Object?> mangaEditSnapshot(
+  MangaAudioScript script, {
+  String? lineId,
+}) {
+  final MangaScriptLine? line = lineId == null ? null : script.lineById(lineId);
+  if (lineId != null && line == null) {
+    throw CtlFailure.notFound('演出稿里没有这一句：$lineId');
+  }
   return <String, Object?>{
-    'bookKey': bookKey,
-    'page': line.page,
-    'before': ttsPageLinesJson(script, line.page),
+    'lines': <String, Object?>{
+      for (final MangaScriptLine l in script.lines)
+        if (lineId == null || l.lineId == lineId) l.lineId: l.toJson(),
+    },
+    if (line != null)
+      'order': <String>[
+        for (final MangaScriptLine l in script.linesOnPage(line.page)) l.lineId,
+      ],
+    'roster': <String, Object?>{
+      for (final TtsCastCharacter c in script.roster.values) c.name: c.toJson(),
+    },
+    if (lineId == null) 'voices': script.voices.copy().toJson(),
   };
+}
+
+const Set<String> mangaLineFields = <String>{
+  'lines.s',
+  'lines.k',
+  'lines.beat',
+  'lines.e',
+  'lines.ei',
+  'lines.tone',
+  'lines.say',
+  'lines.fix',
+  'lines.src',
+  'order',
+  'roster',
+};
+
+const Set<String> mangaCharacterFields = <String>{
+  'lines.s',
+  'lines.src',
+  'roster',
+  'voices',
+  'series.voices',
+};
+
+bool _same(Object? left, Object? right) =>
+    jsonEncode(left) == jsonEncode(right);
+
+/// 只撤销本次变化的键。不存在与空表在声音分组里等价；新增角色则作为
+/// 整条记录比较，避免删掉随后被补过资料的角色。
+Map<String, Object?> _mergeChanged(
+  Map current,
+  Map before,
+  Map expected, {
+  bool nested = false,
+  Set<String>? allowed,
+}) {
+  final Map<String, Object?> result = Map<String, Object?>.from(current);
+  for (final String key in <String>{
+    ...before.keys.cast<String>(),
+    ...expected.keys.cast<String>(),
+  }) {
+    final Object? old = before[key];
+    final Object? after = expected[key];
+    if (_same(old, after)) continue;
+    if (allowed != null && !allowed.contains('lines.$key')) {
+      throw const CtlFailure.notFound('这次操作不能恢复这个字段');
+    }
+    if (key == 'src' && allowed != null && !_same(current, expected)) {
+      // 后续人工编辑仍应受重新标注时的保护。
+      continue;
+    }
+    if (nested && (old is Map || after is Map)) {
+      final Map<String, Object?> sub = _mergeChanged(
+        (current[key] as Map?) ?? const <String, Object?>{},
+        (old as Map?) ?? const <String, Object?>{},
+        (after as Map?) ?? const <String, Object?>{},
+        nested: true,
+      );
+      if (sub.isEmpty) {
+        result.remove(key);
+      } else {
+        result[key] = sub;
+      }
+      continue;
+    }
+    if (!_same(current[key], after)) {
+      throw const CtlFailure.notFound('这个字段后来又被改过，没有覆盖');
+    }
+    if (before.containsKey(key)) {
+      result[key] = old;
+    } else {
+      result.remove(key);
+    }
+  }
+  return result;
+}
+
+void _restoreScriptEdit(
+  MangaAudioScript script,
+  Map before,
+  Map expected,
+  Set<String> fields,
+) {
+  final Map oldLines = before['lines']! as Map;
+  final Map afterLines = expected['lines']! as Map;
+  for (final String id in oldLines.keys.cast<String>()) {
+    final Map old = oldLines[id]! as Map;
+    final Map after = afterLines[id]! as Map;
+    if (_same(old, after)) continue;
+    final MangaScriptLine? current = script.lineById(id);
+    if (current == null) throw const CtlFailure.notFound('这句已不在演出稿里');
+    final Map<String, Object?> merged = _mergeChanged(
+      current.toJson(),
+      old,
+      after,
+      allowed: fields,
+    );
+    // 强度依附于情绪，不得在还原情绪时连带清空别人刚改过的强度。
+    if (merged['e'] == null && merged['ei'] != null) {
+      throw const CtlFailure.notFound('情绪强度后来又被改过');
+    }
+    final MangaScriptLine? restored = MangaScriptLine.fromJson(merged);
+    if (restored == null) throw const CtlFailure.notFound('演出稿行无法恢复');
+    script.replaceLine(id, (MangaScriptLine _) => restored);
+  }
+  if (fields.contains('order') && !_same(before['order'], expected['order'])) {
+    final List<String> ids = opUndoStrings(before['order']);
+    final int page = script.lineById(ids.first)?.page ?? -1;
+    final List<MangaScriptLine> lines = script.linesOnPage(page);
+    if (!_same(<String>[
+      for (final MangaScriptLine l in lines) l.lineId,
+    ], expected['order'])) {
+      throw const CtlFailure.notFound('这一页的顺序又被改过');
+    }
+    replaceMangaPageLines(script, page, <MangaScriptLine>[
+      for (final String id in ids) script.lineById(id)!,
+    ]);
+  }
+  if (fields.contains('roster')) {
+    final Map<String, Object?> roster = _mergeChanged(
+      <String, Object?>{
+        for (final TtsCastCharacter c in script.roster.values)
+          c.name: c.toJson(),
+      },
+      before['roster']! as Map,
+      expected['roster']! as Map,
+    );
+    script.roster.removeWhere(
+      (String name, TtsCastCharacter _) =>
+          !roster.containsKey(name) &&
+          !script.lines.any((MangaScriptLine l) => l.speaker == name),
+    );
+    for (final Object? raw in roster.values) {
+      final TtsCastCharacter c = TtsCastCharacter.fromJson(raw)!;
+      script.roster[c.name] = c;
+    }
+  }
+  if (fields.contains('voices')) {
+    _assignInPlace(
+      script.voices,
+      CastVoiceAssignment.fromJson(
+        _mergeChanged(
+          script.voices.toJson(),
+          before['voices']! as Map,
+          expected['voices']! as Map,
+          nested: true,
+        ),
+      ),
+    );
+  }
 }
 
 /// 把第 [page] 页的行整体换成 [lines]（页内顺序即朗读顺序），插在原来那一页的位置。
@@ -769,10 +980,11 @@ TtsLineEdit editMangaLine(
   );
 }
 
-/// 撤销「改一句」：这一页还是改完时的样子才放回改之前的行；之后又被改过报 superseded。
+/// 撤销字段级修改。旧记录只有整页指纹，整页比对通过才恢复。
 Future<OpUndoOutcome> revertMangaLineEdit(
   TtsCtlDeps deps,
   Map<String, Object?> payload,
+  Set<String> fields,
 ) async {
   final String bookKey = '${payload['bookKey']}';
   final int page = payload['page'] is int ? payload['page']! as int : -1;
@@ -781,6 +993,11 @@ Future<OpUndoOutcome> revertMangaLineEdit(
   }
   final MangaAudioScriptStore store = mangaAudioScriptStoreFor(deps.appModel);
   final MangaAudioScript script = await store.load(bookKey);
+  if (payload['expected'] case final Map expected) {
+    _restoreScriptEdit(script, payload['before']! as Map, expected, fields);
+    await store.save(bookKey, script);
+    return const OpUndoOutcome.done();
+  }
   if (ttsPageRevision(script, page) != payload['revision']) {
     return const OpUndoOutcome.superseded('这一页之后又被改过，没有覆盖');
   }
@@ -802,6 +1019,7 @@ class TtsCharacterEdit {
     required this.revision,
     this.seriesKey,
     this.seriesRevision,
+    this.seriesBefore,
   });
 
   /// 改完后的名字（改名时是新名字）。
@@ -814,6 +1032,7 @@ class TtsCharacterEdit {
   /// 写到系列档案时：系列、改完后系列声音指派的指纹。
   final String? seriesKey;
   final String? seriesRevision;
+  final Map<String, Object?>? seriesBefore;
 }
 
 /// 改某角色：改名 / 合并（只改本卷：行、本卷角色表、本卷声音指派），以及声音指派
@@ -923,11 +1142,13 @@ Future<TtsCharacterEdit> editMangaCharacter(
   }
 
   String? seriesRevision;
+  Map<String, Object?>? seriesBefore;
   final String? seriesKey = volume.seriesKey;
   if (hasVoice && !seriesScope) assign(script.voices);
   if (hasVoice && seriesScope && seriesKey != null) {
     final SeriesCastProfile fresh = await seriesCastStoreFor(deps.appModel)
         .update(seriesKey, (SeriesCastProfile profile) {
+          seriesBefore = profile.voices.copy().toJson();
           assign(profile.voices);
           seriesRevision = ttsVoicesFingerprint(profile.voices);
         });
@@ -941,29 +1162,12 @@ Future<TtsCharacterEdit> editMangaCharacter(
     revision: ttsScriptFingerprint(script),
     seriesKey: seriesScope ? seriesKey : null,
     seriesRevision: seriesRevision,
+    seriesBefore: seriesBefore,
   );
 }
 
 String ttsVoicesFingerprint(CastVoiceAssignment voices) =>
     sha1.convert(utf8.encode(jsonEncode(voices.toJson()))).toString();
-
-/// 改某角色前的快照：本卷演出稿整份，以及（写系列时）系列的声音指派。
-Future<Map<String, Object?>> captureMangaCharacterSnapshot(
-  TtsCtlDeps deps,
-  String bookKey,
-  String? seriesKey,
-) async => <String, Object?>{
-  'bookKey': bookKey,
-  'before': (await mangaAudioScriptStoreFor(
-    deps.appModel,
-  ).load(bookKey)).toJson(),
-  if (seriesKey != null) ...<String, Object?>{
-    'seriesKey': seriesKey,
-    'seriesBefore': (await seriesCastStoreFor(
-      deps.appModel,
-    ).load(seriesKey)).voices.toJson(),
-  },
-};
 
 void _assignInPlace(CastVoiceAssignment target, CastVoiceAssignment source) {
   target
@@ -980,10 +1184,11 @@ void _assignInPlace(CastVoiceAssignment target, CastVoiceAssignment source) {
     ..addAll(source.retryVoices);
 }
 
-/// 撤销「改某角色」：演出稿还是改完时的样子才整份放回；系列档案的声音指派同理。
+/// 撤销角色编辑。与其它卷共享的系列声音必须在系列存储的 update 里比较并恢复。
 Future<OpUndoOutcome> revertMangaCharacterEdit(
   TtsCtlDeps deps,
   Map<String, Object?> payload,
+  Set<String> fields,
 ) async {
   final String bookKey = '${payload['bookKey']}';
   if (deps.annotateTasks().isRunning(bookKey)) {
@@ -991,6 +1196,30 @@ Future<OpUndoOutcome> revertMangaCharacterEdit(
   }
   final MangaAudioScriptStore store = mangaAudioScriptStoreFor(deps.appModel);
   final MangaAudioScript current = await store.load(bookKey);
+  if (payload['expected'] case final Map expected) {
+    _restoreScriptEdit(current, payload['before']! as Map, expected, fields);
+    if (fields.contains('series.voices') && payload['seriesKey'] is String) {
+      await seriesCastStoreFor(deps.appModel).update(
+        payload['seriesKey']! as String,
+        (SeriesCastProfile p) {
+          _assignInPlace(
+            p.voices,
+            CastVoiceAssignment.fromJson(
+              _mergeChanged(
+                p.voices.toJson(),
+                payload['seriesBefore']! as Map,
+                payload['seriesExpected']! as Map,
+                nested: true,
+              ),
+            ),
+          );
+        },
+      );
+    }
+    await store.save(bookKey, current);
+    return const OpUndoOutcome.done();
+  }
+  // 旧记录只有整份指纹。
   if (ttsScriptFingerprint(current) != payload['revision']) {
     return const OpUndoOutcome.superseded('演出稿之后又被改过，没有覆盖');
   }
@@ -1038,18 +1267,18 @@ Future<Map<String, Object?>> captureMangaAnnotateSnapshot(
 String ttsAnnotateRunId(MangaAnnotateTask task) =>
     '${task.bookKey}@${task.startedAt.millisecondsSinceEpoch}';
 
-/// 任务结束时记下演出稿指纹（撤销时比对）。
-void watchMangaAnnotateResult(TtsCtlDeps deps, MangaAnnotateTask task) {
-  deps.annotateResults[ttsAnnotateRunId(task)] = task.finished.then(
-    (_) => ttsStoredScriptFingerprint(deps, task.bookKey),
-  );
-}
+Future<String> _annotationRevision(TtsCtlDeps deps, String key) async => sha1
+    .convert(
+      utf8.encode(jsonEncode(await captureMangaAnnotateSnapshot(deps, key))),
+    )
+    .toString();
 
 /// 撤销「发起标注」：还在跑就先取消并等它停下；然后（标完之后没被改过时）把演出稿与
 /// 失败账本放回标注前的样子。系列档案里学到的角色不撤（只增不改，下一卷照样有用）。
 Future<OpUndoOutcome> revertMangaAnnotate(
   TtsCtlDeps deps,
   Map<String, Object?> payload,
+  Set<String> fields,
 ) async {
   final String bookKey = '${payload['bookKey']}';
   final String runId = '${payload['runId']}';
@@ -1062,23 +1291,29 @@ Future<OpUndoOutcome> revertMangaAnnotate(
     tasks.cancel(bookKey);
     await running.finished;
   }
-  final Future<String?>? settled = deps.annotateResults[runId];
-  if (settled == null) {
-    return const OpUndoOutcome.superseded('app 重启过，无法确认标注后有没有被手改，没有覆盖');
-  }
-  final String? fingerprint = await settled;
-  if (fingerprint == null ||
-      fingerprint != await ttsStoredScriptFingerprint(deps, bookKey)) {
-    return const OpUndoOutcome.superseded('标注之后演出稿又被改过，没有覆盖');
-  }
-  await mangaAudioScriptStoreFor(
-    deps.appModel,
-  ).save(bookKey, MangaAudioScript.fromJson(payload['script']));
-  await mangaAnnotationLedgerStoreFor(
-    deps.appModel,
-  ).save(bookKey, MangaAnnotationLedger.fromJson(payload['ledger']));
-  deps.annotateResults.remove(runId);
-  return const OpUndoOutcome.done();
+  return mangaAudioWriteGate.run(bookKey, () async {
+    final MangaAnnotateTask? task = tasks.taskFor(bookKey);
+    if (task == null || ttsAnnotateRunId(task) != runId) {
+      return const OpUndoOutcome.superseded('标注任务已被替换或应用已重启');
+    }
+    final Map<String, Object?>? before = deps.annotateResults[task];
+    if (before == null ||
+        before['revision'] != await _annotationRevision(deps, bookKey)) {
+      return const OpUndoOutcome.superseded('标注之后演出稿或账本又被改过，没有覆盖');
+    }
+    if (fields.contains('script')) {
+      await mangaAudioScriptStoreFor(
+        deps.appModel,
+      ).save(bookKey, MangaAudioScript.fromJson(before['script']));
+    }
+    if (fields.contains('annotationLedger')) {
+      await mangaAnnotationLedgerStoreFor(
+        deps.appModel,
+      ).save(bookKey, MangaAnnotationLedger.fromJson(before['ledger']));
+    }
+    deps.annotateResults[task] = null;
+    return const OpUndoOutcome.done();
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1226,42 +1461,66 @@ Future<Map<String, Object?>> regenerateAndKeepMangaLine(
   };
 }
 
-/// 撤销「换音」类操作（单句重生成 / 按角色批量重生成 / 换本地音频）时清单这一句只放回
-/// 音频本身：文件、时长、占位、声音、种子、念的文字与整形版本都随那段旧音频一起回去；
-/// 说话人 / 类型 / 一拍等演出字段保留当前值（之后被独立改过的不被抹掉，HBK-AUDIT-208）。
-MangaRenderedLine mangaRenderedAudioRestored(
-  MangaRenderedLine current,
-  MangaRenderedLine before,
-) => current.replaced(
-  file: before.file,
-  durationMs: before.durationMs,
-  placeholder: before.placeholder,
-  voice: before.voice,
-  seed: before.seed,
-  text: before.text,
-  spoken: before.spoken,
-  shape: before.shape,
-  direction: before.direction,
-);
+/// 清单用落盘键，演出稿用同一套键加 script 前缀。换本地音频不改种子或台词。
+const Set<String> mangaReplacementFields = <String>{
+  'manifest.f',
+  'manifest.ms',
+  'manifest.ph',
+  'manifest.voice',
+  'manifest.seed',
+  'manifest.shape',
+  'manifest.dir',
+  'script.audio',
+  'ledger',
+};
+const Set<String> mangaRegenFields = <String>{
+  ...mangaReplacementFields,
+  'manifest.t',
+  'manifest.sp',
+  'script.seed',
+};
 
-/// 撤销「换音」类操作时演出稿这一句只放回这次操作改过的字段：音源（[MangaScriptLine.audio]）
-/// 总是；种子只在 [seed] 为 true（换种子重生成）时。停顿、说话人、手填文字、错字修正、
-/// 单句声音等之后被独立改过的字段保留当前值（HBK-AUDIT-208）。
-MangaScriptLine mangaScriptAudioRestored(
-  MangaScriptLine current,
-  MangaScriptLine before, {
-  required bool seed,
-}) => current.copyWith(
-  audio: before.audio,
-  seed: seed ? before.seed : null,
-  clearSeed: seed && before.seed == null,
-);
+/// 只覆盖本操作声明的字段。前态没有键时清掉对应新值。
+Map<String, Object?> restoreMangaFields(
+  Map<String, Object?> current,
+  Map<String, Object?> before,
+  Set<String> fields,
+  String scope,
+) {
+  for (final String field in fields) {
+    if (!field.startsWith('$scope.')) continue;
+    final String key = field.substring(scope.length + 1);
+    if (before.containsKey(key)) {
+      current[key] = before[key];
+    } else {
+      current.remove(key);
+    }
+  }
+  return current;
+}
+
+/// 新凭据核对所有归属字段。旧凭据及异步批量任务另由调用方核对文件及种子。
+bool mangaManifestMatches(
+  MangaRenderedLine line,
+  Object? expected,
+  Set<String> fields,
+) {
+  if (expected is! Map) return true;
+  final Map<String, Object?> current = line.toJson();
+  for (final String field in fields) {
+    if (!field.startsWith('manifest.')) continue;
+    final String key = field.substring('manifest.'.length);
+    if (!_same(current[key], expected[key])) return false;
+  }
+  return true;
+}
 
 /// 撤销「单句重生成」：清单里这一句还是这次的候选文件时，把备份的旧音频放回去，清单、
 /// 演出稿这一行、未配音账本都恢复到重生成之前。
 Future<OpUndoOutcome> revertMangaRegen(
   TtsCtlDeps deps,
   Map<String, Object?> payload,
+  Set<String> fields,
 ) async {
   final AppModel appModel = deps.appModel;
   final String bookKey = '${payload['bookKey']}';
@@ -1287,7 +1546,23 @@ Future<OpUndoOutcome> revertMangaRegen(
   for (final MangaRenderedLine l in manifest?.lines ?? <MangaRenderedLine>[]) {
     if (l.lineId == lineId) current = l;
   }
-  if (manifest == null || current == null || current.file != payload['file']) {
+  final MangaAudioScriptStore scripts = mangaAudioScriptStoreFor(appModel);
+  final MangaAudioScript script = await scripts.load(bookKey);
+  final MangaScriptLine? before = MangaScriptLine.fromJson(
+    payload['oldScriptLine'],
+  );
+  final MangaScriptLine? now = script.lineById(lineId);
+  final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
+  final CastVoicingLedger ledger = await voicing.load(bookKey);
+  if (manifest == null ||
+      current == null ||
+      current.file != payload['file'] ||
+      !mangaManifestMatches(current, payload['expectedLine'], fields) ||
+      before == null ||
+      now == null ||
+      now.seed != payload['seed'] ||
+      now.audio is! MangaSynthesized ||
+      ledger.entries.containsKey(lineId)) {
     return const OpUndoOutcome.superseded('这一句之后又重新生成过，没有覆盖');
   }
   final Object? backup = payload['backup'];
@@ -1301,29 +1576,23 @@ Future<OpUndoOutcome> revertMangaRegen(
   await backupFile.copy(p.join(manifestFile.parent.path, oldLine.file));
   manifest.replaceLine(
     lineId,
-    (MangaRenderedLine now) => mangaRenderedAudioRestored(now, oldLine),
+    (MangaRenderedLine row) => MangaRenderedLine.fromJson(
+      restoreMangaFields(row.toJson(), oldLine.toJson(), fields, 'manifest'),
+    )!,
   );
   await manifest.save(manifestFile);
 
-  final MangaAudioScriptStore scripts = mangaAudioScriptStoreFor(appModel);
-  final MangaAudioScript script = await scripts.load(bookKey);
-  final MangaScriptLine? before = MangaScriptLine.fromJson(
-    payload['oldScriptLine'],
+  script.replaceLine(
+    lineId,
+    (MangaScriptLine l) => MangaScriptLine.fromJson(
+      restoreMangaFields(l.toJson(), before.toJson(), fields, 'script'),
+    )!,
   );
-  final MangaScriptLine? now = script.lineById(lineId);
-  if (before != null && now != null && now.seed == payload['seed']) {
-    script.replaceLine(
-      lineId,
-      (MangaScriptLine l) => mangaScriptAudioRestored(l, before, seed: true),
-    );
-    await scripts.save(bookKey, script);
-  }
+  await scripts.save(bookKey, script);
   final CastVoicingEntry? entry = CastVoicingEntry.fromJson(
     payload['ledgerEntry'],
   );
-  if (entry != null) {
-    final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
-    final CastVoicingLedger ledger = await voicing.load(bookKey);
+  if (entry != null && fields.contains('ledger')) {
     ledger.entries[lineId] = entry;
     await voicing.save(bookKey, ledger);
   }

@@ -102,6 +102,10 @@ class WebAdblockService extends ChangeNotifier
   /// 总开关。打开时顺带发起一次同步。
   Future<void> setEnabled(bool enabled) async {
     _publish(_live.setEnabled(enabled));
+    await _afterEnabled(enabled);
+  }
+
+  Future<void> _afterEnabled(bool enabled) async {
     if (enabled) {
       // 启动时总开关关着的话暖机是空操作：重新打开要再暖一次。
       _warmed = false;
@@ -112,6 +116,10 @@ class WebAdblockService extends ChangeNotifier
   /// 订阅 / 取消订阅一份列表，然后同步让引擎跟上。
   Future<void> setListEnabled(String id, bool enabled) async {
     _publish(_live.setListEnabled(id, enabled));
+    await _afterListChanged();
+  }
+
+  Future<void> _afterListChanged() async {
     // 先暖机：联网同步不能排在暖机前面，否则此时打开的标签页要等这次联网。
     await ensureEngineWarm();
     if (_disposed) return;
@@ -119,7 +127,37 @@ class WebAdblockService extends ChangeNotifier
   }
 
   /// 白名单原文。
-  void setAllowlist(String raw) => _publish(_live.setAllowlist(raw));
+  AdblockSnapshot setAllowlist(String raw) {
+    final AdblockSnapshot next = _live.setAllowlist(raw);
+    _publish(next);
+    return next;
+  }
+
+  /// 状态检查由 Rust 完成，成功后沿用正向写入的通知与引擎同步流程。
+  Future<bool> restoreIfCurrent(
+    AdblockSetting field, {
+    required Object expected,
+    required Object previous,
+    String? listId,
+  }) async {
+    final AdblockSnapshot? next = _live.restoreIfCurrent(
+      field,
+      expected: expected,
+      previous: previous,
+      listId: listId,
+    );
+    if (next == null) return false;
+    _publish(next);
+    switch (field) {
+      case AdblockSetting.enabled:
+        await _afterEnabled(next.enabled);
+      case AdblockSetting.listEnabled:
+        unawaited(_afterListChanged());
+      case AdblockSetting.allowlist:
+        break;
+    }
+    return true;
+  }
 
   /// 按需同步一次：先暖机（[ensureEngineWarm]，不联网），再由 Rust 判断要不要联网 / 重编
   /// （缓存新鲜且引擎已是最新时什么也不做）。
@@ -167,7 +205,7 @@ class WebAdblockService extends ChangeNotifier
         await _installContentRuleList(core);
       }
     } finally {
-      _publish(s);
+      _publish(core.snapshot());
     }
   }
 
@@ -231,7 +269,7 @@ class WebAdblockService extends ChangeNotifier
           await _installContentRuleList(core);
         }
       } finally {
-        _publish(s);
+        _publish(core.snapshot());
       }
     }
   }

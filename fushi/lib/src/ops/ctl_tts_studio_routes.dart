@@ -18,7 +18,8 @@ import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
-import 'package:fushi/src/ops/ctl_tts_support.dart' show ttsRenderJobJson;
+import 'package:fushi/src/ops/ctl_tts_support.dart'
+    show restoreCancelledTtsJob, ttsRenderJobJson;
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
@@ -143,15 +144,21 @@ List<FushiOp> buildTtsStudioOpsFor(OpDescribeKit kit, TtsStudioOpsDeps deps) {
       availability: books,
       availabilityFor: writes,
       handler: ctl.cancel,
-      undo: kit.inverseRouteUndo(
-        payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-          'key': result is Map ? result['key'] : null,
-          'id': result is Map && result['job'] is Map
-              ? (result['job']! as Map<Object?, Object?>)['id']
-              : null,
-        },
+      undo: opCustomUndo(
+        ownedFields: const <String>{'status'},
+        payloadOf:
+            (CtlCall call, Map<String, Object?> before, Object? result) =>
+                <String, Object?>{
+                  'key': result is Map ? result['key'] : null,
+                  'id': result is Map && result['job'] is Map
+                      ? (result['job']! as Map<Object?, Object?>)['id']
+                      : null,
+                },
         describe: (Map<String, Object?> p) => 'render job ${p['id']}',
-        inverse: ctl.undoCancel,
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              restoreCancelledTtsJob(deps.queue(), payload, fields),
+        ),
       ),
     ),
     TtsStudioOps.retry.bind(
@@ -524,29 +531,6 @@ class _TtsStudioCtl {
       'key': _wire(bookKey),
       'job': ttsStudioJobJson(job),
     };
-  }
-
-  /// 撤销取消 = 把那个任务重新排上。任务已被新任务取代（或已删）→ 404（superseded）；
-  /// 还在停（在跑的任务取消要等当前句结束）→ 409（failed，稍后再撤销）。
-  Future<Object?> undoCancel(Map<String, Object?> payload) async {
-    final Object? key = payload['key'];
-    final Object? id = payload['id'];
-    final LibraryCtlKey? parsed = key is String
-        ? LibraryCtlKey.tryParse(key)
-        : null;
-    if (parsed == null || id is! String) {
-      throw const CtlFailure.notFound('没有任务 id');
-    }
-    final TtsRenderJob? job = await _latest(parsed.id);
-    if (job == null || job.id != id) {
-      throw CtlFailure.notFound('制作任务 $id 已被新的任务取代');
-    }
-    if (job.status != TtsRenderJobStatus.cancelled &&
-        job.status != TtsRenderJobStatus.failed) {
-      throw CtlFailure.conflict('制作任务 $id 还在停止（${job.status.name}），稍后再撤销');
-    }
-    await deps.queue().retry(id);
-    return null;
   }
 
   Future<Object?> retry(OpArgs args) async {

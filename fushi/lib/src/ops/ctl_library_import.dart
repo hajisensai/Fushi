@@ -513,6 +513,7 @@ class LibraryCtlImporter {
           ? LibraryCtlImportStatus.sourceAdded
           : LibraryCtlImportStatus.sourceExists,
       kind: kind,
+      sourceId: result.sourceId,
       message: added
           ? '已登记为来源（id=${result.sourceId}）并扫描：${result.rootPath}'
           : '已是来源库：${result.rootPath}（要重扫用 library scan）',
@@ -712,6 +713,7 @@ class LibraryCtlImporter {
     return LibraryCtlImportResult(
       path: label,
       status: LibraryCtlImportStatus.queued,
+      jobId: id,
       kind: LibraryCtlKind.audiobook,
       message:
           '缺字幕，已排进设备端转录队列（任务 $id），完成后自动入库；'

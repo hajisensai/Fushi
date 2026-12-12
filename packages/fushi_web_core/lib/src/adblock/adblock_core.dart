@@ -11,6 +11,9 @@ import '../ffi/fushi_web_core_bindings.dart';
 import '../fushi_web_core_library.dart';
 import 'adblock_snapshot.dart';
 
+/// 与 Rust SettingRestore 的字段标签一致。listEnabled 只拥有指定列表的订阅状态。
+enum AdblockSetting { enabled, listEnabled, allowlist }
+
 /// 子资源请求类型（adblock-rust 的资源类型，决定 `$script` / `$image` 等选项是否生效）。
 /// [code] 与 Rust `request_type_name` 一一对应。
 enum AdblockRequestType {
@@ -202,6 +205,34 @@ class AdblockCore implements ffi.Finalizable {
         (ffi.Pointer<ffi.Size> out) =>
             _library.bindings.fwc_adblock_set_allowlist.fn(h, p, n, out),
       );
+    });
+  }
+
+  /// 同一把原生状态锁内核对并还原单个设置，null 表示已被其它操作取代。
+  AdblockSnapshot? restoreIfCurrent(
+    AdblockSetting field, {
+    required Object expected,
+    required Object previous,
+    String? listId,
+  }) {
+    final ffi.Pointer<FwcAdblockCore> h = _live();
+    final String request = jsonEncode(<String, Object?>{
+      'field': field.name,
+      'id': ?listId,
+      'expected': expected,
+      'previous': previous,
+    });
+    return using((Arena arena) {
+      final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8In(arena, request);
+      final Object? result = _library.takeJson(
+        (ffi.Pointer<ffi.Size> out) =>
+            _library.bindings.fwc_adblock_restore_if_current.fn(h, p, n, out),
+      );
+      if (result == false) return null;
+      if (result is! Map<String, Object?>) {
+        throw StateError(_library.lastError() ?? 'fwc adblock restore failed');
+      }
+      return AdblockSnapshot.fromJson(result);
     });
   }
 

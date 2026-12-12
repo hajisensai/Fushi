@@ -56,6 +56,8 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<int> insertMediaSource(MediaSourcesCompanion source) => transaction(
     () async {
       final int id = await into(mediaSources).insert(source);
+      final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+      if (capture != null) await capture._record(await getMediaSourceById(id));
       await adoptStoredPathsIntoSource(this as FushiDatabase, id);
       await (this as FushiDatabase)._noteDefinedRootsChanged(bumpVersion: true);
       return id;
@@ -3653,7 +3655,18 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 冲突解析与 `insertOnConflictUpdate` 相同（按主键 `id`），只多一条 v118 规则：
   /// `localAddedAt`（本机开始拥有的时刻）插入时未携带 → now，冲突转更新时**永不
   /// 改写**——整行 save 是编辑，不是重新拥有（语义见 [FushiDatabase.insertEpubBook]）。
-  Future<void> upsertSrtBook(SrtBooksCompanion book) => into(srtBooks).insert(
+  Future<void> upsertSrtBook(SrtBooksCompanion book) {
+    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+    // uid 是唯一键，冲突更新只认自增主键。带 id 的 save 一律当编辑。
+    if (capture == null || book.id.present || !book.uid.present)
+      return _saveSrtBook(book);
+    return transaction(() async {
+      await _saveSrtBook(book);
+      await capture._record(await getSrtBookByUid(book.uid.value));
+    });
+  }
+
+  Future<void> _saveSrtBook(SrtBooksCompanion book) => into(srtBooks).insert(
     book.localAddedAt.present
         ? book
         : book.copyWith(

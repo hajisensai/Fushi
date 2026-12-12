@@ -157,6 +157,7 @@ class _FakeAnnotator {
 /// 只会整形本地音频的假后端：输出 = `shaped:<源文件内容>`，时长 = 1500；源文件内容是
 /// `bad` 时整形失败。
 class _FakeLocalBackend implements MangaRenderBackend {
+  Future<void> Function()? beforeShape;
   @override
   int get parallelism => 1;
 
@@ -169,6 +170,7 @@ class _FakeLocalBackend implements MangaRenderBackend {
     required String outputPath,
     required TtsRenderCancelToken cancel,
   }) async {
+    await beforeShape?.call();
     final String content = await File(sourcePath).readAsString();
     if (content == 'bad') throw const MangaLineFailure('encode_failed');
     await File(outputPath).writeAsString('shaped:$content');
@@ -237,6 +239,7 @@ void main() {
   late _TtsTestModel model;
   late OpContext context;
   late _FakeAnnotator annotator;
+  late _FakeLocalBackend local;
   late MangaAnnotateTasks tasks;
   late TtsRenderQueue queue;
   late _HangingRunner renderRunner;
@@ -348,6 +351,7 @@ void main() {
     );
 
     annotator = _FakeAnnotator(model);
+    local = _FakeLocalBackend();
     tasks = MangaAnnotateTasks(runner: annotator.call);
     renderRunner = _HangingRunner();
     queueOf = () => queue;
@@ -410,7 +414,7 @@ void main() {
               );
             },
         stopPlayback: (List<String> keys) async {},
-        localAudioBackend: () async => _FakeLocalBackend(),
+        localAudioBackend: () async => local,
         packageTasks: () => packageTasks,
       ),
     );
@@ -606,6 +610,38 @@ void main() {
     expect((await undo2()).status, OpUndoStatus.superseded);
   });
 
+  test('改一句：并发撤销只执行一次，保留同一句和同一页的独立编辑', () async {
+    final (Object? result, Future<OpUndoOutcome> Function() undo) = await runOp(
+      'tts.manga.line.edit',
+      params: <String, String>{'key': wire, 'line': 'p0b0'},
+      body: <String, Object?>{'beat': 320},
+    );
+    expect(jsonEncode(result), isNot(contains('"before"')));
+    for (final String id in <String>['p0b0', 'p0b1']) {
+      await call(
+        'PUT',
+        '$item/lines/:line',
+        params: <String, String>{'key': wire, 'line': id},
+        body: <String, Object?>{'say': 'edited-$id'},
+      );
+    }
+    final List<OpUndoOutcome> outcomes = await Future.wait(
+      <Future<OpUndoOutcome>>[undo(), undo()],
+    );
+    expect(
+      outcomes.map((OpUndoOutcome o) => o.status),
+      unorderedEquals(<OpUndoStatus>[
+        OpUndoStatus.done,
+        OpUndoStatus.superseded,
+      ]),
+    );
+    final MangaAudioScript current = await readScript();
+    expect(current.lines.first.beatMs, 0);
+    expect(current.lines.first.source, TtsCastSource.user);
+    expect(current.lines.first.say, 'edited-p0b0');
+    expect(current.lines[1].say, 'edited-p0b1');
+  });
+
   test('改一句的语气 / 强度：校验词表与范围；强度要跟着语气；none 清掉；撤销放回', () async {
     for (final Map<String, Object?> bad in <Map<String, Object?>>[
       <String, Object?>{'emotion': 'happy'},
@@ -707,7 +743,7 @@ void main() {
     expect(edited.tone, isNull);
   });
 
-  test('改某角色：改名带走行与声音；声音要在列表里；撤销整份放回', () async {
+  test('改某角色：改名带走行与声音；声音要在列表里；撤销保留后设的旁白', () async {
     await expectLater(
       call(
         'PUT',
@@ -754,16 +790,21 @@ void main() {
       body: <String, Object?>{'voice': 'v1'},
     );
     expect((await readScript()).voices.narrationVoice, 'v1');
-    // 之后又被改过（叙述声音）：第一次的撤销不覆盖。
-    expect((await undo()).status, OpUndoStatus.superseded);
+    // 旁白是另一个字段，撤销改名时保留它。
+    expect((await undo()).status, OpUndoStatus.done);
+    script = await readScript();
+    expect(script.voices.narrationVoice, 'v1');
+    expect(script.lines.first.speaker, '太郎');
+    expect(script.voices.byCharacter, isEmpty);
+    expect(script.roster.keys, <String>['太郎']);
 
     final (_, Future<OpUndoOutcome> Function() undoKind) = await runOp(
       'tts.manga.character.edit',
-      params: <String, String>{'key': wire, 'name': '次郎'},
+      params: <String, String>{'key': wire, 'name': '太郎'},
       body: <String, Object?>{'voice': 'v1', 'kind': 'thought'},
     );
     script = await readScript();
-    expect(script.voices.byCharacterKind['次郎'], <CastLineKind, String>{
+    expect(script.voices.byCharacterKind['太郎'], <CastLineKind, String>{
       CastLineKind.thought: 'v1',
     });
     expect((await undoKind()).status, OpUndoStatus.done);
@@ -1266,6 +1307,74 @@ void main() {
     ..sort(
       (AudioCueRow a, AudioCueRow b) => a.audioFileIndex - b.audioFileIndex,
     );
+
+  test('BUG-5191 换音整形中途开始整卷生成，生成规划只能看到已提交的新音源与清单', () async {
+    final File manifest = await writeRendered();
+    final Completer<void> shaping = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    local.beforeShape = () {
+      shaping.complete();
+      return release.future;
+    };
+    final Future<Object?> replace = call(
+      'POST',
+      '$item/lines/replace',
+      body: <String, Object?>{
+        'files': <String, String>{'p0b0': localWav('a.wav', 'wav-a').path},
+      },
+    );
+    await shaping.future;
+    bool planning = false;
+    final Future<void> render = expectLater(
+      runMangaRenderJob(
+        model,
+        TtsRenderJob(
+          id: 'whole',
+          bookKey: bookKey,
+          title: 'vol',
+          kind: TtsRenderJobKind.manga,
+          presetId: 'v1',
+          sections: const <int>[],
+          verify: false,
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+        cancel: TtsRenderCancelToken(),
+        onProgress: (TtsRenderJobPhase phase, int done, int total) {
+          planning = true;
+          expect(phase, TtsRenderJobPhase.planning);
+          final MangaAudioScript fresh = MangaAudioScript.fromJson(
+            jsonDecode(
+              mangaAudioScriptStoreFor(
+                model,
+              ).fileFor(bookKey).readAsStringSync(),
+            ),
+          );
+          expect(fresh.lines.first.audio, isA<MangaLocalAudio>());
+          expect(manifest.readAsStringSync(), isNot(contains('"p0b0.m4a"')));
+          // 到真实生成入口的读盘边界即止，测试不依赖本机引擎或 ffmpeg。
+          throw const TtsRenderCancelled();
+        },
+      ),
+      throwsA(isA<TtsRenderCancelled>()),
+    );
+    try {
+      expect(planning, isFalse);
+    } finally {
+      release.complete();
+    }
+    expect(await replace, containsPair('replaced', 1));
+    await render;
+    expect(planning, isTrue);
+    // 即使规划抛异常，下一位写入方也能拿到同一卷。
+    await call(
+      'PUT',
+      '$item/lines/:line',
+      params: <String, String>{'key': wire, 'line': 'p0b0'},
+      body: <String, Object?>{'beat': 512},
+    );
+    expect((await readScript()).lines.first.audio, isA<MangaLocalAudio>());
+  });
 
   test('按句换本地音频：没生成过 422；预检逐句给原因、不改；有错不带 dryRun 422', () async {
     final File good = localWav('a.wav', 'wav-a');

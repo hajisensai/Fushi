@@ -29,6 +29,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -173,7 +174,8 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
   TtsRenderJob job, {
   required TtsRenderProgress onProgress,
   required TtsRenderCancelToken cancel,
-}) async {
+}) => mangaAudioWriteGate.run(job.bookKey, () async {
+  cancel.throwIfCancelled();
   onProgress(TtsRenderJobPhase.planning, 0, 0);
   final MangaAudioVolume? volume = await loadMangaAudioVolume(
     appModel,
@@ -283,9 +285,9 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
   }
   onProgress(TtsRenderJobPhase.importing, 1, 1);
   return (verified: false, flags: const <TtsRenderFlag>[]);
-}
+});
 
-/// 单句换种子重生成（不经队列：一句、要立刻试听）。失败抛 [MangaLineFailure] /
+/// 调用方持卷锁。单句换种子重生成（不经队列：一句、要立刻试听）。失败抛 [MangaLineFailure] /
 /// [TtsRenderFailure]（登记的是广播剧时 [kMangaAudioDramaFailure]，不合成）。
 Future<MangaRegenerateCandidate> regenerateMangaLine(
   AudioProductionHost appModel, {
@@ -349,12 +351,12 @@ Future<bool> keepMangaCandidate(
   AudioProductionHost appModel, {
   required MangaAudioVolume volume,
   required MangaRegenerateCandidate candidate,
-}) async {
+}) => mangaAudioWriteGate.run(volume.bookKey, () async {
   final MangaAudioEditTarget target;
   try {
     target = await mangaLineEditTarget(appModel, volume.bookKey);
   } on TtsRenderFailure {
-    await discardMangaCandidate(appModel, volume.bookKey, candidate);
+    await _discardCandidate(appModel, volume.bookKey, candidate);
     rethrow;
   }
   final File manifestFile = target.manifestFile;
@@ -362,7 +364,12 @@ Future<bool> keepMangaCandidate(
     manifestFile,
   );
   final MangaAudioRenderer renderer = target.renderer(const _NoBackend());
-  if (manifest == null) {
+  // 试听期间别的操作可能已经保存了新稿，不能用试听前的稿子覆盖它。
+  if (manifest == null ||
+      volume.script.storeRevision !=
+          (await mangaAudioScriptStoreFor(
+            appModel,
+          ).load(volume.bookKey)).storeRevision) {
     await renderer.discardCandidate(candidate);
     return false;
   }
@@ -389,7 +396,7 @@ Future<bool> keepMangaCandidate(
     lineId: candidate.lineId,
   );
   return true;
-}
+});
 
 /// 演出稿里已改成「不读」类型的句子（[lineIds] 里的）从成品里拿掉：清单、账本落盘，
 /// 库按新清单整份重登记，播放器不再念它（与整卷生成同一判据，HBK-AUDIT-214）。返回
@@ -400,7 +407,7 @@ Future<bool> dropMangaUnreadLines(
   required String bookKey,
   required MangaAudioScript script,
   required Iterable<String> lineIds,
-}) async {
+}) => mangaAudioWriteGate.run(bookKey, () async {
   final MangaAudioEditTarget target = await mangaLineEditTarget(
     appModel,
     bookKey,
@@ -409,6 +416,9 @@ Future<bool> dropMangaUnreadLines(
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
   );
+  if (script.storeRevision != null) {
+    script = await mangaAudioScriptStoreFor(appModel).load(bookKey);
+  }
   if (manifest == null ||
       mangaUnreadRenderedLines(
         script: script,
@@ -440,10 +450,19 @@ Future<bool> dropMangaUnreadLines(
     manifest: manifest,
   );
   return true;
-}
+});
 
 /// 撤回候选。
 Future<void> discardMangaCandidate(
+  AudioProductionHost appModel,
+  String bookKey,
+  MangaRegenerateCandidate candidate,
+) => mangaAudioWriteGate.run(
+  bookKey,
+  () => _discardCandidate(appModel, bookKey, candidate),
+);
+
+Future<void> _discardCandidate(
   AudioProductionHost appModel,
   String bookKey,
   MangaRegenerateCandidate candidate,
@@ -546,7 +565,7 @@ Future<void> saveMangaVoiceAssignment(
   MangaAudioVolume volume, {
   required bool seriesLevel,
   required void Function(CastVoiceAssignment target) edit,
-}) async {
+}) => mangaAudioWriteGate.run(volume.bookKey, () async {
   final SeriesCastProfile? series = volume.series;
   final String? seriesKey = volume.seriesKey;
   if (seriesLevel && series != null && seriesKey != null) {
@@ -556,6 +575,13 @@ Future<void> saveMangaVoiceAssignment(
     if (fresh.title.isEmpty) fresh.title = series.title;
     volume.series = fresh;
     volume.script.series = fresh.voices;
+    return;
   }
-  await mangaAudioScriptStoreFor(appModel).save(volume.bookKey, volume.script);
-}
+  // 弹出声音选择器期间演出稿可能有新修订，只在最新稿上重放这一次指派。
+  final MangaAudioScriptStore store = mangaAudioScriptStoreFor(appModel);
+  final MangaAudioScript latest = await store.load(volume.bookKey);
+  final bool wasCurrent = volume.script.storeRevision == latest.storeRevision;
+  edit(latest.voices);
+  await store.save(volume.bookKey, latest);
+  if (wasCurrent) volume.script.storeRevision = latest.storeRevision;
+});

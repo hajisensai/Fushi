@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
@@ -52,12 +53,23 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
         app().database,
       );
       final ItemScrapeDetails patch = _detailsOf(call);
-      if (call.optBool('replace') == true) {
-        // 明确的整行替换：用户锁住的字段也写新值，锁保留（之后刮削仍不覆盖）。
-        await store.writeMeta(key, patch, overrideLocked: true);
-      } else {
-        await store.mergeMeta(key, patch);
-      }
+      // 写完立即在同一事务里留下元数据回执。两次图片下载期间发生的
+      // 独立编辑不能被当成本次操作的写入，网络和图片文件不进入这个事务。
+      final FushiDatabase db = app().database;
+      final Map<String, Object?>? written = await db.transaction(() async {
+        if (call.optBool('replace') == true) {
+          await store.writeMeta(key, patch, overrideLocked: true);
+        } else {
+          await store.mergeMeta(key, patch);
+        }
+        final ItemScrapeMetaRow? row = await db.getItemScrapeMeta(
+          key.mediaType,
+          key.entryKey,
+        );
+        return row == null
+            ? null
+            : itemScrapeDetailsToJson(ItemScrapeDetails.fromRow(row));
+      });
       await _setImage(
         store,
         key,
@@ -73,7 +85,10 @@ List<CtlRoute> buildLibraryScrapeCtlRoutes(OpContext context) {
         url: call.optString('logoUrl'),
       );
       _refresh(context);
-      return itemScrapeStateJson(app().database, raw, key);
+      return <String, Object?>{
+        ...await itemScrapeStateJson(db, raw, key),
+        'meta': written,
+      };
     }, availabilityFor: gates.writes),
     CtlRoute.delete('$kLibraryScrapeCtlItems/:key/scrape-meta', (
       CtlCall call,
@@ -177,6 +192,7 @@ Future<Map<String, Object?>> itemScrapeStateJson(
           'path': rootRegistry.localPathOrEmpty(row.path),
           if (row.sourceUrl != null) 'sourceUrl': row.sourceUrl,
           'userChosen': row.userChosen,
+          'modifiedUs': _imageRevision(row),
         },
     ],
   };
@@ -232,46 +248,161 @@ const List<(MediaImageKind, String, String)> _imageParams =
       (MediaImageKind.logo, 'logoPath', 'logoUrl'),
     ];
 
-/// 撤销 `set`：资料写回执行前那份（之前没有 → 删行）；这次写过的图种类按
-/// [captureItemScrapeUndo] 的备份写回（连同来源锁），执行前没有的清掉。旧快照（没有
-/// `imageBackups`）沿用旧口径：执行前没有的图种类清掉，已有的保持现状。
-Future<void> restoreItemScrapeState(
+int? _imageRevision(ItemImageRow row) {
+  final String? path = rootRegistry.tryResolve(row.path);
+  if (path == null) return null;
+  final FileStat stat = File(path).statSync();
+  return stat.type == FileSystemEntityType.file
+      ? stat.modified.microsecondsSinceEpoch
+      : null;
+}
+
+const Set<String> itemScrapeOwnedFields = <String>{
+  'source',
+  'subjectId',
+  'title',
+  'originalTitle',
+  'summary',
+  'airDate',
+  'rating',
+  'ratingCount',
+  'tags',
+  'detailUrl',
+  'backdrop',
+  'logo',
+};
+
+/// 与 ItemScrapeDetails.overlay 一致，未提供的字段和空标签列表不会覆盖旧值。
+List<String> itemScrapeChanges(CtlCall call) {
+  final Map<String, Object?> patch = itemScrapeDetailsToJson(_detailsOf(call));
+  final bool replace = call.optBool('replace') == true;
+  return <String>[
+    for (final MapEntry<String, Object?> entry in patch.entries)
+      if (itemScrapeOwnedFields.contains(entry.key) &&
+          (replace ||
+              (entry.value != null &&
+                  (entry.key != 'tags' || (entry.value! as List).isNotEmpty))))
+        entry.key,
+    for (final (MediaImageKind kind, String path, String url) in _imageParams)
+      if (call.optString(path) != null || call.optString(url) != null)
+        kind.dbValue,
+  ];
+}
+
+Map<String, Object?> _metaMap(Object? value) =>
+    value is Map ? Map<String, Object?>.from(value) : <String, Object?>{};
+
+/// 只还原本次写入且仍匹配的元数据字段。图的写锁由引擎的 slot 持有，
+/// 每张图独立执行条件恢复，不将文件复制与元数据回滚混成一个事务。
+Future<OpUndoOutcome> restoreItemScrapeState(
   AppModel app,
   String raw,
-  Map<String, Object?> before,
-) async {
+  Map<String, Object?> before, {
+  required Map<String, Object?> expected,
+  required Set<String> fields,
+}) async {
   final ItemScrapeKey key = await resolveLibraryItemScrapeKey(app, raw);
-  final ItemScrapeStore store = libraryItemScrapeStoreFactory(app.database);
-  final Object? meta = before['meta'];
-  if (meta is Map) {
-    await store.restoreMeta(
-      key,
-      itemScrapeDetailsFromJson(Map<String, Object?>.from(meta)),
-    );
-  } else {
-    await app.database.deleteItemScrapeMeta(key.mediaType, key.entryKey);
+  if (before['entryKey'] != key.entryKey ||
+      expected['entryKey'] != key.entryKey ||
+      expected['mediaType'] != key.mediaType.dbValue ||
+      before['mediaType'] != expected['mediaType']) {
+    return const OpUndoOutcome.superseded();
   }
-  final Set<String> hadKinds = <String>{
-    for (final Object? image in (before['images'] as List<Object?>? ?? []))
-      if (image is Map) '${image['kind']}',
-  };
-  final Object? rawBackups = before['imageBackups'];
-  final Map<String, Object?>? backups = rawBackups is Map
-      ? Map<String, Object?>.from(rawBackups)
-      : null;
-  for (final (MediaImageKind kind, _, _) in _imageParams) {
-    final Object? backup = backups?[kind.dbValue];
-    if (backup is Map) {
-      final ItemImageBackup restored = ItemImageBackup.fromJson(
-        Map<String, Object?>.from(backup),
-      );
-      if (File(restored.path).existsSync()) {
-        await store.restoreImage(key, kind, restored);
+  final FushiDatabase db = app.database;
+  final ItemScrapeStore store = libraryItemScrapeStoreFactory(db);
+  final List<String> conflicts = <String>[];
+  int restored = 0;
+  final Map<String, Object?> previous = _metaMap(before['meta']);
+  final Map<String, Object?> written = _metaMap(expected['meta']);
+  bool same(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
+  await db.transaction(() async {
+    final ItemScrapeMetaRow? row = await db.getItemScrapeMeta(
+      key.mediaType,
+      key.entryKey,
+    );
+    final Map<String, Object?> current = row == null
+        ? <String, Object?>{}
+        : itemScrapeDetailsToJson(ItemScrapeDetails.fromRow(row));
+    final Map<String, Object?> merged = Map<String, Object?>.of(current);
+    final List<Object?> locks =
+        current['lockedFields'] as List<Object?>? ?? const <Object?>[];
+    final List<Object?> oldLocks =
+        written['lockedFields'] as List<Object?>? ?? const <Object?>[];
+    for (final String field in fields.intersection(written.keys.toSet())) {
+      if (same(previous[field], written[field])) continue;
+      if (!same(current[field], written[field]) ||
+          locks.contains(field) != oldLocks.contains(field)) {
+        conflicts.add(field);
         continue;
       }
+      merged[field] = previous[field];
+      restored++;
     }
-    if (!hadKinds.contains(kind.dbValue)) await store.clearUserImage(key, kind);
+    if (restored == 0) return;
+    final bool hasUnownedValue = current.entries.any(
+      (MapEntry<String, Object?> entry) =>
+          !fields.contains(entry.key) &&
+          entry.value != null &&
+          (entry.value is! List || (entry.value! as List).isNotEmpty),
+    );
+    if (before['meta'] == null && same(current, written) && !hasUnownedValue) {
+      await db.deleteItemScrapeMeta(key.mediaType, key.entryKey);
+    } else {
+      await store.restoreMeta(key, itemScrapeDetailsFromJson(merged));
+    }
+  });
+
+  Map<String, Object?>? image(Map<String, Object?> state, String kind) {
+    for (final Object? row
+        in state['images'] as List<Object?>? ?? const <Object?>[]) {
+      if (row is Map && row['kind'] == kind && row['position'] == 0) {
+        return _metaMap(row);
+      }
+    }
+    return null;
   }
+
+  for (final (MediaImageKind kind, _, _) in _imageParams) {
+    final String field = kind.dbValue;
+    if (!fields.contains(field)) continue;
+    final Map<String, Object?>? after = image(expected, field);
+    if (after == null) continue;
+    final Object? rawBackup = _metaMap(before['imageBackups'])[field];
+    final ItemImageBackup? backup = rawBackup is Map
+        ? ItemImageBackup.fromJson(_metaMap(rawBackup))
+        : null;
+    if ((backup == null && image(before, field) != null) ||
+        (backup != null &&
+            (!p.isWithin(
+                  itemScrapeUndoBackupDirectory(app).path,
+                  backup.path,
+                ) ||
+                !File(backup.path).existsSync()))) {
+      conflicts.add(field);
+      continue;
+    }
+    final bool changed = await store.restoreImageIfCurrent(
+      key,
+      kind,
+      backup,
+      when: (ItemImageRow? row) =>
+          row != null &&
+          row.userChosen == after['userChosen'] &&
+          row.sourceUrl == after['sourceUrl'] &&
+          rootRegistry.localPathOrEmpty(row.path) == after['path'] &&
+          after['modifiedUs'] != null &&
+          after['modifiedUs'] == _imageRevision(row),
+    );
+    if (changed) {
+      restored++;
+    } else {
+      conflicts.add(field);
+    }
+  }
+  if (conflicts.isEmpty) return const OpUndoOutcome.done();
+  return restored == 0
+      ? const OpUndoOutcome.superseded()
+      : OpUndoOutcome.partial('保留后续修改的字段 ${conflicts.join(', ')}');
 }
 
 ItemScrapeDetails _detailsOf(CtlCall call) {

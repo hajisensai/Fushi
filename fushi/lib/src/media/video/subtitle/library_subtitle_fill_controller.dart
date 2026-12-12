@@ -252,6 +252,10 @@ SubtitleFillOutcome subtitleFillOutcomeFromJson(Map<String, Object?> json) =>
         _ => null,
       },
       selectionChanged: json['selectionChanged'] == true,
+      fileStamps:
+          (json['fileStamps'] as Map?)?.cast<String, String>() ??
+          const <String, String>{},
+
       extraFiles: <String>[
         for (final Object? f
             in json['extraFiles'] as List<Object?>? ?? const <Object?>[])

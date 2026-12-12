@@ -1,6 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi/src/settings/created_file_undo.dart';
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/models/app_model.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/op_context.dart';
@@ -9,7 +14,13 @@ import 'package:fushi/src/ops/op_descriptions_settings.dart';
 import 'package:fushi/src/ops/settings_index.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
-class _UnusedRef implements WidgetRef {
+import '../helpers/test_platform_services.dart';
+
+class _AppRef implements WidgetRef {
+  _AppRef(this.model);
+  final AppModel model;
+  @override
+  T read<T>(ProviderListenable<T> provider) => model as T;
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('ref is not used by the settings.set undo');
@@ -23,6 +34,9 @@ const String _icon = 'appearance.follow_app_icon_accent';
 /// 生效的取色开关。AI 写操作必须可撤销：settings.set 的撤销要把被关掉的开关一并写回，
 /// 没被改动的联动项不碰。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late FushiDatabase db;
+  late AppModel model;
   late Map<String, Object?> store;
   late List<String> writes;
   late OpCatalog catalog;
@@ -41,11 +55,19 @@ void main() {
         if (store[_backdrop] == true) store[_backdrop] = false;
         if (store[_icon] == true) store[_icon] = false;
       }
+      await db.setPrefs(<String, String>{
+        key: PrefCodec.encode(store[key]),
+        if (key == _theme) _backdrop: PrefCodec.encode(store[_backdrop]),
+      });
       return <String, Object?>{'key': key, 'value': store[key]};
     }),
   ];
 
-  setUp(() {
+  setUp(() async {
+    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    model = AppModel(testPlatformServices())..wireDatabaseForTesting(db);
+    addTearDown(db.close);
     store = <String, Object?>{
       _theme: 'm3-baseline',
       _backdrop: true,
@@ -56,7 +78,7 @@ void main() {
     catalog = OpCatalog.build(
       rs,
       describeSettingsOps(
-        OpDescribeKit(OpContext(ref: _UnusedRef()), rs),
+        OpDescribeKit(OpContext(ref: _AppRef(model)), rs),
       ).where((OpDescription d) => d.id == 'settings.set'),
     );
   });
@@ -75,6 +97,40 @@ void main() {
             as Map<String, Object?>;
     return catalog['settings.set']!.undo!.revert(payload);
   }
+
+  test(
+    'direct SQL writes are visible in the receipt but private until commit',
+    () async {
+      final Map<String, int?> versions = <String, int?>{};
+      await db.capturePreferenceVersions(() async {
+        await db.setPref(_theme, PrefCodec.encode('blue'));
+        expect(db.prefsCore.getUntyped(_theme), 'blue');
+        expect(
+          db.prefsCore.effectiveSnapshot()[_theme],
+          PrefCodec.encode('blue'),
+        );
+      }, versions);
+      expect(db.prefsCore.getUntyped(_theme), 'blue');
+    },
+  );
+
+  test('created files use a content digest, not size', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'created_file_undo_',
+    );
+    addTearDown(() async {
+      await dir.delete(recursive: true);
+    });
+    final File file = File('${dir.path}/test.lua');
+    await file.writeAsString('aaaa');
+    final String digest = sha256.convert(utf8.encode('aaaa')).toString();
+    await file.writeAsString('bbbb');
+    expect(await removeCreatedFileIfCurrent(file, digest), isFalse);
+    expect(await file.readAsString(), 'bbbb');
+    await file.writeAsString('aaaa');
+    expect(await removeCreatedFileIfCurrent(file, digest), isTrue);
+    expect(await file.exists(), isFalse);
+  });
 
   test('theme declares the two accent toggles it may switch off', () {
     expect(settingsIndexLinkedKeys(_theme), <String>[_backdrop, _icon]);
@@ -106,18 +162,59 @@ void main() {
     expect(writes, <String>[_theme, _backdrop]);
   });
 
+  test('a later edit of either linked toggle prevents all writes', () async {
+    final OpInvocation invocation = await set(_theme, 'm3-blue');
+    store[_icon] = true;
+    writes.clear();
+    expect((await undo(invocation)).status, OpUndoStatus.superseded);
+    expect(writes, isEmpty);
+    expect(store[_theme], 'm3-blue');
+    expect(store[_icon], isTrue);
+  });
+
   test(
-    'a linked toggle the user already switched back stays on after undo',
+    'direct DB write wins even when the route still returns the old projection',
     () async {
       final OpInvocation invocation = await set(_theme, 'm3-blue');
-      store[_backdrop] = true;
+      await db.setPref(_theme, PrefCodec.encode('manual'));
+      writes.clear();
+      expect((await undo(invocation)).status, OpUndoStatus.superseded);
+      expect(writes, isEmpty);
+      expect(await db.getPref(_theme), PrefCodec.encode('manual'));
+    },
+  );
 
-      // 写回主题键仍走用户选主题入口，会再关一次正在生效的取色；联动快照随后把它
-      // 写回原值，终态与执行前一致。
-      expect((await undo(invocation)).status, OpUndoStatus.done);
-      expect(store[_theme], 'm3-baseline');
-      expect(store[_backdrop], isTrue);
-      expect(store[_icon], isFalse);
+  test(
+    'delete and recreate at the original value supersedes the receipt',
+    () async {
+      final OpInvocation invocation = await set(_theme, 'm3-blue');
+      await db.deletePref(_theme);
+      await db.setPref(_theme, PrefCodec.encode('m3-blue'));
+      writes.clear();
+      expect((await undo(invocation)).status, OpUndoStatus.superseded);
+      expect(writes, isEmpty);
+    },
+  );
+
+  test(
+    'an extra key written during restore rolls the whole transaction back',
+    () async {
+      final Map<String, int?> versions = <String, int?>{};
+      await db.capturePreferenceVersions(
+        () => db.setPref(_theme, 's:blue'),
+        versions,
+      );
+      final bool? restored = await db.restorePreferenceVersions(
+        versions,
+        () async {
+          await db.setPref(_theme, 's:original');
+          await db.setPref(_icon, 'b:false');
+          return true;
+        },
+      );
+      expect(restored, isNull);
+      expect(await db.getPref(_theme), 's:blue');
+      expect(await db.getPref(_icon), isNull);
     },
   );
 
@@ -131,10 +228,13 @@ void main() {
     expect(store[_backdrop], isFalse);
   });
 
-  test('settings without linked keys keep the plain read-back undo', () async {
-    final OpInvocation invocation = await set(_icon, true);
-    expect(invocation.undo!.payload['linked'], isEmpty);
-    expect((await undo(invocation)).status, OpUndoStatus.done);
-    expect(store[_icon], isFalse);
-  });
+  test(
+    'settings without linked keys use their own preference version',
+    () async {
+      final OpInvocation invocation = await set(_icon, true);
+      expect(invocation.undo!.payload['linked'], isEmpty);
+      expect((await undo(invocation)).status, OpUndoStatus.done);
+      expect(store[_icon], isFalse);
+    },
+  );
 }

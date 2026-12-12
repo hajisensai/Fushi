@@ -207,6 +207,64 @@ void main() {
       expect((await store.bookmarks(parentId: outer)).single.id, inner);
     });
 
+    test('撤销保留本机 id、顺序及原删除墓碑，重复恢复不会写入第二份', () async {
+      final int parent = await store.addFolder(title: 'parent');
+      final int child = await store.addBookmark(
+        title: 'child',
+        url: Uri.parse('https://x/'),
+        parentId: parent,
+      );
+      final BookmarkRestore snapshot = BookmarkRestore(<WebBrowserBookmark>[
+        (await store.bookmarks()).single,
+        (await store.bookmarks(parentId: parent)).single,
+      ], const <int>{});
+      final int keep = await store.addFolder(title: 'keep');
+      await store.deleteBookmark(parent);
+      final Map<String, int> deleted = await tombstonesOf(
+        SyncTombstoneKind.webbookmark,
+      );
+      expect(
+        await store.restoreBookmarks(snapshot),
+        BookmarkRestoreResult.restored,
+      );
+      expect(
+        await store.restoreBookmarks(snapshot),
+        BookmarkRestoreResult.superseded,
+      );
+      expect(
+        (await store.bookmarks()).map((WebBrowserBookmark b) => b.id),
+        <int>[parent, keep],
+      );
+      expect((await store.bookmarks(parentId: parent)).single.id, child);
+      expect(await tombstonesOf(SyncTombstoneKind.webbookmark), deleted);
+      for (final WebBrowserBookmarkRow r
+          in await db.getAllWebBrowserBookmarks()) {
+        expect(deleted.containsKey(r.uid), isFalse);
+      }
+    });
+
+    test('同一字段的两个并发撤销只有一个提交，独立字段保持不变', () async {
+      final Uri url = Uri.parse('https://mine.example/');
+      final int id = await store.addBookmark(title: 'edited', url: url);
+      int notifications = 0;
+      store.addListener(() => notifications++);
+      Future<bool> restore(String title) => store.restoreBookmarkIfCurrent(
+        id,
+        ownedFields: const <String>{'title'},
+        expected: const <String, Object?>{'title': 'edited'},
+        previous: <String, Object?>{'title': title},
+      );
+      final List<bool> results = await Future.wait(<Future<bool>>[
+        restore('A'),
+        restore('B'),
+      ]);
+      expect(results.where((bool ok) => ok), hasLength(1));
+      final WebBrowserBookmark row = (await store.bookmarks()).single;
+      expect(row.title, results.first ? 'A' : 'B');
+      expect(row.url, url);
+      expect(notifications, 1);
+    });
+
     test('删文件夹级联删全部后代，每条写墓碑（itemKey = uid）', () async {
       final int f = await store.addFolder(title: 'F'); // uid-0
       final int sub = await store.addFolder(title: 'Sub', parentId: f); // uid-1

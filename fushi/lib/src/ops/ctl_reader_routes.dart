@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/ops/op_context.dart';
@@ -47,13 +48,7 @@ List<CtlRoute> buildReaderCtlRoutes(
         percent: _optDouble(call, 'percent'),
         progress: _optDouble(call, 'progress'),
       );
-      final bool landed = switch (target) {
-        ReaderCtlGotoChapter(:final int index, :final double progress) =>
-          await remote.goToChapter(index, progress: progress),
-        ReaderCtlGotoPage(:final int index) => await remote.goToPage(index),
-        ReaderCtlGotoPercent(:final double percent) =>
-          await remote.goToBookPercent(percent),
-      };
+      final bool landed = await _goTo(remote, target);
       if (!landed) {
         throw CtlFailure.conflict(switch (target) {
           ReaderCtlGotoPercent() => '全书字数还没统计完，暂时不能按百分比跳转',
@@ -64,6 +59,108 @@ List<CtlRoute> buildReaderCtlRoutes(
     }),
   ];
 }
+
+/// 显式的遥控定位和用户撤销统一在这里分派。百分比定位可能触发跟读，
+/// 只由当前阅读会话决定如何播放，不从操作描述直接播放或恢复播放。
+Future<bool> _goTo(ReaderSessionRemote remote, ReaderCtlGotoTarget target) =>
+    switch (target) {
+      ReaderCtlGotoChapter(:final int index, :final double progress) =>
+        remote.goToChapter(index, progress: progress),
+      ReaderCtlGotoPage(:final int index) => remote.goToPage(index),
+      ReaderCtlGotoPercent(:final double percent) => remote.goToBookPercent(
+        percent,
+      ),
+    };
+
+/// 章内位置可用时不依赖仍在后台统计的全书字数。
+Map<String, Object?>? readerCtlPosition(Object? value) {
+  if (value is! Map || value['active'] != true) return null;
+  return <String, Object?>{
+    'key': value['key'],
+    'kind': value['kind'],
+    'chapter': value['chapter'],
+    'page': value['page'],
+    'chapterProgress': value['chapterProgress'],
+    if (value['chapter'] == null && value['page'] == null)
+      'percent': value['percent'],
+  };
+}
+
+ConditionalRestore readerCtlPositionRestore({
+  ReaderSessionRemoteRegistry? registry,
+}) => ConditionalRestore((
+  Map<String, Object?> payload,
+  Set<String> fields,
+) async {
+  final ReaderSessionRemoteRegistry remotes = registry ?? readerSessionRemotes;
+  final ReaderSessionRemote? remote = remotes.current.value;
+  final ReaderSessionSnapshot? snapshot = remote?.snapshot();
+  final Map<String, Object?>? before = readerCtlPosition(payload['old']);
+  if (remote == null || snapshot == null || before == null) {
+    return const OpUndoOutcome.superseded();
+  }
+  final Map<String, Object?> now = readerCtlSnapshotJson(snapshot);
+  // 核对当前会话后同步提交命令，中间不能 await 或重新选择远端。
+  if (before['key'] != now['key'] ||
+      before['kind'] != now['kind'] ||
+      !mapEquals(readerCtlPosition(now), readerCtlPosition(payload['new']))) {
+    return const OpUndoOutcome.superseded();
+  }
+  final int? chapter = before['chapter'] as int?;
+  final int? page = before['page'] as int?;
+  bool moved = false;
+  switch (snapshot.kind) {
+    case ReaderSessionKind.epub:
+      if (chapter != null &&
+          fields.contains('chapter') &&
+          fields.contains('chapterProgress')) {
+        moved = await _goTo(
+          remote,
+          parseReaderCtlGoto(
+            snapshot,
+            chapter: chapter,
+            progress: (before['chapterProgress'] as num?)?.toDouble(),
+          ),
+        );
+      } else if (chapter == null &&
+          before['percent'] is num &&
+          fields.contains('percent')) {
+        moved = await _goTo(
+          remote,
+          parseReaderCtlGoto(
+            snapshot,
+            percent: (before['percent']! as num).toDouble(),
+          ),
+        );
+      }
+    case ReaderSessionKind.manga:
+    case ReaderSessionKind.pdf:
+      ReaderSessionSnapshot current = snapshot;
+      if (chapter != null &&
+          chapter != now['chapter'] &&
+          fields.contains('chapter')) {
+        moved = await _goTo(
+          remote,
+          parseReaderCtlGoto(snapshot, chapter: chapter),
+        );
+        final ReaderSessionSnapshot? next = remote.snapshot();
+        if (!moved ||
+            !identical(remote, remotes.current.value) ||
+            next == null ||
+            next.bookKey != snapshot.bookKey ||
+            next.chapterIndex != chapter - 1) {
+          return const OpUndoOutcome.superseded();
+        }
+        current = next;
+      }
+      if (page != null && fields.contains('page')) {
+        moved = await _goTo(remote, parseReaderCtlGoto(current, page: page));
+      }
+  }
+  return moved
+      ? const OpUndoOutcome.done()
+      : const OpUndoOutcome.failed('无法恢复阅读位置');
+});
 
 const String kReaderCtlPath = '/api/admin/library/reader';
 

@@ -42,8 +42,11 @@ OpCatalog _catalog(List<String> calls) {
         undo: OpUndo(
           record: (CtlCall call, Map<String, Object?> before, Object? result) =>
               const OpUndoRecord(payload: <String, Object?>{}),
-          revert: (Map<String, Object?> payload) async =>
-              const OpUndoOutcome.done(),
+          ownedFields: const <String>{'value'},
+          restore: ConditionalRestore(
+            (Map<String, Object?> payload, Set<String> fields) async =>
+                const OpUndoOutcome.done(),
+          ),
         ),
       ),
       OpDescription(
@@ -61,8 +64,11 @@ OpCatalog _catalog(List<String> calls) {
         undo: OpUndo(
           record: (CtlCall call, Map<String, Object?> before, Object? result) =>
               const OpUndoRecord(payload: <String, Object?>{}),
-          revert: (Map<String, Object?> payload) async =>
-              const OpUndoOutcome.done(),
+          ownedFields: const <String>{'value'},
+          restore: ConditionalRestore(
+            (Map<String, Object?> payload, Set<String> fields) async =>
+                const OpUndoOutcome.done(),
+          ),
         ),
       ),
       const OpDescription(

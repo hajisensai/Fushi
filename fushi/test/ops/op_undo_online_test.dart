@@ -48,6 +48,12 @@ typedef _Handler = Future<Object?> Function(CtlCall call);
 
 /// 内存里的在线源 / 下载 / 书架 / 播放状态，外加按 `METHOD pattern` 的替身 handler。
 class _World {
+  final Map<String, Object?> source = <String, Object?>{
+    'id': '42',
+    'enabled': true,
+    'pinned': false,
+  };
+  final List<Map<String, Object?>> sourceChanges = <Map<String, Object?>>[];
   final Map<String, List<Map<String, Object?>>> repos =
       <String, List<Map<String, Object?>>>{
         'manga': <Map<String, Object?>>[
@@ -105,6 +111,35 @@ class _World {
   };
   int _nextJob = 0;
   final List<String> deletedBooks = <String>[];
+  final Map<String, Object?> novelTask = <String, Object?>{
+    'id': 'novel-task',
+    'status': 'done',
+    'kind': 'novel',
+    'resultKey': 'm1',
+    'created': true,
+    'bookUid': 'uid-m1',
+    'importedAt': 1212,
+  };
+
+  Map<String, Object?> addBook() {
+    final bool created = !shelf.containsKey('book:m1');
+    final Map<String, Object?> row = shelf.putIfAbsent(
+      'book:m1',
+      () => <String, Object?>{
+        'key': 'book:m1',
+        'percent': 0,
+        'bookUid': 'uid-m1',
+        'importedAt': 1212,
+      },
+    );
+    return <String, Object?>{
+      'bookKey': 'm1',
+      'title': 'Manga',
+      'created': created,
+      if (created) 'bookUid': row['bookUid'],
+      if (created) 'importedAt': row['importedAt'],
+    };
+  }
 
   static Never _missing(String what) => throw CtlFailure.notFound(what);
 
@@ -169,6 +204,16 @@ class _World {
       row['enabled'] = c.optBool('enabled');
       return <String, Object?>{'id': c.params['id'], 'enabled': row['enabled']};
     },
+    'GET /api/admin/sources': (CtlCall c) async => <String, Object?>{
+      'sources': <Map<String, Object?>>[source],
+    },
+    'POST /api/admin/sources/:sourceId/settings': (CtlCall c) async {
+      sourceChanges.add(c.body);
+      for (final String key in <String>['enabled', 'pinned']) {
+        if (c.body.containsKey(key)) source[key] = c.body[key];
+      }
+      return Map<String, Object?>.of(source);
+    },
     'GET /api/admin/sources/:sourceId/preferences': (CtlCall c) async =>
         <String, Object?>{'preferences': preferences},
     'POST /api/admin/sources/:sourceId/preferences': (CtlCall c) async {
@@ -182,12 +227,13 @@ class _World {
           : entries.indexOf(raw);
       return <String, Object?>{'preferences': preferences};
     },
-    'POST /api/admin/sources/:sourceId/library': (CtlCall c) async {
-      shelf['book:m1'] = <String, Object?>{'key': 'book:m1', 'percent': 0};
-      return <String, Object?>{'bookKey': 'm1', 'title': 'Manga'};
-    },
+    'POST /api/admin/sources/:sourceId/library': (CtlCall c) async => addBook(),
+    'GET /api/admin/online/tasks/:id': (CtlCall c) async => novelTask,
     'POST /api/admin/sources/:sourceId/downloads': (CtlCall c) async {
-      shelf['book:m1'] = <String, Object?>{'key': 'book:m1', 'percent': 0};
+      final Map<String, Object?> book = addBook();
+      if (c.body['kind'] == 'novel') {
+        return <String, Object?>{'id': 'novel-task', 'status': 'running'};
+      }
       final List<String> jobIds = <String>[];
       for (int i = 0; i < 2; i++) {
         final String id = 'j${++_nextJob}';
@@ -198,21 +244,22 @@ class _World {
           'status': 'queued',
         };
       }
-      return <String, Object?>{
-        'bookKey': 'm1',
-        'title': 'Manga',
-        'queued': 2,
-        'jobIds': jobIds,
-      };
+      return <String, Object?>{...book, 'queued': 2, 'jobIds': jobIds};
     },
     'GET /api/admin/library/items': (CtlCall c) async => <String, Object?>{
-      'items': shelf.values.toList(),
+      'items': <Map<String, Object?>>[
+        for (final Map<String, Object?> item in shelf.values)
+          if (item['paired'] != true) item,
+      ],
     },
     'GET /api/admin/library/items/:key': (CtlCall c) async =>
         shelf[c.params['key']] ?? _missing('item'),
     'DELETE /api/admin/library/items/:key': (CtlCall c) async {
       expect(c.optBool('confirm'), isTrue);
       expect(c.optBool('deleteFiles'), isNot(true));
+      expect(c.optBool('ifUnread'), isTrue);
+      expect(c.optString('ifBookUid'), shelf[c.params['key']]?['bookUid']);
+      expect(c.optInt('ifImportedAt'), shelf[c.params['key']]?['importedAt']);
       if (shelf.remove(c.params['key']) == null) _missing('item');
       deletedBooks.add(c.params['key']!);
       return null;
@@ -385,6 +432,24 @@ void main() {
       );
     });
 
+    test('已被删掉的仓库不再按列表差集猜测，保留后来添加的另一个仓库', () async {
+      final OpUndoRecord record = await run(
+        'online.repo.add',
+        <String, Object?>{
+          'kind': 'manga',
+          'url': 'https://new.example/index.json',
+        },
+      );
+      world.repos['manga']!.last['url'] = 'https://other.example/index.json';
+      expect(
+        (await revert('online.repo.add', record)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(
+        world.repos['manga']!.last['url'],
+        'https://other.example/index.json',
+      );
+    });
     test('添加的是已有仓库 → 撤销不删', () async {
       final OpUndoRecord r = await run(
         'online.repo.add',
@@ -447,6 +512,19 @@ void main() {
       expect(world.installed.keys, <String>['eu.ext.a']);
     });
 
+    test('扩展安装后又升级时不卸载新版本', () async {
+      final OpUndoRecord record = await run(
+        'online.extension.install',
+        <String, Object?>{'kind': 'manga', 'id': 'eu.ext.b'},
+        gates: <String>{'trustSigner'},
+      );
+      world.installed['eu.ext.b']!['version'] = '3.0';
+      expect(
+        (await revert('online.extension.install', record)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(world.installed, contains('eu.ext.b'));
+    });
     test('覆盖安装已装扩展 → 撤销拒绝卸载', () async {
       final OpUndoRecord r = await run(
         'online.extension.install',
@@ -571,6 +649,39 @@ void main() {
   });
 
   group('源偏好', () {
+    test('撤销置顶只回写置顶，保留之后手动停用的源', () async {
+      final OpUndoRecord record = await run(
+        'online.source.set',
+        <String, Object?>{'kind': 'manga', 'sourceId': '42', 'pinned': true},
+      );
+      world.source['enabled'] = false;
+      expect(
+        (await revert('online.source.set', record)).status,
+        OpUndoStatus.done,
+      );
+      expect(world.source['enabled'], isFalse);
+      expect(world.source['pinned'], isFalse);
+      expect(world.sourceChanges.last, isNot(contains('enabled')));
+    });
+    test('一次改两个字段后手动改回一个，撤销其余项并报告 partial', () async {
+      final OpUndoRecord record = await run(
+        'online.source.set',
+        <String, Object?>{
+          'kind': 'manga',
+          'sourceId': '42',
+          'pinned': true,
+          'enabled': false,
+        },
+      );
+      world.source['pinned'] = false;
+      expect(
+        (await revert('online.source.set', record)).status,
+        OpUndoStatus.partial,
+      );
+      expect(world.source['enabled'], isTrue);
+      expect(world.source['pinned'], isFalse);
+      expect(world.sourceChanges.last, isNot(contains('pinned')));
+    });
     test('改 list 偏好 → 撤销按 #N 写回旧下标', () async {
       final OpUndoRecord r = await run(
         'online.source.set-pref',
@@ -609,6 +720,71 @@ void main() {
   });
 
   group('入书架 / 下载', () {
+    const Map<String, Object?> novel = <String, Object?>{
+      'kind': 'novel',
+      'sourceId': '42',
+      'url': '/n',
+    };
+    test('已有未读小说折叠到字幕卡后再加入，撤销保留原书', () async {
+      world.shelf['book:m1'] = <String, Object?>{
+        'key': 'book:m1',
+        'bookUid': 'old',
+        'importedAt': 99,
+        'paired': true,
+        'percent': 0,
+      };
+      final OpUndoRecord record = await run('online.source.add', novel);
+      expect(record.payload['created'], isFalse);
+      expect(
+        (await revert('online.source.add', record)).status,
+        OpUndoStatus.done,
+      );
+      expect(world.deletedBooks, isEmpty);
+      expect(world.shelf['book:m1']!['bookUid'], 'old');
+    });
+
+    test('历史小说记录无创建凭据，或同键同时间已换 uid 均不删除', () async {
+      final OpUndoRecord record = await run('online.source.add', novel);
+      const OpUndoRecord legacy = OpUndoRecord(
+        payload: <String, Object?>{
+          'kind': 'novel',
+          'bookKey': 'm1',
+          'before': <String>[],
+        },
+      );
+      expect(
+        (await revert('online.source.add', legacy)).status,
+        OpUndoStatus.superseded,
+      );
+      world.shelf['book:m1']!['bookUid'] = 'replacement';
+      expect(
+        (await revert('online.source.add', record)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(world.deletedBooks, isEmpty);
+    });
+
+    test('整本小说下载完成后仅在回执版本完整且仍匹配时删除', () async {
+      final OpUndoRecord record = await run('online.source.download', novel);
+      world.novelTask.remove('importedAt');
+      expect(
+        (await revert('online.source.download', record)).status,
+        OpUndoStatus.superseded,
+      );
+      world.novelTask['importedAt'] = 333;
+      expect(
+        (await revert('online.source.download', record)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(world.deletedBooks, isEmpty);
+      world.novelTask['importedAt'] = 1212;
+      expect(
+        (await revert('online.source.download', record)).status,
+        OpUndoStatus.done,
+      );
+      expect(world.deletedBooks, <String>['book:m1']);
+    });
+
     test('加入书架 → 撤销删掉新建的书架条目', () async {
       final OpUndoRecord r = await run('online.source.add', <String, Object?>{
         'kind': 'manga',
@@ -785,6 +961,26 @@ void main() {
   });
 
   group('播放', () {
+    test('撤销暂停不覆盖手动跳转，撤销跳转不覆盖后一次跳转', () async {
+      final OpUndoRecord pause = await run(
+        'playback.control',
+        <String, Object?>{'action': 'pause'},
+      );
+      final OpUndoRecord seek = await run('playback.seek', <String, Object?>{
+        'seconds': 90,
+      });
+      world.playback = <String, Object?>{...world.playback, 'positionMs': 5000};
+      expect(
+        (await revert('playback.seek', seek)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(
+        (await revert('playback.control', pause)).status,
+        OpUndoStatus.done,
+      );
+      expect(world.playback['positionMs'], 5000);
+      expect(world.playback['playing'], isTrue);
+    });
     test('跳转 → 撤销回到原位置', () async {
       final OpUndoRecord r = await run('playback.seek', <String, Object?>{
         'seconds': 90,

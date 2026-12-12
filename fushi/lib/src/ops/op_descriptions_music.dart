@@ -1,10 +1,16 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi_core/fushi_core.dart';
+
+import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/source_library/source_library_removal.dart';
+import 'package:fushi/src/ops/ctl_music_routes.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 音乐库：列表、刮削、手动指定录音、歌单、扫描根、播放遥控的操作描述（spec §4）。
 ///
-/// 撤销只拼现有路由：
+/// 撤销由播放器和主库各自执行条件恢复：
 /// - 播放遥控（续播 / 暂停 / 上一首 / 下一首 / 跳到第 N 首 / 换队列播放）= 执行前记下
 ///   队列、位置与播放状态，撤销时还原（换回原队列、跳回原曲、恢复播放 / 暂停）；之后
 ///   队列 / 曲目 / 播放状态被手动改过 = superseded；
@@ -16,12 +22,21 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 取消整库识别：已识别的不回滚，停下的进度也恢复不了原状；
 /// - 移除扫描根：曲目软删、来源行删除（与 library 域移除来源同一形态）；
 /// - 重新扫描：按磁盘现状增删曲目，没有前态可写回。
-List<OpDescription> describeMusicOps(OpDescribeKit kit) {
+List<OpDescription> describeMusicOps(
+  OpDescribeKit kit, {
+  MusicCtlPlayer Function()? player,
+}) {
   return <OpDescription>[
     ..._describeLibraryOps(),
     ..._describeScrapeOps(kit),
     ..._describeSourceOps(kit),
-    ..._describePlayerOps(kit),
+    ..._describePlayerOps(
+      kit,
+      player ??
+          () => EngineMusicCtlPlayer(
+            kit.context.appModel.musicHost.musicSession.engine,
+          ),
+    ),
   ];
 }
 
@@ -224,21 +239,35 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
           <String, Object?>{
             'added': result is Map && result['added'] == true,
             'id': result is Map ? result['id'] : null,
+            'sourceStamp': result is Map ? result['sourceStamp'] : null,
           },
       describe: (Map<String, Object?> p) => 'music source ${p['id']}',
-      revert: (Map<String, Object?> payload) async {
-        final Object? id = payload['id'];
-        if (payload['added'] != true || id == null) {
-          return const OpUndoOutcome.done();
+      ownedFields: _musicFolderFields,
+      restore: databaseRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.containsAll(_musicFolderFields)) {
+          return const OpUndoOutcome.superseded();
         }
-        await kit.callRoute(
-          'DELETE',
-          '$_root/sources/:id',
-          params: <String, String>{'id': '$id'},
-          body: const <String, Object?>{'confirm': true},
+        if (payload['added'] != true) return const OpUndoOutcome.done();
+        final Object? id = payload['id'];
+        if (id is! int) return const OpUndoOutcome.superseded();
+        final MediaSourceRow? source = await db.getMediaSourceById(id);
+        if (source == null ||
+            source.mediaKind != 'music' ||
+            source.transport != 'local' ||
+            musicSourceStamp(source) != payload['sourceStamp']) {
+          return const OpUndoOutcome.superseded();
+        }
+        await removeSourceLibrary(
+          database: db,
+          prefs: kit.context.appModel.prefsRepo,
+          sourceId: id,
         );
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   ),
   OpDescription(
@@ -287,7 +316,7 @@ Map<String, Object?> _playerState(Object? raw) {
     'queue': opUndoStrings(s['queue']),
     'track': track is Map ? track['uid'] : null,
     'index': s['index'],
-    'playing': s['playing'] == true,
+    'playing': (s['playIntent'] ?? s['playing']) == true,
   };
 }
 
@@ -303,12 +332,16 @@ Map<String, Object?> _storedState(Object? raw) {
   };
 }
 
-/// 播放遥控的通用撤销：执行前后各记一份 [_playerState]。撤销时当前状态不等于执行后
-/// （之后手动换过歌 / 暂停过）= superseded；否则换回原队列（原来没有队列就暂停）、
-/// 跳回原曲、恢复原播放状态。
-OpUndo _playerUndo(OpDescribeKit kit) => opCustomUndo(
+/// 加载旧队列可能挂起，比较放在加载之后。比较、切队列 / 跳转、恢复播放意图
+/// 在同一同步段发给引擎，后续 UI 命令由引擎已有的意图版本裁决，绝不再补发 pause。
+OpUndo _playerUndo(
+  OpDescribeKit kit,
+  MusicCtlPlayer Function() player, {
+  required Set<String> ownedFields,
+}) => opCustomUndo(
+  ownedFields: ownedFields,
   capture: (CtlCall call) async => <String, Object?>{
-    'before': _playerState(await kit.callRoute('GET', _player)),
+    'before': _playerState(musicPlayerStateJson(player())),
   },
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       <String, Object?>{
@@ -319,52 +352,47 @@ OpUndo _playerUndo(OpDescribeKit kit) => opCustomUndo(
     final Object? after = p['after'];
     return after is Map ? 'track ${after['track']}' : null;
   },
-  revert: (Map<String, Object?> payload) async {
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
     final Map<String, Object?> before = _storedState(payload['before']);
     final Map<String, Object?> after = _storedState(payload['after']);
-    if (!OpDescribeKit.sameJson(
-      _playerState(await kit.callRoute('GET', _player)),
-      after,
-    )) {
+    final List<String> oldQueue = opUndoStrings(before['queue']);
+    final bool replaceQueue = !OpDescribeKit.sameJson(oldQueue, after['queue']);
+    if (replaceQueue && !ownedFields.contains('queue')) {
       return const OpUndoOutcome.superseded();
     }
-    final List<String> oldQueue = opUndoStrings(before['queue']);
-    final bool sameQueue = OpDescribeKit.sameJson(oldQueue, after['queue']);
-    if (oldQueue.isEmpty) {
-      // 原来什么都没放：引擎没有「清空队列」，停在暂停态就是原状。
-      if (after['playing'] == true) {
-        await kit.callRoute('POST', '$_player/pause');
+    final FushiDatabase db = kit.context.appModel.database;
+    final List<MusicPlayItem>? items = replaceQueue && oldQueue.isNotEmpty
+        ? musicQueueForTracks(await loadMusicCtlSnapshot(db), oldQueue)
+        : null;
+    final MusicCtlPlayer p = player();
+    if (!identical(db, kit.context.appModel.database) ||
+        !OpDescribeKit.sameJson(_playerState(musicPlayerStateJson(p)), after)) {
+      return const OpUndoOutcome.superseded();
+    }
+    final bool play = oldQueue.isNotEmpty && before['playing'] == true;
+    final int? index = before['index'] as int?;
+    if (items != null) {
+      await applyMusicPlayback(p, items: items, index: index, play: play);
+    } else if (index != null && index != after['index']) {
+      if (!ownedFields.contains('index')) {
+        return const OpUndoOutcome.superseded();
       }
-      return const OpUndoOutcome.done();
-    }
-    if (!sameQueue) {
-      await kit.callRoute(
-        'POST',
-        '$_player/play',
-        body: <String, Object?>{
-          'tracks': oldQueue,
-          if (before['index'] is int) 'index': before['index'],
-        },
-      );
-    } else if (before['index'] is int && before['index'] != after['index']) {
-      await kit.callRoute(
-        'POST',
-        '$_player/jump',
-        body: <String, Object?>{'index': before['index']},
-      );
-    }
-    final bool playingNow =
-        _playerState(await kit.callRoute('GET', _player))['playing'] == true;
-    if (before['playing'] == true && !playingNow) {
-      await kit.callRoute('POST', '$_player/play');
-    } else if (before['playing'] != true && playingNow) {
-      await kit.callRoute('POST', '$_player/pause');
+      await applyMusicPlayback(p, index: index, play: play);
+    } else if (play != p.playIntent) {
+      await applyMusicPlayback(p, play: play);
     }
     return const OpUndoOutcome.done();
-  },
+  }),
 );
 
-List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
+List<OpDescription> _describePlayerOps(
+  OpDescribeKit kit,
+  MusicCtlPlayer Function() player,
+) {
+  const Set<String> position = <String>{'index', 'playing'};
   const String needsQueue = 'Needs something queued (music.player.status).';
   return <OpDescription>[
     OpDescription(
@@ -400,7 +428,11 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
         ),
         OpParam.boolean('shuffle', description: 'Shuffle the new queue.'),
       ],
-      undo: _playerUndo(kit),
+      undo: _playerUndo(
+        kit,
+        player,
+        ownedFields: const <String>{'queue', ...position},
+      ),
     ),
     OpDescription(
       id: 'music.player.pause',
@@ -408,7 +440,7 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
       pattern: '$_player/pause',
       summary: 'Pause music playback. $needsQueue',
       risk: OpRisk.write,
-      undo: _playerUndo(kit),
+      undo: _playerUndo(kit, player, ownedFields: const <String>{'playing'}),
     ),
     OpDescription(
       id: 'music.player.next',
@@ -416,7 +448,7 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
       pattern: '$_player/next',
       summary: 'Skip to the next track in the queue. $needsQueue',
       risk: OpRisk.write,
-      undo: _playerUndo(kit),
+      undo: _playerUndo(kit, player, ownedFields: position),
     ),
     OpDescription(
       id: 'music.player.previous',
@@ -426,7 +458,7 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
           'Previous track (or restart the current one if past the first '
           'seconds). $needsQueue',
       risk: OpRisk.write,
-      undo: _playerUndo(kit),
+      undo: _playerUndo(kit, player, ownedFields: position),
     ),
     OpDescription(
       id: 'music.player.jump',
@@ -441,7 +473,10 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      undo: _playerUndo(kit),
+      undo: _playerUndo(kit, player, ownedFields: position),
     ),
   ];
 }
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _musicFolderFields = <String>{'sourceId', 'deletedAt'};

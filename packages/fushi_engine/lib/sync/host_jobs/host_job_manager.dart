@@ -77,6 +77,7 @@ class HostJobManager {
       <String, HostJobCancelToken>{};
   final List<String> _queue = <String>[];
   bool _draining = false;
+  final Map<String, int> _uploads = <String, int>{};
 
   /// 每个 job 在飞的落盘链尾（[_persist]）。同一条记录的落盘必须串行：它们共用
   /// 同一个 `job.json.tmp`，并发时（[cancel] 的落盘撞上 `_runOne` 收尾的落盘）后
@@ -203,12 +204,22 @@ class HostJobManager {
       throw HostJobConflict('job ${rec.state.name}, inputs are sealed');
     }
     final String safe = safeName(name);
-    final File target = File(p.join(dirFor(id).path, 'inputs', safe));
-    final IOSink sink = target.openWrite();
+    _uploads[id] = (_uploads[id] ?? 0) + 1;
     try {
-      await sink.addStream(body);
+      final File target = File(p.join(dirFor(id).path, 'inputs', safe));
+      final IOSink sink = target.openWrite();
+      try {
+        await sink.addStream(body);
+      } finally {
+        await sink.close();
+      }
     } finally {
-      await sink.close();
+      final int remaining = _uploads[id]! - 1;
+      if (remaining == 0) {
+        _uploads.remove(id);
+      } else {
+        _uploads[id] = remaining;
+      }
     }
     if (!rec.inputs.contains(safe)) rec.inputs.add(safe);
     // 上传优先：同名之前按哈希命中过 host 文件，以这次上传的为准。
@@ -301,6 +312,24 @@ class HostJobManager {
         ..updatedAt = _now();
       await _persist(rec);
     }
+  }
+
+  /// 仅撤回尚未被使用的新建任务。比较后同步进 delete → cancel，将任务封为
+  /// cancelled，首个 await 之前就阻止新的上传、匹配或启动。旧凭据只有随机 id。
+  Future<bool> deleteIfUnused(String id, {int? createdAt}) async {
+    await load();
+    final HostJobRecord? rec = _jobs[id];
+    if (rec == null ||
+        rec.state != HostJobState.pending ||
+        rec.inputs.isNotEmpty ||
+        rec.hostInputs.isNotEmpty ||
+        _uploads.containsKey(id) ||
+        (createdAt != null &&
+            rec.createdAt.millisecondsSinceEpoch != createdAt)) {
+      return false;
+    }
+    await delete(id);
+    return true;
   }
 
   /// 取消 + 删目录。

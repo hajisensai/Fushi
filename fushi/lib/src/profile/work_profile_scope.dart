@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi_core/fushi_core.dart' show PrefsOverlay;
+import 'package:fushi_core/fushi_core.dart'
+    show PrefsOverlay, PrefOverlayRevision;
 import 'package:fushi_engine/media/media_pref_keys.dart'
     show
         dbSourcePrefKey,
@@ -206,7 +207,9 @@ class WorkProfileSession {
 ///
 /// 进程（isolate）级状态：Android `:popup` 进程 / 悬浮词典 engine 各有一份，主进程经
 /// [kWorkProfileSessionPrefKey] 发布当前会话，弹窗侧镜像进同一套覆盖层。
-class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
+class WorkProfileScope extends ChangeNotifier
+    with PrefOverlayRevision
+    implements PrefsOverlay {
   WorkProfileScope._();
 
   /// 进程唯一实例（与 `ReaderFushiSource.readerSettings` 同为进程级状态）。
@@ -355,6 +358,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   Future<void> write(String key, String? raw) async {
     final WorkProfileSession? session = active;
     if (session == null) return;
+    advanceOverlayRevision();
     if (raw == null) {
       session.prefs.remove(key);
     } else {
@@ -412,6 +416,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
   }) async {
     final WorkProfileSession? session = active;
     if (session == null) return;
+    advanceOverlayRevision();
     final Map<String, String> before =
         base ?? session.ankiOverrides ?? const <String, String>{};
     session.ankiOverrides = Map<String, String>.of(ankiMap);
@@ -530,7 +535,10 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     final WorkProfileSession? before = active;
     _sessions.removeWhere((WorkProfileSession s) => identical(s.owner, owner));
     if (session != null) _sessions.add(session);
-    if (!identical(before, active)) notifyListeners();
+    if (!identical(before, active)) {
+      replaceOverlaySession();
+      notifyListeners();
+    }
     return true;
   }
 
@@ -542,7 +550,10 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     unwatch?.call();
     final WorkProfileSession? before = active;
     _sessions.removeWhere((WorkProfileSession s) => identical(s.owner, owner));
-    if (!identical(before, active)) notifyListeners();
+    if (!identical(before, active)) {
+      replaceOverlaySession();
+      notifyListeners();
+    }
   }
 
   /// [listenable] 每次通知时问一次 [ended]，为 true 就 [leave] [owner]。用于没有页面生命
@@ -569,6 +580,7 @@ class WorkProfileScope extends ChangeNotifier implements PrefsOverlay {
     _contexts.clear();
     final bool hadSession = _sessions.isNotEmpty;
     _sessions.clear();
+    replaceOverlaySession();
     writeRevision.value = 0;
     if (hadSession) notifyListeners();
   }

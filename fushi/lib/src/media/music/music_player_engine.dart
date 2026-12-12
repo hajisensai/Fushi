@@ -751,6 +751,7 @@ class MusicPlayerEngine extends ChangeNotifier {
     bool shuffle = false,
     MusicPlaySource? source,
     bool resume = true,
+    bool play = true,
   }) async {
     if (items.isEmpty) return;
     final int? start = startIndex?.clamp(0, items.length - 1);
@@ -774,7 +775,7 @@ class MusicPlayerEngine extends ChangeNotifier {
       _index = start ?? 0;
     }
     await _openCurrent(
-      play: true,
+      play: play,
       startIntent: resume ? EpisodeStartIntent.listSelect : null,
     );
   }
@@ -1162,10 +1163,10 @@ class MusicPlayerEngine extends ChangeNotifier {
 
   /// 跳到队列第 [i] 首。
   @startsPlayback
-  Future<void> jumpTo(int i) async {
+  Future<void> jumpTo(int i, {bool play = true}) async {
     if (i < 0 || i >= _queue.length) return;
     _index = i;
-    await _openCurrent(play: true, startIntent: EpisodeStartIntent.listSelect);
+    await _openCurrent(play: play, startIntent: EpisodeStartIntent.listSelect);
   }
 
   /// 往队尾追加 [items]（电台式续播，见 `MusicQueueFeedRunner`）。当前是最后一首时更新预排的

@@ -209,6 +209,55 @@ ExportFormat? parseLibraryCtlExportFormat(String? raw) {
   return null;
 }
 
+/// 撤销和直接写共用同一套书架访问 / 刷新语义。事务提交后再通知书架。
+LibraryCtlShelf libraryUndoShelf(OpContext context) =>
+    _LibraryManageHandlers(context)._shelf;
+
+void refreshLibraryShelf(OpContext context, {bool tags = false}) =>
+    _LibraryManageHandlers(context)._refreshShelf(tags: tags);
+
+/// 保存实际覆盖值，不能从去掉哈希等展示规则处理后的标题推断是否有覆盖。
+Future<Map<String, Object?>> captureLibraryTitle(
+  OpContext context,
+  String wire,
+) async {
+  final _LibraryManageHandlers handlers = _LibraryManageHandlers(context);
+  final LibraryCtlKey key = handlers._parseKeyText(wire);
+  if (key.store == LibraryCtlStore.video) {
+    final VideoBookRow? row = await VideoBookRepository(
+      context.appModel.database,
+    ).getByBookUid(key.id);
+    if (row == null) throw CtlFailure.notFound(wire);
+    return <String, Object?>{'title': row.title};
+  }
+  if (key.store == LibraryCtlStore.game) {
+    throw const CtlFailure.rejected('游戏改名请用 game 命令');
+  }
+  final (MediaItem item, String raw) = await handlers._bookItem(key);
+  return <String, Object?>{
+    'title': displayTitleForBook(item: item, rawTitle: raw),
+    'overrideTitle': item
+        .getMediaSource(appModel: context.appModel)
+        .getOverrideTitleFromMediaItem(item),
+  };
+}
+
+Future<void> restoreBookTitleOverride(
+  OpContext context,
+  String wire,
+  String? title,
+) async {
+  final _LibraryManageHandlers handlers = _LibraryManageHandlers(context);
+  final (MediaItem item, _) = await handlers._bookItem(
+    handlers._parseKeyText(wire),
+  );
+  final MediaSource source = item.getMediaSource(appModel: context.appModel);
+  await source.setOverrideTitleFromMediaItem(item: item, title: title);
+  if (source.getOverrideTitleFromMediaItem(item) != title) {
+    throw const CtlFailure.conflict('未能恢复书名');
+  }
+}
+
 class _LibraryManageHandlers {
   _LibraryManageHandlers(this._context);
 

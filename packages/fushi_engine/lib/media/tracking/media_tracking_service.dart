@@ -1920,6 +1920,39 @@ class MediaTrackingService {
     double? confidence,
     Duration? holdSend,
   }) async {
+    await saveManualMapping(
+      mediaType: mediaType,
+      mediaKey: mediaKey,
+      mediaTitle: mediaTitle,
+      kind: kind,
+      subjectId: subjectId,
+      subjectName: subjectName,
+      progressMode: progressMode,
+      progressOffset: progressOffset,
+      provider: provider,
+      linkSource: linkSource,
+      confidence: confidence,
+      holdSend: holdSend,
+    );
+    return syncNow(force: true);
+  }
+
+  /// 仅持久化关联和待发送记录。调用方可以在同一事务中获取两侧快照，
+  /// 提交后再调用 syncNow，避免持锁等待另一条同步链。
+  Future<void> saveManualMapping({
+    required TrackingMediaType mediaType,
+    required String mediaKey,
+    required String mediaTitle,
+    required TrackingKind kind,
+    required int subjectId,
+    required String subjectName,
+    required TrackingProgressMode progressMode,
+    required int progressOffset,
+    String provider = kTrackingProviderBangumi,
+    String linkSource = TrackingLinkSource.manual,
+    double? confidence,
+    Duration? holdSend,
+  }) async {
     final TrackingProvider? target = _registry.byId(provider);
     if (target == null) {
       throw ArgumentError.value(provider, 'provider', 'not registered');
@@ -1937,7 +1970,7 @@ class MediaTrackingService {
         await _repository.isMediaServerLibraryItem(mediaType, mediaKey)) {
       final ({TrackingMediaType type, String key}) server =
           await _serverIdentityOf(mediaType, mediaKey);
-      return saveManualMappingAndSync(
+      return saveManualMapping(
         mediaType: server.type,
         mediaKey: server.key,
         mediaTitle: mediaTitle,
@@ -2001,7 +2034,6 @@ class MediaTrackingService {
         mapping.id,
       ], DateTime.now().add(holdSend).millisecondsSinceEpoch);
     }
-    return syncNow(force: true);
   }
 
   /// The server key a hand link of library row (or collection) [mediaKey]

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
@@ -59,33 +57,31 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
-        capture: (CtlCall call) async {
-          final LunaHookCodeProfileStore store = await deps.store();
-          return <String, Object?>{
-            'before': await store.file.readAsString(encoding: utf8),
-          };
-        },
+        ownedFields: const <String>{'profiles'},
         payloadOf:
             (CtlCall call, Map<String, Object?> before, Object? result) =>
                 <String, Object?>{
-                  ...before,
+                  if (result is Map) 'before': hookCodeBeforeImport(result),
                   if (result is Map) 'revision': result['revision'],
                   if (result is Map) 'path': result['path'],
                 },
         describe: (Map<String, Object?> p) => 'hook codes from ${p['path']}',
-        revert: (Map<String, Object?> payload) async {
-          final LunaHookCodeProfileStore store = await deps.store();
-          if (await hookCodeStoreRevision(store) != payload['revision']) {
-            return const OpUndoOutcome.superseded('导入之后 Hook Code 配置又被改过，没有覆盖');
-          }
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
           final Object? before = payload['before'];
-          if (before is! String) {
-            return const OpUndoOutcome.failed('撤销载荷里没有导入前的配置');
+          final Object? revision = payload['revision'];
+          if (!fields.contains('profiles') ||
+              before is! String ||
+              revision is! String) {
+            return const OpUndoOutcome.failed('撤销载荷里没有导入前的配置或导入指纹');
           }
-          // 原样写回导入前的整份文本（手写注释 / 行序 / 未知列都保留），不经解析再编码。
-          await store.file.writeAsString(before, encoding: utf8, flush: true);
-          return const OpUndoOutcome.done();
-        },
+          final LunaHookCodeProfileStore store = await deps.store();
+          return await store.restoreIfCurrent(revision, before)
+              ? const OpUndoOutcome.done()
+              : const OpUndoOutcome.superseded('导入之后 Hook Code 配置又被改过，没有覆盖');
+        }),
       ),
     ),
   ];

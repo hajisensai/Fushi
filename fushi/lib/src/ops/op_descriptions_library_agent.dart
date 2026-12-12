@@ -1,4 +1,6 @@
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
+import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/library_agent/library_changeset.dart';
 
 import 'package:fushi/src/ops/ctl_library_agent_routes.dart';
@@ -102,11 +104,19 @@ List<OpDescription> describeLibraryAgentOps(
           },
       describe: (Map<String, Object?> p) =>
           opUndoDisplay('${p['applied'] ?? 0} library change(s)'),
-      revert: (Map<String, Object?> payload) async {
+      ownedFields: _libraryChangesetFields,
+      restore: databaseRestore(kit, (
+        FushiDatabase db,
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.containsAll(_libraryChangesetFields)) {
+          return const OpUndoOutcome.superseded();
+        }
         final Object? undo = payload['undo'];
         if (undo is! Map) return const OpUndoOutcome.done();
         final int undone = await undoLibraryChangeset(
-          kit.context.appModel.database,
+          db,
           Map<String, Object?>.from(undo),
         );
         final int applied = (payload['applied'] as num? ?? 0).toInt();
@@ -116,7 +126,15 @@ List<OpDescription> describeLibraryAgentOps(
           return const OpUndoOutcome.superseded('这些改动都已被后续修改覆盖');
         }
         return const OpUndoOutcome.done();
-      },
+      }),
     ),
   ),
 ];
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _libraryChangesetFields = <String>{
+  'collections',
+  'members',
+  'tags',
+  'order',
+};

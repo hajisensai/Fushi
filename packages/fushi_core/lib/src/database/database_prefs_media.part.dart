@@ -25,6 +25,10 @@ enum CoverReleaseOutcome {
   referencedElsewhere,
 }
 
+final class _PreferenceWriteConflict implements Exception {
+  const _PreferenceWriteConflict();
+}
+
 mixin _FushiDbPrefsMedia
     on _$FushiDatabase, _FushiDbInfra, _FushiDbLibrary, _FushiDbTagsSync {
   // ── preferences helpers ─────────────────────────────────────────
@@ -112,6 +116,146 @@ mixin _FushiDbPrefsMedia
   _PrefTxFrame? _openPrefTxFrame() {
     final Object? frame = Zone.current[_prefTxZoneKey];
     return frame is _PrefTxFrame && !frame.closed ? frame : null;
+  }
+
+  // 行的 LWW 戳精度只有毫秒。补记当前连接的事务序号，同一毫秒的连续写和
+  // 删后重建也能识别。换连接后序号不可比，回到库内行戳和内容判据。
+  static const String _receiptConnection = '\u0000connection';
+  static const String _receiptOrder = '\u0000order';
+  static const String _receiptOverlay = '\u0000overlay';
+  final int _connectionEpoch = DateTime.now().microsecondsSinceEpoch;
+
+  Future<T> _withLocalPreferenceWrites<T>(Future<T> Function() body) {
+    final _PrefTxFrame frame = _openPrefTxFrame()!;
+    return prefsCore.withTransactionWrites(
+      () => frame.closed ? const <PrefRowsWrite>[] : frame.writes,
+      body,
+    );
+  }
+
+  /// 只回传本次事务真正写到的偏好键和行版本。子事务合并后、释放写锁前取版本，
+  /// 不把凭据等偏好原文带进撤销历史。
+  Future<T> capturePreferenceVersions<T>(
+    Future<T> Function() body,
+    Map<String, int?> versions,
+  ) => transaction(() async {
+    final Object? overlay = prefsCore.overlay;
+    int? overlayWritten;
+    final T result = overlay is PrefOverlayRevision
+        ? await overlay.observeOverlayWrites(
+            () => _withLocalPreferenceWrites(body),
+            (int version) {
+              overlayWritten = version + 1;
+            },
+          )
+        : await _withLocalPreferenceWrites(body);
+    final Set<String> keys = _preferenceWriteSet();
+    if (keys.isEmpty && overlayWritten == null) return result;
+    final Map<String, int?> revisions = await _preferenceRevisionsFor(keys);
+    versions.addAll(<String, int?>{
+      _receiptConnection: _connectionEpoch,
+      _receiptOrder: _prefCommitOrder,
+      if (overlayWritten != null) _receiptOverlay: overlayWritten,
+      ...revisions,
+    });
+    return result;
+  });
+
+  Set<String> _preferenceWriteSet() => <String>{
+    for (final PrefRowsWrite write in _openPrefTxFrame()!.writes)
+      ...write.entries.keys,
+  };
+
+  /// 只交出行版本，不把值（包括模块开关、凭据）交给撤销调用方。
+  /// 还原时在持锁的这一批行上同时核对缓存，防止拿过期投影合并共享字段。
+  Future<Map<String, int?>> _preferenceRevisionsFor(
+    Set<String> keys, {
+    bool verifyCommitted = false,
+    int? lastOrder,
+  }) async {
+    if (keys.isEmpty) return <String, int?>{};
+    final List<PreferenceRow> rows = await (select(
+      preferences,
+    )..where((t) => t.key.isIn(keys))).get();
+    final Map<String, PreferenceRow> indexed = <String, PreferenceRow>{
+      for (final PreferenceRow row in rows) row.key: row,
+    };
+    final Map<String, int?> revisions = <String, int?>{};
+    for (final String key in keys) {
+      final PreferenceRow? row = indexed[key];
+      if (verifyCommitted &&
+          !prefsCore.matchesCommittedRow(
+            key,
+            row?.value,
+            lastOrder: lastOrder,
+          )) {
+        throw const _PreferenceWriteConflict();
+      }
+      revisions[key] = row?.updatedAt;
+    }
+    return revisions;
+  }
+
+  /// 比对和写入处于同一个 SQLite 写事务，冲突返回 null。共享 JSON 行允许
+  /// [mergeFields] 时，由 [body] 在核对过的当前行里比对并合并所拥有的字段。
+  Future<T?> restorePreferenceVersions<T extends Object>(
+    Map<String, int?> versions,
+    Future<T> Function() body, {
+    bool mergeFields = false,
+  }) async {
+    final Map<String, int?> expected = Map<String, int?>.of(versions);
+    final int? connection = expected.remove(_receiptConnection);
+    final int? order = expected.remove(_receiptOrder);
+    int? scopeVersion = expected.remove(_receiptOverlay);
+    if ((expected.isEmpty && scopeVersion == null) ||
+        order == null ||
+        connection == null) {
+      return null;
+    }
+    try {
+      return await transaction(() async {
+        // WAL 下读事务再升级有旧快照窗口。第一条语句先拿写锁，不改动任何行。
+        await customStatement('UPDATE preferences SET value = value WHERE 0');
+        final Map<String, int?> revisions = await _preferenceRevisionsFor(
+          expected.keys.toSet(),
+          verifyCommitted: true,
+          lastOrder: !mergeFields && connection == _connectionEpoch
+              ? order
+              : null,
+        );
+        for (final MapEntry<String, int?> entry in expected.entries) {
+          final int? current = revisions[entry.key];
+          if ((!mergeFields && current != entry.value) ||
+              (current == null) != (entry.value == null)) {
+            return null;
+          }
+        }
+        final Object? overlay = prefsCore.overlay;
+        if (scopeVersion != null &&
+            (connection != _connectionEpoch ||
+                overlay is! PrefOverlayRevision ||
+                overlay.overlayRevision != scopeVersion)) {
+          return null;
+        }
+        final T result = overlay is PrefOverlayRevision
+            ? await overlay.observeOverlayWrites(
+                () => _withLocalPreferenceWrites(body),
+                (int version) {
+                  if (scopeVersion != version) {
+                    throw const _PreferenceWriteConflict();
+                  }
+                  scopeVersion = version + 1;
+                },
+              )
+            : await _withLocalPreferenceWrites(body);
+        if (!_preferenceWriteSet().every(expected.containsKey)) {
+          throw const _PreferenceWriteConflict();
+        }
+        return result;
+      });
+    } on _PreferenceWriteConflict {
+      return null;
+    }
   }
 
   /// 每层事务一帧，帧里按执行顺序记着这一层改过的偏好行：
@@ -1081,7 +1225,18 @@ mixin _FushiDbPrefsMedia
   /// `bookUid`、标题只是显示名（用户改名直写本列），所以在写入单点清洗，导入 / 来源
   /// 扫描 / 下载管线 / 互联登记的每条路径都一样；存量行由 v172 迁移清过一次。用户
   /// 改名走 [updateVideoBookTitle]，原样写、不清洗。
-  Future<void> upsertVideoBook(VideoBooksCompanion input) async {
+  Future<void> upsertVideoBook(VideoBooksCompanion input) {
+    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+    if (capture == null || !input.bookUid.present) return _saveVideoBook(input);
+    return transaction(() async {
+      final String uid = input.bookUid.value;
+      final bool created = await getVideoBookByBookUid(uid) == null;
+      await _saveVideoBook(input);
+      if (created) await capture._record(await getVideoBookByBookUid(uid));
+    });
+  }
+
+  Future<void> _saveVideoBook(VideoBooksCompanion input) async {
     final VideoBooksCompanion vb = input.title.present
         ? input.copyWith(
             title: Value<String>(cleanImportedTitle(input.title.value)),

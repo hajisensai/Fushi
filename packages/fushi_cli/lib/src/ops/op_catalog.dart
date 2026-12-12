@@ -147,16 +147,33 @@ class OpInvoker {
     if (op == null) throw CtlFailure.notFound('没有这个操作：$id');
     final OpUndo? undo = captureUndo ? op.undo : null;
     late final OpArgs call;
-    Map<String, Object?> before = const <String, Object?>{};
+    final Map<String, Object?> before = <String, Object?>{};
     // 「未就绪」门与可用性门在操作的唯一入口里（[FushiOp.runWith] →
     // [CtlRoute.invokeWith]），先于参数校验与撤销快照——这里不再另查一遍。
-    final Object? result = await op.runWith(() async {
-      call = buildCall(op, args, caller: caller, grantedGates: grantedGates);
-      final Future<Map<String, Object?>> Function(OpArgs call)? capture =
-          undo?.capture;
-      if (capture != null) before = await capture(call);
-      return call;
-    }, ready: _ready());
+    Future<Object?> withUndo(Future<Object?> Function() run) {
+      Future<Object?> captureAndRun() async {
+        final Future<Map<String, Object?>> Function(OpArgs call)? capture =
+            undo?.capture;
+        if (capture != null) before.addAll(await capture(call));
+        return run();
+      }
+
+      final OpUndoAroundRun? aroundRun = undo?.aroundRun;
+      return aroundRun == null
+          ? captureAndRun()
+          : aroundRun(captureAndRun, before);
+    }
+
+    final Object? result = await op.runWith(
+      () => call = buildCall(
+        op,
+        args,
+        caller: caller,
+        grantedGates: grantedGates,
+      ),
+      ready: _ready(),
+      aroundHandler: undo == null ? null : withUndo,
+    );
     return OpInvocation(
       op: op,
       result: result,

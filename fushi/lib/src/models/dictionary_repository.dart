@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -20,6 +21,12 @@ import 'package:fushi/src/utils/misc/lru_cache.dart';
 /// subscribed to it, so the reactive base was dead theatre. AppModel pokes its
 /// own ad-hoc notifiers after mutations instead (HBK-AUDIT-065).
 class DictionaryRepository {
+  // 排序会牵涉同分区的所有词典。一次复合修改与撤销均在同一元数据写队列内。
+  static final EntityWriteGate<String> _metadataGate =
+      EntityWriteGate<String>();
+  static Future<T> withMetadataWrite<T>(Future<T> Function() write) =>
+      _metadataGate.runReentrant('dictionaries', write);
+
   DictionaryRepository(
     this._db, {
     VoidCallback? onCacheRebuild,
@@ -798,6 +805,7 @@ class DictionaryRepository {
   /// 清查词缓存。先排空本进程自己在途的元数据写，免得把自己写到一半的状态当成外部
   /// 改动读回来。
   Future<bool> reloadMetadataIfChangedInDb() async {
+    await withMetadataWrite(() async {});
     Future<void> pending;
     do {
       pending = _metadataWrites;
@@ -910,6 +918,7 @@ class DictionaryRepository {
   /// A rebuild callback may enqueue a migration, so one captured tail is not
   /// sufficient. The stable-tail check includes those follow-up commits.
   Future<void> flushPendingWritesNow() async {
+    await withMetadataWrite(() async {});
     Future<void> pending;
     do {
       pending = _metadataWrites;
@@ -924,7 +933,10 @@ class DictionaryRepository {
         ..collapsedLanguages = List<String>.of(dictionary.collapsedLanguages)
         ..expandedLanguages = List<String>.of(dictionary.expandedLanguages);
 
-  Future<void> _writeMetadata(Future<void> Function() write) {
+  Future<void> _writeMetadata(Future<void> Function() write) =>
+      withMetadataWrite(() => _enqueueMetadata(write));
+
+  Future<void> _enqueueMetadata(Future<void> Function() write) {
     final Future<void> result = _metadataWrites.then((_) => write());
     // A failed operation is still returned to its caller, but must not poison
     // later writes. Rebuild callbacks may enqueue another write; never await

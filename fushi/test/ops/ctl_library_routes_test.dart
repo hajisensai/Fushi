@@ -1282,6 +1282,40 @@ void main() {
       bad(() => parseReaderCtlGoto(pdf));
     });
 
+    test('仅有全书百分比的撤销复用遥控跳转，读者已移动则不发命令', () async {
+      ReaderSessionSnapshot at(int chars) => ReaderSessionSnapshot(
+        kind: ReaderSessionKind.epub,
+        bookKey: '原作',
+        title: '书',
+        currentChars: chars,
+        totalChars: 1000,
+        contentReady: true,
+      );
+      final ReaderSessionRemoteRegistry registry =
+          ReaderSessionRemoteRegistry();
+      final _FakeReaderRemote remote = _FakeReaderRemote(snap: at(600));
+      registry.register(remote);
+      final ConditionalRestore restore = readerCtlPositionRestore(
+        registry: registry,
+      );
+      final Map<String, Object?> payload = <String, Object?>{
+        'old': readerCtlSnapshotJson(at(250)),
+        'new': readerCtlSnapshotJson(at(600)),
+      };
+      const Set<String> fields = <String>{'percent'};
+      expect(
+        (await restore.restoreIfCurrent(payload, fields)).status,
+        OpUndoStatus.done,
+      );
+      expect(remote.calls, <String>['percent:25.0']);
+      remote.snap = at(700);
+      expect(
+        (await restore.restoreIfCurrent(payload, fields)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(remote.calls, hasLength(1));
+    });
+
     test('快照 JSON 只带适用字段；路由 goto --page 转调 goToPage', () async {
       expect(readerCtlSnapshotJson(pdf), <String, Object?>{
         'active': true,

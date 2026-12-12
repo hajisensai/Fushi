@@ -381,6 +381,7 @@ void main() {
         item: item,
         snapshot: BookMetadataSnapshot.fromJson(result.before.toJson()),
         fields: result.applied,
+        expected: result.after,
       );
       expect(
         (await facade.currentState(appModel: model, item: item)).coverSha,
@@ -428,6 +429,7 @@ void main() {
         item: item,
         snapshot: result.before,
         fields: result.applied,
+        expected: result.after,
       );
     });
 
@@ -447,6 +449,7 @@ void main() {
         item: item,
         snapshot: result.before,
         fields: result.applied,
+        expected: result.after,
       );
       expect(
         (await facade.currentState(appModel: model, item: item)).coverSha,
@@ -502,6 +505,7 @@ void main() {
         item: item,
         snapshot: result.before,
         fields: result.applied,
+        expected: result.after,
       );
       final BookMetadataState now = await facade.currentState(
         appModel: model,
@@ -528,6 +532,7 @@ void main() {
           item: item,
           snapshot: result.before,
           fields: result.applied,
+          expected: result.after,
         ),
         throwsStateError,
       );

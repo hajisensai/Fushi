@@ -1259,6 +1259,44 @@ class AppVideoSubtitleService {
     return saved;
   }
 
+  /// 按执行时的作品键找原表，不因文件换合集而跟到另一部作品。只恢复用户
+  /// 编辑拥有的 entries / userEditedAt，保留资料指纹和生成时刻。
+  Future<bool> restoreGlossaryIfCurrent({
+    required String workKey,
+    required VideoSubtitleLanguage language,
+    required SubtitleGlossary expected,
+    required SubtitleGlossary previous,
+  }) => database.transaction(() async {
+    final String key = language.glossaryKey(workKey);
+    final SubtitleGlossary? current = await glossaryStore.load(key);
+    if (current == null ||
+        current.userEditedAt != expected.userEditedAt ||
+        current.entries.length != expected.entries.length) {
+      return false;
+    }
+    for (int i = 0; i < current.entries.length; i++) {
+      if (!_sameEntry(current.entries[i], expected.entries[i])) return false;
+    }
+    final SubtitleWorkContext work = SubtitleWorkContext(
+      workKey: workKey,
+      title: '',
+    );
+    if (glossaryWriterFor(work, language: language) != null ||
+        isGlossaryRegenerating(work, language: language)) {
+      return false;
+    }
+    await glossaryStore.save(
+      key,
+      SubtitleGlossary(
+        entries: previous.entries,
+        sourceFingerprint: current.sourceFingerprint,
+        generatedAt: current.generatedAt,
+        userEditedAt: previous.userEditedAt,
+      ),
+    );
+    return true;
+  });
+
   static bool _sameEntry(SubtitleGlossaryEntry? a, SubtitleGlossaryEntry b) =>
       a != null &&
       a.ja == b.ja &&

@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/cache_image_provider.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:path/path.dart' as path;
@@ -37,6 +38,16 @@ export 'package:fushi_engine/media/media_pref_keys.dart' show dbSourcePrefKey;
 /// set as active. Handles sourcing and delivery of arguments such that the
 /// [MediaType] is able to execute and launch with the proper arguments.
 abstract class MediaSource {
+  static final EntityWriteGate<String> _overrideWrites =
+      EntityWriteGate<String>();
+
+  /// 手选封面、刮削与还原共用同一写入口。书名只用主库事务，
+  /// 避免从偏好事务内反向等待持有文件写权限的刮削任务。
+  static Future<T> updateOverrides<T>(
+    MediaItem item,
+    Future<T> Function() write,
+  ) => _overrideWrites.runReentrant(item.mediaIdentifier, write);
+
   /// Initialise a media source.
   MediaSource({
     required this.uniqueKey,
@@ -129,14 +140,16 @@ abstract class MediaSource {
   /// 没接数据库（[setDatabase] 之前、[clearDatabase] 之后）就读写直接抛，与
   /// `PrefsCore` 没装载就读同口径：没有「落到进程内存、读默认值、写不落库」的回退分支。
   /// 测试显式 [setDatabase] 一个内存库。
-  static PrefsCore get _prefs {
+  static PrefsCore get _prefs => appPrefsCore(_preferenceDatabase);
+
+  static FushiDatabase get _preferenceDatabase {
     final FushiDatabase? db = _sharedDb;
     if (db == null) {
       throw InvariantError(
         'MediaSource 偏好在接数据库之前被读写：先 MediaSource.setDatabase(db)',
       );
     }
-    return appPrefsCore(db);
+    return db;
   }
 
   /// 整表重读共享偏好缓存（绕过连接的偏好写入口、直接改了 `preferences` 行之后用）。
@@ -653,13 +666,18 @@ abstract class MediaSource {
   ///
   /// BUG-1317：不清旧位置的话，「清除改名」会被读取期回退当成存量重新读回来
   /// （用户看到旧名复活），换新名则留下永不再读的孤儿行。
-  Future<void> clearOverrideTitle(MediaItem item) async {
-    await overrideStore.deletePreference(key: getOverrideTitleKey(item));
+  Future<void> clearOverrideTitle(MediaItem item) =>
+      _preferenceDatabase.transaction(() => _clearOverrideTitle(item));
+
+  Future<void> _clearOverrideTitle(MediaItem item) async {
+    await _prefs.remove(overrideStore._dbPrefKey(getOverrideTitleKey(item)));
     for (final MediaSource legacy in legacyOverrideStores) {
-      await legacy.deletePreference(
-        key: legacyOverrideTitleKey(
-          sourceId: legacy.uniqueKey,
-          mediaIdentifier: item.mediaIdentifier,
+      await _prefs.remove(
+        legacy._dbPrefKey(
+          legacyOverrideTitleKey(
+            sourceId: legacy.uniqueKey,
+            mediaIdentifier: item.mediaIdentifier,
+          ),
         ),
       );
     }
@@ -752,7 +770,7 @@ abstract class MediaSource {
   Future<void> setOverrideTitleFromMediaItem({
     required MediaItem item,
     required String? title,
-  }) async {
+  }) => _preferenceDatabase.transaction(() async {
     String? value;
     if (title != null) {
       final String trimmedTitle = title.trim();
@@ -763,12 +781,12 @@ abstract class MediaSource {
 
     // BUG-1317: 旧位置无条件清掉再写规范位置——否则「清除改名」会被读取期回退
     // 复活成旧名，「改成新名」则留下永不再读的孤儿行。
-    await clearOverrideTitle(item);
-    await overrideStore.setPreference<String?>(
-      key: getOverrideTitleKey(item),
-      value: value,
+    await _clearOverrideTitle(item);
+    await _prefs.setRaw(
+      overrideStore._dbPrefKey(getOverrideTitleKey(item)),
+      PrefCodec.encode(value),
     );
-  }
+  });
 
   /// 采纳**另一台设备**改的显示名，last-write-wins（BUG-1502）。返回是否真写入。
   ///
@@ -868,7 +886,7 @@ abstract class MediaSource {
     required MediaItem item,
     required File? file,
     required bool clearOverrideImage,
-  }) async {
+  }) => updateOverrides(item, () async {
     final String filename = _overrideThumbnailFilenameIn(
       thumbnailsDirectory,
       item,
@@ -918,7 +936,7 @@ abstract class MediaSource {
     // 共享同一条驱逐路径。换图那条已由 applyCoverFile 结构性驱逐过；这里覆盖的是
     // 删除路径（收口只管「写盘 → 驱逐」，删除后的驱逐仍在本函数）。
     await evictLocalCoverCache(filename);
-  }
+  });
 
   /// Used to clear override values of a [MediaItem] upon deletion.
   ///

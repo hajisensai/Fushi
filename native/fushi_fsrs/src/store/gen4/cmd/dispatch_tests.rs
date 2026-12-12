@@ -1084,6 +1084,96 @@ fn draft(kind: &str, entity: &str, key: &str, v: Value) -> Value {
     })
 }
 
+/// 真库经 ABI 一次撤回：新 dot、旧载荷与 OR-Set 同一事务。中途失败不能留下半份撤销。
+#[test]
+fn revert_edits_rolls_back_and_keeps_concurrent_changes() {
+    let m = migrated();
+    let write = |items: &[Value]| g4_files(m.h, "apply", T1, json!({}), Some(items)).0;
+    let first = write(&[
+        draft("note", N3, "f/fa", json!("mine")),
+        draft("note", N3, "f/fb", json!("changed")),
+        draft("note", N3, "tags", json!(["b", "x"])),
+    ]);
+    let dot = &first["edits"][0];
+    let items = [
+        json!({"k":"note", "e":N3, "f":"f/fa", "w":dot[3], "s":dot[4], "v":"mine", "b":"犬"}),
+        json!({"k":"note", "e":N3, "f":"f/fb", "v":"changed", "b":"old"}),
+        json!({"k":"note", "e":N3, "f":"tags", "v":["b","x"], "b":["a","b"]}),
+    ];
+    write(&[
+        draft("note", N3, "f/fa", json!("theirs")),
+        draft("note", N3, "tags", json!(["b", "X", "c"])),
+    ]);
+    let current = || {
+        let v = g4(m.h, "undo_check", T1, json!({"items":items}));
+        v["r"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["cur"].clone())
+            .collect::<Vec<_>>()
+    };
+    let before = current();
+    assert_eq!(json!(before), json!(["theirs", "changed", ["b", "X", "c"]]));
+    let fail = g4req("revert_edits", T1, json!({"failAfter":"revert_edits"}));
+    assert!(
+        call(m.h, &fail, Some(&items))
+            .unwrap_err()
+            .1
+            .contains("injected failure")
+    );
+    assert_eq!(current(), before);
+    let r = g4_files(m.h, "revert_edits", T1, json!({}), Some(&items)).0;
+    assert_eq!(r["reverted"], json!(2));
+    assert_eq!(
+        r["kept"],
+        json!([{"kind":"note","entity":N3,"key":"f/fa","current":"theirs"}])
+    );
+    assert_eq!(json!(current()), json!(["theirs", "old", ["a", "b", "c"]]));
+    assert!(r["localRevision"].is_i64());
+    assert_eq!(r["edits"].as_array().unwrap().len(), 1);
+    assert_eq!(r["tagWrites"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn revert_edits_uses_the_merge_transaction_receipt() {
+    let m = migrated();
+    let apply = |edits: &[Value]| g4_files(m.h, "apply", T1, json!({}), Some(edits)).0;
+    apply(&[
+        draft("note", N3, "f/fb", json!("  ")),
+        draft("note", N3, "tags", json!(["original"])),
+    ]);
+    let r = g4(
+        m.h,
+        "merge_notes",
+        T1,
+        json!({
+            "keep":N3,"absorb":[N1],"deletedAt":T1,"captureUndo":true,
+        }),
+    );
+    let before = r["before"].as_array().unwrap();
+    assert!(before.contains(&json!(["note", N3, "f/fb", "  "])), "{r}");
+    assert!(
+        before.contains(&json!(["note", N1, "deleted", null])),
+        "{r}"
+    );
+    assert_eq!(before.len(), r["edits"].as_array().unwrap().len());
+    let tags = &r["tagUndo"];
+    assert_eq!(tags["b"], json!(["original"]));
+    assert_eq!(tags["a"], json!(["original", "b", "a"]));
+    apply(&[draft(
+        "note",
+        N3,
+        "tags",
+        json!(["original", "b", "a", "later"]),
+    )]);
+    let items = [json!({"k":"note","e":N3,"f":"tags","b":tags["b"],"v":tags["a"]})];
+    let undone = g4_files(m.h, "revert_edits", T1, json!({}), Some(&items)).0;
+    assert_eq!(undone["reverted"], json!(1));
+    let v = g4(m.h, "undo_check", T1, json!({"items":items}));
+    assert_eq!(v["r"][0]["cur"], json!(["original", "later"]));
+}
+
 fn keys_of(v: &Value) -> Vec<String> {
     let mut k: Vec<String> = v
         .as_object()

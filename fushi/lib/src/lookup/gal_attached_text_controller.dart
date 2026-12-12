@@ -1800,8 +1800,12 @@ class GalAttachedTextController extends ChangeNotifier {
     return true;
   }
 
-  Future<void> setMode(GalLookupSurfaceMode mode) async {
+  Future<void> setMode(
+    GalLookupSurfaceMode mode, {
+    bool Function()? ifCurrent,
+  }) async {
     if (calibrationActive) await cancelCalibration();
+    if (ifCurrent?.call() == false) return;
     GalLookupSurfaceProfileV1? profile = _profile;
     final GalAttachedSurfaceTarget? target = _target;
     final pendingDetach = _modeDetach;

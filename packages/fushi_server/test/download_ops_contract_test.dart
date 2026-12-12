@@ -6,7 +6,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
     show VideoDownloadBackendUnavailable;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadAlreadyQueued, VideoDownloadPipelineActionRequired;
+    show
+        VideoDownloadAlreadyQueued,
+        VideoDownloadPipelineActionRequired,
+        downloadJobWrites;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -240,6 +243,35 @@ void main() {
 
   Map<String, Object?> obj(_Reply r) =>
       (r.body! as Map).cast<String, Object?>();
+
+  test('互联条件撤销在 host 判状态，保留已完成任务和重新开始的任务', () async {
+    final _Surface peer = surfaces.first;
+    const Map<String, String> condition = <String, String>{'ifCurrent': 'true'};
+    host.put('j1', lifecycle: VideoDownloadJobLifecycle.completed);
+    final _Reply remove = await peer.send(
+      'DELETE',
+      '${peer.root}/j1',
+      query: const <String, String>{...condition, 'deleteFiles': 'true'},
+    );
+    expect(obj(remove)['restoreStatus'], 'superseded');
+    expect(host.jobs, contains('j1'));
+    host.put('j2');
+    final _Reply retry = await peer.send(
+      'POST',
+      '${peer.root}/j2/retry',
+      query: condition,
+    );
+    expect(obj(retry)['restoreStatus'], 'superseded');
+    expect(host.calls, isEmpty);
+    host.setLifecycle('j2', VideoDownloadJobLifecycle.cancelled);
+    final _Reply restored = await peer.send(
+      'POST',
+      '${peer.root}/j2/retry',
+      query: condition,
+    );
+    expect(obj(restored)['restoreStatus'], 'done');
+    expect(host.calls, <String>['resume j2']);
+  });
 
   test('列表：三个面同一个形状（能力位 + 任务表，任务行字段同名）', () async {
     await onEach((_Surface s) async {
@@ -636,6 +668,22 @@ void main() {
         await revert(server, 'server.download.cancel', r.payload),
         OpUndoStatus.superseded,
       );
+    });
+
+    test('同任务优先级写入已排队时，撤销在锁内重新读取，不覆盖新值', () async {
+      host.put('j1');
+      final OpUndoRecord record = await run(
+        'server.download.priority',
+        <String, Object?>{'id': 'j1', 'priority': 1},
+      );
+      late Future<OpUndoStatus> outcome;
+      final Future<void> changing = downloadJobWrites.run('j1', () async {
+        outcome = revert(server, 'server.download.priority', record.payload);
+        await host.setJobPriority('j1', -1);
+      });
+      await changing;
+      expect(await outcome, OpUndoStatus.superseded);
+      expect(host.jobs['j1']!.priority, -1);
     });
 
     test('优先级 → 撤销写回旧值；之后又被改过 → superseded', () async {

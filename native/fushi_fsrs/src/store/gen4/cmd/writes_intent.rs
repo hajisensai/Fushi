@@ -101,6 +101,108 @@ fn apply_some(s: &mut Session<'_, '_>, now: i64, items: &[Value]) -> Result<Valu
     )
 }
 
+// ---------------------------------------------------------------------- revert_edits
+
+/// 编辑撤销凭据沿用 undo_check 的 {k,e,f,w?,s?,v}，另带改前值 b。
+/// 在同一笔写事务里按 dot / 旧载荷的值判定，再把通过的键走普通本机写入，照常同步、重放。
+/// 标签没有单一的 dot，只按本次增删的差量还原。回包另带 SrsEditUndoResult。
+pub fn revert_edits(
+    t: &Truth<'_>,
+    col: i64,
+    req: &Value,
+    items: &[Value],
+) -> Result<Value, String> {
+    let now = now_of(req)?;
+    let ts = req["ts"].as_str().unwrap_or("wall");
+    write(t, col, |s| {
+        let mut ix = Index::new(t, col);
+        let writers = ix.writer_aliases()?;
+        let mut inputs = Vec::with_capacity(items.len());
+        let mut kept = Vec::new();
+        let mut seen = HashSet::new();
+        for it in items {
+            let kind = it["k"]
+                .as_str()
+                .and_then(EntKind::parse)
+                .ok_or("revert_edits: bad k")?;
+            let entity = it["e"].as_str().ok_or("revert_edits: missing e")?;
+            let key = it["f"].as_str().ok_or("revert_edits: missing f")?;
+            let before = it.get("b").ok_or("revert_edits: missing b")?;
+            let after = it.get("v").ok_or("revert_edits: missing v")?;
+            let canon = ix.canonical(&ref_of(entity))?;
+            if !seen.insert((kind, canon.clone(), ix.canonical_key(key)?)) {
+                return Err("revert_edits: duplicate field".into());
+            }
+            let (ok, value) = if kind == EntKind::Note && key == KEY_TAGS {
+                // 只读身份和标签索引，不物化整条笔记的正文（BUG-6013）。
+                match ix.definition(&canon)? {
+                    Some((k, _, _)) if k == EntKind::Note as i64 => {
+                        (true, revert_tags(ix.class_tags(&canon)?, before, after)?)
+                    }
+                    _ => (false, Value::Null),
+                }
+            } else {
+                let (ok, current) =
+                    super::center::check_item(t, &mut ix, col, &s.profile, &writers, it)?;
+                (ok, if ok { before.clone() } else { current })
+            };
+            if ok {
+                let mut edit = draft(&s.profile, kind.wire(), entity, key, &value, ts);
+                edit["chg"] = Value::Bool(true);
+                inputs.push(edit);
+            } else {
+                kept.push(
+                    json!({"kind": kind.wire(), "entity": entity, "key": key, "current": value}),
+                );
+            }
+        }
+        let mut result = apply_in(
+            s,
+            now,
+            &inputs,
+            ApplyOpts {
+                chg: true,
+                origin: Origin::Synthesized,
+                ..Default::default()
+            },
+        )?;
+        fail_after(req, "revert_edits")?;
+        result["reverted"] = json!(inputs.len());
+        result["kept"] = Value::Array(kept);
+        Ok(result)
+    })
+}
+
+/// 只撤本次增删（不分大小写）。原有的按原顺序，别人之后加的按现顺序接在后面。
+fn revert_tags(current: Vec<String>, before: &Value, after: &Value) -> Result<Value, String> {
+    let tags = |v: &Value| {
+        serde_json::from_value::<Vec<String>>(v.clone())
+            .map_err(|e| format!("revert_edits: bad tags: {e}"))
+    };
+    let before = tags(before)?;
+    let after: HashSet<String> = tags(after)?.iter().map(|s| s.to_lowercase()).collect();
+    let mut present: HashMap<String, &String> =
+        current.iter().map(|s| (s.to_lowercase(), s)).collect();
+    let mut restored = Vec::new();
+    for tag in &before {
+        let k = tag.to_lowercase();
+        if let Some(now) = present.remove(&k) {
+            restored.push(now);
+        } else if !after.contains(&k) {
+            restored.push(tag);
+        }
+    }
+    for tag in &current {
+        let k = tag.to_lowercase();
+        if !after.contains(&k) {
+            if let Some(now) = present.remove(&k) {
+                restored.push(now);
+            }
+        }
+    }
+    Ok(json!(restored))
+}
+
 // ---------------------------------------------------------------------- note_fields_if
 
 /// `note_fields_if`（条件写笔记字段：批量改字段的落计划 / 撤销；协议 3 `note_fields_if.rs`）。[req]：
@@ -308,6 +410,7 @@ pub(super) fn dart_blank(s: &str) -> bool {
 /// `merge_notes`（合并重复笔记；协议 3 `merge_notes.rs`）：还原点 + 前身链接 + 补空字段 / 并标签 + 删除被吸收的笔记，
 /// 一笔。[req]：`{"now", "keep", "absorb": [...], "deletedAt", "ts"?}`。回包另带 `linked` / `unmatched`。`absorb` 去掉
 /// `keep` 自己之后为空 = 什么都不做；笔记不存在、笔记类型不同 = 报错、什么都不写。
+/// `captureUndo` 时在同一事务内按规范 ID 回传改前值和标签差量，不让另一副本的写入混进撤销凭据。
 pub fn merge_notes(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
     let now = now_of(req)?;
     let keep_id = req["keep"].as_str().ok_or("merge_notes: missing keep")?;
@@ -324,6 +427,8 @@ pub fn merge_notes(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String
         if absorb.is_empty() {
             return Ok(json!({"linked": 0, "unmatched": 0}));
         }
+        let capture = req["captureUndo"] == true;
+        let mut before = Vec::new();
         let mut views: HashMap<&str, NoteInfo> = HashMap::new();
         for id in std::iter::once(keep_id).chain(absorb.iter().copied()) {
             let v = s
@@ -432,8 +537,24 @@ pub fn merge_notes(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String
                     registers::EntityJudge::of(&stored(&lines[&slot]))?,
                 );
             }
-            if judges[&slot].write_is_noop(key, value) {
+            let canonical_key = s.ix().canonical_key(key)?;
+            if judges[&slot].write_is_noop(&canonical_key, value) {
                 continue;
+            }
+            if capture && key != KEY_TAGS {
+                let old = if let Some(field) = canonical_key.strip_prefix("f/") {
+                    json!(keep.field(field))
+                } else if key == KEY_DELETED {
+                    json!(views[entity.as_str()].deleted_at)
+                } else {
+                    registers::register_value(&stored(&lines[&slot]), &canonical_key)?
+                };
+                before.push(json!([
+                    kind.wire(),
+                    s.canon_text(entity)?,
+                    canonical_key,
+                    old
+                ]));
             }
             items.push(draft(&profile, kind.wire(), entity, key, value, &ts));
         }
@@ -441,6 +562,12 @@ pub fn merge_notes(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String
         fail_after(req, "apply")?;
         v["linked"] = json!(linked);
         v["unmatched"] = json!(unmatched);
+        if capture {
+            v["before"] = Value::Array(before);
+            if tags.len() != own_tags {
+                v["tagUndo"] = json!({"k":"note","e":keep.id,"f":KEY_TAGS,"b":keep.tags,"a":tags});
+            }
+        }
         Ok(v)
     })
 }

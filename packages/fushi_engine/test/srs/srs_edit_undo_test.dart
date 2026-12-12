@@ -1,4 +1,4 @@
-// 编辑类撤销（srs_edit_undo.dart / store/sync2/undo_check.rs）：做 A → 别的写入者（同步拉进来的另一台设备 /
+// 编辑类撤销（srs_edit_undo.dart / store/gen4/cmd/writes_intent.rs）：做 A → 别的写入者（同步拉进来的另一台设备 /
 // 本机 AI 等后来的写入）改同一实体 → 撤销 A —— 后来的改动不能被盖掉，没撤成的字段键要明确报给调用方。
 //
 // 修复前（复习页 / 浏览页的撤销是把旧值原样写回的闭包）第一组用例红：B 设的旗标被撤销写回 0。
@@ -187,15 +187,22 @@ void main() {
       expect((await a.note(note))!.tags, <String>['n5', 'theirs']);
     });
 
-    test('差量函数：去掉加的、补回删的，顺序跟改前', () {
-      expect(
-        srsRevertTagDelta(
-          current: <String>['b', 'X', 'c'],
-          before: <String>['a', 'b'],
-          after: <String>['b', 'x'],
+    test('原生撤销：去掉加的、补回删的，顺序跟改前', () async {
+      final SrsDbStore s = await device('A');
+      final String note = await addNote(s, '山', tags: <String>['a', 'b']);
+      final SrsEditUndo undo = await s.editFieldsUndoable(<SrsFieldChange>[
+        SrsFieldChange(
+          SrsEntityKind.note,
+          note,
+          SrsFieldKeys.noteTags,
+          <String>['b', 'x'],
         ),
-        <String>['a', 'b', 'c'],
-      );
+      ]);
+      await s.updateNote(note, tags: <String>['b', 'X', 'c']);
+      final int commands = s.debugCoreCommands;
+      expect((await s.revertEdits(undo)).reverted, 1);
+      expect(s.debugCoreCommands - commands, 1, reason: '标签差量与写入不跨内核命令');
+      expect((await s.note(note))!.tags, <String>['a', 'b', 'c']);
     });
   });
 

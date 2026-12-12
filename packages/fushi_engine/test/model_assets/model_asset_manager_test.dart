@@ -76,6 +76,58 @@ class _Asset extends ModelAsset {
 }
 
 void main() {
+  test('安装版本在实际写入口推进，旧撤销不会取消新任务', () async {
+    final ModelAssetManager manager = ModelAssetManager();
+    final _Asset asset = _Asset('ocr:undo');
+    int? recorded;
+    await manager
+        .versionOf(asset.id)
+        .capture(
+          () async {
+            expect(manager.start(asset), isTrue);
+          },
+          (int version) {
+            recorded = version;
+          },
+        );
+    await manager.cancel(asset.id);
+    expect(manager.start(asset), isTrue);
+    expect(
+      await manager.versionOf(asset.id).restore(recorded!, () async {
+        await manager.cancel(asset.id);
+        return true;
+      }),
+      isNull,
+    );
+    expect(manager.isInstalling(asset.id), isTrue);
+    await manager.cancel(asset.id);
+  });
+
+  test('撤销收尾期间不能在同目录重启安装，其他模型可操作', () async {
+    final ModelAssetManager manager = ModelAssetManager();
+    final _Asset asset = _Asset('ocr:undo');
+    final _Asset other = _Asset('ocr:independent');
+    final Completer<void> held = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    final int version = manager.versionOf(asset.id).revision;
+    final Future<bool?> restore = manager.versionOf(asset.id).restore(
+      version,
+      () async {
+        held.complete();
+        await release.future;
+        return true;
+      },
+    );
+    await held.future;
+    expect(manager.start(asset), isFalse);
+    expect(manager.start(other), isTrue);
+    release.complete();
+    expect(await restore, isTrue);
+    expect(manager.start(asset), isTrue);
+    await manager.cancel(asset.id);
+    await manager.cancel(other.id);
+  });
+
   test('同一资产已在装时再 ensure 不另起写者，只挂上去；监听方取消不停安装', () async {
     final ModelAssetManager m = ModelAssetManager();
     final _Asset a = _Asset('asr:p');

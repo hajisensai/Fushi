@@ -3,6 +3,7 @@ import 'package:test/test.dart';
 
 void main() {
   late List<CtlCall> calls;
+  final List<String> undoEvents = <String>[];
   late Map<String, Object?> store;
 
   List<CtlRoute> routes() => <CtlRoute>[
@@ -15,6 +16,7 @@ void main() {
     }),
     CtlRoute.put('/api/admin/things/:key', (CtlCall call) async {
       calls.add(call);
+      undoEvents.add('write');
       store[call.params['key']!] = call.body['value'];
       return <String, Object?>{'ok': true};
     }),
@@ -60,9 +62,22 @@ void main() {
         OpParam.integer('value', description: 'New value.', required: true),
       ],
       undo: OpUndo(
-        capture: (CtlCall call) async => <String, Object?>{
-          'key': call.params['key'],
-          'old': store[call.params['key']],
+        aroundRun:
+            (
+              Future<Object?> Function() run,
+              Map<String, Object?> before,
+            ) async {
+              undoEvents.add('enter');
+              final Object? result = await run();
+              undoEvents.add('exit');
+              return result;
+            },
+        capture: (CtlCall call) async {
+          undoEvents.add('capture');
+          return <String, Object?>{
+            'key': call.params['key'],
+            'old': store[call.params['key']],
+          };
         },
         record: (CtlCall call, Map<String, Object?> before, Object? result) =>
             OpUndoRecord(
@@ -70,13 +85,17 @@ void main() {
               before: '${before['old']}',
               after: '${call.body['value']}',
             ),
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: const <String>{'value'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
           if (store[payload['key']] != payload['new']) {
             return const OpUndoOutcome.superseded();
           }
           store[payload['key']! as String] = payload['old'];
           return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
     OpDescription(
@@ -219,6 +238,30 @@ void main() {
       grantedGates: <String>{'confirm'},
     );
     expect(store, isNot(contains('a')));
+  });
+
+  test('就绪和参数检查先于事务，事务覆盖前态捕获与正向写入', () async {
+    final OpCatalog catalog = OpCatalog.build(routes(), descriptions);
+    bool ready = false;
+    final OpInvoker invoker = OpInvoker(catalog, ready: () => ready);
+    final Map<String, Object?> args = <String, Object?>{'key': 'a', 'value': 7};
+    undoEvents.clear();
+    await expectLater(
+      invoker.invoke('things.set', args, captureUndo: true),
+      throwsA(isA<CtlFailure>()),
+    );
+    ready = true;
+    await expectLater(
+      invoker.invoke(
+        'things.set',
+        const <String, Object?>{},
+        captureUndo: true,
+      ),
+      throwsA(isA<CtlFailure>()),
+    );
+    expect(undoEvents, isEmpty);
+    await invoker.invoke('things.set', args, captureUndo: true);
+    expect(undoEvents, <String>['enter', 'capture', 'write', 'exit']);
   });
 
   test('未知参数 / 缺必填 / 类型错 / 不可用 / 未就绪 都回 CtlFailure', () async {

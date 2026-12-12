@@ -18,6 +18,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/ai/ai_manga_audio_assistant.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -242,6 +243,8 @@ class MangaAnnotateTasks extends ChangeNotifier {
   MangaAnnotateTask start(
     MangaAnnotateRequest request, {
     bool announce = true,
+    Future<void> Function(MangaAnnotateTask task)? beforeRun,
+    Future<void> Function(MangaAnnotateTask task)? afterRun,
   }) {
     final MangaAnnotateTask? busy = runningFor(request.bookKey);
     if (busy != null) throw MangaAnnotateBusy(busy);
@@ -255,19 +258,36 @@ class MangaAnnotateTasks extends ChangeNotifier {
     );
     _latest[request.bookKey] = task;
     notifyListeners();
-    unawaited(_drive(task));
+    unawaited(_drive(task, beforeRun, afterRun));
     return task;
   }
 
   /// 取消这一卷正在跑的任务；没有在跑（或已在取消）返回 false。
   bool cancel(String bookKey) => runningFor(bookKey)?._requestCancel() ?? false;
 
-  Future<void> _drive(MangaAnnotateTask task) async {
+  Future<void> _drive(
+    MangaAnnotateTask task,
+    Future<void> Function(MangaAnnotateTask task)? beforeRun,
+    Future<void> Function(MangaAnnotateTask task)? afterRun,
+  ) async {
     try {
-      final MangaAnnotateRunSummary summary = await _runner(
-        task.request,
-        MangaAnnotateTaskSink._(task),
-        () => task._cancelRequested,
+      final MangaAnnotateRunSummary summary = await mangaAudioWriteGate.run(
+        task.bookKey,
+        () async {
+          if (beforeRun != null) await beforeRun(task);
+          try {
+            if (task._cancelRequested) {
+              throw const MangaAnnotateAbort('cancelled');
+            }
+            return await _runner(
+              task.request,
+              MangaAnnotateTaskSink._(task),
+              () => task._cancelRequested,
+            );
+          } finally {
+            await afterRun?.call(task);
+          }
+        },
       );
       task._finish(
         task._cancelRequested

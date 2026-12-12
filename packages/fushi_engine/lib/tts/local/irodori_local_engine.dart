@@ -288,11 +288,15 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
     required IrodoriTorchBackend backend,
   }) async {
     // 已有安装在跑：不停服务、不改记录（它会把在途安装的目录记录覆盖掉）。
-    if (installer.isBusy) return false;
+    if (installer.isBusy || !installer.commandVersion.tryAdvance()) {
+      return false;
+    }
+    final int version = installer.commandVersion.revision;
     _autoStartBlocked = false;
     // 换后端要重建 .venv：服务在用它，先停。
     if (server.phase != LocalServicePhase.stopped) await server.stop();
     final String root = irodoriPackageDir(installDir);
+    if (version != installer.commandVersion.revision) return false;
     final bool ok = await installer.install(
       root: root,
       backend: backend,
@@ -307,6 +311,7 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
   /// 停服务并忘掉安装；[deleteFiles] 且是 app 装的才真删——整个专属子目录（uv、
   /// Python、缓存、环境、模型、上传的声音）一起删。
   Future<void> remove({required bool deleteFiles}) async {
+    if (!installer.commandVersion.tryAdvance()) return;
     await installer.cancelAndWait();
     await batchWorker.stop();
     await server.stop();

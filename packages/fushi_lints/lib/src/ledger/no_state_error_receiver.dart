@@ -75,12 +75,6 @@ abstract final class StateErrorReceivers {
       '封面 / 元数据快照还原失败',
     ),
     Allowance(
-      'fushi/lib/src/ops/op_descriptions_games.dart',
-      StateErrorReceivers.onKind,
-      1,
-      'captureGalgameScrapeSnapshot：游戏 / 来源不在',
-    ),
-    Allowance(
       'fushi/lib/src/ops/settings_index.dart',
       StateErrorReceivers.onKind,
       1,
