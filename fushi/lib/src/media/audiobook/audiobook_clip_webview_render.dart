@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:convert' show base64Encode;
+import 'dart:io' show Platform;
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Color;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview_linux/flutter_inappwebview_linux.dart'
+    show LinuxWebViewRuntime, LinuxWebViewRuntimeStatus;
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart'
     show AudiobookClipEmphasisRange, splitAudiobookClipEmphasis;
 import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
@@ -483,4 +486,61 @@ String _escapeHtml(String text) {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
       .replaceAll("'", '&#39;');
+}
+
+/// 片段导出缺哪个 WebView 运行时（导出只剩 HTML 渲染一条路，见 BUG-6137）。
+enum AudiobookClipMissingRuntime {
+  /// Linux：WPE WebKit 实现库没加载（或 user namespace 受限）。
+  linuxWpe,
+
+  /// Windows：没装 Microsoft Edge WebView2 Runtime。
+  windowsWebView2,
+}
+
+/// 纯判定：由探测结果得出缺什么运行时，`null` = 运行时可用（或平台不涉及）。
+/// 与平台 / 插件无关，便于单测。
+AudiobookClipMissingRuntime? audiobookClipMissingRuntimeFrom({
+  required bool isLinux,
+  required bool isWindows,
+  LinuxWebViewRuntimeStatus? linuxStatus,
+  String? windowsWebView2Version,
+}) {
+  if (isLinux && linuxStatus != null && !linuxStatus.available) {
+    return AudiobookClipMissingRuntime.linuxWpe;
+  }
+  if (isWindows &&
+      (windowsWebView2Version == null || windowsWebView2Version.isEmpty)) {
+    return AudiobookClipMissingRuntime.windowsWebView2;
+  }
+  return null;
+}
+
+/// 导出入口的前置探测：复用插件现有的运行时判据（Linux `LinuxWebViewRuntime`，
+/// Windows `WebViewEnvironment.getAvailableVersion`），在开始裁音频 / 渲染之前就
+/// 说清缺什么，而不是渲染到一半才以 textRenderFailed 失败。探测本身抛错时不拦截
+/// （交给渲染步的既有失败路径与日志）。
+Future<AudiobookClipMissingRuntime?> probeAudiobookClipMissingRuntime() async {
+  try {
+    if (Platform.isLinux) {
+      return audiobookClipMissingRuntimeFrom(
+        isLinux: true,
+        isWindows: false,
+        linuxStatus: await LinuxWebViewRuntime.status(),
+      );
+    }
+    if (Platform.isWindows) {
+      return audiobookClipMissingRuntimeFrom(
+        isLinux: false,
+        isWindows: true,
+        windowsWebView2Version: await WebViewEnvironment.getAvailableVersion(),
+      );
+    }
+  } catch (e, st) {
+    ErrorLogService.instance.log(
+      'AudiobookClipWebViewRender.probeRuntime',
+      e,
+      st,
+    );
+  }
+  return null;
 }

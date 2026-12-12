@@ -1371,6 +1371,35 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// - 跨章 / 跨音频文件：[_sentenceAudioRangeFor] 天生只返回**单个** [AudioPlaybackRange]
   ///   （单 audioFileIndex）；跨文件时只会落在它命中的那一段或返回 null，永不拼跨文件 →
   ///   null / 越界 → unsupportedRange 兜底。D-RANGE 限单 cue/单文件即由此事实兜底。
+  /// 导出入口：先探 WebView 运行时（片段导出只剩 HTML 渲染一条路，BUG-6137），
+  /// 缺失就在这里说清缺什么，而不是裁完音频、渲到一半才以 textRenderFailed 失败；
+  /// 通过后才读选区并走 [_exportAudiobookClip]（探测之后再取选区，防重入门仍在
+  /// 同步体里，探测期间的重复点击不会放过两次）。
+  void _requestAudiobookClipExport() {
+    unawaited(_exportAudiobookClipAfterRuntimeProbe());
+  }
+
+  Future<void> _exportAudiobookClipAfterRuntimeProbe() async {
+    final AudiobookClipMissingRuntime? missingRuntime =
+        await probeAudiobookClipMissingRuntime();
+    if (!mounted) return;
+    if (missingRuntime != null) {
+      ErrorLogService.instance.log(
+        'ReaderFushi.exportClip.webViewRuntimeMissing',
+        'clip export needs a WebView runtime: $missingRuntime',
+        StackTrace.current,
+      );
+      FushiToast.show(
+        msg: missingRuntime == AudiobookClipMissingRuntime.linuxWpe
+            ? t.audiobook_export_clip_needs_wpe
+            : t.audiobook_export_clip_needs_webview2,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    _exportAudiobookClip();
+  }
+
   void _exportAudiobookClip() {
     final String selectedText =
         _selection.selectionRange?.text ??

@@ -1038,7 +1038,6 @@
     "test/media/audiobook/audiobook_clip_selection_emphasis_test.dart": 300,
     "test/media/audiobook/audiobook_clip_span_anchor_guard_test.dart": 100,
     "test/media/audiobook/audiobook_clip_synth_test.dart": 200,
-    "test/media/audiobook/audiobook_clip_text_render_test.dart": 300,
     "test/media/audiobook/audiobook_clip_vertical_webview_guard_test.dart": 100,
     "test/media/audiobook/audiobook_controller_seek_test.dart": 200,
     "test/media/audiobook/audiobook_cue_playback_order_test.dart": 200,
