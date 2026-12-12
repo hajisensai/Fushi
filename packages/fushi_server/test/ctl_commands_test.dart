@@ -441,6 +441,111 @@ void main() {
       expect(await ctl(<String>['srs', 'migration', 'nope']), 64);
     });
 
+    test('srs 内容命令按 profile 路由，批量写直接请求服务器且保留原文空白', () async {
+      expect(
+        await ctl(<String>[
+          'srs',
+          'notes',
+          '魚',
+          '--field',
+          'Term',
+          '--srs-profile',
+          ' ja ',
+          '--deck',
+          'JP',
+          '--limit',
+          '05',
+          '--offset',
+          '2',
+          '--cards',
+        ]),
+        0,
+      );
+      expect(admin.seen.single.query, <String, String>{
+        'q': '魚',
+        'field': 'Term',
+        'profile': 'ja',
+        'deck': 'JP',
+        'limit': '05',
+        'offset': '2',
+        'mode': 'cards',
+      });
+      expect(
+        await ctl(<String>[
+          'srs',
+          'find-replace',
+          ' ',
+          '',
+          '-q',
+          'tag:N5',
+          '--srs-profile',
+          'ja',
+          '--in-field',
+          'Front',
+          '--ignore-case',
+          '--regex',
+        ]),
+        0,
+      );
+      expect(admin.seen.last.path, '/api/admin/srs/notes/batch/find-replace');
+      expect(admin.seen.last.query, isEmpty);
+      expect(admin.seen.last.body, <String, Object?>{
+        'profile': 'ja',
+        'q': 'tag:N5',
+        'find': ' ',
+        'replace': '',
+        'targetField': 'Front',
+        'regex': true,
+        'caseSensitive': false,
+      });
+      expect(
+        await ctl(<String>[
+          'srs',
+          'conflict-keep',
+          'a/b',
+          '-y',
+          '--srs-profile',
+          'zh',
+        ]),
+        0,
+      );
+      expect(admin.seen.last.path, '/api/admin/srs/conflicts/held/a%2Fb/keep');
+      expect(admin.seen.last.body, <String, Object?>{
+        'profile': 'zh',
+        'confirm': true,
+      });
+    });
+
+    test('srs 帮助和错误随语言切换，错误和桌面专属命令不发请求', () async {
+      final String previous = outputLanguage;
+      addTearDown(() {
+        outputLanguage = previous;
+      });
+      for (final String language in <String>['zh', 'en']) {
+        outputLanguage = language;
+        err.clear();
+        expect(await ctl(<String>['srs', 'help']), 64);
+        expect(
+          '$err',
+          contains(
+            language == 'zh'
+                ? 'find-replace <查找> <替换为>'
+                : 'find-replace <find> <replace>',
+          ),
+        );
+        expect('$err', contains('--query'));
+        expect('$err', contains('--srs-profile'));
+        expect('$err', contains('retained delete --yes'));
+        expect('$err', isNot(contains('import-mined')));
+        err.clear();
+        expect(await ctl(<String>['srs', 'notes', '--offset=-1']), 64);
+        expect('$err', contains(language == 'zh' ? '不能为负' : 'non-negative'));
+      }
+      expect(await ctl(<String>['srs', 'import-mined', '--yes']), 64);
+      expect(await ctl(<String>['srs', 'retained-delete', '--yes']), 64);
+      expect(admin.seen, isEmpty);
+    });
+
     test('srs retained：状态 / 删除要 --yes 才发、带 confirm（第六波服务端收尾）', () async {
       admin.nextBody = const <String, Object?>{
         'copy': 'sealed',
@@ -449,7 +554,11 @@ void main() {
         'error': null,
       };
       expect(await ctl(<String>['srs', 'retained']), 0);
-      expect(await ctl(<String>['srs', 'retained', 'status']), 0);
+      expect(
+        await ctl(<String>['srs', 'retained', 'status', '--srs-profile', 'ja']),
+        0,
+      );
+      expect(admin.seen.last.query, isEmpty);
       expect('$out', contains('4096'));
       // 没有 --yes：用法错误，不发请求。
       expect(await ctl(<String>['srs', 'retained', 'delete']), 64);
@@ -459,7 +568,17 @@ void main() {
         'freedBytes': 4096,
         'reason': null,
       };
-      expect(await ctl(<String>['srs', 'retained', 'delete', '--yes']), 0);
+      expect(
+        await ctl(<String>[
+          'srs',
+          'retained',
+          'delete',
+          '--yes',
+          '--srs-profile',
+          'ja',
+        ]),
+        0,
+      );
       expect(
         admin.seen.map((_Seen s) => '${s.method} ${s.path}').toList(),
         <String>[

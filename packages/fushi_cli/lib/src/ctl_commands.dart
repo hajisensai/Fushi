@@ -3,11 +3,14 @@
 /// 渲染结果。新增命令只动对应域文件，不碰 CLI 主循环。
 library;
 
+import 'dart:io' show stderr;
+
 import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_cli/src/cli_output.dart'
-    show CommandIo, ExitCode, formatJson;
+    show CommandIo, ExitCode, formatJson, tr;
+import 'package:fushi_cli/src/ctl_transport.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
@@ -104,16 +107,30 @@ class CtlOpCall {
 
 /// 解析后的命令参数，带取值助手。
 class CtlCommandContext {
-  CtlCommandContext(this.args);
+  CtlCommandContext(
+    this.args, {
+    List<String>? rest,
+    this.server = false,
+    StringSink? err,
+    this.readSecret,
+  }) : rest = rest ?? args.rest,
+       err = err ?? stderr;
 
   final ArgResults args;
 
-  List<String> get rest => args.rest;
+  /// 只含本命令的位置参数，已经去掉域、动词和别名。
+  final List<String> rest;
+  final StringSink err;
+  final String? Function(String envName)? readSecret;
+  final bool server;
+
+  /// 桌面端一直使用中文，服务端跟随当前输出语言。
+  String text(String zh, String en) => server ? tr(zh, en) : zh;
 
   /// 第 [index] 个位置参数；缺失抛 [CtlUsageError]。
   String positional(int index, String name) {
     if (index >= rest.length || rest[index].trim().isEmpty) {
-      throw CtlUsageError('缺少参数 <$name>');
+      throw CtlUsageError(text('缺少参数 <$name>', 'Missing argument <$name>'));
     }
     return rest[index];
   }
@@ -123,9 +140,11 @@ class CtlCommandContext {
 
   /// 从第 [from] 个起的全部位置参数用空格拼起来（查词、搜索词这类）。
   String joinedRest(int from, String name) {
-    final String text = rest.skip(from).join(' ').trim();
-    if (text.isEmpty) throw CtlUsageError('缺少参数 <$name>');
-    return text;
+    final String joined = rest.skip(from).join(' ').trim();
+    if (joined.isEmpty) {
+      throw CtlUsageError(text('缺少参数 <$name>', 'Missing argument <$name>'));
+    }
+    return joined;
   }
 
   String? option(String name) {
@@ -148,7 +167,9 @@ class CtlCommandContext {
     final String? raw = option(name);
     if (raw == null) return null;
     final int? parsed = int.tryParse(raw);
-    if (parsed == null) throw CtlUsageError('--$name 必须是整数');
+    if (parsed == null) {
+      throw CtlUsageError(text('--$name 必须是整数', '--$name must be an integer'));
+    }
     return parsed;
   }
 
@@ -159,9 +180,9 @@ class CtlCommandContext {
     final int? min = param.min;
     if (value == null || min == null || value >= min) return value;
     throw CtlUsageError(switch (min) {
-      1 => '--$name 必须是正整数',
-      0 => '--$name 不能为负',
-      _ => '--$name 不能小于 $min',
+      1 => text('--$name 必须是正整数', '--$name must be a positive integer'),
+      0 => text('--$name 不能为负', '--$name cannot be negative'),
+      _ => text('--$name 不能小于 $min', '--$name must be at least $min'),
     });
   }
 }
@@ -198,33 +219,78 @@ class CtlFollowContext {
   final Future<void> Function() delay;
 }
 
-/// 一条子命令。
+typedef CtlAction =
+    Future<ExitCode> Function(
+      CtlCommandContext context,
+      CtlTransport transport,
+      CommandIo io,
+    );
+
+typedef CtlRenderer = String Function(Object? data);
+typedef CtlWriter = void Function(Object? data, StringSink sink);
+typedef CtlTranslate = String Function(String zh, String en);
+typedef CtlLocalizedRenderer =
+    String Function(Object? data, CtlTranslate translate);
+
+String _chinese(String zh, String en) => zh;
+
+/// 一条子命令。普通请求与交互动作共享同一份命令登记和帮助。
 class CtlCommandSpec {
-  /// 发一个请求的命令有两种写法：调一个 [OpSpec]（[op] + [call]，路径与 method
-  /// 取自声明）；或旧写法 [build] 自己拼请求（还没迁到 [OpSpec] 的域）。
   const CtlCommandSpec({
     required this.name,
     required this.summary,
+    this.aliases = const <String>[],
+    this.summaryEn,
+    this.usageEn,
+    this.serverUsage,
+    this.fixed,
     CtlRequestSpec Function(CtlCommandContext context)? build,
     this.op,
     this.call,
+    this.run,
+    this.runWhen,
     this.usage = '',
     this.configure,
-    this.render,
+    CtlRenderer? render,
+    this.localizedRender,
+    this.write,
     this.follow,
   }) : _build = build,
+       _render = render,
+       assert((op == null) == (call == null)),
+       assert(runWhen == null || run != null),
        assert(
-         build != null
-             ? op == null && call == null
-             : op != null && call != null,
-         'CtlCommandSpec：要么 build，要么 op + call',
-       );
+         (build != null ? 1 : 0) +
+                 (fixed != null ? 1 : 0) +
+                 (op != null ? 1 : 0) +
+                 (run != null && runWhen == null ? 1 : 0) ==
+             1,
+         'CtlCommandSpec：选一个 fixed、build、op + call 或 run',
+       ),
+       assert(render == null || localizedRender == null),
+       assert(write == null || render == null && localizedRender == null);
 
   final String name;
+  final List<String> aliases;
   final String summary;
+  final String? summaryEn;
+  String get localizedSummary => tr(summary, summaryEn ?? summary);
 
   /// 位置参数说明，如 `<bookKey>`。
   final String usage;
+  final String? usageEn;
+
+  /// 同一参数两端拼写不同时，保留各自的命令行约定。
+  final String? serverUsage;
+  String get localizedUsage =>
+      tr(serverUsage ?? usage, usageEn ?? serverUsage ?? usage);
+
+  /// 不带参数的固定请求。
+  final CtlRequestSpec? fixed;
+
+  /// 上传、跟随日志等多次调用。给了 [runWhen] 时，仅在满足条件时接管普通请求。
+  final CtlAction? run;
+  final bool Function(CtlCommandContext context)? runWhen;
 
   /// 注册该命令自己的 option / flag。
   final void Function(ArgParser parser)? configure;
@@ -243,6 +309,7 @@ class CtlCommandSpec {
 
   /// 按命令行拼出请求。
   CtlRequestSpec request(CtlCommandContext context) {
+    if (fixed case final CtlRequestSpec request) return request;
     final OpSpec? spec = op;
     if (spec == null) return _build!(context);
     final CtlOpCall opCall = call!(context);
@@ -255,7 +322,19 @@ class CtlCommandSpec {
   }
 
   /// 人类可读输出；缺省输出缩进 JSON。`--json` 时一律输出原始 JSON。
-  final String Function(Object? data)? render;
+  final CtlRenderer? _render;
+  final CtlLocalizedRenderer? localizedRender;
+  final CtlWriter? write;
+
+  CtlRenderer? get render => _renderer(_chinese);
+  CtlRenderer? get serverRender => _renderer(tr);
+
+  CtlRenderer? _renderer(CtlTranslate translate) {
+    final CtlLocalizedRenderer? localized = localizedRender;
+    return localized == null
+        ? _render
+        : (Object? data) => localized(data, translate);
+  }
 
   /// 交互式后续：[build] 的请求回来后接管终端（轮询、提问），返回退出码。
   /// 有它时不走 [render]。
@@ -267,14 +346,27 @@ class CtlCommandSpec {
 class CtlCommandGroup {
   const CtlCommandGroup({
     required this.name,
-    required this.summary,
+    String? summary,
     required this.commands,
+    this.aliases = const <String>[],
+    this.defaultCommand,
+    String? summaryEn,
     this.errorHints = const <String, String>{},
-  });
+  }) : _summary = summary,
+       _summaryEn = summaryEn;
 
   final String name;
-  final String summary;
+
+  /// 只有一条动作的组默认复用该动作的说明，避免在组与动作处写两遍。
+  final String? _summary;
+  String get summary => _summary ?? commands.single.summary;
   final List<CtlCommandSpec> commands;
+  final List<String> aliases;
+  final String? defaultCommand;
+  final String? _summaryEn;
+  String? get summaryEn =>
+      _summaryEn ?? (_summary == null ? commands.single.summaryEn : null);
+  String get localizedSummary => tr(summary, summaryEn ?? summary);
 
   /// 错误短码 → 给终端用户的处理提示（「本机下载后端没有配好（浏览 › 下载 里配置）」）。
   /// 提示是 CLI 这一层的渲染：宿主回的是各面共用的短码与原始消息（同一份实现挂在
@@ -284,10 +376,43 @@ class CtlCommandGroup {
 
   CtlCommandSpec? find(String command) {
     for (final CtlCommandSpec spec in commands) {
-      if (spec.name == command) return spec;
+      if (spec.name == command || spec.aliases.contains(command)) return spec;
     }
     return null;
   }
+
+  /// 平铺参数表允许选项与动词交错。逐词匹配最长动词，
+  /// 以免 `contents` 抢走 `contents rm`；空名表示该组本身接收位置参数。
+  ({CtlCommandSpec spec, List<String> rest})? resolve(List<String> words) {
+    if (words.isEmpty && defaultCommand != null) {
+      final CtlCommandSpec? spec = find(defaultCommand!);
+      return spec == null ? null : (spec: spec, rest: words);
+    }
+    CtlCommandSpec? best;
+    int matched = -1;
+    for (final CtlCommandSpec spec in commands) {
+      for (final String name in <String>[spec.name, ...spec.aliases]) {
+        final List<String> parts = name.isEmpty
+            ? const <String>[]
+            : name.split(' ');
+        if (parts.length <= matched || parts.length > words.length) continue;
+        if (parts.indexed.every(
+          ((int, String) part) => words[part.$1] == part.$2,
+        )) {
+          best = spec;
+          matched = parts.length;
+        }
+      }
+    }
+    return best == null ? null : (spec: best, rest: words.sublist(matched));
+  }
+}
+
+CtlCommandGroup? findCtlGroup(Iterable<CtlCommandGroup> groups, String name) {
+  for (final CtlCommandGroup group in groups) {
+    if (group.name == name || group.aliases.contains(name)) return group;
+  }
+  return null;
 }
 
 /// 本机文件参数在 CLI 这一侧转成绝对路径：app 进程的工作目录与 shell 不同。
@@ -341,6 +466,12 @@ String _cell(Object? value) {
   if (value == null) return '';
   if (value is List) return value.join(',');
   return '$value'.replaceAll('\n', ' ');
+}
+
+/// 帮助与表格共用字宽，中文参数也能对齐。
+String ctlHelpLine(String head, String summary, int width) {
+  final int spaces = width - _displayWidth(head);
+  return '  $head${' ' * (spaces > 0 ? spaces : 0)} $summary';
 }
 
 /// 终端里 CJK 占两列。
