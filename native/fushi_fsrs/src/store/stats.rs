@@ -42,11 +42,11 @@ const RWKV_RECALL_BINS: usize = 20;
 
 /// 复习分类（`srs_stat_reviews.kind`，Dart `SrsStatReviewKind` 的下标）。
 pub const KINDS: usize = 6;
-const K_NEW: u8 = 0;
-const K_LEARN: u8 = 1;
-const K_YOUNG: u8 = 2;
-const K_MATURE: u8 = 3;
-const K_RELEARN: u8 = 4;
+pub(crate) const K_NEW: u8 = 0;
+pub(crate) const K_LEARN: u8 = 1;
+pub(crate) const K_YOUNG: u8 = 2;
+pub(crate) const K_MATURE: u8 = 3;
+pub(crate) const K_RELEARN: u8 = 4;
 
 /// 卡片当前状态（卡片计数饼图的分类之一；暂停 / 搁置另算）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1341,24 +1341,15 @@ fn aggregate(s: &Snapshot, v: &View, day: Day, filtered: bool, req: &Value) -> V
         }
     }
     let mut learning_due_ats = Vec::new();
-    let mut reviews_next_day = 0i64;
     for &i in &v.cards {
         let (c, dv) = v.card(s, i);
         if !c.fushi || c.suspended || dv.buried {
             continue;
         }
-        match dv.state {
-            State::Learning | State::Relearning => {
-                if let Some(at) = c.due_at.filter(|&at| at > v.now) {
-                    learning_due_ats.push(at);
-                }
+        if matches!(dv.state, State::Learning | State::Relearning) {
+            if let Some(at) = c.due_at.filter(|&at| at > v.now) {
+                learning_due_ats.push(at);
             }
-            State::Young | State::Mature => {
-                if !dv.by_recall && c.due_day == Some(today + 1) {
-                    reviews_next_day += 1;
-                }
-            }
-            State::New => {}
         }
     }
 
@@ -1412,7 +1403,6 @@ fn aggregate(s: &Snapshot, v: &View, day: Day, filtered: bool, req: &Value) -> V
         "sources": sources_json(s, v),
         "todayByDeck": today_by_deck,
         "learningDueAts": learning_due_ats,
-        "reviewsNextDay": reviews_next_day,
     })
 }
 

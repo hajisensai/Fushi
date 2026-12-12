@@ -80,7 +80,8 @@ class VideoScrapeRuntime {
     // 立即生效，不需要重建协调器；判定缓存与补刮账本按它现算的能力键作废。
     createAiIdentityAdvisor: () =>
         PreferencesAiVideoIdentityAdvisor(appModel.prefsRepo),
-    isAutoBackfillEnabled: () => appModel.videoLibraryAutoBackfillScrape,
+    isAutoBackfillEnabled: () =>
+        appModel.prefsRepo.videoLibraryAutoBackfillScrape,
     createCoordinator:
         (
           VideoSourceScrapeGlobalConfig config,

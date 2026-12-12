@@ -173,7 +173,7 @@ void main() {
     final MediaTrackingUnlinkedItem item = (await remoteUnlinked()).single;
     expect(item.mediaType, TrackingMediaType.remoteSeries);
     expect(item.mediaKey, 'jellyfin|srv|u|series:s1|season:1');
-    expect(item.mediaTitle, 'Frieren S1');
+    expect(item.mediaTitle, 'Frieren S01');
     expect(item.itemCount, 2);
     expect(item.source, 'Home server');
     expect(item.kind, TrackingKind.anime);

@@ -3,7 +3,7 @@
 // 跑法（仓库根，不要 cd 进本目录）：
 //   flutter test test/reader/reader_headless_shell_dump_test.dart   # 先 dump 引擎到 systemTemp
 //   node tool/reader_pitch_headless/audiobook_reveal_progress_probe.mjs
-// 引擎产物不含 setup 脚本的 __fushiApplyReaderMargins（webview.part.dart），这里桩掉它，
+// 引擎产物不含 install.js 的 __fushiApplyReaderMargins（fushi/assets/reader_engine/install.js），这里桩掉它，
 // 否则 initialize 在 applySentenceAudioCues 之前就抛错、cue 不会被包裹。
 // （= AudiobookBridge.highlight(reveal:true) 的 JS 终点），随后读 fushiProgressDetails()，
 // 断言 cue 首字落在回传的 [start,end) 内（reveal 翻到了 cue 所在页且进度协议读到了新页）。
@@ -18,7 +18,7 @@ const CHROME = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applic
 const W = 1000, H = 800, PT = 24, PB = 32, PL = 20, PR = 28;
 
 function progressDetailsSource() {
-  const src = fs.readFileSync(path.join(REPO, 'fushi/lib/src/pages/implementations/reader_fushi/webview.part.dart'), 'utf8').replace(/\r\n/g, '\n');
+  const src = fs.readFileSync(path.join(REPO, 'fushi/assets/reader_engine/install.js'), 'utf8').replace(/\r\n/g, '\n');
   const start = src.indexOf('window.fushiProgressDetails = function()');
   const end = src.indexOf('\n  };', start);
   if (start < 0 || end < 0) throw new Error('fushiProgressDetails source not found');
@@ -48,7 +48,7 @@ const GEOMETRIES = [
 async function openChapter(geom) {
   const engine = fs.readFileSync(path.join(os.tmpdir(), geom.engine), 'utf8');
   const CONFIG = {
-    vnMode: false, continuousMode: geom.continuous, perfTraceEnabled: false,
+    viewMode: geom.continuous ? 'continuous' : 'paginated', perfTraceEnabled: false,
     chromeTopInset: 0, chromeBottomInset: 0, dartPageWidth: W, dartPageHeight: H,
     initialFragment: null, initialCharOffset: -1, initialProgress: 0, sentenceAudioCues: cues,
   };

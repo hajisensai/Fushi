@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import '../pages/reader_fushi_page_source_corpus.dart';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+
+import '../pages/reader_fushi_page_source_corpus.dart';
 
 bool hasExitFlushRegistration(String source) {
   return RegExp(

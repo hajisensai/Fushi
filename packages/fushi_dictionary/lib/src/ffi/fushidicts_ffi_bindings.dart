@@ -1,110 +1,48 @@
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/native_library.dart';
+
+export 'package:fushi_ffi_view/native_library.dart'
+    show NativeLibraryUnavailableError;
 
 /// 环境变量：显式指定 fushidicts 原生库的绝对路径（测试 / CI / 手工部署）。登记表
 /// `native/crates.json` 里 fushidicts 的 `env_prefix`（`FUSHI_DICTS`）加 `_LIB`：CI 的
 /// `.github/actions/host-test-libs` 用它把测试指向按登记表编出的那份库。
 const String kFushiDictsLibEnv = 'FUSHI_DICTS_LIB';
 
-/// 打开 fushidicts 原生库。打不开一律抛（`DynamicLibrary.open` 的 [ArgumentError]）：下面几个
-/// 「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身加载
-/// 不了不是「不支持」，不并进去。
-///
-/// 定位顺序（与 `FushiP2p` / `FushiFsrs` 等原生库同一口径）：
-/// 1. [FushidictsFfiBindings.libraryPathOverride]（宿主点名的文件）；
-/// 2. 环境变量 [kFushiDictsLibEnv]；
-/// 3. 仅测试宿主（`dart` / `flutter_tester`）：从当前目录向上找到的本仓
-///    `native/fushidicts/prebuilt/<平台>/<库名>`（`tool/native_libs.ps1` / `tool/bootstrap.sh` /
-///    dist worker 按登记表编出的主机测试库）；
-/// 4. 各平台随包位置 / 裸名。
-///
-/// 1、2 点名了文件就只认它：找错库时宁可在这里抛出，也不悄悄退回裸名加载一份别处的旧库。
-DynamicLibrary _openNativeLib() {
-  final String? override = FushidictsFfiBindings.libraryPathOverride;
-  if (override != null && override.isNotEmpty) {
-    return DynamicLibrary.open(override);
-  }
-  final String? fromEnv = Platform.environment[kFushiDictsLibEnv]?.trim();
-  if (fromEnv != null && fromEnv.isNotEmpty) {
-    return DynamicLibrary.open(fromEnv);
-  }
-  if (Platform.isIOS) return DynamicLibrary.process();
-  final String name = fushiDictsLibraryFileName();
-  final String? prebuilt = _isTestHost(Platform.resolvedExecutable)
-      ? _findRepoPrebuilt(Directory.current.path, name)
-      : null;
-  if (prebuilt != null) return DynamicLibrary.open(prebuilt);
-  if (Platform.isLinux) return _openLinuxBundled(name);
-  return DynamicLibrary.open(name);
-}
+/// fushidicts 原生库（C++ 模块）的 spec（登记表 `native/crates.json`；加载规则见
+/// [NativeLibraryLoader]）。硬依赖：加载失败抛 [NativeLibraryUnavailableError]。iOS 由 Xcode 工程
+/// 静态链进主二进制。
+const NativeLibrarySpec kFushiDictsSpec = NativeLibrarySpec(
+  name: 'fushidicts',
+  envVar: kFushiDictsLibEnv,
+  windows: 'fushidicts_ffi.dll',
+  macos: 'libfushidicts_ffi.dylib',
+  linux: 'libfushidicts_ffi.so',
+  android: 'libfushidicts_ffi.so',
+  check: _checkBindings,
+  buildHint:
+      'build it with native/fushidicts/build_*.{ps1,sh} (tool/native_libs.ps1 / tool/bootstrap.sh run them)',
+);
 
-/// 本平台 fushidicts 原生库的文件名。
-///
-/// 文件名的真相源是登记表 `native/crates.json`（fushidicts 的 `platforms.<平台>.artifact`）：构建
-/// 脚本、CMake、打包与 CI 的出包核对都从那里取。Dart 运行时读不到登记表，这里只能把名字再写一遍，
-/// 由 `python tool/native_crates.py check` 逐平台核对这里的字面量就是登记表的那个（改名只改一边
-/// 即红）。Dart 侧也只写这一处：服务端定位随包库（`resolveFushiDictsLibraryPath`）调本函数，不另抄。
-String fushiDictsLibraryFileName() {
-  if (Platform.isWindows) return 'fushidicts_ffi.dll';
-  if (Platform.isMacOS) return 'libfushidicts_ffi.dylib';
-  if (Platform.isAndroid || Platform.isLinux) return 'libfushidicts_ffi.so';
-  throw UnsupportedError(
-    'fushidicts: unsupported platform ${Platform.operatingSystem}',
-  );
-}
-
-/// 进程是不是测试宿主（`dart test` / `flutter test` / `dart run`）。只有它才去仓库里找
-/// prebuilt：正式 app 与服务端不能从当前目录的上级加载库（DLL 投毒面）。
-bool _isTestHost(String executablePath) {
-  final String base = executablePath.split(RegExp(r'[\\/]')).last.toLowerCase();
-  return base == 'dart' ||
-      base == 'dart.exe' ||
-      base == 'flutter_tester' ||
-      base == 'flutter_tester.exe';
-}
-
-String? _findRepoPrebuilt(String start, String name) {
-  final String? platformDir = Platform.isWindows
-      ? 'windows-x64'
-      : Platform.isMacOS
-      ? 'macos'
-      : Platform.isLinux
-      ? 'linux-x64'
-      : null;
-  if (platformDir == null) return null;
-  final String sep = Platform.pathSeparator;
-  Directory dir = Directory(start).absolute;
-  for (int depth = 0; depth < 8; depth++) {
-    final File candidate = File(
-      '${dir.path}${sep}native${sep}fushidicts${sep}prebuilt'
-      '$sep$platformDir$sep$name',
-    );
-    if (candidate.existsSync()) return candidate.path;
-    // 找到仓库根（worktree 的 `.git` 是文件）为止：本仓 worktree 嵌在主 checkout 里，
-    // 再往上找会悄悄加载主 checkout 用别的分支编出的库，掩盖「本 worktree 缺库」。
-    if (FileSystemEntity.typeSync('${dir.path}$sep.git') !=
-        FileSystemEntityType.notFound) {
-      break;
-    }
-    final Directory parent = dir.parent;
-    if (parent.path == dir.path) break;
-    dir = parent;
-  }
+/// 核心符号表能整份构造（C++ 模块没有 ABI 握手；缺符号抛 [ArgumentError]，加载器记成这个候选的失败
+/// 原因、统一转成 [NativeLibraryUnavailableError]）。
+String? _checkBindings(DynamicLibrary lib) {
+  FushidictsFfiBindings._of(lib);
   return null;
 }
 
-/// Linux bundle 把随包 .so 装在 `<exe 目录>/lib/`。runner 的 RUNPATH
-/// (`$ORIGIN/lib`) 只作用于 exe 自己的直接依赖，**不**作用于 Dart VM（在
-/// libflutter_linux_gtk.so 里）发起的 `dlopen`，所以裸名加载找不到它——
-/// pdfium_dart 在 Linux 上同样按这个绝对路径加载。exe 旁没有（flutter test /
-/// 纯 Dart 宿主）时退回裸名，交给 LD_LIBRARY_PATH / 系统路径。
-DynamicLibrary _openLinuxBundled(String name) {
-  final String bundled =
-      '${File(Platform.resolvedExecutable).parent.path}/lib/$name';
-  if (File(bundled).existsSync()) return DynamicLibrary.open(bundled);
-  return DynamicLibrary.open(name);
+/// 打开 fushidicts 原生库：[FushidictsFfiBindings.libraryPathOverride] 点名了文件就只认它，否则按
+/// [NativeLibraryLoader] 的默认候选（本 isolate 缓存）。打不开一律抛 [NativeLibraryUnavailableError]：
+/// 下面几个「按需解析」的可选导出只把**这份库没有那个符号**当成 null（`providesSymbol` 探），库本身
+/// 加载不了不是「不支持」，不并进去。
+DynamicLibrary _openNativeLib() {
+  final String? override = FushidictsFfiBindings.libraryPathOverride;
+  return (override != null && override.isNotEmpty
+          ? NativeLibraryLoader.load(kFushiDictsSpec, libraryPath: override)
+          : NativeLibraryLoader.instance(kFushiDictsSpec))
+      .library;
 }
 
 // ── C struct mirrors ────────────────────────────────────────────────
@@ -388,15 +326,6 @@ typedef _QueryKanjiDart =
 
 typedef _FreeKanjiResultsDart = void Function(Pointer<FfiKanjiResults> r);
 
-typedef _LookupPopupJsonDart =
-    Pointer<Utf8> Function(
-      Pointer<Void> handle,
-      Pointer<Utf8> text,
-      int maxResults,
-      int scanLength,
-      int maxTerms,
-    );
-
 typedef _FreeStringDart = void Function(Pointer<Utf8> s);
 
 // [text] 是带长 UTF-8 缓冲（[textBytes] 字节，不靠结尾 NUL 定界）：Dart 字符串里
@@ -437,9 +366,16 @@ class FushidictsFfiBindings {
   /// 一旦创建就缓存，之后改它不会换库。
   static String? libraryPathOverride;
 
-  FushidictsFfiBindings() {
-    _lib = _openNativeLib();
+  /// 打开库并解析全部核心符号；库加载不了、或缺核心符号（库比绑定旧，加载时 [kFushiDictsSpec] 的
+  /// `check` 就判掉了）都抛 [NativeLibraryUnavailableError]。
+  FushidictsFfiBindings() : this._of(_openNativeLib());
 
+  FushidictsFfiBindings._of(DynamicLibrary lib) {
+    _lib = lib;
+    _bindSymbols();
+  }
+
+  void _bindSymbols() {
     import_ = _lib
         .lookupFunction<
           FfiImportResult Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>),
@@ -611,17 +547,6 @@ class FushidictsFfiBindings {
           Void Function(Pointer<FfiKanjiResults>),
           _FreeKanjiResultsDart
         >('fushidicts_free_kanji_results');
-    lookupPopupJson = _lib
-        .lookupFunction<
-          Pointer<Utf8> Function(
-            Pointer<Void>,
-            Pointer<Utf8>,
-            Int32,
-            Int32,
-            Int32,
-          ),
-          _LookupPopupJsonDart
-        >('fushidicts_lookup_popup_json');
     freeString = _lib
         .lookupFunction<Void Function(Pointer<Utf8>), _FreeStringDart>(
           'fushidicts_free_string',
@@ -638,6 +563,7 @@ class FushidictsFfiBindings {
       'fushidicts_match_length',
     );
   }
+
   late final DynamicLibrary _lib;
 
   late final _ImportDart import_;
@@ -687,7 +613,6 @@ class FushidictsFfiBindings {
   late final _FreeMediaDart freeMedia;
   late final _QueryKanjiDart queryKanji;
   late final _FreeKanjiResultsDart freeKanjiResults;
-  late final _LookupPopupJsonDart lookupPopupJson;
   late final _FreeStringDart freeString;
   late final _TokenizeDart tokenize;
   late final _FreeTokenizeResultDart freeTokenizeResult;
@@ -815,5 +740,331 @@ typedef FreeBytesDart = void Function(Pointer<Uint8> p);
     freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
       'fushidicts_free_bytes',
     ),
+  );
+}
+
+// ── 词典翻阅（headwords，按需解析） ───────────────────────────────────
+//
+// 原生面见 native/fushidicts/fushidicts_include/fushidicts/headword_browser.hpp 与
+// fushidicts_ffi.cpp 的 `fushidicts_headword_*`（spec docs/specs/2026-12-10-mdx-browse-mode.md
+// §5.1）。全部整批返回，字符串 UTF-8、由对应的 free 释放。
+
+final class FfiHeadwordRow extends Struct {
+  external Pointer<Utf8> key;
+  external Pointer<Utf8> viaAlias;
+  @Uint32()
+  external int rank;
+  @Uint32()
+  external int canonicalRank;
+  @Int32()
+  external int recordCount;
+  @Int32()
+  external int flags;
+}
+
+final class FfiHeadwordRows extends Struct {
+  external Pointer<FfiHeadwordRow> rows;
+  @Int32()
+  external int count;
+}
+
+final class FfiHeadwordGroup extends Struct {
+  external Pointer<Utf8> dictName;
+  @Int32()
+  external int total;
+  @Int32()
+  external int totalCapped;
+  external Pointer<FfiHeadwordRow> rows;
+  @Int32()
+  external int count;
+}
+
+final class FfiHeadwordGroups extends Struct {
+  external Pointer<FfiHeadwordGroup> groups;
+  @Int32()
+  external int count;
+  @Int32()
+  external int cancelled;
+}
+
+final class FfiHeadwordSection extends Struct {
+  external Pointer<Utf8> bucket;
+  @Uint32()
+  external int startRank;
+  @Uint32()
+  external int count;
+}
+
+final class FfiHeadwordSections extends Struct {
+  external Pointer<FfiHeadwordSection> items;
+  @Int32()
+  external int count;
+}
+
+final class FfiHeadwordRecords extends Struct {
+  external Pointer<Pointer<Utf8>> glossaries;
+  @Int32()
+  external int count;
+}
+
+final class FfiSpecialKeyPage extends Struct {
+  external Pointer<Utf8> key;
+  @Uint32()
+  external int page;
+  @Uint32()
+  external int pageCount;
+  @Int32()
+  external int recordCount;
+}
+
+final class FfiSpecialKeyGroup extends Struct {
+  external Pointer<Utf8> name;
+  external Pointer<FfiSpecialKeyPage> pages;
+  @Int32()
+  external int count;
+}
+
+final class FfiSpecialKeyGroups extends Struct {
+  external Pointer<FfiSpecialKeyGroup> groups;
+  @Int32()
+  external int count;
+}
+
+typedef _HeadwordSearchNative =
+    FfiHeadwordGroups Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> query,
+      Int32 match,
+      Pointer<Pointer<Utf8>> dicts,
+      Int32 dictCount,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      Pointer<Int32> hiddenCounts,
+      Int32 rowsPerDict,
+      Int32 channel,
+      Int64 ticket,
+    );
+typedef HeadwordSearchDart =
+    FfiHeadwordGroups Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> query,
+      int match,
+      Pointer<Pointer<Utf8>> dicts,
+      int dictCount,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      Pointer<Int32> hiddenCounts,
+      int rowsPerDict,
+      int channel,
+      int ticket,
+    );
+typedef _HeadwordWindowNative =
+    FfiHeadwordRows Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Uint32 rank,
+      Uint32 before,
+      Uint32 after,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      Int32 hiddenCount,
+    );
+typedef HeadwordWindowDart =
+    FfiHeadwordRows Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      int rank,
+      int before,
+      int after,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      int hiddenCount,
+    );
+typedef _HeadwordLocateNative =
+    Int64 Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Pointer<Utf8> key,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      Int32 hiddenCount,
+    );
+typedef HeadwordLocateDart =
+    int Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Pointer<Utf8> key,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      int hiddenCount,
+    );
+typedef _HeadwordPerDictNative<R extends Struct> =
+    R Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      Int32 hiddenCount,
+    );
+typedef HeadwordPerDictDart<R extends Struct> =
+    R Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Pointer<Pointer<Utf8>> hiddenPrefixes,
+      int hiddenCount,
+    );
+typedef _HeadwordRecordsNative =
+    FfiHeadwordRecords Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Pointer<Utf8> key,
+    );
+typedef HeadwordRecordsDart =
+    FfiHeadwordRecords Function(
+      Pointer<Void> handle,
+      Pointer<Utf8> dict,
+      Pointer<Utf8> key,
+    );
+typedef _HeadwordStateNative =
+    Int32 Function(Pointer<Void> handle, Pointer<Utf8> dict);
+typedef HeadwordStateDart =
+    int Function(Pointer<Void> handle, Pointer<Utf8> dict);
+typedef _HeadwordDescriptionNative =
+    Pointer<Utf8> Function(Pointer<Void> handle, Pointer<Utf8> dict);
+typedef HeadwordDescriptionDart =
+    Pointer<Utf8> Function(Pointer<Void> handle, Pointer<Utf8> dict);
+typedef _FreeStructNative<S extends Struct> = Void Function(Pointer<S> r);
+typedef FreeStructDart<S extends Struct> = void Function(Pointer<S> r);
+
+/// `fushidicts_headword_*` 的一组绑定（翻阅读内容的那些，要查询句柄）。
+class FushidictsHeadwordBindings {
+  FushidictsHeadwordBindings._(DynamicLibrary lib)
+    : search = lib.lookupFunction<_HeadwordSearchNative, HeadwordSearchDart>(
+        'fushidicts_headword_search',
+      ),
+      freeGroups = lib
+          .lookupFunction<
+            _FreeStructNative<FfiHeadwordGroups>,
+            FreeStructDart<FfiHeadwordGroups>
+          >('fushidicts_free_headword_groups'),
+      window = lib.lookupFunction<_HeadwordWindowNative, HeadwordWindowDart>(
+        'fushidicts_headword_window',
+      ),
+      freeRows = lib
+          .lookupFunction<
+            _FreeStructNative<FfiHeadwordRows>,
+            FreeStructDart<FfiHeadwordRows>
+          >('fushidicts_free_headword_rows'),
+      locate = lib.lookupFunction<_HeadwordLocateNative, HeadwordLocateDart>(
+        'fushidicts_headword_locate',
+      ),
+      sections = lib
+          .lookupFunction<
+            _HeadwordPerDictNative<FfiHeadwordSections>,
+            HeadwordPerDictDart<FfiHeadwordSections>
+          >('fushidicts_headword_sections'),
+      freeSections = lib
+          .lookupFunction<
+            _FreeStructNative<FfiHeadwordSections>,
+            FreeStructDart<FfiHeadwordSections>
+          >('fushidicts_free_headword_sections'),
+      specialKeys = lib
+          .lookupFunction<
+            _HeadwordPerDictNative<FfiSpecialKeyGroups>,
+            HeadwordPerDictDart<FfiSpecialKeyGroups>
+          >('fushidicts_headword_special_keys'),
+      freeSpecialKeys = lib
+          .lookupFunction<
+            _FreeStructNative<FfiSpecialKeyGroups>,
+            FreeStructDart<FfiSpecialKeyGroups>
+          >('fushidicts_free_special_key_groups'),
+      records = lib.lookupFunction<_HeadwordRecordsNative, HeadwordRecordsDart>(
+        'fushidicts_headword_records',
+      ),
+      freeRecords = lib
+          .lookupFunction<
+            _FreeStructNative<FfiHeadwordRecords>,
+            FreeStructDart<FfiHeadwordRecords>
+          >('fushidicts_free_headword_records'),
+      state = lib.lookupFunction<_HeadwordStateNative, HeadwordStateDart>(
+        'fushidicts_headword_state',
+      ),
+      description = lib
+          .lookupFunction<_HeadwordDescriptionNative, HeadwordDescriptionDart>(
+            'fushidicts_headword_description',
+          ),
+      freeString = lib
+          .lookupFunction<Void Function(Pointer<Utf8>), _FreeStringDart>(
+            'fushidicts_free_string',
+          );
+
+  final HeadwordSearchDart search;
+  final FreeStructDart<FfiHeadwordGroups> freeGroups;
+  final HeadwordWindowDart window;
+  final FreeStructDart<FfiHeadwordRows> freeRows;
+  final HeadwordLocateDart locate;
+  final HeadwordPerDictDart<FfiHeadwordSections> sections;
+  final FreeStructDart<FfiHeadwordSections> freeSections;
+  final HeadwordPerDictDart<FfiSpecialKeyGroups> specialKeys;
+  final FreeStructDart<FfiSpecialKeyGroups> freeSpecialKeys;
+  final HeadwordRecordsDart records;
+  final FreeStructDart<FfiHeadwordRecords> freeRecords;
+  final HeadwordStateDart state;
+  final HeadwordDescriptionDart description;
+  final _FreeStringDart freeString;
+}
+
+const List<String> _kHeadwordSymbols = <String>[
+  'fushidicts_headword_search',
+  'fushidicts_free_headword_groups',
+  'fushidicts_headword_window',
+  'fushidicts_free_headword_rows',
+  'fushidicts_headword_locate',
+  'fushidicts_headword_sections',
+  'fushidicts_free_headword_sections',
+  'fushidicts_headword_special_keys',
+  'fushidicts_free_special_key_groups',
+  'fushidicts_headword_records',
+  'fushidicts_free_headword_records',
+  'fushidicts_headword_state',
+  'fushidicts_headword_description',
+];
+
+/// 翻阅读内容的绑定，**用到时才解析**（翻阅是独立功能，不在查词绑定构造时一起解析）。
+/// 原生库是硬依赖、随包发布，不存在「库比绑定旧」的降级态：缺任一导出直接抛
+/// [NativeLibraryUnavailableError]（点名缺的符号），句柄类型不可空。
+FushidictsHeadwordBindings lookupHeadwordBindings() {
+  final DynamicLibrary lib = _openNativeLib();
+  for (final String symbol in _kHeadwordSymbols) {
+    if (!lib.providesSymbol(symbol)) {
+      throw NativeLibraryUnavailableError(
+        kFushiDictsSpec.name,
+        '$symbol is not available in this build',
+      );
+    }
+  }
+  return FushidictsHeadwordBindings._(lib);
+}
+
+typedef _EnsureHeadwordIndexNative = Int32 Function(Pointer<Utf8> dir);
+typedef EnsureHeadwordIndexDart = int Function(Pointer<Utf8> dir);
+
+/// `fushidicts_ensure_headword_index`（已导入词典的 headwords.index 补建，不需要句柄），
+/// 用到时才解析（理由同 [lookupEnsureRedirectFlag]）。返回 1 已建 / 0 已是最新 / 2 不是
+/// 简单词典（不建）/ -1 读不了或写不了；整本扫描（大词典秒级），放后台 isolate。
+EnsureHeadwordIndexDart? lookupEnsureHeadwordIndex() {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_ensure_headword_index')) return null;
+  return lib
+      .lookupFunction<_EnsureHeadwordIndexNative, EnsureHeadwordIndexDart>(
+        'fushidicts_ensure_headword_index',
+      );
+}
+
+typedef _HeadwordCancelNative = Int64 Function(Int32 channel);
+typedef HeadwordCancelDart = int Function(int channel);
+
+/// `fushidicts_headword_cancel`（作废一个通道上此前发出的检索票据、返回下一张票据），
+/// 用到时才解析。进程全局、不需要句柄：发起检索的宿主 isolate 直接调它，才能作废引擎
+/// isolate 里**正在跑**的那次检索（引擎 isolate 串行执行命令，经它转发的取消只能排在
+/// 被取消的检索之后）。
+HeadwordCancelDart? lookupHeadwordCancel() {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_headword_cancel')) return null;
+  return lib.lookupFunction<_HeadwordCancelNative, HeadwordCancelDart>(
+    'fushidicts_headword_cancel',
   );
 }

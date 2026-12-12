@@ -76,7 +76,7 @@ class _CacheEntry {
 class FileContentHashCache {
   /// [store] / [locateStore] 二选一给缓存落盘位置（都不给 = 只在内存里，测试 /
   /// 不需要跨进程）。[locateStore] 用于落点要异步解析的场合（app 的平台缓存目录），
-  /// 第一次用到缓存时才解析一次。落点登记在 `HostSubsystemArea.contentHashCache`
+  /// 第一次用到缓存时才解析一次。落点登记在 `EngineStorageArea.contentHashCache`
   /// （app 的平台缓存根、无头服务端的 `<data_dir>/tmp`）：缓存是纯派生数据，不进数据根
   /// （不随备份、不随换数据位置搬走）。
   FileContentHashCache({

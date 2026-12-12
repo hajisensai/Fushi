@@ -1,11 +1,13 @@
 // BUG-5551（反馈 mvf7Wfz8Q-）：同一份 Anki 数据在两台设备各导入一次，一台读到了媒体、把引用改写成内容寻址名，
 // 一台没读到、保留原名 → 每条带媒体的笔记都成了「两台设备同时改了这个字段」。这类伪冲突自动消解；真冲突不动；
-// 另有「整批采用某一台设备的版本」。
+// 另有「整批采用某一台设备的版本」与「一台设备删除、另一台同时修改」的整批裁决（拍板 d6njR3G6zE；BUG-5881：已删笔记
+// 遗留的字段冲突不算待裁决，内核判据）。
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:fushi_core/fushi_core.dart' show SrsNoteCacheRow;
+import 'package:fushi_core/fushi_core.dart'
+    show SrsCardCacheRow, SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -17,6 +19,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
 import 'support/srs_fake_engine.dart';
+import 'support/srs_legacy_fixtures.dart';
 import 'support/srs_test_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-000000000001';
@@ -256,5 +259,172 @@ void main() {
         expect((await s.note(n))!.field(sentence), 'A の例文 [sound:$orig]');
       }
     }
+  });
+
+  // 拍板 d6njR3G6zE：「一台设备删除了这条笔记，另一台同时修改了它」整批保留（恢复，卡片与复习记录一并回来）/
+  // 整批以删除为准；排序字段为空的这类笔记标题退到笔记内容（冲突中心不再整列「—」）。
+  group('删除与并发修改', () {
+    /// 两台设备：A 制 [n] 条笔记并各复习一次，同步；两边离线各改一次例句（字段冲突），同步。
+    Future<(SrsDbStore, SrsDbStore, List<String>)> fieldConflicts(int n) async {
+      final SrsDbStore a = await device('a');
+      final SrsDbStore b = await device('b');
+      final List<String> notes = <String>[
+        for (int i = 0; i < n; i++)
+          await a.createNote(
+            noteTypeId: a.lapisNoteTypeId,
+            fieldsById: lapis('語$i'),
+          ),
+      ];
+      for (final String id in notes) {
+        await a.answer((await a.cardsOfNote(id)).first.id, 3);
+      }
+      await syncAll(<SrsDbStore>[a, b]);
+      t += 1000;
+      for (final String id in notes) {
+        await a.updateNote(id, fieldsById: <String, String>{sentence: 'A$id'});
+        await b.updateNote(id, fieldsById: <String, String>{sentence: 'B$id'});
+      }
+      await syncAll(<SrsDbStore>[a, b]);
+      t += 1000;
+      return (a, b, notes);
+    }
+
+    test('BUG-5881：带字段冲突的笔记被看过两边修改的设备删掉，不再待裁决；恢复后字段冲突照旧', () async {
+      final (SrsDbStore a, SrsDbStore b, List<String> notes) =
+          await fieldConflicts(2);
+      expect(
+        (await b.notesPendingDecision()).map((SrsNoteCacheRow r) => r.id),
+        unorderedEquals(notes),
+        reason: '前提：字段冲突待裁决',
+      );
+      for (final String id in notes) {
+        await b.deleteNote(id);
+      }
+      expect(await b.notesPendingDecision(), isEmpty, reason: '删除就是最后的决定');
+      expect(
+        await srsResolveNoteDeleteConflicts(b, notes, delete: true),
+        0,
+        reason: '没有要裁决的删除',
+      );
+      // 同步之后照旧（A 还没信任 B，B 的删除在 A 上不执行，与本条无关）。
+      await syncAll(<SrsDbStore>[a, b]);
+      expect(await b.notesPendingDecision(), isEmpty);
+      for (final String id in notes) {
+        expect((await b.note(id))!.deletedAt, isNotNull);
+        await b.restoreNote(id);
+      }
+      final List<SrsNoteCacheRow> back = await b.notesPendingDecision();
+      expect(back.map((SrsNoteCacheRow r) => r.id), unorderedEquals(notes));
+      expect(back.where(srsIsNoteDeleteConflict), isEmpty);
+      for (final String id in notes) {
+        expect(
+          (await b.note(id))!.edits[key]!.conflicted,
+          isTrue,
+          reason: '字段冲突没被落定，恢复后仍等用户决定',
+        );
+      }
+    });
+
+    /// 真正的「一台设备删除了这条笔记，另一台设备同时修改了它」：新代把与修改并发的删除扣住（冲突中心另一节），
+    /// 「已删 + 待裁决」只剩带旧戳的记录（v2 同步之前的事件，迁移 / 旧备份读入进来的不参与扣住）。A 制 [n] 条笔记并
+    /// 各复习一次，导出成 v1 事件，再加两台旧设备各一条互不相见的修改：一台改例句、一台删除；读进一台新设备 B。
+    /// [blankSort] = 排序字段（Expression）为空。
+    Future<(SrsDbStore, List<String>)> deletedWhileEdited(
+      int n, {
+      bool blankSort = false,
+    }) async {
+      final SrsDbStore a = await device('a');
+      final List<String> notes = <String>[
+        for (int i = 0; i < n; i++)
+          await a.createNote(
+            noteTypeId: a.lapisNoteTypeId,
+            fieldsById: lapis(blankSort ? '' : '語$i'),
+          ),
+      ];
+      for (final String id in notes) {
+        await a.answer((await a.cardsOfNote(id)).first.id, 3);
+      }
+      final File jsonl = File('${tmp.path}/legacy_events.jsonl');
+      await srsWriteLegacyConcurrentEvents(
+        a.core,
+        kProfile,
+        jsonl,
+        <String, List<(SrsEntityKind, String, String, Object?)>>{
+          'legacy-edit': <(SrsEntityKind, String, String, Object?)>[
+            for (final String id in notes)
+              (SrsEntityKind.note, id, key, 'A$id'),
+          ],
+          'legacy-delete': <(SrsEntityKind, String, String, Object?)>[
+            for (final String id in notes)
+              (SrsEntityKind.note, id, SrsFieldKeys.deleted, t),
+          ],
+        },
+        nowMs: t,
+      );
+      final SrsDbStore b = await device('b');
+      final Directory scratch = Directory('${tmp.path}/scratch')
+        ..createSync(recursive: true);
+      await b.sync2LegacyEventsImport(
+        path: jsonl.path,
+        scratch: scratch.path,
+        backupProfile: kProfile,
+        confirmed: true,
+      );
+      final List<SrsNoteCacheRow> pending = await b.notesPendingDecision();
+      expect(pending.map((SrsNoteCacheRow r) => r.id).toSet(), notes.toSet());
+      expect(pending.every(srsIsNoteDeleteConflict), isTrue, reason: '前提');
+      return (b, notes);
+    }
+
+    test('全部保留：恢复笔记，卡片重新可见、复习记录还在，不再待裁决', () async {
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(3);
+      expect(await srsResolveNoteDeleteConflicts(b, notes, delete: false), 3);
+      expect(await b.notesPendingDecision(), isEmpty);
+      for (final String id in notes) {
+        final SrsNoteView note = (await b.note(id))!;
+        expect(note.deletedAt, isNull);
+        expect(note.field(sentence), 'A$id');
+        final SrsCardCacheRow card = (await b.cardsOfNote(id)).first;
+        expect(card.hidden, isFalse);
+        expect(card.reps, 1, reason: '复习记录随笔记回来');
+      }
+      expect(
+        await srsResolveNoteDeleteConflicts(b, notes, delete: false),
+        0,
+        reason: '已处理的不再写（列表过时也不重复处理）',
+      );
+    });
+
+    test('全部以删除为准：仍删除，不再待裁决（同一毫秒、同值的删除也落库）', () async {
+      // 时钟不动：新写的删除与旧设备那条同值——它是裁决，不是空写（内核 `write_is_noop`）。
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(2);
+      expect(await srsResolveNoteDeleteConflicts(b, notes, delete: true), 2);
+      expect(await b.notesPendingDecision(), isEmpty);
+      for (final String id in notes) {
+        expect((await b.note(id))!.deletedAt, isNotNull);
+        expect(
+          (await b.cardsOfNote(id)).every((SrsCardCacheRow c) => c.hidden),
+          isTrue,
+        );
+      }
+    });
+
+    test('排序字段为空：人读名退到笔记内容，不是空', () async {
+      final (SrsDbStore b, List<String> notes) = await deletedWhileEdited(
+        2,
+        blankSort: true,
+      );
+      final List<SrsNoteCacheRow> pending = await b.notesPendingDecision();
+      expect(pending.map((SrsNoteCacheRow r) => r.sortField), everyElement(''));
+      final ({Map<String, String> cards, Map<String, String> notes}) labels =
+          await b.sortLabelsOf(
+            noteIds: notes,
+            cardIds: <String>[(await b.cardsOfNote(notes.first)).first.id],
+          );
+      for (final String id in notes) {
+        expect(labels.notes[id], 'A$id');
+      }
+      expect(labels.cards.values.single, labels.notes[notes.first]);
+    });
   });
 }

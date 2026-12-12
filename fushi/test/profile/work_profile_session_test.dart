@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -15,6 +16,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
+import '../helpers/combo_fixtures.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -47,6 +49,7 @@ void main() {
     );
     defaultId = loaded.activeProfileId;
     boundId = await repo.createProfile('bound');
+    await freezeLiveIntoCombo(repo, boundId);
     await repo.setBookProfile('book-bound', boundId);
 
     // 全局（激活配置的 live 偏好）。
@@ -228,7 +231,7 @@ void main() {
   });
 
   // 审查 blocker：替对端 / 浏览器扩展 / Yomitan API 查词（[FushiRemoteLookupService]）
-  // 不带 language 的旧请求曾经走公开的 AppModel.searchDictionary，把本机作品会话的
+  // 不带 language 的旧请求曾经走公开的 DictionaryLookupService.lookup，把本机作品会话的
   // 绑定配置词典漏给了对端；带 language 的同类请求却按全局词典——同一个对端两套词典。
   test('本机作品会话只影响本机查词；替对端查词（带不带 language）都按全局词典', () async {
     final PreferencesRepository prefsRepo = PreferencesRepository(db);
@@ -271,15 +274,14 @@ void main() {
     dictRepo.cacheSearchResult(globalKey, resultOf('global'));
     dictRepo.cacheSearchResult('$namespace$globalKey', resultOf('bound'));
 
-    final DictionarySearchResult local = await app.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
-      overrideMaximumTerms: maxTerms,
+    final DictionarySearchResult local = await app.dictionaryLookup.lookup(
+      LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
     expect(local.entries.single.meaning, 'bound', reason: '本机查词按作品会话的词典');
 
-    final FushiRemoteLookupService remote = app.createRemoteLookupService();
+    final FushiRemoteLookupService remote = app.syncHost
+        .createRemoteLookupService();
     final DictionarySearchResult? legacy = await remote.searchDictionary(
       term: term,
       wildcards: false,
@@ -290,21 +292,18 @@ void main() {
       'global',
       reason: '不带 language 的对端 / 扩展 / Yomitan API 请求不得拿到本机作品会话的词典',
     );
-    final DictionarySearchResult? withLanguage =
-        await (remote as FushiRemoteLanguageLookupService)
-            .searchDictionaryInLanguage(
-              term: term,
-              wildcards: false,
-              maximumTerms: maxTerms,
-              language: JapaneseLanguage.instance.languageCode,
-            );
+    final DictionarySearchResult? withLanguage = (await remote.lookup(
+      LookupQuery(
+        rawTerm: term,
+        maxTerms: maxTerms,
+        language: JapaneseLanguage.instance.languageCode,
+      ),
+    )).result;
     expect(withLanguage?.entries.single.meaning, 'global');
 
     vm.leaveWorkSession(reader);
-    final DictionarySearchResult afterLeave = await app.searchDictionary(
-      searchTerm: term,
-      searchWithWildcards: false,
-      overrideMaximumTerms: maxTerms,
+    final DictionarySearchResult afterLeave = await app.dictionaryLookup.lookup(
+      LookupQuery(rawTerm: term, maxTerms: maxTerms),
       allowRemoteLookup: false,
     );
     expect(afterLeave.entries.single.meaning, 'global', reason: '离开作品后回到全局');
@@ -328,21 +327,27 @@ void main() {
     final String appModel = File(
       'lib/src/models/app_model.dart',
     ).readAsStringSync();
+    final String lookupService = File(
+      'lib/src/models/dictionary_lookup_service.dart',
+    ).readAsStringSync();
     expect(
       'profileView: WorkProfileScope.instance.lookupView'
-          .allMatches(appModel)
+          .allMatches(lookupService + appModel)
           .length,
-      3,
+      1,
       reason:
-          'searchDictionary / searchDictionaryWithRuby / searchDictionaryForUser'
-          '（控制通道替本机用户查词）都要按作品会话的词典查',
+          '本机用户查词只有 DictionaryLookupService.lookup 一个入口（查词页 / 弹窗 / '
+          '控制通道都经它），它按作品会话的词典查',
     );
-    final int remoteStart = appModel.indexOf(
-      'class _AppModelRemoteLookupService',
-    );
-    expect(remoteStart, greaterThan(0));
+    final String remote = File(
+      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+    ).readAsStringSync();
+    final int remoteStart = remote.indexOf('class _HostRemoteLookupService');
+    expect(remoteStart, greaterThanOrEqualTo(0));
     expect(
-      appModel.substring(remoteStart).contains('_appModel.searchDictionary('),
+      RegExp(
+        r'dictionaryLookup\s*\.\s*lookup\(',
+      ).hasMatch(remote.substring(remoteStart)),
       isFalse,
       reason: '替对端查词不得经本机查词入口（会叠上本机作品会话）',
     );

@@ -25,6 +25,11 @@ public class WebResourceResponseExt {
   private Map<String, String> headers;
   @Nullable
   private byte[] data;
+  /** Fushi patch (BUG-5671): body streamed from this file instead of {@link #data}. */
+  @Nullable
+  private String bodyFile;
+  /** Fushi patch (BUG-5671): {@link #bodyFile} is a one-shot spill file, delete after open. */
+  private boolean deleteBodyFile;
 
   public WebResourceResponseExt(@Nullable String contentType, @Nullable String contentEncoding, @Nullable Integer statusCode,
                                 @Nullable String reasonPhrase, @Nullable Map<String, String> headers, @Nullable byte[] data) {
@@ -65,7 +70,14 @@ public class WebResourceResponseExt {
     String reasonPhrase = (String) map.get("reasonPhrase");
     Map<String, String> headers = (Map<String, String>) map.get("headers");
     byte[] data = (byte[]) map.get("data");
-    return new WebResourceResponseExt(contentType, contentEncoding, statusCode, reasonPhrase, headers, data);
+    WebResourceResponseExt response = new WebResourceResponseExt(contentType, contentEncoding, statusCode, reasonPhrase, headers, data);
+    // Fushi patch (BUG-5671): see FushiResponseBody.
+    Object bodyFile = map.get("fushiBodyFile");
+    if (bodyFile instanceof String) {
+      response.bodyFile = (String) bodyFile;
+      response.deleteBodyFile = Boolean.TRUE.equals(map.get("fushiBodyFileDelete"));
+    }
+    return response;
   }
 
   public Map<String, Object> toMap() {
@@ -122,6 +134,15 @@ public class WebResourceResponseExt {
 
   public void setHeaders(@Nullable Map<String, String> headers) {
     this.headers = headers;
+  }
+
+  @Nullable
+  public String getBodyFile() {
+    return bodyFile;
+  }
+
+  public boolean isDeleteBodyFile() {
+    return deleteBodyFile;
   }
 
   @Nullable

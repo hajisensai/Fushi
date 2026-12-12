@@ -22,6 +22,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/test_platform_services.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -41,7 +46,7 @@ void main() {
       ..wireDatabaseForTesting(db)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: storeDir);
     // 从空记录表开始（不走旧偏好迁移）。
-    await appModel.setStudyGoals(const <StudyGoal>[]);
+    await appModel.prefsRepo.setStudyGoals(const <StudyGoal>[]);
   });
 
   tearDown(() async {
@@ -54,7 +59,7 @@ void main() {
         candidateLanguages: const <String>['ja', 'ko', 'en'],
         daily: const <StatFact>[],
         mediaLanguages: const <String, String>{},
-        window: StatWindow(DateTime(2026, 10, 23)),
+        window: StatWindow(DateTime(2026, 10, 23), _kCal),
       );
 
   StudyGoalSheetResult? lastResult;
@@ -131,7 +136,7 @@ void main() {
     await tapKey(tester, 'study-goal-save');
 
     expect(lastResult, StudyGoalSheetResult.saved);
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.metric, StudyGoalId.chars);
     expect(saved.period, StudyGoalPeriod.monthly);
     expect(saved.language, 'ja');
@@ -155,7 +160,7 @@ void main() {
       target: 5000,
       language: 'ja',
     );
-    await appModel.setStudyGoals(<StudyGoal>[a, b]);
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[a, b]);
     await open(tester, goal: b);
     expect(targetText(tester), '5000');
     await tapKey(tester, 'study-goal-period-weekly');
@@ -164,8 +169,11 @@ void main() {
     await tapKey(tester, 'study-goal-save');
 
     expect(lastResult, StudyGoalSheetResult.saved);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>['a', 'b']);
-    final StudyGoal edited = appModel.studyGoals[1];
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
+      'a',
+      'b',
+    ]);
+    final StudyGoal edited = appModel.prefsRepo.studyGoals[1];
     expect(edited.period, StudyGoalPeriod.weekly);
     expect(edited.target, 35000);
     expect(edited.language, 'ja');
@@ -184,11 +192,13 @@ void main() {
       period: StudyGoalPeriod.daily,
       target: 100,
     );
-    await appModel.setStudyGoals(<StudyGoal>[a, b]);
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[a, b]);
     await open(tester, goal: a);
     await tapKey(tester, 'study-goal-delete');
     expect(lastResult, StudyGoalSheetResult.deleted);
-    expect(appModel.studyGoals.map((StudyGoal g) => g.id), <String>['b']);
+    expect(appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.id), <String>[
+      'b',
+    ]);
   });
 
   testWidgets('reviews / mined hide the language block', (
@@ -202,7 +212,7 @@ void main() {
     await tapKey(tester, 'study-goal-metric-mined');
     expect(byKey('study-goal-language'), findsNothing);
     await tapKey(tester, 'study-goal-save');
-    final StudyGoal saved = appModel.studyGoals.single;
+    final StudyGoal saved = appModel.prefsRepo.studyGoals.single;
     expect(saved.metric, StudyGoalId.mined);
     expect(saved.language, isNull, reason: 'mined goals are never scoped');
   });
@@ -222,7 +232,7 @@ void main() {
   testWidgets('a fixed unit overrides the language default', (
     WidgetTester tester,
   ) async {
-    await appModel.setReadingGoalTextUnit(StudyGoalUnitChoice.chars);
+    await appModel.prefsRepo.setReadingGoalTextUnit(StudyGoalUnitChoice.chars);
     await open(tester, language: 'en');
     expect(presetValues(tester), <int>[3000, 5000, 10000, 20000]);
   });
@@ -239,7 +249,7 @@ void main() {
     await tester.enterText(targetField(), '3000');
     await tester.pumpAndSettle();
     await tapKey(tester, 'study-goal-save');
-    expect(appModel.studyGoals.single.language, 'zh');
+    expect(appModel.prefsRepo.studyGoals.single.language, 'zh');
 
     // 只算繁体：存成 zh-Hant（带 scriptExact 标记），读回来仍是只算繁体。
     await open(tester, language: 'zh');
@@ -247,10 +257,10 @@ void main() {
     await tester.enterText(targetField(), '4000');
     await tester.pumpAndSettle();
     await tapKey(tester, 'study-goal-save');
-    expect(appModel.studyGoals.map((StudyGoal g) => g.language), <String?>[
-      'zh',
-      'zh-Hant',
-    ]);
+    expect(
+      appModel.prefsRepo.studyGoals.map((StudyGoal g) => g.language),
+      <String?>['zh', 'zh-Hant'],
+    );
     // 日语没有文字之分：没有那一排。
     await open(tester, language: 'ja');
     expect(byKey('study-goal-script'), findsNothing);

@@ -6,9 +6,9 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:path/path.dart' as p;
 
 /// 状态文件名（默认还原点目录下）。
@@ -484,7 +484,7 @@ void writeAutoBackupStatus(String dbDirectory, AutoBackupStatus status) {
 Future<String> computeAutoBackupFingerprint({
   required List<String> files,
   required String contentSignature,
-}) => Isolate.run<String>(() {
+}) => runIsolateWithRoots<String>(() {
   final StringBuffer out = StringBuffer(contentSignature);
   for (final String path in files) {
     final FileStat st = FileStat.statSync(path);

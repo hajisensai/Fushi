@@ -89,7 +89,7 @@ void main() {
           .insert(
             MusicTracksCompanion.insert(
               trackUid: 'c',
-              path: '/m/c.flac',
+              path: rootRegistry.toStored('/m/c.flac'),
               title: 'c',
               fileMtimeAt: 1,
               fileSize: 1,
@@ -118,7 +118,9 @@ void main() {
         musicCoverSourceOf(
           track: self,
           album: album.copyWith(
-            coverPath: const Value<String?>('/m/cover.jpg'),
+            coverPath: Value<StoredPath?>(
+              rootRegistry.toStoredNullable('/m/cover.jpg'),
+            ),
           ),
         ),
         (coverPath: '/m/cover.jpg', embeddedFromPath: '/m/self.flac'),
@@ -129,7 +131,9 @@ void main() {
       ));
       expect(
         musicCoverSourceOf(
-          album: album.copyWith(coverPath: const Value<String?>('')),
+          album: album.copyWith(
+            coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable('')),
+          ),
         ),
         (coverPath: null, embeddedFromPath: null),
       );
@@ -146,7 +150,7 @@ void main() {
         .insert(
           MusicTracksCompanion.insert(
             trackUid: 't',
-            path: audio,
+            path: rootRegistry.toStored(audio),
             title: 'Song',
             fileMtimeAt: 1,
             fileSize: 1,
@@ -178,7 +182,7 @@ Future<MusicTrackRow> _self(FushiDatabase db) async {
       .insert(
         MusicTracksCompanion.insert(
           trackUid: 'self',
-          path: '/m/self.flac',
+          path: rootRegistry.toStored('/m/self.flac'),
           title: 'self',
           fileMtimeAt: 1,
           fileSize: 1,

@@ -1,8 +1,11 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// BUG-1432：把「`LogicalKeyboardKey.process` 在 Fushi 出包的 5 个平台上产不出来」
@@ -10,7 +13,7 @@ import '../helpers/source_guard.dart';
 ///
 /// 为什么需要它：仓库里 BUG-430 / BUG-853 / BUG-936 建立了一整套「IME 激活时引擎把
 /// `logicalKey` 改写成 [LogicalKeyboardKey.process]，故按 `physicalKey` 回退」的兼容层
-/// （`shortcut_registry.dart` 的 resolveKeyboard 回退分支、`reader_space_override.dart`
+/// （`shortcut_registry.dart` 的 resolve 回退分支、`reader_space_override.dart`
 /// 的两个 override、`caret.part.dart` / `home_page.dart` / `global_navigation.dart` 的
 /// 四处 `physicalKey:` 透传）。该前提**只对 Flutter Web 成立**：`process` 是 DOM
 /// `KeyboardEvent.key === 'Process'` 的产物，只在 [kWebToLogicalKey] 里有条目。
@@ -91,12 +94,8 @@ void main() {
 
   test('lib/ 不再以 LogicalKeyboardKey.process 作判据（死代码不得回流）', () {
     final List<String> offenders = <String>[];
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      if (entity.path.endsWith('.g.dart')) continue;
-      final String code = maskCommentsAndStrings(entity.readAsStringSync());
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String code = entity.maskedCode;
       if (code.contains('LogicalKeyboardKey.process')) {
         offenders.add(entity.path);
       }

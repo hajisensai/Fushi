@@ -16,7 +16,7 @@
 #   1. Android versionCode = versionCodeBase + 100 * seq + abiOffset
 #      （fushi/android/app/build.gradle）→ 比已装的小，系统安装器拒装；
 #   2. app 内更新器按 releaseSequence 做全序比较
-#      （fushi/lib/src/utils/misc/update_checker_release.dart）→ 判远端
+#      （packages/fushi_engine/lib/updates/release_model.dart）→ 判远端
 #      「不比本机新」，永远提示已是最新，用户再也收不到任何更新；
 #   3. tool/merge_update_manifest.py 的单调守卫「Never downgrades the
 #      advertised top-level release」→ 新包压根写不进清单。

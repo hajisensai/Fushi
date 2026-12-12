@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 import '../helpers/source_guard.dart';
 
@@ -65,9 +66,7 @@ void main() {
 
   TextSelectionToolbarAnchors menuAnchors(WidgetTester tester) {
     return tester
-        .widget<AdaptiveTextSelectionToolbar>(
-          find.byType(AdaptiveTextSelectionToolbar),
-        )
+        .widget<FushiTextContextMenu>(find.byType(FushiTextContextMenu))
         .anchors;
   }
 
@@ -121,7 +120,7 @@ void main() {
       final Offset clickPos = tester.getCenter(find.text('log-line-5'));
       await rightClickAt(tester, clickPos);
       expect(
-        find.byType(AdaptiveTextSelectionToolbar),
+        find.byType(FushiTextContextMenu),
         findsOneWidget,
         reason: '右键选区内应弹出上下文菜单',
       );
@@ -147,7 +146,7 @@ void main() {
         reason: '菜单重建不得抛异常（TODO-1380 事故路径）',
       );
       expect(
-        find.byType(AdaptiveTextSelectionToolbar),
+        find.byType(FushiTextContextMenu),
         findsOneWidget,
         reason: '选区仍在时重建后菜单应保持打开',
       );
@@ -162,14 +161,14 @@ void main() {
       // 重建后的菜单必须仍可用：点「复制全部」→ 真写穿剪贴板（全量）且菜单关闭。
       await tester.tap(
         find.descendant(
-          of: find.byType(AdaptiveTextSelectionToolbar),
+          of: find.byType(FushiTextContextMenu),
           matching: find.text(t.log_copy_all),
         ),
       );
       await tester.pumpAndSettle();
       expect(copied, equals(log), reason: '菜单「复制全部」应复制整段日志');
       expect(
-        find.byType(AdaptiveTextSelectionToolbar),
+        find.byType(FushiTextContextMenu),
         findsNothing,
         reason: '点完菜单项菜单应关闭',
       );
@@ -199,7 +198,7 @@ void main() {
       region.selectAll();
       await tester.pump();
       await rightClickAt(tester, tester.getCenter(find.text('log-line-5')));
-      expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+      expect(find.byType(FushiTextContextMenu), findsOneWidget);
 
       // 大幅滚动把整段选区行全部回收：选区索引清成 -1 → 几何整体 none →
       // 框架 dispose SelectionOverlay 顺带收走菜单。全程不得抛异常。
@@ -210,7 +209,7 @@ void main() {
 
       expect(tester.takeException(), isNull, reason: '选区整体消亡时菜单应被框架优雅收走而非崩溃');
       expect(
-        find.byType(AdaptiveTextSelectionToolbar),
+        find.byType(FushiTextContextMenu),
         findsNothing,
         reason: '选区没了菜单应随之关闭',
       );
@@ -239,7 +238,7 @@ void main() {
 
       final Offset clickPos = tester.getCenter(find.text('log-line-3'));
       await rightClickAt(tester, clickPos);
-      expect(find.byType(AdaptiveTextSelectionToolbar), findsOneWidget);
+      expect(find.byType(FushiTextContextMenu), findsOneWidget);
 
       // 菜单挂着时日志持续追加（真实事故场景：错误/调试日志流不断进新行）。
       // 用户正在选中复制日志，新行进来不得崩溃、不得把菜单打断或挪走。
@@ -258,7 +257,7 @@ void main() {
         );
       }
       expect(
-        find.byType(AdaptiveTextSelectionToolbar),
+        find.byType(FushiTextContextMenu),
         findsOneWidget,
         reason: '日志流追加期间菜单应保持打开（不许用「内容一变就关菜单」绕过）',
       );

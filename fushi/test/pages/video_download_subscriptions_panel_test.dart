@@ -358,7 +358,7 @@ void main() {
     );
   });
 
-  testWidgets('B3：编辑入口回调、逐集视图展开、legacy 行显式处理', (WidgetTester tester) async {
+  testWidgets('B3：编辑入口回调、逐集视图展开、写坏的整理策略给本地化原因', (WidgetTester tester) async {
     final List<String> actions = <String>[];
     final VideoDownloadSubscriptionRow normal = _subscription();
     final VideoDownloadSubscriptionRow legacy = VideoDownloadSubscriptionRow(
@@ -392,7 +392,8 @@ void main() {
       lastCheckedAt: null,
       lastMatchedAt: null,
       fulfilledAt: null,
-      lastError: 'Legacy organization subscriptions require ...',
+      lastError:
+          VideoDownloadSubscriptionConfigIssue.legacyOrganization.message,
       createdAt: 0,
       updatedAt: 0,
     );
@@ -448,22 +449,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // legacy：徽章 + 提示语可见，编辑/立即检查入口都不给。
-    expect(find.text(t.subscription_legacy_badge), findsOneWidget);
-    expect(find.text(t.subscription_legacy_hint), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey<String>('video-subscription-edit-legacy-1')),
-      findsNothing,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('video-subscription-check-legacy-1')),
-      findsNothing,
-      reason: '新调度器对 legacy 恒报配置错误，检查按钮只会制造红字',
-    );
+    // 旧版订阅已由宿主步骤 n1/legacy_plans_final 全部并入 library 形态，不再有专门的
+    // legacy 展示；还报 legacyOrganization 的行按「写坏了」给本地化原因，不摆英文原文。
+    expect(find.text(t.download_subscription_error_corrupted), findsOneWidget);
     expect(
       find.textContaining('Legacy organization subscriptions'),
       findsNothing,
-      reason: 'legacy 用提示语替代原始英文错误串',
     );
 
     // 编辑回调。

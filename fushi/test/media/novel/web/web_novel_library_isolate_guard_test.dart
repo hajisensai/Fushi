@@ -29,6 +29,6 @@ void main() {
       3,
       reason: 'save 的并进已有书 / 新建书与 ensureTrailingPlaceholder 各一处',
     );
-    expect(src, contains('Isolate.run<Uint8List>('));
+    expect(src, contains('runIsolateWithRoots<Uint8List>('));
   });
 }

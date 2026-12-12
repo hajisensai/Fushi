@@ -62,20 +62,18 @@ class OverlayAutoRead {
     if (result.entries.isEmpty) {
       return;
     }
-    final DictionaryEntry entry = result.entries.first;
-    final String expression = entry.word;
-    final String reading = entry.reading;
-    if (expression.isEmpty) {
+    // 整个词条上下文（BUG-5946）：命中原文与词典名决定 TTS 兜底念什么、用什么语言念。
+    final WordAudioRequest request = WordAudioRequest.fromEntry(
+      result.entries.first,
+    );
+    if (request.expression.isEmpty) {
       return;
     }
-    // 查词命中原文（反馈 WJFhjUGaTn）：词头带替换写法时 TTS 兜底念它。
-    final String matched = lookupEntryMatchedText(entry);
     unawaited(
       LookupAutoReadCoordinator.instance.runAutomatic(
-        expression: expression,
-        reading: reading,
-        play: () =>
-            _playWordAudio(model, expression, reading, matched: matched),
+        expression: request.expression,
+        reading: request.reading,
+        play: () => _playWordAudio(model, request),
       ),
     );
   }
@@ -83,18 +81,8 @@ class OverlayAutoRead {
   /// 与 in-app _playAutoReadWord 同构：解析一次 ref，WebView 快路径优先、Dart
   /// 播放器兜底（autoReadWordUnified 单一真相）。返回是否真的出声，供协调器在
   /// 静默失败时释放 800ms 去重窗（BUG-1127）。
-  Future<bool> _playWordAudio(
-    AppModel model,
-    String expression,
-    String reading, {
-    String matched = '',
-  }) => autoReadWordUnified(
-    model,
-    expression,
-    reading,
-    playInWebView: playWordAudioUrl,
-    matched: matched,
-  );
+  Future<bool> _playWordAudio(AppModel model, WordAudioRequest request) =>
+      autoReadWordUnified(model, request, playInWebView: playWordAudioUrl);
 
   /// BUG-1127 — 在表面常驻 ROOT iframe 的 popup.js realm 里播放已解析的 URL，
   /// 回报 `audio.play()` 的真实结果（token + Completer + 5s 超时，镜像 in-app

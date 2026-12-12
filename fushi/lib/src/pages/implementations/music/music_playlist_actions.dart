@@ -210,12 +210,11 @@ Future<String?> musicImportPlaylistFile({
       String playlistUid,
       int matched,
     })
-    r = await importMusicPlaylistFile(
+    r = await importMusicPlaylistFileManually(
       db,
       path: path,
       file: file,
       now: _now(),
-      forceNewCopy: true,
     );
     final String name = musicPlaylistFileTitle(path, file);
     switch (r.outcome) {
@@ -242,7 +241,10 @@ Future<String?> musicImportPlaylistFile({
         );
         return null;
     }
-  } on Object catch (e) {
+  } on Exception catch (e) {
+    // 读文件（FileSystemException）、解析（MusicScanWireError / FormatException）、入库
+    // （数据库异常）的失败给提示。`fushi_music` 是硬依赖，加载失败
+    // （NativeLibraryUnavailableError，是 Error）不在这里换成提示。
     FushiToast.show(
       msg: musicPlaylistErrorText(e),
       severity: ToastSeverity.error,

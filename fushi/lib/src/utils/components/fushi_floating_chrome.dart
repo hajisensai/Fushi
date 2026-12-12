@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerPhase;
@@ -60,7 +61,7 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
 // - [FushiFloatingActionsPill]：把页头登记进 [FushiShellActionsSlot] 的动作画成
 //   悬浮动作组；动作集合变了（如进入多选）按 M3E 上下文切换做形变交叉切换。
 //
-// 墨水屏与系统「减弱动态效果」下不做任何位移 / 形变（[fushiExpressiveMotionEnabled]），
+// 墨水屏与系统「减弱动态效果」下不做任何位移 / 形变（[fushiMotionEnabled]），
 // 显隐直接切换。
 //
 // Apple 设计系统（[isGlassDesign]）：显隐 / 换组改走 `context.fushiMotion` 的 Apple
@@ -375,10 +376,11 @@ bool fushiRevealBelowFloatingChrome(
     position.minScrollExtent,
     position.maxScrollExtent,
   );
-  if (duration == Duration.zero) {
+  final Duration gated = fushiMotionDuration(target, duration);
+  if (gated == Duration.zero) {
     position.jumpTo(to);
   } else {
-    position.animateTo(to, duration: duration, curve: FushiMotion.standard);
+    position.animateTo(to, duration: gated, curve: FushiMotion.standard);
   }
   return true;
 }
@@ -594,7 +596,9 @@ class FushiFloatingChromeOverlay extends StatefulWidget {
 }
 
 class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
-    with TickerProviderStateMixin {
+    with
+        TickerProviderStateMixin,
+        StateResourceScope<FushiFloatingChromeOverlay> {
   /// 工具区的实测高度（展开态的版面高度；收起不改它）。
   double _chromeHeight = 0;
 
@@ -670,7 +674,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
 
   /// 把「本层要不要实底」报给最外层；构建期不能改外层的通知值，推到帧末。
   void _reportOpaque() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       _root._setOpaqueLayer(
         this,
@@ -775,7 +779,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
         initial: controller.visible ? 1 : 0,
         spring: fushiChromeRevealSpring(context, fushiExpressiveDefaultSpatial),
       );
-      created.animation.addListener(_syncVisibleBottom);
+      listenTo(created.animation, _syncVisibleBottom);
       _shown = created;
       _fade = FushiSpring(
         vsync: this,
@@ -783,7 +787,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
         spring: fushiChromeRevealFadeSpring(context),
       );
     } else {
-      final bool animate = fushiExpressiveMotionEnabled(context);
+      final bool animate = fushiMotionEnabled(context);
       spring.animateTo(controller.visible ? 1 : 0, animate: animate);
       _fade?.animateTo(controller.visible ? 1 : 0, animate: animate);
     }
@@ -791,7 +795,8 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
 
   @override
   void dispose() {
-    _shown?.animation.removeListener(_syncVisibleBottom);
+    // 先摘掉弹簧上的监听，再释放弹簧。
+    releaseResources();
     _shown?.dispose();
     _fade?.dispose();
     _visibleBottom.dispose();
@@ -978,7 +983,7 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
                 ? 0
                 : fushiMastheadProgressOf(
                     compact: geometry.compact,
-                    motionEnabled: fushiExpressiveMotionEnabled(context),
+                    motionEnabled: fushiMotionEnabled(context),
                     offset: controller.mastheadScrollOffset.value,
                   );
             final double panelProgress = appleBar
@@ -1404,7 +1409,7 @@ class _FushiSpringRevealState extends State<FushiSpringReveal>
   void didUpdateWidget(covariant FushiSpringReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.visible != widget.visible) {
-      final bool animate = fushiExpressiveMotionEnabled(context);
+      final bool animate = fushiMotionEnabled(context);
       _spring.animateTo(widget.visible ? 1 : 0, animate: animate);
       _fade.animateTo(widget.visible ? 1 : 0, animate: animate);
     }
@@ -1545,10 +1550,13 @@ class FushiFloatingActionsPill extends StatelessWidget {
   final FushiShellActionsSlot slot;
 
   /// 动作集合的身份：按 key（没有就按类型）逐个取，数量或成员变了才算换组。
-  static Object _signatureOf(Widget actions) {
+  /// 取的是 [FushiShellHeaderActions.resolvedActions]——与排版同一份列表，
+  /// Apple macOS 档的 `appleDesktopActions` 增减同样算换组。
+  static Object _signatureOf(BuildContext context, Widget actions) {
     if (actions is! FushiShellHeaderActions) return actions.runtimeType;
     return Object.hashAll(<Object>[
-      for (final Widget item in actions.actions) item.key ?? item.runtimeType,
+      for (final Widget item in actions.resolvedActions(context))
+        item.key ?? item.runtimeType,
     ]);
   }
 
@@ -1558,27 +1566,22 @@ class FushiFloatingActionsPill extends StatelessWidget {
       listenable: slot,
       builder: (BuildContext context, Widget? _) {
         final Widget? actions = slot.actions;
-        final bool motion = fushiExpressiveMotionEnabled(context);
         final bool apple = isGlassDesign(context);
         final Widget pill = actions == null
             ? const SizedBox.shrink(key: ValueKey<String>('empty'))
             : KeyedSubtree(
-                key: ValueKey<Object>(_signatureOf(actions)),
+                key: ValueKey<Object>(_signatureOf(context, actions)),
                 child: _FloatingActionsBody(actions: actions),
               );
         if (apple) return _appleSwitcher(context, pill);
         return FushiAnimatedSize(
-          duration: motion ? const Duration(milliseconds: 420) : Duration.zero,
+          duration: fushiMotionDuration(context, _kOverflowResize),
           curve: const FushiSpringCurve(),
           alignment: AlignmentDirectional.centerEnd,
           clipBehavior: Clip.none,
           child: AnimatedSwitcher(
-            duration: motion
-                ? const Duration(milliseconds: 360)
-                : Duration.zero,
-            reverseDuration: motion
-                ? const Duration(milliseconds: 160)
-                : Duration.zero,
+            duration: fushiMotionDuration(context, _kOverflowSwitchIn),
+            reverseDuration: fushiMotionDuration(context, _kOverflowSwitchOut),
             // 曲线放进 transitionBuilder 里分属性施加（缩放 spatial、透明度
             // effects），这里交出线性进度。
             layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
@@ -1616,7 +1619,7 @@ class FushiFloatingActionsPill extends StatelessWidget {
     final FushiMotionScheme motion = context.fushiMotion;
     final FushiSpringSpec size = fushiAppleChromeSpatial(context);
     return FushiAnimatedSize(
-      duration: size.duration,
+      duration: fushiMotionDuration(context, size.duration),
       curve: size.curve,
       alignment: AlignmentDirectional.centerEnd,
       clipBehavior: Clip.none,
@@ -1665,6 +1668,7 @@ class _FloatingActionsBody extends StatelessWidget {
           actions as FushiShellHeaderActions;
       return FushiShellHeaderActions(
         actions: shellActions.actions,
+        appleDesktopActions: shellActions.appleDesktopActions,
         appleFloating: true,
         search: shellActions.search,
         menuAnchor: shellActions.menuAnchor,
@@ -1994,7 +1998,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       switchBaseline: switchBaseline,
                       headlineNatural: headlineNatural,
                       scrollOffset: host?.scrollOffset,
-                      motionEnabled: fushiExpressiveMotionEnabled(context),
+                      motionEnabled: fushiMotionEnabled(context),
                       onGeometry: host == null ? null : _onMastheadGeometry,
                       apple: apple,
                       children: <Widget>[
@@ -3070,7 +3074,8 @@ class FushiMastheadCollapseAway extends StatefulWidget {
       _FushiMastheadCollapseAwayState();
 }
 
-class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway> {
+class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway>
+    with StateResourceScope<FushiMastheadCollapseAway> {
   ValueListenable<double>? _offset;
   bool _compact = false;
   bool _motion = true;
@@ -3100,19 +3105,16 @@ class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway> {
     final ValueListenable<double>? offset =
         host != null && isGlassDesign(context) ? host.scrollOffset : null;
     if (!identical(offset, _offset)) {
-      _offset?.removeListener(_onOffset);
       _offset = offset;
-      _offset?.addListener(_onOffset);
+      if (offset != null) {
+        listenTo(offset, _onOffset, slot: #offset);
+      } else {
+        onTeardown(() {}, slot: #offset);
+      }
     }
     _compact = fushiMastheadCompact(context);
-    _motion = fushiExpressiveMotionEnabled(context);
+    _motion = fushiMotionEnabled(context);
     _collapsed = _computeCollapsed();
-  }
-
-  @override
-  void dispose() {
-    _offset?.removeListener(_onOffset);
-    super.dispose();
   }
 
   @override
@@ -3130,3 +3132,12 @@ class _FushiMastheadCollapseAwayState extends State<FushiMastheadCollapseAway> {
     );
   }
 }
+
+/// 浮动动作条换组时的尺寸补间（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowResize = Duration(milliseconds: 420);
+
+/// 浮动动作条换组时新组进场（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowSwitchIn = Duration(milliseconds: 360);
+
+/// 浮动动作条换组时旧组退场（经 [fushiMotionDuration] 门控）。
+const Duration _kOverflowSwitchOut = Duration(milliseconds: 160);

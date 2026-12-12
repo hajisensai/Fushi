@@ -74,6 +74,13 @@ void main() {
     test(
       'override title on one standalone SRT book does not leak to another',
       () async {
+        // 覆盖标题落在来源偏好里：显式接一个装载好的内存库（来源没有进程内存回退）。
+        final FushiDatabase db = FushiDatabase.forTesting(
+          NativeDatabase.memory(),
+        );
+        await db.prefsCore.load();
+        addTearDown(db.close);
+        MediaSource.setDatabase(db);
         final ReaderFushiSource source = ReaderFushiSource.instance;
         final MediaItem itemA = srtItem('srtbook_a');
         final MediaItem itemB = srtItem('srtbook_b');
@@ -93,6 +100,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       MediaSource.setDatabase(db);
       final SrtBookRepository repo = SrtBookRepository(db);
@@ -119,6 +127,7 @@ void main() {
         final FushiDatabase db = FushiDatabase.forTesting(
           NativeDatabase.memory(),
         );
+        await db.prefsCore.load();
         addTearDown(db.close);
         MediaSource.setDatabase(db);
 
@@ -139,6 +148,7 @@ void main() {
 
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
+      await db.prefsCore.load();
       final PreferencesRepository prefs = PreferencesRepository(db);
       await prefs.loadFromDb();
       storeDir = Directory.systemTemp.createTempSync('fushi_override_thumb');
@@ -281,6 +291,7 @@ void main() {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
+      await db.prefsCore.load();
       addTearDown(db.close);
       MediaSource.setDatabase(db);
     });
@@ -467,6 +478,7 @@ void main() {
 
     setUp(() async {
       db = FushiDatabase.forTesting(NativeDatabase.memory());
+      await db.prefsCore.load();
       final PreferencesRepository prefs = PreferencesRepository(db);
       await prefs.loadFromDb();
       storeDir = Directory.systemTemp.createTempSync('fushi_override_1317');

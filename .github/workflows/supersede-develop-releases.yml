@@ -28,11 +28,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        env:
+          FUSHI_CI_EFFECT: none
         with:
+          # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
+          persist-credentials: false
           sparse-checkout: tool/cancel_superseded_runs.sh
           sparse-checkout-cone-mode: false
       - name: Cancel young release runs superseded by this push
+        if: ${{ success() }}
         env:
+          FUSHI_CI_EFFECT: store
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}

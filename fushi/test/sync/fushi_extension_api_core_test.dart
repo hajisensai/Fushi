@@ -404,6 +404,15 @@ class _FakeProvider implements VideoSubtitleProvider {
 
 class _NoLookup implements FushiRemoteLookupService {
   @override
+  Future<LookupOutcome> lookup(LookupQuery query) async =>
+      LookupOutcome.ofResult(
+        await searchDictionary(
+          term: query.rawTerm,
+          wildcards: query.wildcards,
+          maximumTerms: query.maxTerms,
+        ),
+      );
+
   Future<DictionarySearchResult?> searchDictionary({
     required String term,
     required bool wildcards,
@@ -411,8 +420,6 @@ class _NoLookup implements FushiRemoteLookupService {
   }) async => null;
 
   @override
-  Future<RemoteAudioLookup?> lookupAudio({
-    required String expression,
-    required String reading,
-  }) async => null;
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
+      null;
 }

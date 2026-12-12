@@ -46,15 +46,24 @@ void main() {
   });
 
   test('桌面 + 移动底栏共用同一居中 helper（不再各自 Spacer 平铺 5 键）', () {
+    // 两套主题的底栏经 chrome 契约取，M3E 的按钮行一处委托共享居中 helper。
     expect(
-      src.contains('_centeredBottomControlBar(controller, desktop: true)'),
+      src.contains(
+        '...skin.bottomButtonBar(this, controller, layout, desktop: true)',
+      ),
       isTrue,
       reason: '桌面底栏应走共享居中 helper',
     );
     expect(
-      src.contains('_centeredBottomControlBar(controller, desktop: false)'),
+      src.contains(
+        '...skin.bottomButtonBar(this, controller, layout, desktop: false)',
+      ),
       isTrue,
       reason: '移动底栏应走共享居中 helper',
+    );
+    expect(
+      src.contains('_centeredBottomControlBar(controller, desktop: desktop)'),
+      isTrue,
     );
   });
 

@@ -19,6 +19,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_line_layout.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_progress.dart';
@@ -29,7 +30,11 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 export 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart'
-    show KaraokeLyricsAppearance;
+    show
+        KaraokeInactiveLines,
+        KaraokeLyricsAlign,
+        KaraokeLyricsAppearance,
+        KaraokeLyricsDisplay;
 
 /// 行组绘制计数（测试 / profile 用：断言只有当前行组逐帧重绘）。
 int karaokeDebugRowPaintCount = 0;
@@ -165,7 +170,7 @@ class _RowLayout {
 }
 
 class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<KaraokeLyricsView> {
   late final Ticker _ticker = createTicker((Duration _) => _refresh());
   late final AnimationController _scroll = AnimationController.unbounded(
     vsync: this,
@@ -196,15 +201,18 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
   }
 
   void _bindCursor(KaraokeLyricsCursor? cursor) {
-    if (cursor == null) return;
+    if (cursor == null) {
+      // 空撤销顶掉旧槽位：旧游标随之摘掉。
+      onTeardown(() {}, slot: #cursor);
+      return;
+    }
+    // 先登记「若挂着就摘」，再挂；换游标时同槽位先撤旧的。
+    onTeardown(() {
+      cursor.removeListener(_onCursor);
+      if (cursor._resolve == _hitForCursor) cursor._resolve = null;
+    }, slot: #cursor);
     cursor._resolve = _hitForCursor;
     cursor.addListener(_onCursor);
-  }
-
-  void _unbindCursor(KaraokeLyricsCursor? cursor) {
-    if (cursor == null) return;
-    cursor.removeListener(_onCursor);
-    if (cursor._resolve == _hitForCursor) cursor._resolve = null;
   }
 
   void _onCursor() {
@@ -289,7 +297,6 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
   void didUpdateWidget(covariant KaraokeLyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.cursor, widget.cursor)) {
-      _unbindCursor(oldWidget.cursor);
       _bindCursor(widget.cursor);
     }
     if (!identical(oldWidget.timeline, widget.timeline)) {
@@ -333,7 +340,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
   }
 
   void _scheduleAutoScroll() {
-    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       if (mounted) _autoScroll();
     });
   }
@@ -433,11 +440,18 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     offsetMs: widget.offsetMs,
   );
 
+  /// 逐字歌词被「逐字高亮」偏好关掉、按行排版绘制（当前行到点整行亮，不擦色）。
+  /// 只有行时间的歌词本来就按行，不算在这里（它们的擦色仍听 lineLevelSweep）。
+  bool _syllablesSuppressed = false;
+
   void _ensureLayouts(double width, KaraokeResolvedStyle style) {
+    final KaraokeLyricsAppearance a = widget.appearance;
     final Object key = Object.hash(
       identityHashCode(widget.timeline),
       width,
       style,
+      a.align,
+      a.syllableHighlight,
     );
     if (key == _layoutKey) return;
     _layoutKey = key;
@@ -445,15 +459,19 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       l.dispose();
     }
     final LyricTimeline t = widget.timeline;
-    final bool lineLevel =
+    final bool timedByLine =
         t.timingQuality.index <= LyricTimingQuality.line.index;
+    _syllablesSuppressed = !timedByLine && !a.syllableHighlight;
+    final bool lineLevel = timedByLine || _syllablesSuppressed;
     final List<_RowLayout> out = <_RowLayout>[];
     for (final KaraokeRowSpan span in _rows) {
-      final TextAlign align = switch (t.sideOf(t.lines[span.main])) {
-        LyricAgentSide.start => TextAlign.left,
-        LyricAgentSide.center => TextAlign.center,
-        LyricAgentSide.end => TextAlign.right,
-      };
+      final TextAlign align = a.align == KaraokeLyricsAlign.center
+          ? TextAlign.center
+          : switch (t.sideOf(t.lines[span.main])) {
+              LyricAgentSide.start => TextAlign.left,
+              LyricAgentSide.center => TextAlign.center,
+              LyricAgentSide.end => TextAlign.right,
+            };
       final KaraokeLineLayout main = KaraokeLineLayout.build(
         line: t.lines[span.main],
         width: width,
@@ -562,7 +580,6 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
 
   @override
   void dispose() {
-    _unbindCursor(widget.cursor);
     _resumeTimer?.cancel();
     _ticker.dispose();
     _scroll.dispose();
@@ -640,6 +657,8 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
         : 0;
     final double fadeOpacity = !synced || isFocus
         ? 1
+        : widget.appearance.inactiveLines == KaraokeInactiveLines.hidden
+        ? 0
         : (widget.appearance.inactiveOpacity - 0.07 * (distance - 1)).clamp(
             0.12,
             1.0,
@@ -664,7 +683,8 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
                 position: isCurrent ? _position : null,
                 offsetMs: widget.offsetMs,
                 motion: _motion,
-                lineLevelSweep: widget.appearance.lineLevelSweep,
+                lineLevelSweep:
+                    !_syllablesSuppressed && widget.appearance.lineLevelSweep,
                 liftPx: widget.appearance.liftPx,
                 sungStatic: !synced,
                 cursorRect: _cursorRectIn(i),
@@ -687,8 +707,10 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     return AnimatedOpacity(
       key: ValueKey<int>(i),
       opacity: fadeOpacity,
-      duration: fade,
-      child: row,
+      duration: fushiMotionDuration(context, fade),
+      // 「隐藏非当前行」时看不见的行也不接点按（点空白处不该跳到一句看不见的歌词）；
+      // 始终包一层、只切 ignoring，换行时不改子树类型。
+      child: IgnorePointer(ignoring: fadeOpacity == 0, child: row),
     );
   }
 }

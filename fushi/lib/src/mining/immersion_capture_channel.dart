@@ -8,19 +8,20 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart'
         StillFrameExtraction,
         extractAnimatedClipWithFallback,
         extractStillWithFallback;
+import 'package:fushi_engine/mining/sentence_audio_format.dart'
+    show SentenceAudioFormat;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/media/video/video_clip_exporter.dart';
 import 'package:fushi_engine/utils/misc/synchronized_video_exporter.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 第二层B（TODO-1000）：驱动后台专用软解 WebView2 实例抓 Netflix 片段音画。仅 Windows。
 /// native 缺失（未构建 / 非 Windows）时 [capture] 返回 error，seam 降级为 2A 截图卡。
 abstract final class ImmersionCaptureChannel {
-  static const MethodChannel _channel = MethodChannel(
-    'app.fushi.reader/immersion_capture',
-  );
+  static const MethodChannel _channel = FushiChannels.immersionCapture;
 
   static Future<ImmersionCaptureResult> capture({
     required String netflixVideoId,
@@ -115,6 +116,7 @@ class ImmersionCaptureResult {
     this.coverIsVideo = false,
     this.stillFormat = MiningStillFormat.jpg,
     this.clipFormat = MiningClipFormat.mp4H264,
+    this.audioFormat = SentenceAudioFormat.aac,
   });
 
   /// 动图封面字节。字段名与 MethodChannel 的 wire key `gifBytes` 一样是历史名，**不代表
@@ -156,6 +158,11 @@ class ImmersionCaptureResult {
   /// [MiningStillFormat.jpg] —— 动图路径与 native 后台实例路径都不产静态帧，此时该字段
   /// 不参与文件名（见 [buildImmersionRequest] 的 `coverIsAnimated`）。
   final MiningStillFormat stillFormat;
+
+  /// [audioBytes] **实际被编码成的**句子音频格式（与 [animatedFormat] 同理：文件名按它拼，
+  /// 不按用户所选猜）。[transcodeClipToCapture] 按本次媒体档的格式编；native 后台实例的
+  /// wire 契约里没有格式字段，恒取默认 AAC。
+  final SentenceAudioFormat audioFormat;
 
   bool get ok => error == null;
 
@@ -242,6 +249,7 @@ ImmersionMiningRequest buildImmersionRequest(
     clipEndMs: p.clipEndMs ?? 0,
     sentence: p.sentence,
     cueSentence: p.cueSentence,
+    subtitleTracks: p.subtitleTracks,
     // BUG-676：扩展不发 documentTitle 时的回落。同样不能恒为 'Netflix'——非 Netflix 来源
     // 的卡上写着 Netflix 是错的事实，不是缺省值。扩展现在会带页面标题上来，这条回落只在
     // 老版扩展/标题为空时触发。
@@ -255,7 +263,7 @@ ImmersionMiningRequest buildImmersionRequest(
     providedAudioBytes: audio,
     providedAudioName: audio == null
         ? null
-        : '${origin}_audio.${immersionMiningAudioExtension()}',
+        : '${origin}_audio.${cap.audioFormat.extension}',
     requireAudio: synchronizedVideo || audioExpected,
   );
 }
@@ -445,7 +453,7 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
       inputPath: clip.path,
       startMs: 0,
       endMs: endMs,
-      outputPath: '${dir.path}/clip.${immersionMiningAudioExtension()}',
+      outputPath: '${dir.path}/clip.${compression.audioFormat.extension}',
       audioChannels: compression.audioChannels,
       audioBitrate: compression.audioBitrate,
     );
@@ -468,6 +476,7 @@ Future<ImmersionCaptureResult> transcodeClipToCapture(
       audioBytes: audio,
       // 实际产出格式（可能已降级），不是用户所选。cover==null / 静态帧时不参与文件名。
       animatedFormat: animated?.format ?? MiningAnimatedFormat.gif,
+      audioFormat: compression.audioFormat,
       coverIsStill: framePath != null,
       // 同上：实际编成的静图格式（可能已从 png 退回 jpg），不是用户所选。
       stillFormat: producedStillFormat,

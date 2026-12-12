@@ -10,18 +10,6 @@ class AppleSidebarSection {
   final List<int> indices;
 }
 
-/// 宽窗口时 Apple 设计系统侧栏是否收成顶部标签栏：只在窗口给侧栏（
-/// [adaptiveNavSidebarByWindow]，横屏手机不给）、用户用侧栏右上的按钮切过（[userExpanded] == false，与 MD3 rail 的展开 /
-/// 收起记忆同一个偏好）时成立。首页外壳与桌面标题栏的缩进都经这里。
-bool adaptiveAppleTabBarMode(
-  BuildContext context, {
-  required WindowSizeClass sizeClass,
-  bool? userExpanded,
-}) =>
-    isGlassDesign(context) &&
-    adaptiveNavSidebarByWindow(context, sizeClass: sizeClass) &&
-    userExpanded == false;
-
 /// 贴边侧栏的内容内边距（行离侧栏左右缘 / 上下缘的距离）。
 const double _kAppleSidebarPadding = 10;
 const double _kAppleSidebarHeaderHeight = 44;
@@ -120,7 +108,7 @@ class AppleSidebarTabsShell extends StatefulWidget {
 }
 
 class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<AppleSidebarTabsShell> {
   late final FushiSpring _t = FushiSpring(
     vsync: this,
     initial: widget.tabBar ? 1 : 0,
@@ -141,7 +129,16 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
   @override
   void initState() {
     super.initState();
-    widget.libraryHost?.addListener(_onLibraryRows);
+    _listenLibraryHost();
+  }
+
+  void _listenLibraryHost() {
+    final AppleSidebarLibraryHost? host = widget.libraryHost;
+    if (host != null) {
+      listenTo(host, _onLibraryRows, slot: #libraryHost);
+    } else {
+      onTeardown(() {}, slot: #libraryHost);
+    }
   }
 
   void _onLibraryRows() {
@@ -152,20 +149,15 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
   void didUpdateWidget(covariant AppleSidebarTabsShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.libraryHost != widget.libraryHost) {
-      oldWidget.libraryHost?.removeListener(_onLibraryRows);
-      widget.libraryHost?.addListener(_onLibraryRows);
+      _listenLibraryHost();
     }
     if (oldWidget.tabBar != widget.tabBar) {
-      _t.animateTo(
-        widget.tabBar ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
-      );
+      _t.animateTo(widget.tabBar ? 1 : 0, animate: fushiMotionEnabled(context));
     }
   }
 
   @override
   void dispose() {
-    widget.libraryHost?.removeListener(_onLibraryRows);
     _lensDrag.dispose();
     _t.dispose();
     super.dispose();
@@ -324,7 +316,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final Size size = constraints.biggest;
-        // 首页外壳不在外层吃顶部安全区（[navRailBleedsToTop]）：侧栏底从窗口
+        // 首页外壳不在外层吃顶部安全区（[NavRailSafeArea]）：侧栏底从窗口
         // 上沿铺起（伸到桌面自绘标题行 / 状态栏底下），侧栏内容、标签栏胶囊与
         // 内容区各自让开这一段。
         final double topInset = MediaQuery.paddingOf(context).top;
@@ -1007,7 +999,7 @@ class _AppleWindowActiveBuilder extends StatefulWidget {
 }
 
 class _AppleWindowActiveBuilderState extends State<_AppleWindowActiveBuilder>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, StateResourceScope<_AppleWindowActiveBuilder> {
   late bool _active = _isActive(WidgetsBinding.instance.lifecycleState);
 
   static bool _isActive(AppLifecycleState? state) =>
@@ -1017,18 +1009,13 @@ class _AppleWindowActiveBuilderState extends State<_AppleWindowActiveBuilder>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    onTeardown(() => WidgetsBinding.instance.removeObserver(this));
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final bool active = _isActive(state);
     if (active != _active) setState(() => _active = active);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
   }
 
   @override
@@ -1189,7 +1176,7 @@ class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.onSelect,
                   child: AnimatedContainer(
-                    duration: widget.fillDuration,
+                    duration: fushiMotionDuration(context, widget.fillDuration),
                     curve: FushiMotion.standard,
                     decoration: BoxDecoration(
                       color: background,

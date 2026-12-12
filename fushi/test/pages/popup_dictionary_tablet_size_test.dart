@@ -2,68 +2,104 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/popup_dictionary_page.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/noop_search_history.dart';
+import '../helpers/fake_dictionary_lookup.dart';
 
 /// 反馈 K9YPrjtZE1：Android 平板（668×1070 逻辑像素）上 app 外查词浮卡近乎全屏。
 /// 根因：`PopupDictionaryPage` 卡片高度写死 `(可用高) × 0.72` 且固定，不读「最大高度」
 /// 设置；宽读 app 内 popupMaxWidth 而非 overlayLookupEffectiveSize。
 class _SizedPopupAppModel extends AppModel {
   _SizedPopupAppModel({this.overlaySize, this.uiScale = 1.0})
-    : super(testPlatformServices());
+    : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+    wireMemoryHost(this, _testHost);
+  }
 
-  /// 非 null 时模拟「已初始化 + 用户设了 app 外最大宽高」。
+  @override
+  void wireThemeForTesting(ThemeNotifier theme) => super.wireThemeForTesting(
+    theme is _SizedPopupAppModelTheme
+        ? theme
+        : (_SizedPopupAppModelTheme(theme, this)..onPreferencesLoaded()),
+  );
+
+  /// 非 null 时模拟「用户设了 app 外最大宽高」；null 读偏好里的默认值。
   final LookupSize? overlaySize;
 
   /// 模拟「界面大小」（平板竖屏自动约 1.11，用户可手动调大）。
   final double uiScale;
 
   @override
-  bool get isInitialised => overlaySize != null;
-
-  @override
-  LookupSize get overlayLookupEffectiveSize => overlaySize!;
-
-  @override
-  bool get lowMemoryMode => false;
+  LookupSize get overlayLookupEffectiveSize =>
+      overlaySize ?? super.overlayLookupEffectiveSize;
 
   @override
   int get maximumTerms => 10;
 
   @override
-  double get dictionaryFontSize => 16;
-
-  @override
-  double get appUiScale => uiScale;
-
-  @override
   List<String> get enabledAudioSources => const <String>[];
 
   @override
-  void addToSearchHistory({
-    required String historyKey,
-    required String searchTerm,
-  }) {}
+  MediaHistoryRepository get mediaHistoryRepo =>
+      NoopSearchHistoryRepository(() => super.mediaHistoryRepo);
 
   @override
   void addToDictionaryHistory({required DictionarySearchResult result}) {}
 
   @override
-  Future<DictionarySearchResult> searchDictionary({
-    required String searchTerm,
-    required bool searchWithWildcards,
-    int? overrideMaximumTerms,
+  DictionaryLookupService get dictionaryLookup => _fakeLookupService;
+  late final DictionaryLookupService _fakeLookupService = FakeDictionaryLookup(
+    this,
+    fakeLookup,
+  );
+
+  Future<DictionarySearchResult> fakeLookup(
+    LookupQuery query, {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return DictionarySearchResult(searchTerm: query.rawTerm);
   }
+
+  @override
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _SizedPopupAppModelPrefs
+            ? prefsRepo
+            : _SizedPopupAppModelPrefs(prefsRepo),
+      );
+}
+
+/// [_SizedPopupAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
+class _SizedPopupAppModelPrefs extends PreferencesRepository {
+  _SizedPopupAppModelPrefs(super.base) : super.sharing();
+
+  @override
+  bool get lowMemoryMode => false;
+
+  @override
+  double get dictionaryFontSize => 16;
+}
+
+/// [_SizedPopupAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SizedPopupAppModelTheme extends ThemeNotifier {
+  _SizedPopupAppModelTheme(super.base, this._app) : super.sharing();
+
+  final _SizedPopupAppModel _app;
+
+  @override
+  double get appUiScale => _app.uiScale;
 }
 
 Widget _wrap(AppModel appModel, Widget home) {
@@ -93,9 +129,14 @@ Future<Size> _pumpCard(
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = logicalScreen;
   addTearDown(tester.view.reset);
+  final _SizedPopupAppModel hostApp = _SizedPopupAppModel(
+    overlaySize: overlaySize,
+    uiScale: uiScale,
+  );
+  await ensureMemoryPrefs(hostApp, tester: tester);
   await tester.pumpWidget(
     _wrap(
-      _SizedPopupAppModel(overlaySize: overlaySize, uiScale: uiScale),
+      hostApp,
       PopupDictionaryPage(
         searchTerm: 'neko',
         autoSearchOnOpen: autoSearchOnOpen,
@@ -114,7 +155,14 @@ Future<Size> _pumpCard(
   return tester.getSize(find.byType(FushiPopupSurface).first);
 }
 
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
+/// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
+
 void main() {
+  setUp(() async => _testHost = await openMemoryHost());
+  // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
+  declareMemoryMediaSourceDb();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   group('resolveExternalPopupCardBounds', () {

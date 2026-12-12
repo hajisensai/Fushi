@@ -1,5 +1,6 @@
 /// 町景招牌的字：按（字、字号、颜色、粗细）缓存 [TextPainter]，每帧只画不排；最近最少使用
-/// 淘汰，淘汰与卸载时释放。另给几种常用的画法：缩到框里、竖排。
+/// 淘汰，淘汰与卸载时释放。另给几种常用的画法：缩到框里、竖排。顺带持有整幅画面共用的模糊遮罩
+/// 缓存（[glows]，倒影光带用）。
 library;
 
 import 'dart:collection';
@@ -7,10 +8,19 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_blur_mask.dart';
+
 class MachiTextCache {
   MachiTextCache({this.limit = 360});
 
   final int limit;
+
+  /// 倒影光带的模糊遮罩（字的辉光不走这里：字形按设备子像素相位栅格化，缓存的
+  /// 遮罩在 Impeller 上与原画法差到 14 级，见 machi_blur_mask.dart）。
+  final MachiBlurMaskCache glows = MachiBlurMaskCache();
+
+  /// 画布变换之外还要乘的像素比（直接画在 painter 的画布上时 = 设备像素比）。
+  double devicePixelRatio = 1;
   TextStyle base = const TextStyle();
   final LinkedHashMap<String, TextPainter> _painters =
       LinkedHashMap<String, TextPainter>();
@@ -91,6 +101,7 @@ class MachiTextCache {
     }
     _painters.clear();
     _widths.clear();
+    glows.clear();
   }
 
   void dispose() => clear();

@@ -17,7 +17,11 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.
 import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show VideoBooksCompanion, VideoMetadataWorksCompanion;
+    show
+        VideoBooksCompanion,
+        VideoMetadataWorksCompanion,
+        StoredPath,
+        rootRegistry;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -120,11 +124,11 @@ void main() {
         continue;
       }
       final String bookUid = 'video/itest-${c.name}';
-      await repo.saveVideoBook(
+      await repo.database.upsertVideoBook(
         VideoBooksCompanion(
           bookUid: Value<String>(bookUid),
           title: Value<String>('itest ${c.name}'),
-          videoPath: Value<String>(path),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
           language: Value<String?>(c.contentLanguage),
         ),
       );

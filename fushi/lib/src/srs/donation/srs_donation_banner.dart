@@ -1,6 +1,8 @@
 /// 复习首页顶部的捐赠横幅（[srsDonationPromptProvider] 非 null 时由首页插进横幅列表）。
 ///
 /// 三个按钮：「了解并捐赠」/「更新捐赠」进捐赠页，「以后再说」30 天后再出现，「不再提示」永不再出现。
+/// 旧格式提示（[SrsDonationPromptKind.reformat]）只提示一次，两个按钮：「以后再说」关掉它，「更新捐赠」
+/// 进捐赠页并直接开始重传（一键替换服务端上带单词的旧文件）；点哪个都记下已提示。
 /// [FushiCard] 与 Fushi 按钮在 M3E / Apple 两套设计系统下各自取外观。
 library;
 
@@ -37,7 +39,10 @@ class SrsDonationBanner extends ConsumerWidget {
         .watch(srsDonationStatusProvider)
         .valueOrNull
         ?.donation;
-    final String body = kind == SrsDonationPromptKind.update && last != null
+    final bool reformat = kind == SrsDonationPromptKind.reformat;
+    final String body = reformat
+        ? t.srs_donation_reformat_body
+        : kind == SrsDonationPromptKind.update && last != null
         ? t.srs_donation_banner_update_body(n: total - last.reviews)
         : t.srs_donation_banner_body(n: total);
     return FushiCard(
@@ -53,7 +58,9 @@ class SrsDonationBanner extends ConsumerWidget {
               const FushiIcon(FushiIcons.favorite),
               Expanded(
                 child: Text(
-                  t.srs_donation_banner_title,
+                  reformat
+                      ? t.srs_donation_reformat_title
+                      : t.srs_donation_banner_title,
                   style: context.fushiType.titleMediumEmphasized,
                 ),
               ),
@@ -65,19 +72,20 @@ class SrsDonationBanner extends ConsumerWidget {
             spacing: tokens.spacing.gap,
             runSpacing: tokens.spacing.gap,
             children: <Widget>[
-              FushiPressScale(
-                child: FushiTextButton(
-                  key: const ValueKey<String>('srs-donation-banner-never'),
-                  onPressed: () => srsRunLogged(
-                    'SrsDonationBanner.never',
-                    () => updateSrsDonationPrefs(
-                      ref,
-                      (SrsDonationPrefs p) => p.never(),
+              if (!reformat)
+                FushiPressScale(
+                  child: FushiTextButton(
+                    key: const ValueKey<String>('srs-donation-banner-never'),
+                    onPressed: () => srsRunLogged(
+                      'SrsDonationBanner.never',
+                      () => updateSrsDonationPrefs(
+                        ref,
+                        (SrsDonationPrefs p) => p.never(),
+                      ),
                     ),
+                    child: Text(t.srs_donation_never),
                   ),
-                  child: Text(t.srs_donation_never),
                 ),
-              ),
               FushiPressScale(
                 child: FushiTextButton(
                   key: const ValueKey<String>('srs-donation-banner-later'),
@@ -85,8 +93,9 @@ class SrsDonationBanner extends ConsumerWidget {
                     'SrsDonationBanner.later',
                     () => updateSrsDonationPrefs(
                       ref,
-                      (SrsDonationPrefs p) =>
-                          p.snooze(ref.read(srsDonationClockProvider)()),
+                      (SrsDonationPrefs p) => reformat
+                          ? p.markReformatPrompted()
+                          : p.snooze(ref.read(srsDonationClockProvider)()),
                     ),
                   ),
                   child: Text(t.srs_donation_later),
@@ -95,10 +104,21 @@ class SrsDonationBanner extends ConsumerWidget {
               FushiPressScale(
                 child: FushiFilledButton.icon(
                   key: const ValueKey<String>('srs-donation-banner-open'),
-                  onPressed: () => srsRunLogged(
-                    'SrsDonationBanner.open',
-                    () => openSrsDonationPage(context),
-                  ),
+                  onPressed: () =>
+                      srsRunLogged('SrsDonationBanner.open', () async {
+                        // 先推页面再记「已提示」：记完横幅就从首页撤下，它的 context 随之失效。
+                        final Future<void> page = openSrsDonationPage(
+                          context,
+                          autoDonate: reformat,
+                        );
+                        if (reformat) {
+                          await updateSrsDonationPrefs(
+                            ref,
+                            (SrsDonationPrefs p) => p.markReformatPrompted(),
+                          );
+                        }
+                        await page;
+                      }),
                   icon: const FushiIcon(FushiIcons.favorite),
                   label: Text(
                     kind == SrsDonationPromptKind.donate

@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/heavy_budget.dart';
-import '../../tool/test_flow/heavy_lease.dart';
+import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/host_native_libs.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart' show LocalGate;
 import '../../tool/test_flow/pre_push_gate_plan.dart';
@@ -464,38 +464,30 @@ void main() {
       }
     });
 
-    /// A real lease in a private state directory (heavy_lease_test style).
-    Future<HeavyLease> lease(HeavyKind kind) async {
-      final HeavyLease l = await acquireHeavyLease(
-        need: heavyNeedFor(kind),
-        label: 'hnl-${kind.name}',
-        worktreeRoot: '${tmp.path}/wt',
+    /// What a run of [kind] holds once admitted: the real worktree lock of a
+    /// private checkout when its kind writes build/ (heavy.dart --wait-max-min=10 /
+    /// SchedEntry.holdHere), else nothing.
+    Future<bool> lease(HeavyKind kind) async {
+      if (!heavyNeedFor(kind).worktreeExclusive) return false;
+      final HeavyWorktreeLock l = await takeHeavyWorktreeLock(
+        '${tmp.path}/wt',
+        'hnl-${kind.name}',
         waitMax: const Duration(seconds: 5),
-        environment: <String, String>{
-          'FUSHI_HEAVY_DIR': '${tmp.path}/state',
-          'FUSHI_HEAVY_SLOTS': '2',
-        },
-        readMemory: () => const MemorySnapshot(
-          totalPhysMb: 64 * 1024,
-          availPhysMb: 40000,
-          availCommitMb: 60000,
-        ),
-        poll: const Duration(milliseconds: 50),
         log: (_) {},
       );
       addTearDown(l.release);
-      return l;
+      return true;
     }
 
     Future<(HostNativeLibsResult?, List<String>)> recheck(
-      HeavyLease l,
+      bool l,
       List<HostNativeStep> checks, {
       int prepareExit = 0,
     }) async {
       final List<String> events = <String>[];
       int next = 0;
       final HostNativeLibsResult? r = await recheckHostNativeLibsAdmitted(
-        lease: l,
+        holdsWorktreeLock: l,
         repoRoot: repo,
         check: (List<String> argv) async {
           events.add('check');
@@ -511,8 +503,8 @@ void main() {
     }
 
     test('持 worktree 锁的租约：一致只读核对一次', () async {
-      final HeavyLease l = await lease(HeavyKind.test);
-      expect(l.holdsWorktreeLock, isTrue);
+      final bool l = await lease(HeavyKind.test);
+      expect(l, isTrue);
       final (HostNativeLibsResult? r, List<String> events) = await recheck(
         l,
         <HostNativeStep>[fresh],
@@ -523,7 +515,7 @@ void main() {
     });
 
     test('等队期间被换了库：同一把锁里重新备库（不再拿锁，不会自锁）', () async {
-      final HeavyLease l = await lease(HeavyKind.test);
+      final bool l = await lease(HeavyKind.test);
       final (HostNativeLibsResult? r, List<String> events) = await recheck(
         l,
         <HostNativeStep>[stale, stale, fresh],
@@ -534,7 +526,7 @@ void main() {
     });
 
     test('备不了：不放行（调用方这一步判失败 / 退 69）', () async {
-      final HeavyLease l = await lease(HeavyKind.test);
+      final bool l = await lease(HeavyKind.test);
       final (HostNativeLibsResult? r, _) = await recheck(l, <HostNativeStep>[
         stale,
         stale,
@@ -543,8 +535,8 @@ void main() {
     });
 
     test('不持 worktree 锁的租约（analyze）：不核对', () async {
-      final HeavyLease l = await lease(HeavyKind.analyze);
-      expect(l.holdsWorktreeLock, isFalse);
+      final bool l = await lease(HeavyKind.analyze);
+      expect(l, isFalse);
       final (HostNativeLibsResult? r, List<String> events) = await recheck(
         l,
         <HostNativeStep>[stale],

@@ -1,3 +1,6 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: fushi/lib/i18n/strings.g.dart
+
 import 'dart:io';
 
 import 'package:test/test.dart';

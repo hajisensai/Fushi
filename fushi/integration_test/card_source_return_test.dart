@@ -118,14 +118,14 @@ void main() {
         fileName: 'card_source_return.epub',
       );
       final EpubBookRow book = (await model.database.getEpubBook(key))!;
-      final ReaderPositionRepository positions = ReaderPositionRepository(
-        model.database,
-      );
-      await positions.save(
-        bookUid: book.uid,
-        sectionIndex: 0,
-        normCharOffset: 8000,
-        charOffset: 8000,
+      final ReaderProgressStore positions = ReaderProgressStore(model.database);
+      await positions.commit(
+        LocalProgressWrite(
+          bookUid: book.uid,
+          sectionIndex: 0,
+          normCharOffset: 8000,
+          charAnchor: ReaderCharAnchor.exact(8000),
+        ),
       );
       final ReaderPositionRow before = (await model.database.getReaderPosition(
         book.uid,

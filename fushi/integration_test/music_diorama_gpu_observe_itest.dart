@@ -55,7 +55,7 @@ void main() {
 
     try {
       await appModel.prefsRepo.setMusicVisualizerRandom(false);
-      await appModel.musicSession.engine.playQueue(<MusicPlayItem>[
+      await appModel.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
         MusicPlayItem(
           trackUid: 'obs-diorama',
           path: song,
@@ -64,7 +64,7 @@ void main() {
           durationMs: 120000,
         ),
       ]);
-      await appModel.musicSession.engine.play();
+      await appModel.musicHost.musicSession.engine.play();
       unawaited(
         nav.push<void>(
           adaptivePageRoute<void>(
@@ -166,7 +166,7 @@ void main() {
         );
         debugPrint(
           '[diorama-gpu] $name saved=${shot.saved} '
-          'pos=${appModel.musicSession.engine.position.inMilliseconds}ms',
+          'pos=${appModel.musicHost.musicSession.engine.position.inMilliseconds}ms',
         );
       }
 
@@ -201,8 +201,8 @@ void main() {
         if (nav.canPop()) nav.pop();
         await frames(5);
       });
-      await step('pause', appModel.musicSession.engine.pause);
-      await step('stop', appModel.musicSession.engine.stop);
+      await step('pause', appModel.musicHost.musicSession.engine.pause);
+      await step('stop', appModel.musicHost.musicSession.engine.stop);
       debugPrint('[diorama-gpu] cleanup done');
       expect(cleanupFailures, isEmpty, reason: '收尾每一步都应完成');
     }

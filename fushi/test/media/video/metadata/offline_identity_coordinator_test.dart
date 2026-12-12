@@ -623,7 +623,7 @@ Future<SourceLibraryRow> _source(
     VideoBooksCompanion(
       bookUid: const Value<String>('book-0'),
       title: Value<String>(title),
-      videoPath: Value<String>(file.path),
+      videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
       sourceId: Value<int?>(sourceId),
     ),
   );

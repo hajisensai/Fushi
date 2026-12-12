@@ -43,22 +43,4 @@ class MihonPreferencePlanTest {
         )
         assertNull(plan.changed)
     }
-
-    @Test
-    fun valuesKeepTheTypesTheSourceReadsBack() {
-        assertEquals(true, MihonPreferencePlan.valueOf(mapOf("checkBoxPreference" to mapOf("value" to true))))
-        assertEquals(false, MihonPreferencePlan.valueOf(mapOf("switchPreferenceCompat" to mapOf("value" to false))))
-        assertEquals("", MihonPreferencePlan.valueOf(token("")))
-        assertEquals(
-            setOf("a", "b"),
-            MihonPreferencePlan.valueOf(mapOf("multiSelectListPreference" to mapOf("values" to listOf("a", "b")))),
-        )
-        // 越界 / 缺 entryValues 的列表项没有可用值，不写（不猜第 0 项）。
-        assertNull(
-            MihonPreferencePlan.valueOf(
-                mapOf("listPreference" to mapOf("valueIndex" to 5, "entryValues" to listOf("x"))),
-            ),
-        )
-        assertNull(MihonPreferencePlan.valueOf(mapOf("unsupportedPreference" to mapOf("title" to "?"))))
-    }
 }

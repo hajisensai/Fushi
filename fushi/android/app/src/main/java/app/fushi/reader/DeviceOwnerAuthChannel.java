@@ -11,7 +11,6 @@ import android.os.CancellationSignal;
 
 import androidx.annotation.NonNull;
 
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
@@ -27,7 +26,6 @@ import io.flutter.plugin.common.MethodChannel;
  * {@code "unavailable"}（没设锁屏）。
  */
 final class DeviceOwnerAuthChannel {
-    static final String CHANNEL = "app.fushi.reader/device_owner_auth";
     static final int REQUEST_CODE = 0x4A71;
 
     private static DeviceOwnerAuthChannel instance;
@@ -40,23 +38,23 @@ final class DeviceOwnerAuthChannel {
         this.activity = activity;
     }
 
-    static void registerWith(@NonNull FlutterEngine engine, @NonNull Activity activity) {
+    @NonNull
+    static MethodChannel.MethodCallHandler handler(@NonNull Activity activity) {
         final DeviceOwnerAuthChannel channel = new DeviceOwnerAuthChannel(activity);
         instance = channel;
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), CHANNEL)
-                .setMethodCallHandler((call, result) -> {
-                    switch (call.method) {
-                        case "isAvailable":
-                            result.success(channel.isAvailable());
-                            break;
-                        case "authenticate":
-                            final String reason = call.argument("reason");
-                            channel.authenticate(reason == null ? "" : reason, result);
-                            break;
-                        default:
-                            result.notImplemented();
-                    }
-                });
+        return (call, result) -> {
+            switch (call.method) {
+                case "isAvailable":
+                    result.success(channel.isAvailable());
+                    break;
+                case "authenticate":
+                    final String reason = call.argument("reason");
+                    channel.authenticate(reason == null ? "" : reason, result);
+                    break;
+                default:
+                    result.notImplemented();
+            }
+        };
     }
 
     /** {@link MainActivity#onActivityResult} 转来；是本通道的请求时返回 true。 */

@@ -12,7 +12,7 @@
 首次拉取：
 
 ```bash
-git submodule update --init --recursive references/ReinaManager references/mangayomi
+git submodule update --init --recursive references/ReinaManager references/ShokoServer references/mangayomi
 ```
 
 有意识地更新固定版本：
@@ -24,6 +24,13 @@ git add references/ReinaManager
 ```
 
 更新时同时复核许可证、截图与本文记录；不要把子模块改成 Hibiki 的运行时依赖。
+
+## ShokoServer
+
+- 上游：<https://github.com/ShokoAnime/ShokoServer>
+- 用途：动画识别与刮削的长期只读架构参考（以 AniDB 为核心身份、TMDB 为补充）；不参与 Fushi 的构建与运行。
+- 当前固定提交：`b6fdba59b6154860948c6fba03f8809ed35894cc`。
+- 上游许可证：MIT；Fushi 为 GPL-3.0。子模块保持独立上游历史与许可证；若未来要移植代码或素材，必须先单独做许可证与署名审查。
 
 ## mangayomi
 

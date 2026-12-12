@@ -19,6 +19,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:http/http.dart' as http;
 
 import 'fake_asset_store.dart';
+import '../helpers/real_until.dart';
 
 /// 云盘视频流播（对齐 SenPlayer 网盘直连）：区间读 + 解混淆 + 预签名直链现取 /
 /// 过期重取 + loopback 中继 + 流播 client。上游云盘用本地假 HTTP 服务模拟
@@ -454,11 +455,18 @@ void main() {
       addTearDown(sub.cancel);
       await gotSome.future.timeout(const Duration(seconds: 10));
       // 给中继足够时间：不背压的话这段时间里它会把 64MiB 全部拉完。
+      // 拉取量连续 100ms 不再变化即视为停住（背压生效）；不背压时它会一直拉到 64MiB
+      // 读完才停，下面的 lessThan 照样判红。
       int settled = -1;
-      for (int i = 0; i < 40 && settled != counting.pulledBytes; i++) {
-        settled = counting.pulledBytes;
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
+      await untilReal(
+        () {
+          final bool still = settled == counting.pulledBytes;
+          settled = counting.pulledBytes;
+          return still;
+        },
+        what: '中继上游拉取量停住',
+        interval: const Duration(milliseconds: 100),
+      );
       expect(
         counting.pulledBytes,
         lessThan(16 * 1024 * 1024),
@@ -468,10 +476,7 @@ void main() {
 
       // 客户端走掉（mpv seek / 关闭）→ 中继停止上游。
       socket.destroy();
-      for (int i = 0; i < 100 && !counting.cancelled; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
-      expect(counting.cancelled, isTrue, reason: '客户端断开后上游订阅被取消');
+      await untilReal(() => counting.cancelled, what: '客户端断开后上游订阅被取消');
       expect(counting.pulledBytes, lessThan(16 * 1024 * 1024));
     });
   });
@@ -573,9 +578,7 @@ void main() {
         throwsA(anything),
         reason: '中继把上游的中途断开传成断连',
       );
-      for (int i = 0; i < 100 && logs.isEmpty; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(() => logs.isNotEmpty, what: 'logs.isNotEmpty');
       final String relayLogs = logs
           .where((String l) => l.contains('cloud-stream-relay'))
           .join('\n');

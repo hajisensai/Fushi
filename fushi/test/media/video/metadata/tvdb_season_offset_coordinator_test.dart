@@ -514,7 +514,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('book-1'),
           title: const Value<String>('Bleach'),
-          videoPath: Value<String>(p.join(directory.path, 'Bleach S17E42.mkv')),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(p.join(directory.path, 'Bleach S17E42.mkv')),
+          ),
         ),
       );
       await db.setVideoEpisodeBindingOverride(
@@ -594,7 +596,9 @@ void main() {
         VideoBooksCompanion(
           bookUid: const Value<String>('book-1'),
           title: const Value<String>('Bleach'),
-          videoPath: Value<String>(p.join(directory.path, 'Bleach S17E42.mkv')),
+          videoPath: Value<StoredPath?>(
+            rootRegistry.toStored(p.join(directory.path, 'Bleach S17E42.mkv')),
+          ),
         ),
       );
       await db.setVideoEpisodeBindingOverride(
@@ -1317,7 +1321,7 @@ Future<SourceLibraryRow> _source(
         title: Value<String>(
           grouped ? 'Bleach' : p.basenameWithoutExtension(fileNames[index]),
         ),
-        videoPath: Value<String>(file.path),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
         sourceId: Value<int?>(sourceId),
       ),
     );

@@ -19,7 +19,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -29,7 +28,8 @@ import 'package:fushi_core/fushi_core.dart'
         VolumeFreeBytes,
         VolumeIdProbe,
         isBackupSlotDue,
-        kNotEnoughSpaceError;
+        kNotEnoughSpaceError,
+        runIsolateWithRoots;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_server/src/backup/server_backup.dart';
 import 'package:fushi_server/src/backup/server_backup_status.dart';
@@ -419,12 +419,20 @@ class ServerBackupService {
     }
     final c = _claim(ServerBackupKind.auto);
     if (c.refusal == ServerBackupRefusal.srsMigration) {
-      // 不算满足：下次检查（15 分钟后）再试。
-      unawaited(
-        _update(
-          (ServerBackupStatus s) => s.copyWith(
-            lastSkippedAtMs: _now().millisecondsSinceEpoch,
-            lastSkipReason: kServerBackupSkipSrsMigration,
+      // 不算满足：下次检查（15 分钟后）再试。跳过记进状态之后 [ServerBackupStart.done] 才完成：等它的调用方
+      // （离线 `backup run`、测试）读到的状态里已经有这次跳过。
+      final Future<void> recorded = _update(
+        (ServerBackupStatus s) => s.copyWith(
+          lastSkippedAtMs: _now().millisecondsSinceEpoch,
+          lastSkipReason: kServerBackupSkipSrsMigration,
+        ),
+      );
+      return ServerBackupStart._(
+        ServerBackupRefusal.srsMigration,
+        null,
+        recorded.then(
+          (_) => const ServerBackupResult(
+            refusal: ServerBackupRefusal.srsMigration,
           ),
         ),
       );
@@ -760,7 +768,10 @@ Future<String> _fingerprintInIsolate(
   String data,
   String? config,
   bool includeDocuments,
-) => Isolate.run(() => _fingerprintSync(data, config, includeDocuments));
+) => runIsolateWithRoots(
+  () => _fingerprintSync(data, config, includeDocuments),
+  debugName: 'server-backup-fingerprint',
+);
 
 String _fingerprintSync(String data, String? config, bool includeDocuments) {
   final List<String> lines = <String>['documents=$includeDocuments'];

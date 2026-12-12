@@ -87,6 +87,43 @@ class FushiCoverBlockAction {
   final String label;
 }
 
+/// 色块上的前景色：M3E 是块的配对前景 [FushiCoverBlockColors.onContainer]；Apple
+/// 不画块色（色块在 Apple 下是 inset grouped 分组卡），返回 null，由文字 / 图标取
+/// 系统标签色。
+Color? fushiBlockForeground(
+  BuildContext context,
+  FushiCoverBlockColors colors,
+) => isGlassDesign(context) ? null : colors.onContainer;
+
+/// 按 [seed] 定形的装饰 glyph 外形：MD3 按 [seed] 哈希挑一个 M3E 多边形（同 seed
+/// 恒同形）；Apple 是圆角方块（与发现页来源块同一套语言）。
+ShapeBorder fushiSeededGlyphShape(
+  BuildContext context,
+  String seed,
+  double size, {
+  BorderSide side = BorderSide.none,
+}) {
+  if (isGlassDesign(context)) {
+    return RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(size * 0.3),
+      side: side,
+    );
+  }
+  return MaterialShapeBorder(
+    side: side,
+    shape: switch (fushiTitleHash(seed) % 8) {
+      0 => MaterialShapes.cookie4Sided,
+      1 => MaterialShapes.cookie6Sided,
+      2 => MaterialShapes.cookie9Sided,
+      3 => MaterialShapes.clover4Leaf,
+      4 => MaterialShapes.pentagon,
+      5 => MaterialShapes.sunny,
+      6 => MaterialShapes.gem,
+      _ => MaterialShapes.softBurst,
+    },
+  );
+}
+
 /// 色块配色：底色、前景文字色、强调色（进度条 / 水印），以及水印不透明度。
 @immutable
 class FushiCoverBlockColors {

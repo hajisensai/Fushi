@@ -1,7 +1,6 @@
-import 'dart:isolate';
-
 import 'package:test/test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// TODO-723: builds an [EpubBook] whose chapters carry the given inline XHTML
 /// bodies (eager constructor, so [EpubChapter.html] returns them verbatim).
@@ -389,7 +388,9 @@ void main() {
       () async {
         final EpubBook book = _bookWithChapterHtml(htmls);
         expect(book.hasImages, isFalse);
-        final List<EpubImageRef> built = await Isolate.run(() => book.images);
+        final List<EpubImageRef> built = await runIsolateWithRoots(
+          () => book.images,
+        );
         expect(
           book.hasImages,
           isFalse,

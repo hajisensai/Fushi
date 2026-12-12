@@ -1,8 +1,11 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/scan_scale.dart';
+import '../../helpers/source_corpus.dart';
 
 void main() {
   final File wrapper = File(
@@ -10,18 +13,14 @@ void main() {
   );
 
   test('desktop_drop is only imported inside the platform-gated wrapper', () {
-    final Directory libDir = Directory('lib');
     final List<String> offenders = <String>[];
     int scanned = 0;
-    for (final FileSystemEntity e in libDir.listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
+    for (final SourceFile e in dartSourcesUnder('lib')) {
       scanned++;
-      if (e.path
-          .replaceAll('\\', '/')
-          .endsWith('src/media/drag_drop/fushi_file_drop_target.dart')) {
+      if (e.path.endsWith('src/media/drag_drop/fushi_file_drop_target.dart')) {
         continue;
       }
-      final String src = e.readAsStringSync();
+      final String src = e.text;
       if (src.contains('package:desktop_drop/')) {
         offenders.add(e.path);
       }

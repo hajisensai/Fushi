@@ -6,14 +6,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 
+import 'support/test_app_launcher.dart';
 import 'helpers/generate_test_epub.dart' show EpubGenerator;
 import 'helpers/library_fixture.dart';
 import 'test_helpers.dart';
@@ -376,7 +375,7 @@ String _wordPointJs() => r'''
 })()
 ''';
 
-/// 派发一次真实单击，让阅读器 onTap 的 callHandler('onTap', x, y, false) 触发。
+/// 派发一次真实单击，让阅读器 onTap 的 fushiBridge.emit('onTap', x, y, false) 触发。
 String _dispatchClickJs(double x, double y) =>
     '''
 (function() {

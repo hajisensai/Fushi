@@ -11,9 +11,12 @@ import '../../helpers/source_guard.dart';
 /// 统一为 `ReadUnitLedger`——**翻走即计 + 会话覆盖并集**。漫画因此**推翻** BUG-1761
 /// 的到达停留裁定：没有 1.5s 停留门、没有会话 `Set` 去重、没有存档预置。守卫钉：
 ///
-/// 1. **唯一账本**：位置落定只经 `_noteVisiblePages()`（`touch()` + `arrive`），
-///    `_readLedger.arrive(` 只出现在这一处；四个位置变化入口（本地开书 / 在线开章 /
-///    `_recordProgress` / spread↔webtoon 切换）都走它。
+/// 账本与时钟归 `MangaStudySession`（第 4 批拆漫画页 State，`page/manga_study_session.dart`），
+/// 页面只在位置变化入口把当前可见页交给它。
+///
+/// 1. **唯一账本**：位置落定只经 `MangaReaderNavigator.noteVisiblePages()` → `MangaStudySession.arrive`
+///    （`touch()` + 开始方式门 + `arrive`），`_ledger.arrive(` 不直接出现；四个位置变化入口（本地开书 / 在线开章 /
+///    `recordProgress` / spread↔webtoon 切换）都走它。
 /// 2. **离开结算只在翻走**：换章 `leave()` + `reset()`。关书三条路（`onSourcePagePop` /
 ///    dispose 的 `StudyClock.detach()` / 进程退出 `_flushForExit`）**不碰账本**
 ///    （BUG-2264：关书不是翻走，站着的那页下次翻走时才计；dispose 全程零 DB IO——
@@ -22,7 +25,7 @@ import '../../helpers/source_guard.dart';
 ///    `_kPageDwellThreshold` / `kArrivalDwellMs` / `_seedCountedPagesFromRestore` 一律
 ///    不许出现（`kArrivalDwellMs` 的唯一消费者是视频 cue 停留门）。
 /// 4. **单一时钟**（BUG-1052 同款，v92 形态）：字数 / 页数在 `_creditPages` 里经
-///    `_studyClock?.addChars(added.chars)` / `addPages(added.pages)` 记进当前段；页面
+///    `_clock?.addChars(added.chars)` / `addPages(added.pages)` 记进当前段；页面
 ///    不持会话累计器、不整段过 `isContinuousReadingGap`。
 void main() {
   final String raw = File(
@@ -31,67 +34,110 @@ void main() {
   // 负向断言先掩掉注释：源码注释里刻意保留旧字段名作历史说明，不能让它把
   // 「字段已删除」的断言判假（等长掩码，下标与原文对齐）。
   final String src = maskComments(raw);
+  // 位置变化入口（翻页 / 换模式 / 设置重应用）归 MangaReaderNavigator（L4 第三轮 2/2）。
+  final String nav = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_reader_navigator.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
+  // 来源回看转正常阅读归 MangaSourceReviewController（第 6 批）。
+  final String review = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_source_review_controller.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
+  final String study = maskComments(
+    File(
+      'lib/src/media/manga/reader/page/manga_study_session.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n'),
+  );
 
-  test('唯一账本：arrive 只经 _noteVisiblePages，四个位置变化入口都走它', () {
+  test('唯一账本：arrive 只经 noteVisiblePages，位置变化入口都走它', () {
     expect(
-      src.contains('late final ReadUnitLedger _readLedger = ReadUnitLedger('),
+      study.contains('late final ReadUnitLedger _ledger = ReadUnitLedger('),
       isTrue,
-      reason: '账本必须是页面 State 字段（会话并集只活在一次打开里）',
+      reason: '账本必须是学习统计会话字段（会话并集只活在一次打开里）',
     );
     expect(
-      src.contains('onCredit: _creditPages'),
+      study.contains('onCredit: _creditPages'),
       isTrue,
       reason: '结算回调必须接到 _creditPages',
     );
     expect(
-      src.contains('onRetract: _retractPages'),
+      study.contains('onRetract: _retractPages'),
       isTrue,
       reason: '回翻撤回必须接到 _retractPages（同一换算，扣出时钟）',
     );
-    expect(src, contains('_studyClock?.retractChars(removed.chars);'));
-    expect(src, contains('_studyClock?.retractPages(removed.pages);'));
+    expect(study, contains('_clock?.retractChars(removed.chars);'));
+    expect(study, contains('_clock?.retractPages(removed.pages);'));
+    for (final String source in <String>[src, nav, study]) {
+      expect(
+        RegExp(r'_l\w*edger\.arrive\(').allMatches(source),
+        isEmpty,
+        reason:
+            'arrive 只许经 MangaStudySession.arrive 里的开始方式门（touch + 门 + '
+            'arrive 一体），其它任何直接 arrive 都会绕过空闲门 / 「翻页后开始」判据',
+      );
+    }
+    expect(src.contains('ReadUnitLedger'), isFalse, reason: '页面不再持账本');
+    expect(nav.contains('ReadUnitLedger'), isFalse, reason: '导航不持账本');
     expect(
-      '_readLedger.arrive('.allMatches(src),
-      isEmpty,
-      reason:
-          'arrive 只许经 _noteVisiblePages 里的开始方式门（touch + 门 + arrive 一体），'
-          '其它任何直接 arrive 都会绕过空闲门 / 「翻页后开始」判据',
-    );
-    expect(
-      'ledger: _readLedger,'.allMatches(src).length,
+      'ledger: _ledger,'.allMatches(study).length,
       1,
       reason: '账本只许交给一处 arriveReadUnitThroughStartGate',
     );
-    final String note = _functionSource(
-      src,
-      '  void _noteVisiblePages() {',
+    final String arrive = _functionSource(
+      study,
+      '  bool arrive(int start, int end) {',
       '\n  }\n',
     );
-    expect(note, contains('_studyClock?.touch();'));
-    expect(note, contains('arriveReadUnitThroughStartGate('));
-    expect(note, contains('ledger: _readLedger,'));
+    expect(arrive, contains('_clock?.touch();'));
+    expect(arrive, contains('arriveReadUnitThroughStartGate('));
+    expect(arrive, contains('ledger: _ledger,'));
+    final String note = _functionSource(
+      nav,
+      '  void noteVisiblePages() {',
+      '\n  }\n',
+    );
+    expect(note, contains('_study.arrive(start, end)'));
+    expect(
+      '_study.arrive('.allMatches(nav).length,
+      1,
+      reason: '只在 noteVisiblePages 一处把可见页交给账本',
+    );
+    expect('_study.arrive('.allMatches(src).length, 0);
     // 装载（本地卷 / 已下载的在线章 / 在线直读章共用 _presentPayload，阅读器
-    // 只有这一条装载路径）/ _recordProgress / spread↔webtoon 切换 / 卡片来源
-    // 回看转正常阅读（_onSourceReviewChanged：回看态不计统计，用户点「继续阅读」
+    // 只有这一条装载路径）/ recordProgress / spread↔webtoon 切换 / 卡片来源
+    // 回看转正常阅读（MangaSourceReviewController：回看态不计统计，用户点「继续阅读」
     // 那一刻才建时钟并把当前页交给账本）。
     // 第五个入口（2026-09-22）：阅读器设置面板改完阅读模式后的重新应用
-    // （`_reapplyReaderPreferences`）——与顶栏切换同一语义，同样是位置落定。
+    // （`MangaReaderSettingsController.reapply`）——与顶栏切换同一语义，同样是位置落定。
+    // 页面：装载（loaderHostAdoptChapter）+ 回看转正常阅读（reviewHostStartReading）；导航：recordProgress /
+    // spread↔webtoon 切换 / 设置重应用后的重排（reloadAfterPreferences）。
     expect(
-      '_noteVisiblePages();'.allMatches(src).length,
+      '_nav.noteVisiblePages();'.allMatches(src).length +
+          RegExp(r'(?<![.\w])noteVisiblePages\(\);').allMatches(nav).length,
       5,
       reason: '每个位置变化入口都必须把当前单元交给账本，少一处就是那条路上的页永远不计',
     );
+    for (final String entry in <String>[
+      '  Future<void> reloadAfterPreferences({required bool relayout}) async {',
+      '  void recordProgress() {',
+      '  Future<void> toggleReadingMode() async {',
+    ]) {
+      expect(
+        _functionSource(nav, entry, '\n  }\n'),
+        contains('noteVisiblePages();'),
+        reason: entry,
+      );
+    }
     expect(
-      _functionSource(
-        src,
-        '  Future<void> _reapplyReaderPreferences() async {',
-        '\n  }\n',
-      ),
-      contains('_noteVisiblePages();'),
+      _functionSource(review, '  void _onSessionChanged() {', '\n  }\n'),
+      contains('_host.reviewHostStartReading();'),
     );
     expect(
-      _functionSource(src, '  void _onSourceReviewChanged() {', '\n  }\n'),
-      contains('_noteVisiblePages();'),
+      _functionSource(src, '  void reviewHostStartReading() {', '\n  }\n'),
+      contains('_nav.noteVisiblePages();'),
     );
   });
 
@@ -103,25 +149,35 @@ void main() {
     );
     expect(
       dispose,
-      contains('_studyClock?.detach();'),
+      contains('_study.dispose();'),
       reason:
           'dispose 是同步的：停表必须走 detach（零 IO，攒下的写交给 '
           'ExitFlushRegistry.defer）。在 dispose 里直接落库 = 一笔无人 await 的事务，'
           '与随后的 db.close() 互等',
     );
-    expect(
-      dispose.contains('_readLedger'),
-      isFalse,
-      reason: 'BUG-2264：关书不是翻走，dispose 不许把 leave 交给 detach 结算落地页',
+    final String studyDispose = _functionSource(
+      study,
+      '  void dispose() {',
+      '\n  }\n',
     );
+    expect(studyDispose, contains('_clock?.detach();'));
+    for (final String body in <String>[dispose, studyDispose]) {
+      expect(
+        body.contains('_ledger') || body.contains('settleLeavingChapter'),
+        isFalse,
+        reason: 'BUG-2264：关书不是翻走，dispose 不许把 leave 交给 detach 结算落地页',
+      );
+    }
     // dispose 里一笔 DB 写都不许发起（FakeAsync 下必挂死，生产退出是同一形状竞态）。
     for (final String forbidden in <String>[
       'unawaited(_flushPosition());',
-      '_studyClock?.dispose();',
-      'unawaited(_studyClock?.stop());',
+      '_clock?.dispose();',
+      'unawaited(_clock?.stop());',
+      'unawaited(_study.stop());',
+      'unawaited(_study.flush());',
     ]) {
       expect(
-        dispose.contains(forbidden),
+        dispose.contains(forbidden) || studyDispose.contains(forbidden),
         isFalse,
         reason: 'dispose 不得发起无人 await 的 DB 写：$forbidden',
       );
@@ -143,7 +199,7 @@ void main() {
     );
     expect(forExit, contains('await _flushPosition();'));
     expect(
-      forExit.contains('_readLedger'),
+      forExit.contains('settleLeavingChapter'),
       isFalse,
       reason: '退出 / 退后台不是翻走（BUG-2264）；旧 settle 已删',
     );
@@ -155,12 +211,12 @@ void main() {
     );
     expect(pop, contains('await _flushPosition();'));
     expect(
-      pop.contains('_readLedger'),
+      pop.contains('settleLeavingChapter'),
       isFalse,
       reason: '关书那页此刻不结算（开关一次涨一次的根因就是这里的 leave）',
     );
     expect(
-      '_readLedger.leave();'.allMatches(src),
+      '_ledger.leave();'.allMatches(study),
       isEmpty,
       reason:
           '单行 leave 已无：关书三条路零账本动作；生命周期 paused 也不 leave——'
@@ -170,27 +226,26 @@ void main() {
     // _presentPayload 一条（本地卷 / 已下载章 / 2026-09-26 起的在线直读章共用），
     // 首次打开两步都是 no-op。
     // 唯一结算点：「换掉 / 清空屏上这一章」的三条路径（换章装载 / 本章未下载回落 /
-    // 装载失败）都先经 _settleLeavingChapter，再动 `_payload` / 页状态。
+    // 装载失败）都先经 MangaStudySession.settleLeavingChapter，再动 `_payload` / 页状态。
     final String settleBody = _functionSource(
-      src,
-      '  void _settleLeavingChapter() {',
+      study,
+      '  void settleLeavingChapter() {',
       '\n  }\n',
     );
+    expect(settleBody, contains('_ledger\n      ..leave()\n      ..reset();'));
     expect(
-      settleBody,
-      contains('_readLedger\n      ..leave()\n      ..reset();'),
-    );
-    expect(
-      '..leave()'.allMatches(src).length,
+      '..leave()'.allMatches(study).length + '..leave()'.allMatches(src).length,
       1,
-      reason: '离开结算只许在 _settleLeavingChapter 一处，关书路径零账本动作',
+      reason: '离开结算只许在 settleLeavingChapter 一处，关书路径零账本动作',
     );
+    // 装载链在 page/manga_chapter_loader.dart，换上新章的唯一入口是页面的
+    // loaderHostAdoptChapter（同一 setState 换 _payload）。
     final String load = _functionSource(
       src,
-      '  Future<void> _presentPayload({',
+      '  Future<void> loaderHostAdoptChapter(MangaLoadedChapter chapter) async {',
       '\n  }\n',
     );
-    final int loadSettle = load.indexOf('_settleLeavingChapter();');
+    final int loadSettle = load.indexOf('_study.settleLeavingChapter();');
     expect(loadSettle, isNonNegative, reason: '换章装载缺旧章末页结算');
     expect(
       loadSettle,
@@ -202,10 +257,10 @@ void main() {
     // leave 只能结算出 0，这页永久漏记。此刻时钟还在走（页内遮挡在 setState 后才停表）。
     final String shelf = _functionSource(
       src,
-      '  Future<void> _openShelfChapter({',
+      '  void loaderHostPresentNotDownloaded(EpubBookRow row) {',
       '\n  }\n',
     );
-    final int settle = shelf.indexOf('_settleLeavingChapter();');
+    final int settle = shelf.indexOf('_study.settleLeavingChapter();');
     final int drop = shelf.indexOf('_payload = null;');
     expect(settle, isNonNegative, reason: '未下载回落态缺旧章末页结算');
     expect(drop, isNonNegative);
@@ -217,7 +272,7 @@ void main() {
       '  void _presentLoadFailure({EpubBookRow? row}) {',
       '\n  }\n',
     );
-    final int failSettle = failure.indexOf('_settleLeavingChapter();');
+    final int failSettle = failure.indexOf('_study.settleLeavingChapter();');
     expect(failSettle, isNonNegative, reason: '加载失败态缺旧章末页结算');
     expect(failSettle, lessThan(failure.indexOf('_loadFailed = true;')));
     expect(
@@ -227,8 +282,18 @@ void main() {
     );
     expect(
       '_presentLoadFailure('.allMatches(src).length,
-      5,
-      reason: '定义 + 书行缺失 / manga.json 缺失 / 定位页越界 / 书架开章抛错四个失败点',
+      2,
+      reason: '页面里只有定义 + 装载链宿主出口（loaderHostPresentLoadFailure）一处转发',
+    );
+    final String loader = maskComments(
+      File(
+        'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
+      ).readAsStringSync().replaceAll('\r\n', '\n'),
+    );
+    expect(
+      '_host.loaderHostPresentLoadFailure('.allMatches(loader).length,
+      4,
+      reason: '书行缺失 / manga.json 缺失 / 定位页越界 / 书架开章抛错四个失败点',
     );
   });
 
@@ -245,7 +310,7 @@ void main() {
       'mangaAccumulateReadingStats',
     ]) {
       expect(
-        src.contains(gone),
+        src.contains(gone) || study.contains(gone),
         isFalse,
         reason: '$gone：2026-09-06 裁定翻走即计 + 并集去重，停留门 / Set / 预置已废',
       );
@@ -259,7 +324,7 @@ void main() {
       reason: '页面必须经 _ensureStudyClock 建并启动唯一时钟',
     );
     final String credit = _functionSource(
-      src,
+      study,
       '  void _creditPages(List<(int, int)> fresh) {',
       '\n  }\n',
     );
@@ -269,17 +334,17 @@ void main() {
       reason: '字数必须来自 OCR 文本换算，不能凭页数现编',
     );
     expect(
-      credit.contains('_studyClock?.addChars(added.chars)'),
+      credit.contains('_clock?.addChars(added.chars)'),
       isTrue,
       reason: 'OCR 字数必须记进时钟当前段（与时长同一 uid 同一行）',
     );
     expect(
-      credit.contains('_studyClock?.addPages(added.pages)'),
+      credit.contains('_clock?.addPages(added.pages)'),
       isTrue,
       reason: '翻走入账的页数必须记进时钟当前段',
     );
     expect(
-      src.contains('await _studyClock?.flushNow()'),
+      study.contains('await _clock?.flushNow()'),
       isTrue,
       reason: 'flush 只能是结算时钟当前窗口并落库，没有第二本账可结',
     );
@@ -314,14 +379,22 @@ void main() {
   test('最后一段 flush 不许把已入账的页数/字数丢掉', () {
     // v92 前这里是 `if (elapsedMs < 1000 && _sessionCharsRead <= 0 &&
     // _sessionPagesRead <= 0)`——时长阈值与内容账分门。现在没有任何早退路径：
-    // _flushReadingStats 只结算时钟（时长 / 字数 / 页数同一段、绝对值写回），
+    // MangaStudySession.flush 只结算时钟（时长 / 字数 / 页数同一段、绝对值写回），
     // dispose 前最后一段哪怕 <1s，刚 leave() 入账的页也随段落库。
     final String body = _functionSource(
-      src,
-      'Future<void> _flushReadingStats() async {',
+      study,
+      'Future<void> flush() async {',
       '\n  }\n',
     );
-    expect(body.contains('await _studyClock?.flushNow();'), isTrue);
+    expect(body.contains('await _clock?.flushNow();'), isTrue);
+    expect(
+      _functionSource(
+        src,
+        '  Future<void> _flushPosition() async {',
+        '\n  }\n',
+      ),
+      contains('await _study.flush();'),
+    );
     expect(
       body.contains('return'),
       isFalse,

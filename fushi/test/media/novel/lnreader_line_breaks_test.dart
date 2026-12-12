@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online/lnreader_line_breaks.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 
+import 'lnreader_test_store.dart';
+
 /// 拍板台 zCkIxtnwcV：LNReader 源级开关「合并段内换行」。
 void main() {
   group('mergeLnReaderSoftLineBreaks', () {
@@ -117,7 +119,7 @@ void main() {
 
     test('默认关；旧 state.json 没有这个字段时读成关', () {
       expect(plugin.mergeLineBreaks, isFalse);
-      final Map<String, Object?> legacy = plugin.toJson()
+      final Map<String, Object?> legacy = lnReaderLegacyPluginJson(plugin)
         ..remove('mergeLineBreaks');
       expect(
         LnReaderInstalledPlugin.tryFromJson(legacy)!.mergeLineBreaks,
@@ -125,14 +127,13 @@ void main() {
       );
     });
 
-    test('开关经 copyWith 与 JSON 往返保留', () {
-      final LnReaderInstalledPlugin on = plugin.copyWith(mergeLineBreaks: true);
-      expect(on.mergeLineBreaks, isTrue);
+    test('旧 state.json 里开着的开关导入后仍开着', () {
+      final Map<String, Object?> legacy = lnReaderLegacyPluginJson(plugin)
+        ..['mergeLineBreaks'] = true;
       expect(
-        LnReaderInstalledPlugin.tryFromJson(on.toJson())!.mergeLineBreaks,
+        LnReaderInstalledPlugin.tryFromJson(legacy)!.mergeLineBreaks,
         isTrue,
       );
-      expect(on.copyWith(pinned: true).mergeLineBreaks, isTrue);
     });
   });
 }

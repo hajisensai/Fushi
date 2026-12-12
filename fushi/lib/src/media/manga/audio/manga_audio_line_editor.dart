@@ -456,7 +456,8 @@ Future<bool> _reviewCandidate(
   MangaAudioVolume volume,
   MangaRegenerateCandidate candidate,
 ) async {
-  final AudiobookPlayerController? playing = host.audiobookSession.controller;
+  final AudiobookPlayerController? playing =
+      host.audiobookHost.audiobookSession.controller;
   if (playing != null && playing.isPlaying) await playing.pause();
   final String path = await mangaCandidatePath(host, volume.bookKey, candidate);
   final AudioPlayer player = AudioPlayer();

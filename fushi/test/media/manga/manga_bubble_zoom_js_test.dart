@@ -130,28 +130,26 @@ void main() {
         inlineSelectionJs: '',
         readerPreferences: const MangaReaderPreferences(),
         bubbleZoomCloseLabel: '收起"放大',
-        bubbleZoomAppleStyle: true,
+        bubbleZoomButtonCss:
+            ({required bool einkMode, required int motionMs}) =>
+                mangaAppleBubbleZoomButtonCss(
+                  einkMode: einkMode,
+                  motionMs: motionMs,
+                ),
       );
       expect(doc, contains(r'var BZ_CLOSE_LABEL = "收起\"放大";'));
       expect(doc, contains("close.className = 'manga-bz-close';"));
       expect(
         doc,
-        contains(
-          mangaBubbleZoomButtonCss(
-            einkMode: false,
-            appleStyle: true,
-            motionMs: 165,
-          ),
-        ),
+        contains(mangaAppleBubbleZoomButtonCss(einkMode: false, motionMs: 165)),
       );
     });
   });
 
   group('浮层按钮样式', () {
     test('MD3：40px 容器 + state layer，按下缩放、悬停抬起', () {
-      final String css = mangaBubbleZoomButtonCss(
+      final String css = mangaMaterialBubbleZoomButtonCss(
         einkMode: false,
-        appleStyle: false,
         motionMs: 150,
       );
       expect(css, contains('width:40px;height:40px;border-radius:20px;'));
@@ -169,9 +167,8 @@ void main() {
     });
 
     test('Apple：30px 毛玻璃 + 粗笔画，按下变暗缩小', () {
-      final String css = mangaBubbleZoomButtonCss(
+      final String css = mangaAppleBubbleZoomButtonCss(
         einkMode: false,
-        appleStyle: true,
         motionMs: 150,
       );
       expect(css, contains('width:30px;height:30px;border-radius:15px;'));
@@ -184,18 +181,14 @@ void main() {
 
     test('减弱动态效果：不写过渡、不缩放；墨水屏：黑白描边、无动效', () {
       for (final bool apple in <bool>[false, true]) {
-        final String still = mangaBubbleZoomButtonCss(
-          einkMode: false,
-          appleStyle: apple,
-          motionMs: 0,
-        );
+        final String still = (apple
+            ? mangaAppleBubbleZoomButtonCss
+            : mangaMaterialBubbleZoomButtonCss)(einkMode: false, motionMs: 0);
         expect(still, isNot(contains('transition')));
         expect(still, isNot(contains('scale(')));
-        final String eink = mangaBubbleZoomButtonCss(
-          einkMode: true,
-          appleStyle: apple,
-          motionMs: 150,
-        );
+        final String eink = (apple
+            ? mangaAppleBubbleZoomButtonCss
+            : mangaMaterialBubbleZoomButtonCss)(einkMode: true, motionMs: 150);
         expect(
           eink,
           contains('background:#fff;color:#000;border:1px solid #000;'),

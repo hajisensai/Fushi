@@ -1,11 +1,16 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
+
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
 
 Future<({ui.Image image, ByteData bytes})> _captureGridImage(
   WidgetTester tester,
@@ -95,7 +100,7 @@ void _expectNearColor(
 void main() {
   // 固定「现在」= 2026-07-15（周三），避免依赖真实时钟。
   final DateTime now = DateTime(2026, 7, 15, 10, 30);
-  final String todayKey = statDateKey(DateTime(2026, 7, 15));
+  final String todayKey = _kCal.dateKeyOf(DateTime(2026, 7, 15));
 
   const double cell = 12;
   const double spacing = 3;
@@ -122,6 +127,7 @@ void main() {
             child: StatContributionHeatmap(
               valueByDateKey: valueByDateKey ?? <String, int>{todayKey: 123},
               now: now,
+              calendar: _kCal,
               baseColor: baseColor,
               emptyColor: emptyColor,
               emptyBorderColor: emptyBorderColor,
@@ -258,7 +264,7 @@ void main() {
         width: maxWeeks * (cell + spacing) - spacing,
         valueByDateKey: <String, int>{
           for (int row = 0; row < 4; row++)
-            statDateKey(previousMonday.add(Duration(days: row))): row + 1,
+            _kCal.dateKeyOf(previousMonday.add(Duration(days: row))): row + 1,
         },
         backgroundColor: Colors.black,
         emptyColor: Colors.black,

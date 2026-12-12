@@ -118,18 +118,18 @@ void main() {
 
     test('目录导入把打包移到后台 isolate（不在主 isolate 同步压缩）', () {
       // 真正会卡 UI 的同步重活：listSync(recursive) + readAsBytesSync +
-      // ZipEncoder().encode，必须只存在于丢进 Isolate.run 的 packDirectoryToZip
+      // ZipEncoder().encode，必须只存在于丢进 runIsolateWithRoots 的 packDirectoryToZip
       // 里，不能再裸跑在 importFromDirectory 主体。
       expect(
-        manager.contains('Isolate.run'),
+        manager.contains('runIsolateWithRoots'),
         isTrue,
         reason: '目录打包必须在后台 isolate 执行',
       );
       expect(manager.contains('packDirectoryToZip'), isTrue);
       expect(
-        manager.contains('Isolate.run(() => packDirectoryToZip'),
+        manager.contains('runIsolateWithRoots(() => packDirectoryToZip'),
         isTrue,
-        reason: '打包函数必须经 Isolate.run 调用',
+        reason: '打包函数必须经 runIsolateWithRoots 调用',
       );
 
       // 打包已改为 ZipFileEncoder 逐文件流式 STORE（不再有整目录内存 Archive +

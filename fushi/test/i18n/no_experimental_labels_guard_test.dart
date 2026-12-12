@@ -1,7 +1,6 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:test/test.dart';
+
+import '../../tool/i18n_source.dart';
 
 /// 源码守卫：**用户可见文案里不得再出现「实验性」标注**。
 ///
@@ -49,34 +48,21 @@ void main() {
   };
 
   test('17 个语言的 i18n 值里不得出现「实验性」标注', () {
-    final Directory dir = Directory('lib/i18n');
-    expect(
-      dir.existsSync(),
-      isTrue,
-      reason: 'i18n 目录必须存在（cwd=${Directory.current.path}）',
-    );
-
-    final List<File> files = dir
-        .listSync()
-        .whereType<File>()
-        .where((File f) => f.path.endsWith('.i18n.json'))
-        .toList();
-    // 反空转：Slang 要求 17 个语言文件齐全，扫描面必须真的是这 17 个。
-    expect(files.length, 17, reason: '应扫到 17 个语言文件，实际 ${files.length} 个');
+    final List<String> locales = appI18nLocales();
+    // 反空转：Slang 要求 17 种语言齐全，扫描面必须真的是这 17 种。
+    expect(locales.length, 17, reason: '应扫到 17 种语言，实际 ${locales.length} 种');
 
     final List<String> offenders = <String>[];
-    for (final File f in files) {
-      final Map<String, dynamic> map =
-          jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
-      // 反空转：每个文件都必须有内容，否则「没命中」毫无意义。
-      expect(map, isNotEmpty, reason: '${f.path} 解析出空表');
-      map.forEach((String key, dynamic value) {
-        if (value is! String) return;
+    for (final String locale in locales) {
+      final Map<String, String> map = appI18nTable(locale);
+      // 反空转：每种语言都必须有内容，否则「没命中」毫无意义。
+      expect(map, isNotEmpty, reason: '$locale 解析出空表');
+      map.forEach((String key, String value) {
         if (releaseChannelKeys.contains(key)) return;
         final String lower = value.toLowerCase();
         for (final String stem in stems) {
           if (lower.contains(stem)) {
-            offenders.add('${f.uri.pathSegments.last} :: $key = $value');
+            offenders.add('$locale :: $key = $value');
             return;
           }
         }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1017 源码守卫：固定版式 SVG 竖排 EPUB 打开一片空白。
 ///
@@ -20,28 +21,29 @@ import 'package:test/test.dart';
 /// 守卫落在最强可靠可落地的源码语料层（ReaderFushiPage 过重无法在 widget test 拉起跑该 boot，
 /// 与 reader_* 一系列 *_static_test / BUG-868 守卫同纪律）。删掉任一保护即红。
 void main() {
-  String read(String rel) {
+  String read(String rel, {List<String> engine = const <String>[]}) {
     final File f = File(rel);
     expect(f.existsSync(), isTrue, reason: '文件不存在：$rel');
-    return f.readAsStringSync().replaceAll('\r\n', '\n');
+    return readReaderSources(
+      dart: <String>[rel],
+      engine: engine,
+    ).replaceAll('\r\n', '\n');
   }
 
-  test('分页/连续外壳共享的 boot 必须 try/catch 包 initialize()（BUG-1017 ①）', () {
-    final String src = read('lib/src/reader/reader_pagination_scripts.dart');
+  test('三种 mode 共享的 boot 必须 try/catch 包 initialize()（BUG-1017 ①）', () {
+    final String src = readerEngineFile('core');
 
-    // 定位 `_sharedInitBoot` 常量体。
-    final int start = src.indexOf("static const String _sharedInitBoot = '''");
-    expect(start, greaterThan(-1), reason: '找不到 _sharedInitBoot');
-    final int end = src.indexOf("''';", start);
-    expect(end, greaterThan(start), reason: 'boot 常量未闭合');
+    // 定位 core 的 `R.bootInitializeOnLoad`（分页 / 连续 / VN 三个 mode 都经它 boot）。
+    final int start = src.indexOf(
+      'R.bootInitializeOnLoad = function(C, afterInitialize) {',
+    );
+    expect(start, greaterThan(-1), reason: '找不到 R.bootInitializeOnLoad');
+    final int end = src.indexOf('\n};', start);
+    expect(end, greaterThan(start), reason: 'boot 函数未闭合');
     final String boot = src.substring(start, end);
 
-    // boot 定义受保护的 `_fushiBootInitialize`：try 里调 initialize()，catch 里 console.error。
-    expect(
-      boot.contains('function _fushiBootInitialize()'),
-      isTrue,
-      reason: 'boot 必须经受保护的 _fushiBootInitialize 调用 initialize()',
-    );
+    // boot 内部的 `boot()`：try 里调 initialize()，catch 里 console.error 并发失败回执。
+    expect(boot.contains('function boot() {'), isTrue);
     expect(
       boot.contains('try {'),
       isTrue,
@@ -55,25 +57,30 @@ void main() {
     expect(
       boot.contains('} catch (e) {'),
       isTrue,
-      reason: 'boot 必须 catch 住 initialize() 的同步抛（否则冲出 IIFE 卡 cloak）',
+      reason: 'boot 必须 catch 住 initialize() 的同步抛（否则冲出 install 卡 cloak）',
     );
     expect(
       boot.contains('console.error'),
       isTrue,
       reason: 'boot catch 必须 console.error 暴露真错供定位',
     );
-    // 裸调用（不经 _fushiBootInitialize）会绕过保护 —— boot 里两处触发都必须走它
-    // （带分号的调用点，排除 `function _fushiBootInitialize()` 定义本身）。
+    // load 事件与 readyState==="complete" 两处触发都必须走受保护的 boot。
+    expect(boot.contains("window.addEventListener('load', boot);"), isTrue);
     expect(
-      RegExp(r'_fushiBootInitialize\(\);').allMatches(boot).length,
-      2,
-      reason: 'load 事件与 readyState==="complete" 两处都必须走受保护的 boot',
+      boot.contains("if (document.readyState === 'complete') boot();"),
+      isTrue,
+    );
+    expect(
+      RegExp(r'window\.fushiReader\.initialize\(\);').allMatches(boot).length,
+      1,
+      reason: 'initialize() 只在受保护的 boot() 里调一次，不得另有裸调用',
     );
   });
 
   test('reader-setup IIFE 必须无条件兜底摘 fushi-cloak（BUG-1017 ②）', () {
     final String src = read(
       'lib/src/pages/implementations/reader_fushi/webview.part.dart',
+      engine: const <String>['install'],
     );
 
     // 顶部幂等 microtask 兜底摘 cloak：Promise.resolve().then 里 getElementById('fushi-cloak').remove()。

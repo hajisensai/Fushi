@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -19,7 +20,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
+
+import '../helpers/video_progress_seed.dart';
 
 /// 视频首页「继续观看」行的 Next-Up 语义（用户实报）：一集从头看到尾再退出，
 /// 合集就从「继续观看」消失、只剩「下一集」行有它；中途退出的反而在。同一部番在
@@ -32,6 +36,8 @@ import '../helpers/test_platform_services.dart';
 /// 的第一项提成首屏主卡（key 沿用继续观看卡）。本文件每条都只有一部在看，被测合集
 /// 就是主卡；横排版主卡把副标题与「已看 N 集」拼成一行，故文案用包含匹配。
 void main() {
+  setUp(() => showShellTabForTest(HomeTab.video));
+
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -124,16 +130,22 @@ void main() {
     int positionMs = 0,
     bool completed = false,
     int? lastPlayedAt,
-  }) => db.upsertVideoBook(
-    VideoBooksCompanion(
-      bookUid: Value<String>(uid),
-      title: Value<String>(title),
-      videoPath: Value<String>('/abs/$title.mp4'),
-      lastPositionMs: Value<int>(positionMs),
-      completedAt: Value<DateTime?>(completed ? DateTime.now() : null),
-      lastPlayedAt: Value<int?>(lastPlayedAt),
-    ),
-  );
+  }) async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(title),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('/abs/$title.mp4')),
+      ),
+    );
+    await seedVideoProgress(
+      db,
+      uid,
+      positionMs: positionMs,
+      playedAt: lastPlayedAt,
+      completedAt: completed ? DateTime.now() : null,
+    );
+  }
 
   Finder continueCard(int cid) =>
       find.byKey(ValueKey<String>('home_video_continue_collection_$cid'));

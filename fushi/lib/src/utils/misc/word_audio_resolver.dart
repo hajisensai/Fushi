@@ -545,12 +545,15 @@ class WordAudioResolver {
   }) async {
     if (info == null) return null;
 
-    final String? file = info['file'] as String?;
-    final String? source = info['source'] as String?;
-    if (file == null || source == null) return null;
-
-    final int dbIndex = (info['dbIndex'] as int?) ?? fallbackDbIndex;
-    return extractLocalAudio(file, source, dbIndex: dbIndex);
+    // 本地音频库查询出来的一行：按型取，缺字段 / 形状不符就当没找到。
+    if (info case {'file': final String file, 'source': final String source}) {
+      final int dbIndex = switch (info['dbIndex']) {
+        final int i => i,
+        _ => fallbackDbIndex,
+      };
+      return extractLocalAudio(file, source, dbIndex: dbIndex);
+    }
+    return null;
   }
 
   static String expandTemplate({

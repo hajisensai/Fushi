@@ -21,6 +21,8 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
+import 'package:fushi/src/diagnostics/video_diag_log.dart' show VideoDiagLog;
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
@@ -31,7 +33,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile;
+    show readAtomicallyWrittenTextFile, readAtomicallyWrittenTextFileIfExists;
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart'
     show ocrIntraOpNumThreads, resolveOcrPlatform;
 
@@ -60,6 +62,9 @@ class MangaOcrRunningJob {
   StreamSubscription<MangaOcrBackgroundEvent>? _source;
 
   MangaOcrBackgroundEvent? _lastEvent;
+
+  /// 漫画 OCR 计时流水（CL9cgrzfJ1）；诊断关着时为 null，各节点 `?.` 零开销。
+  MangaOcrJobDiagTrace? _diag;
   MokuroPayload? _result;
   Object? _error;
   bool _cancelled = false;
@@ -129,6 +134,7 @@ class MangaOcrRunningJob {
   /// 改道（[MangaOcrBackgroundJob.focus] 为 null）或已结束时什么都不做。
   void focusPage(String pageId) {
     if (_ended) return;
+    _diag?.focusRequested(pageId);
     job.focus?.request(pageId);
   }
 
@@ -174,6 +180,13 @@ class MangaOcrRunningJob {
   Future<void> _end() async {
     if (_ended) return;
     _ended = true;
+    _diag?.ended(
+      _cancelled
+          ? 'cancelled'
+          : _error != null
+          ? 'failed'
+          : 'done',
+    );
     for (final MangaReaderSession session in _sessions) {
       try {
         await session.close();
@@ -485,6 +498,10 @@ class MangaOcrJobRegistry {
     );
     _dropPaused(job.bookKey, job.managedDirectory);
     _jobs[job.bookKey] = running;
+    running._diag = MangaOcrJobDiagTrace.begin(
+      engine: job.engine.name,
+      runningJobs: _jobs.length,
+    );
     _notifyChanged();
     // 同目录上一个任务的跟随步骤还在收尾：新任务会重写这份 manga.json 并带着
     // 自己的跟随步骤，旧的继续跑只会对着过期的页花钱。
@@ -504,6 +521,17 @@ class MangaOcrJobRegistry {
         .listen(
           (MangaOcrBackgroundEvent event) {
             running._lastEvent = event;
+            final MangaOcrJobDiagTrace? diag = running._diag;
+            if (diag != null && !event.finished) {
+              final MokuroImage? page = event.page;
+              diag.progress(
+                pagesDone: event.pagesDone,
+                pagesTotal: event.pagesTotal,
+                uploading: event.uploading,
+                pageIndex: event.pageIndex,
+                pageId: page == null ? null : mangaPageId(page.url),
+              );
+            }
             if (!running._observers.isClosed) {
               running._observers.add(event);
             }
@@ -568,6 +596,11 @@ class MangaOcrJobRegistry {
     final Completer<MangaOcrRunningJob?> started =
         Completer<MangaOcrRunningJob?>();
     final _QueuedJob entry = _QueuedJob(job, mangaJsonPath);
+    // 诊断（CL9cgrzfJ1）：入队时刻与前面排着的个数；关着时不取时间。
+    final int? enqueuedAtMs = mangaOcrDiagEnabled()
+        ? VideoDiagLog.instance.uptimeMs
+        : null;
+    final int queuedAhead = _queued[bookKey]?.length ?? 0;
     // 别处（阅读器、作品页、管理页「继续」）把暂停的目录重新排上：暂停作废。
     _dropPaused(bookKey, job.managedDirectory);
     _queued.putIfAbsent(bookKey, () => <_QueuedJob>[]).add(entry);
@@ -590,6 +623,12 @@ class MangaOcrJobRegistry {
           job: job,
           mangaJsonPath: mangaJsonPath,
         );
+        if (enqueuedAtMs != null) {
+          running._diag?.queued(
+            waitMs: VideoDiagLog.instance.uptimeMs - enqueuedAtMs,
+            queuedAhead: queuedAhead,
+          );
+        }
         started.complete(running);
         // 名额占到执行器真正停下：用户取消 / 暂停只是让它停，停下之前模型还在
         // 内存里。
@@ -816,6 +855,9 @@ class MangaOcrJobRegistry {
     if (resultPath == null) {
       throw StateError('OCR finished without a result path');
     }
+    final Stopwatch? ingestWatch = running._diag == null
+        ? null
+        : (Stopwatch()..start());
     // 整卷产物几 MB：读进来以后的解析放后台 isolate，不占 UI isolate。产物由
     // writeTextFileAtomically 写，读也走配套的读法：Windows 上开着读会让同一刻
     // 往这个文件上的替换以「拒绝访问」失败（BUG-4801）。
@@ -840,6 +882,12 @@ class MangaOcrJobRegistry {
     );
     running._result = written;
     follower?.onPersisted(target, written);
+    if (ingestWatch != null) {
+      running._diag?.persisted(
+        ingestMs: ingestWatch.elapsedMilliseconds,
+        pagesTotal: written.images.length,
+      );
+    }
     return event;
   }
 
@@ -852,11 +900,12 @@ class MangaOcrJobRegistry {
     String mangaJsonPath,
     MokuroPayload result,
   ) async {
-    final File file = File(mangaJsonPath);
-    if (!await file.exists()) return result;
-    final MokuroPayload volume = await parseMangaJsonOffUi(
-      await readAtomicallyWrittenTextFile(file),
+    // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
+    final String? source = await readAtomicallyWrittenTextFileIfExists(
+      File(mangaJsonPath),
     );
+    if (source == null) return result;
+    final MokuroPayload volume = await parseMangaJsonOffUi(source);
     if (volume.images.isEmpty) return result;
     final MangaOcrAlignment aligned = alignMangaOcrResult(
       volume: volume,

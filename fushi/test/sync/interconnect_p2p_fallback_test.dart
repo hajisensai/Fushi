@@ -171,10 +171,10 @@ void main() {
     final List<InterconnectHostTarget> probed =
         await probeInterconnectHostTargets(
           repository: repo,
-          probe: (SyncRepository r, FushiClientUrl peer) async {
+          probe: (SyncRepository r, InterconnectHostTarget target) async {
             final SrsRemoteHostClient c = SrsRemoteHostClient(
               repository: r,
-              peer: peer,
+              peer: target.peer,
             );
             try {
               return await c.supportsRemoteStore();

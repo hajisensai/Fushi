@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-4751 守卫：设置 › 外观（含页面背景）与导航速览卡（复习页「辞書」卡的
 /// Open / Lookup history）用到的每个 i18n key，日文值里必须有假名或汉字。
@@ -43,12 +43,8 @@ void main() {
       reason: '扫描面失效',
     );
 
-    final Map<String, dynamic> en =
-        jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
-    final Map<String, dynamic> ja =
-        jsonDecode(File('lib/i18n/strings_ja.i18n.json').readAsStringSync())
-            as Map<String, dynamic>;
+    final Map<String, dynamic> en = appI18nTable('en');
+    final Map<String, dynamic> ja = appI18nTable('ja');
     final RegExp japanese = RegExp('[぀-ヿ㐀-鿿]');
     final RegExp englishWord = RegExp('[A-Za-z]{3}');
 

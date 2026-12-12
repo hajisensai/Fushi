@@ -19,7 +19,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -28,6 +27,7 @@ import 'package:fushi_engine/media/video/metadata/anime_identity_mapping.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 只读交叉引用端口（测试注入假实现）。
 abstract interface class AnimeTmdbCrossReference {
@@ -139,7 +139,7 @@ class AnimeTmdbCrossReferenceStore implements AnimeTmdbCrossReference {
       final String? lastModified = response.headers['last-modified'];
       final int checkedAt = _now().millisecondsSinceEpoch;
       // 十几 MB 的 jsonDecode + 投影整段放后台 isolate，结果只回传紧凑串。
-      final String encoded = await Isolate.run(
+      final String encoded = await runIsolateWithRoots(
         () => _buildCompactJson(
           body,
           etag: etag,
@@ -153,7 +153,7 @@ class AnimeTmdbCrossReferenceStore implements AnimeTmdbCrossReference {
       _index = _CompactIndex.decode(encoded);
       _updates.add(null);
       return true;
-    } on Object catch (error) {
+    } on Exception catch (error) {
       _failed = true;
       engineLog.logDiagnostic('AnimeTmdbCrossReferenceStore.refresh', '$error');
       return false;

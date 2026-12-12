@@ -2,7 +2,7 @@
 // 书架 / 视频库 / 漫画库 / 游戏库（官网「App 全貌」截图用）。
 //
 // 用法（在 fushi/ 下）：
-//   dart run tool/site_previews/fetch_library_fixtures.dart --out <缓存目录>
+//   dart tool/site_previews/fetch_library_fixtures.dart --out <缓存目录>
 //     [--manifest tool/site_previews/library_sources.json]
 //     [--proxy http://127.0.0.1:7890]   默认读 HTTPS_PROXY / HTTP_PROXY
 //     [--ffmpeg ffmpeg]                 视频截取 / 静帧生成用
@@ -19,7 +19,10 @@
 //   videos/<id>.mp4|.jpg      官方小体积预告截一小段；没有就用海报生成 3 秒静帧
 //   manga/<id>.cbz|.jpg       Pepper&Carrot 日文版每集一个 CBZ
 //   games/<id>.jpg            游戏封面（不下载游戏本体）
-//   library.json              {books, videos, manga, games}
+//   music/<id>/NN.flac|cover.jpg 一张专辑一个目录：封面用公有领域画作，音轨是本脚本用
+//                             ffmpeg 现合成的和弦音（自制，不含任何第三方录音），
+//                             带标题 / 艺人 / 专辑 / 曲序标签，供音乐库真扫描入库
+//   library.json              {books, videos, manga, games, music}（视频条目带产物时长 seconds）
 //   ATTRIBUTION.txt           全部条目的授权与署名
 //
 // 青空文库原文是 Shift_JIS（CP932）。fushi 的依赖里没有纯 Dart 的 CP932 解码器，
@@ -35,12 +38,17 @@ import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../test_flow/step_processes.dart';
+
 /// 派生产物格式变了就加一，让旧缓存的产物全部重建。
 const int kGeneratorVersion = 4;
 
 /// Wikimedia 的 User-Agent 政策要求可识别的 UA。
 const String kUserAgent =
     'FushiLibraryFixtures/1.0 (https://github.com/hajisensai/fushi; site preview fixtures)';
+
+/// 没有官方预告可截时，用海报生成的静帧视频时长（秒）。
+const int kStillVideoSeconds = 3;
 
 /// 封面最长边（像素）。
 const int kCoverMaxHeight = 1000;
@@ -431,6 +439,8 @@ class _ItemRun {
         return _manga();
       case 'game':
         return _game();
+      case 'music':
+        return _music();
       default:
         throw FixtureError('未知 kind: $kind');
     }
@@ -529,6 +539,10 @@ class _ItemRun {
       'title': title,
       'file': fileRel,
       'cover': coverRel,
+      // 产物时长（秒）：播种观看进度要落在片长以内，否则库页显示「已看完」。
+      'seconds': clip == null
+          ? '$kStillVideoSeconds'
+          : '${(clipJson!['duration'] as num?) ?? 6}',
     };
     final String fp = _fingerprint(inputs);
     if (_upToDate(fp, <String>[fileRel, coverRel])) {
@@ -580,7 +594,7 @@ class _ItemRun {
         '-i',
         'anullsrc=channel_layout=stereo:sample_rate=48000',
         '-t',
-        '3',
+        '$kStillVideoSeconds',
         '-vf',
         'scale=1280:720:force_original_aspect_ratio=decrease,'
             'pad=1280:720:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p',
@@ -673,6 +687,97 @@ class _ItemRun {
     _markBuilt(fp);
     return ItemOutcome(id, kind, 'built', entry: entry);
   }
+
+  /// 一张专辑：公有领域封面 + 自制合成音轨（[musicToneFilter]），曲目标签写全，
+  /// 音乐库按真实扫描路径入库（目录封面 cover.jpg）。
+  Future<ItemOutcome> _music() async {
+    final Asset cover = Asset(item['cover'] as Map<String, dynamic>);
+    final FetchResult c = await fetch(cover, 'cover');
+    final List<String> tracks = (item['tracks'] as List<dynamic>)
+        .cast<String>();
+    if (tracks.isEmpty) throw FixtureError('music 条目没有 tracks');
+    final String artist = item['author'] as String;
+    final String dirRel = 'music/$id';
+    final String coverRel = '$dirRel/cover.jpg';
+    final List<String> trackRels = <String>[
+      for (int i = 0; i < tracks.length; i++)
+        '$dirRel/${(i + 1).toString().padLeft(2, '0')}.flac',
+    ];
+    final Map<String, String> entry = <String, String>{
+      'title': title,
+      'artist': artist,
+      'dir': dirRel,
+      'cover': coverRel,
+    };
+    final String fp = _fingerprint(<FetchResult>[c]);
+    if (_upToDate(fp, <String>[coverRel, ...trackRels])) {
+      return ItemOutcome(id, kind, 'cached', entry: entry);
+    }
+    // 整个专辑目录重建：音乐库按目录扫描，旧格式 / 旧曲目留着会被一起扫进库。
+    final Directory albumDir = Directory(p.join(opt.outDir, dirRel));
+    if (albumDir.existsSync()) albumDir.deleteSync(recursive: true);
+    File(_out(coverRel)).writeAsBytesSync(
+      makeCoverJpeg(File(c.path).readAsBytesSync(), cover.crop),
+    );
+    final int seed = sha256OfString(id).codeUnitAt(0);
+    for (int i = 0; i < tracks.length; i++) {
+      final int seconds = 120 + (seed * 7 + i * 53) % 90;
+      await runFfmpeg(opt.ffmpeg, <String>[
+        '-f',
+        'lavfi',
+        '-i',
+        musicToneFilter(seed + i, seconds),
+        '-af',
+        'afade=t=in:d=2,afade=t=out:st=${seconds - 4}:d=4',
+        // 合成的纯音 FLAC 压得很小（每首约 2 MB），曲库里显示成常见的无损 16/44.1。
+        '-sample_fmt',
+        's16',
+        '-c:a',
+        'flac',
+        '-compression_level',
+        '8',
+        '-metadata',
+        'title=${tracks[i]}',
+        '-metadata',
+        'artist=$artist',
+        '-metadata',
+        'album_artist=$artist',
+        '-metadata',
+        'album=$title',
+        '-metadata',
+        'track=${i + 1}/${tracks.length}',
+        '-metadata',
+        'date=${item['year'] ?? 2026}',
+        '-metadata',
+        'genre=${item['genre'] ?? 'Ambient'}',
+        _out(trackRels[i]),
+      ]);
+    }
+    _markBuilt(fp);
+    return ItemOutcome(id, kind, 'built', entry: entry);
+  }
+}
+
+/// 自制音轨：五声音阶上的三音和弦 + 慢速起伏（ffmpeg aevalsrc），[seed] 定和弦。
+/// 只为让音乐库里的曲目是能播放、时长真实的文件，不模仿任何现成作品。
+String musicToneFilter(int seed, int seconds) {
+  const List<double> scale = <double>[
+    196.00,
+    220.00,
+    246.94,
+    293.66,
+    329.63,
+    392.00,
+    440.00,
+    493.88,
+  ];
+  final double f1 = scale[seed % 5];
+  final double f2 = scale[(seed % 5) + 2];
+  final double f3 = scale[(seed % 5) + 3];
+  final double lfo = 0.1 + (seed % 4) * 0.05;
+  return "aevalsrc=exprs='0.10*sin(2*PI*$f1*t)*(0.7+0.3*sin(2*PI*$lfo*t))"
+      "+0.07*sin(2*PI*$f2*t)+0.05*sin(2*PI*$f3*t)*(0.6+0.4*cos(2*PI*${lfo / 2}*t))'"
+      ':s=44100:d=$seconds';
 }
 
 // ---------------------------------------------------------------------------
@@ -786,32 +891,38 @@ Future<String> decodeExternal(
   ];
   final List<String> errors = <String>[];
   for (final List<String> cmd in candidates) {
-    try {
-      final Process proc = await Process.start(cmd.first, cmd.sublist(1));
-      final Future<List<int>> outF = proc.stdout.fold<List<int>>(
-        <int>[],
-        (List<int> acc, List<int> chunk) => acc..addAll(chunk),
-      );
-      final Future<String> errF = proc.stderr.transform(utf8.decoder).join();
-      // 候选进程可能一启动就退出（例如 Windows 上 WindowsApps 里的 python3
-      // 占位程序），这时写 stdin 会报管道已关闭；以退出码为准换下一个候选。
-      String stdinError = '';
+    // 每个候选单独一组进程（test_flow/step_processes.dart），它留下的随它结束。
+    final String? decoded = await inStepProcesses((StepProcesses steps) async {
       try {
-        proc.stdin.add(bytes);
-        await proc.stdin.close();
-      } on Object catch (e) {
-        stdinError = ' (stdin: $e)';
+        final Process proc = await steps.start(cmd.first, cmd.sublist(1));
+        final Future<List<int>> outF = proc.stdout.fold<List<int>>(
+          <int>[],
+          (List<int> acc, List<int> chunk) => acc..addAll(chunk),
+        );
+        final Future<String> errF = proc.stderr.transform(utf8.decoder).join();
+        // 候选进程可能一启动就退出（例如 Windows 上 WindowsApps 里的 python3
+        // 占位程序），这时写 stdin 会报管道已关闭；以退出码为准换下一个候选。
+        String stdinError = '';
+        try {
+          proc.stdin.add(bytes);
+          await proc.stdin.close();
+        } on Object catch (e) {
+          stdinError = ' (stdin: $e)';
+        }
+        final int code = await proc.exitCode;
+        await steps.end(proc);
+        final List<int> out = await outF;
+        final String err = await errF;
+        if (code == 0 && out.isNotEmpty && stdinError.isEmpty) {
+          return utf8.decode(out);
+        }
+        errors.add('${cmd.first}: exit $code ${err.trim()}$stdinError');
+      } on ProcessException catch (e) {
+        errors.add('${cmd.first}: ${e.message}');
       }
-      final int code = await proc.exitCode;
-      final List<int> out = await outF;
-      final String err = await errF;
-      if (code == 0 && out.isNotEmpty && stdinError.isEmpty) {
-        return utf8.decode(out);
-      }
-      errors.add('${cmd.first}: exit $code ${err.trim()}$stdinError');
-    } on ProcessException catch (e) {
-      errors.add('${cmd.first}: ${e.message}');
-    }
+      return null;
+    });
+    if (decoded != null) return decoded;
   }
   throw FixtureError(
     '没有可用的 $label 解码器（iconv / python / PowerShell）:\n  ${errors.join('\n  ')}',
@@ -1325,6 +1436,7 @@ void writeLibraryJson(String outDir, List<ItemOutcome> outcomes) {
     'videos': of('video'),
     'manga': of('manga'),
     'games': of('game'),
+    'music': of('music'),
   };
   File(
     p.join(outDir, 'library.json'),

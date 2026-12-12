@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo, RemoteVideoStreamUrls;
 import 'package:fushi/src/sync/cloud_video_stream_relay.dart';
@@ -77,9 +78,11 @@ class CloudRemoteVideoClient implements RemoteVideoSource {
       kSyncVideosManifestName,
     );
     if (asset == null) return const <RemoteVideoManifestEntry>[];
-    final Object? json = await backend.getJsonAsset(asset.id);
-    if (json == null) return const <RemoteVideoManifestEntry>[];
-    return RemoteVideoManifest.fromJson(json).videos;
+    return await backend.readJsonAsset(
+          asset.id,
+          (Object? json) => RemoteVideoManifest.fromJson(json).videos,
+        ) ??
+        const <RemoteVideoManifestEntry>[];
   }
 
   /// [RemoteVideoSource] 视图：把云清单条目适配成库页主网格消费的 [RemoteVideoInfo]。
@@ -184,8 +187,8 @@ class CloudRemoteVideoClient implements RemoteVideoSource {
 ///
 /// 云清单没有外挂字幕、没有服务端断点，这两组方法按 [RemoteVideoClient] 契约给
 /// 「不支持」的答复：断点读回 (0, 0)、上报 no-op——进度由播放页按
-/// `videoRemotePositionEpisodePrefKey(<manifest uid>, 0)` 落本机 prefs，键只取
-/// 云端条目身份，与临期 URL / 本地端口无关；下载入库后由库页把它接到本地行。
+/// `(<manifest uid>, 0)` 落本机进度表（`video_progress`），键只取云端条目身份，与
+/// 临期 URL / 本地端口无关；下载入库后本地行用的是同一个 uid，进度原样接上。
 /// 流里的内嵌字幕照常由 libmpv 解出。
 class CloudStreamVideoClient extends RemoteVideoClient {
   CloudStreamVideoClient._(this._cloud, this._reader, this._relay);
@@ -222,7 +225,7 @@ class CloudStreamVideoClient extends RemoteVideoClient {
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final AssetEntry asset = await _videoAsset(id);
     await _preflight(asset.id);
@@ -281,7 +284,7 @@ class CloudStreamVideoClient extends RemoteVideoClient {
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     throw SyncBackendError('cloud videos have no server-side subtitles: $id');
@@ -291,7 +294,7 @@ class CloudStreamVideoClient extends RemoteVideoClient {
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   /// 云盘没有服务端断点可上报；本机 prefs 已由播放页写好。
@@ -300,6 +303,6 @@ class CloudStreamVideoClient extends RemoteVideoClient {
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 }

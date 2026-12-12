@@ -5,6 +5,7 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_worker.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_engine/media/torrent/torrent_memory.dart';
 import 'package:fushi_engine/media/torrent/tracker_subscription.dart';
 import 'package:fushi_torrent/fushi_torrent.dart';
@@ -51,7 +52,7 @@ class EmbeddedTorrentHostClient {
   String get libtorrentVersion => capabilities.libtorrentVersion;
 
   /// 见 [EmbeddedTorrentHost.hasRestored]（本端镜像：open 时的握手值 +
-  /// 之后每次 [restoreFromResume] 的结果）。
+  /// 之后每次 [updateRetention] 的结果）。
   bool get hasRestored => _hasRestored;
 
   bool get isClosed => _worker.isClosed;
@@ -99,25 +100,40 @@ class EmbeddedTorrentHostClient {
   /// 底层 DLL 是否具备 per-torrent 暂停/恢复原语。
   bool get supportsPauseControl => capabilities.supportsPauseControl;
 
-  /// 见 [EmbeddedTorrentHost.restoreFromResume]。
-  Future<int> restoreFromResume(Set<String>? keepIds) async {
+  /// 推一份所有者登记派生的保留集合；登记第一次完整时宿主顺带补做恢复，返回
+  /// 加回来的种子数。见 [EmbeddedTorrentHost.updateRetention]。
+  Future<int> updateRetention(TorrentRetention retention) async {
     final (int restored, bool hasRestored) = await _worker.run(
-      _restoreFromResume(keepIds),
+      _updateRetention(retention),
     );
     _hasRestored = hasRestored;
     return restored;
   }
 
-  /// 见 [EmbeddedTorrentHost.saveResumeSnapshot]。
-  Future<int?> saveResumeSnapshot(Set<String>? keepIds, {bool force = false}) =>
-      _worker.run(_saveResumeSnapshot(keepIds, force));
+  /// 把一份新的保留登记推给这个宿主（app 与服务端共用这一处）：登记第一次完整、宿主
+  /// 之前因登记不完整跳过了恢复时，宿主顺带补做；补回了种子就立刻重开 discovery，
+  /// 不等下一次维护时钟。宿主已关 / 推送途中被关（换库 / 数据根迁移 / 工作 isolate
+  /// 退出）时什么也不做：它关前已按上一份登记存过 resume，下一次打开按当时的登记恢复。
+  Future<void> publishRetention(TorrentRetention retention) async {
+    if (isClosed) return;
+    try {
+      final int restored = await updateRetention(retention);
+      if (restored > 0) await reconcileNetworkDiscoveryState();
+    } on EmbeddedTorrentWorkerClosed {
+      // 见上：关闭与推送竞发。
+    }
+  }
+
+  /// 见 [EmbeddedTorrentHost.saveResumeSnapshot]（按宿主持有的保留集合剪枝）。
+  Future<int?> saveResumeSnapshot({bool force = false}) =>
+      _worker.run(_saveResumeSnapshot(force));
 
   /// 进程退出前的最后一次 resume 保存（不关 session），见
   /// [EmbeddedTorrentHost.flushResumeForExit]。工作 isolate 已关时 no-op。
-  Future<void> flushResumeForExit(Set<String>? keepIds) async {
+  Future<void> flushResumeForExit() async {
     if (isClosed) return;
     try {
-      await _worker.run(_flushResumeForExit(keepIds));
+      await _worker.run(_flushResumeForExit());
     } on EmbeddedTorrentWorkerClosed {
       // 关闭与退出竞发：关闭路径自己已存过一次。
     }
@@ -214,14 +230,6 @@ class EmbeddedTorrentHostClient {
     post('setUploadPolicy', setUploadPolicy(config));
   }
 
-  /// 维护 tick：反吸血封禁 + 上传 / 做种策略各扫一轮（做种时长 / 分享率上限
-  /// 只能靠周期扫描兑现）。持有方每个维护周期调一次；两轮扫描在工作 isolate
-  /// 里按序执行，这里只投递。
-  void postMaintenanceSweep() {
-    post('sweepAntiLeech', sweepAntiLeech());
-    post('sweepUploadPolicy', sweepUploadPolicy());
-  }
-
   /// 见 [EmbeddedTorrentHost.setActiveSaveRoot]。
   Future<void> setActiveSaveRoot(String newActiveRoot) =>
       _worker.run(_setActiveSaveRoot(newActiveRoot));
@@ -251,8 +259,7 @@ class EmbeddedTorrentHostClient {
 
   /// 释放常驻 session（强制存一次 resume 后关 session、退出工作 isolate）。
   /// 幂等。见 [EmbeddedTorrentHost.dispose]。
-  Future<void> dispose({Set<String>? keepIds}) =>
-      _worker.close(_disposeHost(keepIds));
+  Future<void> dispose() => _worker.close(_disposeHost());
 
   Future<R> _run<R>(EmbeddedTorrentCommand<R> command) => _worker.run(command);
 
@@ -275,15 +282,7 @@ class EmbeddedTorrentHostClient {
 /// 订阅 tracker 在本 isolate 拉（app 装配的代理感知 http client 带不过 isolate
 /// 边界），add 成功后按 infohash 追加——与 [EmbeddedTorrentBackend] 自持订阅服务
 /// 时「先 add、后拉订阅、再追加」同序。
-class EmbeddedTorrentBackendProxy
-    implements
-        TorrentRemovalBackend,
-        TorrentPauseBackend,
-        TorrentDetailBackend,
-        TorrentMetainfoBackend,
-        TorrentPausedMetainfoBackend,
-        TorrentBulkFilePriorityBackend,
-        TorrentTrackerMutationBackend {
+class EmbeddedTorrentBackendProxy implements TorrentBackend {
   EmbeddedTorrentBackendProxy({
     required Future<EmbeddedTorrentHostClient?> host,
     required EmbeddedTorrentHostCapabilities capabilities,
@@ -298,6 +297,14 @@ class EmbeddedTorrentBackendProxy
 
   final Future<EmbeddedTorrentHostClient?> _host;
   final EmbeddedTorrentHostCapabilities _capabilities;
+
+  /// 随包 DLL 的符号组决定的能力，再加上「这就是本机内置引擎会话」
+  /// （[TorrentEngineFeature.localSessionDiagnostics]：会话级网络诊断适用）。
+  /// 包装层（快照总线的写操作包装等）原样转发，所以判据不随包装失效。
+  @override
+  TorrentBackendCapabilities get capabilities => _capabilities
+      .backendCapabilities
+      .including(TorrentEngineFeature.localSessionDiagnostics);
   final TrackerSubscriptionService? _trackerSubscriptionService;
   final bool _autoAddTrackerSubscription;
   final String _trackerSubscriptionUrl;
@@ -317,29 +324,68 @@ class EmbeddedTorrentBackendProxy
     return (client, viewId);
   }
 
-  /// 在视图上执行一条命令；宿主不可用 / 已关 / 命令抛错时返回 [fallback]
-  /// （抛错会记日志，不静默）。
+  /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
+  /// 失败（`Exception`）结束时返回 [fallback]（业务失败记日志，不静默）。命令以
+  /// `Error` 结束（原生库加载失败、程序错误）原样抛给调用方，不当成「这次不可用」。
   Future<R> _onView<R>(
     String operation,
     R fallback,
     EmbeddedTorrentCommand<R> Function(int viewId) build,
   ) async {
-    if (_closed) return fallback;
     try {
-      final (EmbeddedTorrentHostClient, int)? view = await _ensureView();
-      if (view == null) return fallback;
-      return await view.$1._run(build(view.$2));
-    } on EmbeddedTorrentWorkerClosed {
-      return fallback;
-    } on EmbeddedTorrentWorkerError catch (e, s) {
-      engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
+      return await _onViewOrThrow<R>(operation, build);
+    } on TorrentBackendUnreachable {
       return fallback;
     }
   }
 
+  /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
+  /// 失败（`Exception`）结束时抛 [TorrentBackendUnreachable]（业务失败先记日志）。
+  /// 命令以 `Error` 结束（原生库加载失败、程序错误）原样抛给调用方。[listTorrents] 用它：列不出来
+  /// 不能折叠成空列表（[TorrentBackend.listTorrents] 的契约）。
+  Future<R> _onViewOrThrow<R>(
+    String operation,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) async {
+    if (_closed) {
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent backend view is closed',
+      );
+    }
+    try {
+      final (EmbeddedTorrentHostClient, int)? view = await _ensureView();
+      if (view == null) {
+        throw const TorrentBackendUnreachable(
+          'the embedded torrent engine is unavailable',
+        );
+      }
+      return await view.$1._run(build(view.$2));
+    } on EmbeddedTorrentWorkerClosed {
+      throw const TorrentBackendUnreachable(
+        'the embedded torrent worker is closed',
+      );
+    } on TorrentBackendUnreachable {
+      rethrow;
+    } on Exception catch (e, s) {
+      engineLog.log('EmbeddedTorrentBackendProxy.$operation', e, s);
+      throw TorrentBackendUnreachable('embedded torrent worker failed: $e');
+    }
+  }
+
+  /// 行为测试用：经同一个 [_onView] 分流口径跑一条任意视图命令。
+  @visibleForTesting
+  Future<R> onViewForTesting<R>(
+    String operation,
+    R fallback,
+    EmbeddedTorrentCommand<R> Function(int viewId) build,
+  ) => _onView<R>(operation, fallback, build);
+
   @override
-  Future<String?> probeConnection() =>
-      _onView<String?>('probeConnection', null, _probeConnection);
+  Future<TorrentProbeOutcome> probeConnection() => _onView<TorrentProbeOutcome>(
+    'probeConnection',
+    const TorrentProbeOutcome.failed(),
+    _probeConnection,
+  );
 
   @override
   Future<bool> prepareCategory(String category) => _onView<bool>(
@@ -432,22 +478,26 @@ class EmbeddedTorrentBackendProxy
   }
 
   @override
-  Future<bool> addTrackers(String torrentId, Iterable<String> trackerUrls) {
+  Future<TorrentTrackerAddResult> addTrackers(
+    String torrentId,
+    Iterable<String> trackerUrls,
+  ) {
     final List<String> urls = trackerUrls.toList(growable: false);
-    return _onView<bool>(
+    return _onView<TorrentTrackerAddResult>(
       'addTrackers',
-      false,
+      TorrentTrackerAddResult.failed,
       (int v) => _addTrackers(v, torrentId, urls),
     );
   }
 
   @override
-  Future<List<TorrentSnapshot>> listTorrents({String? category}) =>
-      _onView<List<TorrentSnapshot>>(
-        'listTorrents',
-        const <TorrentSnapshot>[],
-        (int v) => _listTorrents(v, category),
-      );
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) => _onViewOrThrow<List<TorrentSnapshot>>(
+    'listTorrents',
+    (int v) => _listTorrents(v, category, hashes),
+  );
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) =>
@@ -466,9 +516,6 @@ class EmbeddedTorrentBackendProxy
       );
 
   @override
-  bool get pauseControlAvailable => _capabilities.supportsPauseControl;
-
-  @override
   Future<bool> pauseTorrent(String torrentId) => _onView<bool>(
     'pauseTorrent',
     false,
@@ -481,9 +528,6 @@ class EmbeddedTorrentBackendProxy
     false,
     (int v) => _resumeTorrent(v, torrentId),
   );
-
-  @override
-  bool get detailAvailable => _capabilities.supportsDetailInfo;
 
   @override
   Future<List<TorrentPeerDetail>?> listPeers(String torrentId) =>
@@ -600,21 +644,18 @@ class EmbeddedTorrentBackendProxy
 // 每条命令都由顶层函数构造：闭包只捕获参数（要发送进工作 isolate，不能捕获
 // 持有 ReceivePort 的客户端/代理实例）。
 
-EmbeddedTorrentCommand<(int, bool)> _restoreFromResume(Set<String>? keepIds) =>
-    (EmbeddedTorrentWorkerState s) {
-      final int restored = s.host.restoreFromResume(keepIds);
-      return (restored, s.host.hasRestored);
-    };
+EmbeddedTorrentCommand<(int, bool)> _updateRetention(
+  TorrentRetention retention,
+) => (EmbeddedTorrentWorkerState s) {
+  final int restored = s.host.updateRetention(retention);
+  return (restored, s.host.hasRestored);
+};
 
-EmbeddedTorrentCommand<int?> _saveResumeSnapshot(
-  Set<String>? keepIds,
-  bool force,
-) =>
-    (EmbeddedTorrentWorkerState s) =>
-        s.host.saveResumeSnapshot(keepIds, force: force);
+EmbeddedTorrentCommand<int?> _saveResumeSnapshot(bool force) =>
+    (EmbeddedTorrentWorkerState s) => s.host.saveResumeSnapshot(force: force);
 
-EmbeddedTorrentCommand<int?> _flushResumeForExit(Set<String>? keepIds) =>
-    (EmbeddedTorrentWorkerState s) => s.host.flushResumeForExit(keepIds);
+EmbeddedTorrentCommand<int?> _flushResumeForExit() =>
+    (EmbeddedTorrentWorkerState s) => s.host.flushResumeForExit();
 
 EmbeddedTorrentCommand<bool> _applyLimits(
   int downloadKbps,
@@ -676,9 +717,9 @@ EmbeddedTorrentCommand<bool> _pauseTorrentByUser(String infoHash) =>
 EmbeddedTorrentCommand<bool> _resumeTorrentByUser(String infoHash) =>
     (EmbeddedTorrentWorkerState s) => s.host.resumeTorrentByUser(infoHash);
 
-EmbeddedTorrentCommand<Object?> _disposeHost(Set<String>? keepIds) =>
+EmbeddedTorrentCommand<Object?> _disposeHost() =>
     (EmbeddedTorrentWorkerState s) {
-      s.disposeHost(keepIds: keepIds);
+      s.disposeHost();
       return null;
     };
 
@@ -688,7 +729,7 @@ EmbeddedTorrentCommand<void> _openViewCommand(int viewId) =>
 EmbeddedTorrentCommand<void> _closeViewCommand(int viewId) =>
     (EmbeddedTorrentWorkerState s) => s.closeView(viewId);
 
-EmbeddedTorrentCommand<String?> _probeConnection(int viewId) =>
+EmbeddedTorrentCommand<TorrentProbeOutcome> _probeConnection(int viewId) =>
     (EmbeddedTorrentWorkerState s) => s.view(viewId).probeConnection();
 
 EmbeddedTorrentCommand<bool> _prepareCategory(int viewId, String category) =>
@@ -744,7 +785,7 @@ EmbeddedTorrentCommand<String?> _addTorrentMetainfoPaused(
           savePath: savePath,
         );
 
-EmbeddedTorrentCommand<bool> _addTrackers(
+EmbeddedTorrentCommand<TorrentTrackerAddResult> _addTrackers(
   int viewId,
   String torrentId,
   List<String> urls,
@@ -752,12 +793,14 @@ EmbeddedTorrentCommand<bool> _addTrackers(
     (EmbeddedTorrentWorkerState s) =>
         s.view(viewId).addTrackers(torrentId, urls);
 
+/// hash 过滤在 worker 内做：只把要的那几颗快照搬过 isolate 边界。
 EmbeddedTorrentCommand<List<TorrentSnapshot>> _listTorrents(
   int viewId,
   String? category,
+  Set<String>? hashes,
 ) =>
     (EmbeddedTorrentWorkerState s) =>
-        s.view(viewId).listTorrents(category: category);
+        s.view(viewId).listTorrents(category: category, hashes: hashes);
 
 EmbeddedTorrentCommand<List<TorrentFileEntry>> _listFiles(
   int viewId,

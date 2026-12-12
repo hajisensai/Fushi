@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_opener.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
@@ -21,6 +20,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaTrackingMappingRow;
 import 'package:fushi_engine/media/tracking/book_series_link.dart';
 import 'package:fushi_engine/media/tracking/book_tracking_link.dart';
@@ -73,7 +73,8 @@ class BookTrackingDialog extends StatefulWidget {
   State<BookTrackingDialog> createState() => _BookTrackingDialogState();
 }
 
-class _BookTrackingDialogState extends State<BookTrackingDialog> {
+class _BookTrackingDialogState extends State<BookTrackingDialog>
+    with StateResourceScope<BookTrackingDialog> {
   BookTrackingOverview? _overview;
   bool _linking = true;
 
@@ -101,12 +102,12 @@ class _BookTrackingDialogState extends State<BookTrackingDialog> {
   void initState() {
     super.initState();
     _service.statusRevision.addListener(_reload);
+    onTeardown(() => _service.statusRevision.removeListener(_reload));
     unawaited(_open());
   }
 
   @override
   void dispose() {
-    _service.statusRevision.removeListener(_reload);
     for (final TextEditingController controller in _queries.values) {
       controller.dispose();
     }
@@ -871,22 +872,6 @@ class TrackingSubjectTile extends StatelessWidget {
     '#${subject.subjectId}',
   ].join(' · ');
 
-  /// The score is a still value, not progress: no moving wave.
-  Widget _meter(BuildContext context, double value) {
-    if (isGlassDesign(context) || isEinkTheme(context)) {
-      return FushiLinearProgressIndicator(value: value);
-    }
-    final ThemeData theme = Theme.of(context);
-    return FushiWavyLinearProgress(
-      value: value,
-      color: theme.progressIndicatorTheme.color ?? theme.colorScheme.primary,
-      trackColor:
-          theme.progressIndicatorTheme.linearTrackColor ??
-          theme.colorScheme.secondaryContainer,
-      waving: false,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final FushiTypography type = context.fushiType;
@@ -928,7 +913,7 @@ class TrackingSubjectTile extends StatelessWidget {
                     style: type.labelMedium,
                   ),
                   const SizedBox(height: 4),
-                  _meter(context, score.clamp(0, 1).toDouble()),
+                  FushiStillMeter(value: score.clamp(0, 1).toDouble()),
                 ],
                 const SizedBox(height: 4),
                 Wrap(

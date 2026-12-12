@@ -1,4 +1,5 @@
 #include "system_ocr_channel_host.h"
+#include "fushi_channel_names.h"
 
 #include <flutter/standard_method_codec.h>
 
@@ -99,7 +100,7 @@ SystemOcrChannelHost::SystemOcrChannelHost(flutter::BinaryMessenger* messenger,
     return cancelled;
   });
   channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-      messenger, "app.fushi.reader/system_ocr",
+      messenger, fushi_channels::kSystemOcr,
       &flutter::StandardMethodCodec::GetInstance());
   channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,

@@ -106,7 +106,7 @@ void main() {
       await importAnkiPackage(
         store: store,
         bytes: _apkg(notes, revs),
-        storeMedia: (String name, Uint8List b) async => name,
+        storeMedia: (String name, Uint8List b, String _) async => name,
         options: kFullOptions,
         zstdDecompress: (Uint8List b) => null,
       );
@@ -134,7 +134,7 @@ void main() {
         );
         // 第二阶段验收：全部笔记的物化（寄存器 + 视图），以及给全部笔记加一个标签（批量改标签：
         // 读现值 → 判 no-op → 写修改记录 → 刷缓存）。
-        final int views = await timed(() => store.notes(noteIds));
+        final int views = await timed(() => store.notesForTesting(noteIds));
         final int tags = await timed(
           () => srsBatchEditTags(store, noteIds, add: <String>['r$round']),
         );

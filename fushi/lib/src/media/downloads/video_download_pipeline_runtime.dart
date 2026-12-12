@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
+import 'package:fushi_engine/media/video/download/download_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
@@ -26,30 +27,50 @@ final class VideoDownloadProviderSet {
   }
 }
 
-/// 流水线向后端投任务时用的那一个后端连接（按配置 + 实例指纹缓存，配置变了换一个）。
-/// 属于它所在的那套运行时，随运行时关。
+/// 流水线向后端投任务时用的后端连接：每种后端（`embedded` / `qbittorrent` / `fushi_host`）
+/// 各留一个，按配置 + 实例指纹缓存，同一种后端的配置变了就换掉它。`auto` 下已有任务各留
+/// 在自己的后端上（[TorrentBackendFactory.claim]），两种后端的任务交替认领时不来回重建
+/// 连接。配置已容不下的那几种（例如从互联设备换到 qB）在下一次取后端时就关掉
+/// （[retainOnly]），不等运行时收尾。属于它所在的那套运行时，随运行时关。
 final class VideoDownloadBackendCache {
-  TorrentBackend? _backend;
-  String? _cacheKey;
+  final Map<String, ({String key, TorrentBackend backend})> _byKind =
+      <String, ({String key, TorrentBackend backend})>{};
   bool _closed = false;
 
-  /// [cacheKey] 对应的后端；与上次不同就关掉旧的、用 [create] 建新的（[create] 返回 null =
-  /// 没有可用后端，同样记住，直到 key 变）。运行时收尾之后不再建。
-  TorrentBackend? resolve(String cacheKey, TorrentBackend? Function() create) {
+  /// [kind] 这种后端在 [cacheKey] 下的连接；与上次不同就关掉旧的、用 [create] 建新的。
+  /// 运行时收尾之后不再建（null）。
+  TorrentBackend? resolve(
+    String kind,
+    String cacheKey,
+    TorrentBackend Function() create,
+  ) {
     if (_closed) return null;
-    if (_backend == null || _cacheKey != cacheKey) {
-      _backend?.close();
-      _backend = create();
-      _cacheKey = cacheKey;
-    }
-    return _backend;
+    final ({String key, TorrentBackend backend})? cached = _byKind[kind];
+    if (cached != null && cached.key == cacheKey) return cached.backend;
+    cached?.backend.close();
+    final TorrentBackend backend = create();
+    _byKind[kind] = (key: cacheKey, backend: backend);
+    return backend;
+  }
+
+  /// 只留 [kinds] 这几种后端的连接，其余的关掉（配置已容不下它们）。
+  void retainOnly(Set<String> kinds) {
+    _byKind.removeWhere((
+      String kind,
+      ({String key, TorrentBackend backend}) entry,
+    ) {
+      if (kinds.contains(kind)) return false;
+      entry.backend.close();
+      return true;
+    });
   }
 
   void close() {
     _closed = true;
-    _backend?.close();
-    _backend = null;
-    _cacheKey = null;
+    for (final ({String key, TorrentBackend backend}) entry in _byKind.values) {
+      entry.backend.close();
+    }
+    _byKind.clear();
   }
 }
 
@@ -62,8 +83,7 @@ final class VideoDownloadBackendCache {
 /// 再建一个新的。
 final class VideoDownloadPipelineRuntime {
   VideoDownloadPipelineRuntime({
-    required this.pipeline,
-    required this.subscriptions,
+    required this.downloads,
     required this.keepAlive,
     required this.subtitleBackfill,
     required this.providers,
@@ -74,8 +94,10 @@ final class VideoDownloadPipelineRuntime {
   }) : _subtitleRetryTimer = subtitleRetryTimer,
        _drainTimeout = drainTimeout;
 
-  final VideoDownloadPipelineService pipeline;
-  final VideoDownloadSubscriptionService subscriptions;
+  /// 管线 + 订阅（引擎 [DownloadRuntime] 组装，与无头服务端同一份）。
+  final DownloadRuntime downloads;
+  VideoDownloadPipelineService get pipeline => downloads.pipeline;
+  VideoDownloadSubscriptionService get subscriptions => downloads.subscriptions;
 
   /// BUG-2714：内置引擎有活动任务时挂下载保活。
   final VideoDownloadJobsKeepAliveBinding keepAlive;
@@ -98,8 +120,7 @@ final class VideoDownloadPipelineRuntime {
   Future<void> dispose() async {
     _subtitleRetryTimer.cancel();
     await keepAlive.dispose();
-    await subscriptions.dispose();
-    await pipeline.dispose(drainTimeout: _drainTimeout());
+    await downloads.dispose(drainTimeout: _drainTimeout());
     providers.close();
     scrape.close();
     backend.close();

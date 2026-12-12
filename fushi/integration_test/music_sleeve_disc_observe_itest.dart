@@ -73,7 +73,7 @@ void main() {
     }
 
     try {
-      await appModel.musicSession.engine.playQueue(<MusicPlayItem>[
+      await appModel.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[
         MusicPlayItem(
           trackUid: 'obs-1',
           path: song,
@@ -84,14 +84,14 @@ void main() {
           durationMs: 120000,
         ),
       ]);
-      await appModel.musicSession.engine.pause();
+      await appModel.musicHost.musicSession.engine.pause();
       await shoot('split', true, '01-split-real-disc');
       await shoot('split', false, '02-split-plain-cover');
       await shoot('disc', true, '03-disc-real-hole');
     } finally {
       await appModel.prefsRepo.setMusicLyricsLayout(userLayout);
       MusicDiscArtIndex.instance.publish(const <String, String>{});
-      await appModel.musicSession.engine.stop();
+      await appModel.musicHost.musicSession.engine.stop();
     }
   });
 }

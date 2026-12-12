@@ -16,8 +16,9 @@ void main() {
   late FushiDatabase db;
   late PreferencesRepository preferences;
 
-  setUp(() {
+  setUp(() async {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
     preferences = PreferencesRepository(db);
   });
   tearDown(() async {

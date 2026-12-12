@@ -105,7 +105,7 @@ Future<({bool concluded, SubtitleContentLanguage? language})> _probeOne<T>(
     return detected == SubtitleContentLanguage.unknown
         ? unknown
         : (concluded: true, language: detected);
-  } on Object {
+  } on Exception {
     return unknown; // 下到了但解不开：等同判不出，不再重探。
   }
 }

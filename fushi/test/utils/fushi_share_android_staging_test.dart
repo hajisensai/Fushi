@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-4740（反馈 P1pyoS0dQb）：Android 文件分享不得再交给 share_plus。
 ///
@@ -174,6 +175,7 @@ void main() {
     final File src = writeSource('c.mp4', 'c');
     nativeGate = Completer<void>();
     final Future<bool> first = FushiShare.shareFiles(<XFile>[XFile(src.path)]);
+    // 屏障：首个分享已进到原生侧（被 nativeGate 卡住），此刻重复分享应被防重入门丢弃。
     await pumpEventQueueUntil(() => fushiCalls.isNotEmpty);
     expect(await FushiShare.shareFiles(<XFile>[XFile(src.path)]), isFalse);
     nativeGate!.complete();
@@ -212,8 +214,5 @@ void main() {
 
 /// 让出事件循环直到 [done] 成立（快照是真实异步文件 I/O，不能只 pump 一次微任务）。
 Future<void> pumpEventQueueUntil(bool Function() done) async {
-  for (int i = 0; i < 1000 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue);
+  await untilReal(done, what: 'done()');
 }

@@ -68,6 +68,17 @@ Future<AudiobookshelfSubtitleChoice?> resolveStreamSubtitleChoice({
   return ask();
 }
 
+/// 服务器上的条目给不出可播的音轨（服务器数据的运行期状态，不是编程错误）：条目页的
+/// `on Exception` 错误边界接住它报失败。
+final class AudiobookshelfNoAudioTracks implements Exception {
+  const AudiobookshelfNoAudioTracks(this.itemId);
+
+  final String itemId;
+
+  @override
+  String toString() => 'Audiobookshelf item $itemId has no audio tracks';
+}
+
 class AudiobookshelfStreamService {
   AudiobookshelfStreamService({
     required this.db,
@@ -133,7 +144,7 @@ class AudiobookshelfStreamService {
   }) async {
     final List<RemoteAudioTrack> tracks = tracksFor(detail, episode);
     if (tracks.isEmpty) {
-      throw StateError('Audiobookshelf item ${item.id} has no audio tracks');
+      throw AudiobookshelfNoAudioTracks(item.id);
     }
 
     final String? subtitlePath;

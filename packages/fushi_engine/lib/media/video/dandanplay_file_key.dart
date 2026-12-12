@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:path/path.dart' as p;
 
 /// 弹弹play 文件识别哈希只读文件前 16 MiB（官方 `/api/v2/match` 约定）。
@@ -36,6 +37,7 @@ class DandanplayFileKey {
   };
 
   /// 解析 wire JSON；缺字段 / 类型不对返回 null（调用方当作「拿不到指纹」）。
+  @remoteJsonParser
   static DandanplayFileKey? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? name = raw['fileName'];

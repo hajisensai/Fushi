@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/test/**
 // 守卫：golden-tests.yml 的「golden 只能放在 test/goldens」那一步真能抓到所有写法。
 //
 // 背景（BUG-3494）：golden workflow 只跑 `flutter test --tags golden test/goldens`，
@@ -108,7 +109,7 @@ void main() {
     });
   });
 
-  test('真 grep -z 与上面的语义一致（本机无 grep 时跳过）', () {
+  test('真 GNU grep -z 与上面的语义一致（本机没有 GNU grep 时跳过）', () {
     final Directory tmp = Directory.systemTemp.createTempSync('golden_grep_');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final Map<String, bool> expected = <String, bool>{};
@@ -123,6 +124,20 @@ void main() {
       File(f).writeAsStringSync(src);
       expected[f] = false;
     });
+    // workflow 那条 grep 跑在 windows-latest 的 Git Bash 里，是 GNU grep；`-z` 的
+    // 「整文件一条记录、`[^;]*` 跨行」是 GNU 的语义。BSD grep（macOS）的 `-z` 另有含义，
+    // 拿它对照证明不了 workflow 的行为，只在本机 grep 是 GNU 时对照。
+    final ProcessResult version;
+    try {
+      version = Process.runSync('grep', <String>['--version']);
+    } on ProcessException {
+      markTestSkipped('本机 PATH 上没有 grep');
+      return;
+    }
+    if (!'${version.stdout}'.contains('GNU grep')) {
+      markTestSkipped('本机 grep 不是 GNU grep（workflow 用的是 Git Bash 的 GNU grep）');
+      return;
+    }
     final ProcessResult r;
     try {
       r = Process.runSync('grep', <String>[

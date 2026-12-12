@@ -3,8 +3,8 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_theme.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/adaptive/dictionary_popup_theme.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
@@ -330,8 +330,10 @@ void main() {
       buildColorScheme: (Brightness b) =>
           ColorScheme.fromSeed(seedColor: Colors.teal, brightness: b),
       textTheme: Typography.material2021().black,
-      glassDesign: glassDesign,
-      glass: FushiGlassMaterial.minimal,
+      designSystemInputs: FushiDesignSystemInputs(
+        glassDesign: glassDesign,
+        glass: FushiGlassMaterial.minimal,
+      ),
     );
 
     for (final bool glassDesign in <bool>[false, true]) {

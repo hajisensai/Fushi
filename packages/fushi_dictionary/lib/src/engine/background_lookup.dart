@@ -1,28 +1,13 @@
 part of 'fushidicts.dart';
 
-// ── 后台查词（常驻 isolate） ──────────────────────────────────────────
+// ── 一次查词在引擎 isolate 里跑的那一整段 ─────────────────────────────
 //
-// 查词热路径「原生 lookup → 逐条把 FFI 结构转成 Dart 对象 → buildResultFromLookup →
-// buildPopupJsonFromLookup（→ 查词历史 toJson）」整段搬到一个常驻后台 isolate：
-// UI isolate 只发一条请求、收一份成品（DictionarySearchResult / popupJson 字符串）。
-// 跨 isolate 的消息由**发送方**拷贝（SendPort.send 的线性拷贝发生在 send 调用里），
-// 所以成品拷贝成本落在后台，UI 侧收到就是现成对象。
-//
-// 句柄安全沿用 [tokenizeWithReadingsInBackground] 的借用协议（[borrowNativeHandle]）：
-// 每个请求在 UI isolate 上同步 retain，引用一直借到**后台真正回信**（或请求还没发出就
-// 被取代）才 release。词典重载照常 dispose 旧实例——原生 destroy 只是退役，被借着的
-// 句柄要等最后一次借用归还才销毁；[withMappingsReleased] 经账本等这些借用归还后才删 /
-// 覆盖文件（BUG-1756）。
+// 「原生 lookup → 逐条把 FFI 结构转成 Dart 对象 → buildLookupDocument → 弹窗 JSON /
+// 词条投影」整段在引擎 isolate（`engine_isolate.dart`）里跑：宿主只发一条命令、收一份
+// 成品（带着已算好投影的 LookupDocument）。跨 isolate 的消息由**发送方**拷贝，所以
+// 成品拷贝成本落在引擎 isolate，宿主收到就是现成对象。
 
-/// 后台查词 isolate 的 debugName。
-@visibleForTesting
-const String kBackgroundLookupIsolateName = 'fushi-dict-lookup';
-
-/// 最近一次后台查词实际跑在哪个 isolate 上（debugName）；只给测试观测用。
-@visibleForTesting
-String? debugLastBackgroundLookupIsolate;
-
-/// 后台查词 isolate 里原始引擎结果缓存的默认字节上限。
+/// 词典引擎 isolate 里原始引擎结果缓存的默认字节上限。
 const int kDefaultLookupFfiCacheMaxBytes = 32 << 20;
 
 /// 原始引擎结果（[FushiLookupResult] 列表）缓存键的单一真相。格式：
@@ -120,22 +105,6 @@ int estimateFushiLookupResultsBytes(List<FushiLookupResult> results) {
   return chars * 2 + overhead;
 }
 
-/// 去掉 [excluded] 点名的词典给出的汉字条目（[FushiKanjiResult.dictName] 按真名比）。
-///
-/// [excluded] 只能放**纯汉字型**词典：混合词典的汉字部分有自己的开关，按术语名单
-/// 剔除会误删。App 当 host（[FushiLookupRequest.hiddenKanjiDictionaries]）与无头
-/// 服务端（`ServerDictionaryHost`）共用这一份。[excluded] 为空时原样返回。
-List<FushiKanjiResult> withoutExcludedKanjiDictionaries(
-  List<FushiKanjiResult> results,
-  Set<String> excluded,
-) {
-  if (excluded.isEmpty) return results;
-  return <FushiKanjiResult>[
-    for (final FushiKanjiResult k in results)
-      if (!excluded.contains(k.dictName)) k,
-  ];
-}
-
 /// 一次后台查词的输入。全部字段都能跨 isolate 发送。
 class FushiLookupRequest {
   const FushiLookupRequest({
@@ -170,17 +139,18 @@ class FushiLookupRequest {
   /// DictionaryEntry（BUG-1525）。
   final bool popupOnly;
 
-  /// 被用户关掉的词典名。同时交给引擎当排除集（截断前生效：不占 [maxResults] 名额、
-  /// 不影响排序），结果构建期的源头过滤保留为第二道网；原始结果缓存键带它的后缀。
+  /// 被用户关掉的词典名（[DictionarySelection.hiddenDictionaryNames]）。交给引擎当
+  /// 排除集（截断前生效：不占 [maxResults] 名额、不影响排序），原始结果缓存键带它的
+  /// 后缀；文档成形后再按它摘频率 / 音高（[LookupDocument.withoutDictionaries]，与
+  /// 不经引擎的结果同一个实现）。
   final Set<String> hiddenDictionaries;
 
-  /// 汉字结果按名剔除的**纯汉字型**词典（[withoutExcludedKanjiDictionaries]）。
+  /// 汉字部分被关掉的词典（[DictionarySelection.hiddenKanjiDictionaryNames]）：文档
+  /// 成形后按名摘汉字条目（[LookupDocument.withoutDictionaries]）。
   ///
-  /// 与 [hiddenDictionaries] 分开：本机关掉的纯汉字词典根本没装进汉字桶，混合词典的
-  /// 汉字部分按自己的 `kanjiHidden` 装载、与术语开关无关（BUG-3573）——按
-  /// [hiddenDictionaries] 过滤汉字结果会把「术语关、汉字开」的混合词典的汉字条目误删。
-  /// 替对端查词时请求方的排除名单只按名字，其中的纯汉字词典由调用方挑出来放这里
-  /// （与服务端 host 的 `ServerDictionaryHost` 同一判据）。
+  /// 与 [hiddenDictionaries] 分开：混合词典的汉字部分有自己的 `kanjiHidden` 开关、
+  /// 与术语开关无关（BUG-3573）——按 [hiddenDictionaries] 过滤汉字结果会把「术语关、
+  /// 汉字开」的混合词典的汉字条目误删。
   final Set<String> hiddenKanjiDictionaries;
 
   /// 词典管理页的 term 词典顺序。
@@ -205,8 +175,7 @@ class FushiLookupRequest {
 class FushiLookupOutcome {
   const FushiLookupOutcome({
     this.result,
-    this.popupJson,
-    this.bestLength = 0,
+    this.popupDocument,
     this.superseded = false,
     this.ffiCacheHit = false,
     this.ffiCacheMicros = 0,
@@ -218,24 +187,27 @@ class FushiLookupOutcome {
   /// 把它当成「查不到」写进缓存。
   const FushiLookupOutcome.dropped()
     : result = null,
-      popupJson = null,
-      bestLength = 0,
+      popupDocument = null,
       superseded = true,
       ffiCacheHit = false,
       ffiCacheMicros = 0,
       ffiLookupMicros = 0,
       buildMicros = 0;
 
-  /// 完整模式：词条结果（entries 非空，已带 popupJson 与汉字结果），或没有词条命中
-  /// 但汉字桶命中时的纯汉字结果；都没有为 null。
+  /// 完整模式：词条结果（词条与弹窗 JSON 两个投影都已在后台算好，带汉字结果），或
+  /// 没有词条命中但汉字桶命中时的纯汉字结果；都没有为 null。
   final DictionarySearchResult? result;
 
-  /// popupOnly 模式：引擎有结果时的 popupJson；引擎无结果为 null。
-  final String? popupJson;
+  /// popupOnly 模式：引擎有结果时的文档（只算了弹窗 JSON 投影，不物化词条，
+  /// BUG-1525）；引擎无结果为 null。
+  final LookupDocument? popupDocument;
+
+  /// popupOnly 模式：引擎有结果时的弹窗 JSON；引擎无结果为 null。
+  String? get popupJson => popupDocument?.toPopupJson();
 
   /// popupOnly 模式：全部引擎结果里最长的 matched（UTF-16）。隐藏词典已在引擎里
   /// 排除，只命中隐藏词典的词不贡献长度（与完整模式的 bestLength 同口径）。
-  final int bestLength;
+  int get bestLength => popupDocument?.bestLength ?? 0;
 
   final bool superseded;
 
@@ -246,8 +218,7 @@ class FushiLookupOutcome {
   final int buildMicros;
 }
 
-/// 后台 isolate 里跑的那一整段（也是同步对照路径：测试拿同一个函数在当前 isolate
-/// 跑，和后台结果逐字段比对）。
+/// 引擎 isolate 里跑的那一整段。
 FushiLookupOutcome _computeLookupOutcome({
   required FushidictsFfiBindings bindings,
   required Pointer<Void> handle,
@@ -282,7 +253,7 @@ FushiLookupOutcome _computeLookupOutcome({
     //    查询串的前缀（`scan_candidates` 只产出前缀），最长者必在 `partial_sort` 后
     //    排首位、永远落在 top-N 内。
     final int lookupStart = watch.elapsedMicroseconds;
-    ffiResults = FushiDicts._lookupWith(
+    ffiResults = FushiDictsEngine._lookupWith(
       bindings,
       handle,
       request.text,
@@ -298,6 +269,8 @@ FushiLookupOutcome _computeLookupOutcome({
     }
   }
 
+  // 结果文档只建这一次；弹窗 JSON 与词条都是它的投影，在后台算好后随文档一起过
+  // isolate 边界（发送方拷贝），UI isolate 收到就是成品。
   final int buildStart = watch.elapsedMicroseconds;
   if (request.popupOnly) {
     if (ffiResults.isEmpty) {
@@ -307,21 +280,16 @@ FushiLookupOutcome _computeLookupOutcome({
         ffiLookupMicros: ffiLookupMicros,
       );
     }
-    int bestLength = 0;
-    for (final FushiLookupResult result in ffiResults) {
-      if (result.matched.length > bestLength) {
-        bestLength = result.matched.length;
-      }
-    }
-    final String popupJson = buildPopupJsonFromLookup(
-      results: ffiResults,
-      maximumTerms: request.maxResults,
-      hiddenDictionaries: request.hiddenDictionaries,
-      dictionaryOrder: request.dictionaryOrder,
-    );
+    final LookupDocument document = _visibleTo(
+      request,
+      buildLookupDocument(
+        results: ffiResults,
+        maximumTerms: request.maxResults,
+        dictionaryOrder: request.dictionaryOrder,
+      ),
+    )..toPopupJson();
     return FushiLookupOutcome(
-      popupJson: popupJson,
-      bestLength: bestLength,
+      popupDocument: document,
       ffiCacheHit: ffiCacheHit,
       ffiCacheMicros: ffiCacheMicros,
       ffiLookupMicros: ffiLookupMicros,
@@ -330,42 +298,31 @@ FushiLookupOutcome _computeLookupOutcome({
   }
 
   // 汉字桶与 term 索引正交：单个汉字既可能是词头也可能是汉字条目，两边各查各的，
-  // 汉字结果挂到词条结果上；没有词条命中时单独成一个纯汉字结果（TODO-094 S4）。
+  // 汉字结果进同一份文档；没有词条命中时是一份纯汉字文档（TODO-094 S4）。
   final List<FushiKanjiResult> kanjiResults = request.includeKanji
-      ? withoutExcludedKanjiDictionaries(
-          FushiDicts._queryKanjiWith(bindings, handle, request.text),
-          request.hiddenKanjiDictionaries,
-        )
+      ? FushiDictsEngine._queryKanjiWith(bindings, handle, request.text)
       : const <FushiKanjiResult>[];
 
   DictionarySearchResult? result;
-  if (ffiResults.isNotEmpty) {
-    final DictionarySearchResult terms = buildResultFromLookup(
-      searchTerm: request.text,
-      results: ffiResults,
-      maximumTerms: request.maxResults,
-      dictionaryOrder: request.dictionaryOrder,
-      hiddenDictionaries: request.hiddenDictionaries,
-    );
-    // 词条全被隐藏词典过滤掉时这份结果会被丢弃（下面落到纯汉字 / 无结果），
-    // 不必再生成 popupJson。
-    if (terms.entries.isNotEmpty) {
-      // popupJson 由同一批 ffiResults 生成（与 C++ build_popup_json 逐字段对齐），
-      // 不再让引擎把同一个词的完整查询管线从零再跑一遍。
-      terms.popupJson = buildPopupJsonFromLookup(
+  if (ffiResults.isNotEmpty || kanjiResults.isNotEmpty) {
+    final LookupDocument document = _visibleTo(
+      request,
+      buildLookupDocument(
         results: ffiResults,
         maximumTerms: request.maxResults,
-        hiddenDictionaries: request.hiddenDictionaries,
         dictionaryOrder: request.dictionaryOrder,
-      );
-      result = terms.withKanjiResults(kanjiResults);
-    }
-  }
-  if (result == null && kanjiResults.isNotEmpty) {
-    result = DictionarySearchResult(
-      searchTerm: request.text,
-      kanjiResults: kanjiResults,
+        kanji: kanjiResults,
+      ),
     );
+    if (!document.isEmpty) {
+      document
+        ..toPopupJson()
+        ..entries;
+      result = DictionarySearchResult.ofDocument(
+        searchTerm: request.text,
+        document: document,
+      );
+    }
   }
   return FushiLookupOutcome(
     result: result,
@@ -376,13 +333,25 @@ FushiLookupOutcome _computeLookupOutcome({
   );
 }
 
+/// [document] 在这次请求的词典选择下该交出去的那一份：与不经引擎的结果（历史回放、
+/// 对端 / 串流结果）同一个实现（[LookupDocument.withoutDictionaries]）。引擎的排除集
+/// 只管术语索引（释义在截断前就排除了），装进引擎的频率 / 音调词典与汉字桶里被关掉
+/// 的那些在这里摘；只装载启用词典的宿主（app 自己查词）没有可摘的，原样返回。
+LookupDocument _visibleTo(
+  FushiLookupRequest request,
+  LookupDocument document,
+) => document.withoutDictionaries(
+  hidden: request.hiddenDictionaries,
+  hiddenKanji: request.hiddenKanjiDictionaries,
+);
+
 /// 后台 isolate 里的原始引擎结果 LRU（按字节封顶）。
 ///
-/// 按引擎实例代次（[FushiDicts] 的 `_serial`）整体失效：词典集合的任何变化（增删、
+/// 按引擎实例代次（[FushiDictsEngine.serial]）整体失效：词典集合的任何变化（增删、
 /// 重排、开关、覆盖导入、释放映射）都会换一个新实例，旧实例的结果一条都不能再用。
 /// 顺序 / 译文只作用在结果构建期，不进这份缓存；隐藏词典进引擎（排除集），由缓存键后缀区分。
 ///
-/// 只在后台查词 isolate 里实例化；公开只为了单测它的淘汰与失效规则。
+/// 只在引擎 isolate 里实例化；公开只为了单测它的淘汰与失效规则。
 @visibleForTesting
 class FushiLookupFfiCache {
   static const int _maxEntries = 2000;
@@ -437,320 +406,4 @@ class FushiLookupFfiCache {
       _bytes -= _entries.remove(oldest)!.bytes;
     }
   }
-}
-
-// ── UI isolate 一侧：常驻 isolate 的客户端 ─────────────────────────────
-
-/// 一个排队中的后台查词任务（UI isolate 内部对象，不跨 isolate）。
-class _LookupJob {
-  _LookupJob({
-    required this.address,
-    required this.libraryPath,
-    required this.engineSerial,
-    required this.request,
-  });
-
-  final int address;
-  final String? libraryPath;
-  final int engineSerial;
-  final FushiLookupRequest request;
-}
-
-/// 发往后台 isolate 的消息。
-sealed class _WorkerMessage {
-  const _WorkerMessage();
-}
-
-class _WorkerCatalog extends _WorkerMessage {
-  const _WorkerCatalog(this.localeTag, this.translations);
-  final String? localeTag;
-  final Map<String, String> translations;
-}
-
-class _WorkerClearCache extends _WorkerMessage {
-  const _WorkerClearCache();
-}
-
-class _WorkerStop extends _WorkerMessage {
-  const _WorkerStop();
-}
-
-class _WorkerLookup extends _WorkerMessage {
-  const _WorkerLookup({
-    required this.id,
-    required this.address,
-    required this.libraryPath,
-    required this.engineSerial,
-    required this.request,
-  });
-  final int id;
-  final int address;
-  final String? libraryPath;
-  final int engineSerial;
-  final FushiLookupRequest request;
-}
-
-/// 后台 isolate 的回信。
-class _WorkerReply {
-  const _WorkerReply({
-    required this.id,
-    this.outcome,
-    this.error,
-    this.stack,
-    required this.isolateName,
-  });
-  final int id;
-  final FushiLookupOutcome? outcome;
-  final String? error;
-  final String? stack;
-  final String isolateName;
-}
-
-/// 后台 isolate 抛回来的错误（原样带着后台的错误文本与栈）。
-class FushiBackgroundLookupException implements Exception {
-  const FushiBackgroundLookupException(this.message, [this.remoteStack]);
-  final String message;
-  final String? remoteStack;
-
-  @override
-  String toString() => 'FushiBackgroundLookupException: $message';
-}
-
-/// 常驻后台查词 isolate 的 UI 侧客户端（每个 isolate 一个，惰性启动）。
-///
-/// 生命周期：
-/// * 第一次查词时 `Isolate.spawn`，之后常驻复用（不是每次 `Isolate.run`：每次起
-///   isolate 要付 spawn 成本，而且后台缓存留不住）。
-/// * 回信端口只在有任务时 `keepIsolateAlive`，空闲时不拖住宿主 isolate 退出。
-/// * [shutdown]（[FushiDicts.disposeInstance] 调）：丢掉未开始的任务，等在飞那一个
-///   回信（原生调用不可中断，回信前绝不能 release 借来的句柄）后再停掉 isolate。
-/// * 后台 isolate 意外退出（未捕获错误）：在飞任务以错误结束（原生调用已随 isolate
-///   结束而结束，此时归还借用是安全的），下一次查词重新拉起。
-/// * 宿主 isolate 退出（没调 [shutdown]）：后台 isolate 跟着退出（[spawnOwnedIsolate]）。宿主不一定与进程
-///   同寿：`dart test` 每个测试文件一个 isolate、跑完 kill，不绑的话后台 isolate 连同整个 isolate 组留在进程里。
-/// * 热重启 / 进程退出：VM 连同后台 isolate 一起收掉，无需额外清理。
-class _BackgroundLookupClient {
-  _BackgroundLookupClient() {
-    _scheduler = LookupJobScheduler<_LookupJob, FushiLookupOutcome>(
-      run: _send,
-      onDropped: (_LookupJob job) => const FushiLookupOutcome.dropped(),
-      laneOf: (_LookupJob job) => job.request.supersedeLane,
-    );
-  }
-
-  static _BackgroundLookupClient? _current;
-
-  static _BackgroundLookupClient get instance =>
-      _current ??= _BackgroundLookupClient();
-
-  late final LookupJobScheduler<_LookupJob, FushiLookupOutcome> _scheduler;
-
-  RawReceivePort? _port;
-  SendPort? _worker;
-  Isolate? _isolate;
-  Completer<SendPort>? _starting;
-  int _nextId = 0;
-  int _sentCatalogRevision = -1;
-  bool _closed = false;
-  final Map<int, Completer<FushiLookupOutcome>> _waiting =
-      <int, Completer<FushiLookupOutcome>>{};
-
-  Future<FushiLookupOutcome> submit(_LookupJob job) => _scheduler.submit(job);
-
-  /// 让后台丢掉原始结果缓存（未启动时无事可做）。
-  void clearCache() => _worker?.send(const _WorkerClearCache());
-
-  static Future<void> shutdown() {
-    final _BackgroundLookupClient? client = _current;
-    _current = null;
-    return client?._shutdown() ?? Future<void>.value();
-  }
-
-  Future<void> _shutdown() async {
-    await _scheduler.drain();
-    _closed = true;
-    _worker?.send(const _WorkerStop());
-    _isolate?.kill(priority: Isolate.beforeNextEvent);
-    _teardown();
-  }
-
-  void _teardown() {
-    _port?.close();
-    _port = null;
-    _worker = null;
-    _isolate = null;
-    _starting = null;
-  }
-
-  Future<FushiLookupOutcome> _send(_LookupJob job) async {
-    if (_closed) return const FushiLookupOutcome.dropped();
-    final SendPort worker = _worker ?? await _start();
-    final int revision = TransformDescriptionCatalog.revision;
-    if (revision != _sentCatalogRevision) {
-      // 弹窗 JSON 的变形标签在后台按界面语言翻译（BUG-2038 只在显示路径翻）：
-      // 后台 isolate 的静态译文表要先跟上。同一端口的消息按序到达，先于下面的请求。
-      worker.send(
-        _WorkerCatalog(
-          TransformDescriptionCatalog.localeTag,
-          TransformDescriptionCatalog.translations,
-        ),
-      );
-      _sentCatalogRevision = revision;
-    }
-    final int id = _nextId++;
-    final Completer<FushiLookupOutcome> reply = Completer<FushiLookupOutcome>();
-    _waiting[id] = reply;
-    _port?.keepIsolateAlive = true;
-    worker.send(
-      _WorkerLookup(
-        id: id,
-        address: job.address,
-        libraryPath: job.libraryPath,
-        engineSerial: job.engineSerial,
-        request: job.request,
-      ),
-    );
-    return reply.future;
-  }
-
-  Future<SendPort> _start() {
-    final Completer<SendPort>? starting = _starting;
-    if (starting != null) return starting.future;
-    final Completer<SendPort> started = _starting = Completer<SendPort>();
-    final RawReceivePort port = _port = RawReceivePort(_onMessage);
-    port.keepIsolateAlive = true;
-    // 客户端按 isolate 各一份，没 [shutdown] 时常驻到所有者退出为止。
-    spawnOwnedIsolate<SendPort>(
-      _backgroundLookupMain,
-      port.sendPort,
-      debugName: kBackgroundLookupIsolateName,
-      onExit: port.sendPort,
-      onError: port.sendPort,
-      errorsAreFatal: true,
-    ).then(
-      (Isolate isolate) {
-        if (identical(_port, port)) _isolate = isolate;
-      },
-      onError: (Object error, StackTrace stack) {
-        if (!identical(_port, port)) return;
-        _teardown();
-        if (!started.isCompleted) started.completeError(error, stack);
-      },
-    );
-    return started.future;
-  }
-
-  void _onMessage(Object? message) {
-    if (message is SendPort) {
-      _worker = message;
-      final Completer<SendPort>? starting = _starting;
-      if (starting != null && !starting.isCompleted) starting.complete(message);
-      _updateKeepAlive();
-      return;
-    }
-    if (message is _WorkerReply) {
-      final Completer<FushiLookupOutcome>? reply = _waiting.remove(message.id);
-      _updateKeepAlive();
-      if (reply == null) return;
-      debugLastBackgroundLookupIsolate = message.isolateName;
-      final FushiLookupOutcome? outcome = message.outcome;
-      if (outcome != null) {
-        reply.complete(outcome);
-      } else {
-        reply.completeError(
-          FushiBackgroundLookupException(
-            message.error ?? 'unknown error',
-            message.stack,
-          ),
-        );
-      }
-      return;
-    }
-    // onError（[错误文本, 栈]）或 onExit（null）：后台 isolate 没了。errorsAreFatal，
-    // 两种情况它都已经不在执行任何原生调用，在飞任务以错误结束（借用随之归还）。
-    final String reason = message is List && message.isNotEmpty
-        ? '${message.first}'
-        : 'background lookup isolate exited';
-    final List<Completer<FushiLookupOutcome>> orphans = _waiting.values.toList(
-      growable: false,
-    );
-    _waiting.clear();
-    final Completer<SendPort>? starting = _starting;
-    _teardown();
-    if (starting != null && !starting.isCompleted) {
-      starting.completeError(FushiBackgroundLookupException(reason));
-    }
-    for (final Completer<FushiLookupOutcome> orphan in orphans) {
-      orphan.completeError(FushiBackgroundLookupException(reason));
-    }
-  }
-
-  void _updateKeepAlive() {
-    _port?.keepIsolateAlive = _waiting.isNotEmpty;
-  }
-}
-
-/// 后台 isolate 入口。
-void _backgroundLookupMain(SendPort host) {
-  final RawReceivePort inbox = RawReceivePort();
-  final FushiLookupFfiCache cache = FushiLookupFfiCache();
-  final Map<String, FushidictsFfiBindings> bindingsByPath =
-      <String, FushidictsFfiBindings>{};
-  final String isolateName = Isolate.current.debugName ?? '';
-
-  inbox.handler = (Object? message) {
-    switch (message) {
-      case _WorkerCatalog(:final String? localeTag, :final translations):
-        if (localeTag == null) {
-          TransformDescriptionCatalog.clear();
-        } else {
-          TransformDescriptionCatalog.apply(
-            localeTag: localeTag,
-            translations: translations,
-          );
-        }
-      case _WorkerClearCache():
-        cache.clear();
-      case _WorkerStop():
-        inbox.close();
-      case final _WorkerLookup job:
-        try {
-          // 绑定与库路径覆盖都是 isolate 局部的：按宿主给的库路径在本 isolate 建
-          // 一次绑定后复用。
-          final FushidictsFfiBindings bindings = bindingsByPath.putIfAbsent(
-            job.libraryPath ?? '',
-            () {
-              FushidictsFfiBindings.libraryPathOverride = job.libraryPath;
-              return FushidictsFfiBindings();
-            },
-          );
-          cache.bindEngine(job.engineSerial);
-          host.send(
-            _WorkerReply(
-              id: job.id,
-              outcome: _computeLookupOutcome(
-                bindings: bindings,
-                handle: Pointer<Void>.fromAddress(job.address),
-                request: job.request,
-                cache: cache,
-              ),
-              isolateName: isolateName,
-            ),
-          );
-        } catch (error, stack) {
-          // 原样转交宿主 isolate（含原生库加载不了）：那边按这次查词的失败抛给调用方。
-          host.send(
-            _WorkerReply(
-              id: job.id,
-              error: '$error',
-              stack: '$stack',
-              isolateName: isolateName,
-            ),
-          );
-        }
-      default:
-        break;
-    }
-  };
-  host.send(inbox.sendPort);
 }

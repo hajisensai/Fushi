@@ -9,6 +9,7 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
 
 /// 打开一个 URL（AnkiMobile 的 `anki://x-callback-url/sync`）。
 typedef PendingMineUrlOpener = Future<bool> Function(Uri uri);
@@ -99,6 +100,8 @@ bool isUndeliveredMineFailure(MineOutcome outcome) =>
 /// 直接制的卡待遇一致。
 class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
   PendingMiningAnkiRepository({
+    // 只能经 `buildMiningChain` 构造（[MiningChainLicense]）。
+    required MiningChainLicense license,
     required super.inner,
     required PendingMineStore store,
     ForwardedMinePayloadBuilder? payloadBuilder,

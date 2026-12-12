@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/src/pages/implementations/reader_history/**
+
 import '../helpers/part_corpus.dart';
 
 /// TODO-587: `reader_fushi_history_page.dart` 被拆成主壳 + `reader_history/*.part.dart`

@@ -21,7 +21,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -31,6 +30,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 互联路径与 capabilities 键（wire 冻结）。
 const String kScreenOcrPath = '/api/ocr/screen';
@@ -397,7 +397,7 @@ class ScreenOcrHost {
   }) async {
     final Stopwatch watch = Stopwatch()..start();
     final bool external = engine != null;
-    final _DecodedFrame? frame = await Isolate.run(
+    final _DecodedFrame? frame = await runIsolateWithRoots(
       () => _decodeFrame(bytes, region, encodeCrop: external),
     );
     if (frame == null) {

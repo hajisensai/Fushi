@@ -2,6 +2,7 @@ import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -77,13 +78,13 @@ final class FfcStatSnapshot {
 
 /// native/fushi_compute 学习统计派生域（`ffc_stats_*`，`src/stats.rs`）的绑定。
 ///
-/// 硬依赖、没有 Dart 回退：库不可用或缺符号时 [instance] 抛 [FushiComputeUnavailableError]。
+/// 硬依赖、没有 Dart 回退：库不可用或缺符号时 [instance] 抛 [NativeLibraryUnavailableError]。
 /// 每个 isolate 各自加载一次（统计事实面在后台 isolate 里调它）。
 final class FushiComputeStats {
   FushiComputeStats._(this._compute, this._derive);
 
   final FushiCompute _compute;
-  final _DeriveDart _derive;
+  final NativeFn<_DeriveDart> _derive;
 
   static final Expando<FushiComputeStats> _cache = Expando<FushiComputeStats>();
 
@@ -91,17 +92,19 @@ final class FushiComputeStats {
   static FushiComputeStats get instance =>
       FushiComputeStats.of(FushiCompute.require());
 
-  /// 绑定到指定的已加载库。缺本域符号（库比绑定旧）抛 [FushiComputeUnavailableError]。
+  /// 绑定到指定的已加载库。缺本域符号（库比绑定旧）抛 [NativeLibraryUnavailableError]。
   ///
-  /// lookup 名写成字符串字面量：`native/fushi_compute/verify_abi.sh` 从这里抓期望符号集。
+  /// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
   factory FushiComputeStats.of(FushiCompute compute) {
     final FushiComputeStats? cached = _cache[compute];
     if (cached != null) return cached;
     try {
       return _cache[compute] = FushiComputeStats._(
         compute,
-        compute.library.lookupFunction<_DeriveC, _DeriveDart>(
+        NativeFn(
           'ffc_stats_derive',
+          (String s) =>
+              compute.library.lookupFunction<_DeriveC, _DeriveDart>(s),
         ),
       );
     } on ArgumentError catch (e) {
@@ -127,21 +130,18 @@ final class FushiComputeStats {
       ints.asTypedListOutOfLine(nInts).setRange(0, nInts, input._ints);
       ends.asTypedListOutOfLine(nEnds).setRange(0, nEnds, input._ends);
       text.asTypedListOutOfLine(nText).setRange(0, nText, input._text);
-      final int status = _derive(
-        ints,
-        nInts,
-        ends,
-        nEnds,
-        text,
-        nText,
-        outPtr,
-        outLen,
+
+      final NativeCallException? failed = FushiCompute.require().calls.failure(
+        _derive,
+        (f) => f(ints, nInts, ends, nEnds, text, nText, outPtr, outLen),
       );
-      if (status == FfcStatus.badInput) {
-        throw const FormatException('ffc_stats_derive: malformed input');
-      }
-      if (status != FfcStatus.ok) {
-        throw StateError('ffc_stats_derive failed with status $status');
+      if (failed != null) {
+        if (failed.status == FfiStatus.badInput) {
+          throw FormatException(
+            failed.explain('ffc_stats_derive: malformed input'),
+          );
+        }
+        throw failed;
       }
       final Pointer<Uint8> out = outPtr.value;
       final int n = outLen.value;
@@ -160,7 +160,8 @@ final class FushiComputeStats {
   }
 
   static FfcStatSnapshot _decode(Pointer<Uint8> out, int n) {
-    if (n < 24) throw StateError('ffc_stats_derive: short output ($n bytes)');
+    if (n < 24)
+      throw InvariantError('ffc_stats_derive: short output ($n bytes)');
     final Uint64List header = out.cast<Uint64>().asTypedListOutOfLine(3);
     final int nInts = header[0];
     final int nEnds = header[1];
@@ -168,7 +169,7 @@ final class FushiComputeStats {
     final int endsOffset = 24 + nInts * 8;
     final int textOffset = endsOffset + nEnds * 4;
     if (textOffset + nText * 2 != n) {
-      throw StateError('ffc_stats_derive: inconsistent output length');
+      throw InvariantError('ffc_stats_derive: inconsistent output length');
     }
     final Int64List ints = Int64List.fromList(
       (out + 24).cast<Int64>().asTypedListOutOfLine(nInts),

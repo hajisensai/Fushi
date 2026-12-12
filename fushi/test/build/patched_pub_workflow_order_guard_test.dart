@@ -1,6 +1,11 @@
+// tests-for-changes: .github/actions/**
+// tests-for-changes: .github/workflows/**
+
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../../tool/test_flow/ci_workflows.dart' as ci;
 
 /// 根 pubspec 用 path override 把打过补丁的第三方包指到 `.dart_tool/fushi_patched/`
 /// 下的链接，链接由 `bash ci/apply-patches.sh`（fushi/tool/patched_pub.dart）建。
@@ -325,11 +330,28 @@ runs:
         'flutter pub get',
       );
       final String prepare = read('fushi/tool/dist_test/worker_prepare.sh');
+      // pub_key=$(git ls-files -s -- … | git hash-object --stdin)：取这条命令
+      // 本身（可跨行续写），看它把两套补丁机制的实现都算进去。
+      final RegExpMatch? keyMatch = RegExp(
+        r'pub_key=\$\(git ls-files(?:(?!git hash-object).)*git hash-object',
+        dotAll: true,
+      ).firstMatch(prepare);
       expect(
-        prepare,
-        contains('fushi/tool/patched_pub.dart | git hash-object'),
-        reason: 'pub.key 要随补丁机制本身变',
+        keyMatch,
+        isNotNull,
+        reason: 'worker_prepare.sh 的 pub_key 要经 git hash-object 算',
       );
+      final String keyCmd = keyMatch![0]!;
+      for (final String mechanism in <String>[
+        'fushi/tool/patched_pub.dart',
+        'fushi/tool/flutter_sdk_store.dart',
+      ]) {
+        expect(
+          keyCmd,
+          contains(mechanism),
+          reason: 'pub.key 要随补丁机制本身变（$mechanism）',
+        );
+      }
       final String bundle = _code(
         read('packages/fushi_server/tool/build_linux_bundle.sh'),
       );
@@ -342,14 +364,28 @@ runs:
       final String win = _code(
         read('packages/fushi_server/tool/build_windows_bundle.ps1'),
       );
+      // 只取 Invoke-Prepare 的函数体：verify 读原生登记表（python
+      // tool/native_crates.py artifacts windows --server）是对的方向，
+      // 「prepare 不依赖 python」的约束不能外溢到整份脚本。
+      final int prepareStart = win.indexOf('function Invoke-Prepare');
+      expect(prepareStart, greaterThanOrEqualTo(0), reason: '缺 Invoke-Prepare');
+      final RegExpMatch? prepareEnd = RegExp(
+        r'^(function |switch )',
+        multiLine: true,
+      ).firstMatch(win.substring(prepareStart + 1));
+      expect(prepareEnd, isNotNull, reason: 'Invoke-Prepare 之后应还有函数或 switch');
+      final String winPrepare = win.substring(
+        prepareStart,
+        prepareStart + 1 + prepareEnd!.start,
+      );
       ordered(
         'build_windows_bundle.ps1 Invoke-Prepare',
-        win.substring(win.indexOf('function Invoke-Prepare')),
+        winPrepare,
         'ci/apply-patches.sh',
         r'& $flutter pub get',
       );
       expect(
-        win,
+        winPrepare,
         isNot(contains('python')),
         reason: 'Windows prepare 不依赖 python / 原生登记表',
       );
@@ -685,7 +721,11 @@ CiStep _step(List<String> item) {
     final RegExpMatch? u = RegExp(r'^\s*uses:\s*(\S+)').firstMatch(l);
     if (u != null) uses = u.group(1);
     final RegExpMatch? c = RegExp(r'^\s*if:\s*(.*)$').firstMatch(l);
-    if (c != null) cond = c.group(1)!.trim();
+    // 只认 if 的「选择」部分：`!cancelled()` / `success()` /
+    // `steps.<id>.outcome == 'success'` 只管 job 内先后
+    // （tool/test_flow/ci_step_independence.dart），备补丁步与解析步点名同一条
+    // 先后链时仍是「同一个条件」。
+    if (c != null) cond = ci.ciConditionSelection(c.group(1)!.trim()) ?? '';
     final RegExpMatch? w = RegExp(
       r'^\s*working-directory:\s*(\S+)',
     ).firstMatch(l);

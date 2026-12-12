@@ -8,6 +8,11 @@ import 'package:fushi_engine/srs/apkg/srs_anki_package.dart';
 import 'package:fushi_engine/srs/apkg/srs_zip_file_reader.dart';
 import 'package:test/test.dart';
 
+import '../../support/peak_rss_subprocess.dart';
+
+const String _kWorkerScript =
+    'test/srs/apkg/srs_apkg_streaming_open_worker.dart';
+
 /// 一个 zip 条目：[write] 往数据区写（STORE 时就是原文），返回写入的字节数。
 class _Entry {
   _Entry.bytes(this.name, Uint8List data, {bool deflate = false})
@@ -164,6 +169,7 @@ void main() {
       zstd: _noZstd,
       zstdFile: _noZstdFile,
       workDir: work.path,
+      extLogs: true,
     );
     expect(p.latestFormat, isFalse);
     expect(p.collectionBytes, isEmpty);
@@ -194,6 +200,7 @@ void main() {
         return true;
       },
       workDir: work.path,
+      extLogs: true,
     );
     expect(p.latestFormat, isTrue);
     expect(p.collectionFile!.readAsBytesSync(), col);
@@ -208,6 +215,7 @@ void main() {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: work.path,
+        extLogs: true,
       ),
       throwsA(
         isA<SrsImportException>().having(
@@ -227,6 +235,7 @@ void main() {
         zstd: _noZstd,
         zstdFile: _noZstdFile,
         workDir: work.path,
+        extLogs: true,
       ),
       throwsA(
         isA<SrsImportException>().having(
@@ -251,18 +260,17 @@ void main() {
       _Entry.bytes('1', Uint8List.fromList(<int>[9, 9, 9])),
     ]);
     expect(pkg.lengthSync(), greaterThan(mediaSize));
-    final int before = ProcessInfo.currentRss;
-    final SrsAnkiPackage p = SrsAnkiPackage.openFile(
-      pkg.path,
-      zstd: _noZstd,
-      zstdFile: _noZstdFile,
-      workDir: work.path,
+    // 在全新子进程里打开并量峰值 RSS（见 support/peak_rss_subprocess.dart）：
+    // 测试进程里别的文件的分配会污染进程级读数。
+    final PeakRssReport report = await runPeakRssWorker(
+      _kWorkerScript,
+      <String>[pkg.path, work.path, 'small.mp3'],
     );
     // 旧实现（readAsBytes + archive 整包解码）这里至少多出一整个包（≥ 384 MB）。
-    expect(ProcessInfo.currentRss - before, lessThan(64 * 1024 * 1024));
+    expect(report.growthAt(0), lessThan(64 * 1024 * 1024));
     // 其它媒体照常逐个取，不碰大文件。
-    expect(await p.mediaBytes('small.mp3'), <int>[9, 9, 9]);
-    expect(ProcessInfo.currentRss - before, lessThan(64 * 1024 * 1024));
+    expect(report.extra['small'], <int>[9, 9, 9]);
+    expect(report.growthAt(1), lessThan(64 * 1024 * 1024));
     // 中央目录里的大小就是条目真实大小。
     final Map<String, SrsZipEntry> index = srsReadZipIndex(pkg.path);
     expect(index['0']!.compressedSize, mediaSize);

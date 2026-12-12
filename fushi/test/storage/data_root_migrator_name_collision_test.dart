@@ -6,7 +6,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
-import 'package:fushi/src/storage/sandbox_relocation.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show dataRootMigrationFailureHint, dataRootMigrationFailureMessage;
@@ -228,7 +227,7 @@ void main() {
     });
   });
 
-  test('成功迁移：回报取证摘要、沙箱台账同步记成新根', () async {
+  test('成功迁移：回报取证摘要；库不改写', () async {
     File(p.join(oldDocs.path, 'fushi_books', 'B', 'a.html'))
       ..createSync(recursive: true)
       ..writeAsStringSync('hello');
@@ -236,12 +235,11 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync('{}');
     final FushiDatabase seed = FushiDatabase(support.path);
-    await seed.setPref(
-      SandboxRelocation.lastDocumentsRootPrefKey,
-      oldDocs.path,
-    );
-    await seed.setPref(SandboxRelocation.lastSupportRootPrefKey, support.path);
+    await seed.setPref('seed', '1');
     await seed.close();
+    final List<int> dbBefore = File(
+      p.join(support.path, 'fushi.db'),
+    ).readAsBytesSync();
     DataRootMigrator.debugTargetFoldsCaseOverride = false;
     final List<String> diagnostics = <String>[];
 
@@ -256,20 +254,11 @@ void main() {
     expect(diagnostics.single, contains('copy + verify, source deleted'));
     expect(diagnostics.single, contains('copied 2 files'));
     expect(diagnostics.single, contains('support root unchanged'));
-    final FushiDatabase db = FushiDatabase(support.path);
-    try {
-      expect(
-        await db.getPref(SandboxRelocation.lastDocumentsRootPrefKey),
-        newDocs.path,
-        reason: '台账与库内路径同生共死：不跟着改，下次启动会按旧台账再重基一遍',
-      );
-      expect(
-        await db.getPref(SandboxRelocation.lastSupportRootPrefKey),
-        support.path,
-      );
-    } finally {
-      await db.close();
-    }
+    expect(
+      File(p.join(support.path, 'fushi.db')).readAsBytesSync(),
+      dbBefore,
+      reason: '库里存逻辑路径：迁移只搬文件，主库一个字节都不改（第 3 批 D2）',
+    );
   });
 
   test('失败提示讲清是哪两个文件', () {

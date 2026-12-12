@@ -5,8 +5,8 @@ library;
 
 import 'dart:async';
 
-import '../ctl_routes.dart';
-import 'fushi_op.dart';
+import 'package:fushi_cli/src/ctl_routes.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 
 /// 长任务结束的通知：哪场会话、哪个操作、哪个任务、最后一次状态读数。
 typedef OpTaskFinished =

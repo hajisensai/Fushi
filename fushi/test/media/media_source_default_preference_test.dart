@@ -5,6 +5,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/types/reader_media_type.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -57,6 +58,8 @@ void main() {
       );
       addTearDown(db.close);
       MediaSource.setDatabase(db);
+      // 生产里由 AppModel 初始化路径先装载共享偏好缓存，来源不自装载。
+      await appPrefsCore(db).load();
       final _TestMediaSource source = _TestMediaSource();
       await source.initialise();
 
@@ -80,6 +83,7 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     MediaSource.setDatabase(db);
+    await appPrefsCore(db).load();
     final _TestMediaSource source = _TestMediaSource();
     await source.initialise();
 

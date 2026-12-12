@@ -56,7 +56,8 @@ bool _isRemoteStream(MusicPlayItem item) =>
     item.path.startsWith('http://') || item.path.startsWith('https://');
 
 Future<MusicPluginManifest?> _manifestOf(AppModel app, String pluginId) async {
-  for (final InstalledMusicPlugin p in await app.musicPluginManager.list()) {
+  for (final InstalledMusicPlugin p
+      in await app.musicHost.musicPluginManager.list()) {
     if (p.id == pluginId && p.usable) return p.info!.manifest;
   }
   return null;
@@ -107,6 +108,7 @@ Future<void> openMusicArtistOf(
       // 老播放项（最近播放重建）没带歌手 id：按名字在插件里搜，取同名的第一个。
       try {
         final MusicPluginPage<MusicPluginArtist> r = await app
+            .musicHost
             .musicPluginManager
             .source(m.id)
             .searchArtists(name, pageSize: 10);

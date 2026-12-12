@@ -383,6 +383,8 @@ typedef MusicGridDelegateBuilder =
 ///
 /// [header] 排在条目前、随列表一起滚（详情页的头部色块），与条目隔 [headerGap]；
 /// [footer] 排在最后（分页加载的转圈）。[shrinkWrap] 时不自己滚（嵌在外层滚动里）。
+/// [leading] 排在最前（[header] 之前）、随列表一起滚：曲库分区的「继续收听」，
+/// 自带与下方内容的间距；[shrinkWrap] 时不画（首块只属于自己负责滚动的列表）。
 class MusicStyledCollection extends StatelessWidget {
   const MusicStyledCollection({
     required this.style,
@@ -394,6 +396,7 @@ class MusicStyledCollection extends StatelessWidget {
     this.gridDelegate,
     this.gridMaterial,
     this.padding = EdgeInsets.zero,
+    this.leading,
     this.header,
     this.headerGap = 0,
     this.footer,
@@ -416,6 +419,7 @@ class MusicStyledCollection extends StatelessWidget {
   /// 原有网格卡的封面材质（专辑 = 方形「唱片」）。
   final ShelfCoverMaterial? gridMaterial;
   final EdgeInsetsGeometry padding;
+  final Widget? leading;
   final Widget? header;
   final double headerGap;
   final Widget? footer;
@@ -471,6 +475,7 @@ class MusicStyledCollection extends StatelessWidget {
   }
 
   Widget _scroll(BuildContext context, double viewportWidth) {
+    final Widget? leading = shrinkWrap ? null : this.leading;
     final Widget? header = this.header;
     final Widget? footer = this.footer;
     return CustomScrollView(
@@ -484,6 +489,7 @@ class MusicStyledCollection extends StatelessWidget {
           padding: padding,
           sliver: SliverMainAxisGroup(
             slivers: <Widget>[
+              if (leading != null) SliverToBoxAdapter(child: leading),
               if (header != null) ...<Widget>[
                 SliverToBoxAdapter(
                   child: FushiStaggeredEntrance(index: 0, child: header),

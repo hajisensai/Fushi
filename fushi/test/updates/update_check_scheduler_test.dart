@@ -30,7 +30,7 @@ void main() {
     prefs = await makePrefs();
     int calls = 0;
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.mangaChapter: () async => calls++,
@@ -39,7 +39,7 @@ void main() {
     );
 
     expect(
-      scheduler.isDue(UpdateFeedKind.mangaChapter),
+      await scheduler.isDue(UpdateFeedKind.mangaChapter),
       isTrue,
       reason: '没查过就是到期——第一次运行必须查一次',
     );
@@ -60,7 +60,7 @@ void main() {
     int calls = 0;
     bool enabled = false;
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => enabled,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.mangaChapter: () async => calls++,
@@ -80,7 +80,7 @@ void main() {
     prefs = await makePrefs();
     int calls = 0;
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.mangaChapter: () async {
@@ -104,7 +104,7 @@ void main() {
     int calls = 0;
     bool enabled = true;
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => enabled,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.mangaChapter: () async => calls++,
@@ -127,22 +127,22 @@ void main() {
   test('没有登记 probe 的域到期也不跑（番剧订阅走自己的相位节奏）', () async {
     prefs = await makePrefs();
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       probes: const <UpdateFeedKind, UpdateProbe>{},
       now: () => clock,
     );
     expect(
-      scheduler.isDue(UpdateFeedKind.videoEpisode),
+      await scheduler.isDue(UpdateFeedKind.videoEpisode),
       isTrue,
       reason: 'videoEpisode 有间隔、从没查过 = 到期',
     );
     await scheduler.runDue();
     expect(
-      prefs.getPref(
-        updateLastCheckPrefKey(UpdateFeedKind.videoEpisode),
-        defaultValue: 0,
-      ),
+      await db.getUpdateFeedLastCheckedAt(
+            UpdateFeedKind.videoEpisode.dbValue,
+          ) ??
+          0,
       0,
       reason: '没有 probe 就没有这一轮检查，不得记下检查时刻',
     );
@@ -153,7 +153,7 @@ void main() {
     final List<UpdateFeedKind> ran = <UpdateFeedKind>[];
     bool notify = true;
     UpdateCheckScheduler build() => UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: updateCheckKindGate(
         videoLibraryAutoUpdate: () => prefs.videoLibraryAutoUpdate,
         notifyEnabled: (_) => notify,
@@ -184,7 +184,7 @@ void main() {
   test('不在 intervals 里的域恒不到期', () async {
     prefs = await makePrefs();
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       intervals: const <UpdateFeedKind, Duration>{
         UpdateFeedKind.mangaChapter: Duration(hours: 6),
@@ -192,14 +192,14 @@ void main() {
       probes: const <UpdateFeedKind, UpdateProbe>{},
       now: () => clock,
     );
-    expect(scheduler.isDue(UpdateFeedKind.videoEpisode), isFalse);
+    expect(await scheduler.isDue(UpdateFeedKind.videoEpisode), isFalse);
   });
 
   test('探针被换库 / 关库中断：这一轮整体停下，不记时刻、不跑后面的域', () async {
     prefs = await makePrefs();
     final List<UpdateFeedKind> ran = <UpdateFeedKind>[];
     final UpdateCheckScheduler scheduler = UpdateCheckScheduler(
-      prefs: prefs,
+      db: db,
       isKindEnabled: (_) => true,
       probes: <UpdateFeedKind, UpdateProbe>{
         UpdateFeedKind.videoEpisode: () async {
@@ -214,13 +214,13 @@ void main() {
     );
     await scheduler.runDue();
     expect(ran, <UpdateFeedKind>[UpdateFeedKind.videoEpisode]);
-    expect(scheduler.isDue(UpdateFeedKind.videoEpisode), isTrue);
-    expect(scheduler.isDue(UpdateFeedKind.mangaChapter), isTrue);
+    expect(await scheduler.isDue(UpdateFeedKind.videoEpisode), isTrue);
+    expect(await scheduler.isDue(UpdateFeedKind.mangaChapter), isTrue);
 
     await expectLater(
       scheduler.checkNow(UpdateFeedKind.videoEpisode),
       throwsA(isA<DatabaseWorkCancelledException>()),
     );
-    expect(scheduler.isDue(UpdateFeedKind.videoEpisode), isTrue);
+    expect(await scheduler.isDue(UpdateFeedKind.videoEpisode), isTrue);
   });
 }

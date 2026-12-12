@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "floating_lyric_window.h"
+#include "fushi_channel_names.h"
 
 struct _FushiFloatingLyric {
   FlMethodChannel* channel = nullptr;
@@ -18,8 +19,8 @@ struct _FushiFloatingLyric {
 
 namespace {
 
-constexpr const char* kChannel = "app.fushi.reader/floating_lyric";
-constexpr const char* kTestChannel = "app.fushi.test/floating_lyric";
+constexpr const char* kChannel = fushi_channels::kFloatingLyric;
+constexpr const char* kTestChannel = fushi_channels::kTestFloatingLyric;
 constexpr const char* kTestEnv = "FUSHI_TEST_FLOATING_LYRIC";
 
 FlValue* Find(FlValue* args, const char* key) {

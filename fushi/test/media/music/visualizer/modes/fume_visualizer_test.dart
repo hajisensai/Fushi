@@ -1,10 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_blur_mask.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_article_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/fume/fume_background.dart';
@@ -743,4 +746,127 @@ void main() {
       );
     });
   });
+
+  group('背景光晕遮罩（降光栅开销，观感不变）', () {
+    // 逐像素等价只在 Impeller 上判（`ImageFilter.isShaderFilterSupported` 只在 Impeller 上为真）：
+    // 遮罩法与原画法的差异来自 Impeller 高斯的降采样网格，flutter test 的 Skia 软件光栅模糊实现
+    // 不同、比较没有意义，那里只要求两条路径都画得出来、不崩、缓存命中。真机判法：在
+    // integration_test 里调本文件的 main()，用 tool/run_windows_itest.ps1 跑。
+    final bool impeller = ui.ImageFilter.isShaderFilterSupported;
+
+    testWidgets('星芒光晕走遮罩：与原画法（模糊描边直接画）逐像素一致（随声缩放、镜头缩放下）', (
+      WidgetTester tester,
+    ) async {
+      final FumeBlurMaskCache masks = FumeBlurMaskCache();
+      addTearDown(masks.dispose);
+      const FumeBackgroundScene scene =
+          FumeBackgroundScene(Size(600, 400), <FumeBackgroundShape>[
+            FumeBackgroundShape(
+              kind: FumeShapeKind.spark,
+              x: 120,
+              y: 110,
+              size: 46,
+              rotation: 0.4,
+              rotationSpeed: 0.0003,
+              strokeWidth: 2.2,
+              opacity: 0.4,
+              accent: true,
+              depth: 0.6,
+            ),
+            FumeBackgroundShape(
+              kind: FumeShapeKind.spark,
+              x: 300,
+              y: 150,
+              size: 70,
+              rotation: 1.1,
+              rotationSpeed: -0.0002,
+              strokeWidth: 3,
+              opacity: 0.35,
+              accent: false,
+              depth: 0.3,
+              band: FumeAudioBand.bass,
+            ),
+          ]);
+      for (final (double zoom, double bass, double time)
+          in <(double, double, double)>[
+            (1, 40, 0),
+            (1.65, 130, 900),
+            (0.8, 177.7, 2300),
+          ]) {
+        void paint(Canvas canvas, FumeBlurMaskCache? m) {
+          canvas.scale(zoom);
+          FumeBackgroundPainter().paint(
+            canvas,
+            glows: m,
+            scene: scene,
+            secondary: const Color(0xFF8FB8FF),
+            accent: const Color(0xFFFFB46A),
+            time: time,
+            levels: <FumeAudioBand, double>{FumeAudioBand.bass: bass},
+          );
+        }
+
+        final Uint8List reference = await _pixelsOf(
+          tester,
+          480,
+          300,
+          (Canvas canvas) => paint(canvas, null),
+        );
+        final Uint8List cached = await _pixelsOf(
+          tester,
+          480,
+          300,
+          (Canvas canvas) => paint(canvas, masks),
+        );
+        final ({int max, double mean, int lit}) d = _diffOf(reference, cached);
+        if (impeller) {
+          expect(d.max, lessThanOrEqualTo(6), reason: 'x$zoom $d');
+          expect(d.mean, lessThan(0.2), reason: 'x$zoom $d');
+        }
+      }
+      expect(masks.length, greaterThan(0));
+    });
+  });
+}
+
+/// 把 [paint] 画进 [w]×[h] 的图（深底），读回 RGBA。
+Future<Uint8List> _pixelsOf(
+  WidgetTester tester,
+  int w,
+  int h,
+  void Function(Canvas canvas) paint,
+) async {
+  final ui.PictureRecorder rec = ui.PictureRecorder();
+  final Canvas c = Canvas(rec);
+  c.drawColor(const Color(0xFF101418), BlendMode.src);
+  paint(c);
+  final ui.Picture picture = rec.endRecording();
+  final ui.Image image = picture.toImageSync(w, h);
+  final ByteData? data = await tester.runAsync<ByteData?>(
+    () => image.toByteData(),
+  );
+  image.dispose();
+  picture.dispose();
+  return data!.buffer.asUint8List();
+}
+
+/// 两张图逐通道之差：最大值、平均值、有内容（与底色不同）的像素数。
+({int max, double mean, int lit}) _diffOf(Uint8List a, Uint8List b) {
+  int max = 0;
+  int sum = 0;
+  int lit = 0;
+  for (int i = 0; i < a.length; i++) {
+    final int d = (a[i] - b[i]).abs();
+    if (d > max) max = d;
+    sum += d;
+  }
+  for (int i = 0; i < a.length; i += 4) {
+    if ((a[i] - 0x10).abs() +
+            (a[i + 1] - 0x14).abs() +
+            (a[i + 2] - 0x18).abs() >
+        24) {
+      lit++;
+    }
+  }
+  return (max: max, mean: sum / a.length, lit: lit);
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
 
 /// 把主窗口当前主题实时转交给 Windows galgame Hook 台词浮窗。

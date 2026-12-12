@@ -37,6 +37,7 @@
 
 const assert = require('assert');
 const { readPayload, shellObjectLiteral, compileScript } = require('./reader_harness_support.js');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 
 const data = readPayload();
 
@@ -67,6 +68,7 @@ function instantiate(shellSource) {
     fonts: { ready: Promise.resolve() },
   };
   window.scrollBy = () => {};
+  installEventBridge(window);
   const Node = { TEXT_NODE: 3 };
   compileScript(
     ['window'],

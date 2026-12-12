@@ -2,9 +2,13 @@
 import { describe, expect, it } from 'vitest';
 import { BASE, call, makeEnv, registerUser } from './harness.js';
 import { hex, sha256 } from '../src/util.js';
-import { decisionStage, normalizeDecision } from '../src/decisions.js';
+import {
+  askChildId, blockDecisionPlan, decisionStage, normalizeDecision, unblockDecisionPlan,
+} from '../src/decisions.js';
 import { DECISIONS_CLIENT_JS } from '../src/decisions_client.js';
-import { addSql, attachPlan, closeSql, noteSql, parseArgs, verdictSql } from '../scripts/decisions.mjs';
+import {
+  addSql, attachPlan, blockTarget, closeSql, maybeWaiting, noteSql, parseArgs, parseChoicesFlag, planSql, verdictSql,
+} from '../scripts/decisions.mjs';
 
 const NOW = Date.UTC(2026, 10, 10, 12);
 const DAY = 24 * 3600 * 1000;
@@ -75,6 +79,26 @@ describe('normalizeDecision / CLI SQL', () => {
     expect(m.verdict).toBe('never');
     expect(m.verdict_at).toBe(NOW - 5);
     expect(env.DB.raw.prepare("SELECT body FROM decision_notes WHERE decision_id = 'zDThL5i5Kr'").get().body).toBe('不做，拉黑');
+  });
+
+  it('add 接受 list --raw 导出的行原样回灌：null 决定 / 空留言等于没给，choices JSON 文本与导出列名照常认', () => {
+    const env = makeEnv();
+    const dumped = { ...ITEMS[0], verdict: null, choice: null, verdictAt: null, notes: [], stage: 'todo', state: 'open' };
+    env.DB.raw.exec(addSql([dumped, ITEMS[1]], NOW).sql);
+    expect(row(env, 'pr3162a').verdict).toBeNull();
+    expect(row(env, ITEMS[1].id)).toBeDefined();
+    // 带决定的导出行：choices 是库里的 JSON 文本、决定时间列名 verdict_at、留言时间 created_at。
+    const decided = { ...ITEMS[1], id: 'dumped2', choices: JSON.stringify(ITEMS[1].choices), verdict: 'choice', choice: 'b',
+      verdict_at: NOW - 7, notes: [{ id: 1, decision_id: 'dumped2', author: 'dev', account_id: null, body: '选 b', created_at: NOW - 8 }] };
+    env.DB.raw.exec(addSql([decided], NOW + 1).sql);
+    const d2 = row(env, 'dumped2');
+    expect([d2.verdict, d2.choice, d2.verdict_at]).toEqual(['choice', 'b', NOW - 7]);
+    expect(JSON.parse(d2.choices)).toEqual(ITEMS[1].choices);
+    expect(env.DB.raw.prepare("SELECT body, created_at FROM decision_notes WHERE decision_id = 'dumped2'").get())
+      .toEqual({ body: '选 b', created_at: NOW - 8 });
+    expect(() => addSql([{ ...ITEMS[1], choices: '{bad' }], NOW)).toThrow(/choices 不是合法 JSON/);
+    expect(() => addSql([{ ...ITEMS[0], verdict: 'bogus' }], NOW)).toThrow(/verdict 不合法/);
+    expect(() => addSql([{ ...ITEMS[0], notes: 'x' }], NOW)).toThrow(/notes 必须是数组/);
   });
 
   it('参数解析：--json 是路径、--raw 是布尔', () => {
@@ -441,6 +465,50 @@ describe('/dev/decisions', () => {
     expect((await call(env, 'GET', '/dev/decisions.json', { now: NOW })).status).toBe(401);
   });
 
+  it('列表按签名缓存：签名不变不再读 D1，任何写入换签名后读到新内容', async () => {
+    const store = new Map();
+    const fakeCache = {
+      match: async (k) => (store.has(k) ? new Response(store.get(k)) : undefined),
+      put: async (k, res) => { store.set(k, await res.text()); },
+    };
+    const had = Object.prototype.hasOwnProperty.call(globalThis, 'caches');
+    const prev = globalThis.caches;
+    globalThis.caches = { default: fakeCache };
+    try {
+      const env = makeEnv();
+      env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);
+      const s = await devSession(env);
+      const first = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(first.data.items).toHaveLength(2);
+      expect(store.size).toBe(1);
+
+      // 绕过所有写入口改标题且不动 updated_at：签名不变 → 命中缓存、仍是旧内容（证明没回读 D1）。
+      env.DB.raw.prepare('UPDATE decisions SET title = ? WHERE id = ?').run('悄悄改的标题', 'pr3162a');
+      const cached = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(cached.data.sig).toBe(first.data.sig);
+      expect(JSON.stringify(cached.data.items)).not.toContain('悄悄改的标题');
+      expect(cached.data.items.find((i) => i.id === 'pr3162a').html)
+        .toBe(first.data.items.find((i) => i.id === 'pr3162a').html);
+
+      // 留言改签名 → 新键 → 现读，标题与留言都是新的。
+      env.DB.raw.exec(noteSql('pr3162a', '补充一句', NOW + 1));
+      const fresh = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(fresh.data.sig).not.toBe(first.data.sig);
+      const card = fresh.data.items.find((i) => i.id === 'pr3162a').html;
+      expect(card).toContain('悄悄改的标题');
+      expect(card).toContain('补充一句');
+      expect(store.size).toBe(2);
+
+      // 新事项即便 updated_at 比现有最大值还早，rowid 递增也会换签名。
+      env.DB.raw.exec(addSql([{ id: 'n3w', title: '新事项', ask: '要不要' }], NOW - 100).sql);
+      const added = await call(env, 'GET', '/dev/decisions.json', { headers: { Cookie: s.cookie }, now: NOW });
+      expect(added.data.items.map((i) => i.id)).toContain('n3w');
+    } finally {
+      if (had) globalThis.caches = prev;
+      else delete globalThis.caches;
+    }
+  });
+
   it('乐观锁：两人同时拍同一条，后到的 409 不覆盖，回最新卡；留言也不写', async () => {
     const env = makeEnv();
     env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);
@@ -659,5 +727,152 @@ describe('附件公开分享（迁移 0025）', () => {
     expect((await call(env, 'POST', `/admin/api/accounts/${s.dev.id}/role`, { headers: basic, body: { role: 'dev' }, now: NOW })).status).toBe(200);
     expect((await pub(env, dead)).status).toBe(404);
     expect((await pub(env, fresh.data.path)).status).toBe(200);
+  });
+});
+
+// ---- 等待中（迁移 0033）：SQL 路径 = CLI 的 wrangler 模式（写计划内联成一个 SQL 文件执行） ----
+
+/** 与 wrangler 模式同口径的 DecisionRead：直接读测试库。 */
+function rawRead(env) {
+  return async (sql, args) => env.DB.raw.prepare(sql).all(...args).map((r) => ({ ...r }));
+}
+
+/** CLI wrangler 模式的 block：算计划 → 整份 SQL 执行。 */
+async function sqlBlock(env, id, target, text, now) {
+  const r = await blockDecisionPlan(rawRead(env), id, target, text, now);
+  env.DB.raw.exec(planSql(r.plan));
+  return r;
+}
+
+function notesOf(env, id) {
+  return env.DB.raw.prepare('SELECT author, body FROM decision_notes WHERE decision_id = ? ORDER BY id').all(id).map((r) => ({ ...r }));
+}
+
+/** 带 claude_at 的行，算 stage 用。 */
+function stageOf(env, id) {
+  const r = row(env, id);
+  const c = env.DB.raw.prepare("SELECT MAX(created_at) AS t FROM decision_notes WHERE decision_id = ? AND author = 'claude'").get(id);
+  return decisionStage({ ...r, claude_at: c.t });
+}
+
+describe('等待中（block / unblock）', () => {
+  it('stage 推导：只有本该待执行的才变 wait；未拍 / 以后 / 等解释 / 已结照旧', () => {
+    const base = { state: 'open', verdict: 'do', verdict_at: 1, claude_at: null, blocked_on: 'x' };
+    expect(decisionStage(base)).toBe('wait');
+    expect(decisionStage({ ...base, verdict: 'skip', blocked_on: 'external:someone' })).toBe('wait');
+    expect(decisionStage({ ...base, blocked_on: null })).toBe('exec');
+    expect(decisionStage({ ...base, verdict: null })).toBe('todo');
+    expect(decisionStage({ ...base, verdict: 'later' })).toBe('later');
+    expect(decisionStage({ ...base, verdict: 'explain' })).toBe('explain');
+    expect(decisionStage({ ...base, state: 'done' })).toBe('closed');
+    expect(askChildId('a'.repeat(40), 1)).toBe(`${'a'.repeat(35)}-ask1`);
+    expect(askChildId('pr5045a', 12)).toBe('pr5045a-ask12');
+  });
+
+  it('--ask：建待拍子事项并等它；子事项结单在同一批里解除父项、留言，父项回到待执行', async () => {
+    const env = makeEnv();
+    env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);
+    env.DB.raw.exec(verdictSql('pr3162a', 'do', NOW - 5));
+    const s = await devSession(env);
+    const r = await sqlBlock(env, 'pr3162a', {
+      ask: { title: '追问：旧缓存要不要清', choices: parseChoicesFlag('a=清|b=留着') },
+    }, '升级后旧缓存还在，清掉会让离线用户重下。', NOW);
+    expect(r.child).toBe('pr3162a-ask1');
+    const child = row(env, 'pr3162a-ask1');
+    expect([child.kind, child.source, child.state, child.ask]).toEqual(['pr', 'pr3162a', 'open', '升级后旧缓存还在，清掉会让离线用户重下。']);
+    expect(JSON.parse(child.choices)).toEqual([{ key: 'a', label: '清' }, { key: 'b', label: '留着' }]);
+    expect(stageOf(env, 'pr3162a-ask1')).toBe('todo');
+    expect(row(env, 'pr3162a').blocked_on).toBe('pr3162a-ask1');
+    expect(stageOf(env, 'pr3162a')).toBe('wait');
+    expect(notesOf(env, 'pr3162a').at(-1)).toEqual({ author: 'claude', body: '追问维护者，等子事项 #pr3162a-ask1：追问：旧缓存要不要清' });
+
+    // 页面：等待中页签与计数；父卡「等：<子事项>」可点；子卡在待拍里标「阻塞着 <父项>」。
+    const p = (await page(env, s, 'wait')).data;
+    expect(p).toMatch(/data-stage="wait"[^>]*>等待中 <span class="n">1<\/span>/);
+    expect(p).toMatch(/data-stage="todo"[^>]*>待拍 <span class="n">2<\/span>/);
+    expect(p).toMatch(/data-stage="exec"[^>]*>待执行 <span class="n">0<\/span>/);
+    expect(p).toMatch(/<article[^>]*id="d-pr3162a"[^>]*data-stage="wait"[^>]*tabindex="-1">/);
+    expect(p).toContain('等：<a href="/dev/decisions?stage=all#d-pr3162a-ask1" class="dgoto" data-goto="pr3162a-ask1">追问：旧缓存要不要清</a>');
+    expect(p).toContain('阻塞着 <a href="/dev/decisions?stage=all#d-pr3162a" class="dgoto" data-goto="pr3162a">缓存策略取舍</a>');
+    expect(p).toContain('class="dwait"');
+
+    // 已在等：不能再挂。
+    await expect(blockDecisionPlan(rawRead(env), 'pr3162a', { external: 'x' }, 'y', NOW + 1)).rejects.toThrow(/already_blocked/);
+
+    // 维护者回答（拍子事项），代理据此结掉子事项 → 父项自动回到待执行。
+    await submit(env, s, 'pr3162a-ask1', { v: 'choice:a', text: '清' });
+    env.DB.raw.exec(closeSql('pr3162a-ask1', 'done', '维护者选清旧缓存', NOW + 60));
+    expect(row(env, 'pr3162a').blocked_on).toBeNull();
+    expect(stageOf(env, 'pr3162a')).toBe('exec');
+    expect(notesOf(env, 'pr3162a').at(-1)).toEqual({ author: 'claude', body: '子事项 #pr3162a-ask1 已结：维护者选清旧缓存。回到待执行' });
+    expect(row(env, 'pr3162a').updated_at).toBe(NOW + 60);
+    const after = (await page(env, s, 'exec')).data;
+    expect(after).toMatch(/data-stage="wait"[^>]*>等待中 <span class="n">0<\/span>/);
+    expect(after).not.toContain('class="badge dblocking"');
+    expect(after).not.toContain('class="badge stage-wait"');
+
+    // 第二次追问用下一个序号。
+    expect((await sqlBlock(env, 'pr3162a', { ask: { title: '追问：再问一次' } }, '还有一点', NOW + 70)).child).toBe('pr3162a-ask2');
+  });
+
+  it('--on 已有事项：撤回（--dropped）同样解除；不能等自己、已结的、成环的；未拍的不能挂', async () => {
+    const env = makeEnv();
+    env.DB.raw.exec(addSql([...ITEMS, { id: 'sub1', title: '子项', ask: '先拍这个' }], NOW - 10).sql);
+    env.DB.raw.exec(verdictSql('pr3162a', 'do', NOW - 5));
+    env.DB.raw.exec(verdictSql('sub1', 'do', NOW - 5));
+    const read = rawRead(env);
+    await expect(blockDecisionPlan(read, 'C9wcnKaPq_', { on: 'sub1' }, '等', NOW)).rejects.toThrow(/not_exec/);
+    await expect(blockDecisionPlan(read, 'pr3162a', { on: 'pr3162a' }, '等', NOW)).rejects.toThrow(/不能等自己/);
+    await expect(blockDecisionPlan(read, 'pr3162a', { on: 'nope' }, '等', NOW)).rejects.toThrow(/404/);
+    await expect(blockDecisionPlan(read, 'pr3162a', { on: 'sub1' }, '  ', NOW)).rejects.toThrow(/等待说明/);
+    await expect(blockDecisionPlan(read, 'pr3162a', { on: 'sub1', external: 'x' }, '等', NOW)).rejects.toThrow(/bad_block_target/);
+
+    await sqlBlock(env, 'pr3162a', { on: 'sub1' }, '等子项拍板', NOW);
+    expect(stageOf(env, 'pr3162a')).toBe('wait');
+    expect(row(env, 'sub1').updated_at).toBe(NOW);
+    // sub1 反过来等 pr3162a → 成环。
+    await expect(blockDecisionPlan(read, 'sub1', { on: 'pr3162a' }, '等', NOW + 1)).rejects.toThrow(/block_cycle/);
+
+    env.DB.raw.exec(closeSql('sub1', 'dropped', '不需要了', NOW + 2));
+    expect(stageOf(env, 'pr3162a')).toBe('exec');
+    expect(notesOf(env, 'pr3162a').at(-1).body).toBe('子事项 #sub1 已撤回：不需要了。回到待执行');
+    await expect(blockDecisionPlan(read, 'pr3162a', { on: 'sub1' }, '等', NOW + 3)).rejects.toThrow(/child_closed/);
+  });
+
+  it('--external：别的事项结单不解除，只能 unblock 手动解除；没在等的 unblock 报错', async () => {
+    const env = makeEnv();
+    env.DB.raw.exec(addSql(ITEMS, NOW - 10).sql);
+    env.DB.raw.exec(verdictSql('pr3162a', 'skip', NOW - 5));
+    const s = await devSession(env);
+    await sqlBlock(env, 'pr3162a', { external: 'samutw @ PR #5021' }, '等作者回复要不要拆 PR', NOW);
+    expect(row(env, 'pr3162a').blocked_on).toBe('external:samutw @ PR #5021');
+    expect((await page(env, s, 'wait')).data).toContain('等外部：samutw @ PR #5021');
+    env.DB.raw.exec(closeSql('C9wcnKaPq_', 'done', '无关', NOW + 1));
+    expect(stageOf(env, 'pr3162a')).toBe('wait');
+
+    const u = await unblockDecisionPlan(rawRead(env), 'pr3162a', '作者回复了：同意拆', NOW + 2);
+    env.DB.raw.exec(planSql(u.plan));
+    expect(u.was).toBe('external:samutw @ PR #5021');
+    expect(stageOf(env, 'pr3162a')).toBe('exec');
+    expect([row(env, 'pr3162a').blocked_at, row(env, 'pr3162a').blocked_note]).toEqual([null, null]);
+    expect(notesOf(env, 'pr3162a').at(-1).body).toBe('不再等外部（samutw @ PR #5021）：作者回复了：同意拆');
+    await expect(unblockDecisionPlan(rawRead(env), 'pr3162a', 'x', NOW + 3)).rejects.toThrow(/not_blocked/);
+  });
+
+  it('CLI 参数：block 目标恰好一个、--ask 要标题；--choices 两种写法；list 提示可能在等人的旧写法', () => {
+    expect(blockTarget(parseArgs(['block', 'x', '--external', 'samutw', '--text', 't']).flags)).toEqual({ external: 'samutw' });
+    expect(blockTarget(parseArgs(['block', 'x', '--on', 'y', '--text', 't']).flags)).toEqual({ on: 'y' });
+    expect(() => blockTarget(parseArgs(['block', 'x', '--ask', '--text', 't']).flags)).toThrow(/--title/);
+    expect(() => blockTarget(parseArgs(['block', 'x', '--on', 'y', '--ask']).flags)).toThrow(/恰好/);
+    expect(blockTarget(parseArgs(['block', 'x', '--ask', '--title', '追问：a', '--choices', 'a=是|b=否']).flags))
+      .toEqual({ ask: { title: '追问：a', choices: [{ key: 'a', label: '是' }, { key: 'b', label: '否' }] } });
+    expect(parseChoicesFlag('[{"key":"a","label":"x"}]')).toBe('[{"key":"a","label":"x"}]');
+    expect(() => parseChoicesFlag('没有等号')).toThrow(/key=标签/);
+
+    const old = { state: 'open', verdict: 'do', verdict_at: NOW - 4 * DAY, claude_at: NOW - 3.5 * DAY, blocked_on: null };
+    expect(maybeWaiting({ ...old, notes: [{ author: 'dev' }, { author: 'claude' }] }, NOW)).toBe(true);
+    expect(maybeWaiting({ ...old, notes: [{ author: 'claude' }, { author: 'dev' }] }, NOW)).toBe(false);
+    expect(maybeWaiting({ ...old, verdict_at: NOW - DAY, notes: [{ author: 'claude' }] }, NOW)).toBe(false);
+    expect(maybeWaiting({ ...old, blocked_on: 'external:x', notes: [{ author: 'claude' }] }, NOW)).toBe(false);
   });
 });

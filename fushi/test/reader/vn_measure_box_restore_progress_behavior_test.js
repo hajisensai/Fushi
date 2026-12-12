@@ -6,21 +6,15 @@
 // - root.style.setProperty('height', screenBox.height + 'px', 'important'); （量尺高 important）
 // - if (target >= 0.99) return this.screens.length - 1;                    （restore 章末）
 // - index = this.screenIndexForRestoreProgress(this.initialProgress);       （fragment 失效回退）
-const { readPayload, compileScript } = require('./reader_harness_support.js');
+const { readPayload, compileScript, shellObjectLiteral } = require('./reader_harness_support.js');
 const data = readPayload();
 function assert(value, message) {
   if (!value) throw new Error(message);
 }
 
-// 抠出 `window.fushiReader = { ... };` 对象字面量（VN 主对象；shim IIFE 在它之后）。
+// VN 的 `window.fushiReader` 组合（与生产 Object.assign 同一份；只组装、不 boot）。
 const shell = data.shell;
-const startMarker = '\nwindow.fushiReader = {\n';
-const endMarker = '\n};\n';
-const start = shell.indexOf(startMarker);
-assert(start >= 0, 'window.fushiReader object literal not found in the generated VN shell');
-const end = shell.indexOf(endMarker, start);
-assert(end > start, 'window.fushiReader object literal has no terminator');
-const literal = shell.slice(start + startMarker.length - 2, end + 2); // "{ ... }"
+const literal = shellObjectLiteral(shell);
 
 // 对象字面量只在求值时建对象，不执行任何方法；C 只需要它读到的字段存在。
 const C = {

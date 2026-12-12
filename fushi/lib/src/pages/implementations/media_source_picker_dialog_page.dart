@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/media_type.dart';
@@ -103,9 +105,11 @@ class _MediaSourcePickerDialogPageState
         title: Text(mediaSource.getLocalisedSourceName(appModel)),
         subtitle: Text(mediaSource.getLocalisedDescription(appModel)),
         onTap: () {
-          appModel.setCurrentSourceForMediaType(
-            mediaType: widget.mediaType,
-            mediaSource: mediaSource,
+          unawaited(
+            appModel.prefsRepo.setCurrentSourceKey(
+              widget.mediaType.uniqueKey,
+              mediaSource.uniqueKey,
+            ),
           );
           Navigator.pop(context);
         },

@@ -147,7 +147,6 @@ void main() {
               .map((r) => r.data['name'] as String)
               .toSet();
       expect(tableNames, containsAll(['series', 'shelf_entries']));
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
     });
 
     test('fresh DB (v33) has lookup_mining_counters with the expected columns '
@@ -155,12 +154,6 @@ void main() {
       final db = await _openDb();
       final version = await db.customSelect('PRAGMA user_version').getSingle();
       expect(version.read<int>('user_version'), db.schemaVersion);
-      expect(
-        db.schemaVersion,
-        kFushiDbSchemaVersion,
-        reason:
-            'TODO-1288 v37 audiobook srt_books self-heal; v38 unified media_collections (series→collection + playlist split)',
-      );
 
       final tableNames =
           (await db
@@ -198,12 +191,6 @@ void main() {
       final db = await _openDb();
       final version = await db.customSelect('PRAGMA user_version').getSingle();
       expect(version.read<int>('user_version'), db.schemaVersion);
-      expect(
-        db.schemaVersion,
-        kFushiDbSchemaVersion,
-        reason:
-            'TODO-1288 v37 audiobook srt_books self-heal; v38 unified media_collections (series→collection + playlist split)',
-      );
 
       final tableNames =
           (await db
@@ -229,7 +216,6 @@ void main() {
       'fresh DB (v35) has video_books.stream_spec_json column (TODO-1157)',
       () async {
         final db = await _openDb();
-        expect(db.schemaVersion, kFushiDbSchemaVersion);
         final cols = await db
             .customSelect("PRAGMA table_info('video_books')")
             .get();
@@ -244,7 +230,6 @@ void main() {
 
     test('fresh DB (v45) has media_collections.anilist_id column', () async {
       final db = await _openDb();
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
       final cols = await db
           .customSelect("PRAGMA table_info('media_collections')")
           .get();
@@ -258,7 +243,6 @@ void main() {
 
     test('fresh DB (v46) has epub_books.completed_at column', () async {
       final db = await _openDb();
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
       final cols = await db
           .customSelect("PRAGMA table_info('epub_books')")
           .get();
@@ -274,7 +258,6 @@ void main() {
       'fresh DB (v36) has favorite_words.book_key + title columns (TODO-1252)',
       () async {
         final db = await _openDb();
-        expect(db.schemaVersion, kFushiDbSchemaVersion);
         final cols = await db
             .customSelect("PRAGMA table_info('favorite_words')")
             .get();
@@ -293,7 +276,6 @@ void main() {
     // 且既有合集行**一行不少、一列不改**（升级绝不能碰用户数据）。
     test('fresh DB (v64) has collection_scrape_meta table', () async {
       final db = await _openDb();
-      expect(db.schemaVersion, kFushiDbSchemaVersion);
       final rows = await db
           .customSelect(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='collection_scrape_meta'",

@@ -166,6 +166,11 @@ FushiCardColors? fushiCardToneColors(BuildContext context, FushiCardTone tone) {
 
 /// M3 elevation level1 / level2 的投影（Material 3 key + ambient 两层）。
 /// [t] 在 0（level1）与 1（level2）之间插值，悬停抬升时连续变化。
+/// 浮在画面上的提示条（出错 / 状态横幅）的投影：M3E 一级卡片投影；Apple 的淡染
+/// 提示条贴在画面上，不带投影（null）。
+List<BoxShadow>? fushiFloatingNoticeShadow(BuildContext context) =>
+    isGlassDesign(context) ? null : fushiM3eCardShadow(context, 1);
+
 List<BoxShadow> fushiM3eCardShadow(BuildContext context, double t) {
   final Color shadow = Theme.of(context).colorScheme.shadow;
   final double k = t.clamp(0.0, 1.0);

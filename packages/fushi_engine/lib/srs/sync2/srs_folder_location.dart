@@ -11,9 +11,9 @@
 /// 同步位置直接用。协议 1 旧根 `v2/` 的迁移与旧根媒体搬家暂不在新代跑（见 [srsSyncFolderLocation]）。
 library;
 
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'dart:io';
 
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';

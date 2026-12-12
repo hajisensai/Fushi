@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/srs_field_speech.dart';
+import 'package:fushi_engine/srs/srs_card_tts.dart' show srsTtsSpeechText;
 
 void main() {
   group('srsSpeechSourceFieldNames', () {
@@ -25,14 +26,14 @@ void main() {
     expect(picked, <int>[3, 1]);
   });
 
-  test('srsSpeechText 去注音 / 标签 / [sound:]、解实体、收空白', () {
+  test('srsTtsSpeechText 去注音 / 标签 / [sound:]、解实体、收空白', () {
     expect(
-      srsSpeechText(
+      srsTtsSpeechText(
         '<ruby>毎日<rp>(</rp><rt>まいにち</rt><rp>)</rp></ruby>'
         '<b>通って</b>&amp;<br>います [sound:x.mp3]',
       ),
       '毎日通って& います',
     );
-    expect(srsSpeechText('  <i></i>[sound:a.mp3] '), isEmpty);
+    expect(srsTtsSpeechText('  <i></i>[sound:a.mp3] '), isEmpty);
   });
 }

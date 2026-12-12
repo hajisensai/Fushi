@@ -11,12 +11,7 @@ import 'package:fushi_core/fushi_core.dart'
     show MediaSourceRow, VideoDownloadJobLifecycle;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentFileEntry, TorrentSnapshot;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadJobDetails;
-import 'package:fushi_engine/sync/downloads/host_download_host.dart'
-    show kHostDownloadDiscoveryKinds;
+import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart'
     show InterconnectHostAddress;
 import 'package:fushi_engine/sync/sync_backend_type.dart';
@@ -28,7 +23,7 @@ import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart'
     show HostDownloadJob, HostDownloadTarget;
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
-    show interconnectPeerRepresentatives;
+    show groupInterconnectPeers;
 import 'package:fushi/src/sync/sync_activity.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart'
     show SyncAssetChannelScope, SyncChannel, syncAssetChannelScopeOf;
@@ -93,6 +88,8 @@ String resolveBackupOutputPath(
 Map<String, Object?> backupMetaToWire(BackupMeta meta) => <String, Object?>{
   'appVersion': meta.appVersion,
   'schemaVersion': meta.schemaVersion,
+  // 备份格式版本（第 3 批设计 §5：只增字段）；清单里没有它的旧包为 1。
+  'formatVersion': meta.formatVersion,
   'createdAt': meta.createdAt.millisecondsSinceEpoch,
   'bookCount': meta.bookCount,
   'statsCount': meta.statsCount,
@@ -218,7 +215,7 @@ Map<String, Object?> peerHostUrlToWire(FushiClientUrl url) => <String, Object?>{
   'url': url.url,
   'enabled': url.enabled,
   if (url.deviceName != null) 'deviceName': url.deviceName,
-  if (url.hostId != null) 'hostId': url.hostId,
+  'hostId': ?HostIdentity.ownHostIdOf(url),
   if (url.addressKind != null) 'addressKind': url.addressKind,
   'learned': url.learned,
   'paired': url.token?.isNotEmpty ?? false,
@@ -289,15 +286,6 @@ Map<String, Object?> directDownloadTaskToWire(DiscoveryDownloadTask task) {
   };
 }
 
-/// 磁链任务的标题：显式给的优先，否则取磁链里的 `dn`（显示名）。都没有返回 null。
-String? magnetTaskTitle(String magnet, String? explicitTitle) {
-  final String? given = explicitTitle?.trim();
-  if (given != null && given.isNotEmpty) return given;
-  final Uri? uri = Uri.tryParse(magnet.trim());
-  final String? dn = uri?.queryParameters['dn']?.trim();
-  return (dn == null || dn.isEmpty) ? null : dn;
-}
-
 // ── 媒体服务器 ───────────────────────────────────────────────────────
 
 /// 按 CLI 给的 id 找服务器：1 起的序号（`mediaserver ls` 的第一列），或完整
@@ -361,48 +349,18 @@ Map<String, Object?> mediaServerPageToWire(MediaServerPage page) =>
 
 // ── 下载（第二轮：完整参数 / 执行设备 / 详情）──────────────────────────
 
-/// `dl add --kind` 拆成管线的两个维度：`movie` / `tv`（缺省 movie）是视频任务的
-/// 组织形态；其余是按域入库的非视频内容（`HostDownloadAddRequest` 的 discoveryKind）。
-({String mediaKind, String? discoveryKind}) splitDownloadKind(String? kind) {
-  if (kind == null || kind == 'movie' || kind == 'tv') {
-    return (mediaKind: kind ?? 'movie', discoveryKind: null);
-  }
-  if (kHostDownloadDiscoveryKinds.contains(kind)) {
-    return (mediaKind: 'movie', discoveryKind: kind);
-  }
-  throw CtlFailure.badRequest(
-    '未知的内容类型：$kind（可选：movie / tv / '
-    '${kHostDownloadDiscoveryKinds.join(' / ')}）',
-  );
-}
-
-/// `--files 0,2,5` → 文件下标列表（范围交给 `HostDownloadAddRequest.fromJson` 按种子校验）。
-List<int>? parseDownloadFileIndexes(List<String> raw) {
-  final List<int> out = <int>[];
-  for (final String item in raw) {
-    for (final String part in item.split(',')) {
-      final String trimmed = part.trim();
-      if (trimmed.isEmpty) continue;
-      final int? index = int.tryParse(trimmed);
-      if (index == null || index < 0) {
-        throw CtlFailure.badRequest('文件下标必须是非负整数：$trimmed');
-      }
-      out.add(index);
-    }
-  }
-  return out.isEmpty ? null : out;
-}
-
-/// `dl add --device <x>` 的执行设备匹配：先按 hostId（同一台 host 的全部地址都认），
-/// 再按 host 的任一地址、设备名。找不到返回 null。
+/// `dl add --device <x>` 的执行设备匹配：先按 hostId（[HostIdentity.of]：同一台 host 的
+/// 全部地址、被认领到它的老地址都认），再按 host 的任一地址、设备名。找不到返回 null。
 HostDownloadTarget? matchDownloadHost(
   List<HostDownloadTarget> targets,
-  List<FushiClientUrl> pairedUrls,
+  HostIdentityBook<FushiClientUrl> paired,
   String selector,
 ) {
   final List<String> hostUrls = <String>[
-    for (final FushiClientUrl u in pairedUrls)
-      if (u.hostId != null && u.hostId == selector) u.url,
+    for (final FushiClientUrl u in paired.membersOf(
+      HostIdentity.hostId(selector),
+    ))
+      u.url,
   ];
   if (hostUrls.isNotEmpty) {
     for (final HostDownloadTarget target in targets) {
@@ -419,15 +377,16 @@ HostDownloadTarget? matchDownloadHost(
   return null;
 }
 
-/// 能代下载的 host（`dl targets` 的执行设备列表）；hostId 取自配对清单。
+/// 能代下载的 host（`dl targets` 的执行设备列表）；hostId 取自配对清单（[HostIdentity.of]）。
 Map<String, Object?> downloadHostToWire(
   HostDownloadTarget target,
-  List<FushiClientUrl> pairedUrls,
+  HostIdentityBook<FushiClientUrl> paired,
 ) {
   String? hostId;
-  for (final FushiClientUrl u in pairedUrls) {
-    if (u.hostId != null && target.isPeer(u.url)) {
-      hostId = u.hostId;
+  for (final FushiClientUrl u in paired.rows) {
+    if (!target.isPeer(u.url)) continue;
+    if (paired.identityOf(u) case HostIdIdentity(hostId: final String id)) {
+      hostId = id;
       break;
     }
   }
@@ -481,77 +440,45 @@ Map<String, Object?> downloadSourceToWire(
   'default': isDefault,
 };
 
-/// 下载任务详情：种子快照 + 文件清单（与下载页任务详情对话框同一份数据）。
-Map<String, Object?> downloadJobDetailsToWire(
-  VideoDownloadJobDetails details, {
-  String? location,
-}) {
-  final TorrentSnapshot s = details.snapshot;
-  return <String, Object?>{
-    'backendOnline': details.backendOnline,
-    'liveData': details.liveDataAbsence.name,
-    'torrent': <String, Object?>{
-      'hash': s.hash,
-      'name': s.name,
-      'state': s.state,
-      'progress': s.progress,
-      if (s.totalSizeBytes >= 0) 'totalBytes': s.totalSizeBytes,
-      if (s.amountLeft >= 0) 'leftBytes': s.amountLeft,
-      'downRateBps': s.downRateBps,
-      'upRateBps': s.upRateBps,
-      if (s.savePath.isNotEmpty) 'savePath': s.savePath,
-    },
-    'location': ?location,
-    'files': <Map<String, Object?>>[
-      for (final TorrentFileEntry f in details.files)
-        <String, Object?>{
-          'index': f.index,
-          'name': f.name,
-          'bytes': f.size,
-          'progress': f.progress,
-        },
-    ],
-  };
-}
-
-/// `dl priority` 的取值：high / normal / low（下载页任务卡菜单的三档）或整数。
-int parseDownloadPriority(String raw) => switch (raw.trim()) {
-  'high' => 1,
-  'normal' => 0,
-  'low' => -1,
-  final String other =>
-    int.tryParse(other) ??
-        (throw CtlFailure.badRequest('优先级只认 high / normal / low 或整数：$raw')),
-};
-
 // ── 互联（第二轮）───────────────────────────────────────────────────
 
-/// `peer forget <hostId|url|设备名>` → 要删的那一行 URL 与它的 hostId（有 hostId 时
-/// 整台 host 的地址一起删，见 [withoutInterconnectHost]）。按 hostId 认优先：同一台
-/// host 的地址会随它换 IP 被自动增删，URL 不是稳定身份。
+/// `peer forget <hostId|url|设备名>` → 要删的那一行 URL 与它**行上记着**的 hostId
+/// （[HostIdentity.ownHostIdOf]；有 hostId 时行上记着同一 hostId 的地址一起删，见
+/// [withoutInterconnectHost] 的删除粒度）。按 hostId 认优先：同一台 host 的地址会随它
+/// 换 IP 被自动增删，URL 不是稳定身份。设备名按「行上记的 hostId」分组找代表（与删除
+/// 粒度同一口径：被认领的手输老地址自成一组，叫它的名字只删它自己）。
 ({String url, String? hostId}) resolveForgetHost(
-  List<FushiClientUrl> urls,
+  List<FushiClientUrl> rows,
   String selector,
 ) {
-  for (final FushiClientUrl u in urls) {
-    if (u.hostId != null && u.hostId == selector) {
-      return (url: u.url, hostId: u.hostId);
+  for (final FushiClientUrl u in rows) {
+    if (HostIdentity.ownHostIdOf(u) == selector) {
+      return (url: u.url, hostId: selector);
     }
   }
-  for (final FushiClientUrl u in urls) {
-    if (u.url == selector) return (url: u.url, hostId: u.hostId);
+  for (final FushiClientUrl u in rows) {
+    if (u.url == selector) {
+      return (url: u.url, hostId: HostIdentity.ownHostIdOf(u));
+    }
   }
-  final List<FushiClientUrl> byName = <FushiClientUrl>[
-    for (final FushiClientUrl u in interconnectPeerRepresentatives(urls))
-      if (u.deviceName == selector) u,
-  ];
+  final List<FushiClientUrl> byName = <FushiClientUrl>[];
+  for (final List<FushiClientUrl> g in groupInterconnectPeers(rows)) {
+    final FushiClientUrl rep = g.firstWhere(
+      (FushiClientUrl u) => !u.learned,
+      orElse: () => g.first,
+    );
+    if (rep.deviceName == selector) byName.add(rep);
+  }
   if (byName.length > 1) {
     throw CtlFailure.conflict('有多台 host 叫「$selector」，请改用 hostId（peer ls 查看）');
   }
   if (byName.isEmpty) {
     throw CtlFailure.notFound('没有这台 host：$selector（peer ls 查看）');
   }
-  return (url: byName.single.url, hostId: byName.single.hostId);
+  return (
+    url: byName.single.url,
+    hostId: HostIdentity.ownHostIdOf(byName.single),
+  );
 }
 
 /// 配对链接里的一条地址（公开值：二维码里本来就有）。

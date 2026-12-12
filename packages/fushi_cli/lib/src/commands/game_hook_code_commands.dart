@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli game hook-codes*`：Galgame Hook Code 配置的查看 / 导出 / 导入（app 侧路由见
 /// `fushi/lib/src/ops/ctl_game_hook_code_routes.dart`）。并进 `game` 组。

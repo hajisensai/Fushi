@@ -4,6 +4,11 @@ import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+const StatCalendar _kCal = StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // v92 统计域重构：StudyClock 是学习时长 / 字数 / 页数的唯一计时器兼累计器，写法
 // 只有「按 uid 绝对值 upsert」。本测试锁定它的结构性不变量：
 //  * 重复 flush / 并发 stop 不可能翻倍（同 uid 同值）；
@@ -57,6 +62,7 @@ class _Harness {
       now: () => now,
       uidFactory: () => 'u${++_uidSeq}',
       deferWrite: deferred?.add,
+      calendar: () => _kCal,
     );
     addTearDown(() => clock.stop());
   }
@@ -883,6 +889,7 @@ void main() {
         mediaKey: 'vid-1',
         title: 'V',
         now: () => now,
+        calendar: () => _kCal,
       );
       clock.start();
       now = now.add(const Duration(seconds: 30));

@@ -12,8 +12,6 @@ import android.net.Uri;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodChannel;
 
 /** Android-only selected-text actions shared by the reader and popup engines. */
@@ -25,24 +23,21 @@ public final class SelectionActionChannel {
 
     private SelectionActionChannel() {}
 
-    public static void registerWith(
-            @NonNull FlutterEngine flutterEngine, @NonNull Context context) {
-        new MethodChannel(
-                flutterEngine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.SELECTION_ACTIONS)
-            .setMethodCallHandler((call, result) -> {
-                if (!METHOD_WEB_SEARCH.equals(call.method)) {
-                    result.notImplemented();
-                    return;
-                }
+    @NonNull
+    public static MethodChannel.MethodCallHandler handler(@NonNull Context context) {
+        return (call, result) -> {
+            if (!METHOD_WEB_SEARCH.equals(call.method)) {
+                result.notImplemented();
+                return;
+            }
 
-                final String query = call.argument(ARG_QUERY);
-                if (query == null || query.isEmpty()) {
-                    result.error("INVALID_QUERY", "query must not be empty", null);
-                    return;
-                }
-                result.success(launchWebSearch(context, query));
-            });
+            final String query = call.argument(ARG_QUERY);
+            if (query == null || query.isEmpty()) {
+                result.error("INVALID_QUERY", "query must not be empty", null);
+                return;
+            }
+            result.success(launchWebSearch(context, query));
+        };
     }
 
     /**

@@ -391,7 +391,7 @@ void main() {
         tracks: <MusicTracksCompanion>[
           MusicTracksCompanion.insert(
             trackUid: uid,
-            path: '/music/$uid.flac',
+            path: rootRegistry.toStored('/music/$uid.flac'),
             title: 'local $uid',
             fileMtimeAt: 1,
             fileSize: 1,

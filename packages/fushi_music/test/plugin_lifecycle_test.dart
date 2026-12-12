@@ -43,6 +43,7 @@ void main() {
 
   Future<MusicPluginManager> installed() async {
     final MusicPluginManager m = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,
@@ -80,6 +81,7 @@ void main() {
     );
     // 停用状态落盘：新开的管理器（重启后）同样拒绝。
     final MusicPluginManager reopened = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,
@@ -137,6 +139,7 @@ void main() {
       );
     }
     final MusicPluginManager reopened = MusicPluginManager(
+      ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
       httpClientFactory: HttpClient.new,

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// TODO-607 P0-1/①：main.dart 必须装 PlatformDispatcher.onError，并让致命级错误
 /// （FlutterError / UncaughtZone / PlatformDispatcher）走同步写落盘（不 fsync，BUG-4943）。
 ///
@@ -10,57 +12,80 @@ import 'package:test/test.dart';
 /// 走 PlatformDispatcher.onError——没装这个钩子时这类错误对错误日志完全不可见
 /// （用户报「嵌套查词闪退、错误日志一片空白」的一类来源）。
 ///
+/// 钩子的赋值在四个入口共用的 `installTopLevelErrorHooks`（`top_level_error_hooks.dart`，
+/// 只读拒绝先吸收），主界面经它的 `onFlutterError` / `onPlatformError` 交自己的处理；所以
+/// 守卫分两半钉：共用安装器把两个钩子装上并把处理结果原样转交，main.dart 经安装器交的
+/// 处理体落盘致命级。
+///
 /// native 闪退无法在 host 单测复现，用源码扫描守卫钉住这条启动配置不被回归删除
 /// （与 BUG-070 media_kit pitch 守卫同范式）。
 void main() {
   late String src;
+  late String hooks;
 
   setUp(() {
-    src = File('lib/main.dart').readAsStringSync();
+    src = File('lib/main.dart').readAsStringSync().replaceAll('\r\n', '\n');
+    hooks = File(
+      'lib/src/startup/top_level_error_hooks.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
   });
+
+  /// main.dart 经共用安装器交出的命名回调 [name] 的处理体（花括号配对定边界）。
+  String mainHandler(String name, String signature) {
+    final int install = src.indexOf('installTopLevelErrorHooks(');
+    expect(
+      install,
+      isNonNegative,
+      reason: 'main.dart 必须经 installTopLevelErrorHooks 装顶层错误钩子',
+    );
+    final int at = src.indexOf('$name: $signature {', install);
+    expect(at, isNonNegative, reason: 'main.dart 必须给安装器交 $name');
+    return balancedBlockFrom(src, at, what: name);
+  }
+
+  /// 共用安装器里对钩子 [hook] 的赋值体。
+  String installedHook(String hook) {
+    final int at = hooks.indexOf('$hook = (');
+    expect(at, isNonNegative, reason: '共用安装器必须给 $hook 赋值');
+    return balancedBlockFrom(hooks, at, what: hook);
+  }
 
   test('main.dart 装载 PlatformDispatcher.instance.onError', () {
     expect(
-      RegExp(r'PlatformDispatcher\.instance\.onError\s*=').hasMatch(src),
-      isTrue,
-      reason: '必须装 PlatformDispatcher.onError，否则平台层异步错误对错误日志不可见',
+      installedHook('PlatformDispatcher.instance.onError'),
+      contains('return onPlatformError(error, stack);'),
+      reason: '共用安装器必须把平台错误交给入口的处理并原样返回它的结果',
     );
+    mainHandler('onPlatformError', '(Object error, StackTrace stack)');
   });
 
   test('PlatformDispatcher.onError 写错误日志（致命级同步落盘）并返回 true', () {
+    final String body = mainHandler(
+      'onPlatformError',
+      '(Object error, StackTrace stack)',
+    );
     // onError 回调体里必须把错误写进 ErrorLogService（致命级 logFatal）。
     expect(
-      src.contains("ErrorLogService.instance.logFatal('PlatformDispatcher'"),
-      isTrue,
+      body,
+      contains("ErrorLogService.instance.logFatal('PlatformDispatcher'"),
       reason: 'PlatformDispatcher 异常必须经 logFatal 同步落盘',
     );
     // 必须返回 true，标记「已处理」，避免引擎再当未处理崩溃重复上报。
-    expect(
-      RegExp(
-        r'PlatformDispatcher\.instance\.onError\s*=\s*\([^)]*\)\s*\{[^}]*return true;',
-        dotAll: true,
-      ).hasMatch(src),
-      isTrue,
-      reason: 'onError 必须返回 true',
-    );
+    expect(body, contains('return true;'), reason: 'onError 必须返回 true');
   });
 
   test('致命级错误（FlutterError / UncaughtZone）走 logFatal 同步写', () {
     // 判据是「处理体里调的是 logFatal」，不是来源字符串长什么样：来源已由
     // flutterErrorLogSource(details) 按 details 推导（这样日志里能看到
     // FlutterError/RenderFlex 这类可读上下文），点名旧字面量只会挡住改进。
-    final int flutterErrorAt = src.indexOf(
-      'FlutterError.onError = (details) {',
+    expect(
+      installedHook('FlutterError.onError'),
+      contains('onFlutterError(details);'),
+      reason: '共用安装器必须把框架错误交给入口的处理',
     );
-    expect(flutterErrorAt, isNonNegative, reason: '必须装 FlutterError.onError');
-    final int flutterErrorEnd = src.indexOf(
-      'PlatformDispatcher.instance.onError',
-      flutterErrorAt,
-    );
-    expect(flutterErrorEnd, greaterThan(flutterErrorAt));
-    final String flutterErrorBody = src.substring(
-      flutterErrorAt,
-      flutterErrorEnd,
+    final String flutterErrorBody = mainHandler(
+      'onFlutterError',
+      '(FlutterErrorDetails details)',
     );
     expect(
       flutterErrorBody.contains('ErrorLogService.instance.logFatal('),

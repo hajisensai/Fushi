@@ -7,12 +7,12 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 高亮条笔触样式（用户 2026-10-15「高亮条自定义做成配置，用户自己可自选样式」「全部高亮都要
 /// 能选可以自定义高亮」）。
@@ -45,7 +45,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     for (final (HighlightKind kind, HighlightStrokeStyle style)
         in <(HighlightKind, HighlightStrokeStyle)>[
           (HighlightKind.favorite, HighlightStrokeStyle.marker),
@@ -59,10 +59,8 @@ void main() {
       );
     }
     final String css = ReaderContentStyles.css(settings: settings);
-    final bool vn = viewMode == 'vn';
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: vn,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final String t1 = baseText(p1);
     final String t2 = baseText(p2);
@@ -76,8 +74,7 @@ void main() {
       },
     ];
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': vn,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,
@@ -107,7 +104,7 @@ void main() {
         'return Promise.resolve(null); } };'
         'window.__fushiApplyReaderMargins = function() {};</script>'
         '</head><body><p>$p1</p><p>$p2</p>'
-        '<script>${ReaderSelectionScripts.source()}</script>$engine'
+        '$engine'
         '<script>window.__fushiInstallShell(${jsonEncode(config)});</script>'
         '</body></html>';
   }

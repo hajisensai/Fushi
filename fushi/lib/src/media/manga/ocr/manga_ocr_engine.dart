@@ -1,25 +1,36 @@
+/// 漫画 OCR 的引擎偏好与能力判定。引擎身份本身（wire 名、逐页缓存口径）只在
+/// fushi_engine 的 [MangaOcrEngineId] 登记一次，这里的偏好从它派生。
 library;
 
-enum MangaOcrEngineId {
-  localOnnx,
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 
-  /// 设备自带的文字识别（Android ML Kit 打包模型 / Apple Vision /
-  /// Windows.Media.Ocr）。装完即用、完全离线、零上传，但对竖排气泡和手写体
-  /// 明显不如 manga-ocr——它是兜底档，不是主力，UI 上必须如实这么说。
-  systemOcr,
+export 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
+    show MangaOcrEngineId;
 
-  googleLens,
-  externalMokuro,
-  pairedHost,
-}
-
+/// 用户的引擎偏好：`auto` 或点名一个引擎。偏好值（`manga_ocr_engine_preference`，冻结）
+/// 就是被点名引擎的 [MangaOcrEngineId.wireName]，`auto` 存 `'auto'`。
 enum MangaOcrEnginePreference {
-  auto,
-  localOnnx,
-  systemOcr,
-  googleLens,
-  externalMokuro,
-  pairedHost,
+  auto(null),
+  localOnnx(MangaOcrEngineId.localOnnx),
+  systemOcr(MangaOcrEngineId.systemOcr),
+  googleLens(MangaOcrEngineId.googleLens),
+  externalMokuro(MangaOcrEngineId.externalMokuro),
+  pairedHost(MangaOcrEngineId.pairedHost);
+
+  const MangaOcrEnginePreference(this.explicitEngine);
+
+  /// 点名的引擎；`auto` 为 null。
+  final MangaOcrEngineId? explicitEngine;
+
+  /// 偏好的存储值。
+  String get key => explicitEngine?.wireName ?? 'auto';
+
+  /// 点名 [engine] 的那一项。
+  static MangaOcrEnginePreference of(MangaOcrEngineId engine) =>
+      values.firstWhere(
+        (MangaOcrEnginePreference preference) =>
+            preference.explicitEngine == engine,
+      );
 }
 
 /// 出厂默认引擎偏好——**唯一真相源**。
@@ -36,56 +47,12 @@ const MangaOcrEnginePreference kDefaultMangaOcrEnginePreference =
     MangaOcrEnginePreference.localOnnx;
 
 extension MangaOcrEnginePreferenceKey on MangaOcrEnginePreference {
-  String get key {
-    switch (this) {
-      case MangaOcrEnginePreference.auto:
-        return 'auto';
-      case MangaOcrEnginePreference.localOnnx:
-        return 'local_onnx';
-      case MangaOcrEnginePreference.systemOcr:
-        return 'system_ocr';
-      case MangaOcrEnginePreference.googleLens:
-        return 'google_lens';
-      case MangaOcrEnginePreference.externalMokuro:
-        return 'external_mokuro';
-      case MangaOcrEnginePreference.pairedHost:
-        return 'paired_host';
-    }
-  }
-
-  MangaOcrEngineId? get explicitEngine {
-    switch (this) {
-      case MangaOcrEnginePreference.auto:
-        return null;
-      case MangaOcrEnginePreference.localOnnx:
-        return MangaOcrEngineId.localOnnx;
-      case MangaOcrEnginePreference.systemOcr:
-        return MangaOcrEngineId.systemOcr;
-      case MangaOcrEnginePreference.googleLens:
-        return MangaOcrEngineId.googleLens;
-      case MangaOcrEnginePreference.externalMokuro:
-        return MangaOcrEngineId.externalMokuro;
-      case MangaOcrEnginePreference.pairedHost:
-        return MangaOcrEngineId.pairedHost;
-    }
-  }
-
+  /// 存储值 → 偏好；不认识的值（旧版本 / 手改）按 `auto`。
   static MangaOcrEnginePreference fromKey(String raw) {
-    switch (raw) {
-      case 'local_onnx':
-        return MangaOcrEnginePreference.localOnnx;
-      case 'system_ocr':
-        return MangaOcrEnginePreference.systemOcr;
-      case 'google_lens':
-        return MangaOcrEnginePreference.googleLens;
-      case 'external_mokuro':
-        return MangaOcrEnginePreference.externalMokuro;
-      case 'paired_host':
-        return MangaOcrEnginePreference.pairedHost;
-      case 'auto':
-      default:
-        return MangaOcrEnginePreference.auto;
-    }
+    final MangaOcrEngineId? engine = MangaOcrEngineId.fromWireName(raw);
+    return engine == null
+        ? MangaOcrEnginePreference.auto
+        : MangaOcrEnginePreference.of(engine);
   }
 }
 

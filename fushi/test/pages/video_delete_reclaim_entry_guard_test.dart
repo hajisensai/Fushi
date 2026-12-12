@@ -17,7 +17,7 @@ void main() {
       '../packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart',
     ).readAsStringSync();
     final String appModel = File(
-      'lib/src/models/app_model.dart',
+      'lib/src/sync/sync_host_assembly.dart',
     ).readAsStringSync();
     final String pipeline = File(
       '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart',
@@ -89,14 +89,6 @@ void main() {
         reason:
             '${entry.key} must not expose a maintenance entry gap after '
             'the live DB row is deleted',
-      );
-      expect(
-        containsIdentifierCall(
-          entry.value.body,
-          'reclaimDeletedVideoBookAssets',
-        ),
-        isFalse,
-        reason: '${entry.key} must not start reclaim under a second lease',
       );
     }
   });

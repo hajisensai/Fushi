@@ -168,7 +168,7 @@ void main() {
   setUpAll(() async {
     // This test does not launch main(), so install the same native OCR bindings
     // explicitly before starting the production background isolate.
-    ocrSessionFactoryBuilder = buildOrtOcrFactory;
+    ocrSessionFactoryBuilder = buildAppOcrFactory;
     ocrIsolateBootstrap = fushiOcrIsolateBootstrap;
     ocrIsolateBootstrapArg = ui.RootIsolateToken.instance;
     workDir = await Directory.systemTemp.createTemp('fushi_manga_e2e_');

@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:fushi/src/models/app_model.dart' show youtubeMineAbortMessage;
+import 'package:fushi/src/sync/remote_mine_result.dart'
+    show youtubeMineAbortMessage;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 

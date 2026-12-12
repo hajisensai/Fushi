@@ -49,7 +49,12 @@ class ServerAnkiLanding {
     _landing = AnkiBoxLanding(
       // FushiSyncServer 把 WebDAV 根放在 `<syncData>/sync-data`，客户端的同步根是
       // 其下的 `fushi-data`（kSyncRootFolderName）。
-      syncRoot: Directory(p.join(syncData.path, 'sync-data', 'fushi-data')),
+      syncRoot: Directory(
+        p.join(
+          EngineStorageArea.interconnectSyncData.pathUnder(syncData.path),
+          'fushi-data',
+        ),
+      ),
       store: store,
       deviceId: deviceId,
       deviceName: deviceName,

@@ -42,7 +42,8 @@ import 'package:fushi/src/pages/implementations/home_video_page.dart'
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show VideoFushiPage;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
-import 'package:fushi_core/fushi_core.dart' show VideoBooksCompanion;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoBooksCompanion, localSubtitleSourceText, rootRegistry;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:integration_test/integration_test.dart';
@@ -195,11 +196,11 @@ Future<({String uid, String dir, String videoPath})> _seedVideo(
   ).absolute.path;
   await File(source).copy(videoPath);
   final String uid = singleVideoBookUid(videoPath);
-  await repo.saveVideoBook(
+  await repo.database.upsertVideoBook(
     VideoBooksCompanion(
       bookUid: Value(uid),
       title: Value(_stemOf(dirName)),
-      videoPath: Value(videoPath),
+      videoPath: Value(rootRegistry.toStored(videoPath)),
       language: Value(language),
     ),
   );
@@ -300,7 +301,9 @@ Future<String?> _openAndIdentify(
   await tester.pump(const Duration(seconds: 2));
   final List<AudioCue> cues = _pageCues();
   final String? source = _matchSource(cues);
-  final String? row = (await repo.getByBookUid(uid))?.subtitleSource;
+  final String? row = localSubtitleSourceText(
+    (await repo.getByBookUid(uid))?.subtitleSource,
+  );
   await _note(
     '$label loaded=$loaded source=${source ?? '-'} rowSubtitle=$row '
     '${_describeCues(cues)}',
@@ -336,14 +339,14 @@ void main() {
       if (!homeShown) throw StateError('主页 90s 内未出现');
       await tester.pump(const Duration(seconds: 2));
       final AppModel appModel = await readyAppModel(tester);
-      if (appModel.jimakuDefaultLanguage.trim().isNotEmpty) {
+      if (appModel.prefsRepo.jimakuDefaultLanguage.trim().isNotEmpty) {
         await appModel.setJimakuDefaultLanguage('');
       }
       await _note(
-        'prefs jimakuDefaultLanguage="${appModel.jimakuDefaultLanguage}" '
+        'prefs jimakuDefaultLanguage="${appModel.prefsRepo.jimakuDefaultLanguage}" '
         'defaultContentLanguage="${appModel.defaultContentLanguage}" '
         'videoSubtitlePreferredLanguages='
-        '"${appModel.videoSubtitlePreferredLanguages}"',
+        '"${appModel.prefsRepo.videoSubtitlePreferredLanguages}"',
       );
       final VideoBookRepository repo = VideoBookRepository(appModel.database);
       final Directory root = _kTestRoot.isEmpty

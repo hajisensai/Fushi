@@ -3,7 +3,8 @@
 /// 读出的行换成 [LibraryCtlEntry] 后交给这里。
 library;
 
-import 'package:fushi_core/fushi_core.dart' show BookFormat;
+import 'package:fushi_core/fushi_core.dart'
+    show BookFormat, LibraryHost, SourceLibraryKind;
 
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -60,6 +61,33 @@ enum LibraryCtlKind {
     BookFormat.manga => LibraryCtlKind.manga,
   };
 }
+
+/// 来源种类 [kind] 在命令行控制通道上归哪个条目种类（模块门、加来源后的条目口径）；
+/// null = ctl 不收这种来源：ctl 没有音乐 / 游戏库命令（列条目 / 打开 / 删除都不认），
+/// 只开「加来源」会造出一个 ctl 自己管不了的库。穷举：新种类不在这里表态就编译不过。
+LibraryCtlKind? libraryCtlKindOfSource(SourceLibraryKind kind) =>
+    switch (kind) {
+      SourceLibraryKind.book => LibraryCtlKind.book,
+      SourceLibraryKind.video => LibraryCtlKind.video,
+      SourceLibraryKind.manga => LibraryCtlKind.manga,
+      SourceLibraryKind.audiobook => LibraryCtlKind.audiobook,
+      SourceLibraryKind.music || SourceLibraryKind.game => null,
+    };
+
+/// ctl 收的来源种类（app 已接、且 [libraryCtlKindOfSource] 非 null），按枚举顺序。
+/// `library.source.*` 的 `kind` 值域、报错文案、CLI 的 `--kind` 选项（守卫比对）都从这里派生。
+final List<SourceLibraryKind> kCtlSourceKinds =
+    List<SourceLibraryKind>.unmodifiable(<SourceLibraryKind>[
+      for (final SourceLibraryKind kind in SourceLibraryKind.values)
+        if (kind.isHostedOn(LibraryHost.app) &&
+            libraryCtlKindOfSource(kind) != null)
+          kind,
+    ]);
+
+/// [kCtlSourceKinds] 的落库串（`kind` 参数的值域）。
+final List<String> kCtlSourceKindWireNames = List<String>.unmodifiable(<String>[
+  for (final SourceLibraryKind kind in kCtlSourceKinds) kind.dbValue,
+]);
 
 /// 条目所在的存储（决定键前缀与读写走哪个仓库）。
 enum LibraryCtlStore {

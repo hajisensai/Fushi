@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/music_host.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,7 +18,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/test_music_host.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 反馈 xEZEPAqZq3：插件音源首页的歌单 / 专辑栏目要有「查看全部」——横排只列前
 /// [kMusicPluginShelfPreview] 张，点「查看全部」进网格页看该栏目的完整列表，点卡片
@@ -123,6 +126,7 @@ class _Source extends MusicPluginSource {
 class _Manager extends MusicPluginManager {
   _Manager(Directory root)
     : super(
+        ensureWritable: (String _) {},
         rootDir: root,
         httpClientFactory: HttpClient.new,
         log: (String _, String __, String ___) {},
@@ -206,17 +210,18 @@ class _AppModel extends AppModel {
     engine: MusicPlayerEngine(backendFactory: () => backend),
     audio: audioCtrl,
     hasSystemMediaSession: platformServices.hasSystemMediaSession,
-    audiobook: audiobookSession,
+    audiobook: audiobookHost.audiobookSession,
     database: () => db,
     showMediaNotification: () => false,
     favorites: favorites,
   );
 
   @override
-  MusicSession get musicSession => _session;
-
-  @override
-  MusicPluginManager get musicPluginManager => manager;
+  MusicHost createMusicHost() => TestMusicHost(
+    this,
+    session: () => _session,
+    pluginManager: () => manager,
+  );
 }
 
 void main() {
@@ -268,16 +273,20 @@ void main() {
         ProviderScope(
           overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
           child: TranslationProvider(
-            child: MaterialApp(
-              theme: ThemeData(useMaterial3: true),
-              builder: (BuildContext context, Widget? child) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(disableAnimations: true),
-                child: child!,
-              ),
-              home: Scaffold(
-                body: MusicPluginRecommendView(
-                  sources: <MusicPluginManifest>[_manifest()],
-                  showPersonal: false,
+            child: withShortcutScope(
+              MaterialApp(
+                theme: ThemeData(useMaterial3: true),
+                builder: (BuildContext context, Widget? child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(disableAnimations: true),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: MusicPluginRecommendView(
+                    sources: <MusicPluginManifest>[_manifest()],
+                    showPersonal: false,
+                  ),
                 ),
               ),
             ),

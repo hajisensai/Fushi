@@ -10,6 +10,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -97,6 +98,8 @@ void main() {
     late List<bool> setFullscreenCalls;
 
     setUp(() {
+      // 窗口通道按通道清单判平台（测试宿主默认「没有原生侧」），钉成 Windows。
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
       setFullscreenCalls = <bool>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, (MethodCall call) async {
@@ -115,6 +118,7 @@ void main() {
     });
 
     tearDown(() {
+      debugFushiChannelPlatformOverride = null;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, null);
     });
@@ -182,6 +186,8 @@ void main() {
     late List<bool> setFullscreenCalls;
 
     setUp(() {
+      // 窗口通道按通道清单判平台（测试宿主默认「没有原生侧」），钉成 Windows。
+      debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
       setFullscreenCalls = <bool>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, (MethodCall call) async {
@@ -200,6 +206,7 @@ void main() {
     });
 
     tearDown(() {
+      debugFushiChannelPlatformOverride = null;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(_windowChannel, null);
     });
@@ -399,7 +406,7 @@ void main() {
         contains('readDesktopWindowFullscreen()'),
         reason: '① 进页必须问一次 native 真值，而不是相信镜像的初值',
       );
-      expect(initial, contains('_isWindowFullscreen = fullscreen'));
+      expect(initial, contains('_viewport.adoptWindowFullscreen(fullscreen)'));
 
       final String change = methodBody(
         chrome,
@@ -407,7 +414,7 @@ void main() {
       );
       expect(
         change,
-        contains('_isWindowFullscreen = applied'),
+        contains('_viewport.adoptWindowFullscreen(applied)'),
         reason: '② 按钮那条路必须按 native 回读的实际结果更新镜像',
       );
 
@@ -417,7 +424,7 @@ void main() {
       );
       expect(
         esc,
-        contains('_isWindowFullscreen = false'),
+        contains('_viewport.adoptWindowFullscreen(false)'),
         reason: '③ Esc 退掉全屏后图标必须跟着回到「进入全屏」，否则它稳定撒谎',
       );
     });
@@ -453,21 +460,22 @@ void main() {
     test('漫画页的返回阶梯不再只认「自己进的」全屏', () {
       // 用户用 F11 进的全屏不会置所有权标志，但在他眼里那和按钮进的是同一个全屏，
       // Esc 都该先退它，而不是连人带全屏一起退出漫画。
+      // 漫画页全屏归 MangaFullscreenController（L4 拆漫画页 State 第 6 批）。
       final String manga = maskComments(
         File(
-          'lib/src/media/manga/reader/manga_fushi_page.dart',
+          'lib/src/media/manga/reader/page/manga_fullscreen_controller.dart',
         ).readAsStringSync(),
       );
       final String exitBeforePop = methodBody(
         manga,
-        'Future<bool> _exitOwnedFullscreenBeforePop() async {',
+        'Future<bool> exitOwnedFullscreenBeforePop() async {',
       );
       expect(exitBeforePop, contains('readDesktopWindowFullscreen()'));
     });
   });
 }
 
-const MethodChannel _windowChannel = MethodChannel('app.fushi/window');
+final MethodChannel _windowChannel = FushiChannels.window.debugMethodChannel;
 
 /// 往栈上推一个**整页**路由（不是弹层）：模拟「从内容页进设置页」。
 void unawaitedPush(GlobalKey<NavigatorState> navKey) {

@@ -14,6 +14,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/real_until.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -313,18 +314,21 @@ void main() {
       List<EpubBookRow> books = const <EpubBookRow>[];
       await tester.runAsync(() async {
         await tester.tap(find.text(t.sync_compare_download));
-        for (int i = 0; i < 120; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          books = await db.getAllEpubBooks();
-          if (books.isNotEmpty) break;
-        }
+        await untilRealAsync(
+          () async {
+            books = await db.getAllEpubBooks();
+            return books.isNotEmpty;
+          },
+          what: 'remote-only book downloaded and imported',
+          interval: const Duration(milliseconds: 50),
+        );
       });
       await tester.pump();
 
       // 下载确实发生，且远端书被导入本机。
-      expect(fake.fetchedAssetIds, contains(_FakeSyncBackend.epubAssetId));
       expect(books, isNotEmpty, reason: '点 Apply 必须把远端独有书真正下载导入本机');
       expect(books.any((EpubBookRow b) => b.title == 'RemoteOnlyBook'), isTrue);
+      expect(fake.fetchedAssetIds, contains(_FakeSyncBackend.epubAssetId));
     },
   );
 }

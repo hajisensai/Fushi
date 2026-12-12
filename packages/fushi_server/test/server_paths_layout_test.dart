@@ -4,8 +4,9 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// D1：`ServerPaths` 的子目录改由区域登记表（[kServerStorageAreas]）派生。服务端
-/// `data_dir` 的磁盘布局是现网格式，这里把切换前的路径原样钉住。
+/// D1 / 第 3 批 D2-server：`ServerPaths` 的子目录由区域登记表（[kServerStorageAreas]）派生，
+/// 两个宿主共有的子系统落点与 app 相同（v182 的旧落点由宿主步骤 `d2/layout_server` 搬过来，
+/// 见 `server_layout_step_test.dart`）。这里把现在的磁盘布局原样钉住。
 void main() {
   const String root = '/srv/fushi';
   final ServerPaths paths = ServerPaths(root);
@@ -14,16 +15,13 @@ void main() {
     expect(kServerStorageAreas.areas, isNotEmpty);
   });
 
-  test('布局与切换前逐字节一致', () {
-    expect(paths.syncData.path, p.join(root, 'interconnect'));
-    expect(
-      paths.mangaOcrJobs.path,
-      p.join(root, 'interconnect', 'manga_ocr_jobs'),
-    );
+  test('布局与 app 同形', () {
+    expect(paths.syncData.path, p.join(root, 'support'));
+    expect(paths.mangaOcrJobs.path, p.join(root, 'support', 'manga_ocr_jobs'));
     expect(paths.hostJobs.path, p.join(root, 'support', 'host_jobs'));
     expect(
       paths.dictionaryResources.path,
-      p.join(root, 'support', 'dictionaries'),
+      p.join(root, 'documents', 'dictionaryResources'),
     );
     expect(paths.logs.path, p.join(root, 'logs'));
     expect(
@@ -32,11 +30,20 @@ void main() {
     );
     expect(
       paths.torrentResume.path,
-      p.join(root, 'support', 'torrent', 'resume'),
+      p.join(root, 'documents', 'anime_downloads', 'resume'),
     );
+    expect(
+      paths.downloads.path,
+      p.join(root, 'documents', 'anime_downloads', 'content'),
+    );
+    expect(
+      paths.localAudioLibraries.path,
+      p.join(root, 'support', 'local_audio'),
+    );
+    expect(paths.appCache.path, p.join(root, 'cache'));
   });
 
-  test('ensureLayout 建的目录集合不变', () async {
+  test('ensureLayout 建的目录集合', () async {
     final Directory tmp = await Directory.systemTemp.createTemp('srv_layout');
     addTearDown(() => tmp.delete(recursive: true));
     final ServerPaths real = ServerPaths(tmp.path);
@@ -49,9 +56,9 @@ void main() {
       'documents',
       'support',
       'tmp',
-      'interconnect',
+      'cache',
       p.join('support', 'host_jobs'),
-      p.join('support', 'dictionaries'),
+      p.join('documents', 'dictionaryResources'),
       'logs',
     });
   });

@@ -1,6 +1,7 @@
 import 'package:args/args.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_cli/src/commands/video_commands.dart';
+import 'package:fushi_cli/src/commands/video_discovery_commands.dart';
 import 'package:fushi_cli/src/commands/video_player_commands.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -319,6 +320,133 @@ void main() {
     });
   });
 
+  group('发现：挑选过滤与 anime 入口（拍板台 q0otHl9KCO）', () {
+    CtlCommandSpec anime(String command) =>
+        animeCommandGroups.single.find(command)!;
+
+    CtlRequestSpec buildAnime(String command, List<String> args) {
+      final CtlCommandSpec spec = anime(command);
+      final ArgParser parser = ArgParser();
+      spec.configure?.call(parser);
+      return spec.build(CtlCommandContext(parser.parse(args)));
+    }
+
+    test('三条发现命令都引用 VideoDiscoveryOps 的同一份声明', () {
+      expect(_spec('discover').op, same(VideoDiscoveryOps.search));
+      expect(_spec('resources').op, same(VideoDiscoveryOps.resources));
+      expect(_spec('get').op, same(VideoDiscoveryOps.acquire));
+      expect(anime('search').op, same(VideoDiscoveryOps.search));
+      expect(anime('torrents').op, same(VideoDiscoveryOps.resources));
+      expect(anime('get').op, same(VideoDiscoveryOps.acquire));
+      expect(
+        kCtlCommandGroups.where((CtlCommandGroup g) => g.name == 'anime'),
+        hasLength(1),
+      );
+    });
+
+    test('resources --episode / --pack 带进 query，非法值是用法错误', () {
+      final CtlRequestSpec spec = _build('resources', <String>[
+        'vw3',
+        '--episode',
+        '7',
+        '--pack',
+        'BATCH',
+      ]);
+      expect(spec.query, <String, String>{'episode': '7', 'pack': 'batch'});
+      expect(
+        () => _build('resources', <String>['vw3', '--episode', '0']),
+        _usageError(),
+      );
+      expect(
+        () => _build('resources', <String>['vw3', '--pack', 'box']),
+        _usageError(),
+      );
+    });
+
+    test('get --subtitles 不分大小写，发出去是声明里的写法', () {
+      expect(
+        _build('get', <String>['vr1', '--subtitles', 'besteffort']).body,
+        <String, Object?>{'id': 'vr1', 'subtitles': 'bestEffort'},
+      );
+    });
+
+    test('anime search 固定动画分类；torrents / get 与 video 同一路径', () {
+      final CtlRequestSpec search = buildAnime('search', <String>[
+        'BanG',
+        'Dream!',
+        'FILM',
+        'LIVE',
+      ]);
+      expect(search.path, '/api/admin/video/discovery/search');
+      expect(search.query, <String, String>{
+        'q': 'BanG Dream! FILM LIVE',
+        'category': 'anime',
+      });
+      expect(
+        buildAnime('torrents', <String>['vw1', '--pack', 'single']).path,
+        '/api/admin/video/discovery/works/vw1/resources',
+      );
+      expect(buildAnime('get', <String>['vr2']).body, <String, Object?>{
+        'id': 'vr2',
+      });
+    });
+
+    test('资源表把集数身份折成一格，get 回执给出撤回命令', () {
+      expect(
+        videoResourceEpisodesLabel(<String, Object?>{
+          'kind': 'range',
+          'from': 1,
+          'to': 12,
+        }),
+        '01-12',
+      );
+      expect(
+        videoResourceEpisodesLabel(<String, Object?>{
+          'kind': 'single',
+          'episode': 7,
+        }),
+        '07',
+      );
+      expect(
+        videoResourceEpisodesLabel(<String, Object?>{
+          'kind': 'season',
+          'count': 13,
+        }),
+        '整季(13)',
+      );
+      expect(
+        videoResourceEpisodesLabel(<String, Object?>{'kind': 'unknown'}),
+        '-',
+      );
+      final String table = anime('torrents').render!(<String, Object?>{
+        'title': 'Frieren',
+        'query': 'Frieren',
+        'filteredOut': 2,
+        'resources': <Object?>[
+          <String, Object?>{
+            'id': 'vr1',
+            'title': '[G] Frieren 01-28 [1080p]',
+            'episodes': <String, Object?>{'kind': 'range', 'from': 1, 'to': 28},
+            'trusted': true,
+            'seeders': 9,
+          },
+        ],
+        'failures': <Object?>[],
+      });
+      expect(table, contains('01-28'));
+      expect(table, contains('可信'));
+      expect(table, contains('筛掉 2 条'));
+      expect(
+        anime('get').render!(<String, Object?>{
+          'title': 'R',
+          'source': 'S',
+          'jobId': 'j1',
+        }),
+        contains('dl cancel j1'),
+      );
+    });
+  });
+
   test('render 不崩（表格 / 摘要）', () {
     expect(
       _spec('works').render!(<String, Object?>{
@@ -519,6 +647,7 @@ void main() {
       });
       expect(text, contains('1:02:05'));
       expect(text, contains('音量 70'));
+      expect(text, contains('主字幕：内嵌轨 1'));
       expect(text, contains('副字幕：关闭'));
       expect(text, contains('当前句：台詞'));
       expect(

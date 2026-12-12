@@ -76,6 +76,8 @@ const Map<String, Map<String, String>> _inventory =
       'LocalLibrarySyncStateHost': <String, String>{
         '_collectionsBodyCache': _bound,
       },
+      // 只存进度的记录（#5063）：每条连接一个收养器，换库时撤旧的（retire 关订阅）。
+      'LocalProgressOnlyHost': <String, String>{'_adopter': _bound},
     };
 
 String _read(String path) =>
@@ -320,6 +322,8 @@ void main() {
     final Map<String, int> allowed = <String, int>{
       // 合集清单的两条订阅流；唯一的使用方是库服务同步状态模块里经 LibraryBound 建的缓存。
       'lib/sync/host_manifest_bodies.dart': 2,
+      // 只存进度的记录的收养器（#5063）：经 LibraryBound 按连接建，换库时 retire 关掉。
+      'lib/sync/local_library_host_service/progress_only.part.dart': 1,
     };
     final Map<String, int> found = <String, int>{};
     for (final String dir in <String>['lib/sync', '../fushi_server/lib']) {

@@ -19,6 +19,7 @@ import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 const PcmFormat _pcm16Mono = PcmFormat(
   sampleRate: 44100,
@@ -164,10 +165,7 @@ GalHookSessionController _controller({
 }
 
 Future<void> _waitUntil(bool Function() done) async {
-  for (int i = 0; i < 200 && !done(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  expect(done(), isTrue, reason: '异步状态未在期限内收敛');
+  await untilReal(done, what: '异步状态未在期限内收敛');
 }
 
 void main() {

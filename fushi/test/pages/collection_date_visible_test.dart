@@ -55,7 +55,9 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
-    appModel = AppModel(testPlatformServices())..wireDatabaseForTesting(db);
+    appModel = AppModel(testPlatformServices())
+      ..wireDatabaseForTesting(db)
+      ..wirePreferencesForTesting(prefs);
   });
 
   tearDown(() async {

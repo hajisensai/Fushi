@@ -1,10 +1,9 @@
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1828：阅读器大图的**点击命中区必须等于用户看得见的那张图**。
 ///
@@ -98,9 +97,7 @@ void main() {
     });
 
     test('命中区不变量与 JS 判据保持耦合', () {
-      final String js = File(
-        'lib/src/pages/implementations/reader_fushi/webview.part.dart',
-      ).readAsStringSync();
+      final String js = readReaderSources(engine: const <String>['install']);
       expect(
         js,
         contains("closest('.block-img-wrapper')"),

@@ -18,9 +18,20 @@
 #   * kills the whole group once a phase made no progress for its stall limit
 #     or ran past its ceiling, and exits 76 with one `stalled: ...` line on
 #     stderr that names the phase;
+#   * once the command ended (whichever way, its trap included), says its
+#     exit code as the last stdout line, `::fushi-dist exit:: <code>`;
 #   * gives the checkout lock its heartbeat only when there was progress, and
 #     gives the lock up when it ends the command itself (stall, ceiling, lost
-#     session) -- if it is still the run's that held it at the start.
+#     session) -- if it is still the run's the step is for.
+#
+# That run is the caller's (DIST_TENURE; a caller of generation 30 or
+# before names none and gets the lock's owner, worker_proc.sh wp_claim),
+# never whoever owns the lock when this script starts: the holder entry is written first and the lock is
+# checked against it after (worker_proc.sh wp_claim), so a lock taken over
+# in between refuses the step (exit 2) instead of it working on as the new
+# owner's. (2026-12-04, review of #4872: the checkout ran outside the watch,
+# a takeover during it went unseen, and the watch then read the new owner as
+# its own.)
 #
 # The command names its phases through the file in DIST_WATCH_PHASE, one line
 # `<stall seconds> <ceiling seconds> <name>` (worker_prepare.sh's `phase`).
@@ -52,16 +63,17 @@ stall=${DIST_WATCH_STALL:-300}
 max=${DIST_WATCH_MAX:-1800}
 log=$state/watch.log
 phase_file=$state/watch.phase
-owner=$(cat "$state/lock/owner" 2>/dev/null || true)
+# Exits 2 unless the lock is the caller's run's; from here on this script is
+# the checkout's holder.
+wp_claim "$state" "$what"
+owner=$DIST_TENURE
 
 : > "$log"
 rm -f "$phase_file"
 export DIST_WATCH_PHASE=$phase_file
 
-set -m
-"$@" > "$log" 2>&1 < /dev/null &
-child=$!
-set +m
+wp_spawn "$@" > "$log" 2>&1 < /dev/null
+child=$wp_child
 wp_holder "$state" "$what" "$child"
 # A write to a closed session must fail, not end this script before it
 # cleaned up. Only from here on: an ignored SIGPIPE is inherited, and the
@@ -72,13 +84,18 @@ trap '' PIPE
 phase=
 off=0
 
-# The checkout lock is still the run's that had it when this script began.
+# The checkout lock is still the run's the step is for (none: nothing to
+# give up, as for an old caller's step on an unlocked checkout).
 ours() { [ -n "$owner" ] && [ "$(cat "$state/lock/owner" 2>/dev/null)" = "$owner" ]; }
 
+# The step's end, with its exit code as the last stdout line (worker_proc.sh
+# wp_exit): the scheduler judges the prepare by it, so a command of its own
+# that exits 255 (git, pub, a crashed Dart tool) is a failed prepare and not
+# a dropped ssh link (BUG-5974), and ssh's 255 with no such line is the link.
 finish() { # <exit code>
   wp_holder_clear "$state"
   rm -f "$phase_file"
-  exit "$1"
+  wp_exit "$1"
 }
 
 # This script ended the command: the checkout is free for the next run.
@@ -98,7 +115,10 @@ flush() {
   size=$(wc -c < "$log" 2>/dev/null | tr -d ' ')
   case "$size" in ''|*[!0-9]*) return 1 ;; esac
   [ "$size" -gt "$off" ] || return 1
-  tail -c "+$((off + 1))" "$log" 2> /dev/null | head -c "$((size - off))" 2> /dev/null ||
+  # Not `tail … | head -c`: the log keeps growing, so tail has more to write
+  # than head takes, and under pipefail (plus the ignored SIGPIPE above) its
+  # EPIPE would read as a lost session. Only head's own write failure counts.
+  head -c "$((size - off))" < <(tail -c "+$((off + 1))" "$log" 2> /dev/null) 2> /dev/null ||
     lost_session
   off=$size
   return 0
@@ -155,8 +175,9 @@ while :; do
     esac
   fi
   if ! kill -0 "$child" 2>/dev/null; then
-    wait "$child"
+    wp_wait "$child"
     rc=$?
+    wp_reap "$child"
     flush
     if [ "$rc" -ne 0 ]; then
       reason=$(grep -v '^[[:space:]]*$' "$log" 2>/dev/null | tail -n 1)

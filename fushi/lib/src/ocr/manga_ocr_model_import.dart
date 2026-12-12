@@ -20,7 +20,6 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
@@ -28,6 +27,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一个来源被拒绝的原因。
 enum MangaOcrModelImportRejectReason {
@@ -350,7 +350,7 @@ class MangaOcrModelImporter {
     // 会把 UI 冻住几十秒。
     final List<_ZipEntry> entries;
     try {
-      entries = await Isolate.run(
+      entries = await runIsolateWithRoots(
         () => _scanZipEntries(zipPath, wanted, wantedSizes),
       );
     } on Object catch (error) {
@@ -405,18 +405,18 @@ class MangaOcrModelImporter {
       final String stagedPath = staged.path;
       final String entryName = entry.name;
       try {
-        await Isolate.run(
+        await runIsolateWithRoots(
           () => _extractZipEntry(zipPath, entryName, stagedPath),
         );
         final int actual = await staged.length();
         if (model.expectedBytes > 0 && actual != model.expectedBytes) {
-          // zip 头里的 size 与实际解出的字节数不符：包本身坏了。
-          throw StateError(
+          // zip 头里的 size 与实际解出的字节数不符：包本身坏了（数据错，不是程序错）。
+          throw FormatException(
             'extracted $actual bytes, expected ${model.expectedBytes}',
           );
         }
         await _promote(staged, target);
-      } on Object catch (error) {
+      } on Exception catch (error) {
         _discard(staged);
         rejected.add(
           MangaOcrModelImportRejection(
@@ -504,7 +504,7 @@ void _extractZipEntry(String zipPath, String entryName, String destPath) {
     final Archive archive = ZipDecoder().decodeBuffer(input);
     final ArchiveFile file = archive.files.firstWhere(
       (ArchiveFile f) => f.isFile && f.name == entryName,
-      orElse: () => throw StateError('zip entry vanished: $entryName'),
+      orElse: () => throw FormatException('zip entry vanished: $entryName'),
     );
     File(destPath).parent.createSync(recursive: true);
     final OutputFileStream output = OutputFileStream(destPath);

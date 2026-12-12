@@ -9,7 +9,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:characters/characters.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_text_join.dart';
+import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
@@ -17,18 +17,7 @@ import 'package:image/image.dart' as img;
 
 const int kGoogleLensMaximumImageDimension = 1500;
 const int kGoogleLensMaximumResponseBytes = 12 * 1024 * 1024;
-const int kGoogleLensMaximumCachedPageBytes = 32 * 1024 * 1024;
 const int kGoogleLensMaximumRegionsPerPage = 100000;
-
-/// Lens 逐页缓存/产物签名的公共前缀；完整签名 = 前缀 + 识别语言
-/// （[googleLensEngineSignature]）。语言进签名是缓存正确性的一部分：同一页
-/// 用 `ja` 和 `en` 识别的结果（normalize 规则、Lens 返回文本）都不同，混在
-/// 一个目录里会拿旧语言的缓存冒充新识别。`ja` 的完整签名与历史常量
-/// `google-lens-v2-niratan-ja` 逐字节相同，旧缓存无需迁移。
-const String kGoogleLensEngineSignaturePrefix = 'google-lens-v2-niratan-';
-
-String googleLensEngineSignature(String language) =>
-    '$kGoogleLensEngineSignaturePrefix$language';
 
 /// Google Lens 识别语言的可选项：`(主子标签, 语言自称名)`。自称名不进 i18n
 /// （各语言都用本族名显示，与浏览器语言选择器同惯例）。向导与设置页共用此表，

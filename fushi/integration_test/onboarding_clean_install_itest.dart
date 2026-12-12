@@ -36,13 +36,13 @@ void main() {
 
         final appModel = await readyAppModel(tester);
         expect(
-          appModel.onboardingCompleted,
+          appModel.prefsRepo.onboardingCompleted,
           isFalse,
           reason:
               'first-install setup must persist the pending state before '
               'the wizard is shown',
         );
-        await appModel.setExperimentalFocusNavigationEnabled(true);
+        await appModel.prefsRepo.setExperimentalFocusNavigationEnabled(true);
         await tester.pump(const Duration(milliseconds: 500));
 
         final Finder skip = find.text(t.onboarding_action_skip);
@@ -68,7 +68,7 @@ void main() {
           reason: 'Skip must close the startup wizard',
         );
         expect(
-          appModel.onboardingCompleted,
+          appModel.prefsRepo.onboardingCompleted,
           isTrue,
           reason: 'Skip must persist completion so the next launch stays home',
         );

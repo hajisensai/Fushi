@@ -4,7 +4,7 @@
 //   extensionLanguage = 'app'（默认，跟随 Fushi：background.js 把 status / 查词响应里 app 当前
 //   UI 语言写进 appLocale）| 'browser'（navigator.language）| 具体 tag（固定某一种）。
 //   拿不到 app 语言（app 没开、旧 app）时回落浏览器语言；再对不上就是英文。
-// 支持的 tag 与 app 的 Slang 清单一致（fushi/lib/i18n/strings_<tag>.i18n.json）。
+// 支持的 tag 与 app 的 Slang 清单一致（fushi/i18n_src/<域>/<tag>.json）。
 //
 // 字典：英文是源（locales/en.json，与 SUPPORTED 一起也是守卫测试的基准），其它语言
 // locales/<tag>.json 键集必须与英文完全一致（i18n-catalog.test.js 钉死）。运行时先用

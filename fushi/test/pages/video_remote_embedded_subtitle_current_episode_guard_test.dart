@@ -18,7 +18,7 @@ void main() {
       'Future<void> _applyRemoteEmbeddedSubtitle(',
       'Future<void> _applyRemoteEmbeddedSecondarySubtitle(',
     ]) {
-      test('$method 用 _effectiveRemoteInfo / _effectiveRemoteClient', () {
+      test('$method 经后端的字幕来源端点按这一程的身份抽取', () {
         final String body = maskComments(
           methodBody(readVideoFushiSource(), method),
         );
@@ -28,12 +28,15 @@ void main() {
           reason: '打开播放页时那一集不是当前集：\n$body',
         );
         expect(body.contains('widget.remoteClient'), isFalse);
-        expect(body.contains('_effectiveRemoteInfo'), isTrue);
-        expect(body.contains('_effectiveRemoteClient'), isTrue);
+        // 条目与 host 集序号由 VideoSubtitleSourceProvider 按这一程的身份取（合集成员 /
+        // host-playlist 的集都跟着这一程走，见 video_subtitle_source_provider_test）。
+        expect(body.contains('sources.extractEmbeddedTrack('), isTrue);
         expect(
-          body.contains('episodeIndex: ep'),
+          RegExp(
+            r'extractEmbeddedTrack\(\s*(session|_episodeSlot\.current)\.identity,',
+          ).hasMatch(body),
           isTrue,
-          reason: 'host-playlist 模式按集取轨',
+          reason: '按当前这一程（不是打开播放页时那一集）抽取',
         );
       });
 
@@ -41,7 +44,7 @@ void main() {
         final String body = maskComments(
           methodBody(readVideoFushiSource(), method),
         );
-        expect(body.contains('getRemoteVideoSubtitle'), isTrue);
+        expect(body.contains('extractEmbeddedTrack('), isTrue);
         expect(
           body.contains('ErrorLogService'),
           isTrue,

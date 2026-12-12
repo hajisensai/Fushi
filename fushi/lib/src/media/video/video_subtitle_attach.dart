@@ -141,7 +141,7 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
   try {
     await repo.saveSubtitleSelection(
       bookUid: book.bookUid,
-      subtitleSource: dest,
+      subtitleSource: storedSubtitleSourceOf(dest),
       cues: loaded.cues,
     );
   } catch (e, stack) {

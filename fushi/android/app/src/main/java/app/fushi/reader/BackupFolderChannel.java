@@ -5,7 +5,6 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.UriPermission;
 import android.database.Cursor;
-import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,8 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import app.fushi.reader.constants.ChannelNames;
-import io.flutter.embedding.engine.FlutterEngine;
+import app.fushi.reader.constants.FushiEngineChannels;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
@@ -58,8 +56,8 @@ import io.flutter.plugin.common.MethodChannel;
  * {@code [{name, meta} | {name, unreadable: true}]}（只列有元数据的子目录，meta 是元数据原文；元数据在但
  * 这次读不出来的报 {@code unreadable}，Dart 据此不把它当成半截副本删）；
  * {@code upload({tree, dir, files:[{name, path}], metaName, metaText})}；
- * {@code download({tree, dir, files:[name], destDir})}；{@code delete({tree, dir})}；
- * {@code networkUnmetered} → bool（有活动网络且不计流量；在主线程当场回，不排队等 I/O 线程）。
+ * {@code download({tree, dir, files:[name], destDir})}；{@code delete({tree, dir})}。方法表登记在通道清单
+ * （{@code fushi/tool/platform_channels/manifest.dart} 的 {@code backupFolder}）。
  *
  * <p>错误码（Dart 按原字符串映射，别改）：
  * <ul>
@@ -76,7 +74,7 @@ import io.flutter.plugin.common.MethodChannel;
  * </ul>
  * {@code pick} 另有 {@code BUSY} / {@code NO_PICKER} / {@code PERMISSION_FAILED}。
  */
-final class BackupFolderChannel {
+final class BackupFolderChannel implements FushiEngineChannels.BackupFolderMethodHandler {
     static final int REQUEST_CODE = 0x4B46;
 
     private static final String TAG = "BackupFolderChannel";
@@ -111,11 +109,12 @@ final class BackupFolderChannel {
         this.activity = activity;
     }
 
-    static void registerWith(@NonNull FlutterEngine engine, @NonNull Activity activity) {
+    /** 主引擎的 {@code backupFolder} 通道实现（生成的 {@code FushiEngineChannels} 按清单分发）。 */
+    @NonNull
+    static FushiEngineChannels.BackupFolderMethodHandler handler(@NonNull Activity activity) {
         final BackupFolderChannel channel = new BackupFolderChannel(activity);
         instance = channel;
-        new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), ChannelNames.BACKUP_FOLDER)
-                .setMethodCallHandler(channel::onMethodCall);
+        return channel;
     }
 
     /** {@link MainActivity#onActivityResult} 转来；是本通道的请求时返回 true。 */
@@ -126,58 +125,53 @@ final class BackupFolderChannel {
         return true;
     }
 
-    private void onMethodCall(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
-        switch (call.method) {
-            case "pick":
-                pick(result);
-                return;
-            case "release":
-                runIo(result, () -> {
-                    release(treeOf(call));
-                    return null;
-                });
-                return;
-            case "check":
-                runIo(result, () -> check(treeOf(call)));
-                return;
-            case "list":
-                runIo(result, () -> list(treeOf(call)));
-                return;
-            case "upload":
-                runIo(result, () -> {
-                    upload(treeOf(call), call.argument("dir"), call.argument("files"),
-                            call.argument("metaName"), call.argument("metaText"));
-                    return null;
-                });
-                return;
-            case "download":
-                runIo(result, () -> {
-                    download(treeOf(call), call.argument("dir"), call.argument("files"),
-                            call.argument("destDir"));
-                    return null;
-                });
-                return;
-            case "delete":
-                runIo(result, () -> {
-                    delete(treeOf(call), call.argument("dir"));
-                    return null;
-                });
-                return;
-            case "networkUnmetered": {
-                // 一次 ConnectivityManager 查询，很快：当场回，不排到串行 I/O 线程上（那里可能正在跑
-                // 几分钟的 SAF 复制）。
-                final AtomicBoolean replied = new AtomicBoolean(false);
-                try {
-                    reply(result, replied, networkUnmetered(), null, null);
-                } catch (Throwable t) {
-                    Log.e(TAG, "networkUnmetered failed", t);
-                    reply(result, replied, null, INTERNAL, t.toString());
-                }
-                return;
-            }
-            default:
-                result.notImplemented();
-        }
+    @Override
+    public void backupFolderPick(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        pick(result);
+    }
+
+    @Override
+    public void backupFolderRelease(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        runIo(result, () -> {
+            release(treeOf(call));
+            return null;
+        });
+    }
+
+    @Override
+    public void backupFolderCheck(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        runIo(result, () -> check(treeOf(call)));
+    }
+
+    @Override
+    public void backupFolderList(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        runIo(result, () -> list(treeOf(call)));
+    }
+
+    @Override
+    public void backupFolderUpload(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        runIo(result, () -> {
+            upload(treeOf(call), call.argument("dir"), call.argument("files"),
+                    call.argument("metaName"), call.argument("metaText"));
+            return null;
+        });
+    }
+
+    @Override
+    public void backupFolderDownload(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        runIo(result, () -> {
+            download(treeOf(call), call.argument("dir"), call.argument("files"),
+                    call.argument("destDir"));
+            return null;
+        });
+    }
+
+    @Override
+    public void backupFolderDelete(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
+        runIo(result, () -> {
+            delete(treeOf(call), call.argument("dir"));
+            return null;
+        });
     }
 
     // ── 选择与授权 ──────────────────────────────────────────────────────────
@@ -268,11 +262,6 @@ final class BackupFolderChannel {
     // ── 网络 ────────────────────────────────────────────────────────────────
 
     /** 有活动网络且不计流量时 true；计流量或没网时 false。 */
-    private Boolean networkUnmetered() {
-        final ConnectivityManager cm = activity.getSystemService(ConnectivityManager.class);
-        if (cm == null || cm.getActiveNetwork() == null) return false;
-        return !cm.isActiveNetworkMetered();
-    }
 
     // ── 副本 ────────────────────────────────────────────────────────────────
 

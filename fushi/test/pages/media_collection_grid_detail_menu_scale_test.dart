@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart'
     show MediaItemDialogFrame;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// BUG-781（与 BUG-129/261/381 同族）回归守卫：合集详情页
 /// （[MediaCollectionGridDetailPage]）成员卡右键上下文菜单在界面大小≠100% 时的定位。
@@ -64,14 +65,16 @@ void main() {
     FushiDatabase db, {
     required double scale,
   }) => TranslationProvider(
-    child: MaterialApp(
-      builder: (BuildContext context, Widget? child) =>
-          FushiAppUiScale(scale: scale, child: child!),
-      home: MediaCollectionGridDetailPage(
-        database: db,
-        collection: col,
-        memberCardBuilder: cardBuilder,
-        onChanged: () {},
+    child: withShortcutScope(
+      MaterialApp(
+        builder: (BuildContext context, Widget? child) =>
+            FushiAppUiScale(scale: scale, child: child!),
+        home: MediaCollectionGridDetailPage(
+          database: db,
+          collection: col,
+          memberCardBuilder: cardBuilder,
+          onChanged: () {},
+        ),
       ),
     ),
   );

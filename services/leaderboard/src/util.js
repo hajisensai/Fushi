@@ -86,6 +86,17 @@ export function utcDateKey(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+/**
+ * 字符串按 UTF-16 码元比较（与不带参数的 Array.prototype.sort 同序，但写明比较函数、不依赖隐式转字符串）。
+ * @param {string} a
+ * @param {string} b
+ * @returns {number}
+ */
+export function compareText(a, b) {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 /** null / undefined / '' 视为「没给」走 fallback（Number(null) === 0 会把缺省 limit 夹成下限）。 */
 export function clampInt(v, lo, hi, fallback) {
   if (v === null || v === undefined || v === '') return fallback;

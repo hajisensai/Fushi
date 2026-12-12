@@ -1,3 +1,6 @@
+// tests-for-changes: .github/workflows/**
+// tests-for-changes: native/fushi_torrent/vcpkg-ports/**
+
 import 'dart:convert';
 import 'dart:io';
 

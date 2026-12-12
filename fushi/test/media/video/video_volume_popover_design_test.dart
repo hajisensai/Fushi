@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
 import 'package:fushi/src/media/video/video_volume_overlays.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -220,7 +220,7 @@ Future<void> _pumpPopovers(WidgetTester tester, ThemeData theme) async {
           body: Center(
             child: Builder(
               builder: (BuildContext context) {
-                final ColorScheme cs = videoAppleChrome(context)
+                final ColorScheme cs = isGlassDesign(context)
                     ? Theme.of(context).colorScheme
                     : _kPopoverScheme;
                 return Column(

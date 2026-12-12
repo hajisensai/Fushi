@@ -19,7 +19,8 @@ void main() {
         mainWorkflow,
         contains(
           'dart run tool/flutter_test_failures.dart '
-          r'--file-shard=${{ matrix.shard }}/4 --exclude-tags golden',
+          r'--file-shard=${{ matrix.shard }}/${{ strategy.job-total }} '
+          '--exclude-tags golden',
         ),
       );
       expect(
@@ -53,7 +54,8 @@ void main() {
           expect(line, contains('--max-suites-per-run=400'));
         }
       }
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3]'));
+      // 分母取 strategy.job-total，矩阵必须是从 0 起的连续片号，否则有片号永远没人跑。
+      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
       expect(releaseWorkflow, contains("part: ['0', '1', '2', '3', checks]"));
       // Coverage was never uploaded or read by anything and roughly doubled the
       // PR suite (130-175 min vs 73 min without it). Re-adding it needs a

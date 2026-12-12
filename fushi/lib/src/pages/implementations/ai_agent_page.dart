@@ -10,14 +10,17 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/models/app_model.dart'
+    show interconnectNetworkCheckServicesProvider;
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/web_search.dart' show WebSearchConfig;
 import 'package:intl/intl.dart' show Intl, NumberFormat;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
@@ -61,16 +64,19 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
+    show showInterconnectUnreachableNotice;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 侧栏 / 浮层判宽阈值：宽于它的窗口用靠边侧栏，窄的用底部半屏面板。
 const double kAiAgentSidePanelBreakpoint = 840;
@@ -296,7 +302,7 @@ Future<_AiAgentResolution?> _resolveAiAgentConversation(
     // 解绑 / 停用了那台设备：偏好停在死地址上，按「没设执行设备」处理（与下载
     // 入口 resolveDownloadExecution 同一判据）。
     paired = interconnectPeerRepresentativeOf(
-      await repo.getFushiClientUrls(),
+      await repo.getHostIdentityBook(),
       url,
     );
   }
@@ -374,7 +380,7 @@ Future<RemoteAiAgentSession?> _openRemoteAiAgent(
   if (existing != null &&
       existing.isUsable &&
       existing.target.hostRef ==
-          interconnectHostRefForUrl(await repo.getFushiClientUrls(), url)) {
+          interconnectHostRefForUrl(await repo.getHostIdentityBook(), url)) {
     return existing;
   }
   existing?.dispose();
@@ -427,17 +433,30 @@ Future<RemoteAiAgentSession?> _openFreshRemoteAiAgent(
     case InterconnectCapabilityUnavailable<HostAssistantTarget>(
       :final InterconnectHostFailure failure,
       :final int? statusCode,
+      :final InterconnectHostRef host,
     ):
       client.dispose();
+      if (failure == InterconnectHostFailure.unreachable) {
+        // 连不上：带「检测网络」直达检测页并定位到这台设备（手输地址失效时顺带
+        // 提示换成局域网里找到的新地址）。
+        showInterconnectUnreachableNotice(
+          context,
+          t.ai_agent_remote_unreachable(device: deviceLabel),
+          services: ProviderScope.containerOf(
+            context,
+            listen: false,
+          ).read(interconnectNetworkCheckServicesProvider),
+          hostUrl: host.anchorUrl,
+        );
+        return null;
+      }
       _showAiAgentMessage(
         context,
-        failure == InterconnectHostFailure.unreachable
-            ? t.ai_agent_remote_unreachable(device: deviceLabel)
-            : interconnectHostFailureLine(
-                failure,
-                device: deviceLabel,
-                statusCode: statusCode,
-              ),
+        interconnectHostFailureLine(
+          failure,
+          device: deviceLabel,
+          statusCode: statusCode,
+        ),
       );
       return null;
   }
@@ -721,18 +740,16 @@ class AiAgentSidePanelFrame extends StatelessWidget {
       height: double.infinity,
       child: child,
     );
-    final Widget surface;
-    if (isGlassDesign(context)) {
-      surface = FushiAppleDialogPanel(radius: 24, child: sized);
-    } else {
-      surface = Material(
+    final Widget surface = FushiSkinSwitch(
+      apple: (_) => FushiAppleDialogPanel(radius: 24, child: sized),
+      material: (BuildContext context) => Material(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
         elevation: 6,
         borderRadius: FushiBorderRadius.dialog,
         clipBehavior: Clip.antiAlias,
         child: sized,
-      );
-    }
+      ),
+    );
     return Align(
       alignment: AlignmentDirectional.centerEnd,
       child: AnimatedPadding(
@@ -892,7 +909,8 @@ class AiAgentConversation extends StatefulWidget {
   State<AiAgentConversation> createState() => _AiAgentConversationState();
 }
 
-class _AiAgentConversationState extends State<AiAgentConversation> {
+class _AiAgentConversationState extends State<AiAgentConversation>
+    with StateResourceScope<AiAgentConversation> {
   final TextEditingController _input = TextEditingController();
   final FocusNode _inputFocus = FocusNode(debugLabel: 'ai-agent-input');
   final ScrollController _scroll = ScrollController();
@@ -917,19 +935,25 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
 
   AiAgentConversationController get _controller => widget.controller;
 
+  late final ScopedRelease _composerRelease;
+
   @override
   void initState() {
     super.initState();
     AiAgentConversation._openCount++;
-    _controller.addListener(_onChanged);
-    _controller.attachComposer(this);
+    final AiAgentConversationController controller = _controller;
+    listenTo(controller, _onChanged);
+    controller.attachComposer(this);
+    _composerRelease = onTeardown(() => controller.detachComposer(this));
     final String? prompt = widget.initialPrompt?.take();
     if (prompt != null) _input.text = prompt;
     // 等首帧：回执的提示（没指派提供商的引导等）要用到挂好的 context。先发随带的
     // 第一句，再接别的界面实例留下、还没人取的回执（两边都留在输入框里）。
     // addPostFrameCallback 本身不调度帧，补一次 ensureVisualUpdate。
-    WidgetsBinding.instance.addPostFrameCallback((Duration _) {
+    schedulePostFrame((Duration _) {
       if (!mounted) return;
+      // 打开（快捷键呼出 / 浮层展开）就停在最新一条，不是第一条；不做动画。
+      _jumpToLatest();
       if (prompt != null) _send();
       _collectSendReports();
     });
@@ -940,12 +964,17 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   void dispose() {
     AiAgentConversation._openCount--;
     _screenText.dispose();
-    _controller.removeListener(_onChanged);
-    _controller.detachComposer(this);
+    _composerRelease.release();
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// 把对话列表直接摆到末尾（最新一条）；首帧后调用，此时列表已有滚动位置。
+  void _jumpToLatest() {
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
   }
 
   void _onChanged() {
@@ -1349,19 +1378,12 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     bool withImage = false,
   }) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
     final bool eink = isEinkTheme(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fill = eink
-        ? scheme.surface
-        : glass
-        ? (fromUser ? apple.accent : apple.secondaryFill)
-        : (fromUser ? scheme.primaryContainer : scheme.surfaceContainerHigh);
-    final Color foreground = eink
-        ? scheme.onSurface
-        : glass
-        ? (fromUser ? apple.onAccent : apple.label)
-        : (fromUser ? scheme.onPrimaryContainer : scheme.onSurface);
+    final FushiChatColors colors = FushiChatColors.of(context);
+    final Color fill = fromUser ? colors.userBubble : colors.neutralFill;
+    final Color foreground = fromUser
+        ? colors.onUserBubble
+        : colors.onNeutralFill;
     const Radius big = Radius.circular(22);
     const Radius tail = Radius.circular(6);
     return FushiStaggeredEntrance(
@@ -1408,7 +1430,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
     bool withImage,
   ) {
     final TextTheme theme = Theme.of(context).textTheme;
-    final Widget body = SelectableText(
+    final Widget body = FushiSelectableText(
       text,
       style: theme.bodyLarge?.copyWith(color: foreground, height: 1.35),
     );
@@ -1542,7 +1564,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       builder: (BuildContext sheetContext) => SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(20),
-          child: SelectableText(
+          child: FushiSelectableText(
             '${entry.toolName}\n\n'
             '${pretty.convert(entry.arguments)}'
             '${entry.resultPreview == null ? '' : '\n\n${entry.resultPreview}'}',
@@ -1764,10 +1786,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
   /// 中间）。Apple / 墨水屏没有外层面板，输入框自己带底色 / 描边。
   Widget _composer(BuildContext context, {bool tight = false}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool glass = isGlassDesign(context);
-    final bool eink = isEinkTheme(context);
-    final bool panel = !glass && !eink;
+    final _ComposerStyle composerStyle = _ComposerStyle.of(context);
     final bool busy = _controller.busy;
     final bool acceptsImages = _controller.acceptsImages;
     final AgentUiContext? uiContext = _activeContext;
@@ -1801,7 +1820,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
         // （多行时按钮贴底），高度不一致时单行提示语就偏离按钮的中线（用户
         // 2026-11-16「输入框没居中」）。
         contentPadding: EdgeInsets.symmetric(
-          horizontal: panel ? 8 : 20,
+          horizontal: composerStyle.fieldHorizontalPadding,
           vertical: 12,
         ),
       ),
@@ -1834,9 +1853,9 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             enabled: !busy,
             keepImage: acceptsImages,
           ),
-          if (!panel) SizedBox(width: tokens.spacing.gap / 2),
-        ] else if (panel)
-          const SizedBox(width: 12),
+          SizedBox(width: composerStyle.gapAfterScreenButton(tokens)),
+        ] else
+          SizedBox(width: composerStyle.leadingInset),
         // 紧凑排版没有 chip 行：上下文 chip 与屏幕附件 chip 收进输入行左侧一条，
         // 最多占行宽的 [kAiAgentTightAttachmentWidthFactor]，上下文标题省略号截断，
         // 删除键始终可见。
@@ -1857,19 +1876,8 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
               ),
             ),
           ),
-        Expanded(
-          child: panel
-              ? field
-              : DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: eink ? scheme.surface : scheme.surfaceContainerHigh,
-                    borderRadius: FushiBorderRadius.dialog,
-                    border: eink ? Border.all(color: scheme.onSurface) : null,
-                  ),
-                  child: field,
-                ),
-        ),
-        SizedBox(width: panel ? 4 : tokens.spacing.gap),
+        Expanded(child: composerStyle.fieldShell(context, field)),
+        SizedBox(width: composerStyle.gapBeforeAction(tokens)),
         // 交出去的话还在准备 / 排队时也给「停止」：停掉它，话回到输入框。
         if (busy)
           FushiIconButtonControl(
@@ -1884,9 +1892,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
             key: const ValueKey<String>('ai-agent-send'),
             tooltip: t.ai_agent_send,
             onPressed: _send,
-            icon: FushiIcon(
-              glass ? CupertinoIcons.arrow_up : FushiIcons.forward,
-            ),
+            icon: FushiIcon(fushiSendIcon(context)),
           ),
       ],
     );
@@ -1901,9 +1907,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Padding(
-          padding: panel
-              ? const EdgeInsets.fromLTRB(6, 4, 6, 0)
-              : EdgeInsets.zero,
+          padding: composerStyle.chipRowPadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1919,10 +1923,10 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
         ),
         // 与上方 chip 行的 4 顶距对称：没有 chip 时单行输入才落在面板正中
         // （用户 2026-11-16「还是不居中」：上空比下空多 4）。
-        if (panel)
-          Padding(padding: const EdgeInsets.only(bottom: 4), child: row)
-        else
-          row,
+        Padding(
+          padding: EdgeInsets.only(bottom: composerStyle.rowBottomInset),
+          child: row,
+        ),
       ],
     );
     final EdgeInsets outer = EdgeInsets.fromLTRB(
@@ -1931,20 +1935,7 @@ class _AiAgentConversationState extends State<AiAgentConversation> {
       tokens.spacing.page,
       tokens.spacing.gap + bottomSafeInsetOf(context),
     );
-    if (!panel) return Padding(padding: outer, child: body);
-    return Padding(
-      padding: outer,
-      child: DecoratedBox(
-        decoration: fushiFloatingPillDecoration(
-          context,
-          color: scheme.surfaceContainerHigh,
-          shape: const RoundedRectangleBorder(
-            borderRadius: FushiBorderRadius.dialog,
-          ),
-        ),
-        child: Padding(padding: const EdgeInsets.all(4), child: body),
-      ),
-    );
+    return Padding(padding: outer, child: composerStyle.frame(context, body));
   }
 
   /// 上下文 chip 里的页面名：库页页头「问 AI」给的是内部页面键，换成用户看得懂
@@ -2044,14 +2035,9 @@ class _AgentChoiceOptionTile extends StatelessWidget {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final TextTheme text = Theme.of(context).textTheme;
     final bool eink = isEinkTheme(context);
-    final bool glass = isGlassDesign(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final Color fill = eink
-        ? scheme.surface
-        : glass
-        ? apple.secondaryFill
-        : scheme.surfaceContainerHigh;
-    final Color foreground = glass && !eink ? apple.label : scheme.onSurface;
+    final FushiChatColors colors = FushiChatColors.of(context);
+    final Color fill = colors.neutralFill;
+    final Color foreground = colors.onNeutralFill;
     final String? detail = option.detail;
     const BorderRadius radius = FushiM3eShape.cardRadius;
     return FushiPressScale(
@@ -2083,9 +2069,7 @@ class _AgentChoiceOptionTile extends StatelessWidget {
                     Text(
                       detail,
                       style: text.labelSmall?.copyWith(
-                        color: glass && !eink
-                            ? apple.secondaryLabel
-                            : scheme.onSurfaceVariant,
+                        color: FushiRoleColors.of(context).secondaryLabel,
                       ),
                     ),
                 ],
@@ -2094,6 +2078,76 @@ class _AgentChoiceOptionTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 输入栏的样式契约：MD3（非墨水屏）是一层悬浮面板；Apple / 墨水屏没有外层面板
+/// （输入框自己带底色 / 描边）。
+@immutable
+class _ComposerStyle implements FushiSkinStyle {
+  const _ComposerStyle({required bool floatingPanel}) : _panel = floatingPanel;
+
+  factory _ComposerStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_ComposerStyle>(
+        context,
+        material: () => _ComposerStyle(floatingPanel: !isEinkTheme(context)),
+        apple: () => const _ComposerStyle(floatingPanel: false),
+      );
+
+  /// 输入栏外有一层悬浮面板（chip、输入框、按钮都直接放在面板上）。只在契约
+  /// 内部决定排版，调用方取下面的度量与外框。
+  final bool _panel;
+
+  /// 输入框文字左右内边距。
+  double get fieldHorizontalPadding => _panel ? 8 : 20;
+
+  /// 屏幕附件按钮之后的间距（面板里按钮直接挨着输入框）。
+  double gapAfterScreenButton(FushiDesignTokens tokens) =>
+      _panel ? 0 : tokens.spacing.gap / 2;
+
+  /// 没有屏幕附件按钮时输入行的起始缩进。
+  double get leadingInset => _panel ? 12 : 0;
+
+  /// 输入框与发送 / 停止按钮的间距。
+  double gapBeforeAction(FushiDesignTokens tokens) =>
+      _panel ? 4 : tokens.spacing.gap;
+
+  /// chip 行的内边距。
+  EdgeInsets get chipRowPadding =>
+      _panel ? const EdgeInsets.fromLTRB(6, 4, 6, 0) : EdgeInsets.zero;
+
+  /// 输入行下方留白（与 chip 行的 4 顶距对称，单行输入落在面板正中）。
+  double get rowBottomInset => _panel ? 4 : 0;
+
+  /// 输入框外壳：面板里不另套框；没有面板时输入框自带底色 / 描边（墨水屏纸色
+  /// 底 + 正文色描边）。
+  Widget fieldShell(BuildContext context, Widget field) {
+    if (_panel) return field;
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final bool eink = isEinkTheme(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: eink ? scheme.surface : scheme.surfaceContainerHigh,
+        borderRadius: FushiBorderRadius.dialog,
+        border: eink ? Border.all(color: scheme.onSurface) : null,
+      ),
+      child: field,
+    );
+  }
+
+  /// 整条输入栏的外框：悬浮面板（level 投影的大圆角块）或不加框。
+  Widget frame(BuildContext context, Widget body) {
+    if (!_panel) return body;
+    return DecoratedBox(
+      decoration: fushiFloatingPillDecoration(
+        context,
+        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+        shape: const RoundedRectangleBorder(
+          borderRadius: FushiBorderRadius.dialog,
+        ),
+      ),
+      child: Padding(padding: const EdgeInsets.all(4), child: body),
     );
   }
 }

@@ -36,7 +36,7 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: uid,
           title: uid,
-          videoPath: path,
+          videoPath: rootRegistry.toStored(path),
           sourceId: Value<int?>(sourceId),
         ),
       );
@@ -149,7 +149,7 @@ void main() {
             tracks: <MusicTracksCompanion>[
               MusicTracksCompanion.insert(
                 trackUid: uid,
-                path: path,
+                path: rootRegistry.toStored(path),
                 title: uid,
                 sourceId: Value<int?>(sourceId),
                 fileMtimeAt: 1,

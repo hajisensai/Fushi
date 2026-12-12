@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
@@ -16,6 +17,8 @@ import 'package:fushi_server/src/ctl/ctl_commands.dart';
 import 'package:fushi_server/src/ctl/ctl_download_commands.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 class _Seen {
   _Seen(this.method, this.path, this.query, this.auth, this.body, this.raw);
@@ -99,71 +102,81 @@ void main() {
   });
 
   String? secret;
-  Future<int> ctl(List<String> args) => runCtlAction(
-    client,
+  Future<int> ctl(List<String> args) => _jsonChecked(
     buildCtlParser().parse(args),
-    out: out,
-    err: err,
-    readSecret: (String _) => secret,
+    out,
+    (ArgResults command) => runCtlAction(
+      client,
+      command,
+      out: out,
+      err: err,
+      readSecret: (String _) => secret,
+    ),
   );
 
   group('动词 → 请求', () {
-    final Map<List<String>, (String, String)> cases =
-        <List<String>, (String, String)>{
-          <String>['status']: ('GET', '/api/admin/status'),
-          <String>['logs']: ('GET', '/api/admin/logs'),
-          <String>['pairing']: ('GET', '/api/admin/pairing'),
-          <String>['pairing', 'link']: ('POST', '/api/admin/pairing/link'),
-          <String>['pairing', 'revoke', 'peer 1']: (
-            'DELETE',
-            '/api/admin/pairing/peers/peer%201',
-          ),
-          <String>['pairing', 'owner', 'peer 1', 'on']: (
-            'PUT',
-            '/api/admin/pairing/peers/peer%201/owner',
-          ),
-          <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
-          <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
-          <String>['tasks']: ('GET', '/api/admin/tasks'),
-          <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
-          <String>['downloads']: ('GET', '/api/admin/downloads'),
-          <String>['downloads', 'cancel', 'd1']: (
-            'POST',
-            '/api/admin/downloads/d1/cancel',
-          ),
-          <String>['downloads', 'retry', 'd1']: (
-            'POST',
-            '/api/admin/downloads/d1/retry',
-          ),
-          <String>['downloads', 'rm', 'd1']: (
-            'DELETE',
-            '/api/admin/downloads/d1',
-          ),
-          <String>['subscriptions', 'check']: (
-            'POST',
-            '/api/admin/subscriptions/check',
-          ),
-          <String>['subscriptions', 'check', 's1']: (
-            'POST',
-            '/api/admin/subscriptions/s1/check',
-          ),
-          <String>['subscriptions', 'rm', 's1']: (
-            'DELETE',
-            '/api/admin/subscriptions/s1',
-          ),
-          <String>['models']: ('GET', '/api/admin/models'),
-          <String>['settings']: ('GET', '/api/admin/settings'),
-          <String>['resource-indexers', 'get']: (
-            'GET',
-            '/api/admin/resource-indexers',
-          ),
-          <String>['anki', 'sync']: ('POST', '/api/admin/anki/sync'),
-          <String>['profiles', 'share', '3']: (
-            'POST',
-            '/api/admin/profiles/3/share',
-          ),
-          <String>['p2p']: ('GET', '/api/admin/p2p'),
-        };
+    final Map<List<String>, (String, String)>
+    cases = <List<String>, (String, String)>{
+      <String>['status']: ('GET', '/api/admin/status'),
+      <String>['logs']: ('GET', '/api/admin/logs'),
+      <String>['pairing']: ('GET', '/api/admin/pairing'),
+      <String>['pairing', 'link']: ('POST', '/api/admin/pairing/link'),
+      <String>['pairing', 'revoke', 'peer 1']: (
+        'DELETE',
+        '/api/admin/pairing/peers/peer%201',
+      ),
+      <String>['pairing', 'owner', 'peer 1', 'on']: (
+        'PUT',
+        '/api/admin/pairing/peers/peer%201/owner',
+      ),
+      <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
+      <String>['libraries', 'contents']: ('GET', '/api/admin/library/contents'),
+      <String>['libraries', 'contents', 'rm', 'book', 'Some Book']: (
+        'DELETE',
+        '/api/admin/library/contents/books/Some%20Book',
+      ),
+      <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv']: (
+        'DELETE',
+        '/api/admin/library/contents/videos/video%2Fa.mkv',
+      ),
+      <String>['jobs', 'rm', 'j1']: ('DELETE', '/api/admin/jobs/j1'),
+      <String>['tasks']: ('GET', '/api/admin/tasks'),
+      <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
+      <String>['downloads']: ('GET', '/api/admin/downloads'),
+      <String>['downloads', 'cancel', 'd1']: (
+        'POST',
+        '/api/admin/downloads/d1/cancel',
+      ),
+      <String>['downloads', 'retry', 'd1']: (
+        'POST',
+        '/api/admin/downloads/d1/retry',
+      ),
+      <String>['downloads', 'rm', 'd1']: ('DELETE', '/api/admin/downloads/d1'),
+      <String>['subscriptions', 'check']: (
+        'POST',
+        '/api/admin/subscriptions/check',
+      ),
+      <String>['subscriptions', 'check', 's1']: (
+        'POST',
+        '/api/admin/subscriptions/s1/check',
+      ),
+      <String>['subscriptions', 'rm', 's1']: (
+        'DELETE',
+        '/api/admin/subscriptions/s1',
+      ),
+      <String>['models']: ('GET', '/api/admin/models'),
+      <String>['settings']: ('GET', '/api/admin/settings'),
+      <String>['resource-indexers', 'get']: (
+        'GET',
+        '/api/admin/resource-indexers',
+      ),
+      <String>['anki', 'sync']: ('POST', '/api/admin/anki/sync'),
+      <String>['profiles', 'share', '3']: (
+        'POST',
+        '/api/admin/profiles/3/share',
+      ),
+      <String>['p2p']: ('GET', '/api/admin/p2p'),
+    };
     cases.forEach((List<String> args, (String, String) expected) {
       test(args.join(' '), () async {
         expect(await ctl(args), 0, reason: err.toString());
@@ -193,6 +206,15 @@ void main() {
         'kind': 'book',
         'id': 'b1',
       });
+    });
+
+    test('libraries contents rm 只收 book / video，其它种类报用法', () async {
+      expect(
+        await ctl(<String>['libraries', 'contents', 'rm', 'game', 'x']),
+        64,
+      );
+      expect(await ctl(<String>['libraries', 'contents', 'rm', 'book']), 64);
+      expect(admin.seen, isEmpty);
     });
 
     test('libraries rm --purge 走 query', () async {
@@ -447,6 +469,95 @@ void main() {
         ],
       );
       expect(admin.seen.last.body, <String, Object?>{'confirm': true});
+    });
+
+    test('progress-only：列出 / 删除要 --yes 才发，kind 与 key 都编码进路径', () async {
+      admin.nextBody = const <String, Object?>{
+        'supported': true,
+        'count': 2,
+        'limit': 20000,
+        'records': <Object?>[
+          <String, Object?>{
+            'kind': 'video',
+            'key': 'video/ep01',
+            'updatedAtMs': 1700000000000,
+            'createdAtMs': 1690000000000,
+            'positionMs': 3723000,
+          },
+          <String, Object?>{
+            'kind': 'book',
+            'key': '吾輩 上',
+            'updatedAtMs': 1690000000000,
+            'createdAtMs': 1690000000000,
+            'sectionIndex': 3,
+            'normCharOffset': 1200,
+          },
+          <String, Object?>{
+            'kind': 'manga_chapters',
+            'key': 'mihon-abc',
+            'title': '作品 A',
+            'updatedAtMs': 1690000000000,
+            'createdAtMs': 1690000000000,
+            'chapterCount': 3,
+            'readChapterCount': 1,
+          },
+        ],
+      };
+      expect(await ctl(<String>['progress-only']), 0, reason: '$err');
+      expect('$out', contains('2 / 20000'));
+      expect('$out', contains('video/ep01  1:02:03'));
+      expect('$out', contains('吾輩 上  §4 +1200'));
+      expect('$out', contains('manga_chapters  mihon-abc  「作品 A」  3 '));
+      // 没有 --yes / 缺 key：用法错误，不发请求。
+      expect(
+        await ctl(<String>['progress-only', 'rm', 'video', 'video/ep01']),
+        64,
+      );
+      expect(await ctl(<String>['progress-only', 'rm', 'video', '--yes']), 64);
+      expect(await ctl(<String>['progress-only', 'nope']), 64);
+      admin.nextBody = const <String, Object?>{'ok': true};
+      expect(
+        await ctl(<String>[
+          'progress-only',
+          'rm',
+          'video',
+          'video/ep01',
+          '--yes',
+        ]),
+        0,
+      );
+      expect(
+        admin.seen.map((_Seen s) => '${s.method} ${s.path}').toList(),
+        <String>[
+          'GET /api/admin/progress-only',
+          'DELETE /api/admin/progress-only/video/video%2Fep01',
+        ],
+      );
+    });
+
+    test('progress-only 位置格式：书节序号从 1 数，媒体不足一小时 m:ss', () {
+      expect(
+        progressOnlyPositionText(<String, Object?>{
+          'kind': 'book',
+          'sectionIndex': 0,
+          'normCharOffset': 0,
+        }),
+        '§1 +0',
+      );
+      expect(
+        progressOnlyPositionText(<String, Object?>{
+          'kind': 'audiobook',
+          'positionMs': 61000,
+        }),
+        '1:01',
+      );
+      expect(progressOnlyPositionText(<String, Object?>{'kind': 'video'}), '-');
+      final String manga = progressOnlyPositionText(<String, Object?>{
+        'kind': 'manga_chapters',
+        'chapterCount': 12,
+        'readChapterCount': 9,
+      });
+      expect(manga, anyOf('12 章 · 已读 9', '12 ch · 9 read'));
     });
 
     test('未知动作 / 空动作 = 用法错误，不发请求', () async {
@@ -1009,12 +1120,16 @@ void main() {
       await tmp.delete(recursive: true);
     });
 
-    Future<int> upload(List<String> args) => runCtlAction(
-      upClient,
+    Future<int> upload(List<String> args) => _jsonChecked(
       buildCtlParser().parse(args),
-      out: out,
-      err: err,
-      uploadChunkBytes: 4,
+      out,
+      (ArgResults command) => runCtlAction(
+        upClient,
+        command,
+        out: out,
+        err: err,
+        uploadChunkBytes: 4,
+      ),
     );
 
     test('分块上传，字节与 Content-Range 正确', () async {
@@ -1144,12 +1259,16 @@ void main() {
     tearDown(() => ic.close());
 
     Future<int> ictl(List<String> args, {CtlTorrentFetcher? fetch}) =>
-        runCtlAction(
-          ic,
+        _jsonChecked(
           buildCtlParser().parse(args),
-          out: out,
-          err: err,
-          fetchTorrent: fetch,
+          out,
+          (ArgResults command) => runCtlAction(
+            ic,
+            command,
+            out: out,
+            err: err,
+            fetchTorrent: fetch,
+          ),
         );
 
     test('admin 路径翻成互联路径；fushi_server 独有的接口本地拒绝', () {
@@ -1309,13 +1428,13 @@ void main() {
 
     test('runCtl 从环境变量取 host 地址与密码（不需要配置文件）', () async {
       admin.nextBody = <String, Object?>{'jobs': <Object?>[]};
+      final ArgResults command = buildCtlParser().parse(<String>['downloads']);
       final int code = await runCtl(
         File(
           '${Directory.systemTemp.path}/no-such-dir-${DateTime.now().microsecondsSinceEpoch}/fushi_server.yaml',
         ),
-        buildCtlParser().parse(<String>['downloads']),
-        out: out,
-        err: err,
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
         environment: <String, String>{
           'FUSHI_HOST_URL': admin.uri.toString(),
           'FUSHI_HOST_PASSWORD': 'env-pw',
@@ -1330,15 +1449,15 @@ void main() {
     });
 
     test('缺密码 = 64', () async {
+      final ArgResults command = buildCtlParser().parse(<String>[
+        'downloads',
+        '--interconnect',
+        admin.uri.toString(),
+      ]);
       final int code = await runCtl(
         File('${Directory.systemTemp.path}/nope/fushi_server.yaml'),
-        buildCtlParser().parse(<String>[
-          'downloads',
-          '--interconnect',
-          admin.uri.toString(),
-        ]),
-        out: out,
-        err: err,
+        command,
+        io: CommandIo.forCommand(command, out: out, err: err),
         environment: const <String, String>{},
       );
       expect(code, 64);
@@ -1357,13 +1476,42 @@ void main() {
     tearDown(() => dir.delete(recursive: true));
 
     Future<int> add(List<String> args, {CtlTorrentFetcher? fetch}) =>
-        runCtlAction(
-          client,
+        _jsonChecked(
           buildCtlParser().parse(<String>['downloads', 'add', ...args]),
-          out: out,
-          err: err,
-          fetchTorrent: fetch,
+          out,
+          (ArgResults command) => runCtlAction(
+            client,
+            command,
+            out: out,
+            err: err,
+            fetchTorrent: fetch,
+          ),
         );
+
+    test('--json 失败（连不上）：stdout 是 {ok:false,exitCode:69}（BUG-5646）', () async {
+      await admin.close();
+      expect(await add(<String>['magnet:?xt=x', '--title', 't', '--json']), 69);
+      expect(jsonDecode(out.toString()), <String, Object?>{
+        'ok': false,
+        'exitCode': 69,
+        'error': contains('POST downloads failed'),
+      });
+      expect(err.toString(), contains('POST downloads failed'));
+    });
+
+    test('--json 失败（服务端回 4xx）：服务端 body 进 response，不原样顶替结果', () async {
+      admin
+        ..nextStatus = 400
+        ..nextBody = <String, Object?>{'error': 'magnet and title required'};
+      expect(await add(<String>['magnet:?xt=x', '--title', 't', '--json']), 1);
+      final Map<Object?, Object?> doc =
+          jsonDecode(out.toString()) as Map<Object?, Object?>;
+      expect(doc['ok'], false);
+      expect(doc['exitCode'], 1);
+      expect(doc['response'], <String, Object?>{
+        'error': 'magnet and title required',
+      });
+    });
 
     test('--list-files 只列清单，不发请求', () async {
       expect(await add(<String>['--torrent', torrent.path, '--list-files']), 0);
@@ -1609,4 +1757,21 @@ List<int> _doraemonPack() {
     '${file('[Fabre-RAW] Doraemon Movie 11 (1990) [1080p].mkv', 3)}'
     'e4:name${str('Doraemon Movies')}12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaaee',
   );
+}
+
+/// 跑一条 ctl 动作，顺带验 BUG-5646 的约定：`--json` 且非 0 时这次写出的 stdout 必须是
+/// 一份 JSON 对象（[expectJsonFailureDocument]，与模块夹具同一条判据）。
+Future<int> _jsonChecked(
+  ArgResults command,
+  StringBuffer out,
+  Future<int> Function(ArgResults command) run,
+) async {
+  final int start = out.length;
+  final int code = await run(command);
+  expectJsonFailureDocument(
+    json: commandChainWantsJson(command),
+    code: code,
+    out: out.toString().substring(start),
+  );
+  return code;
 }

@@ -7,14 +7,14 @@
 /// `Isolate.exit` 收尾）。
 ///
 /// BUG-5163：那约 180 MiB 显存连同约 620 MiB 私有提交其实就是 CUDA 主上下文——
-/// cudart 一直 retain 它，进程不退就不还（只卸插件库什么也回不来）。插件现在在最后
-/// 一个 CUDA 会话关闭、空闲 `FLUTTER_ONNXRUNTIME_CUDA_IDLE_MS` 后卸库并重置主上下文；
+/// cudart 一直 retain 它，进程不退就不还（只卸插件库什么也回不来）。`CudaPluginEp`
+/// （fushi_asr_onnx_ffi）在最后一个 CUDA 会话关闭、空闲 `ASR_ORT_CUDA_IDLE_MS` 后卸库并重置主上下文；
 /// 下一个 CUDA 会话再装回来。本探针把延时设短，钉住：空闲后显存回到注册后的基线，
 /// 释放之后再转录一轮照常落在 CUDA 上，并再次归还。
 ///
 /// 本测试走生产同一条路：`AsrIsolateTranscription.spawn` + 宿主真 bootstrap
-/// （挂 `BackgroundIsolateBinaryMessenger`，method channel 插件后端），CUDA 插件
-/// EP 由 `registerCudaRuntime` 注册。连跑两轮转录，每轮后读 DXGI 的**本进程**
+/// （桌面 ONNX 后端是 `fushi_asr_onnx_ffi` 的 dart:ffi），CUDA 插件 EP 由
+/// `CudaPluginEp.register` 注册（进程级，转录 isolate 直接看得到）。连跑两轮转录，每轮后读 DXGI 的**本进程**
 /// 显存占用（`QueryVideoMemoryInfo.CurrentUsage`），并给转录 isolate 挂退出监听，
 /// 只钉两件事：
 ///
@@ -31,7 +31,7 @@
 ///   ASR_CANCEL_AFTER_MS=<毫秒>（可选；跑到这么久时按「制作有声书」校对的取消
 ///     路径请求暂停：收到 paused 即跳出事件流，再 dispose。要比转完整段短，
 ///     素材用 ≥1 小时的才落得到转录中途）
-///   FLUTTER_ONNXRUNTIME_CUDA_IDLE_MS=<毫秒>（必填，≤ 10000；插件空闲释放的延时，
+///   ASR_ORT_CUDA_IDLE_MS=<毫秒>（必填，≤ 10000；插件空闲释放的延时，
 ///     只能走进程环境变量）
 library;
 
@@ -40,11 +40,15 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart' show RootIsolateToken;
-import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
-import 'package:fushi/src/onnx/onnx_inference_ort.dart'
-    show probeCuda, registerCudaRuntime;
+import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
+    show
+        CudaDriver,
+        CudaPluginEp,
+        CudaRelease,
+        GpuDeviceMemory,
+        queryGpuDeviceMemory;
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -132,9 +136,10 @@ Future<String> _cudaModules() async {
 }
 
 Future<int> _processVramBytes() async {
-  final OrtDeviceMemoryInfo? info = await OnnxRuntime().getDeviceMemoryInfo();
-  if (info == null) throw StateError('DXGI 显存查询不可用');
-  return info.currentUsage;
+  final GpuDeviceMemory? info = queryGpuDeviceMemory();
+  final int? usage = info?.adapter.currentUsage;
+  if (usage == null) throw StateError('DXGI 显存查询不可用');
+  return usage;
 }
 
 Future<({int afterBytes, int peakBytes, bool isolateExited})> _round({
@@ -274,14 +279,14 @@ void main() {
     await tester.runAsync(() async {
       // 前置条件：DXGI 本进程显存查询必须可用，否则本探针什么也量不了。
       expect(
-        await OnnxRuntime().getDeviceMemoryInfo(),
+        queryGpuDeviceMemory()?.adapter.currentUsage,
         isNotNull,
         reason: '前置条件不满足：DXGI 显存查询不可用（仅 Windows + DXGI 适配器）',
       );
-      _log('probe=${await probeCuda()}');
+      _log('probe=${CudaDriver.probe()}');
       final int beforeRegister = await _processVramBytes();
       _log('private before register=${await _privateMiB()} MiB');
-      _log('register=${await registerCudaRuntime(cudaDir)}');
+      _log('register=${CudaPluginEp.register(cudaDir)}');
       final int baseline = await _processVramBytes();
       _log('private after register=${await _privateMiB()} MiB');
       _log(
@@ -314,14 +319,12 @@ void main() {
       _log('modules before idle release: ${await _cudaModules()}');
 
       final int idleMs =
-          int.tryParse(
-            Platform.environment['FLUTTER_ONNXRUNTIME_CUDA_IDLE_MS'] ?? '',
-          ) ??
+          int.tryParse(Platform.environment['ASR_ORT_CUDA_IDLE_MS'] ?? '') ??
           -1;
       expect(
         idleMs > 0 && idleMs <= 10000,
         isTrue,
-        reason: '需要 FLUTTER_ONNXRUNTIME_CUDA_IDLE_MS=1..10000（插件空闲释放延时）',
+        reason: '需要 ASR_ORT_CUDA_IDLE_MS=1..10000（插件空闲释放延时）',
       );
       final Duration settle = Duration(milliseconds: idleMs + 5000);
 
@@ -353,8 +356,7 @@ void main() {
         'private=${await _privateMiB()} MiB gpu=${await _gpuUsedMiB()} MiB',
       );
       // 已经释放过：手动再调一次是空操作，不报错。
-      final Map<String, dynamic>? again = await OnnxRuntime()
-          .releaseCudaRuntime();
+      final CudaRelease again = CudaPluginEp.release();
       _log('release again=$again');
 
       // 先量完再断言：任何一条红都要带着完整的显存数字。
@@ -383,8 +385,8 @@ void main() {
         lessThan(32 * _mib),
         reason: '释放后重新装载的那一轮，空闲后没有再次归还',
       );
-      expect(again?['released'], isFalse);
-      expect(again?['openCudaSessions'], 0);
+      expect(again.released, isFalse);
+      expect(again.openSessions, 0);
     });
   }, timeout: const Timeout(Duration(minutes: 20)));
 }

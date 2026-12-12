@@ -1,6 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show
+        WriteResidueKind,
+        deleteIncompleteCopy,
+        deleteWriteResidue,
+        deleteWriteResidueSync;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -234,7 +240,10 @@ class EpubStorage {
         final bool cleared = await act(
           'deleteIncomplete',
           bak.target,
-          () => _deleteIncompleteDir(target),
+          () => deleteIncompleteCopy(
+            target,
+            markerName: kIncompleteMarkerFileName,
+          ),
         );
         // 半成品还在场：bak 仍是这本书唯一完整的副本，不能往下走到「目标在场 →
         // 删 bak」。
@@ -246,7 +255,10 @@ class EpubStorage {
         await act(
           'deleteBak',
           bak.path,
-          () => Directory(bak.path).delete(recursive: true),
+          () => deleteWriteResidue(
+            Directory(bak.path),
+            WriteResidueKind.replacedBackup,
+          ),
         );
       } else {
         await act('restoreBak', bak.path, () {
@@ -259,7 +271,7 @@ class EpubStorage {
       await act(
         'deleteStaging',
         staging.path,
-        () => staging.delete(recursive: true),
+        () => deleteWriteResidue(staging, WriteResidueKind.staging),
       );
     }
 
@@ -269,21 +281,11 @@ class EpubStorage {
       await act(
         'deleteIncomplete',
         entity.path,
-        () => _deleteIncompleteDir(entity),
+        () =>
+            deleteIncompleteCopy(entity, markerName: kIncompleteMarkerFileName),
       );
     }
     return actions;
-  }
-
-  /// 删一个带 [kIncompleteMarkerFileName] 的半成品目录，**标记最后删**。递归删除的
-  /// 顺序由平台定；标记要是先没了而删除半路失败（Windows 上文件被占用），剩下的
-  /// 半本目录看起来就是「完整的」，下一次清扫会把旁边完整的 bak 当多余的删掉。
-  static Future<void> _deleteIncompleteDir(Directory dir) async {
-    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
-      if (p.basename(entity.path) == kIncompleteMarkerFileName) continue;
-      await entity.delete(recursive: true);
-    }
-    await dir.delete(recursive: true);
   }
 
   /// Move the freshly-staged [srcDir] to [targetDir]; returns the directory
@@ -361,7 +363,7 @@ class EpubStorage {
       rethrow;
     }
     try {
-      Directory(bak).deleteSync(recursive: true);
+      deleteWriteResidueSync(Directory(bak), WriteResidueKind.replacedBackup);
     } catch (e, stack) {
       // A leftover .bak dir is inert (never a future rename target); the next
       // process's [ensureImportResidueSwept] removes it. Log it.
@@ -408,11 +410,11 @@ class EpubStorage {
       marker.writeAsStringSync('');
       _copyDirSync(src, destDir);
       marker.deleteSync();
-      src.deleteSync(recursive: true);
+      deleteWriteResidueSync(src, WriteResidueKind.staging);
     } catch (_) {
       // Remove the partially-copied destination so callers see a clean path.
       try {
-        if (destDir.existsSync()) destDir.deleteSync(recursive: true);
+        deleteWriteResidueSync(destDir, WriteResidueKind.incompleteCopy);
       } catch (cleanupError, stack) {
         engineLog.log('EpubImporter.moveDirCleanup', cleanupError, stack);
       }
@@ -462,9 +464,12 @@ class EpubStorage {
     return p.join(base, bookKey);
   }
 
-  /// Delete an extracted directory by its absolute path (the stored
-  /// `extract_dir` column). Use this to remove an existing book whose on-disk
-  /// folder name may still be a legacy int id.
+  /// 删一个**受管区域之外**的书目录（在线漫画留在下载根里、用户选择丢弃的那份）。
+  ///
+  /// 书库根（`fushi_books`，受管区域）里的书目录不走这里：库里书的解压目录是
+  /// `epub_books` 行的受管文件，删行后由回收器 `ManagedFileKeeper` 删；没登记的孤儿
+  /// 目录经 `discardIntoManagedReclaim` 交给回收器（受管区域只有回收器一家删，BUG-5825，
+  /// 守卫 `fushi/test/storage/managed_area_single_deleter_guard_test.dart`）。
   ///
   /// Also drops the book's derived illustration-index cache, which lives under
   /// the support root keyed by this path (BUG-3433) — first, so a locked

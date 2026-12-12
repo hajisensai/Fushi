@@ -2,9 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'widget_test_helpers.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
 
 void main() {
   group('FushiTextField on-screen keyboard affordance', () {

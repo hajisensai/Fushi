@@ -399,7 +399,7 @@ void main() {
         ),
         mediaKey: 'k',
       );
-      expect(out!.title, 'Frieren S1E3');
+      expect(out!.title, 'Frieren S01E03');
       expect(out.episodeNumber, 3);
       expect(out.seasonNumber, 1);
       expect(out.seasonEpisodeCount, 28);
@@ -443,7 +443,7 @@ void main() {
       );
       expect(out, isNotNull);
       expect(out!.mediaKey, 'k');
-      expect(out.title, 'Frieren S1E3');
+      expect(out.title, 'Frieren S01E03');
       expect(out.episodeNumber, 3);
       expect(out.seasonNumber, 1);
       expect(out.seasonIds, <String, String>{'anilist': '154587'});

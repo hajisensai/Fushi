@@ -107,7 +107,7 @@ void main() {
               body: SingleChildScrollView(
                 child: MediaSourcesView(
                   key: viewKey,
-                  mediaKind: 'video',
+                  kind: SourceLibraryKind.video,
                   scrapeTaskController: scrapeTaskController,
                 ),
               ),

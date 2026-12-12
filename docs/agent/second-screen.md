@@ -139,7 +139,7 @@
   - **R1 驱动面板**（仅伴屏在时）：按住 R1，方向键 / 左摇杆 / A / B 驱动副屏焦点（`panelNav`），其余键吞掉。
   - 有 target 时的 L1、伴屏在时的 R1 单击在**松开时**补发。
 - 页面实现：`reader_fushi/controller_lookup.part.dart`、`video_fushi/controller_lookup.part.dart`、
-  `manga_fushi/controller_lookup.part.dart`、`music/music_lyrics_controller_lookup.part.dart`，公共步进
+  `manga/reader/page/manga_controller_lookup_target.dart`、`music/music_lyrics_controller_lookup.part.dart`，公共步进
   `media/shared/controller_lookup_steps.dart`。绑定盘点见 [shortcuts-inventory.md](shortcuts-inventory.md)。
 - 原生：手柄键（含 `KEYCODE_BACK`）在面板上一律转发给 MainActivity，**手柄永远驱动主屏**（规则
   `SecondScreenLifecycle.keyGoesToTop`，JVM 测试覆盖）；非手柄 Back 在伴屏模式变成 `popRoute()`。

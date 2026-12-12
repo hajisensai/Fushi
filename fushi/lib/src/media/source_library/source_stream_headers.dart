@@ -44,8 +44,8 @@ Future<Map<String, String>> resolveSourceStreamHeaders({
   if (!isUrlWithinSourceRoot(targetUrl, source.rootPath)) {
     return const <String, String>{};
   }
-  final Map<String, Object?> cfg = decodeSourceConfig(source.configJson);
-  final String username = (cfg['username'] as String?) ?? '';
+  final SourceConfig cfg = decodeSourceConfig(source.configJson);
+  final String username = cfg.string('username') ?? '';
   final SourceLibrarySecret secret = await SourceLibraryCredentialStore(
     db,
   ).readSecret(source.id);
@@ -92,10 +92,10 @@ Future<StreamUrlResolver?> resolveSourceStreamUrlResolver({
     );
   }
   if (source.transport != 'alist') return null;
-  final Map<String, Object?> cfg = decodeSourceConfig(source.configJson);
-  final String baseUrl = (cfg['baseUrl'] as String?) ?? '';
+  final SourceConfig cfg = decodeSourceConfig(source.configJson);
+  final String baseUrl = cfg.string('baseUrl') ?? '';
   if (baseUrl.trim().isEmpty) return null;
-  final String username = (cfg['username'] as String?) ?? '';
+  final String username = cfg.string('username') ?? '';
   final SourceLibrarySecret secret = await SourceLibraryCredentialStore(
     db,
   ).readSecret(source.id);

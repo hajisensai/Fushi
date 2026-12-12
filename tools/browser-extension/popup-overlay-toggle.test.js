@@ -103,6 +103,7 @@ function loadPopup(stored) {
     console, URL, Number, Promise, Date,
   };
   sandbox.self = sandbox;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'vendor', 'action-popup.js'), 'utf8'),
       sandbox, { filename: 'action-popup.js' });
   return {

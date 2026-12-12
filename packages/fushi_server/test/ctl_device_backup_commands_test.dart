@@ -79,7 +79,7 @@ void main() {
 
   test('列表渲染：设备名 / 键 / 份数 / 每份 id', () async {
     nextBody = <String, Object?>{
-      'root': 'interconnect/sync-data/fushi-data/__backups__',
+      'root': 'support/sync-data/fushi-data/__backups__',
       'devices': <Object?>[
         <String, Object?>{
           'device': key,

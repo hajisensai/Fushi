@@ -11,11 +11,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_video_clip.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_defs_scroll_window.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart';
+import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/srs/srs_card_tokens.dart';
@@ -31,17 +34,35 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 
 class _App extends AppModel {
-  _App() : super(testPlatformServices());
+  _App() : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   SrsCardAppearance value = const SrsCardAppearance();
 
   @override
-  SrsCardAppearance get srsCardAppearance => value;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_App] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _AppPrefs extends PreferencesRepository {
+  _AppPrefs(super.base, this._app) : super.sharing();
+
+  final _App _app;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => _app.value;
 }
 
 /// 每个区块在原生卡面里的 key（释义区是 WebView 占位）。
@@ -66,6 +87,24 @@ Map<String, String> _fields([Map<String, String> extra = const {}]) =>
       ...extra,
     };
 
+/// 内存笔顺库：示例词条「通う」的「通」用测试夹具里的「日」字笔画代替（只验出格）。
+class _KanjiLibrary extends KanjiStrokeLibrary {
+  _KanjiLibrary()
+    : super(rootResolver: () async => '', assets: ModelAssetManager());
+
+  @override
+  Future<bool> isReady() async => true;
+
+  @override
+  bool? get readyHint => true;
+
+  @override
+  Future<KanjiStrokes?> strokesFor(String char) async => parseKanjiVgSvg(
+    char,
+    File('test/srs/fixtures/kanjivg_065e5.svg').readAsStringSync(),
+  );
+}
+
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
@@ -85,16 +124,19 @@ void main() {
     bool thenFront = false,
     void Function(String src)? onImageTap,
     void Function(double deltaY)? onZoomWheel,
+    KanjiStrokeLibrary? kanji,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final _App app = _App()..value = appearance;
+    await ensureMemoryDictionaries(app, tester: tester);
     final List<SrsCardFace> faces = <SrsCardFace>[];
     Widget host(bool showingAnswer) => ProviderScope(
       overrides: <Override>[
         appProvider.overrideWith((Ref ref) => app),
         srsMediaStoreProvider.overrideWith((Ref ref) async => store),
+        if (kanji != null) kanjiStrokeLibraryProvider.overrideWithValue(kanji),
         srsCardFaceBuilderProvider.overrideWithValue((
           BuildContext context,
           SrsCardFace face,
@@ -469,7 +511,10 @@ void main() {
       );
       final BuildContext ctx = tester.element(block);
       final SrsCardTokens tokens = SrsCardTokens.of(ctx);
-      expect(tokens.apple, apple);
+      expect(
+        tokens.surfaceLadder,
+        apple ? SrsCardSurfaceLadder.grouped : SrsCardSurfaceLadder.tonal,
+      );
       // 例句卡底 = 设计系统表面一档（MD3 surfaceContainer / Apple 分组背景）。
       expect(
         tester.widget<FushiCard>(block).color,
@@ -730,6 +775,63 @@ void main() {
     );
   });
 
+  final Finder kanjiTiles = find.byKey(
+    const ValueKey<String>('srs-kanji-strokes'),
+  );
+
+  testWidgets('汉字笔顺：默认关，背面不画笔顺格', (WidgetTester tester) async {
+    await pump(tester, answer: true, kanji: _KanjiLibrary());
+    await tester.pump();
+    expect(kanjiTiles, findsNothing);
+  });
+
+  testWidgets('汉字笔顺：外观开关开着，背面词条旁出笔顺格', (WidgetTester tester) async {
+    await pump(
+      tester,
+      answer: true,
+      kanji: _KanjiLibrary(),
+      appearance: const SrsCardAppearance(kanjiStrokeOrder: true),
+    );
+    await tester.pump();
+    expect(kanjiTiles, findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('srs-kanji-stroke-tile-0')),
+      findsOneWidget,
+    );
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('汉字笔顺：词条区块 strokes 选项开着（导出到 Anki 也生效的那一个）也出笔顺格', (
+    WidgetTester tester,
+  ) async {
+    await pump(
+      tester,
+      answer: true,
+      kanji: _KanjiLibrary(),
+      back: <FushiCardItem>[
+        FushiCardBlockItem(
+          FushiCardBlock.term,
+        ).withOption(kFushiOptStrokes, '1'),
+        for (final FushiCardBlock b in FushiCardBlock.values)
+          if (b != FushiCardBlock.term) FushiCardBlockItem(b),
+      ],
+    );
+    await tester.pump();
+    expect(kanjiTiles, findsOneWidget);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('汉字笔顺：正面不画', (WidgetTester tester) async {
+    await pump(
+      tester,
+      answer: false,
+      kanji: _KanjiLibrary(),
+      appearance: const SrsCardAppearance(kanjiStrokeOrder: true),
+    );
+    await tester.pump();
+    expect(kanjiTiles, findsNothing);
+  });
+
   testWidgets('外观开关原生生效：隐藏图片 / 词频 / 来源 / 翻译', (WidgetTester tester) async {
     await pump(
       tester,
@@ -751,6 +853,39 @@ void main() {
       expect(find.byKey(ValueKey<String>(k)), findsNothing, reason: k);
     }
     expect(find.byKey(const ValueKey<String>('srs-fushi-term')), findsOne);
+  });
+
+  testWidgets('注音颜色：默认跟随弱化文字色', (WidgetTester tester) async {
+    TextStyle rubyOf(String key) =>
+        tester.widget<SrsRubyText>(find.byKey(ValueKey<String>(key))).rubyStyle;
+    await pump(tester, answer: true);
+    final ColorScheme scheme = Theme.of(
+      tester.element(find.byKey(const ValueKey<String>('srs-fushi-term'))),
+    ).colorScheme;
+    expect(rubyOf('srs-fushi-term').color, scheme.onSurfaceVariant);
+    expect(rubyOf('srs-fushi-sentence').color, scheme.onSurfaceVariant);
+  });
+
+  testWidgets('注音颜色：自定义后词条与例句的注音都换色，基字不变', (WidgetTester tester) async {
+    TextStyle rubyOf(String key) =>
+        tester.widget<SrsRubyText>(find.byKey(ValueKey<String>(key))).rubyStyle;
+    await pump(
+      tester,
+      answer: true,
+      appearance: const SrsCardAppearance(rubyColor: 0xFFB3261E),
+    );
+    expect(rubyOf('srs-fushi-term').color, const Color(0xFFB3261E));
+    expect(rubyOf('srs-fushi-sentence').color, const Color(0xFFB3261E));
+    // 只换注音：基字颜色不跟着变。
+    expect(
+      tester
+          .widget<SrsRubyText>(
+            find.byKey(const ValueKey<String>('srs-fushi-term')),
+          )
+          .style
+          .color,
+      isNot(const Color(0xFFB3261E)),
+    );
   });
 
   testWidgets('翻译模糊：默认模糊，点按显示，点字外空白再模糊', (WidgetTester tester) async {
@@ -1384,14 +1519,12 @@ void main() {
     // 只能「让出真实时间 + pump」交替推进。以前固定 20 轮 × 50 ms：整批并发跑、机器忙时
     // 1 秒内走不完这几步，垫底层还没撤就断言，成了看机器负载的伪红。改成按真实时间截止
     // （与断言无关，只放宽等真实 IO 的预算），解出来就立即停。
-    final Stopwatch waited = Stopwatch()..start();
-    while (images.evaluate().length > 1 &&
-        waited.elapsed < const Duration(seconds: 15)) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => images.evaluate().length <= 1,
+      what: '垫底层撤掉、只剩新图',
+      realStep: const Duration(milliseconds: 20),
+    );
     expect(images, findsOneWidget);
     expect(identical(tester.state(images), fresh), isTrue);
   });

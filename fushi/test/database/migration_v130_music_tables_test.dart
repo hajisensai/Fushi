@@ -59,7 +59,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.writeMusicScanBatch(
       MusicScanBatchWrite(
         tracks: <MusicTracksCompanion>[_track('t1', album: 'a1')],
@@ -245,7 +244,7 @@ MusicTracksCompanion _track(
   String? title,
 }) => MusicTracksCompanion.insert(
   trackUid: uid,
-  path: '/music/$uid.flac',
+  path: rootRegistry.toStored('/music/$uid.flac'),
   title: title ?? 'title-$uid',
   albumUid: Value<String?>(album),
   sourceId: Value<int?>(sourceId),

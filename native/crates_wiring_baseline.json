@@ -14,7 +14,6 @@
     ".github/workflows/native-fushidicts-gate.yml",
     ".github/workflows/native-galgame-gate.yml",
     ".github/workflows/native-music-gate.yml",
-    ".github/workflows/native-onnx-plugin-gate.yml",
     ".github/workflows/native-p2p-gate.yml",
     ".github/workflows/native-rwkv-gate.yml",
     ".github/workflows/native-shell-thumbs-gate.yml",
@@ -122,10 +121,6 @@
       "fushi_compute",
       "fushi_music"
     ],
-    ".github/workflows/native-web-core-gate.yml": [
-      "fushi_ios_umbrella",
-      "fushi_web_core"
-    ],
     ".github/workflows/release-desktop.yml": [
       "fushi_aacs",
       "fushi_anki_sync",
@@ -186,14 +181,6 @@
       "fushi_compute",
       "fushi_corpus",
       "fushi_fsrs",
-      "fushi_music",
-      "fushi_p2p",
-      "fushi_rwkv",
-      "fushi_web_core"
-    ],
-    "native/fushi_ios_umbrella/build_ios_staticlib.sh": [
-      "fushi_compute",
-      "fushi_corpus",
       "fushi_music",
       "fushi_p2p",
       "fushi_rwkv",

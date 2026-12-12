@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart' show BackupImportPhase;
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show FushiDialogHeroIcon, FushiHeroTone;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -82,11 +81,9 @@ class BackupImportOverlayView extends StatelessWidget {
     final FushiHeroTone heroTone = failed
         ? FushiHeroTone.destructive
         : (inProgress ? FushiHeroTone.primary : FushiHeroTone.tertiary);
-    final Color? appleStatusColor = isGlassDesign(context)
-        ? (failed
-              ? cs.error
-              : (!inProgress ? appleColorsOf(context).success : cs.primary))
-        : null;
+    final Color appleStatusColor = failed
+        ? cs.error
+        : (!inProgress ? appleColorsOf(context).success : cs.primary);
     final FushiTypography type = context.fushiType;
     // 主行文案：validating=「正在读取备份…」；running=「正在导入备份」；done/failed=结果文案。
     final String title = validating
@@ -119,7 +116,7 @@ class BackupImportOverlayView extends StatelessWidget {
                       key: ValueKey<IconData>(statusIcon),
                       icon: statusIcon,
                       tone: heroTone,
-                      color: appleStatusColor,
+                      appleGlyphColor: appleStatusColor,
                       size: 96,
                     ),
                   ),

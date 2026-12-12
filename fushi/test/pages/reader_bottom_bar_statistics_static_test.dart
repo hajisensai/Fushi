@@ -65,7 +65,7 @@ void main() {
       );
       expect(
         stats,
-        isNot(contains('_toggleStudyClockManualPause')),
+        isNot(contains('_studyClock.toggleManualPause')),
         reason: '点击语义恒为「打开统计」，停 / 续表在侧栏、状态行计时块与计时开关键上做',
       );
     });
@@ -79,7 +79,7 @@ void main() {
       );
       expect(
         timer,
-        contains('onPressed: _toggleStudyClockManualPause'),
+        contains('onPressed: _studyClock.toggleManualPause'),
         reason: '与状态行计时键、快捷键同一入口，不另起一套停表逻辑',
       );
       expect(
@@ -88,7 +88,7 @@ void main() {
       );
       expect(
         timer,
-        contains('_studyClockManualPause'),
+        contains('_studyClock.manualPause'),
         reason: '图标 / 文案必须跟手动暂停旗走，否则按了不变样',
       );
       expect(timer, contains('t.reader_stats_clock_pause'));
@@ -118,7 +118,7 @@ void main() {
       );
       expect(
         navGroup,
-        contains('return !_lyricsMode;'),
+        contains('return !_lyrics.mode;'),
         reason: '歌词页翻章会把歌词文档换成 EPUB 章节，目录 / 插图只在正文模式挂',
       );
     });
@@ -136,7 +136,17 @@ void main() {
       // 2026-10：布局的「更多」槽恒进 ⋮；悬浮样式顶栏同样从槽位取按钮。
       // ↶ / ↷ 排在槽位按钮前；「跳转记录」面板入口是布局按钮（拍板台 ymMpf0raAu），
       // ⋮ 只取「更多」槽。
-      expect(header, contains('overflowActions: _overflowControlActions()'));
+      expect(
+        header,
+        contains('overflowActions: _desktopHeaderOverflowActions()'),
+      );
+      final String overflow = _member(
+        src,
+        '  List<ReaderHeaderAction> _desktopHeaderOverflowActions() =>',
+        '  FushiToolbarItem _toolbarItem(',
+      );
+      expect(overflow, contains('..._overflowControlActions(),'));
+      expect(overflow, contains('_workComboMenuItem()'));
       expect(
         header,
         contains('_renderableControlsIn(ReaderControlSlot.topRight)'),

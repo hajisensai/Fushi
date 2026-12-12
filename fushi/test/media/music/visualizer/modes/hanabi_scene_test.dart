@@ -307,6 +307,37 @@ void main() {
       expect(resolveHanabiScreenBloomStrength(-1, -1, 1), 0);
     });
 
+    test('切入首帧只建画面要的段落，下一段的预建挪到下一帧', () {
+      final HanabiProgram program = compileHanabiProgram(
+        <HanabiLine>[
+          _line('夜空に咲いた花火', 6, 0.25),
+          _line('君の声が聞こえる', 9, 0.25),
+          _line('hello summer night', 18, 0.15),
+          _line('夜空に咲いた花火', 22, 0.25),
+        ],
+        'hanabi:test',
+        duration: 40,
+      );
+      expect(program.paragraphs.length, greaterThanOrEqualTo(2));
+      final HanabiScene scene = HanabiScene(
+        program: program,
+        title: '花火',
+        artist: 'Artist',
+        album: 'Album',
+      );
+      addTearDown(scene.dispose);
+      final HanabiParagraph first = program.paragraphs.first;
+      final double t = (first.startTime + first.endTime) / 2;
+      _paintAt(scene, t, const HanabiSettings());
+      // 首帧：只有在画的这一段。
+      expect(scene.builtParagraphs, 1);
+      // 之后的空闲帧照常把下一段预建好（一帧一件，临近镜头的字形先于下一段）。
+      for (int i = 0; i < 30 && scene.builtParagraphs < 2; i++) {
+        _paintAt(scene, t, const HanabiSettings());
+      }
+      expect(scene.builtParagraphs, 2);
+    });
+
     testWidgets('整首走一遍：间奏镜头的装饰件、片尾卡拼贴、全屏辉光、仅文字与减弱动态都不抛错', (
       WidgetTester tester,
     ) async {

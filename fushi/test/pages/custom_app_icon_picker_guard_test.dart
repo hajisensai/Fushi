@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 /// `ImagePicker().pickImage(...)` 会抛
 /// `MissingPluginException: No implementation found for method pickImage`，
 /// 导致「自定义应用图标」点击无反应。自定义图标入口对 Android + Windows 都开放
-/// （见 `MiscellaneousSettingsBody` 的 `Platform.isAndroid || Platform.isWindows`
+/// （见应用图标子页 `buildAppIconSettingsDestination` 的 `appIconSwitchSupported`
 /// 门控），故必须用两个平台都有实现、且已是本仓库依赖的 `file_picker`。
 /// 若有人把这里改回 `image_picker`，桌面路径立刻回归到 MissingPluginException。
 void main() {

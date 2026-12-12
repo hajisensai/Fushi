@@ -14,7 +14,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset, Rect, Size;
@@ -22,7 +21,8 @@ import 'dart:ui' show Offset, Rect, Size;
 import 'package:crypto/crypto.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, runIsolateWithRoots;
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -785,7 +785,7 @@ class FfmpegGraphicSubtitleRegionLoader implements GraphicSubtitleRegionLoader {
     BitmapSubtitleTrackHeader header,
     double fallbackWidth,
     double fallbackHeight,
-  ) => Isolate.run(
+  ) => runIsolateWithRoots(
     () => graphicSubtitleRegionsFromCues(
       decodeBitmapSubtitlePayload(payload, header),
       fallbackCanvas: Size(fallbackWidth, fallbackHeight),

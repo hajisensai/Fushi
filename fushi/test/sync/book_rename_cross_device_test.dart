@@ -2,12 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
-import 'package:fushi/src/sync/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
+import 'package:fushi/src/sync/backup_merge_target.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'helpers/backup_merge_source.dart';
 import 'temp_dir_cleanup.dart';
 import '../support/app_host_test_assembly.dart';
 
@@ -42,7 +44,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '/fake/$bookKey.epub',
-        extractDir: '/fake/$bookKey',
+        extractDir: rootRegistry.toStored('/fake/$bookKey'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -178,7 +180,10 @@ void main() {
         .join(srcDir.path, 'fushi.db')
         .replaceAll(r'\', '/');
     await target.customStatement("ATTACH DATABASE '$srcDbPath' AS mergesrc");
-    await BackupMergeEngine(target).merge();
+    await BackupMergeEngine(
+      BackupMergeTarget(target),
+      source: await mergeSourceOf(target),
+    ).merge();
     await target.customStatement('DETACH DATABASE mergesrc');
 
     final Map<String, String> prefs = await target.getAllPrefs();

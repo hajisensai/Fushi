@@ -141,17 +141,31 @@ void main() {
   testWidgets('Escape is captured, not treated as a dialog dismiss', (
     WidgetTester tester,
   ) async {
-    // homeFocusSearch lives in a scope where Escape is unbound by default, so
-    // it is recorded rather than rejected as a conflict — this isolates the
-    // "Escape must not leak to the dismiss intent" behaviour.
+    // Escape 必须被录成候选键，而不是漏给对话框的 dismiss intent。
+    //
+    // BUG-5968 起查词弹窗覆盖层在每个界面都接键盘：弹窗可见时 Esc 若绑给
+    // popupNextEntry，会先于「返回上一级」（globalBack，Esc 的出厂键）命中，弹窗开着时
+    // Esc 就关不掉弹窗了——这是真遮蔽，录入时必须报冲突（不能再假设弹窗层「不冒泡、
+    // Esc 在它那儿是空的」）。跨 scope 冲突给「两者都保留」：选它之后 Esc 照样录进草稿。
+    // 冲突框弹出本身就证明 Esc 被捕获区接住、送进了冲突检测；对话框始终还在。
     await pumpDialog(
       tester,
       buildRegistry(),
-      action: ShortcutAction.homeFocusSearch,
+      action: ShortcutAction.popupNextEntry,
     );
     await startCapture(tester);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ShortcutBindingEditDialog), findsOneWidget);
+    expect(
+      find.text(
+        t.shortcut_conflict_replace_confirm(s: t.shortcut_action_global_back),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(t.shortcut_conflict_keep_both));
     await tester.pumpAndSettle();
 
     expect(find.widgetWithText(FushiTagChip, 'Escape'), findsOneWidget);
@@ -164,7 +178,7 @@ void main() {
       // M is a reader-scope default (readerToggleChrome，底栏开关), so trying to
       // bind it to another reader action must ask before moving ownership.
       // （样本从 Escape 换成 M：Esc 自 v8 起属于 universal 的「返回上一级」，
-      //   不在 reader co-active 组里，用它就触发不到组内冲突流程。）
+      //   不在 reader 界面里，用它就触发不到组内冲突流程。）
       await pumpDialog(
         tester,
         buildRegistry(),
@@ -346,16 +360,15 @@ void main() {
       // key reaches _onKeyEvent instead of bubbling to the global Shortcuts and
       // getting dropped. Covers both "bare single key recorded" and "global layer
       // does not steal it".
-      // 样本键必须在 reader co-active 组内**空闲**：一旦与某个默认撞上，对话框
+      // 样本键必须在 reader 界面内**空闲**：一旦与某个默认撞上，对话框
       // 会走冲突改派分支（弹「是否改派」而不加 chip），本用例就测不到「键到达了
       // _onKeyEvent」这件事。原来用的裸 B 在 BUG-2166 批被 readerOpenAudiobook
       // 占走了，故换成全表未用的 Q，并把这个前置条件显式断言出来。
       final FushiShortcutRegistry registry = buildRegistry();
       expect(
-        registry.hasKeyboardConflict(
-          ShortcutAction.readerToggleFurigana.scope,
+        registry.findConflict(
+          ShortcutAction.readerToggleFurigana,
           const InputBinding(key: LogicalKeyboardKey.keyQ),
-          exclude: ShortcutAction.readerToggleFurigana,
         ),
         isNull,
         reason: 'KeyQ 已被某个默认占走：换一个组内空闲键，别弱化本用例',

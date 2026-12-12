@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -12,15 +13,14 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 
 /// 新卡 / 学习 / 到期三种计数的颜色。
@@ -30,16 +30,8 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 ({Color fresh, Color learn, Color review}) srsCountColors(
   BuildContext context,
 ) {
-  if (isGlassDesign(context)) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    return (
-      fresh: apple.accent,
-      learn: apple.destructive,
-      review: apple.success,
-    );
-  }
-  final ColorScheme scheme = Theme.of(context).colorScheme;
-  return (fresh: scheme.primary, learn: scheme.error, review: scheme.tertiary);
+  final FushiRoleColors roles = FushiRoleColors.of(context);
+  return (fresh: roles.accent, learn: roles.destructive, review: roles.success);
 }
 
 /// 元信息行（「12 条笔记 · 4 个字段 · 1 种卡片」）：每一段是不可拆的整体，只在
@@ -591,27 +583,21 @@ Future<bool> confirmSrsNoteDelete(BuildContext context) =>
       destructive: true,
     );
 
-/// Lapis 里最常用、放在编辑页最前面的字段（其余折进「更多字段」）。
-const List<String> kSrsLapisPrimaryFields = <String>[
-  'Expression',
-  'ExpressionReading',
-  'MainDefinition',
-  'Sentence',
-];
+/// Lapis 里最常用、放在编辑页最前面的字段（其余折进「更多字段」）。由
+/// [FushiFieldRole.lapisEditorPrimary] 派生。
+final List<String> kSrsLapisPrimaryFields = List<String>.unmodifiable(<String>[
+  for (final FushiFieldRole r in FushiFieldRole.values)
+    if (r.lapisEditorPrimary && r.lapisName != null) r.lapisName!,
+]);
 
 /// Fushi 卡片编辑页默认展开的字段（按卡面区块分组显示，其余折进「更多字段」）：
-/// 词条、读音与单词音频、图片、例句（含翻译 / 音频）、主释义。
-const Set<String> kSrsFushiCardPrimaryFields = <String>{
-  'Term',
-  'TermFurigana',
-  'TermReading',
-  'TermAudio',
-  'Media',
-  'Sentence',
-  'SentenceTranslation',
-  'SentenceAudio',
-  'MainDefinition',
-};
+/// 词条、读音与单词音频、图片、例句（含翻译 / 音频）、主释义。由
+/// [FushiFieldRole.fushiCardEditorPrimary] 派生。
+final Set<String> kSrsFushiCardPrimaryFields =
+    Set<String>.unmodifiable(<String>{
+      for (final FushiFieldRole r in FushiFieldRole.values)
+        if (r.fushiCardEditorPrimary) r.fushiCardName,
+    });
 
 /// 旗标值 → 标签（0 = 无旗标；1–7 与 Anki 同序）。
 String srsFlagLabel(int flag) => switch (flag) {
@@ -664,38 +650,18 @@ enum SrsRatingTone { again, hard, good, easy }
 /// 评分配色的唯一定义：复习页评分按钮、「已评」回执与首次评分说明的色块共用，
 /// 保证说明里的色块与底下的按钮一眼对上。
 ///
-/// MD3 = M3E 色调按钮（重来 errorContainer、困难 neutral 容器、良好 primary 实心、
-/// 简单 tertiaryContainer）；Apple = 系统实色胶囊（良好 = 强调色底，其余 = 语义色
-/// 16% 底 + 语义色字，同 iOS `.bordered` 着色）。
+/// 良好 = 主色实心（两套设计系统同）；其余 = 语义色调的着色底 + 前景
+/// （[fushiTintedColors]：MD3 色调容器、Apple `.bordered` 着色）——重来 error、
+/// 困难 neutral、简单 tertiary。
 ({Color background, Color foreground}) srsRatingColors(
+  BuildContext context,
   SrsRatingTone tone,
-  ColorScheme cs, {
-  required bool apple,
-}) {
-  if (apple) {
-    final Color accent = switch (tone) {
-      SrsRatingTone.again => cs.error,
-      SrsRatingTone.hard => cs.onSurfaceVariant,
-      SrsRatingTone.good => cs.primary,
-      SrsRatingTone.easy => cs.tertiary,
-    };
-    return tone == SrsRatingTone.good
-        ? (background: cs.primary, foreground: cs.onPrimary)
-        : (background: accent.withValues(alpha: 0.16), foreground: accent);
-  }
+) {
+  final ColorScheme cs = Theme.of(context).colorScheme;
   return switch (tone) {
-    SrsRatingTone.again => (
-      background: cs.containerOf(FushiTone.error),
-      foreground: cs.onContainerOf(FushiTone.error),
-    ),
-    SrsRatingTone.hard => (
-      background: cs.containerOf(FushiTone.neutral),
-      foreground: cs.onContainerOf(FushiTone.neutral),
-    ),
+    SrsRatingTone.again => fushiTintedColors(context, FushiTone.error),
+    SrsRatingTone.hard => fushiTintedColors(context, FushiTone.neutral),
     SrsRatingTone.good => (background: cs.primary, foreground: cs.onPrimary),
-    SrsRatingTone.easy => (
-      background: cs.containerOf(FushiTone.tertiary),
-      foreground: cs.onContainerOf(FushiTone.tertiary),
-    ),
+    SrsRatingTone.easy => fushiTintedColors(context, FushiTone.tertiary),
   };
 }

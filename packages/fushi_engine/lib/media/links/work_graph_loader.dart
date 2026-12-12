@@ -101,7 +101,7 @@ Future<WorkGraph> loadWorkGraph(FushiDatabase db) async {
     if (members.isEmpty) continue;
     if (!isWorkSeriesCollection(
       collectionType: c.collectionType,
-      sourceFolderPath: c.sourceFolderPath,
+      sourceFolderPath: rootRegistry.tryResolveNullable(c.sourceFolderPath),
       origin: CollectionOrigin.parse(c.origin),
       organizeKey: c.organizeKey,
       hasVideo: hasVideo,

@@ -130,13 +130,14 @@ void main() {
         expect(libraryItem.rgTrackGain, isNull, reason: 'v149 行里不存响度');
         await appModel.prefsRepo.setMusicReplayGain(true);
         if (serverHasGain) {
-          await appModel.musicSession.engine.playQueue(<MusicPlayItem>[
-            libraryItem,
-          ]);
+          await appModel.musicHost.musicSession.engine.playQueue(
+            <MusicPlayItem>[libraryItem],
+          );
           MusicSignalPathSnapshot? snap;
           for (int i = 0; i < 40; i++) {
             await tester.pump(const Duration(milliseconds: 250));
-            snap = await appModel.musicSession.engine.readSignalPath();
+            snap = await appModel.musicHost.musicSession.engine
+                .readSignalPath();
             if (snap != null && snap.volumeGainDb.abs() > 1e-6) break;
           }
           debugPrint(
@@ -148,7 +149,7 @@ void main() {
             closeTo(track.loudness!.trackGainDb!, 0.01),
             reason: '后端补查到服务器响度后按曲目增益施加',
           );
-          await appModel.musicSession.engine.stop();
+          await appModel.musicHost.musicSession.engine.stop();
         }
 
         // ── 2. 生成字幕入口（服务器专辑页按钮 + 曲目菜单项）──
@@ -224,7 +225,7 @@ void main() {
         final AppVideoSubtitleTarget target =
             await MusicSubtitleTargets(
               database: db,
-              lyrics: appModel.musicLyrics,
+              lyrics: appModel.musicHost.musicLyrics,
             ).forRemoteTracks(
               tracks: <MusicRemoteAsrTrack>[
                 (item: item, audio: got.audio, staged: got.staged),

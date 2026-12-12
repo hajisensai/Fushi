@@ -10,6 +10,7 @@ import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart';
 import 'package:fushi/src/media/video/web_video_hosting_default.dart';
 import 'package:fushi/src/media/video/web_video_subtitle_generation.dart';
+import '../../helpers/web_video_controller_source.dart';
 
 void main() {
   // BUG-5419（反馈 lXyoHX1wtr）：Windows 上 YouTube 默认走网页档的可捕获档（原来是内置网页播放器
@@ -38,9 +39,7 @@ void main() {
     // 拍板 cbKi3PN0G7-r2（PR #4400）：网页视频两档都在原生播放器页里播，内置网页播放器页只当
     // 制卡重放宿主。生成字幕入口跟着搬到原生播放器页的网页档，两档都给。
     test('原生播放器页网页档的生成字幕入口不看宿主档（制卡优先 / 画质优先都给）', () {
-      final String webSource = File(
-        'lib/src/pages/implementations/video_fushi/web_source.part.dart',
-      ).readAsStringSync();
+      final String webSource = readWebVideoControllerSource();
       final int at = webSource.indexOf('bool get _canRunWebSubtitlePipeline');
       expect(at, greaterThan(-1));
       final String gate = webSource.substring(at, webSource.indexOf(');', at));
@@ -50,12 +49,29 @@ void main() {
       final String subtitle = File(
         'lib/src/pages/implementations/video_fushi/subtitle.part.dart',
       ).readAsStringSync();
-      expect(subtitle, contains('_canRunWebSubtitlePipeline;'));
+      expect(subtitle, contains('_driver.canRunPageSubtitlePipeline;'));
+      // 面板入口多带 autoFetchAudio（在线流 / 网页档「打开就生成字幕」）；换行位置由
+      // dart format 决定，归一化空白后再比。
       expect(
-        subtitle,
-        contains('if (_webMode) return _webSubtitleStudioPanel(controller);'),
+        subtitle.replaceAll(RegExp(r'\s+'), ' '),
+        contains(
+          'return _driver.subtitleStudioPanel( controller, inApp: inApp, '
+          'autoFetchAudio: autoFetchAudio, );',
+        ),
       );
-      expect(subtitle, contains('await _openWebSubtitlePipeline(controller);'));
+      expect(subtitle, contains('await _driver.openSubtitlePipeline('));
+      // 网页档 driver 的这两项落到网页档自己的面板 / 管线。
+      expect(
+        webSource.replaceAll(RegExp(r'\s+'), ' '),
+        contains(
+          '}) async => _webSubtitleStudioPanel(controller, '
+          'autoFetchAudio: autoFetchAudio);',
+        ),
+      );
+      expect(
+        webSource,
+        contains('}) => _openWebSubtitlePipeline(controller);'),
+      );
     });
 
     test('制卡重放宿主页不给生成字幕入口，只读回书上登记的生成字幕', () {

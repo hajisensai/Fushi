@@ -40,7 +40,8 @@ void main() {
       ..wireDatabaseForTesting(db);
   });
   tearDown(() async {
-    prefs.dispose();
+    // 偏好仓库由 AppModel 持有（wireLocalAudioForTesting 交给它），AppModel 又由 ProviderScope 的
+    // appProvider 覆写持有：卸载时一并销毁，这里不再重复 dispose。
     await db.close();
   });
 
@@ -54,7 +55,6 @@ void main() {
             builder: (BuildContext context, WidgetRef ref, _) {
               settingsContext = SettingsContext(
                 context: context,
-                appModel: appModel,
                 ref: ref,
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},

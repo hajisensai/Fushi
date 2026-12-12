@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,7 +24,6 @@ import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart
 import 'package:fushi/src/pages/implementations/discovery_header.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
@@ -57,6 +57,7 @@ import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'discovery/apple/apple_media_discovery.part.dart';
 
 /// 统一发现页：书（小说/有声书）与 galgame 共用的多源在线资源发现视图。
@@ -66,7 +67,7 @@ part 'discovery/apple/apple_media_discovery.part.dart';
 /// 发任何请求，正文列出候选来源让用户先选一个（聚合浏览没有语义，硬做只会
 /// 退化成某个恰好支持浏览的源的根目录，见 BUG-1711）。下载分流按条目 payloadKind：
 /// torrent → `pushGenericMagnet`（既有 torrent 后端 + 自动入库），
-/// http 直链 → `AppModel.discoveryDownloadQueue`（下载完自动入库）。
+/// http 直链 → `DiscoveryHost.discoveryDownloadQueue`（下载完自动入库）。
 /// 单源失败亮徽标不拖垮整页（`DiscoveryAggregateResult` 部分成功语义）。
 ///
 /// 交互口径与视频发现页一致（`docs/specs/2026-09-27-browse-module.md` 阶段 3，
@@ -171,7 +172,8 @@ enum _GameTypeFilter {
   }
 }
 
-class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
+class _MediaDiscoveryPageState extends State<MediaDiscoveryPage>
+    with StateResourceScope<MediaDiscoveryPage> {
   /// Apple macOS 档「来源」货架是否展开成网格（「查看全部」）。
   bool _appleSourcesExpanded = false;
 
@@ -183,22 +185,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   final TextEditingController _queryCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
-  /// 首帧后解析到的全局模型；无 ProviderScope（纯布局测试）时保持 null，
-  /// 页面停留在提示态。
-  AppModel? _appModel;
-
-  AppModel? _resolveAppModel() {
-    if (_appModel != null) return _appModel;
-    try {
-      _appModel = ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(appProvider);
-    } on StateError {
-      return null;
-    }
-    return _appModel;
-  }
+  /// 全局模型。本页只在初始化完成后的界面里出现，宿主必有 ProviderScope（测试同样
+  /// 挂 ProviderScope 并注入偏好），取不到就抛，不退回默认值。
+  late final AppModel _appModel = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(appProvider);
 
   /// 目录下钻栈（(源内路径, 显示名)）；只在单源模式下非空。
   final List<(String, String)> _pathStack = <(String, String)>[];
@@ -252,20 +244,15 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 点开**不改偏好**：用户是想看一眼这次被藏了什么，不是想永久关掉过滤。
   bool _revealHidden = false;
 
-  /// 偏好未就绪（无 ProviderScope 的纯布局测试 / 早一帧打开）时用默认值，
-  /// 且不写盘。三个偏好的默认值只在 [PreferencesRepository] 一处定义。
-  PreferencesRepository? get _prefs {
-    final AppModel? appModel = _appModel;
-    if (appModel == null || !appModel.isPreferencesReady) return null;
-    return appModel.prefsRepo;
-  }
+  /// 三个偏好的默认值只在 [PreferencesRepository] 一处定义；没装载就读抛。
+  PreferencesRepository get _prefs => _appModel.prefsRepo;
 
-  bool get _hideZeroSeeders => _prefs?.discoveryHideZeroSeeders ?? true;
+  bool get _hideZeroSeeders => _prefs.discoveryHideZeroSeeders;
 
-  bool get _hideSuspectedManga => _prefs?.discoveryHideSuspectedManga ?? true;
+  bool get _hideSuspectedManga => _prefs.discoveryHideSuspectedManga;
 
   NyaaQualityFilter get _nyaaQualityFilter =>
-      NyaaQualityFilter.fromIndex(_prefs?.discoveryNyaaQualityFilter ?? 0);
+      NyaaQualityFilter.fromIndex(_prefs.discoveryNyaaQualityFilter);
 
   /// 当前结果里有没有种子类条目（带做种数）。做种相关的 chip / 灰显只对它们
   /// 有意义，OPDS / 直链源不该凭空多一排控件。
@@ -283,8 +270,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 当前会打到 Nyaa 的来源集合里有没有 Nyaa 源：过滤三态是 nyaa 的服务端参数
   /// （`f`），只在它真会生效时露出。
   bool get _nyaaFilterAvailable {
-    final MediaDiscoveryService? service = _appModel?.mediaDiscoveryService;
-    if (service == null) return false;
+    final MediaDiscoveryService service =
+        _appModel.discoveryHost.mediaDiscoveryService;
     if (_sourceId != kDiscoveryAllSourcesId) {
       return service.sourceById(_sourceId) is NyaaDiscoverySource;
     }
@@ -405,24 +392,19 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   void _setHideZeroSeeders(bool value) {
-    final PreferencesRepository? prefs = _prefs;
-    if (prefs == null) return;
-    unawaited(prefs.setDiscoveryHideZeroSeeders(value));
+    unawaited(_prefs.setDiscoveryHideZeroSeeders(value));
     setState(() => _revealHidden = false);
   }
 
   void _setHideSuspectedManga(bool value) {
-    final PreferencesRepository? prefs = _prefs;
-    if (prefs == null) return;
-    unawaited(prefs.setDiscoveryHideSuspectedManga(value));
+    unawaited(_prefs.setDiscoveryHideSuspectedManga(value));
     setState(() => _revealHidden = false);
   }
 
   /// 过滤三态是服务端参数：写穿偏好后必须重新请求（源在每次请求时读偏好）。
   void _setNyaaQualityFilter(NyaaQualityFilter value) {
-    final PreferencesRepository? prefs = _prefs;
-    if (prefs == null || value == _nyaaQualityFilter) return;
-    unawaited(prefs.setDiscoveryNyaaQualityFilter(value.index));
+    if (value == _nyaaQualityFilter) return;
+    unawaited(_prefs.setDiscoveryNyaaQualityFilter(value.index));
     setState(() {});
     unawaited(_load());
   }
@@ -469,7 +451,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   void initState() {
     super.initState();
     _sourceId = widget.initialSourceId ?? kDiscoveryAllSourcesId;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (mounted) unawaited(_load());
     });
   }
@@ -489,7 +471,9 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     if (_pathStack.isNotEmpty) return _DiscoveryIdle.none;
     if (_query.isNotEmpty) return _DiscoveryIdle.none;
     if (_sourceId == kDiscoveryAllSourcesId) return _DiscoveryIdle.pickSource;
-    final MediaDiscoverySource? source = appModel.mediaDiscoveryService
+    final MediaDiscoverySource? source = appModel
+        .discoveryHost
+        .mediaDiscoveryService
         .sourceById(_sourceId);
     if (source != null && !source.capabilities.supportsBrowse) {
       return _DiscoveryIdle.queryRequired;
@@ -498,8 +482,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   Future<void> _load({bool append = false}) async {
-    final AppModel? appModel = _resolveAppModel();
-    if (appModel == null) return;
+    final AppModel appModel = _appModel;
     // 「空查询 = 目录浏览」是错的：聚合模式没有浏览语义（真发出去会被服务层
     // 挡下），只支持搜索的单源也只会换回一块 unsupported 牌坊。这两态一个请求
     // 都不发，正文改成引导态。
@@ -552,12 +535,13 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
           ? List<DiscoveryEntry>.of(_entries)
           : const <DiscoveryEntry>[];
       final DiscoveryAggregateResult result = await appModel
+          .discoveryHost
           .mediaDiscoveryService
           .load(
             request,
             sourceId: _sourceId == kDiscoveryAllSourcesId ? null : _sourceId,
             disabledSourceIds: _sourceId == kDiscoveryAllSourcesId
-                ? appModel.discoveryDisabledSourceIds
+                ? appModel.discoveryHost.discoveryDisabledSourceIds
                 : const <String>{},
             // 渐进交付：快源先上屏，不等慢源（模式与漫画全源搜索一致）。
             onUpdate: append
@@ -597,7 +581,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
           _firstBatchAt ??= DateTime.now();
         }
       });
-    } catch (e) {
+    } on Exception catch (e) {
       if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
@@ -687,8 +671,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   Future<void> _download(DiscoveryResourceItem item) async {
-    final AppModel? appModel = _resolveAppModel();
-    if (appModel == null || !item.isDownloadable) return;
+    final AppModel appModel = _appModel;
+    if (!item.isDownloadable) return;
     // 「解析中」只对 torrent 有意义（要先向来源取种子）；直链直接入队。
     final bool torrent = item.payloadKind == DiscoveryPayloadKind.torrent;
     final String resolvingKey = '${item.sourceId}\u0000${item.id}';
@@ -765,9 +749,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 「顶栏清单」）。后三项是持久化偏好，各自只在对当前结果有意义时出现；被它们
   /// 藏掉的条数在结果尾的「已隐藏 n 条」行可见。
   Widget _buildMoreMenu() {
-    final AppModel? appModel = _appModel;
-    final bool canRefresh =
-        appModel != null && _idleMode(appModel) == _DiscoveryIdle.none;
+    final bool canRefresh = _idleMode(_appModel) == _DiscoveryIdle.none;
     final bool seederItem = _hasSeederEntries;
     final bool mangaItem =
         _kind == DiscoveryMediaKind.novel && _hasContentHints;
@@ -830,9 +812,10 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 内容第一行：来源下拉 + 搜索框（随内容滚走，顶栏只留动作）；下面一行是
   /// 媒体域 chip（搜索前常驻）与游戏汉化筛选。
   Widget _buildControls(BuildContext context, {required bool actionsInShell}) {
-    final List<MediaDiscoverySource> sources =
-        _appModel?.mediaDiscoveryService.sourcesFor(_kind) ??
-        const <MediaDiscoverySource>[];
+    final List<MediaDiscoverySource> sources = _appModel
+        .discoveryHost
+        .mediaDiscoveryService
+        .sourcesFor(_kind);
     return DiscoveryHeaderControls(
       sources: <DiscoverySourceOption>[
         for (final MediaDiscoverySource source in sources)
@@ -851,8 +834,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
       },
       trailing: actionsInShell ? const <Widget>[] : _buildActions(),
       leading: _buildHeaderLeading(),
-      // Apple：第三层筛选是搜索框右边的 pull-down（M3E 不读）。
-      appleFilters: isGlassDesign(context) ? _appleFilters() : const <Widget>[],
+      // Apple：第三层筛选是搜索框右边的 pull-down（M3E 页头不读这一槽）。
+      appleFilters: _appleFilters(),
     );
   }
 
@@ -860,9 +843,8 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   /// 或在某源的目录里）时出现；BUG-1910 现状——结果里有带分类的条目才出，
   /// 但选了非「全部」后一直保留（筛到 0 条也不把自己藏掉）。
   bool get _gameTypeFilterVisible {
-    final AppModel? appModel = _appModel;
-    if (_kind != DiscoveryMediaKind.game || appModel == null) return false;
-    if (_idleMode(appModel) != _DiscoveryIdle.none) return false;
+    if (_kind != DiscoveryMediaKind.game) return false;
+    if (_idleMode(_appModel) != _DiscoveryIdle.none) return false;
     return _gameTypeFilterAvailable || _gameTypeFilter != _GameTypeFilter.all;
   }
 
@@ -943,29 +925,39 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
 
   /// 资源文件名（装盒取字号、完整换行）+ trusted 绿 / remake 红徽标。
   Widget _buildResourceTitle(BuildContext context, DiscoveryResourceItem item) {
-    if (isGlassDesign(context)) return _buildAppleResourceTitle(item);
-    final Widget title = DiscoveryFitFileName(text: item.title);
-    if (!item.trusted && !item.remake) return title;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Expanded(child: title),
-        if (item.remake)
-          FushiTag(
-            key: const ValueKey<String>('discovery_badge_remake'),
-            text: t.discovery_badge_remake,
-            // 与「可信」同一中性徽标底，语义只在错误色文字上。
-            backgroundColor: fushiNeutralTagColors(context).background,
-            foregroundColor: fushiStatusColor(context, FushiStatusTone.error),
-          )
-        else
-          FushiTag(
-            key: const ValueKey<String>('discovery_badge_trusted'),
-            text: t.discovery_badge_trusted,
-            backgroundColor: fushiNeutralTagColors(context).background,
-            foregroundColor: fushiStatusColor(context, FushiStatusTone.success),
-          ),
-      ],
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleResourceTitle(item),
+      material: (BuildContext context) {
+        final Widget title = DiscoveryFitFileName(text: item.title);
+        if (!item.trusted && !item.remake) return title;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(child: title),
+            if (item.remake)
+              FushiTag(
+                key: const ValueKey<String>('discovery_badge_remake'),
+                text: t.discovery_badge_remake,
+                // 与「可信」同一中性徽标底，语义只在错误色文字上。
+                backgroundColor: fushiNeutralTagColors(context).background,
+                foregroundColor: fushiStatusColor(
+                  context,
+                  FushiStatusTone.error,
+                ),
+              )
+            else
+              FushiTag(
+                key: const ValueKey<String>('discovery_badge_trusted'),
+                text: t.discovery_badge_trusted,
+                backgroundColor: fushiNeutralTagColors(context).background,
+                foregroundColor: fushiStatusColor(
+                  context,
+                  FushiStatusTone.success,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -1095,14 +1087,10 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   ) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ThemeData theme = Theme.of(context);
-    final bool apple = isGlassDesign(context);
-    final Color? foreground = apple
-        ? null
-        : theme.colorScheme.onSecondaryContainer;
+    final _PickBannerStyle bannerStyle = _PickBannerStyle.of(context);
+    final Color? foreground = bannerStyle.foreground;
     // 副文字实色（DI16：不再叠透明度）。
-    final Color secondary = apple
-        ? appleColorsOf(context).secondaryLabel
-        : theme.colorScheme.onSecondaryContainer;
+    final Color secondary = bannerStyle.secondary;
     final int browsable = sources
         .where((MediaDiscoverySource s) => s.capabilities.supportsBrowse)
         .length;
@@ -1116,7 +1104,7 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     final MediaDiscoverySource? first = firstBrowsable;
     return FushiCard(
       key: const ValueKey<String>('discovery_pick_banner'),
-      color: apple ? null : theme.colorScheme.secondaryContainer,
+      color: bannerStyle.fill,
       borderRadius: discoveryHeroRadius(context),
       padding: EdgeInsetsDirectional.fromSTEB(
         tokens.spacing.card,
@@ -1197,13 +1185,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   Widget _buildBody(BuildContext context, {required bool actionsInShell}) {
-    final AppModel? appModel = _appModel;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final _DiscoveryIdle? idle = appModel == null ? null : _idleMode(appModel);
-    final MediaDiscoveryService? service = appModel?.mediaDiscoveryService;
-    final Widget? header = service == null
-        ? null
-        : _buildSourceHeader(context, service);
+    final _DiscoveryIdle idle = _idleMode(_appModel);
+    final Widget? header = _buildSourceHeader(
+      context,
+      _appModel.discoveryHost.mediaDiscoveryService,
+    );
     // 整页一个滚动视图：搜索行是内容第一行（随内容滚走），下面是单源页头 /
     // 面包屑，再下面是当前状态（引导 / 结果 / 占位）。三段的 sliver 槽位恒定，
     // 搜索框不会因为状态切换被重挂（输入中丢焦点）。
@@ -1255,22 +1242,14 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
   }
 
   /// 当前状态的 sliver：引导 / 只能搜索提示 / 失败 / 加载 / 空 / 结果。
-  List<Widget> _buildStateSlivers(BuildContext context, _DiscoveryIdle? idle) {
+  List<Widget> _buildStateSlivers(BuildContext context, _DiscoveryIdle idle) {
     Widget fill(Widget child) =>
         SliverFillRemaining(hasScrollBody: false, child: child);
-    final AppModel? appModel = _appModel;
-    if (appModel == null || idle == null) {
-      return <Widget>[
-        fill(
-          FushiPlaceholderMessage(
-            icon: FushiIcons.search,
-            message: t.discovery_enter_query_hint,
-          ),
-        ),
-      ];
-    }
-    final MediaDiscoveryService service = appModel.mediaDiscoveryService;
-    final DiscoveryDownloadQueue queue = appModel.discoveryDownloadQueue;
+    final AppModel appModel = _appModel;
+    final MediaDiscoveryService service =
+        appModel.discoveryHost.mediaDiscoveryService;
+    final DiscoveryDownloadQueue queue =
+        appModel.discoveryHost.discoveryDownloadQueue;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 
     switch (idle) {
@@ -1279,9 +1258,12 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
           SliverSafeArea(
             top: false,
             sliver: SliverToBoxAdapter(
-              child: isGlassDesign(context)
-                  ? _buildAppleSourcePicker(context, service)
-                  : _buildSourcePicker(context, service),
+              child: FushiSkinSwitch(
+                apple: (BuildContext context) =>
+                    _buildAppleSourcePicker(context, service),
+                material: (BuildContext context) =>
+                    _buildSourcePicker(context, service),
+              ),
             ),
           ),
         ];
@@ -1369,46 +1351,45 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
             displayNameFor: (String id) => _sourceDisplayName(service, id),
           ),
         ),
-      if (title != null && isGlassDesign(context))
-        // Apple：结果头 = 货架头字阶（标题 + 「n 个来源 · m 条」副行）。
+      if (title != null)
+        // Apple：结果头 = 货架头字阶（标题 + 「n 个来源 · m 条」副行）；M3E：小节标题 + 行尾计数。
         SliverToBoxAdapter(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              appleDiscoveryPageInset(context),
-              16,
-              appleDiscoveryPageInset(context),
-              4,
-            ),
-            child: AppleDiscoveryShelfHeader(
-              title: title,
-              subtitle: t.discovery_results_summary(
-                sources: sourceCount,
-                n: visible.entries.length,
+          child: FushiSkinSwitch(
+            apple: (BuildContext context) => Padding(
+              padding: EdgeInsets.fromLTRB(
+                appleDiscoveryPageInset(context),
+                16,
+                appleDiscoveryPageInset(context),
+                4,
+              ),
+              child: AppleDiscoveryShelfHeader(
+                title: title,
+                subtitle: t.discovery_results_summary(
+                  sources: sourceCount,
+                  n: visible.entries.length,
+                ),
               ),
             ),
-          ),
-        )
-      else if (title != null)
-        SliverToBoxAdapter(
-          child: FushiSectionTitle(
-            title,
-            shrinkTrailing: true,
-            trailing: Text(
-              t.discovery_results_summary(
-                sources: sourceCount,
-                n: visible.entries.length,
+            material: (BuildContext context) => FushiSectionTitle(
+              title,
+              shrinkTrailing: true,
+              trailing: Text(
+                t.discovery_results_summary(
+                  sources: sourceCount,
+                  n: visible.entries.length,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tokens.type.metadata.copyWith(
+                  color: tokens.surfaces.onVariant,
+                ),
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: tokens.type.metadata.copyWith(
-                color: tokens.surfaces.onVariant,
+              padding: EdgeInsets.fromLTRB(
+                tokens.spacing.page,
+                tokens.spacing.card,
+                tokens.spacing.page,
+                tokens.spacing.gap,
               ),
-            ),
-            padding: EdgeInsets.fromLTRB(
-              tokens.spacing.page,
-              tokens.spacing.card,
-              tokens.spacing.page,
-              tokens.spacing.gap,
             ),
           ),
         ),
@@ -1565,25 +1546,31 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     DiscoveryFolder entry,
     MediaDiscoveryService service,
   ) {
-    if (isGlassDesign(context)) return _buildAppleFolderLeading(entry, service);
-    return DiscoverySourceColorsBuilder(
-      sourceId: entry.sourceId,
-      name: _sourceDisplayName(service, entry.sourceId),
-      builder: (BuildContext context, FushiCoverBlockColors colors) =>
-          SizedBox.square(
-            dimension: kDiscoverySourceGlyphSize,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.container,
-                borderRadius: BorderRadius.circular(FushiRadii.controlValue),
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleFolderLeading(entry, service),
+      material: (BuildContext context) {
+        return DiscoverySourceColorsBuilder(
+          sourceId: entry.sourceId,
+          name: _sourceDisplayName(service, entry.sourceId),
+          builder: (BuildContext context, FushiCoverBlockColors colors) =>
+              SizedBox.square(
+                dimension: kDiscoverySourceGlyphSize,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.container,
+                    borderRadius: BorderRadius.circular(
+                      FushiRadii.controlValue,
+                    ),
+                  ),
+                  child: FushiIcon(
+                    FushiIcons.folder,
+                    size: 22,
+                    color: colors.onContainer,
+                  ),
+                ),
               ),
-              child: FushiIcon(
-                FushiIcons.folder,
-                size: 22,
-                color: colors.onContainer,
-              ),
-            ),
-          ),
+        );
+      },
     );
   }
 
@@ -1593,33 +1580,39 @@ class _MediaDiscoveryPageState extends State<MediaDiscoveryPage> {
     DiscoveryResourceItem item,
     MediaDiscoveryService service,
   ) {
-    if (isGlassDesign(context)) return _buildAppleResourceMeta(item, service);
-    final ({Color background, Color foreground}) tag = fushiNeutralTagColors(
-      context,
-    );
-    final DiscoveryGameLocalization? localization = item.gameLocalization;
-    final List<Widget> chips = <Widget>[
-      if (localization != null)
-        FushiTag(
-          key: ValueKey<String>('discovery_item_localization_${item.id}'),
-          text: _localizationLabel(localization),
-          backgroundColor: tag.background,
-          foregroundColor: tag.foreground,
-        ),
-      if (item.contentHint == DiscoveryContentHint.manga)
-        FushiTag(
-          text: t.discovery_content_hint_manga,
-          backgroundColor: tag.background,
-          foregroundColor: fushiStatusColor(context, FushiStatusTone.warning),
-        ),
-    ];
-    final Widget line = Text(_subtitleFor(item, service));
-    if (chips.isEmpty) return line;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[...chips, line],
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => _buildAppleResourceMeta(item, service),
+      material: (BuildContext context) {
+        final ({Color background, Color foreground}) tag =
+            fushiNeutralTagColors(context);
+        final DiscoveryGameLocalization? localization = item.gameLocalization;
+        final List<Widget> chips = <Widget>[
+          if (localization != null)
+            FushiTag(
+              key: ValueKey<String>('discovery_item_localization_${item.id}'),
+              text: _localizationLabel(localization),
+              backgroundColor: tag.background,
+              foregroundColor: tag.foreground,
+            ),
+          if (item.contentHint == DiscoveryContentHint.manga)
+            FushiTag(
+              text: t.discovery_content_hint_manga,
+              backgroundColor: tag.background,
+              foregroundColor: fushiStatusColor(
+                context,
+                FushiStatusTone.warning,
+              ),
+            ),
+        ];
+        final Widget line = Text(_subtitleFor(item, service));
+        if (chips.isEmpty) return line;
+        return Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[...chips, line],
+        );
+      },
     );
   }
 
@@ -1876,9 +1869,7 @@ class DiscoverySizeFigure extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color accent = isGlassDesign(context)
-        ? appleColorsOf(context).accent
-        : Theme.of(context).colorScheme.primary;
+    final Color accent = FushiRoleColors.of(context).accent;
     final FushiTypography type = context.fushiType;
     final int split = text.lastIndexOf(' ');
     final String value = split < 0 ? text : text.substring(0, split);
@@ -1920,3 +1911,39 @@ AppCachedHttpImage discoveryCoverImage(
   url,
   headers: headers == null || headers.isEmpty ? null : headers,
 );
+
+/// 「挑一个源」横幅的样式契约。M3E：secondaryContainer 实底 + onSecondaryContainer
+/// 字；Apple：卡片默认底、正文默认色、副文字 secondaryLabel。
+@immutable
+class _PickBannerStyle implements FushiSkinStyle {
+  const _PickBannerStyle({
+    required this.fill,
+    required this.foreground,
+    required this.secondary,
+  });
+
+  factory _PickBannerStyle.of(BuildContext context) =>
+      fushiStyleBySkin<_PickBannerStyle>(
+        context,
+        material: () {
+          final ColorScheme scheme = Theme.of(context).colorScheme;
+          return _PickBannerStyle(
+            fill: scheme.secondaryContainer,
+            foreground: scheme.onSecondaryContainer,
+            secondary: scheme.onSecondaryContainer,
+          );
+        },
+        apple: () => _PickBannerStyle(
+          fill: null,
+          foreground: null,
+          secondary: appleColorsOf(context).secondaryLabel,
+        ),
+      );
+
+  /// 卡片底；null = 卡片默认底。
+  final Color? fill;
+
+  /// 标题 / 图标色；null = 默认正文色。
+  final Color? foreground;
+  final Color secondary;
+}

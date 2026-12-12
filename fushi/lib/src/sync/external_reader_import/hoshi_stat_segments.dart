@@ -31,6 +31,7 @@ class ExternalReaderSegmentTarget {
     required this.format,
     required this.profileId,
     required this.profileName,
+    required this.calendar,
   });
 
   /// Fushi 的 bookKey（`sanitizeTtuFilename(title)`）。
@@ -46,6 +47,9 @@ class ExternalReaderSegmentTarget {
   /// 进 uid 种子：同一份备份导进两个 Profile 时两边各有一份，而不是主键相撞、
   /// 第二个 Profile 什么都拿不到。
   final String profileName;
+
+  /// [profileId] 那份配置的统计历法：会话段的 dateKey 与日记录的兜底锚点都按它的日界。
+  final StatCalendar calendar;
 }
 
 /// 一段落在单个本地整点小时之内的阅读片。
@@ -151,7 +155,7 @@ List<int> _distribute({required int total, required List<int> weights}) {
 String externalReaderSegmentUid(String seed) =>
     sha256.convert(utf8.encode(seed)).toString().substring(0, 32);
 
-/// iOS 会话 → 段。会话一律按 Fushi 的日界（`statDateKeyOf`）重新定 dateKey：
+/// iOS 会话 → 段。会话一律按目标配置的日界（[ExternalReaderSegmentTarget.calendar]）重新定 dateKey：
 /// 会话带的是真实起止时刻，与 Fushi 自己写的段同一口径。
 List<StudySegmentsCompanion> studySegmentsForSession(
   ExternalReaderSession session,
@@ -183,7 +187,7 @@ List<StudySegmentsCompanion> studySegmentsForSession(
           '$_kUidSeedPrefix|${target.profileName}|session|${session.id}|$i',
         ),
         piece: pieces[i],
-        dateKey: FushiDatabase.statDateKeyOf(
+        dateKey: target.calendar.dateKeyOf(
           DateTime.fromMillisecondsSinceEpoch(pieces[i].startAt),
         ),
         updatedAt: updatedAt,
@@ -197,11 +201,12 @@ List<StudySegmentsCompanion> studySegmentsForSession(
 /// 先信 `lastStatisticModified`（= 当天最后一次写统计的时刻，通常就是那天最后
 /// 一次合书）：`end = min(它, now)`、`start = end − 时长`，只要整段落在
 /// `[D 00:00, D+2 00:00]` 内就用（容纳 Hoshi 最多 24 小时的日界偏移）。否则退到
-/// 当天 Fushi 日界整点起排（`statDayResetHour`）。
+/// 当天目标配置的日界整点起排（[StatCalendar.dayResetHour]）。
 ({int startAt, int endAt}) anchorDailyRecord(
   TtuStatistics record, {
   required int durationMs,
   required int nowMs,
+  required StatCalendar calendar,
 }) {
   final List<String> parts = record.dateKey.split('-');
   final int year = int.parse(parts[0]);
@@ -222,7 +227,7 @@ List<StudySegmentsCompanion> studySegmentsForSession(
     year,
     month,
     day,
-    FushiDatabase.statDayResetHour,
+    calendar.dayResetHour,
   ).millisecondsSinceEpoch;
   int end = start + durationMs;
   if (end > nowMs) {
@@ -257,6 +262,7 @@ List<StudySegmentsCompanion> studySegmentsForDailyRecord(
     record,
     durationMs: durationMs,
     nowMs: nowMs,
+    calendar: target.calendar,
   );
   final int updatedAt = record.lastStatisticModified > 0
       ? record.lastStatisticModified

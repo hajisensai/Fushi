@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 失败页的标题 / 正文 / 图标（按 [WebBrowserLoadError.kind] 取本地化文案）。
 typedef WebBrowserErrorCopy = ({String title, String body, IconData icon});
@@ -146,7 +147,7 @@ class _WebBrowserErrorViewState extends State<WebBrowserErrorView> {
                     child: _detailsShown
                         ? ConstrainedBox(
                             constraints: const BoxConstraints(maxWidth: 420),
-                            child: SelectableText(
+                            child: FushiSelectableText(
                               raw,
                               key: const ValueKey<String>(
                                 'web-browser-error-raw',

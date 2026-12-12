@@ -83,6 +83,7 @@ function loadContent(opts = {}) {
       },
     },
   };
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   const ctx = vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(ADAPTERS, 'utf8'), ctx, { filename: 'subtitle-adapters.js' });
   vm.runInContext(fs.readFileSync(DICT_MEDIA, 'utf8'), ctx, { filename: 'vendor/dict-media.js' });
@@ -152,6 +153,8 @@ test('入队：合成句 + 并集录制窗；cueStartV/cueEndV/mineAtV 仍指当
   assert.strictEqual(item.cueStartV, 4000, '静态帧「字幕开头」档仍定位当前句句首');
   assert.strictEqual(item.cueEndV, 5000, '{clip-timestamp} 仍是当前句字幕窗');
   assert.strictEqual(item.mineAtV, 4200, '制卡那一刻仍落在当前句内');
+  // 拍板台 design-di6Ket2Np7-web-queue：主字幕原文取制卡句时间窗（多句合一 = 合成句）。
+  assert.strictEqual(item.primarySubtitle, item.sentence, '主字幕原文 = 合成句');
   // 一次性草稿：入队即归零，下一张卡回到单句。
   assert.strictEqual(h.windowObj.fushiSentenceContextPreview({}).total, 0);
   const again = h.windowObj.fushiMineContext();
@@ -165,6 +168,7 @@ test('未选上下文时入队与旧行为逐字节一致（单句、当前句�
   await h.windowObj.fushiEnqueue({ expression: '当前' }, '');
   const item = lastQueuedItem(h);
   assert.strictEqual(item.sentence, '第三句 当前');
+  assert.strictEqual(item.primarySubtitle, '第三句 当前', '主字幕原文 = 当前字幕行');
   assert.strictEqual(item.startV, 3800);
   assert.strictEqual(item.endV, 5200);
 });

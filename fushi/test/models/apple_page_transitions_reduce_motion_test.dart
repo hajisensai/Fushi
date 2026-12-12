@@ -11,7 +11,7 @@
 // 对照，证明断言不是恒绿。
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:material_ui/material_ui.dart';
 
 const String _kFirst = '第一页';

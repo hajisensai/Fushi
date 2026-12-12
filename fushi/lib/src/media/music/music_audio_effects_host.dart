@@ -5,7 +5,7 @@ import 'package:fushi/src/media/music/music_audio_effects.dart';
 ///
 /// 界面只依赖这个窄接口、不 import `AppModel`：音效页被设置 schema / 播放页 / 控制通道
 /// 引用，若它再 import `AppModel`，就会把自己拖进 `lib/` 的最大 import 环
-/// （`import_cycle_guard_test`）。生产实现是 `AppModel`。
+/// （`import_cycle_guard_test`）。生产实现是音乐域 `MusicHost`（`AppModel.musicHost`）。
 abstract interface class MusicAudioEffectsHost {
   /// 音效偏好被改（任何入口：本界面、控制通道、另一个界面）时通知。
   Listenable get musicAudioEffectsChanges;

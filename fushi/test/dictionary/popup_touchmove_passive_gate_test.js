@@ -19,7 +19,7 @@ const { loadPopup } = require('../pages/_popup_dom_host.js');
 
 function load(preset) {
   const listeners = [];
-  const sandbox = loadPopup((sb) => {
+  const sandbox = loadPopup({ beforeRun: (sb) => {
     sb.document.addEventListener = (type, fn, opts) => {
       listeners.push({ type, fn, passive: !!(opts && opts.passive) });
     };
@@ -28,7 +28,7 @@ function load(preset) {
       if (i >= 0) listeners.splice(i, 1);
     };
     if (preset) preset(sb);
-  });
+  } });
   const of = (type) => listeners.filter((l) => l.type === type);
   return { window: sandbox.window, of };
 }

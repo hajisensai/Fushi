@@ -9,7 +9,7 @@
 //     term entries (S5 only renders; S4 puts the data here).
 //   - `withKanjiResults` attaches kanji to a built term result while preserving
 //     the term `entries`, `popupJson`, `bestLength` and `scrollPosition`.
-//   - `AppModel.isSingleKanji` gates the engine query to a single CJK ideograph
+//   - `isSingleKanji` gates the engine query to a single CJK ideograph
 //     (counting by runes so astral-plane kanji are one character), so multi-char
 //     terms and kana/latin singletons never trigger a kanji lookup.
 //
@@ -17,7 +17,6 @@
 // S3 kanji exports (the current dev .dll/.so predate them) and is left to a
 // real-device pass — these tests intentionally do NOT fake a real kanji query.
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 void main() {
@@ -59,6 +58,32 @@ void main() {
       expect(r.stats, isEmpty);
       expect(r.dictName, '');
     });
+
+    test(
+      'fromMap throws FormatException (not TypeError) on a mistyped field',
+      () {
+        for (final Map<String, dynamic> bad in <Map<String, dynamic>>[
+          <String, dynamic>{'character': 1},
+          <String, dynamic>{'strokes': 'x'},
+          <String, dynamic>{'meanings': 'a'},
+          <String, dynamic>{
+            'meanings': <Object?>[1],
+          },
+          <String, dynamic>{'stats': 'jlpt'},
+          <String, dynamic>{
+            'stats': <String, Object?>{
+              'jlpt': <int>[4],
+            },
+          },
+        ]) {
+          expect(
+            () => FushiKanjiResult.fromMap(bad),
+            throwsFormatException,
+            reason: '$bad',
+          );
+        }
+      },
+    );
   });
 
   group('DictionarySearchResult carries kanjiResults', () {
@@ -125,7 +150,7 @@ void main() {
         bestLength: 1,
         scrollPosition: 7,
       );
-      termOnly.popupJson = '[{"term":"日"}]';
+      final String popupBefore = termOnly.document.toPopupJson();
 
       final DictionarySearchResult withKanji = termOnly.withKanjiResults(
         const <FushiKanjiResult>[
@@ -147,17 +172,17 @@ void main() {
       expect(withKanji.entries.single.word, '日');
       expect(withKanji.bestLength, 1);
       expect(withKanji.scrollPosition, 7);
-      expect(withKanji.popupJson, termOnly.popupJson);
+      expect(withKanji.document.toPopupJson(), popupBefore);
       // Original unchanged (no kanji leaked onto it).
       expect(termOnly.kanjiResults, isEmpty);
     });
   });
 
-  group('AppModel.isSingleKanji gating', () {
+  group('isSingleKanji gating', () {
     test('a single CJK ideograph is a single kanji', () {
-      expect(AppModel.isSingleKanji('日'), isTrue); // 日
-      expect(AppModel.isSingleKanji('語'), isTrue); // 語
-      expect(AppModel.isSingleKanji('一'), isTrue); // 一
+      expect(isSingleKanji('日'), isTrue); // 日
+      expect(isSingleKanji('語'), isTrue); // 語
+      expect(isSingleKanji('一'), isTrue); // 一
     });
 
     test('an astral-plane (Extension B) kanji counts as one character', () {
@@ -165,20 +190,20 @@ void main() {
       // by .length would see 2 and wrongly reject it, runes see 1.
       const String extB = '\u{20BB7}';
       expect(extB.length, 2); // surrogate pair sanity check
-      expect(AppModel.isSingleKanji(extB), isTrue);
+      expect(isSingleKanji(extB), isTrue);
     });
 
     test('kana / latin singletons are not kanji', () {
-      expect(AppModel.isSingleKanji('あ'), isFalse);
-      expect(AppModel.isSingleKanji('ア'), isFalse);
-      expect(AppModel.isSingleKanji('a'), isFalse);
-      expect(AppModel.isSingleKanji('1'), isFalse);
+      expect(isSingleKanji('あ'), isFalse);
+      expect(isSingleKanji('ア'), isFalse);
+      expect(isSingleKanji('a'), isFalse);
+      expect(isSingleKanji('1'), isFalse);
     });
 
     test('multi-character terms are never a single kanji', () {
-      expect(AppModel.isSingleKanji('言語'), isFalse); // 言語
-      expect(AppModel.isSingleKanji('日本'), isFalse); // 日本
-      expect(AppModel.isSingleKanji(''), isFalse);
+      expect(isSingleKanji('言語'), isFalse); // 言語
+      expect(isSingleKanji('日本'), isFalse); // 日本
+      expect(isSingleKanji(''), isFalse);
     });
   });
 }

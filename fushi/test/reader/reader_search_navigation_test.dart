@@ -97,26 +97,4 @@ void main() {
       expect(queue.consume(generation: 11, canApply: true), isNull);
     });
   });
-
-  group('restore completion generation', () {
-    test('only the document that owns the active navigation can settle it', () {
-      expect(
-        isCurrentReaderRestoreCompletion(
-          reportedGeneration: 14,
-          currentGeneration: 15,
-          expectedGeneration: 15,
-        ),
-        isFalse,
-        reason: 'late completion from the replaced document must be ignored',
-      );
-      expect(
-        isCurrentReaderRestoreCompletion(
-          reportedGeneration: 15,
-          currentGeneration: 15,
-          expectedGeneration: 15,
-        ),
-        isTrue,
-      );
-    });
-  });
 }

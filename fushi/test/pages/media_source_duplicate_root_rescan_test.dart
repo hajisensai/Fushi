@@ -65,7 +65,10 @@ void main() {
             data: const MediaQueryData(size: Size(420, 800)),
             child: Scaffold(
               body: SingleChildScrollView(
-                child: MediaSourcesView(key: viewKey, mediaKind: mediaKind),
+                child: MediaSourcesView(
+                  key: viewKey,
+                  kind: SourceLibraryKind.tryParse(mediaKind)!,
+                ),
               ),
             ),
           ),

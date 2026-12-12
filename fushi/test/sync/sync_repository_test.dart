@@ -206,23 +206,14 @@ void main() {
       ]);
     });
 
-    test(
-      'migrates legacy single url into a one-element enabled list',
-      () async {
-        final FushiDatabase db = _testDb();
-        addTearDown(db.close);
-        final SyncRepository repo = SyncRepository(db);
-
-        // Simulate data left by an older app version: only the legacy
-        // single-url key is set (no new list key).
-        await db.setPref('sync_hibiki_client_url', 'http://192.168.1.5:8765');
-
-        final List<FushiClientUrl> urls = await repo.getFushiClientUrls();
-        expect(urls, hasLength(1));
-        expect(urls.first.url, 'http://192.168.1.5:8765');
-        expect(urls.first.enabled, isTrue);
-      },
-    );
+    test('the retired legacy single url key is no longer a seed', () async {
+      // v185 把旧单地址键实体化成列表的一行后删除；运行期读侧不再回落它。
+      final FushiDatabase db = _testDb();
+      addTearDown(db.close);
+      final SyncRepository repo = SyncRepository(db);
+      await db.setPref('sync_hibiki_client_url', 'http://192.168.1.5:8765');
+      expect(await repo.getFushiClientUrls(), isEmpty);
+    });
 
     test('returns empty list when nothing is configured', () async {
       final FushiDatabase db = _testDb();
@@ -255,9 +246,8 @@ void main() {
         final SyncRepository repo = SyncRepository(db);
 
         await repo.setFushiClientUrls(const <FushiClientUrl>[
-          FushiClientUrl(url: 'http://lan:8765'),
+          FushiClientUrl(url: 'http://lan:8765', token: 'tok'),
         ]);
-        await repo.setFushiClientToken('tok');
 
         final List<FushiClientUrl> result = await repo.addFushiClientUrl(
           'http://wan:8765',
@@ -267,7 +257,11 @@ void main() {
           'http://lan:8765',
           'http://wan:8765',
         ]);
-        expect(await repo.getFushiClientToken(), 'tok'); // token untouched
+        // 原有行的凭据不动；新地址不借用它（没有全局回落）。
+        expect(result.map((FushiClientUrl u) => u.token).toList(), <String?>[
+          'tok',
+          null,
+        ]);
       },
     );
 
@@ -434,7 +428,7 @@ void main() {
   group('C14 地址归属闸', () {
     const String u = 'http://10.0.0.5:38765';
 
-    test('已归 A 的地址拿 B 签发的 token → 抛冲突，行与全局 token 都不动', () async {
+    test('已归 A 的地址拿 B 签发的 token → 抛冲突，行不动', () async {
       final FushiDatabase db = _testDb();
       addTearDown(db.close);
       final SyncRepository repo = SyncRepository(db);
@@ -449,7 +443,6 @@ void main() {
       expect(rows, hasLength(1));
       expect(rows.single.hostId, 'A');
       expect(rows.single.token, 'a');
-      expect(await repo.getFushiClientToken(), 'a');
 
       // 用户确认「作为新设备配对」后才改归 B。
       await repo.setFushiClientTokenForUrl(
@@ -461,7 +454,6 @@ void main() {
       final List<FushiClientUrl> after = await repo.getFushiClientUrls();
       expect(after.single.hostId, 'B');
       expect(after.single.token, 'b');
-      expect(await repo.getFushiClientToken(), 'b');
     });
 
     test('TOFU 守卫不看 hostId：已归组的 https 地址换指纹仍抛 MITM 异常', () async {
@@ -477,38 +469,6 @@ void main() {
       );
       expect(await repo.getFushiClientFingerprint(s), 'aa:aa');
     });
-  });
-
-  group('audiobook position', () {
-    test('round-trips through the typed accessor', () async {
-      final FushiDatabase db = _testDb();
-      addTearDown(db.close);
-      final SyncRepository repo = SyncRepository(db);
-
-      expect(
-        await repo.getAudiobookPosition('book-7'),
-        0,
-      ); // default when unset
-      await repo.setAudiobookPosition('book-7', 1234);
-      expect(await repo.getAudiobookPosition('book-7'), 1234);
-    });
-
-    test(
-      'uses the exact legacy key so old values read back identically',
-      () async {
-        final FushiDatabase db = _testDb();
-        addTearDown(db.close);
-        final SyncRepository repo = SyncRepository(db);
-
-        // Value written by older code paths (raw key + typed int codec).
-        await db.setPrefTyped<int>('audiobook_pos_book-7', 9);
-        expect(await repo.getAudiobookPosition('book-7'), 9);
-
-        // And the new setter writes to the same key the legacy readers use.
-        await repo.setAudiobookPosition('book-7', 55);
-        expect(await db.getPrefTyped<int>('audiobook_pos_book-7', 0), 55);
-      },
-    );
   });
 
   group('device id', () {
@@ -604,7 +564,6 @@ void main() {
         keys.where((String k) => k.startsWith('sync_folder_cache')),
         isEmpty,
       );
-      expect(keys.where((String k) => k.startsWith('audiobook_pos_')), isEmpty);
     });
 
     test('carries no removed SMB keys', () {

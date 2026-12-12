@@ -1,0 +1,6 @@
+## BUG-6042 · boox-ghost-touch-single-finger-gate
+- **报告**：2026-12-11（反馈 EETUnwU_ga，GitHub #5106，BOOX Tab13，v3.4.2）
+- **真实性**：✅ 真 bug。根因 `fushi/lib/src/pages/implementations/srs/srs_card_lookup.dart`（修前 :974）`touchstart` 用 `e.touches.length !== 1` 判单指；墨水屏 / 悬浮球无障碍会在 WebView 触摸状态机滞留一根永不 `touchend` 的幽灵触点，之后每次真实单指轻点 `touches.length >= 2`，手势闸门永久 `abort()`，点空白 / 点词全失效（点 `[data-sound]`、`<summary>`、滚动不走该闸门所以正常；切后台再回来触摸状态重置才恢复）。同类写法还在 `srs_card_translation_blur.dart`（:161）、`reader_fushi_page.dart`（:953 横扫）、`popup_swipe_close_script.dart`（顶部下拉 :50/:56）。
+- **[x] ① 已修复** — 新增单一实现 `fushi/lib/src/utils/fushi_touch_tracker_js.dart`（`window.__fushiTouch`）：按 `Touch.identifier` 认本次手势的触点（`touchstart` 的 `changedTouches[0]`），其余触点只有真的动过（距起点 >10px）才算多指，幽灵触点不动所以不算；无定时器 / 重试。上述 4 处脚本全部改用它。
+- **[x] ② 已加自动化测试** — `fushi/test/srs/srs_card_gesture_script_test.dart`（node 跑真脚本）：幽灵触点下连续 3 次轻点照常报 tap、点词照常取词；真双指捏合仍作废；脚本不再含 `touches.length !== 1`。
+- **备注**：阅读器正文引擎 JS（`assets/reader_engine/install.js`、`mode_continuous.js`、`part_seamless_chapters.js`、`long_press_drag.js`、`selection.js`）、`assets/popup/popup.js`（及浏览器扩展副本）、`popup_swipe_close_script.dart` 的覆盖窗横滑（WebView2，仅桌面）、`lyrics_mode_html.dart` 仍是同一类写法，未改（波及面大，另批处理；复现面是同类墨水屏设备）。

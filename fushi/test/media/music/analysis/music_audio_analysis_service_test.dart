@@ -7,8 +7,14 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart';
 import 'package:fushi_compute/fushi_compute.dart'
-    show FfcManaEvent, FfcManaEventKind, FfcManaSubmitFlags, FfcStatus;
+    show
+        FfcManaEvent,
+        FfcManaEventKind,
+        FfcManaSubmitFlags,
+        FfiStatus,
+        NativeCallException;
 import 'package:path/path.dart' as p;
+import '../../../helpers/real_until.dart';
 
 /// Rust 写出的夹具（见 music_audio_analysis_test.dart），flags = 拍点模型 | 鼓轨模型。
 Uint8List _golden() =>
@@ -37,16 +43,16 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
   final List<(String?, String?, String?)> configs =
       <(String?, String?, String?)>[];
   final List<int> backends = <int>[];
-  int configureStatus = FfcStatus.ok;
+  NativeCallException? configureFailure;
 
   @override
   Stream<FfcManaEvent> get events => controller.stream;
   @override
   int get pipelineVersion => 3;
   @override
-  int start() => FfcStatus.ok;
+  NativeCallException? start() => null;
   @override
-  int configure({
+  NativeCallException? configure({
     required String? ortPath,
     required String? beatThisModel,
     required String? htdemucsModel,
@@ -56,25 +62,25 @@ class _FakeEngine implements MusicAudioAnalysisEngine {
     configs.add((ortPath, beatThisModel, htdemucsModel));
     backends.add(backend);
     return beatThisModel == null && htdemucsModel == null
-        ? FfcStatus.ok
-        : configureStatus;
+        ? null
+        : configureFailure;
   }
 
   @override
-  int submit({
+  NativeCallException? submit({
     required int token,
     required String pcmPath,
     required String outPath,
     int flags = 0,
   }) {
     submits.add(_Submit(token, pcmPath, outPath, flags));
-    return FfcStatus.ok;
+    return null;
   }
 
   @override
   int cancel(int token) {
     cancels.add(token);
-    return FfcStatus.ok;
+    return FfiStatus.ok;
   }
 
   @override
@@ -118,11 +124,9 @@ Future<MusicAudioAnalysisSnapshot> _until(
   ValueListenable<MusicAudioAnalysisSnapshot> l,
   bool Function(MusicAudioAnalysisSnapshot s) test,
 ) async {
-  for (int i = 0; i < 200; i++) {
-    if (test(l.value)) return l.value;
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('timed out; last ${l.value}');
+  // 判据常读引擎假体的状态（`engine.submits`），不只读快照，所以不能只等快照的通知。
+  await untilReal(() => test(l.value), what: '音乐分析快照条件');
+  return l.value;
 }
 
 void main() {
@@ -194,6 +198,7 @@ void main() {
     // 新服务实例（如重启后）：缓存命中，不再解码。
     final MusicAudioAnalysisService again = service();
     final ValueListenable<MusicAudioAnalysisSnapshot> l2 = again.analyze(t);
+    // 屏障：新实例的快照就绪之前，是否解码已经决定。
     await _until(l2, (v) => v.phase == MusicAudioAnalysisPhase.ready);
     expect(decoder.inputs, hasLength(1));
     await s.dispose();
@@ -543,23 +548,18 @@ void main() {
         ortPath: () async => null,
         desktop: false,
         threads: 1,
-        download:
-            (
-              Directory dir,
-              List<MusicAnalysisModelFile> files,
-              onProgress,
-            ) async {
-              dir.createSync(recursive: true);
-              for (final MusicAnalysisModelFile f in files) {
-                downloaded.add(f.fileName);
-                final RandomAccessFile raf = File(
-                  p.join(dir.path, f.fileName),
-                ).openSync(mode: FileMode.write);
-                raf
-                  ..truncateSync(f.expectedBytes)
-                  ..closeSync();
-              }
-            },
+        download: (Directory dir, List<MusicAnalysisModelFile> files) async* {
+          dir.createSync(recursive: true);
+          for (final MusicAnalysisModelFile f in files) {
+            downloaded.add(f.fileName);
+            final RandomAccessFile raf = File(
+              p.join(dir.path, f.fileName),
+            ).openSync(mode: FileMode.write);
+            raf
+              ..truncateSync(f.expectedBytes)
+              ..closeSync();
+          }
+        },
       );
       final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
         track('d'),

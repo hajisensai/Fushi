@@ -19,7 +19,7 @@ import 'package:share_plus/share_plus.dart' show XFile;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pdf/pdf_importer.dart';
+import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/storage/orphan_book_recovery.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
@@ -32,6 +32,8 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
         kRestorePointReasonSyncDownload;
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
     show autoBackupErrorText;
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
+    show autoBackupSupportsCustomFolder;
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
 import 'package:fushi/src/sync/auto_backup/restore_point_catalog.dart';
 import 'package:fushi/src/sync/auto_backup/backup_folder_mirror.dart'
@@ -167,9 +169,8 @@ class AppRestorePointsHost implements RestorePointsHost {
 
   @override
   List<RestorePointEntry> listEntries() {
-    final String? folder = app.autoBackupSettings.effectiveFolder(
-      supportsCustomFolder:
-          Platform.isWindows || Platform.isMacOS || Platform.isLinux,
+    final String? folder = app.autoBackup.settings.effectiveFolder(
+      supportsCustomFolder: autoBackupSupportsCustomFolder,
     );
     return listRestorePointEntries(
       dbDirectory: app.databaseDirectory.path,
@@ -198,11 +199,13 @@ class AppRestorePointsHost implements RestorePointsHost {
 
   @override
   Future<bool> export(RestorePointEntry entry) async {
-    final String? source = restorePointExportSource(entry);
-    if (source == null) {
-      throw StateError('restore point ${entry.id} has nothing to export');
+    // 离开设备的一律是剥过凭据 / 设备本地数据的文件（原始库先剥副本，zip 本来就剥过）。
+    final RestorePointExportFile file = await prepareRestorePointExport(entry);
+    try {
+      return await _saveOrShare(file.path, restorePointExportFileName(entry));
+    } finally {
+      await file.dispose();
     }
-    return _saveOrShare(source, restorePointExportFileName(entry));
   }
 
   /// 桌面另存为 / 移动端分享面板把 [source] 交给用户（文件名 [name]）；用户取消返回 false。
@@ -241,11 +244,11 @@ class AppRestorePointsHost implements RestorePointsHost {
       switch (kind) {
         AutoBackupMirrorKind.folder => app.autoBackup.mirrorFolder()?.label,
         AutoBackupMirrorKind.cloud =>
-          app.autoBackupSettings.cloudCopies
+          app.autoBackup.settings.cloudCopies
               ? await app.autoBackup.host.cloudBackendLabel()
               : null,
         AutoBackupMirrorKind.server =>
-          app.autoBackupSettings.serverCopies
+          app.autoBackup.settings.serverCopies
               ? await app.autoBackup.host.serverLabel()
               : null,
       };
@@ -560,7 +563,7 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
       });
       unawaited(_loadAllCopies());
       unawaited(_loadReceived());
-    } catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('RestorePointsPage.load', e, st);
       if (!mounted) return;
       setState(() {
@@ -1335,16 +1338,19 @@ class _RestorePointsPageState extends State<RestorePointsPage> {
                         label: Text(t.restore_points_folder_action_copy),
                       ),
                     ),
-                    _pressable(
-                      child: FushiTextButton.icon(
-                        key: ValueKey<String>('restore-point-$k-delete-$id'),
-                        onPressed: _busy
-                            ? null
-                            : () => _openCopyDelete(copy, kind),
-                        icon: const FushiIcon(FushiIcons.delete),
-                        label: Text(t.restore_points_action_delete),
+                    // 服务器上别的设备的副本只有服务器管理员能删（host 拒绝已配对设备写别人的设备目录）：
+                    // 这里只给取回，不给删。
+                    if (kind != AutoBackupMirrorKind.server || copy.inOwnSlot)
+                      _pressable(
+                        child: FushiTextButton.icon(
+                          key: ValueKey<String>('restore-point-$k-delete-$id'),
+                          onPressed: _busy
+                              ? null
+                              : () => _openCopyDelete(copy, kind),
+                          icon: const FushiIcon(FushiIcons.delete),
+                          label: Text(t.restore_points_action_delete),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

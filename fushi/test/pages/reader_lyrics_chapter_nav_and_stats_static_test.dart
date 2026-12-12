@@ -6,9 +6,9 @@ import 'reader_fushi_page_source_corpus.dart';
 /// BUG-2596 / BUG-2597：歌词模式的「跳章」与「统计」两条接线守卫。
 ///
 /// BUG-2596（用户报「歌词模式没有跳章节按钮」）：导航键此前和图集一起被
-/// `!_lyricsMode` 藏掉；补回后，导航抽屉里的每个跳转入口在歌词模式都必须走
+/// `!_lyrics.mode` 藏掉；补回后，导航抽屉里的每个跳转入口在歌词模式都必须走
 /// **音频定位**（歌词文档是全书 cue 的连续列表，没有 EPUB 章可换）——正文导航会把
-/// 歌词页换成 EPUB 章而 `_lyricsMode` 仍为真，歌词直接消失。书内搜索 / 字数跳转
+/// 歌词页换成 EPUB 章而 `_lyrics.mode` 仍为真，歌词直接消失。书内搜索 / 字数跳转
 /// 在歌词里没有落点，直接不接线（面板按既有契约不渲染）。
 ///
 /// 歌词模式统计（BUG-2597 → 2026-10-04 覆盖层 → 2026-11-10 独立模式）：歌词模式的
@@ -25,7 +25,7 @@ void main() {
         src,
         '  Future<void> _jumpToChapterAnchor(',
       );
-      final int gate = body.indexOf('if (_lyricsMode)');
+      final int gate = body.indexOf('if (_lyrics.mode)');
       final int textNav = body.indexOf('_navigateToChapter(');
       expect(gate, greaterThan(0));
       expect(
@@ -60,7 +60,7 @@ void main() {
         reason: 'fushi-cue:// 家族与有声书面板「章节」tab 同一口径',
       );
       expect(
-        containsIdentifier(first, '_srtChapterRanges'),
+        containsIdentifierCall(first, 'srtChapterRange'),
         isTrue,
         reason: '独立 SRT 书按分桶首句序号',
       );
@@ -88,7 +88,7 @@ void main() {
         '  Widget _buildQuickSettingsSheet({',
       );
       expect(
-        containsCodeLine(sheet, 'onJumpToCharOffset: _lyricsMode'),
+        containsCodeLine(sheet, 'onJumpToCharOffset: _lyrics.mode'),
         isFalse,
         reason: '反馈「歌词模式进度跳转看不到」：字数跳转不再按歌词模式摘掉',
       );
@@ -96,7 +96,7 @@ void main() {
       expect(
         containsCodeLine(
           sheet,
-          'onSearchJump: _lyricsMode ? null : _jumpToSearchResult',
+          'onSearchJump: _lyrics.mode ? null : _jumpToSearchResult',
         ),
         isTrue,
       );
@@ -107,7 +107,7 @@ void main() {
         src,
         '  Future<void> _jumpToGlobalCharOffset(',
       );
-      final int gate = body.indexOf('if (_lyricsMode)');
+      final int gate = body.indexOf('if (_lyrics.mode)');
       expect(gate, greaterThan(0));
       expect(
         containsIdentifierCall(body, '_jumpToGlobalCharOffsetInLyricsMode'),
@@ -216,7 +216,7 @@ void main() {
         src,
         '  Future<void> _jumpToFavoriteSentence(FavoriteSentence fav)',
       );
-      final int gate = body.indexOf('if (_lyricsMode)');
+      final int gate = body.indexOf('if (_lyrics.mode)');
       expect(gate, greaterThan(0));
       final String lyricsBranch = body.substring(
         gate,
@@ -245,7 +245,7 @@ void main() {
   group('歌词模式是独立模式：自己的位置与统计，正文停着', () {
     test('_onCueChanged 的歌词分支同步歌词层、按句落定后直接返回，不走正文跟随', () {
       final String body = methodBody(src, '  void _onCueChanged()');
-      final int lyrics = body.indexOf('if (_lyricsMode) {');
+      final int lyrics = body.indexOf('if (_lyrics.mode) {');
       expect(lyrics, greaterThan(0));
       final String lyricsBranch = body.substring(
         lyrics,
@@ -266,9 +266,9 @@ void main() {
         reason: '歌词分支不返回 = 被盖住的正文又开始替歌词翻页记账',
       );
       expect(
-        containsIdentifierCall(lyricsBranch, 'consumeExplicitNavigationReveal'),
-        isTrue,
-        reason: '一次性 reveal 登记在歌词模式消费掉，不留到退出后迟到拽正文',
+        body.indexOf('controller.revealDecision'),
+        allOf(greaterThan(0), lessThan(lyrics)),
+        reason: '这次通知的 reveal 在歌词分支之前读：一次性 reveal 只随这一次通知，不留到退出后',
       );
       // 正文跟随路径（翻页 / 高亮）在歌词分支之后，歌词模式到不了。
       expect(body.indexOf('AudiobookBridge.highlight('), greaterThan(lyrics));
@@ -308,7 +308,7 @@ void main() {
         isTrue,
         reason: '音频 matchable 坐标必须先换成学习单位（BUG-2333）',
       );
-      expect(containsIdentifierCall(unit, 'studyRangeForUniqueText'), isTrue);
+      expect(containsIdentifierCall(unit, 'studySpanOfUniqueText'), isTrue);
       expect(
         containsIdentifier(unit, '_chapterIndexForText'),
         isFalse,
@@ -338,7 +338,7 @@ void main() {
       final String enter = body.substring(entering, exiting);
       final int leave = enter.indexOf('_readLedger.leave();');
       final int detach = enter.indexOf('setReaderDetached(true);');
-      final int on = enter.indexOf('_rebuild(() => _lyricsMode = true);');
+      final int on = enter.indexOf('_rebuild(_lyrics.enter);');
       final int settle = enter.indexOf('_settleLyricsCue(');
       expect(leave, greaterThan(0), reason: '离开正文页那一刻结算它');
       expect(detach, greaterThan(leave));
@@ -356,7 +356,7 @@ void main() {
       final int leave = exit.indexOf('_readLedger.leave();');
       final int nav = exit.indexOf('_navigateToChapterAndWait(');
       final int reattachAfterNav = exit.indexOf(
-        'ctrl.setReaderDetached(_lyricsMode && mounted);',
+        'ctrl.setReaderDetached(_lyrics.mode && mounted);',
       );
       final int attach = exit.indexOf('ctrl.setReaderDetached(false);');
       final int reveal = exit.indexOf('AudiobookBridge.highlight(');
@@ -381,7 +381,7 @@ void main() {
       expect(
         containsCodeLine(
           methodBody(src, '  Future<void> _refreshProgress()'),
-          'if (_controller == null || _restoreInFlight || _lyricsMode) return;',
+          'if (_controller == null || _restoreInFlight || _lyrics.mode) return;',
         ),
         isTrue,
         reason: '10s 轮询不看歌词态；不挡住的话正文旧页与当前句轮流 arrive',
@@ -389,7 +389,7 @@ void main() {
       expect(
         containsCodeLine(
           methodBody(src, '  void _handleReaderScroll()'),
-          'lyricsMode: _lyricsMode,',
+          'lyricsMode: _lyrics.mode,',
         ),
         isTrue,
       );
@@ -397,12 +397,12 @@ void main() {
         src,
         '  Future<void> _handleCueCrossChapter(int newSection)',
       );
-      expect(cross.indexOf('if (_lyricsMode ||'), greaterThan(0));
+      expect(cross.indexOf('if (_lyrics.mode ||'), greaterThan(0));
       final String flush = methodBody(
         src,
         '  Future<void> _syncAndFlushPosition()',
       );
-      final int gate = flush.indexOf('if (_lyricsMode) {');
+      final int gate = flush.indexOf('if (_lyrics.mode) {');
       expect(gate, greaterThan(0));
       expect(
         flush.indexOf('_syncPositionFromCurrentCue();'),
@@ -417,14 +417,14 @@ void main() {
         src.indexOf('  bool get _cueOwnsReadingPosition =>'),
         src.indexOf(';', src.indexOf('  bool get _cueOwnsReadingPosition =>')),
       );
-      expect(owns, contains('_lyricsMode ||'));
+      expect(owns, contains('_lyrics.mode ||'));
     });
 
     test('歌词页上的手动翻看喂空闲门（与正文滚动回传同律）', () {
       final String note = methodBody(src, '  void _noteLyricsUserActivity()');
-      expect(containsCodeLine(note, '_studyClock?.touch();'), isTrue);
+      expect(containsCodeLine(note, '_studyClock.touch();'), isTrue);
       expect(
-        'if (browsing) _noteLyricsUserActivity();'.allMatches(src),
+        'if (event.browsing) _noteLyricsUserActivity();'.allMatches(src),
         hasLength(1),
       );
     });
@@ -452,17 +452,11 @@ void main() {
       expect(dictionary, greaterThan(overlay), reason: '查词弹窗仍要盖在歌词页之上');
       final String buildBody = methodBody(src, '  Widget _buildBody()');
       expect(
-        containsIdentifier(buildBody, '_lyricsMode'),
+        containsIdentifier(buildBody, '_lyrics.mode'),
         isFalse,
         reason: '正文 WebView 的挂载与视口不随进出歌词变化（卸载重建会漏显存）',
       );
-      final String webCreated = src.substring(
-        src.indexOf('  Widget _buildWebView() {'),
-        src.indexOf(
-          "handlerName: 'onTextSelected'",
-          src.indexOf('  Widget _buildWebView() {'),
-        ),
-      );
+      final String webCreated = methodBody(src, '  Widget _buildWebView()');
       expect(
         containsIdentifierCall(webCreated, '_loadLyricsPage'),
         isFalse,
@@ -486,7 +480,7 @@ void main() {
         reason: '全书首 / 末句按上一句 / 下一句时，目标章要从当前句所在章算',
       );
       expect(containsIdentifier(body, '_currentChapter'), isFalse);
-      final int gate = body.indexOf('if (_lyricsMode) return;');
+      final int gate = body.indexOf('if (_lyrics.mode) return;');
       final int nav = body.indexOf('_navigateToChapter(');
       expect(gate, greaterThan(0));
       expect(nav, greaterThan(gate), reason: '歌词模式下正文面脱开，没有句子的章不去挪停着的正文');

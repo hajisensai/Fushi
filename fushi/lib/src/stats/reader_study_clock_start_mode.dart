@@ -71,8 +71,8 @@ bool readerStudyClockTurnAdvanced({
 }
 
 /// 阅读器一次会话（一个阅读器 State）里「手动暂停旗 + 等首次翻页」两枚状态的唯一
-/// 持有者。页面的 `_studyClockManualPause` 只读它的 [manualPause]；任何翻转后由页面
-/// 调 `_syncStudyClockRunState()` 把时钟运行态对齐回 `studyClockMayRun`。
+/// 持有者。阅读器的 `ReaderStudyClockController.manualPause` 只读它的 [manualPause]；任何翻转后由页面
+/// 调 `ReaderStudyClockController.sync()` 把时钟运行态对齐回 `studyClockMayRun`。
 ///
 ///  * 打开书：[ReaderStudyClockStartMode.startsPaused] 决定初始是否暂停；
 ///  * 用户手动停 / 续（计时键 / 统计侧栏 / 快捷键 P）：[toggleManualPause]，同时结束

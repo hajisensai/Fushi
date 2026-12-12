@@ -37,8 +37,10 @@ import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show isRepeatableReaderKeyboardShortcut;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
-/// 按 [ladder] 顺序把一次鼠标按下解析成动作，第一个命中的 scope 赢。
+/// 按 [surface] 的分派计划（[ShortcutSurface.resolvedLayers]）把一次鼠标按下解析成
+/// 动作，第一个命中的层赢。
 ///
 /// 按钮号折叠恒用 [domMouseButtonFromPointerButtons]：设置页的按键录制
 /// （`binding_edit_dialog.part.dart`）用的是同一个函数，两侧不共用就会出现「设置里
@@ -47,14 +49,14 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 ShortcutAction? resolveMouseBindingAction({
   required FushiShortcutRegistry registry,
   required int buttons,
-  required List<ShortcutScope> ladder,
+  required ShortcutSurface surface,
 }) {
   final int? button = domMouseButtonFromPointerButtons(buttons);
   if (button == null) return null;
   return resolveMouseBindingActionForButton(
     registry: registry,
     button: button,
-    ladder: ladder,
+    surface: surface,
   );
 }
 
@@ -67,14 +69,10 @@ ShortcutAction? resolveMouseBindingAction({
 ShortcutAction? resolveMouseBindingActionForButton({
   required FushiShortcutRegistry registry,
   required int button,
-  required List<ShortcutScope> ladder,
+  required ShortcutSurface surface,
 }) {
   if (button <= 0) return null;
-  for (final ShortcutScope scope in ladder) {
-    final ShortcutAction? action = registry.resolveMouse(button, scope: scope);
-    if (action != null) return action;
-  }
-  return null;
+  return registry.resolve(surface, MouseShortcutInput(button));
 }
 
 /// 「这次按下已经被更内层派发掉了」的唯一真相。

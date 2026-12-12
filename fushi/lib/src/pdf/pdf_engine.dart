@@ -1,47 +1,15 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
+import 'package:fushi_engine/pdf/pdfium_runtime.dart'
+    show PdfiumUnavailableException;
 import 'package:pdfrx/pdfrx.dart';
 
-import 'package:fushi/src/utils/misc/error_log_service.dart';
-
-/// Windows 上 `pdfium.dll` 不可加载时抛出。
+/// app 这一侧的 PDFium 初始化：引擎装配的 `pdfium` 钩子（`engine_bindings.dart`）。
 ///
-/// 它取代的是「无声挂死」：见 [PdfEngine._assertPdfiumLoadable]。消息会原样进错误
-/// toast，所以要写清**搜过哪里**，让用户/开发者一眼看出这是分发缺件，而不是这份
-/// PDF 有问题。
-class PdfiumUnavailableException implements Exception {
-  const PdfiumUnavailableException({
-    required this.pinnedPath,
-    required this.searchedExeDir,
-    required this.cause,
-  });
-
-  /// [Pdfrx.pdfiumModulePath] 的值；null 表示两个候选都没命中、走的是裸名加载。
-  final String? pinnedPath;
-
-  /// exe 所在目录——正常安装下 `pdfium.dll` 应该就在这里。
-  final String searchedExeDir;
-
-  final Object cause;
-
-  @override
-  String toString() {
-    final String where =
-        pinnedPath ?? 'pdfium.dll (bare name) near $searchedExeDir';
-    return 'PDFium is not available: failed to load $where. The PDF engine is '
-        'missing from this build, so PDF import and the PDF reader cannot run. '
-        'Cause: $cause';
-  }
-}
-
-/// PDF 阅读器（Phase 1）的 pdfrx/PDFium 引擎初始化单一入口。
-///
-/// pdfrx 的引擎 API（[PdfDocument.openFile]）与 [PdfViewer] 组件在使用前都必须先
-/// 调 [pdfrxFlutterInitialize]。本类把初始化收敛到一处、做幂等守卫，避免导入器与
-/// 阅读器页各自重复初始化。
+/// PDF 的打开 / 栅格化 / 文本层 / 导入都在引擎（`package:fushi_engine/pdf/`），引擎里碰
+/// PDF 之前一律 `ensurePdfium()`，经钩子走到这里；[PdfViewer] 组件同样要先初始化，阅读器页
+/// 也调 `ensurePdfium()`。本类只管「在 Flutter 里怎么把 PDFium 加载起来」。
 ///
 /// Windows 特有坑（Phase 0 spike 发现）：`pdfium_dart` 用
 /// `DynamicLibrary.open('pdfium.dll')` **裸名**加载 PDFium。正常发布的 Windows app
@@ -66,7 +34,8 @@ class PdfEngine {
   }
 
   /// 仅 Windows：在**主 isolate** 里先把 PDFium 加载一遍，加载不了就当场抛
-  /// [PdfiumUnavailableException]。
+  /// [PdfiumUnavailableException]（引擎那一份；消息会原样进错误 toast，所以写清
+  /// **搜过哪里**，让人一眼看出这是分发缺件，而不是这份 PDF 有问题）。
   ///
   /// 这不是防御性编程，是把一个不可诊断的形态换成可诊断的形态。pdfrx 的 worker
   /// isolate 用 `execute() => sendPort.send(callback(message))` 执行任务，**没有
@@ -91,10 +60,14 @@ class PdfEngine {
     try {
       ffi.DynamicLibrary.open(pinned ?? _defaultPdfiumModulePath());
     } catch (e) {
+      // pinned 为 null 表示候选都没命中、走的是裸名加载（正常安装下就在 exe 同目录）。
+      final String where =
+          pinned ??
+          '${_defaultPdfiumModulePath()} near '
+              '${File(Platform.resolvedExecutable).parent.path}';
       throw PdfiumUnavailableException(
-        pinnedPath: pinned,
-        searchedExeDir: File(Platform.resolvedExecutable).parent.path,
-        cause: e,
+        'failed to load $where. The PDF engine is missing from this build, so '
+        'PDF import and the PDF reader cannot run. Cause: $e',
       );
     }
   }
@@ -125,81 +98,6 @@ class PdfEngine {
         Pdfrx.pdfiumModulePath = candidate;
         return;
       }
-    }
-  }
-
-  /// 把 [page] 栅格化成 PNG 字节（等比缩到宽 [targetWidth]，白底）。失败返回 null。
-  ///
-  /// 导入器取封面与「PDF → 漫画」逐页导出页图用的是同一段 PDFium 调用，差别只有
-  /// 目标宽度，故收在引擎入口一处：两边各写一份，背景色/缩放/dispose 时机随时能漂。
-  static Future<Uint8List?> renderPagePng(
-    PdfPage page, {
-    required double targetWidth,
-  }) async {
-    try {
-      final double scale = page.width > 0 ? targetWidth / page.width : 1.0;
-      final PdfImage? rendered = await page.render(
-        fullWidth: page.width * scale,
-        fullHeight: page.height * scale,
-        backgroundColor: 0xFFFFFFFF,
-      );
-      if (rendered == null) return null;
-      try {
-        return await bgraToPng(
-          rendered.pixels,
-          rendered.width,
-          rendered.height,
-        );
-      } finally {
-        rendered.dispose();
-      }
-    } catch (e, stack) {
-      ErrorLogService.instance.log('PdfEngine.renderPagePng', e, stack);
-      return null;
-    }
-  }
-
-  /// 把 PDFium 输出的 BGRA8888 位图编码成 PNG 字节（纯 CPU codec，无 GPU 回读，
-  /// 离屏可靠）。
-  static Future<Uint8List?> bgraToPng(
-    Uint8List bgra,
-    int width,
-    int height,
-  ) async {
-    // buffer / descriptor / codec / image 四个都是原生对象，各持一份（或引用着）整页
-    // BGRA：一页 1600 宽就是十几 MB。逐页栅格化整本 PDF 时不显式 dispose、只等 GC，
-    // 原生内存会随页数一路涨。按「谁建出来就在谁的 finally 里放」逐层收。
-    final ui.ImmutableBuffer buffer = await ui.ImmutableBuffer.fromUint8List(
-      bgra,
-    );
-    try {
-      final ui.ImageDescriptor descriptor = ui.ImageDescriptor.raw(
-        buffer,
-        width: width,
-        height: height,
-        pixelFormat: ui.PixelFormat.bgra8888,
-      );
-      try {
-        final ui.Codec codec = await descriptor.instantiateCodec();
-        try {
-          final ui.FrameInfo frame = await codec.getNextFrame();
-          final ui.Image image = frame.image;
-          try {
-            final ByteData? png = await image.toByteData(
-              format: ui.ImageByteFormat.png,
-            );
-            return png?.buffer.asUint8List();
-          } finally {
-            image.dispose();
-          }
-        } finally {
-          codec.dispose();
-        }
-      } finally {
-        descriptor.dispose();
-      }
-    } finally {
-      buffer.dispose();
     }
   }
 }

@@ -102,14 +102,29 @@ void main() {
         matches(
           RegExp(
             r'Color _videoChromeButtonForeground\(ColorScheme cs\) =>\s*'
-            r'_appleChrome\s*\?\s*videoChromeNeutralForeground\s*'
-            r':\s*videoM3eChromeForegroundOf\(context\);',
+            r'_chromeSkin\.buttonForeground\(context\);',
           ),
         ),
-        reason:
-            '按钮前景必须走 chrome 前景 helper（Apple 白 / M3E 胶囊前景），'
-            '不能回到 cs.primary / cs.onSurface',
+        reason: '按钮前景必须走 chrome 契约（[_VideoChromeSkin.buttonForeground]）',
       );
+      // 两套取值在契约里各写一次：Apple 恒白、M3E 胶囊前景。
+      final String skin = File(
+        'lib/src/pages/implementations/video_fushi/chrome_skin.part.dart',
+      ).readAsStringSync();
+      for (final String impl in <String>[
+        r'Color buttonForeground\(BuildContext context\) =>\s*'
+            r'videoM3eChromeForegroundOf\(context\);',
+        r'Color buttonForeground\(BuildContext context\) =>\s*'
+            r'videoChromeNeutralForeground;',
+      ]) {
+        expect(
+          skin,
+          matches(RegExp(impl)),
+          reason:
+              '按钮前景必须是 Apple 白 / M3E 胶囊前景，'
+              '不能回到 cs.primary / cs.onSurface',
+        );
+      }
     });
 
     test('浮层 alpha 收敛两档（无游离字面 alpha）', () {

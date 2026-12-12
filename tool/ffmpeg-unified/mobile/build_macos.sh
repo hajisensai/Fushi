@@ -31,13 +31,13 @@ if ! FUSHI_DVD_ROOT="${DVD}" FUSHI_FFMPEG_PROGRAMS=1 ./macos.sh "${KIT_COMMON_OP
   exit 1
 fi
 
-bundle="$(find prebuilt -maxdepth 1 -type d -name 'bundle-apple-xcframework-macos*' | head -1)"
+bundle="$(find prebuilt -maxdepth 1 -type d -name 'bundle-apple-xcframework-macos*' | sed -n 1p)"
 [ -n "${bundle}" ] || { echo "build_macos: no xcframework bundle produced" >&2; exit 5; }
 
 layout="${WORK}/layout"
 rm -rf "${layout}"; mkdir -p "${layout}/Frameworks" "${layout}/MacOS"
 for xcf in "${bundle}"/lib*.xcframework; do
-  slice="$(find "${xcf}" -mindepth 1 -maxdepth 1 -type d -name 'macos-*' | head -1)"
+  slice="$(find "${xcf}" -mindepth 1 -maxdepth 1 -type d -name 'macos-*' | sed -n 1p)"
   [ -n "${slice}" ] || { echo "build_macos: ${xcf} has no macOS slice" >&2; exit 5; }
   cp -a "${slice}"/*.framework "${layout}/Frameworks/"
 done
@@ -45,7 +45,7 @@ done
 cp -a "${DVD}/macos-arm64/frameworks"/libdvd*.framework "${layout}/Frameworks/"
 
 for prog in ffmpeg ffprobe; do
-  src="$(find prebuilt -path "*/ffmpeg/bin/${prog}" -type f | head -1)"
+  src="$(find prebuilt -path "*/ffmpeg/bin/${prog}" -type f | sed -n 1p)"
   [ -n "${src}" ] || { echo "build_macos: ${prog} program not built (FUSHI_FFMPEG_PROGRAMS)" >&2; exit 5; }
   cp "${src}" "${layout}/MacOS/${prog}"
   install_name_tool -add_rpath "@executable_path/../Frameworks" "${layout}/MacOS/${prog}"

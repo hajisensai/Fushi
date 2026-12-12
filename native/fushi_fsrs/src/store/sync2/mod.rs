@@ -908,10 +908,10 @@ pub(crate) fn is_view_state(kind: EntKind, key: &str) -> bool {
     }
 }
 
-/// 笔记类型的这个字段键是否影响笔记 / 卡片缓存行（Dart `SrsDbStore._noteTypeKeyAffectsCaches`：名字、CSS、
-/// 字段说明只在渲染 / 编辑时读）。
+/// 笔记类型的这个字段键是否影响笔记 / 卡片缓存行：名字、CSS、字段说明只在渲染 / 编辑时读，媒体别名表
+/// （`mediaAliases`）只在卡面渲染与媒体回收时读（回收每轮现读笔记类型视图，不经缓存行）。
 pub(crate) fn note_type_key_affects_caches(key: &str) -> bool {
-    key != "name" && key != "css" && !key.starts_with("fieldDesc/")
+    key != "name" && key != "css" && key != "mediaAliases" && !key.starts_with("fieldDesc/")
 }
 
 pub(crate) fn canonical(v: &Value) -> String {

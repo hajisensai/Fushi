@@ -1,16 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/onboarding/recommended_pack.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_controller.dart';
-import 'package:fushi/src/onboarding/recommended_pack_download_row.dart';
 import 'package:fushi/src/onboarding/recommended_pack_download_mini_bar.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
-import '../helpers/glass_unwrap.dart';
 
 void main() {
   late Directory dir;
@@ -23,92 +20,26 @@ void main() {
       File('${dir.path}/$kRecommendedPackFileName$suffix')
         ..writeAsStringSync(content);
 
-  test('pause-delete-start race holds lock until deletion finishes', () async {
-    final Completer<bool> deletion = Completer<bool>();
-    int downloads = 0;
+  test('prepare excludes deletion until its async work settles', () async {
+    artifact('.part');
     int deletions = 0;
     final RecommendedPackDownloadController controller =
         RecommendedPackDownloadController(
           packDirectory: () => dir,
-          deletionRunner: (Directory _) {
+          deletionRunner: (Directory _) async {
             deletions++;
-            return deletion.future;
+            return true;
           },
-          runner:
-              ({
-                required Directory packDir,
-                required ValueNotifier<double> progress,
-                required ValueNotifier<int> receivedBytes,
-                required CancelToken cancelToken,
-              }) async {
-                downloads++;
-                if (downloads == 1) {
-                  await cancelToken.whenCancel;
-                  artifact('.part');
-                  throw DioError(
-                    requestOptions: RequestOptions(path: '/pack'),
-                    type: DioErrorType.cancel,
-                  );
-                }
-                packDir.createSync(recursive: true);
-                return artifact('');
-              },
           showOutcome: (String _, ToastSeverity __) {},
         );
     addTearDown(controller.dispose);
-    final Future<File?> download = controller.start();
-    controller.requestCancel();
-    expect(await controller.discardPartialDownload(), isFalse);
-    await download;
-    expect(controller.isPaused, isTrue);
-    final Future<bool> discarded = controller.discardPartialDownload();
-    expect(controller.isDeleting.value, isTrue);
-    expect(await controller.start(), isNull);
-    expect(await controller.discardPartialDownload(), isFalse);
-    // Legacy migration would rename this file if prepare could enter the lock.
-    final File legacy = File('${dir.path}/download.part')
-      ..writeAsStringSync('x');
     await controller.prepareDiskState();
-    controller.syncStageWithDisk();
-    expect(legacy.existsSync(), isTrue);
-    expect(controller.isPaused, isTrue);
-    expect(downloads, 1);
-    expect(deletions, 1);
-    dir.deleteSync(recursive: true);
-    deletion.complete(true);
-    expect(await discarded, isTrue);
-    expect(controller.isDeleting.value, isFalse);
-    expect(controller.stage.value, RecommendedPackDownloadStage.idle);
-    expect(await controller.start(), isNotNull);
-    expect(downloads, 2);
+    final Future<void> preparing = controller.prepareDiskState();
+    // Invoke while preparing, before awaiting completion.
+    expect(await controller.deletePack(), isFalse);
+    await preparing;
+    expect(deletions, 0);
   });
-
-  test(
-    'prepare excludes start and deletion until its async work settles',
-    () async {
-      artifact('.part');
-      int deletions = 0;
-      final RecommendedPackDownloadController controller =
-          RecommendedPackDownloadController(
-            packDirectory: () => dir,
-            deletionRunner: (Directory _) async {
-              deletions++;
-              return true;
-            },
-            showOutcome: (String _, ToastSeverity __) {},
-          );
-      addTearDown(controller.dispose);
-      controller.syncStageWithDisk();
-      final Future<void> preparing = controller.prepareDiskState();
-      expect(await controller.start(), isNull);
-      // Invoke while preparing, before awaiting completion.
-      await preparing;
-      final Future<void> preparingAgain = controller.prepareDiskState();
-      expect(await controller.discardPartialDownload(), isFalse);
-      await preparingAgain;
-      expect(deletions, 0);
-    },
-  );
 
   test(
     'partial delete failure keeps orphan mpart visible and retryable',
@@ -133,25 +64,23 @@ void main() {
                 outcomes.add(message),
           );
       addTearDown(controller.dispose);
-      controller.syncStageWithDisk();
-      controller.progress.value = 0.5;
+      await controller.prepareDiskState();
       controller.dismissMiniBar();
-      expect(await controller.discardPartialDownload(), isFalse);
+      expect(await controller.deletePack(), isFalse);
       expect(body.existsSync(), isTrue);
       expect(controller.isActive, isTrue);
-      expect(controller.isPaused, isTrue);
+      expect(controller.stage.value, RecommendedPackDownloadStage.paused);
       expect(controller.receivedBytes.value, 0);
-      expect(controller.progress.value, 0);
-      expect(controller.failureMessage, t.onboarding_pack_discard_failed);
+      expect(controller.error.value, t.onboarding_pack_discard_failed);
       expect(outcomes, <String>[t.onboarding_pack_discard_failed]);
       expect(controller.miniBarDismissed.value, isFalse);
       final RecommendedPackDownloadController restarted =
           RecommendedPackDownloadController(packDirectory: () => dir);
       addTearDown(restarted.dispose);
       await restarted.prepareDiskState();
-      expect(restarted.isPaused, isTrue);
+      expect(restarted.stage.value, RecommendedPackDownloadStage.paused);
       expect(restarted.receivedBytes.value, 0);
-      expect(await controller.discardPartialDownload(), isTrue);
+      expect(await controller.deletePack(), isTrue);
       expect(controller.error.value, isNull);
       expect(controller.isActive, isFalse);
     },
@@ -169,18 +98,17 @@ void main() {
             showOutcome: (String _, ToastSeverity __) {},
           );
       addTearDown(controller.dispose);
-      controller.syncStageWithDisk();
-      expect(await controller.discardPartialDownload(), isFalse);
+      await controller.prepareDiskState();
+      expect(await controller.deletePack(), isFalse);
       expect(controller.isDeleting.value, isFalse);
-      expect(controller.failureMessage, t.onboarding_pack_discard_failed);
-      expect(controller.isPaused, isTrue);
+      expect(controller.error.value, t.onboarding_pack_discard_failed);
+      expect(controller.stage.value, RecommendedPackDownloadStage.paused);
     },
   );
 
-  for (final bool miniBar in <bool>[false, true]) {
-    testWidgets('deleting disables conflicting actions: miniBar=$miniBar', (
-      WidgetTester tester,
-    ) async {
+  testWidgets(
+    'deleting disables the delete action, then re-enables on failure',
+    (WidgetTester tester) async {
       artifact('.mpart');
       final Completer<bool> deletion = Completer<bool>();
       final RecommendedPackDownloadController controller =
@@ -190,56 +118,39 @@ void main() {
             showOutcome: (String _, ToastSeverity __) {},
           );
       addTearDown(controller.dispose);
-      controller.syncStageWithDisk();
+      // prepareDiskState 走真实异步文件 IO；testWidgets 的 FakeAsync 区里它永不
+      // 完成（挂死），必须放进 runAsync 用真时钟跑。
+      await tester.runAsync(controller.prepareDiskState);
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: miniBar
-                ? RecommendedPackDownloadMiniBarView(
-                    controller: controller,
-                    onImport: () {},
-                    onDiscard: () {},
-                  )
-                : RecommendedPackDownloadRow(
-                    controller: controller,
-                    onImport: () {},
-                    onDiscard: () {},
-                  ),
+            body: RecommendedPackDownloadMiniBarView(
+              controller: controller,
+              onDelete: () {},
+            ),
           ),
         ),
       );
-      final Future<bool> discarded = controller.discardPartialDownload();
+      await tester.pump(const Duration(seconds: 2));
+      final Finder button = find.ancestor(
+        of: find.text(t.onboarding_pack_delete_action),
+        matching: find.byWidgetPredicate((Widget w) => w is ButtonStyleButton),
+      );
+      expect(tester.widget<ButtonStyleButton>(button).onPressed, isNotNull);
+
+      final Future<bool> deleted = controller.deletePack();
       await tester.pump();
       expect(find.text(t.onboarding_pack_discard_running), findsOneWidget);
-      for (final String label in <String>[
-        t.onboarding_pack_download_discard,
-        t.onboarding_pack_download_resume,
-      ]) {
-        final Finder button = find.ancestor(
-          of: find.text(label),
-          matching: find.byWidgetPredicate(
-            (Widget w) => w is ButtonStyleButton,
-          ),
-        );
-        expect(tester.widget<ButtonStyleButton>(button).onPressed, isNull);
-      }
+      expect(tester.widget<ButtonStyleButton>(button).onPressed, isNull);
+
       deletion.complete(false);
-      await discarded;
+      await deleted;
       await tester.pump();
       expect(
         find.textContaining(t.onboarding_pack_discard_failed),
         findsOneWidget,
       );
-      final Finder resume = find.ancestor(
-        of: find.text(t.onboarding_pack_download_resume),
-        matching: find.byType(FilledButton),
-      );
-      expect(
-        tester
-            .widget<FilledButton>(glassUnwrap<FilledButton>(resume))
-            .onPressed,
-        isNotNull,
-      );
-    });
-  }
+      expect(tester.widget<ButtonStyleButton>(button).onPressed, isNotNull);
+    },
+  );
 }

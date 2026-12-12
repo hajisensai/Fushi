@@ -1,23 +1,29 @@
 library;
 
+import 'package:fushi_engine/sync/remote_json.dart';
+
+@remoteJsonParser
 String? metadataString(Object? value) {
   if (value is! String) return null;
   final String trimmed = value.trim();
   return trimmed.isEmpty ? null : trimmed;
 }
 
+@remoteJsonParser
 int? metadataInt(Object? value) {
   if (value is num) return value.toInt();
   if (value is String) return int.tryParse(value.trim());
   return null;
 }
 
+@remoteJsonParser
 double? metadataDouble(Object? value) {
   if (value is num) return value.toDouble();
   if (value is String) return double.tryParse(value.trim());
   return null;
 }
 
+@remoteJsonParser
 bool? metadataBool(Object? value) {
   if (value is bool) return value;
   if (value is num) return value != 0;
@@ -31,9 +37,11 @@ bool? metadataBool(Object? value) {
   return null;
 }
 
+@remoteJsonParser
 Map<String, Object?>? metadataObject(Object? value) =>
     value is Map<String, Object?> ? value : null;
 
+@remoteJsonParser
 List<Object?> metadataList(Object? value) =>
     value is List<Object?> ? value : const <Object?>[];
 

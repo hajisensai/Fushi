@@ -4,14 +4,14 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:fushi_server/src/json_stdout_isolation.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 Future<void> main() async {
   exitCode = await runWithJsonStdoutIsolation(() async {
     // ignore: avoid_print
-    await Isolate.run(() => print('noise from background isolate'));
+    await runIsolateWithRoots(() => print('noise from background isolate'));
     // ignore: avoid_print
     print('noise from root isolate print');
     stderr.writeln('diagnostic on stderr');

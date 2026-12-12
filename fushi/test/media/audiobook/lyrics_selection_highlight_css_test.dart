@@ -40,6 +40,7 @@ void main() {
 
   String styleOf({required bool vertical}) {
     final String doc = LyricsModeHtml.generate(
+      documentId: 1,
       cues: <AudioCue>[cue(0, '烏滸がましくて申し訳ない')],
       currentIndex: 0,
       backgroundColor: '#000000',

@@ -4,7 +4,7 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
 /// reader 每装一章文档都把同一份整书 cue 列表再灌进控制器一遍
-/// （`_injectAudiobookBridge` → `setChapterCues` + `setAllBookCues`）。同一个列表
+/// （`_prepareAudiobookBridge` → `setChapterCues` + `setAllBookCues`）。同一个列表
 /// 对象原样重灌时只跳过「复制 + 排序 + 建 id 索引」，其余一步不省：
 ///  - 当前句身份保留 / 按位置重算 / 通知照跑（BUG-2781、BUG-3798 的用例在
 ///    `audiobook_paused_cue_reload_no_yank_test.dart`、

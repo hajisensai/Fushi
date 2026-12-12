@@ -59,6 +59,56 @@ import 'package:fushi/src/storage/app_paths.dart';
   return null;
 }
 
+/// 在线流「只裁一段」的音频输入（自动对轴 / 波形视图，BUG-6009）：读哪条地址、按哪条音轨
+/// 裁、缓存键怎么写。
+///
+/// 选源与整集音频同一个函数（[currentVideoStreamSubtitleAudio]）：播放器正从外挂 / 分离
+/// 音轨出声就读那条（该文件只有一条音轨，不带 `-map`：[audioStreamIndex] 为 null），
+/// 否则读视频主流并按 [currentAudioStreamIndex] 选轨。缓存键带上 `ext` / `a` 与轨号，
+/// 切到外挂音轨换键，不会复用主流默认音轨的结果。
+class StreamAlignAudioInput {
+  const StreamAlignAudioInput({
+    required this.source,
+    required this.audioOnly,
+    required this.audioStreamIndex,
+    required this.audioStreamCount,
+  });
+
+  final String source;
+
+  /// [source] 是外挂 / 分离的纯音频流（不是视频主流）。
+  final bool audioOnly;
+
+  /// ffmpeg `0:a:N` 的轨号；null = 不 `-map`（外挂音轨、单音轨、跟随默认）。
+  final int? audioStreamIndex;
+  final int? audioStreamCount;
+
+  String get cacheKey =>
+      'stream|${audioOnly ? 'ext' : 'a'}|$source|${audioStreamIndex ?? '-'}';
+}
+
+/// [StreamAlignAudioInput] 的唯一选源口：[usesPlaybackRelay] 是「这条地址 ffmpeg 能经本机
+/// 中继读」的判据（与制卡同一条，`videoMiningInputUsesPlaybackRelay`），不满足返回 null。
+StreamAlignAudioInput? resolveStreamAlignAudioInput({
+  required String? miningSource,
+  required String? miningAudioSource,
+  required bool Function(String source) usesPlaybackRelay,
+  required int? currentAudioStreamIndex,
+  required int realAudioStreamCount,
+}) {
+  final ({String url, bool audioOnly})? audio = currentVideoStreamSubtitleAudio(
+    miningSource: miningSource,
+    miningAudioSource: miningAudioSource,
+  );
+  if (audio == null || !usesPlaybackRelay(audio.url)) return null;
+  return StreamAlignAudioInput(
+    source: audio.url,
+    audioOnly: audio.audioOnly,
+    audioStreamIndex: audio.audioOnly ? null : currentAudioStreamIndex,
+    audioStreamCount: audio.audioOnly ? null : realAudioStreamCount,
+  );
+}
+
 /// 播放页这一集能不能把整集音频拉到本机跑字幕管线：是远端视频、不是互联 host 的视频
 /// （[hasHostTarget]：那些由 host 自己裁音频 / 跑管线），且当前播放的是网络流。
 bool videoStreamSubtitleAudioAvailable({

@@ -25,15 +25,13 @@ import 'package:test/test.dart';
 
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import '../../helpers/real_until.dart';
 
 Future<DiscoveryPayload> _resolver(DiscoveryResourceItem item) async =>
     item.payload!;
 
 Future<void> _waitFor(bool Function() condition) async {
-  for (int i = 0; i < 500 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(condition(), isTrue, reason: '下载没有在预期时间内结束');
+  await untilReal(condition, what: '下载没有在预期时间内结束');
 }
 
 DiscoveryResourceItem _item(String url, Map<String, String> headers) =>

@@ -71,6 +71,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install libtorrent-rasterbar (host toolchain)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -89,6 +90,7 @@ jobs:
           esac
 
       - name: Configure + build bridge (Linux x86_64)
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -97,6 +99,7 @@ jobs:
           cmake --build "$RUNNER_TEMP/build-linux"
 
       - name: Verify exported C ABI surface
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -120,6 +123,7 @@ jobs:
       # 决定所有包的 ABI hash；常量 key 只装得下一种镜像，而 actions/cache 命中即不
       # 回存，另一种镜像会永远冷编（TODO-2668 实测）。
       - name: Resolve vcpkg cache identity
+        if: ${{ success() }}
         id: vcpkg_cache_id
         shell: bash
         run: |
@@ -130,6 +134,7 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
       - name: Cache vcpkg source distfiles (libtorrent android)
+        if: ${{ success() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -140,6 +145,7 @@ jobs:
             ${{ runner.os }}-vcpkg-downloads-libtorrent-android-v1-
 
       - name: Cache vcpkg binary archives (libtorrent android)
+        if: ${{ success() }}
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
@@ -155,6 +161,7 @@ jobs:
       # 链接、strip。overlay ports（若有）里的 `git apply` 补丁也在这一步真跑，
       # 不是静态 --check。
       - name: Build embedded libtorrent Android .so (vcpkg, arm64-v8a)
+        if: ${{ success() }}
         shell: bash
         env:
           VCPKG_DOWNLOADS: ${{ runner.temp }}/vcpkg-downloads
@@ -166,6 +173,7 @@ jobs:
 
       # 「编出来了」不等于「编对了」：脚本自己只断言文件存在。这里再验产物形状。
       - name: Verify .so shape and exported C ABI surface
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail

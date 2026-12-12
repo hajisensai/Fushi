@@ -39,7 +39,7 @@ import FlutterMacOS
 /// 实底本身是平台视图（无非矩形裁剪）时它就是排在父层 WebView 之上的原生层，本层在它
 /// 之后绘制的 Flutter 内容照常合成。详见 Dart 侧 `fushiNativePopupBackdropHostAvailable`。
 enum FushiNativeMaterial {
-  static let viewType = "app.fushi/native_material"
+  static let viewType = FushiChannelName.nativeMaterial
 
   static func register(with registrar: FlutterPluginRegistrar) {
     registrar.register(FushiNativeMaterialFactory(), withId: viewType)

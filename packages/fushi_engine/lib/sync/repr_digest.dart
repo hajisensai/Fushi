@@ -9,9 +9,9 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 响应头名（host 与 client 共用的唯一字面量）。
 const String kReprDigestHeader = 'Repr-Digest';
@@ -52,6 +52,8 @@ Future<List<int>> sha256OfFileBytes(String path) async {
 /// 十几秒，不能占调用方（host 服务 / UI）所在的 isolate。
 Future<String> computeReprDigestSha256(File file) async {
   final String path = file.path;
-  final List<int> bytes = await Isolate.run(() => sha256OfFileBytes(path));
+  final List<int> bytes = await runIsolateWithRoots(
+    () => sha256OfFileBytes(path),
+  );
   return formatReprDigestSha256(bytes);
 }

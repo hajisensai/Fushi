@@ -17,41 +17,58 @@ const String kTorrentEngineCapability = 'torrentEngine';
 /// 路由前缀。
 const String kTorrentEngineRoutePrefix = '/api/torrent-engine';
 
-/// 能力位 `features` 的取值：对应 [TorrentBackend] 的各可选能力接口。
-abstract final class TorrentEngineFeature {
-  static const String removal = 'removal';
-  static const String pause = 'pause';
-  static const String detail = 'detail';
-  static const String metainfo = 'metainfo';
-  static const String pausedMetainfo = 'pausedMetainfo';
-  static const String trackers = 'trackers';
-  static const String bulkPriority = 'bulkPriority';
-}
-
 /// host 宣告的引擎能力（`capabilities.torrentEngine`）。
+///
+/// wire 形状只增不改：`features`（[TorrentEngineFeature] 名字列表）+ 旧对端认的
+/// `pauseControlAvailable` / `detailAvailable` 两个键，都由 [capabilities] 序列化。
 class TorrentEngineCapability {
   const TorrentEngineCapability({
     required this.supported,
     required this.backend,
-    this.features = const <String>{},
-    this.pauseControlAvailable,
-    this.detailAvailable,
+    this.capabilities,
     this.allowedRoots = const <String>[],
   });
 
   /// 解析能力位；不是 map / 没宣告 supported → null（= host 不提供）。
+  ///
+  /// 旧 host 的 `features` 按类型推导、恒为全套，真实的运行期缺席只体现在
+  /// `pauseControlAvailable` / `detailAvailable` 为 false 上：这里统一折进
+  /// [capabilities]（暂停原语缺席连带暂停态添加；详情原语缺席连带批量优先级，
+  /// 与 [TorrentBackendCapabilities.probed] 同一口径）。两个键都缺 = 未知。
   static TorrentEngineCapability? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? features = raw['features'];
     final Object? roots = raw['allowedRoots'];
+    final bool? pause = _optionalBool(raw['pauseControlAvailable']);
+    final bool? detail = _optionalBool(raw['detailAvailable']);
+    // 只认能上 wire 的能力名：本机事实（如本机会话诊断）对端说了也不算。
+    final Map<String, TorrentEngineFeature> byName =
+        <String, TorrentEngineFeature>{
+          for (final TorrentEngineFeature f in TorrentEngineFeature.values)
+            if (f.onWire) f.name: f,
+        };
+    final Set<TorrentEngineFeature> declared = features is List
+        ? <TorrentEngineFeature>{
+            for (final Object? f in features)
+              if (byName['$f'] case final TorrentEngineFeature feature) feature,
+          }
+        : <TorrentEngineFeature>{};
+    if (pause == false) {
+      declared
+        ..remove(TorrentEngineFeature.pause)
+        ..remove(TorrentEngineFeature.pausedMetainfo);
+    }
+    if (detail == false) {
+      declared
+        ..remove(TorrentEngineFeature.detail)
+        ..remove(TorrentEngineFeature.bulkPriority);
+    }
     return TorrentEngineCapability(
       supported: raw['supported'] == true,
       backend: (raw['backend'] ?? '').toString(),
-      features: features is List
-          ? <String>{for (final Object? f in features) '$f'}
-          : const <String>{},
-      pauseControlAvailable: _optionalBool(raw['pauseControlAvailable']),
-      detailAvailable: _optionalBool(raw['detailAvailable']),
+      capabilities: pause == null && detail == null
+          ? null
+          : TorrentBackendCapabilities(declared),
       allowedRoots: roots is List
           ? <String>[for (final Object? r in roots) '$r']
           : const <String>[],
@@ -64,57 +81,35 @@ class TorrentEngineCapability {
   /// host 实际用的引擎（`embedded` / `qbittorrent`）。
   final String backend;
 
-  /// [TorrentEngineFeature] 子集。
-  final Set<String> features;
-
-  /// [TorrentPauseBackend.pauseControlAvailable] 的 host 侧取值；null = 未知（host
-  /// 的内置引擎还没起，探测不为了回答它去拉起引擎）。
-  final bool? pauseControlAvailable;
-
-  /// [TorrentDetailBackend.detailAvailable] 的 host 侧取值；null 同上。
-  final bool? detailAvailable;
+  /// host 后端此刻的能力；null = 未知（host 的内置引擎还没起，探测不为了回答它
+  /// 去拉起引擎）。client 对未知乐观按全齐处理，真不支持时命令如实回失败。
+  final TorrentBackendCapabilities? capabilities;
 
   /// host 允许远程任务落盘的根目录（host 视角路径）。保存目录与移动目标必须在
   /// 其中之一下面；client 配路径映射时据此提示「对端那一侧的根」。
   final List<String> allowedRoots;
 
-  bool has(String feature) => features.contains(feature);
+  /// client 侧采用的能力：未知按全齐。
+  TorrentBackendCapabilities get effectiveCapabilities =>
+      capabilities ?? TorrentBackendCapabilities.all;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'supported': supported,
     'backend': backend,
-    'features': features.toList(growable: false)..sort(),
-    'pauseControlAvailable': pauseControlAvailable,
-    'detailAvailable': detailAvailable,
+    // 没有可用引擎的 host 不宣告任何能力（与旧 wire 一致）。
+    'features': <String>[
+      if (supported)
+        for (final TorrentEngineFeature f
+            in effectiveCapabilities.onWire.features)
+          f.name,
+    ]..sort(),
+    'pauseControlAvailable': capabilities?.has(TorrentEngineFeature.pause),
+    'detailAvailable': capabilities?.has(TorrentEngineFeature.detail),
     'allowedRoots': allowedRoots,
   };
 }
 
 bool? _optionalBool(Object? v) => v is bool ? v : null;
-
-/// 全部可选能力（内置引擎代理与 qb 后端都实现全套；引擎未起时 host 按类型报这一组）。
-const Set<String> kAllTorrentEngineFeatures = <String>{
-  TorrentEngineFeature.removal,
-  TorrentEngineFeature.pause,
-  TorrentEngineFeature.detail,
-  TorrentEngineFeature.metainfo,
-  TorrentEngineFeature.pausedMetainfo,
-  TorrentEngineFeature.trackers,
-  TorrentEngineFeature.bulkPriority,
-};
-
-/// 按后端实现的可选接口列出能力（host 侧装配能力位用）。
-Set<String> torrentEngineFeaturesOf(TorrentBackend backend) => <String>{
-  if (backend is TorrentRemovalBackend) TorrentEngineFeature.removal,
-  if (backend is TorrentPauseBackend) TorrentEngineFeature.pause,
-  if (backend is TorrentDetailBackend) TorrentEngineFeature.detail,
-  if (backend is TorrentMetainfoBackend) TorrentEngineFeature.metainfo,
-  if (backend is TorrentPausedMetainfoBackend)
-    TorrentEngineFeature.pausedMetainfo,
-  if (backend is TorrentTrackerMutationBackend) TorrentEngineFeature.trackers,
-  if (backend is TorrentBulkFilePriorityBackend)
-    TorrentEngineFeature.bulkPriority,
-};
 
 int _int(Object? v, int fallback) => v is num ? v.toInt() : fallback;
 
@@ -130,7 +125,10 @@ Map<String, Object?> torrentSnapshotToWire(TorrentSnapshot s) =>
       'hash': s.hash,
       'name': s.name,
       'progress': s.progress,
-      'state': s.state,
+      // 旧对端只认 `state` 并按词表解读：继续发它能懂的词（暂停态发 qB 的
+      // paused* 词），新对端读 `phase`。
+      'state': torrentLegacyStateWord(s),
+      'phase': s.phase.name,
       'savePath': s.savePath,
       'contentPath': s.contentPath,
       'amountLeft': s.amountLeft,
@@ -153,11 +151,17 @@ TorrentSnapshot? torrentSnapshotFromWire(Object? raw) {
   if (raw is! Map) return null;
   final String hash = _str(raw['hash']).trim().toLowerCase();
   if (hash.isEmpty) return null;
+  final String state = _str(raw['state']);
+  final TorrentStateWord word = torrentStateFromWord(state);
   return TorrentSnapshot(
     hash: hash,
     name: _str(raw['name']),
     progress: _double(raw['progress'], 0),
-    state: _str(raw['state']),
+    // 旧对端不发 `phase`：按全局唯一的词表从 `state` 兜底。
+    phase: TorrentPhase.values.asNameMap()[_str(raw['phase'])] ?? word.phase,
+    // 下载侧是否完成随 `state` 词走（暂停态发的是 pausedUP / pausedDL）。
+    downloadDone: word.downloadDone,
+    rawState: state,
     savePath: _str(raw['savePath']),
     contentPath: _str(raw['contentPath']),
     amountLeft: _int(raw['amountLeft'], -1),

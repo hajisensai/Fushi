@@ -42,6 +42,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/music/disc/music_disc_media.dart';
 import 'package:fushi_engine/media/music/server/music_server_loudness.dart'
     show MusicServerLoudness;
@@ -64,6 +65,7 @@ import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_loudness_resolver.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
+import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show setMpvPropertiesInOrder;
 
@@ -450,6 +452,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   List<MusicPlayItem> _mpvItems = <MusicPlayItem>[];
 
   Timer? _advanceTimer;
+
+  /// mpv 报的播放态（`stream.playing`）。
+  @playIntentState
   bool _playing = false;
 
   /// 切换期前一首的时长（把下一首的负 `audio-pts` 折算成前一首位置用）。
@@ -767,7 +772,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   Future<bool> _open(
     MusicPlayItem current,
     MusicPlayItem? next, {
-    required bool play,
+    @playbackGate required bool play,
   }) async {
     final Media? reuse = _takeQueuedStream(current);
     final int gen = ++_openGen;
@@ -1157,8 +1162,13 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     _pendingFromDuration = null;
   }
 
+  /// 媒体播放会话（BUG-5890）：在播时持有，暂停后留一个活动窗口；网络卷上的整文件哈希据此
+  /// 让路，不和正在出声的曲目抢带宽。
+  final MediaPlaybackHold _playbackHold = MediaPlaybackHold();
+
   void _onPlaying(bool playing) {
     _playing = playing;
+    _playbackHold.setPlaying(playing);
     // 暂停时设备停止消耗缓冲，越过时刻要等恢复后的下一个 audio-pts 重新算。
     if (!playing) _advanceTimer?.cancel();
     _emit(MusicBackendPlaying(playing));
@@ -1711,6 +1721,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _playbackHold.dispose();
     _openGen++;
     _nextGen++;
     _cancelNextRefresh();

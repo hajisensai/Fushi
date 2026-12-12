@@ -93,12 +93,17 @@ void main() {
     expect(out, allOf(contains('8.5'), contains('恋爱 / 日常')));
     expect(out, contains('backdrop：/x/bg.jpg'));
     expect(
+      _spec().render!(<String, Object?>{'key': 'book:k', 'cleared': true}),
+      contains('图片文件由后台回收'),
+    );
+    expect(
       _spec().render!(<String, Object?>{
         'key': 'book:k',
         'cleared': true,
         'files': 2,
+        'filesReclaimedAsync': true,
       }),
-      contains('2 个图片文件'),
+      contains('2 个图片文件交给后台回收'),
     );
   });
 }

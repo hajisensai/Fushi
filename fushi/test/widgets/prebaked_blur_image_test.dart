@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
+import '../helpers/pump_real_until.dart';
 
 /// [PrebakedBlurImage]：「继续游戏」卡 key art 背景的预烘焙模糊。
 ///
@@ -121,12 +122,11 @@ void main() {
       ),
     );
     // 解码 + 烘焙（Picture.toImage）都是真异步，交给 runAsync 跑完。
-    for (int i = 0; i < 10 && find.byType(RawImage).evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 50)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(
+      tester,
+      () => find.byType(RawImage).evaluate().isNotEmpty,
+      what: 'find.byType(RawImage).evaluate().isNotEmpty',
+    );
     await tester.pumpAndSettle();
     expect(find.byType(RawImage), findsOneWidget, reason: '烘焙结果应已上屏');
     expect(

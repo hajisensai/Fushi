@@ -308,6 +308,48 @@ describe('/dev/project', () => {
     expect(page.data).not.toContain('<script');
   });
 
+  it('历史回补只做一次：一段段往前取，取不到的那段停下；页面「全部」读库里所有天', async () => {
+    const up = fakeUpstream();
+    // 按请求的日期范围回包：近 30 天与往前第一段有数据，再往前 Cloudflare 报超出保留期。
+    const f = async (url, init = {}) => {
+      if (!String(url).includes('graphql')) return up.f(url, init);
+      up.calls.push({ url, init });
+      const { since } = JSON.parse(init.body).variables;
+      if (since < '2026-06-01') return Response.json({ data: null, errors: [{ message: 'query time range is too large' }] });
+      const day = since < '2026-09-22' ? '2026-08-01' : '2026-10-20';
+      return Response.json({ data: { viewer: { zones: [{ httpRequests1dGroups: [siteGroup(day, since < '2026-09-22' ? 700 : 4848)] }] } } });
+    };
+    const env = makeEnv({ PROJECT_FETCH: f, GITHUB_REPOS: REPO, CF_ANALYTICS_TOKEN: 'c', CF_ZONE_ID: 'z' });
+    await refreshProjectStats(env, NOW);
+    const ranges = up.calls.filter((c) => c.url.includes('graphql')).map((c) => JSON.parse(c.init.body).variables);
+    expect(ranges.map((v) => `${v.since}..${v.until}`)).toEqual([
+      '2026-09-22..2026-10-21', '2026-06-23..2026-09-21', '2026-03-24..2026-06-22',
+    ]);
+    expect(rows(env, 'SELECT day, page_views FROM site_daily ORDER BY day')).toEqual([
+      { day: '2026-08-01', page_views: 700 }, { day: '2026-10-20', page_views: 4848 },
+    ]);
+    // 第二次刷新不再回补。
+    const n = up.calls.length;
+    await refreshProjectStats(env, NOW + PROJECT_LIMITS.siteEveryMs);
+    expect(up.calls.slice(n).filter((c) => c.url.includes('graphql'))).toHaveLength(1);
+
+    const st30 = (await projectStats(env, NOW)).site;
+    expect(st30.days.map((d) => d.day)).toEqual(['2026-10-20']);
+    const all = (await projectStats(env, NOW, { siteDays: null })).site;
+    expect(all.days.map((d) => d.day)).toEqual(['2026-10-20', '2026-08-01']);
+    expect(all.totals.pageViews).toBe(5548);
+    expect(all.history).toMatchObject({ oldest: '2026-08-01', error: 'graphql: query time range is too large' });
+
+    const page = await devCall(env, 'GET', '/dev/project?site=all');
+    expect(page.data).toContain('全部浏览');
+    expect(page.data).toContain('<title>2026-08-01 · 浏览 700');
+    expect(page.data).toContain('最早一天 2026-08-01');
+    const def = await devCall(env, 'GET', '/dev/project?site=nope');
+    expect(def.data).toContain('近 30 天浏览');
+    expect(def.data).not.toContain('<title>2026-08-01');
+    expect((await devCall(env, 'GET', '/dev/project?site=90')).data).toContain('近 90 天浏览');
+  });
+
   it('官网与 traffic 有数据时渲染表格与折线', async () => {
     const up = fakeUpstream({
       graphql: { data: { viewer: { zones: [{ httpRequests1dGroups: [

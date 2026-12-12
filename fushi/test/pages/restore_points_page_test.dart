@@ -104,7 +104,23 @@ class _DirHost implements RestorePointsHost {
     }
     if (kind == AutoBackupMirrorKind.folder && folderDir == null) return null;
     if (kind == AutoBackupMirrorKind.server && serverDir == null) return null;
-    return IoBackupFolderMirror(_dirOf(kind)).list();
+    final MirrorFolderListing listing = await IoBackupFolderMirror(
+      _dirOf(kind),
+    ).list();
+    if (kind != AutoBackupMirrorKind.server) return listing;
+    // 服务器按设备分目录（SyncAssetStoreBackupMirror）：只有本机（设备 a）目录里的算 inOwnSlot。
+    return MirrorFolderListing(
+      points: <MirroredRestorePoint>[
+        for (final MirroredRestorePoint c in listing.points)
+          MirroredRestorePoint(
+            point: c.point,
+            metaText: c.metaText,
+            inOwnSlot: c.point.deviceId == 'a',
+          ),
+      ],
+      unreadable: listing.unreadable,
+      notDownloaded: listing.notDownloaded,
+    );
   }
 
   @override
@@ -734,7 +750,7 @@ void main() {
       _mirrorInto(server, foreign, device: 'b');
     });
 
-    testWidgets('「服务器」一节只列本机没有的副本，本机那份标「服务器上也有」；删除用服务器文案', (
+    testWidgets('「服务器」一节只列本机没有的副本，本机那份标「服务器上也有」；别的设备的副本只给取回、不给删', (
       WidgetTester tester,
     ) async {
       final _DirHost host = await pumpPage(tester, serverDir: server);
@@ -761,26 +777,16 @@ void main() {
         findsOneWidget,
       );
 
-      final FocusDriver driver = FocusDriver(tester);
+      // 别的设备写的那份：host 只许设备删自己的设备目录（device_backup_scope.dart），删除只由服务器管理员做。
       expect(
-        await driver.focusWidget(
-          find.byKey(
-            ValueKey<String>('restore-point-server-delete-$foreignId'),
-          ),
-        ),
-        isTrue,
+        find.byKey(ValueKey<String>('restore-point-server-delete-$foreignId')),
+        findsNothing,
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(find.text(t.restore_points_server_delete_body), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      expect(
+        find.byKey(ValueKey<String>('restore-point-server-copy-$foreignId')),
+        findsOneWidget,
       );
-      await tester.pumpAndSettle();
-      expect(host.copyCalls, <String>['delete:server:$foreignId']);
-      expect(Directory(p.join(server, foreignId)).existsSync(), isFalse);
-      expect(find.text(t.restore_points_server_empty), findsOneWidget);
+      expect(host.copyCalls, isEmpty);
     });
 
     testWidgets('「复制到本机」按服务器取回', (WidgetTester tester) async {

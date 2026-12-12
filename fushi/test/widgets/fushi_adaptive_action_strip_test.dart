@@ -197,8 +197,8 @@ void main() {
       'lib/src/pages/implementations/web_video_fushi_page.dart',
     ).readAsStringSync();
     expect(source, contains('FushiAdaptiveActionStrip'));
-    expect(source, contains('_webBarActions(m3e: true)'));
-    expect(source, contains('_webBarActions(m3e: false)'));
+    expect(source, contains('_webBarActions(_WebBarForm.capsule)'));
+    expect(source, contains('_webBarActions(_WebBarForm.titleBar)'));
     expect(source, isNot(contains('_m3eTopBarActions')));
   });
 }

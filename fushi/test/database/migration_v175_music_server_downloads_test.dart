@@ -45,7 +45,7 @@ void main() {
         trackUid: Value<String>('srv-$id'),
         sourceKey: const Value<String>('jf-1'),
         itemId: Value<String>(id),
-        filePath: Value<String>(path),
+        filePath: Value<StoredPath>(rootRegistry.toStored(path)),
         codec: const Value<String?>('flac'),
         sizeBytes: const Value<int?>(1234),
       );
@@ -74,7 +74,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     expect((await migrated.getMusicRemoteTrack('srv-a'))?.libraryAddedAt, 5);
     await migrated.recordMusicServerDownload(
       download('a', '/music/a.flac'),
@@ -83,7 +82,7 @@ void main() {
     );
     final MusicServerDownloadRow row = (await migrated
         .listMusicServerDownloadsOf(<String>['srv-a']))['srv-a']!;
-    expect(row.filePath, '/music/a.flac');
+    expect(rootRegistry.resolveNullable(row.filePath), '/music/a.flac');
     expect(row.downloadedAt, 9);
     // 已在库：入库时刻不变。
     expect((await migrated.getMusicRemoteTrack('srv-a'))?.libraryAddedAt, 5);
@@ -188,7 +187,7 @@ void main() {
 
       final List<MusicServerDownloadRow> gone = await db
           .deleteMusicServerDownloads(<String>['srv-x']);
-      expect(gone.single.filePath, '/m/x.flac');
+      expect(rootRegistry.resolveNullable(gone.single.filePath), '/m/x.flac');
       expect(
         (await db.listMusicServerDownloadsOf(<String>[
           'srv-x',

@@ -17,6 +17,7 @@
 /// 不依赖模板版本（整面 WebView 渲染的恰恰是改过模板的卡，样式表可能是旧副本）。
 library;
 
+import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show FushiMotion;
 
@@ -70,8 +71,10 @@ final String kSrsCardTranslationBlurCss = () {
 ///   同一次抬起读到就不取词、不报点空白。位移门与取词脚本相同（12px）。
 const String kSrsCardTranslationBlurScript =
     '''
+$kFushiTouchTrackerJs
 (function(){
   if (window.__fushiSrsTranslationBlur) return;
+  var T = window.__fushiTouch, tid = null;
   var ON = '$kSrsCardBlurTranslationClass';
   var SHOWN = '$kSrsCardTranslationRevealedClass';
   var SEL = '$kSrsCardTranslationSelector';
@@ -157,17 +160,33 @@ const String kSrsCardTranslationBlurScript =
     window.__fushiSrsTapConsumed = tap(x, y);
   }
   var opts = {capture: true, passive: true};
+  // 单指按 identifier 认，不看 touches.length（滞留的幽灵触点，反馈 EETUnwU_ga）。
   window.addEventListener('touchstart', function(e){
-    if (e.touches.length !== 1) { has = false; return; }
-    var t = e.touches[0]; start(t.clientX, t.clientY);
+    var t = T.begin(e);
+    if (!t) return;
+    if (T.multi(e, t.identifier)) { tid = null; has = false; return; }
+    tid = t.identifier;
+    start(t.clientX, t.clientY);
   }, opts);
   window.addEventListener('touchmove', function(e){
-    var t = e.touches[0]; if (t) move(t.clientX, t.clientY);
+    T.track(e);
+    var t = T.find(e.touches, tid); if (!t) return;
+    if (T.multi(e, tid)) { tid = null; has = false; return; }
+    move(t.clientX, t.clientY);
   }, opts);
   window.addEventListener('touchend', function(e){
-    var t = e.changedTouches[0]; if (t) end(t.clientX, t.clientY);
+    var t = T.find(e.changedTouches, tid);
+    T.end(e);
+    if (!t) return;
+    var multi = T.multi(e, tid);
+    tid = null;
+    if (multi) { has = false; return; }
+    end(t.clientX, t.clientY);
   }, opts);
-  window.addEventListener('touchcancel', function(){ has = false; }, opts);
+  window.addEventListener('touchcancel', function(e){
+    T.end(e);
+    if (T.find(e.changedTouches, tid)) { tid = null; has = false; }
+  }, opts);
   window.addEventListener('pointerdown', function(e){
     if (e.pointerType === 'touch' || e.button !== 0) return;
     start(e.clientX, e.clientY);

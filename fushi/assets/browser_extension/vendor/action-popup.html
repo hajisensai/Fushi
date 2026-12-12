@@ -374,7 +374,7 @@
         <span class="msr-slot" data-fushi-icon="settings" data-fushi-icon-size="24"></span>
       </button>
     </header>
-    <div class="hp-connection" id="hp-connection" data-tone="loading" title="点击重新检测连接" data-i18n-title="ap_connection_recheck_title">
+    <div class="hp-connection" id="hp-connection" data-tone="loading">
       <span class="hp-connection-icon" aria-hidden="true">
         <span class="msr-slot hp-tone-loading" data-fushi-icon="sync" data-fushi-icon-size="22"></span>
         <span class="msr-slot hp-tone-good" data-fushi-icon="check_circle" data-fushi-icon-size="22"></span>
@@ -382,8 +382,8 @@
         <span class="msr-slot hp-tone-danger" data-fushi-icon="error" data-fushi-icon-size="22"></span>
       </span>
       <span class="hp-connection-copy">
-        <span class="hp-connection-title" id="hp-connection-title" data-i18n="ap_connection_checking">正在检测 Fushi…</span>
-        <span class="hp-connection-detail" id="hp-connection-detail" data-i18n="ap_connection_detail">查词与字幕服务</span>
+        <span class="hp-connection-title" id="hp-connection-title"></span>
+        <span class="hp-connection-detail" id="hp-connection-detail"></span>
       </span>
       <span class="msr-slot hp-connection-recheck" data-fushi-icon="refresh" data-fushi-icon-size="20" aria-hidden="true"></span>
     </div>
@@ -474,6 +474,7 @@
       <div class="hp-list" id="hp-list"></div>
     </section>
   </div>
+  <script src="../settings-manifest.js"></script>
   <script src="../locales/en.js"></script>
   <script src="../i18n.js"></script>
   <script src="../material-color.js"></script>

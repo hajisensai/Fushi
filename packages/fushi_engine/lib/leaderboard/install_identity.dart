@@ -26,14 +26,15 @@
 // 钥匙生成 + PoW + 每 IP 限流的代价。
 
 import 'dart:convert';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:fushi_compute/fushi_compute.dart';
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_signing.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// HMAC 的固定 key（版本化：换推导方式时换 key，旧 id 自然作废）。
 const String kInstallSeedHmacKey = 'fushi-install-id-v1';
@@ -107,7 +108,7 @@ Uint8List installSeedFrom(String material) =>
 /// **纯函数**：32 字节 seed → P-256 私钥标量（大端 32 字节），d = (seed mod (n−1)) + 1。
 Uint8List installPrivateKeyFromSeed(Uint8List seed) {
   if (seed.length != 32) {
-    throw ArgumentError.value(seed.length, 'seed', 'must be 32 bytes');
+    throw ContractError.value(seed.length, 'seed', 'must be 32 bytes');
   }
   final BigInt d = (_bytesToBigInt(seed) % (_n - BigInt.one)) + BigInt.one;
   return _bigIntTo32(d);
@@ -151,7 +152,7 @@ String solveInstallPow(String installId, {int bits = kInstallPowBits}) =>
 Future<String> solveInstallPowInBackground(
   String installId, {
   int bits = kInstallPowBits,
-}) => Isolate.run<String>(() => solveInstallPow(installId, bits: bits));
+}) => runIsolateWithRoots<String>(() => solveInstallPow(installId, bits: bits));
 
 /// 一个安装的签名身份（私钥只在内存里；推导自 seed，不持久化私钥）。
 class InstallIdentity {

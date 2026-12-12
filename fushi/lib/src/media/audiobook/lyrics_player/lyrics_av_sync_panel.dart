@@ -17,13 +17,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_av_sync_stepper.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_speed_panel.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 面板根节点 key（测试用）。
 const ValueKey<String> kLyricsAvSyncPanelKey = ValueKey<String>(
@@ -84,11 +83,9 @@ class LyricsAvSyncPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
-    final ColorScheme scheme = theme.colorScheme;
-    final FushiAppleColors? apple = glass ? appleColorsOf(context) : null;
-    final Color fg = apple?.label ?? scheme.onSurface;
-    final Color secondary = apple?.secondaryLabel ?? scheme.onSurfaceVariant;
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final Color fg = roles.label;
+    final Color secondary = roles.secondaryLabel;
 
     final Widget body = Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 14),
@@ -157,10 +154,7 @@ class LyricsAvSyncPanel extends StatelessWidget {
         onKeyEvent: _onKey,
         child: Material(
           type: MaterialType.transparency,
-          child: FushiGlassSurface(
-            borderRadius: BorderRadius.all(Radius.circular(glass ? 22 : 28)),
-            child: body,
-          ),
+          child: FushiFloatingPanelSurface(child: body),
         ),
       ),
     );

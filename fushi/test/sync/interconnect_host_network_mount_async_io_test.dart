@@ -360,9 +360,11 @@ void main() {
     VideoBooksCompanion.insert(
       bookUid: _kVideoId,
       title: 'EP1',
-      videoPath: videoPath,
-      coverPath: Value<String?>(coverPath),
-      subtitleSource: Value<String?>(sidecarPath),
+      videoPath: rootRegistry.toStored(videoPath),
+      coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(coverPath)),
+      subtitleSource: Value<StoredSubtitleSource?>(
+        storedSubtitleSourceOrNull(sidecarPath),
+      ),
       subtitleFormat: const Value<String?>('srt'),
     ),
   );

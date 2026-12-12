@@ -1,4 +1,4 @@
-# 生成 2026-10 UI / 动效重做的效果图（Windows 版，与 render_previews.sh 等价）。
+﻿# 生成 2026-10 UI / 动效重做的效果图（Windows 版，与 render_previews.sh 等价）。
 #   powershell -ExecutionPolicy Bypass -File fushi/tool/design_preview/render_previews.ps1 [-Out <目录>]
 param([string]$Out)
 $ErrorActionPreference = "Stop"

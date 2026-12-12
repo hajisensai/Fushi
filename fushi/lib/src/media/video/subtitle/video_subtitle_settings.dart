@@ -14,8 +14,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_asr_core/asr_core.dart' show ModelDownloadEvent;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart'
@@ -136,7 +136,7 @@ class VideoSubtitleMossSettingsRow extends StatefulWidget {
 class _VideoSubtitleMossSettingsRowState
     extends State<VideoSubtitleMossSettingsRow> {
   VideoSubtitleMossState? _state;
-  ModelDownloadEvent? _download;
+  ModelAssetProgress? _download;
 
   /// 下载 / 删除失败（一直显示到下一次操作或切后端）。
   String? _error;
@@ -153,17 +153,18 @@ class _VideoSubtitleMossSettingsRowState
     super.initState();
     unawaited(_refresh());
     // 下载归全应用登记表（kZZmXQBv7E）：离开设置页再回来接回进行中的那条。
-    final Stream<ModelDownloadEvent>? running = widget.port.resumeEnsure();
+    final Stream<ModelAssetProgress>? running = widget.port.resumeEnsure();
     if (running != null) {
       _download = _starting;
       unawaited(_follow(running));
     }
   }
 
-  static const ModelDownloadEvent _starting = ModelDownloadEvent(
-    fileName: '',
+  static const ModelAssetProgress _starting = ModelAssetProgress(
     receivedBytes: 0,
-    totalBytes: 0,
+    totalBytes: null,
+    currentItem: null,
+    cancelling: false,
   );
 
   @override
@@ -202,12 +203,14 @@ class _VideoSubtitleMossSettingsRowState
   }
 
   /// 跟一条 MOSS 下载的进度；离开页面只摘掉监听，下载本身继续。
-  Future<void> _follow(Stream<ModelDownloadEvent> download) async {
+  Future<void> _follow(Stream<ModelAssetProgress> download) async {
     try {
-      await for (final ModelDownloadEvent e in download) {
+      await for (final ModelAssetProgress e in download) {
         if (!mounted) return;
         setState(() => _download = e);
       }
+    } on ModelAssetCancelled {
+      // 别处取消了：不算失败，下面重查一遍状态。
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     }
@@ -247,7 +250,7 @@ class _VideoSubtitleMossSettingsRowState
   @override
   Widget build(BuildContext context) {
     final VideoSubtitleMossState? state = _state;
-    final ModelDownloadEvent? download = _download;
+    final ModelAssetProgress? download = _download;
     final String? error = _error ?? _statusError;
     final String subtitle =
         error ??
@@ -305,11 +308,7 @@ class _VideoSubtitleMossSettingsRowState
         if (download != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: FushiLinearProgressIndicator(
-              value: download.totalBytes > 0
-                  ? download.receivedBytes / download.totalBytes
-                  : null,
-            ),
+            child: FushiLinearProgressIndicator(value: download.fraction),
           ),
       ],
     );

@@ -9,38 +9,37 @@ library;
 /// 进 `MediaKind` 只会让那个枚举多两个没人用的成员。跨域换算不存在，也不需要。
 enum UpdateFeedKind {
   /// 订阅的番剧下载到新集。
-  videoEpisode('videoEpisode'),
+  videoEpisode('videoEpisode', 'updates_notify_video_episode'),
 
   /// 在线漫画（Mihon / Aidoku 源）出新章。
-  mangaChapter('mangaChapter'),
+  mangaChapter('mangaChapter', 'updates_notify_manga_chapter'),
 
   /// 已装漫画扩展有新版本。
-  mangaExtension('mangaExtension'),
+  mangaExtension('mangaExtension', 'updates_notify_manga_extension'),
 
   /// Fushi 自身有新发布版本。
-  appRelease('appRelease'),
+  appRelease('appRelease', 'updates_notify_app_release'),
 
   /// 已装视频（Aniyomi）扩展有新版本。与 [mangaExtension] 分开成域：两个生态的
   /// 扩展页、开关与「要不要提醒」各自独立，混成一个域就没法只关其中一边。
   ///
   /// **追加在末尾**：`updateNotificationId` 的分组 id 用 `index` 占高位，插在
   /// 中间会让既有域的分组通知 id 跨版本漂移，撤不掉上个进程发的那条。
-  animeExtension('animeExtension');
+  animeExtension('animeExtension', 'updates_notify_anime_extension'),
 
-  const UpdateFeedKind(this.dbValue);
+  /// 已装小说（LNReader）插件有新版本。同样**追加在末尾**（理由见
+  /// [animeExtension]）；与漫画 / 视频扩展各自成域，开关独立。
+  novelExtension('novelExtension', 'updates_notify_novel_extension');
+
+  const UpdateFeedKind(this.dbValue, this.enabledPrefKey);
 
   /// 落 `update_feed_entries.kind` 的字面量。与枚举名同形，但**显式写死**：
   /// 枚举名是可重构的代码符号，列值是已落地的数据，两者不该被同一次改名连坐。
   final String dbValue;
 
-  /// 每个域一个「要不要提醒」的开关，落 `preferences`。
-  String get enabledPrefKey => switch (this) {
-    UpdateFeedKind.videoEpisode => 'updates_notify_video_episode',
-    UpdateFeedKind.mangaChapter => 'updates_notify_manga_chapter',
-    UpdateFeedKind.mangaExtension => 'updates_notify_manga_extension',
-    UpdateFeedKind.animeExtension => 'updates_notify_anime_extension',
-    UpdateFeedKind.appRelease => 'updates_notify_app_release',
-  };
+  /// 每个域一个「要不要提醒」的开关，落 `preferences`（键名冻结）。写成构造参数而不是
+  /// 计算型 getter：键的值域由枚举常量闭合，`fushi_raw_pref_access` 按常量值判它受限。
+  final String enabledPrefKey;
 
   /// 未登记的 [dbValue] 返回 null（旧版本写下的、本版本已删的域，读回来不该崩）。
   static UpdateFeedKind? fromDbValue(String value) {
@@ -81,23 +80,24 @@ String mangaChapterTargetKey({
   required String chapterKey,
 }) => '$bookKey|$chapterKey';
 
-/// 扩展新版的域内身份（漫画与视频扩展两个域共用）。带 versionCode：同一扩展的
-/// 下一个版本是另一条事件。
-String mangaExtensionTargetKey({
-  required String packageName,
-  required int versionCode,
-}) => '$packageName|$versionCode';
+/// 扩展新版的域内身份（漫画 / 视频 / 小说扩展三个域共用）。带版本令牌：同一
+/// 扩展的下一个版本是另一条事件。[versionKey] 是宿主的稳定版本令牌（Mihon =
+/// versionCode 的十进制串，与 v101 起落库的身份同形；LNReader = 版本号串）。
+String extensionTargetKey({
+  required String extensionId,
+  required String versionKey,
+}) => '$extensionId|$versionKey';
 
 /// 后台自动更新扩展的结果（[ExtensionAutoUpdateOutcome]）在更新中心的身份：
 /// 在「有新版」那条身份后缀结果名。与「有新版」**不是同一条**事件——那条可能
 /// 早就投递过（自动更新关着时、或上次被推迟），插入是幂等的，复用同一身份结果就
 /// 永远落不进去。
 String extensionAutoUpdateTargetKey({
-  required String packageName,
-  required int versionCode,
+  required String extensionId,
+  required String versionKey,
   required ExtensionAutoUpdateOutcome outcome,
 }) =>
-    '${mangaExtensionTargetKey(packageName: packageName, versionCode: versionCode)}'
+    '${extensionTargetKey(extensionId: extensionId, versionKey: versionKey)}'
     '|${outcome.name}';
 
 /// 后台自动更新一个扩展的结局。

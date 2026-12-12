@@ -67,8 +67,11 @@ extension _VideoControlsPopover on _VideoFushiPageState {
     final Widget volumeButton = ValueListenableBuilder<double>(
       valueListenable: _volumeDisplay,
       builder: (BuildContext context, double value, Widget? child) {
-        return FushiTooltip(
-          message: t.shortcut_action_video_toggle_mute,
+        // 入口不挂 tooltip（与倍速入口一致）：桌面悬停即弹浮层，tooltip 气泡会压在
+        // 浮层上；而且点它是开浮层、不是静音，「静音切换」只属于浮层里的静音键。
+        // 读屏名由 Semantics 给。
+        return Semantics(
+          label: t.video_control_volume,
           child: _chromeIconButton(
             icon: _volumeIconFor(value),
             desktop: desktop,
@@ -456,9 +459,7 @@ extension _VideoControlsPopover on _VideoFushiPageState {
 
   /// 浮层的 M3E 中性底色：按**页面**主题（不是浮层内换过的中性方案）取，与悬浮
   /// 胶囊同一种（[videoM3eFloatingColor]）；Apple / 墨水屏不用。
-  Color? get _videoPopoverM3eSurface => _m3eChrome && !isEinkTheme(context)
-      ? videoM3eFloatingColor(Theme.of(context).colorScheme)
-      : null;
+  Color? get _videoPopoverM3eSurface => _chromeSkin.popoverSurface(context);
 
   // 浮层内容的主题（Apple 恒深色档 / M3E 中性方案 / 墨水屏实底）由
   // [VideoControlPopoverFrame] 统一提供，这里不再按设计系统各包一层 Theme。

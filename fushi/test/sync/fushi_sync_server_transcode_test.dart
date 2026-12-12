@@ -1,9 +1,9 @@
-import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -13,6 +13,7 @@ import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
+
 import '../support/app_host_test_assembly.dart';
 
 /// 视频方法真实、其余存根的库服务（对照 `fushi_sync_server_video_test.dart`）。

@@ -17,8 +17,11 @@ import 'package:fushi_anki/fushi_anki_core.dart'
     show
         FushiCardFieldItem,
         FushiCardFieldStyle,
-        FushiCardFields,
         FushiCardSide,
+        FieldRoleConsumer,
+        FushiFieldRole,
+        fieldRoleMentionedIn,
+        fieldRoleFor,
         fushiCardBackLayoutOf,
         fushiCardTemplateFor,
         kFushiCardBackTemplate,
@@ -72,30 +75,36 @@ class SrsTemplatePreset {
   bool get makesCards => kind != SrsTemplatePresetKind.blank;
 }
 
-/// 按字段名认释义字段：先认 Lapis / Fushi 卡片的字段名，再认常见的英文 / 中日文名字（Anki 基础类型的
-/// `Back` 也算：问答卡的背面就是意思）。
-const List<String> _kMeaningNames = <String>[
-  'MainDefinition',
-  'Glossary',
-  'Meaning',
-  'Definition',
-  'Definitions',
-  'SelectionText',
-  'LookupSelection',
-  'Back',
+/// 释义字段的角色优先序（按字段角色认，[fieldRoleFor] 的 [FieldRoleConsumer.templatePreset] 范围）：
+/// 主释义 > 全部释义 > 选中内容；同名次按字段顺序。这个消费方只认角色自己的字段名与
+/// `Meaning` / `Definition` / `Definitions` / `Back` 四个同义名（K5 合表前 `_kMeaningNames` 的
+/// 全部名字），歧义的裸 `Meaning` / `Definition` / `Back` 按「全部释义」排。
+///
+/// 与合表前的名字列表相比有意改了一处排序：`Back`（问答卡的背面就是意思）现在与其它释义同档，
+/// 排在 `SelectionText` / `LookupSelection` 前面——选中内容只是弹窗里选的一截，做反向卡的题面
+/// 不如整条释义；`Glossary` / `Meaning` / `Definition` / `Definitions` 同档后按字段顺序取。
+const List<FushiFieldRole> _kMeaningRoles = <FushiFieldRole>[
+  FushiFieldRole.mainDefinition,
+  FushiFieldRole.glossary,
+  FushiFieldRole.lookupSelection,
 ];
 
-final RegExp _meaningPattern = RegExp(
-  r'meaning|definition|gloss|translation|释义|釋義|意味|意思|词义|詞義|定義|訳',
-  caseSensitive: false,
-);
+/// [name] 是不是释义类字段：认出的角色在 [_kMeaningRoles] 里时返回它的优先级（小的优先），
+/// 否则 null。
+int? _meaningRank(String name) {
+  final FushiFieldRole? role = fieldRoleFor(
+    name,
+    FieldRoleConsumer.templatePreset,
+  );
+  final int rank = role == null ? -1 : _kMeaningRoles.indexOf(role);
+  return rank < 0 ? null : rank;
+}
 
-/// 单词音频的字段名（优先于别的音频字段：听力卡考的是单词）。
-const List<String> _kTermAudioNames = <String>[
-  FushiCardFields.termAudio,
-  'ExpressionAudio',
-  'WordAudio',
-];
+/// 是单词音频字段（[FushiFieldRole.termAudio]：`TermAudio` / `ExpressionAudio` / `WordAudio`，
+/// 优先于别的音频字段：听力卡考的是单词）。
+bool _isTermAudioName(String name) =>
+    fieldRoleFor(name, FieldRoleConsumer.templatePreset) ==
+    FushiFieldRole.termAudio;
 
 bool _isContent(SrsFieldDef f) => switch (srsFieldKind(f)) {
   SrsFieldKind.text || SrsFieldKind.rich => true,
@@ -104,7 +113,7 @@ bool _isContent(SrsFieldDef f) => switch (srsFieldKind(f)) {
 
 SrsFieldDef? _termField(SrsNoteTypeView type) =>
     type.fields
-        .where((SrsFieldDef f) => f.id == type.termFieldId)
+        .where((SrsFieldDef f) => f.id == type.effectiveTermFieldId)
         .firstOrNull ??
     type.fields.where(_isContent).firstOrNull;
 
@@ -113,14 +122,19 @@ SrsFieldDef? _meaningField(SrsNoteTypeView type, SrsFieldDef? term) {
     for (final SrsFieldDef f in type.fields)
       if (f.id != term?.id && _isContent(f)) f,
   ];
-  for (final String name in _kMeaningNames) {
-    final SrsFieldDef? hit = candidates
-        .where((SrsFieldDef f) => f.name.toLowerCase() == name.toLowerCase())
-        .firstOrNull;
-    if (hit != null) return hit;
+  SrsFieldDef? best;
+  int? bestRank;
+  for (final SrsFieldDef f in candidates) {
+    final int? rank = _meaningRank(f.name);
+    if (rank != null && (bestRank == null || rank < bestRank)) {
+      best = f;
+      bestRank = rank;
+    }
   }
+  if (best != null) return best;
+  // 兜底：名字里含释义 / 翻译字样（`English Definition`），子串同样只查字段角色表。
   return candidates
-      .where((SrsFieldDef f) => _meaningPattern.hasMatch(f.name))
+      .where((SrsFieldDef f) => fieldRoleMentionedIn(f.name) != null)
       .firstOrNull;
 }
 
@@ -129,13 +143,8 @@ SrsFieldDef? _audioField(SrsNoteTypeView type) {
     for (final SrsFieldDef f in type.fields)
       if (srsFieldKind(f) == SrsFieldKind.audio) f,
   ];
-  for (final String name in _kTermAudioNames) {
-    final SrsFieldDef? hit = audio
-        .where((SrsFieldDef f) => f.name == name)
-        .firstOrNull;
-    if (hit != null) return hit;
-  }
-  return audio.firstOrNull;
+  return audio.where((SrsFieldDef f) => _isTermAudioName(f.name)).firstOrNull ??
+      audio.firstOrNull;
 }
 
 /// [type] 可用的起点预设（反向、听力、空白，顺序固定）。填空类型只有一个模板，返回空表。
@@ -181,10 +190,13 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
     final String back = _fushiBack(type);
     // 内置 Fushi 卡片的反向卡认主释义（MainDefinition）：制卡时写进的那条释义。
     final SrsFieldDef? main = type.fields
-        .where((SrsFieldDef f) => f.name == 'MainDefinition')
+        .where(
+          (SrsFieldDef f) =>
+              f.name == FushiFieldRole.mainDefinition.fushiCardName,
+        )
         .firstOrNull;
     final SrsFieldDef? termAudio = type.fields
-        .where((SrsFieldDef f) => _kTermAudioNames.contains(f.name))
+        .where((SrsFieldDef f) => _isTermAudioName(f.name))
         .firstOrNull;
     return <SrsTemplatePreset>[
       preset(

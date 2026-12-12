@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import 'package:fushi/src/media/video/seek_tracker.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
@@ -107,7 +108,7 @@ void main() {
       expect(platform.state.rate, 1.5);
     });
 
-    test('seek 在途：旧位置快照不回灌，落进容差 / 收到回执才接受上报', () async {
+    test('seek 在途：旧位置快照不回灌，只有回执才结束在途（不按位置离目标多近去猜）', () async {
       final WebVideoPlatformPlayer p = WebVideoPlatformPlayer(
         evaluate: (String s) async => s.contains('.seek(') ? 'bridge' : 'ok',
       );
@@ -118,9 +119,14 @@ void main() {
       p.applySnapshot(_state(pos: 10250, paused: true));
       expect(p.state.position, const Duration(seconds: 300));
       expect(p.debugSeekInFlight, isTrue);
-      // 落地：上报进入容差 → 结束在途，此后照常跟随上报。
+      // 上报已经到了目标附近，但回执没来：仍在途、不回灌（不按位置猜落地）。
       p.applySnapshot(_state(pos: 300400, paused: true));
+      expect(p.debugSeekInFlight, isTrue);
+      expect(p.state.position, const Duration(seconds: 300));
+      // 回执到：结束在途，此后照常跟随上报。
+      p.applySeekDone(const WebVideoSeekDone(ok: true, err: '', id: 1));
       expect(p.debugSeekInFlight, isFalse);
+      p.applySnapshot(_state(pos: 300400, paused: true));
       expect(p.state.position, const Duration(milliseconds: 300400));
       p.applySnapshot(_state(pos: 300900, paused: true));
       expect(p.state.position, const Duration(milliseconds: 300900));
@@ -175,6 +181,25 @@ void main() {
       // 新上报一到照常跟随。
       platform.applySnapshot(_state(pos: 12000));
       expect(platform.state.position, const Duration(seconds: 12));
+    });
+
+    test('站点缓冲结束 / 帧刚变得可截：发一项不带身份的「新帧已显示」（复审 OCR 缺口）', () async {
+      final WebVideoPlatformPlayer p = WebVideoPlatformPlayer(
+        evaluate: (String s) async => 'ok',
+      );
+      final List<SeekBackendEvent> events = <SeekBackendEvent>[];
+      p.seekEvents.listen(events.add);
+      p.applySnapshot(_state(pos: 1000, paused: true), buffering: true);
+      // Netflix（DRM）页面截不了、也没有表面截帧：缓冲结束照样算新帧显示。
+      expect(events, isEmpty);
+      p.applySnapshot(_state(pos: 1000, paused: true));
+      expect(events, hasLength(1));
+      expect(events.single.landed, isTrue);
+      expect(events.single.tag, isNull);
+      // 同一帧继续上报：不再发。
+      p.applySnapshot(_state(pos: 1000, paused: true));
+      expect(events, hasLength(1));
+      await p.dispose();
     });
 
     test('seek 回执：只认最后一次；失败也结束在途，真实位置回灌', () async {

@@ -9,6 +9,9 @@
 /// 在 app 的 `fushi/lib/src/profile/combo/fushi_settings_tree.dart`。
 library;
 
+import 'package:fushi_core/fushi_core.dart'
+    show ContractError, kProfileComboCategory;
+
 /// 组合挂载的层，按**优先级从高到低**声明：作品 → 媒体类型 → 语言 → 默认。
 ///
 /// 每个叶子各自从高往低找，取第一个单独设置了它的层；都没有就取默认组合。
@@ -35,7 +38,7 @@ enum ComboScope {
 
 /// 合成设置项（只存在于组合模型、存量 `profile_settings` 里没有的项，如复习库归属）的
 /// category。新持久化名，进 `profile_settings` 时与存量 category 并列。
-const String kComboSyntheticCategory = 'combo';
+const String kComboSyntheticCategory = kProfileComboCategory;
 
 /// 一个设置项的身份：`profile_settings` 的 (category, key)。
 ///
@@ -165,8 +168,10 @@ class SettingsNode {
   /// * `true`：缺的键逐键继承下一层（最终落到默认组合）。用于「一行一个独立对象」的叶子，
   ///   例如词典启用 / 顺序（一行一本词典）：Profile 只拥有「怎么排、开不开」，不拥有「装了
   ///   哪些」（BUG-1994），快照里没有某本词典的行 = 那本沿用当前值，而不是「没有词典」。
-  ///   迁移比较时也只看快照里有的、默认组合也有的行（默认组合没有的行 = 已不存在的对象，
-  ///   不构成差异），否则每个在新词典导入前建的 Profile 都会被误判成「单独设置了词典」。
+  ///   迁移比较时只看快照里有的行：快照缺行 = 沿用，不构成差异（否则每个在新词典导入前建的
+  ///   Profile 都会被误判成「单独设置了词典」）；默认组合此刻没有、快照里有的行算差异（组合
+  ///   阶段 3：服务器词典目录还没拉到时那一行不在默认组合里，丢掉就丢了这份配置对它的选择，
+  ///   BUG-4693）。见 `diffAgainstDefaults`。
   final bool absentKeysInherit;
 
   bool get isLeaf => children.isEmpty;
@@ -182,7 +187,7 @@ class SettingsTree {
        _isExcluded = isExcluded ?? _neverExcluded {
     for (final SettingsNode r in roots) {
       if (r.id.contains('.')) {
-        throw ArgumentError.value(
+        throw ContractError.value(
           r.id,
           'roots',
           'root id must not contain "."',
@@ -192,7 +197,7 @@ class SettingsTree {
     }
     final SettingsNode? fallback = _nodes[fallbackLeafId];
     if (fallback == null || !fallback.isLeaf) {
-      throw ArgumentError.value(
+      throw ContractError.value(
         fallbackLeafId,
         'fallbackLeafId',
         'must name a registered leaf',
@@ -202,7 +207,7 @@ class SettingsTree {
       for (final SettingKey k in leaf.syntheticSettings.keys) {
         final String? prior = _syntheticOwner[k];
         if (prior != null) {
-          throw ArgumentError(
+          throw ContractError(
             'synthetic key $k claimed by $prior and ${leaf.id}',
           );
         }
@@ -227,22 +232,22 @@ class SettingsTree {
 
   void _register(SettingsNode node, SettingsNode? parent) {
     if (node.id.isEmpty) {
-      throw ArgumentError('empty node id');
+      throw ContractError('empty node id');
     }
     if (_nodes.containsKey(node.id)) {
-      throw ArgumentError('duplicate node id ${node.id}');
+      throw ContractError('duplicate node id ${node.id}');
     }
     if (parent != null && !node.id.startsWith('${parent.id}.')) {
-      throw ArgumentError('node ${node.id} must be prefixed by ${parent.id}.');
+      throw ContractError('node ${node.id} must be prefixed by ${parent.id}.');
     }
     if (node.isLeaf &&
         node.matchers.isEmpty &&
         node.syntheticDefaults.isEmpty &&
         node.id != fallbackLeafId) {
-      throw ArgumentError('leaf ${node.id} claims no setting keys');
+      throw ContractError('leaf ${node.id} claims no setting keys');
     }
     if (node.isLeaf && node.splittableAt.contains(ComboScope.defaults)) {
-      throw ArgumentError(
+      throw ContractError(
         'leaf ${node.id}: defaults is implicit, do not list it in splittableAt',
       );
     }
@@ -260,14 +265,19 @@ class SettingsTree {
   /// 全部叶子（深度优先、声明顺序）。
   List<SettingsNode> get leaves => List<SettingsNode>.unmodifiable(_leaves);
 
-  /// 按 id 取节点；不存在抛 [ArgumentError]。
+  /// 按 id 取节点；不存在抛 [ContractError]（调用方传了代码里不存在的 id）。存储里读来的 id 用
+  /// [lookup]。
   SettingsNode node(String id) {
     final SettingsNode? n = _nodes[id];
-    if (n == null) throw ArgumentError.value(id, 'id', 'unknown settings node');
+    if (n == null) throw ContractError.value(id, 'id', 'unknown settings node');
     return n;
   }
 
   bool contains(String id) => _nodes.containsKey(id);
+
+  /// 按 id 取节点；不存在返回 null。id 来自存储（`split:<叶子>` 标记等，可能是更新版本或坏数据
+  /// 写的）时用它，不走会抛 [ContractError] 的 [node]——那是给代码里写死的 id 用的。
+  SettingsNode? lookup(String id) => _nodes[id];
 
   /// 父节点 id；根节点返回 null。
   String? parentOf(String id) {

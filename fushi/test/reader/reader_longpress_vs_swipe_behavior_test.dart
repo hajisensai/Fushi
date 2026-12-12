@@ -1,10 +1,10 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2919：长按拖选与滑动翻页是并行识别器，长按计时器先 fire 就会让翻页让路，
 /// 用户「翻个页有时都会选中」。这里用 Node 真执行生成的长按 IIFE（伪 DOM + 虚拟
@@ -33,7 +33,7 @@ void main() {
 
       final Map<String, dynamic> current = await _runHarness(
         nodeExe,
-        ReaderSelectionScripts.longPressDragGestureScript(),
+        readerEngineModuleScript('long_press_drag'),
         swipeDist,
       );
       expect(current['holdStill'], <String, bool>{
@@ -55,9 +55,12 @@ void main() {
 
       final Map<String, dynamic> legacy = await _runHarness(
         nodeExe,
-        ReaderSelectionScripts.longPressDragGestureScript(
-          delayMs: 280,
-          slop: 16,
+        readerEngineModuleScript(
+          'long_press_drag',
+          constants: const <String, Object>{
+            'longPressDelayMs': 280,
+            'tapSlopPx': 16,
+          },
         ),
         swipeDist,
       );

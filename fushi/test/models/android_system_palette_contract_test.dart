@@ -17,6 +17,7 @@ import 'package:material_color_utilities/material_color_utilities.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   final TestWidgetsFlutterBinding binding =
@@ -72,6 +73,8 @@ void main() {
       ..themeNotifier = notifier
       ..wireDatabaseForTesting(database)
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: scratch);
+    // 初始化完成的形态：词典仓库随会话建好并装载（弹窗显示偏好读词典列表，装载前读抛）。
+    await model.dictRepo.loadFromDb();
   });
 
   tearDown(() async {
@@ -122,7 +125,9 @@ void main() {
     expect(notifier.theme.colorScheme.brightness, Brightness.light);
     expect(notifier.activeSystemPaletteIdentity, isNull);
     expect(
-      model.browserExtensionThemeColors('light')['--fushi-theme-seed'],
+      model.browserExtensionHost.browserExtensionThemeColors(
+        'light',
+      )['--fushi-theme-seed'],
       isNotNull,
     );
   });
@@ -136,12 +141,16 @@ void main() {
       await notifier.refreshSystemPalette();
       expect(accentRequests, 0);
       expect(
-        model.browserExtensionThemeColors('light')['--fushi-theme-seed'],
+        model.browserExtensionHost.browserExtensionThemeColors(
+          'light',
+        )['--fushi-theme-seed'],
         isNull,
       );
       final Map<String, Object> first = <String, Object>{
-        'light': model.browserExtensionThemeColors('light'),
-        'dark': model.browserExtensionThemeColors('dark'),
+        'light': model.browserExtensionHost.browserExtensionThemeColors(
+          'light',
+        ),
+        'dark': model.browserExtensionHost.browserExtensionThemeColors('dark'),
       };
       final ProcessResult result = await Process.run('node', <String>[
         '../tool/review_repros/round8_android_palette_contract.mjs',
@@ -156,24 +165,27 @@ void main() {
     () async {
       await notifier.refreshSystemPalette();
       expect(accentRequests, 0);
-      final Map<String, String> firstLight = model.browserExtensionThemeColors(
-        'light',
-      );
+      final Map<String, String> firstLight = model.browserExtensionHost
+          .browserExtensionThemeColors('light');
       final Map<String, Object> first = <String, Object>{
         'light': firstLight,
-        'dark': model.browserExtensionThemeColors('dark'),
+        'dark': model.browserExtensionHost.browserExtensionThemeColors('dark'),
       };
       await notifier.refreshSystemPalette();
       expect(
-        model.browserExtensionThemeColors('light')['--fushi-theme-palette-id'],
+        model.browserExtensionHost.browserExtensionThemeColors(
+          'light',
+        )['--fushi-theme-palette-id'],
         firstLight['--fushi-theme-palette-id'],
         reason: 'unchanged OS palette retains identity',
       );
       palette = CorePalette.of(0xFF006C52);
       await notifier.refreshSystemPalette();
       final Map<String, Object> second = <String, Object>{
-        'light': model.browserExtensionThemeColors('light'),
-        'dark': model.browserExtensionThemeColors('dark'),
+        'light': model.browserExtensionHost.browserExtensionThemeColors(
+          'light',
+        ),
+        'dark': model.browserExtensionHost.browserExtensionThemeColors('dark'),
       };
       final ProcessResult result = await Process.run('node', <String>[
         '../tool/review_repros/round8_android_palette_contract.mjs',
@@ -189,23 +201,26 @@ void main() {
 
   test('eink scheme identity invalidates previously colored mirrors', () async {
     await notifier.refreshSystemPalette();
-    final String? colored = model.browserExtensionThemeColors(
-      'light',
-    )['--fushi-theme-palette-id'];
+    final String? colored = model.browserExtensionHost
+        .browserExtensionThemeColors('light')['--fushi-theme-palette-id'];
     expect(colored, isNotNull);
     await notifier.setEinkMode(true);
-    final String? eink = model.browserExtensionThemeColors(
+    final String? eink = model.browserExtensionHost.browserExtensionThemeColors(
       'light',
     )['--fushi-theme-palette-id'];
     expect(eink, isNot(colored));
     expect(eink, isNotNull);
     expect(
-      model.browserExtensionThemeColors('dark')['--fushi-theme-palette-id'],
+      model.browserExtensionHost.browserExtensionThemeColors(
+        'dark',
+      )['--fushi-theme-palette-id'],
       eink,
     );
     await notifier.setEinkMode(false);
     expect(
-      model.browserExtensionThemeColors('light')['--fushi-theme-palette-id'],
+      model.browserExtensionHost.browserExtensionThemeColors(
+        'light',
+      )['--fushi-theme-palette-id'],
       colored,
     );
   });

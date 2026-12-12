@@ -80,24 +80,24 @@ class ShortcutDefaults {
       [_gY],
     ),
     // TODO-728：一键打开阅读器设置菜单（_showAppearanceSheet）。键盘默认 T，
-    // 在 reader co-active 组（reader+audiobook）里未被占用，避开 M / 方向 /
+    // 在 reader 界面（reader+audiobook）里未被占用，避开 M / 方向 /
     // PageUp/Down / Enter 系 / Ctrl+方向 / Ctrl+Space。手柄留空——reader 组手柄键
-    // 已被翻页/查词/句子导航占满，再绑会触发 no-shadow 守卫；用户可在设置里自绑。
+    // 已被翻页/查词/句子导航占满，再绑会与分派计划冲突；用户可在设置里自绑。
     ShortcutAction.readerOpenMenu: _kb([_key(LogicalKeyboardKey.keyT)]),
     // TODO-1309①：一键打开阅读器「导航」界面直达 location 子页。键盘默认 Ctrl+F。
-    // reader+audiobook co-active 组内 Ctrl+F 未被占用；home 组的 homeFocusSearch 同绑
-    // Ctrl+F 但属不同 co-active 组、绝不同时激活，无 no-shadow 冲突。手柄留空（reader
+    // reader+audiobook 界面内 Ctrl+F 未被占用；home 组的 homeFocusSearch 同绑
+    // Ctrl+F 但属不同界面（分派计划互不包含），不构成冲突。手柄留空（reader
     // 组手柄键已被翻页/查词/句子导航占满，用户可自绑）。
     ShortcutAction.readerOpenNavigation: _kb([
       _key(LogicalKeyboardKey.keyF, {ModifierKey.ctrl}),
     ]),
-    // 工具栏三入口：G 画廊 / I 统计 / B 有声书。reader+audiobook co-active 组内未被
+    // 工具栏三入口：G 画廊 / I 统计 / B 有声书。reader+audiobook 界面内未被
     // 占用（M 底栏、T 菜单、Ctrl+F 导航、方向 / PageUp/Down / Enter 系已占）。手柄
     // 留空，用户可自绑。
     ShortcutAction.readerOpenGallery: _kb([_key(LogicalKeyboardKey.keyG)]),
     ShortcutAction.readerOpenStatistics: _kb([_key(LogicalKeyboardKey.keyI)]),
     ShortcutAction.readerOpenAudiobook: _kb([_key(LogicalKeyboardKey.keyB)]),
-    // 停 / 续阅读统计计时：键盘默认 P（reader+audiobook co-active 组内未被占用；
+    // 停 / 续阅读统计计时：键盘默认 P（reader+audiobook 界面内未被占用；
     // video 组的 P 是播放/暂停，属不同组、绝不同时激活）。手柄留空，用户可自绑。
     ShortcutAction.readerToggleStudyClock: _kb([_key(LogicalKeyboardKey.keyP)]),
     // 「只关词典、绝不退出」的可选专用动作：**默认空绑定**。
@@ -125,8 +125,8 @@ class ShortcutDefaults {
     ]),
     // TODO-700 T7：进入选字查词光标，默认键盘 Enter。与 readerLookupAtCursor 同绑
     // Enter 是有意的并行别名（前者「进光标」、后者「进光标后查词/激活」）；
-    // enter-trigger 经 bindingsFor(readerEnterCaret) 谓词查询，不经 resolveKeyboard，
-    // 故无枚举顺序歧义，no-shadow 守卫已显式排除它。
+    // enter-trigger 经 bindingsFor(readerEnterCaret) 谓词查询，不经 resolve，
+    // 故无枚举顺序歧义，分派计划在 reader 层登记为有意遮蔽。
     ShortcutAction.readerEnterCaret: _kb([_key(LogicalKeyboardKey.enter)]),
     ShortcutAction.homeTabBooks: _kb([
       _key(LogicalKeyboardKey.digit1, {ModifierKey.ctrl}),
@@ -191,7 +191,7 @@ class ShortcutDefaults {
     //   整屏 PageDown / PageUp（+ 手柄 RB / LB）、单步 ↓ / ↑、到底 End / 到顶 Home。
     // 以前键盘位留空是怕与 reader 的 PageDown 撞语义——但 reader / manga / video 三页
     // 都在自己的 scope 先解析并消费这些键，global 只兜它们没绑的键，撞不上。
-    // home+global 是同一 co-active 组，home 没绑任何裸方向 / 翻页键，不冲突。
+    // home+global 是同一界面，home 没绑任何裸方向 / 翻页键，不冲突。
     // 执行体见 page_scroll_shortcuts.dart（键盘 / 手柄 / 鼠标三通道共用）。
     ShortcutAction.globalScrollPageDown: _kb(
       [_key(LogicalKeyboardKey.pageDown)],
@@ -208,7 +208,7 @@ class ShortcutDefaults {
     ShortcutAction.globalScrollToTop: _kb([_key(LogicalKeyboardKey.home)]),
     ShortcutAction.globalScrollToBottom: _kb([_key(LogicalKeyboardKey.end)]),
     // TODO-1093：窗口级全屏切换默认 F11（桌面惯例）。global scope、home+global
-    // co-active 组内 F11 未被占用；手柄留空（gamepad 键在 home/global 组已被翻页/
+    // 界面内 F11 未被占用；手柄留空（gamepad 键在 home/global 组已被翻页/
     // 返回占用，用户可自绑）。移动端无窗口全屏语义，执行体在移动端 no-op。
     ShortcutAction.globalToggleFullscreen: _kb([_key(LogicalKeyboardKey.f11)]),
     // 呼出 AI 助手（D4 ②）：Ctrl+J（macOS 经 Ctrl→Meta 成 ⌘J）。Ctrl+K 已是
@@ -222,6 +222,11 @@ class ShortcutDefaults {
     // 打开待发卡片（应用内反馈 OElRvCndxk）：用户拍板默认不绑键，用户自己在快捷键
     // 设置里绑（键盘 / 手柄 / 鼠标侧键都行）。
     ShortcutAction.globalOpenPendingCards: const ShortcutBindingSet(),
+    // 标记刚才卡了（卡顿黑匣子）：Ctrl+Shift+J（macOS ⌘⇧J）。在所有 scope 的默认表里都
+    // 没被占用（页面 scope 先解析，同键会被吃掉，守卫 `global_mark_jank_shortcut_test`）。
+    ShortcutAction.globalMarkJank: _kb([
+      _key(LogicalKeyboardKey.keyJ, {ModifierKey.ctrl, ModifierKey.shift}),
+    ]),
     // 右键菜单的默认绑定 = 鼠标右键（DOM button 2），与改造前各处硬绑
     // `onSecondaryTap*` 的行为逐字一致。键盘/手柄留空：菜单是**位置型**动作
     // （要一个 globalPosition 作锚点），键盘触发没有锚点可用。
@@ -257,7 +262,7 @@ class ShortcutDefaults {
     ),
 
     // 中键点句 → 跳到该句并播放。鼠标键是位置型动作，运行时不走
-    // _executeShortcutAction，而是 onPointerSeek 经 resolveMouse 判定后定位执行。
+    // _executeShortcutAction，而是 onPointerSeek 经 resolve(reader, 鼠标) 判定后定位执行。
     ShortcutAction.audiobookSeekToClickedSentence: const ShortcutBindingSet(
       mouseBindings: [MouseBinding(1)],
     ),
@@ -273,9 +278,9 @@ class ShortcutDefaults {
     // buildVideoPlayerShortcuts map exactly so migrating into the registry does
     // not change any default behaviour (Never break userspace). The video page
     // resolves only the video scope, so there is no cross-scope shadowing here.
-    // TODO-1342：视频播放器手柄映射（video 独立 co-active 组，与 reader/home 的手柄
+    // TODO-1342：视频播放器手柄映射（video 独立界面，与 reader/home 的手柄
     // 键不同页面绝不同时激活，互不冲突；每个按钮在 video scope 内唯一归属一个动作，
-    // 由 shortcut_defaults_test 的 video no-shadow 守卫保证）。核心遥控键：
+    // 由 shortcut_surface_plan_test 的默认表零冲突守卫保证）。核心遥控键：
     //   A=播放/暂停、B=退出全屏/返回、LB/RB 与 dpad 左右=快退/快进、dpad 上下=音量、
     //   X/Y=上/下一句字幕、LT=重听当前句、RT=全屏、Start=字幕跳转列表。
     // BUG-1995：「只关词典」的可选专用动作，**默认空绑定**（与 readerDismissDict
@@ -324,7 +329,7 @@ class ShortcutDefaults {
       [_gRB, _gDpadRight],
     ),
     // 长步进（±longSeekSeconds 秒）：Shift+←/→，与裸 ←/→ 短步进同指法、多一个修饰键
-    // 即「同一动作的加强版」。video co-active 组内 Shift+←/→ 未被占用（Ctrl+←/→ 是
+    // 即「同一动作的加强版」。video 界面内 Shift+←/→ 未被占用（Ctrl+←/→ 是
     // 跳句、Ctrl+Shift+←/→ 是字幕偏移对齐）；音乐的 Shift+←/→ 在 music 组，不同时解析。
     // 手柄不给默认（LB/RB/dpad 已被短步进占满）。
     ShortcutAction.videoLongSeekBackward: _kb([
@@ -354,7 +359,7 @@ class ShortcutDefaults {
       _key(LogicalKeyboardKey.minus),
     ]),
     ShortcutAction.videoResetSpeed: _kb([_key(LogicalKeyboardKey.backspace)]),
-    // 按住临时倍速（对齐手机长按画面）：默认裸 E——video co-active 组内空闲
+    // 按住临时倍速（对齐手机长按画面）：默认裸 E——video 界面内空闲
     // （A/J=快退、D/I=快进、C/S/F/M/L/B/H/R/Z/X/P 等均已占用），且在 WASD 手位旁
     // 便于长按。键盘-only：手柄绑定退化成翻转语义（按一下开/再按恢复），默认不绑，
     // 用户可在设置里自绑。
@@ -363,18 +368,18 @@ class ShortcutDefaults {
     ShortcutAction.videoNextFrame: _kb([_key(LogicalKeyboardKey.period)]),
     ShortcutAction.videoScreenshot: _kb([_key(LogicalKeyboardKey.keyS)]),
     // Shift+S：与裸 S 同指法、只多一个修饰键，"带字幕的那一版截图" 正好对应
-    // "同一个动作的加强版" 这个修饰键直觉。video co-active 组内 Shift+S 未被占用。
+    // "同一个动作的加强版" 这个修饰键直觉。video 界面内 Shift+S 未被占用。
     ShortcutAction.videoScreenshotSubtitled: _kb([
       _key(LogicalKeyboardKey.keyS, {ModifierKey.shift}),
     ]),
-    // 识别当前画面：O = OCR。video co-active 组（含 universal）内裸 O 此前完全空闲。
+    // 识别当前画面：O = OCR。video 界面（含 universal）内裸 O 此前完全空闲。
     // 手柄留空，用户可自绑。
     ShortcutAction.videoOcrFrame: _kb([_key(LogicalKeyboardKey.keyO)]),
     ShortcutAction.videoToggleFullscreen: _kb(
       [_key(LogicalKeyboardKey.keyF), _key(LogicalKeyboardKey.f12)],
       [_gRT],
     ),
-    // 小窗模式：W = window，video co-active 组内 W 此前完全空闲（全组唯一未占的
+    // 小窗模式：W = window，video 界面内 W 此前完全空闲（全组唯一未占的
     // 助记字母）。手柄留空——小窗是桌面/手机的窗口概念，手柄场景（电视/掌机）
     // 用不上，用户要的话可以自绑。
     ShortcutAction.videoToggleMiniWindow: _kb([_key(LogicalKeyboardKey.keyW)]),
@@ -389,7 +394,7 @@ class ShortcutDefaults {
       [_gStart],
     ),
     // BUG-1907：字幕列表内搜索。video 组里 Ctrl+F 此前完全空闲（同键的
-    // readerOpenNavigation / homeFocusSearch 属不同 co-active 组，绝不同时激活）。
+    // readerOpenNavigation / homeFocusSearch 属不同界面，绝不同时激活）。
     ShortcutAction.videoSearchSubtitleList: _kb([
       _key(LogicalKeyboardKey.keyF, {ModifierKey.ctrl}),
     ]),
@@ -433,7 +438,7 @@ class ShortcutDefaults {
     // 存的是**页序语义**而非物理方向。
     //
     // 手柄默认与 reader 翻页同构（RB/dpad右=前进、LB/dpad左=后退）：漫画页现在有
-    // 真实的手柄解析入口（`_handleGamepadButton` → resolveGamepad manga →
+    // 真实的手柄解析入口（`_handleGamepadButton` → 漫画页分派计划 manga →
     // universal，桌面轮询与 Android gameButton* 汇合同一入口），dpad 左/右再由
     // resolveMangaDpadPageTurn 按跨页方向校正——与键盘方向键同一套页序语义。
     // B **刻意不绑**：退出/关弹窗归 universal 的 globalBack（手柄 B 默认在
@@ -485,11 +490,11 @@ class ShortcutDefaults {
       }),
     ]),
     // 统计侧栏 I / 停续学习计时 P：与小说 readerOpenStatistics / readerToggleStudyClock
-    // 同键（manga scope 内未被占用；与 reader 组分属不同 co-active 组）。手柄留空。
+    // 同键（manga scope 内未被占用；与 reader 组分属不同界面）。手柄留空。
     ShortcutAction.mangaOpenStatistics: _kb([_key(LogicalKeyboardKey.keyI)]),
     ShortcutAction.mangaToggleStudyClock: _kb([_key(LogicalKeyboardKey.keyP)]),
     // 当前页书签（反馈 FhspOXxPl_）：键盘 B——manga 组内空闲（小说的 B 是
-    // readerOpenAudiobook、视频的 B 是 videoToggleSubtitleBlur，都属别的 co-active
+    // readerOpenAudiobook、视频的 B 是 videoToggleSubtitleBlur，都属别的 同界面
     // 组）。手柄**不绑**：手柄 B 是 universal 的 globalBack，再在 manga scope 绑会
     // 遮蔽返回阶梯（见上方翻页注释与 `universal_back_test`）。
     ShortcutAction.mangaToggleBookmark: _kb([_key(LogicalKeyboardKey.keyB)]),
@@ -508,12 +513,12 @@ class ShortcutDefaults {
     ShortcutAction.videoReplayPreviousSubtitle: _kb([
       _key(LogicalKeyboardKey.keyR, {ModifierKey.shift}),
     ]),
-    // 内封章节上/下一章（TODO-424）：PageUp / PageDown。video 是独立 co-active 组，
+    // 内封章节上/下一章（TODO-424）：PageUp / PageDown。video 是独立界面，
     // 与 reader 的 PageUp/PageDown 不冲突（不同页面绝不同时激活）。
     ShortcutAction.videoPreviousChapter: _kb([_key(LogicalKeyboardKey.pageUp)]),
     ShortcutAction.videoNextChapter: _kb([_key(LogicalKeyboardKey.pageDown)]),
     // TODO-840 Part B：字幕遮蔽三态循环（不遮蔽→模糊→隐藏→…）默认 Shift+B，紧挨历史
-    // 的「切换模糊」B 键（videoToggleSubtitleBlur 仍保留），video 独立 co-active 组内
+    // 的「切换模糊」B 键（videoToggleSubtitleBlur 仍保留），video 独立界面内
     // 不与其它键冲突。直接「隐藏主字幕」开关默认 H（video 组内未占用）。
     ShortcutAction.videoCycleSubtitleObscure: _kb([
       _key(LogicalKeyboardKey.keyB, {ModifierKey.shift}),
@@ -523,7 +528,7 @@ class ShortcutDefaults {
     ]),
     // TODO-1382：副字幕遮蔽三态循环默认 Shift+G、直接隐藏副字幕默认 Shift+H——与主字幕
     // 对称（主 H 隐藏、副 Shift+H 隐藏；主 Shift+B 循环、副 Shift+G 循环）。video 独立
-    // co-active 组内未占用，不与其它键冲突。
+    // 界面内未占用，不与其它键冲突。
     ShortcutAction.videoCycleSecondarySubtitleObscure: _kb([
       _key(LogicalKeyboardKey.keyG, {ModifierKey.shift}),
     ]),
@@ -532,7 +537,7 @@ class ShortcutDefaults {
     ]),
     // 字幕对轴/匹配（用户请求）：打开波形对轴放大视图默认 Shift+A（A=Align，避开裸 A 的
     // 回退 seek）；字幕延迟 -/+ 默认 z/x（mpv 经典字幕延迟键，每次 ±100ms=mpv 0.1s）。
-    // 三键在 video co-active 组内均未占用（裸 z/x、Shift+A 都是空闲位），无冲突。键盘-only
+    // 三键在 video 界面内均未占用（裸 z/x、Shift+A 都是空闲位），无冲突。键盘-only
     // （手柄不绑，与 videoToggleMute/videoSpeedUp 同范式）。
     ShortcutAction.videoOpenSubtitleAlign: _kb([
       _key(LogicalKeyboardKey.keyA, {ModifierKey.shift}),
@@ -546,7 +551,7 @@ class ShortcutDefaults {
     // asbplayer 式「字幕偏移对齐」（用户请求）：Ctrl+Shift+← 把上一句、Ctrl+Shift+→ 把
     // 下一句字幕的起点整体平移到当前播放点（按目标 cue 求绝对偏移，与 z/x 步进微调互补）。
     // 镜像既有 Ctrl+←/→（跳句）的手感、asbplayer 用户肌肉记忆一致；Ctrl+Shift+箭头在
-    // video co-active 组内空闲（裸箭头=seek、Ctrl+箭头=跳句、上下=音量，均不冲突）。
+    // video 界面内空闲（裸箭头=seek、Ctrl+箭头=跳句、上下=音量，均不冲突）。
     // 键盘-only（手柄不绑）。macOS 表自动把 Ctrl→Meta（见 _macOS，与 Ctrl+箭头同款）。
     ShortcutAction.videoAlignSubtitleToPrev: _kb([
       _key(LogicalKeyboardKey.arrowLeft, {ModifierKey.ctrl, ModifierKey.shift}),
@@ -557,7 +562,7 @@ class ShortcutDefaults {
         ModifierKey.shift,
       }),
     ]),
-    // app 内浏览器（webBrowser 独立 co-active 组）：桌面浏览器的通行键位。macOS
+    // app 内浏览器（webBrowser 独立界面）：桌面浏览器的通行键位。macOS
     // 表自动 Ctrl→Meta（⌘T / ⌘W / ⌘L…），被系统占用或另有 Apple 惯例的几条见
     // [_macOSKeyboardOverrides]。
     ShortcutAction.webBrowserNewTab: _kb([
@@ -579,7 +584,7 @@ class ShortcutDefaults {
       _key(LogicalKeyboardKey.pageUp, {ModifierKey.ctrl}),
     ]),
     // Ctrl+1…8 / Ctrl+9：与首页 homeTab* 的 Ctrl+1/2/3 同键，但两边不同时激活
-    // （webBrowser 独立 co-active 组，浏览页先解析自己的 scope）。
+    // （webBrowser 独立界面，浏览页先解析自己的 scope）。
     ShortcutAction.webBrowserSelectTab1: _kb([
       _key(LogicalKeyboardKey.digit1, {ModifierKey.ctrl}),
     ]),
@@ -758,7 +763,7 @@ class ShortcutDefaults {
     // TODO-1066：桌面「app 外全局查词」系统级触发热键，默认 Ctrl+Alt+D（与旧硬
     // 编码一致，行为不变，只是变成可改键）。GlobalLookupController 读此绑定注册到
     // hotkey_manager；macOS 表把 Ctrl 换成 Meta（见 _macOS）。globalExternal 是独立
-    // co-active 组，Ctrl+Alt+D 不与任何应用内页面键冲突。
+    // 界面，Ctrl+Alt+D 不与任何应用内页面键冲突。
     ShortcutAction.globalExternalLookup: _kb([
       _key(LogicalKeyboardKey.keyD, {ModifierKey.ctrl, ModifierKey.alt}),
     ]),
@@ -795,10 +800,11 @@ class ShortcutDefaults {
         const ShortcutBindingSet(),
     // 查词弹窗「上/下一个词条」：默认 Alt+滚轮（Yomitan 的 Next/Previous entry 同款
     // 手感）。裸滚轮永远滚动弹窗内容，故必须带修饰键；Alt 在 WebView 里没有默认滚轮
-    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。dictionaryPopup 是独立
-    // co-active 组，与任何页面键位不冲突。
+    // 语义（Ctrl+滚轮是缩放、Shift+滚轮是横向滚动，都不能占）。只有 dictionaryPopup 开
+    // 滚轮通道，弹窗覆盖层在任何界面上都不与页面键位撞滚轮；弹窗开着时指针在弹窗外
+    // （字幕 / 正文上）同样生效（LookupDismissBarrier 按计划解析）。
     // 手柄默认（P2）：dpad 下/上 = 下/上一个词条。执行链有两条，缺一不可：
-    //   * GamepadService 的弹窗兜底（页面 Actions 未消费 → resolveGamepad
+    //   * GamepadService 的弹窗兜底（页面 Actions 未消费 → resolve
     //     (dictionaryPopup) → 钩子调 JS），管的是页面**没绑**这个键的场合；
     //   * 宿主页面在自己的上下文路由里给弹窗的那一次消费机会——视频页在
     //     BUG-924「已绑键关浮层」之前、阅读器在 caret 之后 reader scope 之前。
@@ -821,16 +827,18 @@ class ShortcutDefaults {
     ),
     // 制卡（= 点弹窗里的「＋」）。默认 Ctrl+Enter，与阅读器既有的
     // readerCreateCardFromPopup 同键：两者是同一件事在不同焦点归属下的两条执行路径，
-    // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。dictionaryPopup 是独立
-    // co-active 组，与任何页面键位都不冲突（阅读器那条同键绑定在 reader 组，两组永不
-    // 同时解析，no-shadow 守卫只扫同组）。
+    // 键位若不一致，用户在阅读器和在 app 外查词窗就得记两个键。查词弹窗在每个界面的
+    // 分派计划里是本 scope 全部通道的条件覆盖层（BUG-5968），阅读器的覆盖层排在页面层之前，
+    // 两者同键登记为有意遮蔽（`ShortcutSurface.layers`）：弹窗可见时由覆盖层执行，
+    // 点的是同一个按钮。
     ShortcutAction.popupMineEntry: ShortcutBindingSet(
       keyboardBindings: <InputBinding>[
         _key(LogicalKeyboardKey.enter, {ModifierKey.ctrl}),
       ],
-      // 手柄 X = 制卡（P2，Dart 侧弹窗兜底派发）。reader 的 X=书签、video 的
-      // X=上一句在各自页面先命中——弹窗可见时它们仍优先，这是「页面专属键优先」
-      // 的既定哲学；漫画/首页词典/独立查词页没占 X，弹窗制卡直达。
+      // 手柄 X = 制卡（P2）。阅读器 / 视频页的弹窗覆盖层排在页面层之前：弹窗可见时
+      // X 制卡压过有声书下一句 / 上一句（不然制卡在这两个页面永远不可达），弹窗关着
+      // 时 X 照旧归页面；漫画 / 首页词典的覆盖层排在页面层之后，它们没占 X，弹窗制卡
+      // 直达。两种遮蔽都在分派计划里登记（`intentionalShadows`）。
       gamepadBindings: const <GamepadBinding>[_gX],
     ),
     // 发音（P2 新增）：默认只有手柄 Y——键盘/鼠标用户点按钮已经够近，而手柄用户
@@ -842,7 +850,7 @@ class ShortcutDefaults {
 
     // 手柄查词模式（2026-11-22 统一设计）。制卡 X / 发音 Y 与弹窗兜底键、游戏内
     // 查词卡片同键：用户松开 L1 后对着同一个弹窗仍按同一个键。controllerLookup
-    // 自成 co-active 组，只在模式激活时解析，与页面键位互不遮蔽。
+    // 自成 界面，只在模式激活时解析，与页面键位互不遮蔽。
     ShortcutAction.controllerLookupCursorLeft: const ShortcutBindingSet(
       gamepadBindings: <GamepadBinding>[_gDpadLeft],
     ),

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:media_kit/media_kit.dart';
+import '../helpers/real_until.dart';
 
 /// BUG-3315：media_kit 补丁 `NativePlayer.observePropertyChanges` 的真 libmpv 行为。
 ///
@@ -75,13 +76,13 @@ Future<int> _countCallbacks(File clip, {required bool changesOnly}) async {
   }
 }
 
-/// 等 [condition] 成立，最多 [seconds] 秒；到点仍不成立返回 false。
-Future<bool> _waitFor(bool Function() condition, {int seconds = 5}) async {
-  final Stopwatch sw = Stopwatch()..start();
-  while (!condition()) {
-    if (sw.elapsed > Duration(seconds: seconds)) return false;
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-  }
+/// 等 [condition] 成立（只看状态，时限是测试自己的超时）；成立即返回 true。
+Future<bool> _waitFor(bool Function() condition) async {
+  await untilReal(
+    condition,
+    what: 'media_kit 状态变化',
+    interval: const Duration(milliseconds: 20),
+  );
   return true;
 }
 

@@ -55,20 +55,25 @@ void main() {
     test(
       'book shelf wires CloudRemoteBookClient for non-fushiServer backends',
       () {
-        // 书架与「已从本机移除的远端书」列表共用 resolveShelfRemoteBookClient（#2024
+        // 书架与「已从本机移除的远端书」列表共用 resolveShelfRemoteBookSources（#2024
         // 起抽到 hidden_remote_books.dart），书架只委托它。
         final String shelf = File(
           'lib/src/pages/implementations/reader_history/remote.part.dart',
         ).readAsStringSync();
-        expect(shelf.contains('resolveShelfRemoteBookClient('), isTrue);
+        expect(shelf.contains('resolveShelfRemoteBookSources('), isTrue);
         final String code = File(
           'lib/src/sync/hidden_remote_books.dart',
         ).readAsStringSync();
         // 非 fushiServer 分支经 resolveSyncBackend 并返回 CloudRemoteBookClient。
         expect(code.contains('resolveSyncBackend('), isTrue);
         expect(code.contains('CloudRemoteBookClient('), isTrue);
-        // fushiServer 分支仍返回裸 InterconnectSyncBackend（保留 live 库 API）。
-        expect(code.contains('InterconnectSyncBackend.instance'), isTrue);
+        // 互联分支仍返回裸 InterconnectSyncBackend（保留 live 库 API）：互联角色单一判据
+        // 之后，经 authenticatedInterconnectClient 取（它返回 InterconnectSyncBackend.instance）。
+        expect(code.contains('authenticatedInterconnectClient('), isTrue);
+        final String role = File(
+          'lib/src/sync/interconnect_role.dart',
+        ).readAsStringSync();
+        expect(role.contains('InterconnectSyncBackend.instance'), isTrue);
       },
     );
   });

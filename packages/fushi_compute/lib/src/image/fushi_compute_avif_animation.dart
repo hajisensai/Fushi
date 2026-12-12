@@ -1,6 +1,7 @@
 import 'dart:ffi';
 import 'dart:typed_data';
 
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -38,24 +39,28 @@ typedef FfcAvifFrame = ({int index, int durationMs, Uint8List pixels});
 /// `ffc_image_avif_anim_*` 的域绑定（符号 lookup 一次，每 isolate 一份）。
 final class _AvifAnimationBindings {
   _AvifAnimationBindings(FushiCompute lib)
-    : open = lib.library.lookupFunction<_OpenC, _OpenDart>(
+    : open = NativeFn(
         'ffc_image_avif_anim_open',
+        (String s) => lib.library.lookupFunction<_OpenC, _OpenDart>(s),
       ),
-      next = lib.library.lookupFunction<_NextC, _NextDart>(
+      next = NativeFn(
         'ffc_image_avif_anim_next',
+        (String s) => lib.library.lookupFunction<_NextC, _NextDart>(s),
       ),
-      close = lib.library.lookupFunction<_CloseC, _CloseDart>(
+      close = NativeFn(
         'ffc_image_avif_anim_close',
+        (String s) => lib.library.lookupFunction<_CloseC, _CloseDart>(s),
       ),
       finalizer = NativeFinalizer(
-        lib.library
-            .lookup<NativeFunction<_CloseC>>('ffc_image_avif_anim_close')
-            .cast(),
+        NativeFn(
+          'ffc_image_avif_anim_close',
+          (String s) => lib.library.lookup<NativeFunction<_CloseC>>(s),
+        ).fn.cast(),
       );
 
-  final _OpenDart open;
-  final _NextDart next;
-  final _CloseDart close;
+  final NativeFn<_OpenDart> open;
+  final NativeFn<_NextDart> next;
+  final NativeFn<_CloseDart> close;
   final NativeFinalizer finalizer;
 
   static _AvifAnimationBindings? _instance;
@@ -97,7 +102,7 @@ final class FfcAvifAnimation implements Finalizable {
 
   /// 打开 [bytes]（AVIF 文件全部字节；原生侧自己拷一份）。[maxWidth] > 0 时输出宽度不超过它
   /// （物理像素，只缩不放、等比）。不是 AVIF / 容器或首帧解不开返回 null。
-  /// 原生库缺失或缺符号抛 [FushiComputeUnavailableError]。
+  /// 原生库缺失或缺符号抛 [NativeLibraryUnavailableError]。
   static FfcAvifAnimation? open(Uint8List bytes, {int maxWidth = 0}) {
     if (maxWidth < 0) {
       throw ArgumentError.value(maxWidth, 'maxWidth', 'must be >= 0');
@@ -110,12 +115,13 @@ final class FfcAvifAnimation implements Finalizable {
     final Pointer<Uint32> info = Pointer<Uint32>.fromAddress(
       slots.pointer.address + 8,
     );
-    final int status = b.open(src, bytes.length, maxWidth, handleOut, info);
-    if (status == FfcStatus.badInput) return null;
-    if (status != FfcStatus.ok) {
-      throw StateError(
-        'fushi_compute ffc_image_avif_anim_open failed: $status',
-      );
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      b.open,
+      (f) => f(src, bytes.length, maxWidth, handleOut, info),
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) return null;
+      throw failed;
     }
     final FfcAvifAnimation anim = FfcAvifAnimation._(
       b,
@@ -158,16 +164,17 @@ final class FfcAvifAnimation implements Finalizable {
 
   /// 解下一帧（末帧之后回到第 0 帧）。坏样本返回 null（调用方停在已显示的帧上）。
   FfcAvifFrame? nextFrame() {
-    if (_closed) throw StateError('FfcAvifAnimation is closed');
+    if (_closed) throw InvariantError('FfcAvifAnimation is closed');
     final int len = width * height * 4;
     final Pointer<Uint8> out = _out.pointer;
     final Pointer<Uint32> meta = _meta.pointer.cast();
-    final int status = _b.next(_handle, out, len, meta);
-    if (status == FfcStatus.badInput) return null;
-    if (status != FfcStatus.ok) {
-      throw StateError(
-        'fushi_compute ffc_image_avif_anim_next failed: $status',
-      );
+    final NativeCallException? failed = FushiCompute.require().calls.failure(
+      _b.next,
+      (f) => f(_handle, out, len, meta),
+    );
+    if (failed != null) {
+      if (failed.status == FfiStatus.badInput) return null;
+      throw failed;
     }
     return (
       index: meta[0],
@@ -181,7 +188,7 @@ final class FfcAvifAnimation implements Finalizable {
     if (_closed) return;
     _closed = true;
     _b.finalizer.detach(this);
-    _b.close(_handle);
+    _b.close.fn(_handle);
     _out.release();
     _meta.release();
   }

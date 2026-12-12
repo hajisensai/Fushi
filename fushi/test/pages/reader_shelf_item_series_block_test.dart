@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -22,6 +23,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/shell_layout.dart';
+import '../helpers/book_stream_overrides.dart';
 
 /// 书架 / 漫画库色块布局下的**单本**（2026-11-16 所有者「都接上啊横屏海报都得
 /// 用」）：条目有自己的刮削资料（`item_scrape_meta`）或横版背景图
@@ -94,7 +96,7 @@ void main() {
         bookKey: bookKey,
         title: title,
         epubPath: '${pathProviderDir.path}/$bookKey.epub',
-        extractDir: pathProviderDir.path,
+        extractDir: rootRegistry.toStored(pathProviderDir.path),
         chapterCount: 1,
         chaptersJson: '["a"]',
         importedAt: 0,
@@ -135,6 +137,7 @@ void main() {
   Widget buildApp() => ProviderScope(
     overrides: <Override>[
       appProvider.overrideWith((ref) => appModel),
+      completedEpubBookKeysOneShotOverride(),
       fushiBooksProvider.overrideWith(
         (ref, language) => Future<List<MediaItem>>.value(epubItems),
       ),
@@ -148,7 +151,7 @@ void main() {
         theme: shellLayoutTheme(ShellContentLayout.collage),
         home: Scaffold(
           body: ReaderFushiHistoryPage(
-            remoteBookClientLoader: () async => null,
+            remoteBookSourcesLoader: () async => const <RemoteBookClient>[],
           ),
         ),
       ),
@@ -186,13 +189,15 @@ void main() {
     await seedItemMeta(MediaKind.epub, alphaUid);
     final File backdrop = File('${storeDir.path}/alpha_backdrop.png')
       ..writeAsBytesSync(kTransparentImage);
-    await db.replaceItemImagesOfKind(
+    await db.replaceItemImageSlot(
       mediaType: MediaKind.epub,
       entryKey: alphaUid,
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: backdrop.path, sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
+      userChosen: false,
+      yieldToUserChosen: false,
     );
     await pumpPage(tester);
 
@@ -215,13 +220,18 @@ void main() {
   testWidgets('背景图文件已不在：只有刮削资料也画系列色块，但不带背景图', (WidgetTester tester) async {
     final String alphaUid = await seedEpub('alphaKey', 'Alpha');
     await seedItemMeta(MediaKind.epub, alphaUid);
-    await db.replaceItemImagesOfKind(
+    await db.replaceItemImageSlot(
       mediaType: MediaKind.epub,
       entryKey: alphaUid,
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: '${storeDir.path}/gone.png', sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (
+          path: rootRegistry.toStored('${storeDir.path}/gone.png'),
+          sourceUrl: null,
+        ),
       ],
+      userChosen: false,
+      yieldToUserChosen: false,
     );
     await pumpPage(tester);
 

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
-import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -13,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// libaacs 约定的系统配置目录名（`%APPDATA%/aacs`、`~/.config/aacs`…）：用户自己放
 /// 密钥库的地方，不归 app 管；与 app 的副本区域 [EngineStorageArea.aacs] 只是同名。
@@ -234,7 +234,7 @@ final RegExp _keyDbEntry = RegExp(
 /// [Isolate.run] 原样抛回调用方。
 Future<Uint8List?> _scanKeyDb(io.File file, String discId) {
   final String path = file.path;
-  return Isolate.run(() => _scanKeyDbSync(path, discId));
+  return runIsolateWithRoots(() => _scanKeyDbSync(path, discId));
 }
 
 Uint8List? _scanKeyDbSync(String path, String discId) {
@@ -329,7 +329,9 @@ Future<Uint8List> _downloadConfiguration(io.File cache) async {
     return database;
   } on AacsConfigurationException {
     rethrow;
-  } catch (_) {
+  } on Exception {
+    // 只接网络 / 文件这类业务失败（解析畸形 ZIP 已在 [_extractDatabase] 里换成
+    // [AacsConfigurationException]）：原生库加载失败照原样抛出，不说成「网络失败」。
     // Never include response/configuration content or exception payloads.
     throw const AacsConfigurationException(
       AacsConfigurationError.networkFailure,
@@ -358,6 +360,7 @@ Future<Uint8List> _boundedBytes(Stream<List<int>> source, int limit) async {
 Future<Uint8List> _extractDatabase(Uint8List bytes) async {
   // 在 try 外取库：原生库缺失是部署错误，不能被下面的 catch 改写成「配置无效」。
   final FushiCompute compute = FushiCompute.require();
+  final ({Uint8List decoded, int? crc32}) unpacked;
   try {
     // Bound entry counts before archive parses/allocates central-directory
     // objects. This provider publishes a single ordinary (non-ZIP64) file.
@@ -409,21 +412,27 @@ Future<Uint8List> _extractDatabase(Uint8List bytes) async {
           : raw,
       _maxConfigurationBytes,
     );
-    if (decoded.length != header.uncompressedSize ||
-        ffcCrc32(decoded, 0, compute) != header.crc32) {
+    if (decoded.length != header.uncompressedSize) {
       throw const FormatException();
     }
-    // Reject HTML error pages and unrelated payloads even inside a valid ZIP.
-    if (!RegExp(
-      r'^\s*(?:0x)?[0-9a-fA-F]{40}\s*=',
-      multiLine: true,
-    ).hasMatch(latin1.decode(decoded))) {
-      throw const FormatException();
-    }
-    return decoded;
+    unpacked = (decoded: decoded, crc32: header.crc32);
   } catch (_) {
+    // 解析不可信的下载内容：畸形 ZIP 在这里可能抛 RangeError / 空断言等 Error，一律算「配置
+    // 无效」。这一段不碰原生库（开库在上面、CRC 在下面），原生库加载失败不会被改写到这里。
     throw const AacsConfigurationException(
       AacsConfigurationError.invalidConfiguration,
     );
   }
+  // CRC 走原生：放在 catch 之外，原生库缺失 / 缺符号照原样抛出，不变成「配置无效」。
+  if (ffcCrc32(unpacked.decoded, 0, compute) != unpacked.crc32 ||
+      // Reject HTML error pages and unrelated payloads even inside a valid ZIP.
+      !RegExp(
+        r'^\s*(?:0x)?[0-9a-fA-F]{40}\s*=',
+        multiLine: true,
+      ).hasMatch(latin1.decode(unpacked.decoded))) {
+    throw const AacsConfigurationException(
+      AacsConfigurationError.invalidConfiguration,
+    );
+  }
+  return unpacked.decoded;
 }

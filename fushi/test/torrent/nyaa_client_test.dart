@@ -737,8 +737,8 @@ void main() {
 
     test('默认超时取发现链路唯一真相源，不是 torznab 的 20s', () {
       // 20s 正是 BUG-1141 从这条链路上拆掉的直连口径魔法数字；而且
-      // anime_download_subscription / anime_download_dialog 的调用点外层就是
-      // kDownloadDiscoveryTimeout，内层更紧等于替它们偷偷回退 BUG-1141。
+      // anime_download_dialog 的调用点外层就是
+      // kDownloadDiscoveryTimeout，内层更紧等于替它偷偷回退 BUG-1141。
       // 注入 MockClient 只为避免建真 IO client；被测的是默认参数值本身。
       final NyaaClient client = NyaaClient(
         baseUrl: 'https://nyaa.si',

@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:isolate';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
 
 import 'ffi/fushi_p2p_bindings.dart';
 import 'fushi_p2p_library.dart';
@@ -110,7 +111,7 @@ class FushiP2pEndpoint {
   /// 创建端点。[secretKeyHex] 为 null = 新生成（之后从 [info] 取出持久化）；
   /// [relayUrls] 为空 = iroh 默认 n0 公共中继，否则只用这些自建 iroh-relay。
   ///
-  /// 原生库加载不了抛 [FushiP2pUnavailableError]；创建失败抛 [FushiP2pException]。
+  /// 原生库加载不了抛 [NativeLibraryUnavailableError]；创建失败抛 [FushiP2pException]。
   static FushiP2pEndpoint create({
     FushiP2p? library,
     String? secretKeyHex,
@@ -125,12 +126,12 @@ class FushiP2pEndpoint {
         ? nullptr
         : jsonEncode(relayUrls).toNativeUtf8();
     try {
-      final Pointer<Fp2pEndpoint> h = b.fp2p_endpoint_create(
+      final Pointer<Fp2pEndpoint> h = b.fp2p_endpoint_create.fn(
         secret.cast(),
         relays.cast(),
       );
       if (h == nullptr) {
-        final String? err = _takeString(b, b.fp2p_last_error());
+        final String? err = _takeString(b, b.fp2p_last_error.fn());
         throw FushiP2pException(err ?? 'fp2p_endpoint_create failed');
       }
       return FushiP2pEndpoint._(lib, h);
@@ -156,7 +157,7 @@ class FushiP2pEndpoint {
 
   /// 端点信息（NodeId / 私钥 / 当前中继 / 直连地址）。
   FushiP2pInfo info() =>
-      FushiP2pInfo.fromJson(_call(_b.fp2p_endpoint_info(_h)));
+      FushiP2pInfo.fromJson(_call(_b.fp2p_endpoint_info.fn(_h)));
 
   /// 等到连上 home relay 或超时。以短间隔轮询原生状态，不阻塞 isolate。
   Future<FushiP2pInfo> waitOnline(
@@ -166,7 +167,7 @@ class FushiP2pEndpoint {
     final DateTime deadline = DateTime.now().add(timeout);
     while (true) {
       final FushiP2pInfo info = FushiP2pInfo.fromJson(
-        _call(_b.fp2p_endpoint_online(_h, 0)),
+        _call(_b.fp2p_endpoint_online.fn(_h, 0)),
       );
       if (info.online == true || !DateTime.now().isBefore(deadline)) {
         return info;
@@ -178,12 +179,12 @@ class FushiP2pEndpoint {
   /// 作为主机：进来的每条流 → `127.0.0.1:forwardPort`。重复调用即改目标端口。
   void hostListen(int forwardPort) {
     _checkPort(forwardPort, allowZero: false);
-    _call(_b.fp2p_host_listen(_h, forwardPort));
+    _call(_b.fp2p_host_listen.fn(_h, forwardPort));
   }
 
   /// 停止接受入站隧道（已建立的流不受影响）。
   void hostStop() {
-    _call(_b.fp2p_host_listen(_h, 0));
+    _call(_b.fp2p_host_listen.fn(_h, 0));
   }
 
   /// 作为客户端：在 `127.0.0.1:<返回值>` 开本地转发口，每条连接 → [nodeId]。
@@ -205,7 +206,7 @@ class FushiP2pEndpoint {
         : nullptr;
     try {
       final Map<String, Object?> r = _call(
-        _b.fp2p_client_forward(_h, node.cast(), hint.cast()),
+        _b.fp2p_client_forward.fn(_h, node.cast(), hint.cast()),
       );
       return (r['port']! as num).toInt();
     } finally {
@@ -217,7 +218,7 @@ class FushiP2pEndpoint {
   /// 关掉 [clientForward] 开的本地转发口。返回该口是否存在。
   bool stopForward(int port) {
     _checkPort(port, allowZero: false);
-    return _call(_b.fp2p_client_forward_stop(_h, port))['stopped'] == true;
+    return _call(_b.fp2p_client_forward_stop.fn(_h, port))['stopped'] == true;
   }
 
   /// 到 [nodeId] 的连接状态（出站优先，其次入站）。
@@ -225,7 +226,7 @@ class FushiP2pEndpoint {
     final Pointer<Utf8> node = nodeId.toNativeUtf8();
     try {
       return FushiP2pConnStatus.fromJson(
-        _call(_b.fp2p_conn_status(_h, node.cast())),
+        _call(_b.fp2p_conn_status.fn(_h, node.cast())),
       );
     } finally {
       malloc.free(node);
@@ -238,7 +239,7 @@ class FushiP2pEndpoint {
   String? hostPeer(int remotePort) {
     if (_handle == nullptr) return null;
     _checkPort(remotePort, allowZero: false);
-    final Object? id = _call(_b.fp2p_host_peer(_h, remotePort))['nodeId'];
+    final Object? id = _call(_b.fp2p_host_peer.fn(_h, remotePort))['nodeId'];
     return id is String ? id : null;
   }
 
@@ -246,10 +247,10 @@ class FushiP2pEndpoint {
   /// 对端的路径。原生侧投到端点自己的 runtime 上执行，本调用立即返回。原生库太旧、
   /// 没有 `fp2p_network_change` → false（其余能力照常）；已送达 → true。
   bool networkChange() {
-    final Pointer<Char> Function(Pointer<Fp2pEndpoint>)? fn =
+    final NativeFn<Pointer<Char> Function(Pointer<Fp2pEndpoint>)>? fn =
         _b.fp2p_network_change;
     if (fn == null) return false;
-    _call(fn(_h));
+    _call(fn.fn(_h));
     return true;
   }
 
@@ -261,7 +262,7 @@ class FushiP2pEndpoint {
     if (_handle == nullptr) return;
     final Pointer<Fp2pEndpoint> h = _handle;
     _handle = nullptr;
-    _b.fp2p_endpoint_close(h);
+    _b.fp2p_endpoint_close.fn(h);
   }
 
   /// 同 [close]，但原生关闭在一个临时 isolate 里执行，不阻塞调用方。
@@ -272,13 +273,10 @@ class FushiP2pEndpoint {
     _handle = nullptr;
     final String? path = _lib.libraryPath;
     await Isolate.run(() {
-      // 同一路径再 open 拿到的是同一个已加载模块，句柄地址在其中仍然有效。
-      final DynamicLibrary dl = path == null
-          ? DynamicLibrary.process()
-          : DynamicLibrary.open(path);
-      FushiP2pBindings(
-        dl,
-      ).fp2p_endpoint_close(Pointer<Fp2pEndpoint>.fromAddress(address));
+      // 同一路径再加载拿到的是同一个已加载模块，句柄地址在其中仍然有效。
+      FushiP2p.load(libraryPath: path).bindings.fp2p_endpoint_close.fn(
+        Pointer<Fp2pEndpoint>.fromAddress(address),
+      );
     });
   }
 
@@ -304,7 +302,7 @@ class FushiP2pEndpoint {
     try {
       return raw.cast<Utf8>().toDartString();
     } finally {
-      b.fp2p_string_free(raw);
+      b.fp2p_string_free.fn(raw);
     }
   }
 

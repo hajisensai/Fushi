@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 /// BUG-2205：分页 `scrollToCharOffset` 的 ±1 page-stable hint 在锚字被缩字号 / 减边距 /
 /// 减行高推到前一页时仍保原页 → 新页首字越过锚字 → 用户丢一页正文，且随后的进度刷新把
@@ -11,7 +13,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 /// ≤ 锚字）；CI 跑不到真 WebView，这里只锁源码形状：hint 分支必须带「页首字不越锚」复核。
 void main() {
   test('分页 scrollToCharOffset 的 hint 分支：保原页前必须复核页首字不越过锚字', () {
-    final String shell = ReaderPaginationScripts.paginatedShellSource();
+    final String shell = readerEngineModeJs(ReaderViewMode.paginated);
     final int fnStart = shell.indexOf(
       'scrollToCharOffset: function(charOffset, hintScroll)',
     );

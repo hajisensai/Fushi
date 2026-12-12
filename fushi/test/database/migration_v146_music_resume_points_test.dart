@@ -47,7 +47,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     await migrated.upsertMusicResumePoint(
       't1',
       positionMs: 1000,

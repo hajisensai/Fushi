@@ -67,8 +67,10 @@
 //! 与整表重算本身对它的处理（记冲突、按验不上算）一样不追求。逐条维护 == 整表重算由 `parity.rs` 的到达方式重排
 //! 与本文件的性质测试对所有场景钉住。
 //!
-//! 新卡的提示笔记从哪来：日志带的 `note`；日志没带（只有卡片修改——导入时卡片修改与它的笔记常分在两次收尾里，
-//! 日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置也是这样）就取缓存层 `cards` 行的 `note_id`（[Index::card_parent_hint]）。
+//! 新卡的提示笔记从哪来：日志带的 `note`、卡片修改的调用方声明的笔记（[Index::alias_card_hint]，导入时 Dart 给每张
+//! 新卡都带上）；都没带（日常改一张从没出现过的卡的牌组 / 暂停 / 新卡位置）就取缓存层 `cards` 行的 `note_id`
+//! （[Index::card_parent_hint]），缓存层也没有（笔记是同一条写命令里前面才建的、缓存层还攒着没刷）就把等缓存层重算的
+//! 笔记都当提示（[Index::pending_cache_notes]）。
 //! 提示笔记连同它在表里的整个别名类并进 P。提示只往 P 里添证据，a–d 不变：提示错了、旧了、缺了（没配置缓存、卡 ID
 //! 不是规范形）都只是证不出、退回整表重算，所以别名表不依赖缓存层的内容，只有「走不走增量」依赖它。不另建一张
 //! 「卡 → 笔记」的反查表：一条笔记有哪些卡要看填空序号，序号来自字段内容（`card_cache::cloze_ordinals`），
@@ -400,6 +402,8 @@ impl EvBuild {
             anki_revlog_id: l.anki_id,
             anchor_at: (l.kind == "importAnchor").then_some(l.at),
             revokes,
+            remap_of: crate::anki_import_rules::remap_origin(&l.extra),
+            deleted_anki_card: crate::anki_import_rules::deleted_card_origin(&l.extra),
         }
     }
 
@@ -579,6 +583,8 @@ impl Index<'_, '_> {
     /// 清除状态变了的修改记录：证据多了或少了一条。
     pub(super) fn alias_purge_flipped(&mut self) {
         self.alias_dirty = true;
+        // 判成已清除的行不再算出现过（[Index::observed]）。
+        self.observed.clear();
     }
 
     fn alias_neutral(&mut self, k: i64, body: &Body4, add: bool) -> Result<bool, String> {
@@ -602,7 +608,7 @@ impl Index<'_, '_> {
                 if evidence_key(reg.ekind, &reg.key) {
                     return Ok(false);
                 }
-                self.entity_observed(reg.ekind, &reg.ent)
+                self.entity_seen_before(reg.ekind, reg.ent)
             }
             Body4::Log(l) => {
                 if !add {
@@ -655,8 +661,24 @@ impl Index<'_, '_> {
             .unwrap_or_default())
     }
 
+    /// [Index::entity_observed]，答「是」的记进 [Index::observed]：一批里同一个实体的修改（换笔记类型一条笔记二十几个
+    /// 字段、批量改字段）只查一次索引。记住的「是」在下一次拿走行或判出清除之前一直成立（字段注释）。
+    fn entity_seen_before(&mut self, ekind: i64, ent: Ref) -> Result<bool, String> {
+        let key = (ekind, ent);
+        if self.observed.contains(&key) {
+            return Ok(true);
+        }
+        let seen = self.entity_observed(key.0, &key.1)?;
+        if seen {
+            self.observed.insert(key);
+        }
+        Ok(seen)
+    }
+
     /// 这个实体是不是已经在同种类的证据里（身份记录，或一条没被清除的修改记录）。
     fn entity_observed(&self, ekind: i64, ent: &Ref) -> Result<bool, String> {
+        #[cfg(test)]
+        super::derive::cost::bump(&super::derive::cost::OBSERVED_QUERIES);
         self.t
             .conn()
             .prepare_cached(
@@ -924,6 +946,8 @@ impl Index<'_, '_> {
                     anki_revlog_id: l.anki_id,
                     anchor_at: (l.kind == "importAnchor").then_some(l.at),
                     revokes: revokes.map(Id),
+                    remap_of: crate::anki_import_rules::remap_origin(&l.extra),
+                    deleted_anki_card: crate::anki_import_rules::deleted_card_origin(&l.extra),
                 });
                 Ok(true)
             }
@@ -971,6 +995,41 @@ impl Index<'_, '_> {
             Some(Ref::Uuid(b)) => Some(Id(b)),
             _ => None,
         })
+    }
+
+    /// 还在等缓存层重算的笔记（[Index::dirt] 里的笔记，与身份记录进出过、现在是笔记的 ID）：写命令里只读派生索引的读
+    /// 不刷缓存层（`derive.rs` [Index::settle_derived]），这条命令里前面新建的笔记还没有 `cards` 行，
+    /// [Index::card_parent_hint] 查不到它们的卡。
+    fn pending_cache_notes(&self) -> Result<Vec<Id>, String> {
+        let mut out: BTreeSet<Id> = BTreeSet::new();
+        for (kind, ent) in &self.dirt.entities {
+            if let (true, Ref::Uuid(b)) = (*kind == NOTE, ent) {
+                out.insert(Id(*b));
+            }
+        }
+        for id in &self.dirt.ids {
+            if let Ref::Uuid(b) = id {
+                if self.entity_observed(NOTE, id)? {
+                    out.insert(Id(*b));
+                }
+            }
+        }
+        Ok(out.into_iter().collect())
+    }
+
+    /// 调用方声明的「这张卡是这条笔记的」（`apply` / `import_drafts` 输入里卡片修改带的 `note`，`cmd/writes.rs`
+    /// [Item::card_note]）：与日志带的 `note` 一样记成新卡的提示（只添证据，文件头「新卡的提示笔记从哪来」）。卡没进
+    /// [AliasDelta]（已出现过、或这一批已要整表重算）就不用记。
+    pub(super) fn alias_card_hint(&mut self, card: &Key, note: &Key) {
+        if self.alias_dirty {
+            return;
+        }
+        let (Some(c), Some(n)) = (uuid(card), uuid(note)) else {
+            return;
+        };
+        if let Some(h) = self.alias_delta.cards.get_mut(&Id(c)) {
+            h.insert(Id(n));
+        }
     }
 
     /// 提示笔记 [n] 所在别名类的全部成员（表里的规范 ID 与归到它的每个 ID）：证明条件 c 要 P 里每条笔记的类是全的，
@@ -1128,12 +1187,25 @@ impl Index<'_, '_> {
         // 3. 这一批的笔记，加上新卡的提示里的笔记与它们的别名类（全部证据）。日志没带提示的新卡（只有卡片修改：
         //    导入时卡片修改与它的笔记分在两次收尾里、日常改新卡的牌组 / 暂停 / 新卡位置）向缓存层要父笔记——不要
         //    的话这张卡在 P 里验不上，每次都整表重算（C8）。
+        //    缓存层也没有这张卡（它的笔记是这条写命令里前面才建的，缓存层攒着还没刷——`derive.rs`
+        //    [Index::settle_derived]）就把还在等缓存层重算的笔记都并进来：卡只可能属于有缓存行的笔记或这些笔记。
         let mut hinted: BTreeSet<Id> = BTreeSet::new();
+        let mut pending: Option<Vec<Id>> = None;
         for (c, hints) in &d.cards {
-            if hints.is_empty() {
-                hinted.extend(self.card_parent_hint(c)?);
-            } else {
+            if !hints.is_empty() {
                 hinted.extend(hints.iter().copied());
+                continue;
+            }
+            match self.card_parent_hint(c)? {
+                Some(n) => {
+                    hinted.insert(n);
+                }
+                None => {
+                    if pending.is_none() {
+                        pending = Some(self.pending_cache_notes()?);
+                    }
+                    hinted.extend(pending.iter().flatten().copied());
+                }
             }
         }
         let mut notes: BTreeSet<Id> = d.notes.clone();

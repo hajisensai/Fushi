@@ -2,7 +2,7 @@ import 'audiobook_model.dart';
 
 /// 有声书播放进度的「全书毫秒」编码与 cue 的耦合（BUG-3197）。
 ///
-/// `audiobook_pos_<key>` 存的是**全书毫秒**：多文件有声书 = 前面各文件时长之和 +
+/// `audiobook_progress.position_ms` 存的是**全书毫秒**：多文件有声书 = 前面各文件时长之和 +
 /// 当前文件内偏移（`AudiobookPlayerController.globalPosition`）。但这里的「文件时长」
 /// 不是音频的真实时长，而是**从 cue 推出来的**（该文件内 cue 的最大 `endMs`，见
 /// [audiobookFileDurationsFromCues]）——`preload: false` 下开书时拿不到真实时长，

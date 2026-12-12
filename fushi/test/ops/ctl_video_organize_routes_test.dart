@@ -10,6 +10,7 @@ import 'package:drift/drift.dart'
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ops/ctl_video_organize_routes.dart';
+import 'package:fushi/src/ops/op_gates.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
@@ -102,7 +103,7 @@ void main() {
     Map<String, Object?> body = const <String, Object?>{},
   }) => routes
       .singleWhere((CtlRoute r) => r.method == method && r.pattern == pattern)
-      .handler(
+      .invoke(
         CtlCall(
           method: method,
           path: pattern,
@@ -120,7 +121,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: uid,
         title: p.basenameWithoutExtension(relativePath),
-        videoPath: file.path,
+        videoPath: rootRegistry.toStored(file.path),
       ),
     );
     return file.path;
@@ -151,6 +152,7 @@ void main() {
     );
     service = VideoFilenameOrganizeService(database: db);
     routes = buildVideoOrganizeCtlRoutesFor(
+      gates: OpGates.fake(),
       database: () => db,
       organizer: () => service,
     );
@@ -741,7 +743,12 @@ void main() {
       ).existsSync(),
       isTrue,
     );
-    expect((await db.getVideoBookByBookUid('ep2'))!.videoPath, moved);
+    expect(
+      rootRegistry.resolveNullable(
+        (await db.getVideoBookByBookUid('ep2'))!.videoPath,
+      ),
+      moved,
+    );
     // 搬空的旧目录顺手删掉。
     expect(
       Directory(p.join(root.path, 'Show/Season 00')).existsSync(),
@@ -772,7 +779,12 @@ void main() {
       ).existsSync(),
       isTrue,
     );
-    expect((await db.getVideoBookByBookUid('ep2'))!.videoPath, original);
+    expect(
+      rootRegistry.resolveNullable(
+        (await db.getVideoBookByBookUid('ep2'))!.videoPath,
+      ),
+      original,
+    );
     // 回执只能取一次。
     expect(takeVideoOrganizeUndo(result['undoToken']), isNull);
   });
@@ -802,7 +814,12 @@ void main() {
       ).existsSync(),
       isTrue,
     );
-    expect((await db.getVideoBookByBookUid('ep2'))!.videoPath, moved);
+    expect(
+      rootRegistry.resolveNullable(
+        (await db.getVideoBookByBookUid('ep2'))!.videoPath,
+      ),
+      moved,
+    );
 
     final VideoFilenameOrganizePlan undoPlan = videoOrganizePlanFromJson(
       jsonDecode(jsonEncode(takeVideoOrganizeUndo(result['undoToken']))),
@@ -912,7 +929,7 @@ void main() {
       final VideoBookRow row = (await db.getVideoBookByBookUid(uid))!;
       await db.upsertVideoFileSpec(
         VideoFileSpecsCompanion.insert(
-          filePath: row.videoPath,
+          filePath: row.videoPath!,
           fileSizeBytes: 1,
           fileModifiedAt: 1,
           probedAt: 1,
@@ -1092,10 +1109,10 @@ void main() {
 
     test('缺时长的第 0 季文件现探；探不出的计入 unknownDuration，不当成没问题', () async {
       // 规格缓存是懒探的：电影还没被探过。
-      final String moviePath = (await db.getVideoBookByBookUid(
-        'movie',
-      ))!.videoPath;
-      await db.deleteVideoFileSpec(moviePath);
+      final String moviePath = rootRegistry.localPathOrEmpty(
+        (await db.getVideoBookByBookUid('movie'))!.videoPath,
+      );
+      await db.deleteVideoFileSpec(rootRegistry.toStored(moviePath));
       final Map<Object?, Object?> cold =
           await call('GET', '$kVideoOrganizeCtlRoot/audit')
               as Map<Object?, Object?>;
@@ -1104,6 +1121,7 @@ void main() {
 
       final List<List<String>> probed = <List<String>>[];
       routes = buildVideoOrganizeCtlRoutesFor(
+        gates: OpGates.fake(),
         database: () => db,
         organizer: () => service,
         probeDurations: (List<String> paths) async {

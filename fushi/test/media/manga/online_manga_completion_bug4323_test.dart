@@ -108,13 +108,33 @@ void main() {
           'lib/src/media/manga/reader/manga_fushi_page.dart',
         ).readAsStringSync(),
       );
-      final int call = src.indexOf('markEpubBookCompletedIfUnset(');
-      expect(call, greaterThan(0));
-      // 写 completedAt 的那个分支之前（同一个 _persistPosition 收口里）必须由
-      // mangaChapterCompletesSeries 把关，不能再只凭当前载荷的末页。
-      final int gate = src.lastIndexOf('mangaChapterCompletesSeries(', call);
-      final int persist = src.lastIndexOf('_persistPosition(', call);
-      expect(gate, greaterThan(persist));
+      // 进度写入归 MangaProgressRecorder（第 4 批拆漫画页 State）：它只在
+      // 「末页 && 载荷末页即整本读完」时调宿主的 markBookCompleted；后者的判据由
+      // 页面按 mangaChapterCompletesSeries 给出，不能再只凭当前载荷的末页。
+      final String recorder = compactCode(
+        File(
+          'lib/src/media/manga/reader/page/manga_progress_recorder.dart',
+        ).readAsStringSync(),
+      );
+      final int completes = recorder.indexOf(
+        'if(atLastPage&&_host.progressPayloadEndCompletesBook)',
+      );
+      expect(completes, greaterThan(0));
+      expect(
+        recorder.indexOf('_host.markBookCompleted()', completes),
+        greaterThan(completes),
+      );
+      expect(
+        '_host.markBookCompleted()'.allMatches(recorder).length,
+        1,
+        reason: '漫画阅读器只应有一个整本读完的写入点',
+      );
+      final int getter = src.indexOf('boolgetprogressPayloadEndCompletesBook');
+      expect(getter, greaterThan(0));
+      expect(
+        src.indexOf('mangaChapterCompletesSeries(', getter),
+        greaterThan(getter),
+      );
       expect(
         'markEpubBookCompletedIfUnset('.allMatches(src).length,
         1,

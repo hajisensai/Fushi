@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart'
 import 'package:flutter/services.dart' show ByteData, rootBundle;
 import 'package:fushi/src/utils/components/accent_logo_image.dart';
 import 'package:fushi/src/utils/misc/logo_accent_tint.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -13,8 +14,24 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// 图标预设偏好键（与已有 Android 切换共用同一 key）。
 const String iconPresetPrefKey = 'app_icon_preset';
 
-/// 用户自定义图标的本地文件路径偏好键（桌面端）。
-const String iconCustomPathPrefKey = 'app_icon_custom_path';
+/// 已退役：v182 把自定义图标的绝对路径存在这个 SharedPreferences 键里。自定义图标现在
+/// 固定在窗口图标目录（[customAppIconFile]），路径由登记区域派生、不再持久化；v183 宿主
+/// 步骤 `d2/layout_app` 搬完文件后删掉这个键（`AppLayoutStep`）。
+const String retiredIconCustomPathPrefKey = 'app_icon_custom_path';
+
+/// 窗口图标目录（[AppStorageArea.windowIcons]）里用户自选图标的文件名。
+const String customWindowIconFileName = 'custom.png';
+
+/// 窗口图标目录里预设图标导出副本的文件名。
+String presetWindowIconFileName(String presetKey) => 'preset_$presetKey.png';
+
+/// 窗口图标目录 `<平台 support>/window_icons`（不创建）。
+Future<Directory> windowIconsDirectory() =>
+    AppPaths.areaDirectory(AppStorageArea.windowIcons);
+
+/// 用户自选图标的固定落点（不论有没有选过；判存在由调用方做）。
+Future<File> customAppIconFile() async =>
+    File(p.join((await windowIconsDirectory()).path, customWindowIconFileName));
 
 /// 预设 key → 用于预览/桌面窗口图标的 asset 路径。
 ///
@@ -164,8 +181,9 @@ String? windowIconAssetForPreset(String key) {
 Future<String> exportPresetIconToFile(String presetKey) async {
   final String asset =
       windowIconAssetForPreset(presetKey) ?? presetIconAssets['default']!;
-  final Directory dir = await AppPaths.platformSupportRootDirectory();
-  final File file = File('${dir.path}/window_icon_$presetKey.png');
+  final Directory dir = await windowIconsDirectory();
+  await dir.create(recursive: true);
+  final File file = File(p.join(dir.path, presetWindowIconFileName(presetKey)));
   final ByteData data = await rootBundle.load(asset);
   await file.writeAsBytes(
     data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
@@ -174,23 +192,27 @@ Future<String> exportPresetIconToFile(String presetKey) async {
   return file.path;
 }
 
-/// 把用户选择的自定义图片拷贝到 app support 目录（稳定路径，便于启动重应用）。
+/// 把用户选择的自定义图片拷贝到固定落点（[customAppIconFile]，便于启动重应用）。
 /// 返回拷贝后的路径。
 Future<String> persistCustomIconFile(String sourcePath) async {
-  final Directory dir = await AppPaths.platformSupportRootDirectory();
   // 固定单一落点：原生 WIC 按内容解码不依赖扩展名，固定路径避免换图时残留孤儿文件。
-  final File dest = File(AppStorageArea.windowIconCustom.pathUnder(dir.path));
+  final File dest = await customAppIconFile();
+  await dest.parent.create(recursive: true);
   await File(sourcePath).copy(dest.path);
   return dest.path;
 }
 
 /// 读取并发布已持久化的选择。主入口在 runApp 前调用，侧栏第一帧即可显示正确图标。
+/// 自定义图标的路径不持久化：选了 `custom` 就是固定落点 [customAppIconFile]。
 Future<AppIconSelection> loadAppIconSelection() async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final String presetKey = prefs.getString(iconPresetPrefKey) ?? 'default';
   return publishAppIconSelection(
     resolveAppIconSelection(
-      presetKey: prefs.getString(iconPresetPrefKey) ?? 'default',
-      customPath: prefs.getString(iconCustomPathPrefKey),
+      presetKey: presetKey,
+      customPath: presetKey == customIconKey
+          ? (await customAppIconFile()).path
+          : null,
     ),
   );
 }
@@ -206,15 +228,6 @@ Future<AppIconSelection> saveAppIconSelection(
     customPath: selection.customPath,
   );
   final SharedPreferences prefs = await SharedPreferences.getInstance();
-  if (resolved.usesCustomFile) {
-    final bool customPathSaved = await prefs.setString(
-      iconCustomPathPrefKey,
-      resolved.customPath!,
-    );
-    if (!customPathSaved) {
-      throw StateError('Failed to persist the custom app icon path.');
-    }
-  }
   final bool presetSaved = await prefs.setString(
     iconPresetPrefKey,
     resolved.presetKey,

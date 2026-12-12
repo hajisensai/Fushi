@@ -65,24 +65,36 @@ void main() {
 
   test('没单独设过时由服务器码率上限反推（升级后听到的不变）', () async {
     expect(prefs.musicPluginQualityWire, isNull);
-    expect(appModel.musicPluginQuality, MusicPluginQuality.lossless);
+    expect(appModel.musicHost.musicPluginQuality, MusicPluginQuality.lossless);
     await prefs.setMusicServerMaxBitrate(320);
-    expect(appModel.musicPluginQuality, MusicPluginQuality.high);
+    expect(appModel.musicHost.musicPluginQuality, MusicPluginQuality.high);
   });
 
   test('改默认档：持久化、取流装配点拿到新档、清掉「只对这首」', () async {
-    await appModel.setMusicPluginQualityOverride(
+    await appModel.musicHost.setMusicPluginQualityOverride(
       trackA,
       MusicPluginQuality.standard,
     );
-    expect(appModel.musicPluginQualityFor(trackA), MusicPluginQuality.standard);
-    expect(appModel.musicPluginQualityFor(trackB), MusicPluginQuality.lossless);
+    expect(
+      appModel.musicHost.musicPluginQualityFor(trackA),
+      MusicPluginQuality.standard,
+    );
+    expect(
+      appModel.musicHost.musicPluginQualityFor(trackB),
+      MusicPluginQuality.lossless,
+    );
 
-    await appModel.setMusicPluginQuality(MusicPluginQuality.hires);
+    await appModel.musicHost.setMusicPluginQuality(MusicPluginQuality.hires);
 
     expect(prefs.musicPluginQualityWire, MusicPluginQuality.hires.wire);
-    expect(appModel.musicPluginQualityFor(trackA), MusicPluginQuality.hires);
-    expect(appModel.musicPluginQualityFor(trackB), MusicPluginQuality.hires);
+    expect(
+      appModel.musicHost.musicPluginQualityFor(trackA),
+      MusicPluginQuality.hires,
+    );
+    expect(
+      appModel.musicHost.musicPluginQualityFor(trackB),
+      MusicPluginQuality.hires,
+    );
     final MusicPluginPlaybackHost? host = musicPluginPlaybackHost;
     if (isMusicPluginSourcesUsable) {
       expect(host, isNotNull);

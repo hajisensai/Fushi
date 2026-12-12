@@ -47,6 +47,7 @@ import com.pichillilorenzo.flutter_inappwebview_android.types.URLProtectionSpace
 import com.pichillilorenzo.flutter_inappwebview_android.types.URLRequest;
 import com.pichillilorenzo.flutter_inappwebview_android.types.WebResourceErrorExt;
 import com.pichillilorenzo.flutter_inappwebview_android.types.WebResourceRequestExt;
+import com.pichillilorenzo.flutter_inappwebview_android.types.FushiResponseBody;
 import com.pichillilorenzo.flutter_inappwebview_android.types.WebResourceResponseExt;
 import com.pichillilorenzo.flutter_inappwebview_android.webview.WebViewChannelDelegate;
 
@@ -694,20 +695,8 @@ public class InAppWebViewClientCompat extends WebViewClientCompat {
       }
 
       if (response != null) {
-        String contentType = response.getContentType();
-        String contentEncoding = response.getContentEncoding();
-        byte[] data = response.getData();
-        Map<String, String> responseHeaders = response.getHeaders();
-        Integer statusCode = response.getStatusCode();
-        String reasonPhrase = response.getReasonPhrase();
-
-        ByteArrayInputStream inputStream = (data != null) ? new ByteArrayInputStream(data) : null;
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && statusCode != null && reasonPhrase != null) {
-          return new WebResourceResponse(contentType, contentEncoding, statusCode, reasonPhrase, responseHeaders, inputStream);
-        } else {
-          return new WebResourceResponse(contentType, contentEncoding, inputStream);
-        }
+        // Fushi patch (BUG-5671): large bodies arrive as a file path, not bytes.
+        return FushiResponseBody.toWebResourceResponse(view.getContext(), response);
       }
 
       return null;

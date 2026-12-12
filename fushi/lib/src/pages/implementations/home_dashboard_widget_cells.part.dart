@@ -68,7 +68,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       HomeWidgetKind.favorites => HomeFavoritesCard(
         key: const ValueKey<String>('home-favorites-card'),
         database: appModel.database,
-        todayKey: statTodayKey,
+        todayKey: () => statTodayKey(ref.read(activeStatCalendarProvider)),
         titleOf: _homeFavoriteTitle,
         poster: poster,
         onOpenCollections: _openFavoriteSentences,
@@ -198,59 +198,70 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       );
     }
     final double gap = tokens.spacing.gap;
-    if (isGlassDesign(context)) {
-      return _continueHeroApple(tokens, appModel, entries);
-    }
-    return HomeWidgetFrame(
-      key: const ValueKey<String>('home-continue-card'),
-      title: t.home_continue,
-      icon: FushiIcons.playCircle,
-      hueKey: HomeWidgetKind.continueHero.id,
-      poster: false,
-      dense: false,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints c) {
-          Widget hero(double height) {
-            final double cover = math.max(60, height - gap * 3);
-            return HomeWidgetOverflowClip(
-              child: FushiContinueOrientedEntry(
-                entry: _continueMainEntry(tokens, appModel, entries.first),
-                builder: (FushiContinueEntry main) {
-                  final Widget spotlight = FushiContinueSpotlight(
-                    main: main,
-                    heroCoverHeight: cover,
-                    soloCoverHeight: cover,
-                    // 整块由网格错峰进场。
-                    staggerEntrance: false,
-                  );
-                  if (!main.still) return spotlight;
-                  // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
-                  // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
-                  return Align(
-                    alignment: AlignmentDirectional.topStart,
-                    child: SizedBox(width: height * 16 / 9, child: spotlight),
-                  );
-                },
-              ),
-            );
-          }
+    return FushiSkinSwitch(
+      apple: (BuildContext context) =>
+          _continueHeroApple(tokens, appModel, entries),
+      material: (BuildContext context) {
+        return HomeWidgetFrame(
+          key: const ValueKey<String>('home-continue-card'),
+          title: t.home_continue,
+          icon: FushiIcons.playCircle,
+          hueKey: HomeWidgetKind.continueHero.id,
+          poster: false,
+          dense: false,
+          child: LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints c) {
+              Widget hero(double height) {
+                final double cover = math.max(60, height - gap * 3);
+                return HomeWidgetOverflowClip(
+                  child: FushiContinueOrientedEntry(
+                    entry: _continueMainEntry(tokens, appModel, entries.first),
+                    builder: (FushiContinueEntry main) {
+                      final Widget spotlight = FushiContinueSpotlight(
+                        main: main,
+                        heroCoverHeight: cover,
+                        soloCoverHeight: cover,
+                        // 整块由网格错峰进场。
+                        staggerEntrance: false,
+                      );
+                      if (!main.still) return spotlight;
+                      // 剧照主卡（16:9）按格子高定宽：共享组件按宽定高（窄档封顶
+                      // 300），在定高的格子里会把底部的片名 / 进度叠层裁掉。
+                      return Align(
+                        alignment: AlignmentDirectional.topStart,
+                        child: SizedBox(
+                          width: height * 16 / 9,
+                          child: spotlight,
+                        ),
+                      );
+                    },
+                  ),
+                );
+              }
 
-          final _ContinueSplit split = _continueSplitFor(
-            c.biggest,
-            entries.length,
-            minSide: _kContinueMiniSideMin,
-          );
-          if (split == _ContinueSplit.none) return hero(c.maxHeight);
-          final bool sideways = split == _ContinueSplit.side;
-          return _heroWithSide(
-            area: c.biggest,
-            sideways: sideways,
-            hero: hero,
-            side: (Size area) =>
-                _continueCardSide(tokens, appModel, entries, area, sideways),
-          );
-        },
-      ),
+              final _ContinueSplit split = _continueSplitFor(
+                c.biggest,
+                entries.length,
+                minSide: _kContinueMiniSideMin,
+              );
+              if (split == _ContinueSplit.none) return hero(c.maxHeight);
+              final bool sideways = split == _ContinueSplit.side;
+              return _heroWithSide(
+                area: c.biggest,
+                sideways: sideways,
+                hero: hero,
+                side: (Size area) => _continueCardSide(
+                  tokens,
+                  appModel,
+                  entries,
+                  area,
+                  sideways,
+                ),
+              );
+            },
+          ),
+        );
+      },
     );
   }
 
@@ -678,77 +689,82 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
     final List<_ContinueEntry> shown = entries.take(rows * columns).toList();
     final double width = (area.width - _kMiniGap * (columns - 1)) / columns;
-    if (isGlassDesign(context) && !_posterPanels) {
-      // Apple：inset grouped 列表口径——行与行之间一条 hairline，从文字起始处
-      // 缩进（封面列不画线），最后一行下面不画。分隔线占原行距那一段，不改行高。
-      final int lastRow = (shown.length - 1) ~/ columns;
-      return Wrap(
-        key: key,
-        spacing: _kMiniGap,
-        children: <Widget>[
-          for (int i = 0; i < shown.length; i++)
-            SizedBox(
-              width: width,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  _widgetMiniTile(
-                    tokens: tokens,
-                    appModel: appModel,
-                    key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
-                    entry: shown[i],
-                    height: rowHeight,
-                    subtitle: subtitleOf(shown[i]),
-                  ),
-                  if (i ~/ columns < lastRow)
-                    SizedBox(
-                      height: _kMiniGap,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: Padding(
-                          padding: EdgeInsetsDirectional.only(
-                            start:
-                                rowHeight *
-                                    homeContinuePortraitAspect(
-                                      _continueMaterial(shown[i]),
-                                    ) +
-                                10,
-                          ),
-                          child: SizedBox(
-                            height: 1 / MediaQuery.devicePixelRatioOf(context),
-                            width: double.infinity,
-                            child: ColoredBox(
-                              color: appleColorsOf(context).separator,
+    // 迷你列表（分区卡里的「继续」/「最近」行）：Apple 按 inset grouped 列表口径
+    // 排——行与行之间一条 hairline，从文字起始处缩进（封面列不画线），最后一行
+    // 下面不画，分隔线占原行距那一段，不改行高（Apple 首页恒为分区卡）；M3E 行间
+    // 只留间距。
+    return FushiSkinSwitch(
+      apple: (BuildContext context) {
+        final int lastRow = (shown.length - 1) ~/ columns;
+        return Wrap(
+          key: key,
+          spacing: _kMiniGap,
+          children: <Widget>[
+            for (int i = 0; i < shown.length; i++)
+              SizedBox(
+                width: width,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _widgetMiniTile(
+                      tokens: tokens,
+                      appModel: appModel,
+                      key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
+                      entry: shown[i],
+                      height: rowHeight,
+                      subtitle: subtitleOf(shown[i]),
+                    ),
+                    if (i ~/ columns < lastRow)
+                      SizedBox(
+                        height: _kMiniGap,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              start:
+                                  rowHeight *
+                                      homeContinuePortraitAspect(
+                                        _continueMaterial(shown[i]),
+                                      ) +
+                                  10,
+                            ),
+                            child: SizedBox(
+                              height:
+                                  1 / MediaQuery.devicePixelRatioOf(context),
+                              width: double.infinity,
+                              child: ColoredBox(
+                                color: appleColorsOf(context).separator,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+      material: (_) => Wrap(
+        key: key,
+        spacing: _kMiniGap,
+        runSpacing: _kMiniGap,
+        children: <Widget>[
+          for (int i = 0; i < shown.length; i++)
+            SizedBox(
+              width: width,
+              child: _widgetMiniTile(
+                tokens: tokens,
+                appModel: appModel,
+                key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
+                entry: shown[i],
+                height: rowHeight,
+                subtitle: subtitleOf(shown[i]),
               ),
             ),
         ],
-      );
-    }
-    return Wrap(
-      key: key,
-      spacing: _kMiniGap,
-      runSpacing: _kMiniGap,
-      children: <Widget>[
-        for (int i = 0; i < shown.length; i++)
-          SizedBox(
-            width: width,
-            child: _widgetMiniTile(
-              tokens: tokens,
-              appModel: appModel,
-              key: ValueKey<String>('$keyPrefix/${i + indexOffset}'),
-              entry: shown[i],
-              height: rowHeight,
-              subtitle: subtitleOf(shown[i]),
-            ),
-          ),
-      ],
+      ),
     );
   }
 
@@ -805,11 +821,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                     Expanded(
                       child: LayoutBuilder(
                         builder: (BuildContext context, BoxConstraints box) {
-                          final FushiAppleMetrics? am =
-                              isGlassDesign(context) &&
-                                  !(style?.poster ?? false)
-                              ? FushiAppleMetrics.of(context)
-                              : null;
+                          final FushiAppleMetrics? am = (style?.poster ?? false)
+                              ? null
+                              : _DashboardSkin.of(
+                                  context,
+                                ).miniRowSystemMetrics(context);
                           final TextStyle titleStyle = am != null
                               ? appleTextStyle(
                                   context,
@@ -893,14 +909,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     required VoidCallback onTap,
     required Widget child,
   }) {
-    if (isGlassDesign(context) &&
-        HomeWidgetStyle.maybeOf(context)?.poster != true) {
-      return FushiPlainButton(
-        key: key,
-        onPressed: onTap,
-        borderRadius: FushiAppleRadii.of(context).highlightRadius,
-        child: child,
-      );
+    if (HomeWidgetStyle.maybeOf(context)?.poster != true) {
+      return _DashboardSkin.of(
+        context,
+      ).miniTapTarget(context, key: key, onTap: onTap, child: child);
     }
     return InkWell(
       key: key,
@@ -954,7 +966,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     // 总览版式列出全部目标（主目标 / 左右滑范围只管聚焦版式）。
     final bool overview =
         !classic &&
-        ref.read(appProvider).homeTodayLayout == StudyGoalTodayLayout.overview;
+        ref.read(preferencesRepositoryProvider).homeTodayLayout ==
+            StudyGoalTodayLayout.overview;
     final List<StudyGoalProgress> goals = !_initialLoadDone || classic
         ? const <StudyGoalProgress>[]
         : overview
@@ -1123,8 +1136,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           // 滑动只记「停在哪页」，不改主目标：页集合（含周 / 月主目标）不随手势变。
           onPageChanged: (int i) {
             final String id = goals[i].goal.id;
-            if (id != appModel.homeTodayPageGoal) {
-              unawaited(appModel.setHomeTodayPageGoal(id));
+            if (id != appModel.prefsRepo.homeTodayPageGoal) {
+              unawaited(appModel.prefsRepo.setHomeTodayPageGoal(id));
             }
           },
           pageBuilder: (BuildContext context, int i) => _todayGoalPage(
@@ -1574,7 +1587,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     final int goal = classicGoal?.target ?? 0;
     final StudyGoalUnit unit = classicGoal == null
         ? StudyGoalUnit.chars
-        : studyGoalUnitOf(classicGoal, appModel.readingGoalTextUnit);
+        : studyGoalUnitOf(classicGoal, appModel.prefsRepo.readingGoalTextUnit);
     final String todayKey = _statWindow.todayKey;
     final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);
     final int goalChars = todayChars;
@@ -1644,8 +1657,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           line: line,
           lineStyle: caption,
           // Apple 分区卡：大数字贴着小标题排（各卡「标题 → 数字」间距一致），不竖向居中。
-          alignment: isGlassDesign(context) && colors == null
-              ? AlignmentDirectional.topStart
+          alignment: colors == null
+              ? _DashboardSkin.of(context).figureAlignmentInSectionCard
               : AlignmentDirectional.centerStart,
         );
         if (!wide || colors == null) return column;
@@ -2300,12 +2313,42 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
   }
 
-  /// 媒体追踪同步状态（模块门控在可用性判据里）。色块外观且格子够宽够高（宽格、
+  /// 媒体追踪同步状态（模块门控在可用性判据里）。没有挡路的问题且发过 / 正在发
+  /// 更新时画「最近同步」（[HomeTrackingFeedCard]，1×1～6×2 按格子实际大小排版）；
+  /// 否则（要重新登录 / 待关联 / 从未发过）走下面的老路径。色块外观且格子够宽够高（宽格、
   /// 高 ≥ [_trackingPosterMinHeight]）时画拼贴追踪块（[HomeTrackingPoster]，设计
   /// 稿 H6：按状态取色、待关联数大字兼水印、待关联条目封面扇形叠放、「处理 ›」）；
   /// 其余（半栏 / 矮格 / 分区卡外观）按格子实际大小排版在 [HomeTrackingPanel] 里。
   Widget _trackingCell(AppModel appModel, List<MediaItem> books, bool poster) {
     final HomeTrackingSummary summary = HomeTrackingSummary.of(_tracking);
+    // 没有挡路的问题（要重新登录 / 待关联）时显示「最近同步」：最新一条发送打头，
+    // 格子越大带出越多（home_tracking_feed.dart）。
+    final HomeTrackingFeed? feed = HomeTrackingFeed.of(
+      _tracking,
+      summary,
+      DateTime.now(),
+    );
+    if (feed != null) {
+      return HomeTrackingFeedCard(
+        key: const ValueKey<String>('home-tracking-card'),
+        feed: feed,
+        poster: poster,
+        coverOf: (MediaTrackingRecentSend send) => _trackingCoverOf(
+          appModel,
+          books,
+          mediaType: send.mediaType,
+          mediaKey: send.mediaKey,
+          title: send.mediaTitle,
+          volumeBookKey: _tracking.seriesVolumeBookOf(send),
+        ),
+        onOpen: () => _openTrackingPage(
+          summary,
+          tab: feed.state == HomeTrackingFeedState.failed
+              ? TrackingPageTab.attention
+              : TrackingPageTab.activity,
+        ),
+      );
+    }
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
         if (poster &&

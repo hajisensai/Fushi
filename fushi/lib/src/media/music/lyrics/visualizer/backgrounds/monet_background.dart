@@ -7,7 +7,6 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -19,6 +18,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/backgrounds/background_s
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 // ---------------------------------------------------------------------------
 // 参数（folia `DEFAULT_MONET_BACKGROUND_TUNING`；键名沿用 folia 字段名，落库冻结）
@@ -567,7 +567,7 @@ void paintMonetOverlay(
 }
 
 Future<Uint8List> _processInIsolate(MonetPixelJob job) =>
-    Isolate.run(() => monetProcessPixels(job));
+    runIsolateWithRoots(() => monetProcessPixels(job));
 
 Future<ui.Image> _imageFromPixels(Uint8List pixels, int w, int h) {
   final Completer<ui.Image> done = Completer<ui.Image>();

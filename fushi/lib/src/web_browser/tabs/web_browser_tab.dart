@@ -9,6 +9,11 @@ import 'package:fushi/src/web_browser/web_browser_fullscreen.dart';
 /// WebView 本体（平台视图 + 控制器生命周期）由每个标签页自己的
 /// `WebBrowserTabView` 持有；侧边栏 / 顶部标签栏 / 标签页网格 / 菜单只读这里。
 /// 状态改变一律走 [update]，它负责 [notifyListeners]。
+///
+/// 加载进度是例外：页面加载期间每个百分点都会变，走单独的 [progressListenable]，
+/// **不**触发整对象的 [notifyListeners]（架构重构 M3，审计 web-browser-shell-rebuild：
+/// 以前进度一变整个浏览器外壳——顶栏、标签条、侧栏、底栏——跟着重建）。只有进度条
+/// 订阅它。
 class WebBrowserTab extends ChangeNotifier {
   WebBrowserTab({
     required this.id,
@@ -36,7 +41,7 @@ class WebBrowserTab extends ChangeNotifier {
   Uri? _url;
   String _title;
   Uri? _faviconUrl;
-  double _progress = 1;
+  final ValueNotifier<double> _progress = ValueNotifier<double>(1);
   bool _loading = false;
   bool _canGoBack = false;
   bool _canGoForward = false;
@@ -64,7 +69,10 @@ class WebBrowserTab extends ChangeNotifier {
   Uri? get faviconUrl => _faviconUrl;
 
   /// 0..1；[loading] 为 false 时恒为 1。
-  double get progress => _progress;
+  double get progress => _progress.value;
+
+  /// [progress] 的单独通知源：进度变化只通知它，不走整对象的 [notifyListeners]。
+  ValueListenable<double> get progressListenable => _progress;
   bool get loading => _loading;
   bool get canGoBack => _canGoBack;
   bool get canGoForward => _canGoForward;
@@ -121,12 +129,12 @@ class WebBrowserTab extends ChangeNotifier {
     }
     if (loading != null && loading != _loading) {
       _loading = loading;
-      if (!loading) _progress = 1;
+      if (!loading) _progress.value = 1;
       changed = true;
     }
-    if (progress != null && progress != _progress && _loading) {
-      _progress = progress.clamp(0, 1).toDouble();
-      changed = true;
+    // 进度只通知 [progressListenable]（见类注释），不算整对象的变化。
+    if (progress != null && _loading) {
+      _progress.value = progress.clamp(0, 1).toDouble();
     }
     if (canGoBack != null && canGoBack != _canGoBack) {
       _canGoBack = canGoBack;
@@ -170,6 +178,12 @@ class WebBrowserTab extends ChangeNotifier {
     if (identical(controller, _controller)) return;
     _controller = controller;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _progress.dispose();
+    super.dispose();
   }
 
   Rect? Function(Rect local)? _viewportToGlobal;

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' show Random;
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
+
 import 'anki_models.dart';
 import 'anki_remote_media_http.dart';
 import 'anki_media_naming.dart';
@@ -79,7 +81,7 @@ Future<AnkiLocalAudio> materializeAnkiWordAudio(
           client.close();
         }
     }
-  } catch (e) {
+  } on Exception catch (e) {
     return AnkiLocalAudio.failed(errorReason(e, ref));
   }
 }
@@ -155,7 +157,7 @@ Future<File> writeAnkiMediaStagingFile(
   Directory? dir,
 }) async {
   if ((bytes == null) == (copyFrom == null)) {
-    throw ArgumentError('exactly one of bytes / copyFrom must be given');
+    throw ContractError('exactly one of bytes / copyFrom must be given');
   }
   if (name.isEmpty ||
       name.contains('/') ||

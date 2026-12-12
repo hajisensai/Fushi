@@ -5,7 +5,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 // TODO-1065 / BUG-509：悬浮字幕首句空窗 / 每句要等上一句播完才出现。
 //
 // 修复在显示层新增 [AudiobookPlayerController.displayCueForFloatingLyric]（纯决策
-// 抽成 static [displayCueForTesting]）：音频引子期先显示首句、句间 gap 提前显示
+// 抽成 [AudiobookCueIndex.displayCueFor]）：音频引子期先显示首句、句间 gap 提前显示
 // 下一句；而 reader 正文高亮用的 [currentCue] 保持原 idx<0 hold 契约不变。
 //
 // 本测试锁定两条不可回归的语义：
@@ -43,12 +43,12 @@ void main() {
 
   group('displayCueForFloatingLyric 纯决策（BUG-509 ①）', () {
     test('位置早于首句 startMs → 返回首句（消除首句空窗）', () {
-      final AudioCue? c = AudiobookPlayerController.displayCueForTesting(
+      final AudioCue? c = AudiobookCueIndex.displayCueFor(
         cues: cues,
         effectiveMs: 0,
       );
       expect(c?.text, 's0');
-      final AudioCue? c2 = AudiobookPlayerController.displayCueForTesting(
+      final AudioCue? c2 = AudiobookCueIndex.displayCueFor(
         cues: cues,
         effectiveMs: 500,
       );
@@ -57,31 +57,19 @@ void main() {
 
     test('位置在某句区间内（含 startMs / endMs 边界）→ 返回当前句', () {
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 1000,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 1000)?.text,
         's0',
       );
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 1500,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 1500)?.text,
         's0',
       );
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 2000,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 2000)?.text,
         's0', // endMs 闭区间
       );
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 3500,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 3500)?.text,
         's1',
       );
     });
@@ -89,42 +77,30 @@ void main() {
     test('位置落在句间 gap → 返回下一条即将到来的 cue（不再等上一句播完）', () {
       // gap [2000,3000) → 下一句 s1
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 2001,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 2001)?.text,
         's1',
       );
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 2999,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 2999)?.text,
         's1',
       );
       // gap [4000,5000) → 下一句 s2
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 4500,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 4500)?.text,
         's2',
       );
     });
 
     test('位置晚于末句 endMs → 返回末句（显示不清空）', () {
       expect(
-        AudiobookPlayerController.displayCueForTesting(
-          cues: cues,
-          effectiveMs: 999999,
-        )?.text,
+        AudiobookCueIndex.displayCueFor(cues: cues, effectiveMs: 999999)?.text,
         's2',
       );
     });
 
     test('空 cue 列表 → null', () {
       expect(
-        AudiobookPlayerController.displayCueForTesting(
+        AudiobookCueIndex.displayCueFor(
           cues: const <AudioCue>[],
           effectiveMs: 0,
         ),

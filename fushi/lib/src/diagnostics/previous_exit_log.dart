@@ -36,11 +36,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_launch_presence/fushi_launch_presence.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 日志 source 标签（不是 i18n key）。
 const String kPreviousExitUncleanSource = 'Process.previousExitUnclean';
@@ -1101,23 +1102,11 @@ List<ExitReportEntry> formatAndroidExitReports(
 File? resolveWindowsCrashSummaryFile({
   required bool isWindows,
   required String? localAppData,
-}) {
-  if (!isWindows || localAppData == null || localAppData.isEmpty) return null;
-  return File('$localAppData\\Fushi\\crashdumps\\crash_summary.log');
-}
-
-/// 读出并清空摘要文件；不存在 / 空返回 null。
-String? readAndClearTextFile(File file) {
-  try {
-    if (!file.existsSync()) return null;
-    final String content = file.readAsStringSync().trim();
-    if (content.isEmpty) return null;
-    file.writeAsStringSync('', flush: true);
-    return content;
-  } on FileSystemException {
-    return null;
-  }
-}
+}) => resolveLocalAppDataFile(
+  r'Fushi\crashdumps\crash_summary.log',
+  isWindows: isWindows,
+  localAppData: localAppData,
+);
 
 /// 日志 source：Windows 会话结束（关机 / 注销 / Restart Manager）时进程被系统结束。
 const String kWindowsSessionEndSource = 'Process.windowsSessionEnd';
@@ -1128,10 +1117,11 @@ const String kWindowsSessionEndSource = 'Process.windowsSessionEnd';
 File? resolveWindowsSessionEndFile({
   required bool isWindows,
   required String? localAppData,
-}) {
-  if (!isWindows || localAppData == null || localAppData.isEmpty) return null;
-  return File('$localAppData\\Fushi\\crashdumps\\session_end.log');
-}
+}) => resolveLocalAppDataFile(
+  r'Fushi\crashdumps\session_end.log',
+  isWindows: isWindows,
+  localAppData: localAppData,
+);
 
 /// `WM_ENDSESSION` 的 lParam 位（winuser.h）。
 const int _kEndSessionCloseApp = 0x00000001;

@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 // BUG-5576：flutter_logs（底层 RxLogs）在 Android 上没给 logsExportDirectoryName 时，
 // 把「导出目录」解析成 getExternalFilesDir(null) 根本身，zipsRetentionPeriodInDays
 // （默认 3）到期后冷启动对它 deleteRecursively——Android/data/<包名>/files 整树删光，
@@ -8,6 +9,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/pubspec_lock.dart';
+import '../helpers/source_corpus.dart';
 
 void main() {
   test('flutter_logs 不再是依赖（它会定时整树删 Android 外部 files 根）', () {
@@ -28,11 +30,8 @@ void main() {
 
   test('lib 里不再引用 flutter_logs / FlutterLogs', () {
     final List<String> hits = <String>[];
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String src = e.readAsStringSync();
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String src = e.text;
       if (src.contains('package:flutter_logs/') ||
           src.contains('FlutterLogs.')) {
         hits.add(e.path);

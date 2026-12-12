@@ -6,7 +6,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/models/theme_notifier.dart' show buildFushiThemeData;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSection;
@@ -48,6 +48,7 @@ InstalledMusicPlugin _plugin(
 class _FakeManager extends MusicPluginManager {
   _FakeManager(this.plugins)
     : super(
+        ensureWritable: (String _) {},
         rootDir: Directory('${Directory.systemTemp.path}/fushi-lyr-prov-none'),
         httpClientFactory: HttpClient.new,
         log: (_, _, _) {},
@@ -87,7 +88,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: tmp)
       ..wireDatabaseForTesting(db)
-      ..wireMusicPluginManagerForTesting(_FakeManager(plugins));
+      ..musicHost.wireMusicPluginManagerForTesting(_FakeManager(plugins));
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(

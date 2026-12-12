@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
+import '../helpers/memory_prefs.dart';
 
 /// 资源搜索页的「下载到」下拉（设计 §3.3，手机让电脑下）：与订阅页的「运行位置」
 /// 同一范式——有宣告代下载能力的已配对 host 时多出下拉；没有本地落地源时默认落到
@@ -78,6 +79,7 @@ const MediaSourceRow _source = MediaSourceRow(
   videoGroupingMode: 'series',
   isPrivate: false,
   autoScan: false,
+  lastScanId: 0,
   id: 1,
   label: 'videos',
   mediaKind: 'video',
@@ -134,10 +136,13 @@ void main() {
         <VideoDiscoveryRemoteDownloadSelection>[];
     int local = 0;
     await tester.pumpWidget(
-      page(
-        onSubmit: (_) async => local++,
-        onRemoteSubmit: (VideoDiscoveryRemoteDownloadSelection s) async =>
-            remote.add(s),
+      await downloadNoticeDismissedScope(
+        tester,
+        page(
+          onSubmit: (_) async => local++,
+          onRemoteSubmit: (VideoDiscoveryRemoteDownloadSelection s) async =>
+              remote.add(s),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -193,10 +198,13 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1000, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      page(
-        sources: const <MediaSourceRow>[_source],
-        onSubmit: (_) async {},
-        onRemoteSubmit: (_) async {},
+      await downloadNoticeDismissedScope(
+        tester,
+        page(
+          sources: const <MediaSourceRow>[_source],
+          onSubmit: (_) async {},
+          onRemoteSubmit: (_) async {},
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -210,11 +218,14 @@ void main() {
     // 同类型 widget 原位替换不会重跑 initState，先拆掉再装新的。
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
-      page(
-        sources: const <MediaSourceRow>[_source],
-        defaultRemoteTargetUrl: _pc.baseUrl,
-        onSubmit: (_) async {},
-        onRemoteSubmit: (_) async {},
+      await downloadNoticeDismissedScope(
+        tester,
+        page(
+          sources: const <MediaSourceRow>[_source],
+          defaultRemoteTargetUrl: _pc.baseUrl,
+          onSubmit: (_) async {},
+          onRemoteSubmit: (_) async {},
+        ),
       ),
     );
     await tester.pumpAndSettle();

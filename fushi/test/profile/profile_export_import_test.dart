@@ -164,6 +164,50 @@ void main() {
       },
     );
 
+    test('BUG-5990: export of a non-active profile drops device channel rows '
+        'its pre-fix snapshot still carries', () async {
+      final db = await _openDb();
+      final repo = _repo(db);
+      final active = await repo.createProfile('Active');
+      final other = await repo.createProfile('Other');
+      await repo.setActiveProfileId(active);
+      // 修复前的快照：那时同步 / 互联开关随 Profile，快照里存着它们。
+      await db.replaceProfileSettings(other, <ProfileSettingsCompanion>[
+        for (final String key in <String>[
+          'sync_interconnect_enabled',
+          'sync_auto_enabled',
+          'interconnect_sync_content',
+          'network_proxy_mode',
+        ])
+          ProfileSettingsCompanion.insert(
+            profileId: other,
+            category: 'pref',
+            key: key,
+            value: 'b:false',
+          ),
+        ProfileSettingsCompanion.insert(
+          profileId: other,
+          category: 'pref',
+          key: 'font_size',
+          value: '10',
+        ),
+      ]);
+
+      final Map<String, dynamic> doc =
+          jsonDecode(await repo.exportProfileToJson(other))
+              as Map<String, dynamic>;
+      final Set<String> keys = <String>{
+        for (final dynamic e in doc['settings'] as List<dynamic>)
+          (e as Map<String, dynamic>)['key'] as String,
+      };
+      expect(keys, contains('font_size'));
+      expect(
+        keys.where((String k) => ProfileKeys.isExcludedPref(k)),
+        isEmpty,
+        reason: '分享 JSON 只带 apply 会用的键',
+      );
+    });
+
     test(
       'A1 font path strip: catalog absolute paths become root-relative',
       () async {

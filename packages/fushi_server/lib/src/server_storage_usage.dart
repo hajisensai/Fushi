@@ -8,10 +8,11 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_core/fushi_core.dart'
+    show scratchSessionDirectory, runIsolateWithRoots;
 import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_usage.dart';
 import 'package:fushi_engine/storage/storage_usage_scanner.dart';
 import 'package:fushi_engine/storage/storage_usage_snapshot_service.dart';
@@ -25,9 +26,13 @@ import 'package:fushi_server/src/server_paths.dart';
 /// - 缓存根：数据目录下的 `tmp`，加上专属临时根里**本进程自己的会话目录**。专属临时根
 ///   本身按操作系统用户唯一，同机的桌面 app 与别的服务端实例也在用它——那些不是这个
 ///   服务端的占用，不报。
+///
+/// [ledger]：本进程回收器的账本快照（`ManagedFileKeeper.storageView`）；账本登记的区域按它
+/// 出占用（BUG-5818），null = 整树测量。
 StorageUsageHost serverStorageUsageHost(
   ServerPaths paths, {
   StorageIsolateRunner? run,
+  Future<StorageLedgerView> Function()? ledger,
 }) => StorageUsageHost(
   areas: kServerStorageAreas,
   documentsRoot: () async => paths.documents,
@@ -37,14 +42,18 @@ StorageUsageHost serverStorageUsageHost(
   documentsRootIsOwned: () async => true,
   sharedDocumentsRoots: () async => const <Directory>[],
   areaOnlyRoots: <StorageRootId, String>{StorageRootId.hostData: paths.dataDir},
-  run: run ?? Isolate.run,
+  run: run ?? runIsolateWithRoots,
+  ledger: ledger,
 );
 
 /// 服务端一个进程一份的占用快照服务。
 StorageUsageSnapshotService serverStorageUsageService(
   ServerPaths paths, {
   StorageIsolateRunner? run,
-}) => StorageUsageSnapshotService(serverStorageUsageHost(paths, run: run));
+  Future<StorageLedgerView> Function()? ledger,
+}) => StorageUsageSnapshotService(
+  serverStorageUsageHost(paths, run: run, ledger: ledger),
+);
 
 /// 服务端的所有者：没有带删除链的所有者，磁盘子项全归只读的文件所有者。
 const StorageOwners kServerStorageOwners = StorageOwners(

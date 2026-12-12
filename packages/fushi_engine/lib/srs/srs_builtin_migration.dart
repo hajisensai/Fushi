@@ -146,7 +146,7 @@ extension SrsBuiltinMigrationOps on SrsDbStore {
     final SrsNoteTypeView from = await sourceTypeOf(noteIds);
     final SrsNoteTypeView? to = await noteType(fushiCardNoteTypeId);
     if (to == null || to.deletedAt != null) {
-      throw StateError('built-in Fushi card note type is missing');
+      throw const SrsBuiltinNoteTypeMissingException();
     }
     return srsBuiltinMigrationMaps(profileUid, from, to);
   }
@@ -159,7 +159,6 @@ extension SrsBuiltinMigrationOps on SrsDbStore {
     return previewNoteTypeChange(
       noteIds: noteIds,
       targetTypeId: fushiCardNoteTypeId,
-      fieldMap: maps.fieldMap,
       templateMap: maps.templateMap,
     );
   }

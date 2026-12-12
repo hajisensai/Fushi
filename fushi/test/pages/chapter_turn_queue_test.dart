@@ -152,8 +152,8 @@ void main() {
 
     String boundarySwipeHandler() => _slice(
       source,
-      "handlerName: 'onBoundarySwipe'",
-      "handlerName: 'onImageDetected'",
+      'Future<void> _onBodyBoundarySwipe(ReaderBoundarySwipe event)',
+      '\n  }\n',
     );
 
     test('_paginate 的在飞路径必须排队，不得再退回丢弃', () {
@@ -166,7 +166,7 @@ void main() {
       );
       expect(
         branch,
-        contains('_pageTurnQueue.push(direction);'),
+        contains('_pageTurn.enqueue(direction);'),
         reason: '换章加载期到达的输入必须入队；直接 return 就是 BUG-2424 的原状',
       );
     });
@@ -175,11 +175,7 @@ void main() {
       final String handler = boundarySwipeHandler();
       final int inFlightIdx = handler.indexOf('if (_paginationInFlight) {');
       expect(inFlightIdx, isNonNegative);
-      expect(
-        handler,
-        contains('_pageTurnQueue.push('),
-        reason: '跨章通道在飞时同样必须入队',
-      );
+      expect(handler, contains('_pageTurn.enqueue('), reason: '跨章通道在飞时同样必须入队');
     });
 
     test('跨章冷却窗那一整套不得复活', () {
@@ -203,14 +199,14 @@ void main() {
       }
     });
 
-    test('节流统一管跨章：onBoundarySwipe 也要就地补一道 _lastPaginateTime 闸门', () {
+    test('节流统一管跨章：onBoundarySwipe 也要就地补一道翻页输入节流闸门', () {
       // 连续模式的跨章绕过 _paginate 入口直接调 _handlePageTurnLimit，不在这里
       // 补一道，用户配的「滚轮翻页间隔」就只管得着分页模式。
       final String handler = boundarySwipeHandler();
       expect(handler, contains('wheelPageTurnInterval'));
       expect(
         handler,
-        contains('_lastPaginateTime'),
+        contains('_pageTurn.acceptPageTurnInput(throttleMs)'),
         reason: '跨章与章内翻页受同一个用户设置管，两种模式一视同仁',
       );
     });
@@ -222,17 +218,14 @@ void main() {
         paginateBody(),
         boundarySwipeHandler(),
       ]) {
-        final int throttleIdx = body.indexOf('elapsedMs < throttleMs');
-        final int stampIdx = body.indexOf(
-          '_lastPaginateTime = DateTime.now();',
+        final int acceptIdx = body.indexOf(
+          '_pageTurn.acceptPageTurnInput(throttleMs)',
         );
-        final int queueIdx = body.indexOf('_pageTurnQueue.push(');
-        expect(throttleIdx, isNonNegative);
-        expect(stampIdx, isNonNegative);
+        final int queueIdx = body.indexOf('_pageTurn.enqueue(');
+        expect(acceptIdx, isNonNegative);
         expect(queueIdx, isNonNegative);
-        expect(throttleIdx, lessThan(stampIdx), reason: '先查节流再 stamp');
         expect(
-          stampIdx,
+          acceptIdx,
           lessThan(queueIdx),
           reason:
               '过了节流 = 这一次输入被接受、占掉一个翻页配额，'
@@ -240,6 +233,17 @@ void main() {
               '不然加载期内每一个 tick 都会被接受入队',
         );
       }
+      // 「先查节流再 stamp」在唯一的节流实现里（两处入口共用，不再各写一份）。
+      final String accept = _slice(
+        source,
+        'bool acceptPageTurnInput(int throttleMs) {',
+        '\n  }\n',
+      );
+      final int throttleIdx = accept.indexOf('inMilliseconds < throttleMs');
+      final int stampIdx = accept.indexOf('_lastPageTurnInputAt = now;');
+      expect(throttleIdx, isNonNegative);
+      expect(stampIdx, isNonNegative);
+      expect(throttleIdx, lessThan(stampIdx), reason: '先查节流再 stamp');
     });
 
     test('触摸板惯性仍由跨文档 gate 聚合（JS 侧手势窗随换文档归零，拦不住）', () {
@@ -247,7 +251,7 @@ void main() {
       expect(handler, contains("pointerKind == 'trackpad'"));
       expect(
         handler,
-        contains('_pagedWheelGestureGate.shouldStartNewGesture('),
+        contains('_pageTurn.wheelGate.shouldStartNewGesture('),
         reason:
             '跨章会 loadUrl 换文档，JS 的 _continuousWheelLastTickAt 随之归零，'
             '新章第一个残余惯性 tick 会被 JS 误判成新手势 → 二次跨章。'
@@ -257,7 +261,7 @@ void main() {
 
     test('鼠标滚轮不被手势 gate 聚合（一格一次跨章）', () {
       final String handler = boundarySwipeHandler();
-      final int gateIdx = handler.indexOf('_pagedWheelGestureGate');
+      final int gateIdx = handler.indexOf('_pageTurn.wheelGate');
       expect(gateIdx, isNonNegative);
       final int kindIdx = handler.indexOf("pointerKind == 'trackpad'");
       expect(kindIdx, isNonNegative);
@@ -331,7 +335,7 @@ void main() {
       );
       expect(
         replay,
-        contains('_replayingPageTurns'),
+        contains('_pageTurn.beginReplay()'),
         reason:
             '重入闸必须在：await 期间可能被另一个 content-ready '
             '完成点再次调用，两个循环同时消费同一队列会让意图乱序落到不同章上',
@@ -339,11 +343,16 @@ void main() {
     });
 
     test('非翻页导航作废积压意图，翻页导航保留', () {
-      expect(source, contains('if (!_navigationFromPageTurn) {'));
-      expect(source, contains('_pageTurnQueue.clear();'));
-      expect(
+      final String begin = _slice(
         source,
-        contains('_navigationFromPageTurn = true;'),
+        '  void beginNavigation({',
+        '\n  }\n',
+      );
+      expect(begin, contains('if (!fromPageTurn) _queue.clear();'));
+      expect(begin, contains('_navigationFromPageTurn = false;'));
+      expect(
+        _slice(source, 'void _handlePageTurnLimit(String direction', '\n  }\n'),
+        contains('_pageTurn.markPageTurnNavigation();'),
         reason:
             '_handlePageTurnLimit 必须置位，否则翻页跨章会把排队中的意图清掉'
             '——那等于又把用户的输入丢了',

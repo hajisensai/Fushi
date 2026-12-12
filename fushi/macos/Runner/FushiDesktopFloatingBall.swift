@@ -21,7 +21,7 @@ import QuartzCore
 // acceptsFirstMouse = true。点球 / 点按钮都不激活 Fushi，否则「查前台程序选中的
 // 文字」就取不到别的 app 的选区了。
 
-private let kDesktopFloatingBallChannel = "app.fushi.reader/floating_ball"
+private let kDesktopFloatingBallChannel = FushiChannelName.floatingBall
 
 // 按钮 id（与 Dart / Android 同名）。
 private let kFloatingBallActionClose = "close"

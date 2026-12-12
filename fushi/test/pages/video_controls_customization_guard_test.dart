@@ -12,7 +12,6 @@ void main() {
   // key is reused (auto-migrating old v1 blobs), so old configs upgrade losslessly.
   test('video page wires the persisted 9-slot control layout', () {
     final String page = readVideoFushiSource();
-    final String appModel = read('lib/src/models/app_model.dart');
     final String prefs = read('lib/src/models/preferences_repository.dart');
 
     expect(
@@ -20,10 +19,8 @@ void main() {
       contains('ValueNotifier<VideoControlLayout> _controlLayoutNotifier'),
     );
     expect(page, contains('VideoControlLayout get _controlLayout'));
-    expect(page, contains('appModel.videoControlLayout'));
+    expect(page, contains('appModel.prefsRepo.videoControlLayout'));
     expect(page, contains('_setVideoControlLayout'));
-    expect(appModel, contains('videoControlLayout'));
-    expect(appModel, contains('setVideoControlLayout'));
     // Same persisted key as the legacy model (v1 auto-migrates via decode).
     expect(prefs, contains('video_control_customization'));
     expect(prefs, contains('videoControlLayout'));
@@ -562,6 +559,6 @@ void main() {
     expect(engine, contains('repo.mineEntry('));
     expect(mineBody, contains('ImmersionMiningEngine().mine('));
     expect(mineBody, isNot(contains('autoRead')));
-    expect(mineBody, isNot(contains('_pausedForLookup')));
+    expect(mineBody, isNot(contains('_playbackHolds')));
   });
 }

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:fushi_cli/fushi_cli.dart' show CtlRoute;
+import 'package:fushi_cli/fushi_cli.dart' show CtlRoute, FushiOp;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
@@ -21,8 +21,9 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 
 import 'support/fake_rwkv.dart';
+import 'support/shelf_admin_invoke.dart';
 
-/// 自动备份第四期 A：设备经互联复制到服务端的定时还原点（`<数据目录>/interconnect/sync-data/fushi-data/
+/// 自动备份第四期 A：设备经互联复制到服务端的定时还原点（`<数据目录>/support/sync-data/fushi-data/
 /// __backups__/<设备键>/<id>/`）的 admin 端点：按设备列出、下载 zip、删一份 / 删一台；网络来的名字（含编码过的
 /// `..` / `/`）在动盘前拒掉，收件箱之外的东西一个不碰。互联服务不起（host 没 start），同步根按
 /// [serverInterconnectSyncRoot] 的兜底规则算。
@@ -50,7 +51,7 @@ void main() {
       dataDir: dataDir,
     ).copyWith(adminToken: 'tok');
     await config.save(configFile);
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
     final ServerPaths paths = ServerPaths(dataDir);
     await paths.ensureLayout();
@@ -74,7 +75,7 @@ void main() {
         startedAt: DateTime.now(),
       ),
     );
-    syncRoot = p.join(dataDir, 'interconnect', 'sync-data', 'fushi-data');
+    syncRoot = p.join(dataDir, 'support', 'sync-data', 'fushi-data');
     expect(serverInterconnectSyncRoot(paths), syncRoot);
   });
 
@@ -155,7 +156,7 @@ void main() {
 
     final r = await call('GET', 'device-backups');
     expect(r.status, 200);
-    expect(r.json['root'], 'interconnect/sync-data/fushi-data/__backups__');
+    expect(r.json['root'], 'support/sync-data/fushi-data/__backups__');
     expect(
       jsonEncode(r.json),
       isNot(contains(tmp.path.replaceAll(r'\', r'\\'))),
@@ -336,10 +337,14 @@ void main() {
   });
 
   test('设备备份（整份数据库）不进远端 AI 助手的操作目录', () {
-    final List<CtlRoute> routes = buildServerAdminOps(
-      () =>
+    final List<CtlRoute> routes = <CtlRoute>[
+      for (final FushiOp op in buildServerAdminOps(
+        () => shelfAdminInvoke(
           (shelf.Request _) async => shelf.Response.ok('{}'),
-    ).routes;
+        ),
+      ))
+        op.route,
+    ];
     expect(
       routes.where(
         (CtlRoute r) =>

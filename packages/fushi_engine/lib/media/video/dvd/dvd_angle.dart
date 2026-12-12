@@ -17,6 +17,7 @@
 // 号反推（`dvd_title_path.dart`）、背后真实文件、管线的原盘落点原样成立；ffmpeg 输入改写
 // （`parseDvdTitleInput`）按角度号给 `-angle`。
 
+import 'package:fushi_core/fushi_core.dart' show ContractError;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDvdTitlePath, kDvdTitlePathExtension;
 
@@ -55,13 +56,17 @@ DvdTitleAngleRef? parseDvdTitleAnglePath(String path) {
 
 /// title 成员路径 [titlePath] 按角度下标 [angleIndex]（0 起）读的抽取路径：角度 0 就是
 /// [titlePath] 本身；1～8 得到角度成员路径。[titlePath] 已带角度时先去掉再按新角度拼。
-/// 角度越界抛 [RangeError]，不是 DVD title 抛 [ArgumentError]。
+/// 角度越界、不是 DVD title 都是调用方违约，抛 [ContractError]。
 String dvdTitleAnglePath(String titlePath, int angleIndex) {
   if (angleIndex < 0 || angleIndex >= kDvdMaxAngles) {
-    throw RangeError.range(angleIndex, 0, kDvdMaxAngles - 1, 'angleIndex');
+    throw ContractError.value(
+      angleIndex,
+      'angleIndex',
+      'must be in 0..${kDvdMaxAngles - 1}',
+    );
   }
   if (!isDvdTitlePath(titlePath)) {
-    throw ArgumentError.value(titlePath, 'titlePath', 'not a DVD title member');
+    throw ContractError.value(titlePath, 'titlePath', 'not a DVD title member');
   }
   final String base = dvdTitleAngleBasePath(titlePath);
   if (angleIndex == 0) return base;

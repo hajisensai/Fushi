@@ -22,9 +22,10 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' as live;
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
+
 import 'srs_location_crypto.dart';
 import 'srs_location_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
 /// 一轮同步要的内核接口（[SrsDbStore] 实现；测试可替身）。
 // 冻结时唯一的改动：宿主接口与当前版本逐字相同（SrsDbStore 实现的是当前那份），改成转出当前的。

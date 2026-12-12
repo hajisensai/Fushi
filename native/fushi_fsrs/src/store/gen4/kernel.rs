@@ -874,6 +874,9 @@ fn dir_of(req: &Value) -> Result<PathBuf, String> {
 /// - `gen4_migrate_cancel {dir, runId?}` → `{cancelled}`：叫停（提交点之前有效）；带 `runId` 时早于开跑到达也不丢。
 /// - `gen4_retained_state {dir, now}` / `gen4_retained_delete {dir}`：保留副本（封存的 `srs.db`）的到期状态与立即删除
 ///   （`retained.rs`，D32）。删除不可逆，调用方先取得用户确认。
+/// - `gen4_proto1_import {dir, source}` → `{imported: {表: 行数}}`：把 Dart 从主库导出的协议 1 表（`source`）导成
+///   目录里的一份协议 3 `srs.db`、逐表对拍后提交（`proto1.rs`），之后照常走 `gen4_migrate_run`。目录里已有 SRS 库 /
+///   换代锁被别人拿着 / 对拍不过一律报错、什么都不留。调用方在后台 isolate 调。
 pub fn global(op: &str, req: &Value) -> Result<Value, String> {
     match op {
         "gen4_migrate_status" => {
@@ -916,6 +919,14 @@ pub fn global(op: &str, req: &Value) -> Result<Value, String> {
             super::retained::state(&dir, now)
         }
         "gen4_retained_delete" => super::retained::delete(&dir_of(req)?),
+        "gen4_proto1_import" => {
+            let dir = dir_of(req)?;
+            let source = req
+                .get("source")
+                .and_then(Value::as_str)
+                .ok_or("gen4 proto1 import: missing source")?;
+            super::proto1::import(&dir, Path::new(source))
+        }
         other => Err(format!("gen4: unknown global op {other}")),
     }
 }

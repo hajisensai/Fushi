@@ -131,7 +131,9 @@ void main() {
       () {
         final String main = File('lib/main.dart').readAsStringSync();
         expect(
-          main.contains('with WidgetsBindingObserver, WindowListener'),
+          RegExp(
+            r'class _FushiReaderAppState\b[^{]*\bwith\b[^{]*\bWindowListener\b',
+          ).hasMatch(main),
           isTrue,
           reason:
               'the app state must implement WindowListener to receive '

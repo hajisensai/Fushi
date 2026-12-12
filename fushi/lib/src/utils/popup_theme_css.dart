@@ -2,7 +2,7 @@
 //
 // 三个消费方从同一 ColorScheme 派生同一组弹窗 CSS 变量，此前各自手抄一份并已
 // 出现漂移风险（BUG-688 / BUG-736 均由「漏抄一处」引发）：
-//   1. AppModel.browserExtensionThemeColors()（浏览器扩展经查词响应 `theme` 字段下发）；
+//   1. BrowserExtensionHost.browserExtensionThemeColors()（浏览器扩展经查词响应 `theme` 字段下发）；
 //   2. popup_settings_injection.dart 的 _themeVariablesJs（in-app / app 外弹窗注入体）；
 //   3. dictionary_popup_webview.dart 的 _themeVariablesJs（热槽 WebView 主题重注）。
 // 本文件收敛「颜色→CSS 字符串」的格式化 helper 与核心变量的取值公式；变量名字面量

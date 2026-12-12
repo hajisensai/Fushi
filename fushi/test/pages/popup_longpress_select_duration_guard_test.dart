@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-536 守卫（board-1117）：查词弹窗 WebView 在 Flutter 手势竞技场里挂了一个
 /// [LongPressGestureRecognizer]（5deeb754d 加），作用是让「长按」把手势让给 WebView 的
@@ -50,18 +53,21 @@ void main() {
     'popup native-select long-press duration is snappier than the 500ms default',
     () {
       final String text = source.readAsStringSync();
-      final RegExpMatch? match = RegExp(
-        r'kPopupNativeSelectLongPressDuration\s*=\s*'
-        r'Duration\(\s*milliseconds:\s*(\d+)\s*,?\s*\)',
-      ).firstMatch(text);
+      // 按语法树取常量初值（注释掉的诱饵声明不算）：必须是
+      // `Duration(milliseconds: N)`，N 是数字字面量。
+      final Expression init = DartSource(
+        text,
+      ).initializer('kPopupNativeSelectLongPressDuration');
       expect(
-        match,
-        isNotNull,
+        callsNamed(init, 'Duration'),
+        hasLength(1),
         reason:
             'kPopupNativeSelectLongPressDuration must be a '
             'Duration(milliseconds: N) constant (BUG-536).',
       );
-      final int ms = int.parse(match!.group(1)!);
+      final int ms = numericValue(
+        namedArgumentOf(callsNamed(init, 'Duration').single, 'milliseconds')!,
+      ).toInt();
       // Below Flutter's 500ms kLongPressTimeout default (the "too slow" value),
       // yet clearly above a tap so single-tap lookups are never misread as a
       // long-press.

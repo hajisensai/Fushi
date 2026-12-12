@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 VideoPlayerShortcutActions _recordingActions(List<String> log) {
   return VideoPlayerShortcutActions(
@@ -110,11 +111,18 @@ void main() {
       }
     });
 
-    test('the video scope is its own co-active group (standalone surface)', () {
-      expect(ShortcutScope.video.coactiveScopes, <ShortcutScope>[
-        ShortcutScope.video,
-      ]);
-    });
+    test(
+      'the video surface resolves video before universal, never reader/home',
+      () {
+        final List<ShortcutScope> scopes = ShortcutSurface.video.resolvedScopes;
+        expect(
+          scopes.indexOf(ShortcutScope.video),
+          lessThan(scopes.indexOf(ShortcutScope.universal)),
+        );
+        expect(scopes, isNot(contains(ShortcutScope.reader)));
+        expect(scopes, isNot(contains(ShortcutScope.home)));
+      },
+    );
 
     test('every video action has platform defaults on every platform', () {
       for (final TargetPlatform platform in <TargetPlatform>[
@@ -144,34 +152,42 @@ void main() {
         final FushiShortcutRegistry registry = FushiShortcutRegistry()
           ..loadDefaults(TargetPlatform.windows);
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.space,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.video,
+          registry.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.space,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.videoTogglePlayPause,
         );
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.keyF,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.video,
+          registry.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyF,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.videoToggleFullscreen,
         );
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.keyS,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.video,
+          registry.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyS,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.videoScreenshot,
         );
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.space,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.reader,
+          registry.resolve(
+            ShortcutSurface.reader,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.space,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.readerPageForward,
         );
@@ -213,19 +229,17 @@ void main() {
             reason: '$platform ${e.key.key}: no gamepad default',
           );
           expect(
-            registry.hasKeyboardConflict(
-              ShortcutScope.video,
-              binding,
-              exclude: e.key,
-            ),
+            registry.findConflict(e.key, binding),
             isNull,
             reason: '$platform: Shift+arrow must be free in the video group',
           );
           expect(
-            registry.resolveKeyboard(
-              e.value,
-              modifiers: const <ModifierKey>{ModifierKey.shift},
-              scope: ShortcutScope.video,
+            registry.resolve(
+              ShortcutSurface.video,
+              KeyboardShortcutInput(
+                e.value,
+                modifiers: const <ModifierKey>{ModifierKey.shift},
+              ),
             ),
             e.key,
             reason: '$platform ${e.key.key}',
@@ -233,10 +247,12 @@ void main() {
         }
         // 裸方向键仍是短步进，没被长步进吃掉。
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.arrowLeft,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.video,
+          registry.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.arrowLeft,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.videoSeekBackward,
         );
@@ -303,10 +319,12 @@ void main() {
       );
       for (final MapEntry<ShortcutAction, LogicalKeyboardKey> e
           in expected.entries) {
-        final ShortcutAction? action = registry.resolveKeyboard(
-          e.value,
-          modifiers: const <ModifierKey>{ModifierKey.shift},
-          scope: ShortcutScope.video,
+        final ShortcutAction? action = registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            e.value,
+            modifiers: const <ModifierKey>{ModifierKey.shift},
+          ),
         );
         callbacks[action]!();
       }
@@ -354,10 +372,12 @@ void main() {
         final FushiShortcutRegistry registry = FushiShortcutRegistry()
           ..loadDefaults(TargetPlatform.windows);
         expect(
-          registry.resolveKeyboard(
-            LogicalKeyboardKey.keyS,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.video,
+          registry.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyS,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           ShortcutAction.videoScreenshot,
         );
@@ -378,18 +398,22 @@ void main() {
           ..loadFromJsonString(json, TargetPlatform.windows);
 
         expect(
-          reloaded.resolveKeyboard(
-            LogicalKeyboardKey.keyG,
-            modifiers: const <ModifierKey>{ModifierKey.ctrl},
-            scope: ShortcutScope.video,
+          reloaded.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyG,
+              modifiers: const <ModifierKey>{ModifierKey.ctrl},
+            ),
           ),
           ShortcutAction.videoScreenshot,
         );
         expect(
-          reloaded.resolveKeyboard(
-            LogicalKeyboardKey.keyS,
-            modifiers: const <ModifierKey>{},
-            scope: ShortcutScope.video,
+          reloaded.resolve(
+            ShortcutSurface.video,
+            KeyboardShortcutInput(
+              LogicalKeyboardKey.keyS,
+              modifiers: const <ModifierKey>{},
+            ),
           ),
           isNull,
           reason: 'old screenshot key must be gone after the rebind round trip',
@@ -507,20 +531,24 @@ void main() {
 
       // F (the user's preserved key) still works.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyF,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyF,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoToggleFullscreen,
         reason: 'the existing F key must survive the migration',
       );
       // F12 (the newly-added default) is restored — the regression fix.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.f12,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.f12,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoToggleFullscreen,
         reason: 'F12 must be re-added to fullscreen for the untouched snapshot',
@@ -554,19 +582,23 @@ void main() {
 
       // The user's chosen G is honoured.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyG,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyG,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoToggleFullscreen,
       );
       // F12 must NOT be auto-injected over a binding the user deliberately set.
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.f12,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.f12,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         isNull,
         reason: 'migration must not override a user-customised fullscreen key',
@@ -590,20 +622,24 @@ void main() {
         ..loadFromJsonString(currentJson, TargetPlatform.windows);
 
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.f12,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.f12,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         isNull,
         reason:
             'a same-version snapshot must be taken verbatim (no re-migration)',
       );
       expect(
-        registry.resolveKeyboard(
-          LogicalKeyboardKey.keyF,
-          modifiers: const <ModifierKey>{},
-          scope: ShortcutScope.video,
+        registry.resolve(
+          ShortcutSurface.video,
+          KeyboardShortcutInput(
+            LogicalKeyboardKey.keyF,
+            modifiers: const <ModifierKey>{},
+          ),
         ),
         ShortcutAction.videoToggleFullscreen,
       );

@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli feedback …`：应用内反馈（app 侧路由见 `fushi/lib/src/ops/ctl_feedback_routes.dart`）。
 ///

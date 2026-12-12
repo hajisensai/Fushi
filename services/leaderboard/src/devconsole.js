@@ -3,7 +3,8 @@
 //   GET  /dev                     未登录 → 邮箱登录；已登录 → 反馈列表（?status=active|<状态>|all&n=<累计条数>&q=）
 //   POST /dev/code   {email}      发登录验证码（与 App 新设备登录同一套 purpose=login 验证码）
 //   POST /dev/login  {email,code} 验码 → 账户 role 必须是 dev 或 triage → 写会话 Cookie
-//                                 triage（反馈协查）只能用 TRIAGE_ROUTES：反馈列表 / 详情 / 附件 / JSON 与保存批改；
+//                                 triage（反馈协查）只能走 roles 含 triage 的路由（DEV_CONSOLE_ROUTES）：反馈列表 / 详情 /
+//                                 附件 / JSON 与保存批改；
 //                                 另能签发 / 吊销自己的反馈密钥（/dev/keys 只显示这一种）；回复反馈人、改状态与其余页面
 //                                 （拍板、统计、项目、公告、拍板台密钥）一律 403，页面上也不显示入口。
 //   POST /dev/logout
@@ -13,6 +14,7 @@
 //   POST /dev/f/:id  {status,reply}
 //   GET  /dev/project             项目数据：GitHub star / fork / Release 下载与官网访问量的每日快照（project_stats.js）
 //   POST /dev/project/refresh     立即重新取一遍外部数据（不等定时任务的节流间隔）
+//   GET  /dev/usage               AI 用量：总 Token / 折算费用 / 缓存命中率 / 冷启动，按设备 / harness / 模型 / 项目 / 身份（子代理）归因（ai_usage_detail.js）
 //   GET  /dev/stats               安装统计（读定时快照，迁移 0021）：日活 / 周活 / 月活、近 30 天每日活跃与新增、平台 / 通道 / 版本分布（installs.js）
 //   GET  /dev/stats.json          同一份数据的 JSON（安装统计快照 + computedAt），给维护者自己的看板（Fushi Pulse）取数；没有会话 → 401 JSON
 //   POST /dev/stats/refresh       立即重算安装统计快照（距上次不足 15 分钟则不重算）
@@ -37,14 +39,16 @@
 // 业务一律复用 feedback.js 的函数，与 App 端开发者接口同一份逻辑。
 
 import { HttpError, hex, json, sha256 } from './util.js';
+import { ANY } from './router.js';
+import { DEVELOPER_ROLES, FEEDBACK_VIEWER_ROLES, canViewFeedback, isDeveloper, requireRoles } from './roles.js';
 import { consumeCode, requestCode, resolveEmailAccount } from './email.js';
 import { esc } from './pages.js';
 import { LIGHTBOX_STYLE, lightboxImage } from './lightbox.js';
 import { FILE_EXTENSIONS } from './feedback_files.js';
+import { FEEDBACK_ATTACHMENT_SLOTS, slotGroupSource } from '../contract/feedback_wire.js';
 import {
   STATUSES,
   attachmentResponse,
-  canViewFeedback,
   FEEDBACK_LIMITS,
   devList,
   devSaveNotes,
@@ -53,8 +57,9 @@ import {
   feedbackById,
   newSessionToken,
 } from './feedback.js';
-import { PING_PLATFORMS, loadInstallStats, refreshInstallStatsSnapshot, versionIncludes } from './installs.js';
-import { RELEASE_PLATFORMS, projectStats, refreshProjectStats } from './project_stats.js';
+import { INSTALL_LIMITS, PING_PLATFORMS, loadInstallStats, refreshInstallStatsSnapshot, versionIncludes } from './installs.js';
+import { PROJECT_LIMITS, RELEASE_PLATFORMS, projectStats, refreshProjectStats } from './project_stats.js';
+import { USAGE_STYLE, loadUsageView, normalizeProjectParam, renderUsage } from './ai_usage_detail.js';
 import {
   DECISIONS_STYLE, DECISION_LIMITS, decisionItem, decisionStageParam, decisionsPayload, decisionsSig, getDecision,
   DECISION_UPLOAD_BODY_MAX, ORIGINAL_IMAGE_ORIGINS, decisionFileResponse, revokeDecisionFileShare, shareDecisionFile, uploadDecisionFiles, listDecisions, renderDecisions, submitDecision,
@@ -117,10 +122,6 @@ function shortHash(text) {
 }
 const DECISIONS_SCRIPT_URL = `/dev/decisions.js?v=${shortHash(DECISIONS_CLIENT_JS)}`;
 
-export function isDevConsolePath(path) {
-  return path === '/dev' || path.startsWith('/dev/');
-}
-
 function html(body, status = 200, extra = {}) {
   return new Response(body, {
     status,
@@ -129,7 +130,7 @@ function html(body, status = 200, extra = {}) {
       'Content-Security-Policy': CSP,
       'Cache-Control': 'private, no-store',
       // 不能用 no-referrer：按 Fetch 规范，该策略下页面里的表单 POST 一律发 `Origin: null`（同站也是），
-      // 会被下面的 checkOrigin 全部拒成 403 bad_origin。same-origin 对外链照样不带 referrer。
+      // 会被分发器的 Origin 校验（路由 origin: true，worker.js）全部拒成 403 bad_origin。same-origin 对外链照样不带 referrer。
       'Referrer-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
       ...extra,
@@ -154,7 +155,7 @@ function fmtBytes(n) {
 function layout(title, body, { signedIn = false, triage = false } = {}) {
   const links = triage
     ? '<a href="/dev">反馈</a><a href="/dev/keys">密钥</a>'
-    : '<a href="/dev">反馈</a><a href="/dev/decisions">拍板</a><a href="/dev/stats">统计</a><a href="/dev/project">项目</a><a href="/dev/notices">公告</a><a href="/dev/keys">密钥</a>';
+    : '<a href="/dev">反馈</a><a href="/dev/decisions">拍板</a><a href="/dev/stats">统计</a><a href="/dev/project">项目</a><a href="/dev/usage">用量</a><a href="/dev/notices">公告</a><a href="/dev/keys">密钥</a>';
   const logout = signedIn
     ? `<nav class="top">${links}`
       + '<form method="post" action="/dev/logout" class="inline"><button class="link">退出</button></form></nav>'
@@ -167,7 +168,7 @@ function layout(title, body, { signedIn = false, triage = false } = {}) {
 <meta name="color-scheme" content="light dark">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · Fushi 反馈处理台</title>
-<style>${STYLE}${DECISIONS_STYLE}${LIGHTBOX_STYLE}</style>
+<style>${STYLE}${DECISIONS_STYLE}${LIGHTBOX_STYLE}${USAGE_STYLE}</style>
 </head>
 <body>
 <header><a class="brand" href="/dev">Fushi 反馈处理台</a>${logout}</header>
@@ -289,43 +290,8 @@ export async function sessionAccount(env, request, now) {
   return row && canViewFeedback(row.role) ? row : null;
 }
 
-/**
- * triage 会话能走的路由（其余一律 403）：只读反馈 + 保存内部批改。回复 / 改状态（POST /dev/f/:id）不在内。
- * @type {ReadonlyArray<[string, RegExp]>}
- */
-const TRIAGE_ROUTES = Object.freeze([
-  ['GET', /^\/dev$/],
-  ['GET', /^\/dev\/feedback\.json$/],
-  ['GET', /^\/dev\/f\/[A-Za-z0-9_-]{8,16}(\.json)?$/],
-  ['GET', /^\/dev\/f\/[A-Za-z0-9_-]{8,16}\/a\/(log|s[0-2]|v0|f[0-2])$/],
-  ['POST', /^\/dev\/f\/[A-Za-z0-9_-]{8,16}\/note$/],
-  // 自己的反馈密钥（签拍板台密钥的请求在路由里再拒）。
-  ['GET', /^\/dev\/keys$/],
-  ['POST', /^\/dev\/keys$/],
-  ['POST', /^\/dev\/fkeys\/[A-Za-z0-9_-]{1,16}\/revoke$/],
-]);
-
-/**
- * @param {string} role
- * @param {string} method
- * @param {string} path
- * @returns {boolean}
- */
-export function consoleRouteAllowed(role, method, path) {
-  if (role === 'dev') return true;
-  if (role !== 'triage') return false;
-  return TRIAGE_ROUTES.some(([mth, re]) => mth === method && re.test(path));
-}
-
 function sessionCookie(token, maxAgeSec) {
   return `${SESSION_COOKIE}=${token}; Path=/dev; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAgeSec}`;
-}
-
-/** 所有 POST：Origin 必须是本站（浏览器提交表单都会带）。 */
-// CSRF 防线：同站表单 POST 必须带本站 Origin。依赖 html() 的 Referrer-Policy 不是 no-referrer（见那里）。
-function checkOrigin(request, url) {
-  const origin = request.headers.get('Origin');
-  if (!origin || origin !== url.origin) throw new HttpError(403, 'bad_origin');
 }
 
 /**
@@ -469,7 +435,7 @@ ${f.aiSummary ? `<span class="sum muted">AI：${esc(f.aiSummary)}</span>` : ''}
 <nav class="tabs">${tabs}</nav>
 ${searchForm}
 <div class="card">${rows || `<p class="muted">${q ? '没有匹配的反馈。' : '没有反馈。'}</p>`}</div>
-${foot}${toTop}`, { signedIn: true, triage: dev.role !== 'dev' }));
+${foot}${toTop}`, { signedIn: true, triage: !isDeveloper(dev.role) }));
 }
 
 const CHANNEL_LABEL = { debug: '调试版', beta: '测试版', stable: '正式版' };
@@ -568,14 +534,26 @@ ${rows.map((r) => `<tr><td>${esc(r.day)}${r.seeded ? ' <span class="muted">起�
 }
 
 const TRACK_LABEL = { '': '正式', beta: '测试', debug: '调试' };
+const trackLabel = (t) => (t === null ? '认不出轨道' : TRACK_LABEL[t] ?? t);
 
-/** 版本升级进度：该版本在同轨道 7 日活跃里的覆盖率。 */
-function adoptionTable(rows) {
-  if (!rows.length) return '<p class="muted">还没有数据。</p>';
-  return `<table class="grid"><tr><th>版本</th><th>轨道</th><th>首次出现</th><th>已装到该版本或更新</th><th>正好在该版本</th></tr>
-${rows.map((r) => `<tr><td>${esc(r.version)}</td><td>${esc(r.track === null ? '?' : TRACK_LABEL[r.track] ?? r.track)}</td>`
-    + `<td>${esc(r.firstDay)}</td><td>${pctText(r.reached, r.peers)} <span class="muted">${r.reached}/${r.peers}</span></td>`
-    + `<td>${pctText(r.exact, r.peers)} <span class="muted">${r.exact}</span></td></tr>`).join('')}</table>`;
+/** 版本分布：每个发布轨道一张表，组内比例，超出前 N 的并成「其余版本」一行。 */
+function versionGroups(groups) {
+  if (!groups.length) return '<div class="card"><p class="muted">还没有数据。</p></div>';
+  return groups.map((g) => {
+    const rows = g.other ? [...g.rows, { key: '其余版本', n: g.other }] : g.rows;
+    return `<h3>${esc(trackLabel(g.track))} <span class="muted">${g.total} 个安装</span></h3>`
+      + `<div class="card">${distTable(rows)}</div>`;
+  }).join('\n');
+}
+
+/** 版本升级进度：每个轨道一张表，该版本在同轨道 7 日活跃里的覆盖率。 */
+function adoptionTables(groups) {
+  if (!groups.length) return '<div class="card"><p class="muted">还没有数据。</p></div>';
+  return groups.map((g) => `<h3>${esc(trackLabel(g.track))} <span class="muted">7 日活跃 ${g.peers}</span></h3>
+<div class="card"><table class="grid"><tr><th>版本</th><th>首次出现</th><th>已装到该版本或更新</th><th>正好在该版本</th></tr>
+${g.rows.map((r) => `<tr><td>${esc(r.version)}</td><td>${esc(r.firstDay)}</td>`
+    + `<td>${pctText(r.reached, g.peers)} <span class="muted">${r.reached}/${g.peers}</span></td>`
+    + `<td>${pctText(r.exact, g.peers)} <span class="muted">${r.exact}</span></td></tr>`).join('')}</table></div>`).join('\n');
 }
 
 /** 分国家日活趋势：日期 × 前几个国家 + 其它。 */
@@ -631,7 +609,9 @@ async function statsPage(env, now) {
 <div class="card">${daily ? `<table class="grid">${head}${daily}</table>` : '<p class="muted">还没有心跳。</p>'}</div>
 <h2>平台</h2><div class="card">${distTable(st.platforms)}</div>
 <h2>通道</h2><div class="card">${distTable(st.channels, (k) => CHANNEL_LABEL[k] || k)}</div>
-<h2>版本（前 20）</h2><div class="card">${distTable(st.versions)}</div>
+<h2>版本</h2>
+<p class="muted">按发布轨道分开，各列人数最多的前 ${INSTALL_LIMITS.topVersionsPerTrack} 个版本，比例按轨道内算（调试包每天一个版本号，混排会把正式版挤掉）。</p>
+${versionGroups(st.versions)}
 <h2>国家 / 地区</h2>
 <p class="muted">Cloudflare 按心跳连接 IP 判出的国家 / 地区（只存两位码，不存 IP）；走代理 / VPN 的安装记到出口所在地。</p>
 <div class="card">${distTable(st.countries, countryLabel)}</div>
@@ -642,8 +622,8 @@ async function statsPage(env, now) {
 心跳只在 App 打开时发，留存反映的是「还在打开」，不是「还装着」。</p>
 <div class="card">${retentionTable(st.retention)}</div>
 <h2>版本升级进度</h2>
-<p class="muted">分母是同一发布轨道（正式 / 测试 / 调试）近 7 日活跃的已验证安装；「已装到该版本或更新」按与修复追踪相同的版本判据。</p>
-<div class="card">${adoptionTable(st.adoption)}</div>
+<p class="muted">每个发布轨道列版本号最新的 ${INSTALL_LIMITS.adoptionVersionsPerTrack} 个版本；分母是该轨道近 7 日活跃的已验证安装；「已装到该版本或更新」按与修复追踪相同的版本判据。</p>
+${adoptionTables(st.adoption)}
 <h2>CPU 架构</h2><div class="card">${distTable(byPlatform(st.archs, archLabel))}</div>
 <h2>系统版本</h2><div class="card">${distTable(byPlatform(st.osVersions, osVersionLabel))}</div>
 <h2>安装来源</h2><div class="card">${distTable(byPlatform(st.sources, sourceLabel))}</div>`, { signedIn: true }));
@@ -756,8 +736,11 @@ ${kpis}
 <details class="card"><summary>近期 App Release 下载</summary>${releases}</details>`;
 }
 
-async function projectPage(env, now) {
-  const st = await projectStats(env, now);
+async function projectPage(env, now, url) {
+  // 官网图的范围：?site=30（默认）/ 90 / all。
+  const siteParam = url.searchParams.get('site') || '';
+  const siteDays = siteParam === 'all' ? null : (PROJECT_LIMITS.siteRanges.find((n) => String(n) === siteParam) || PROJECT_LIMITS.trendDays);
+  const st = await projectStats(env, now, { siteDays });
   const today = new Date(now).toISOString().slice(0, 10);
   const kpi = (label, v) => `<div class="kpi"><span class="muted">${esc(label)}</span><b>${v}</b></div>`;
   // App 用户：与 /dev/stats 同口径（只数已验证安装），这里只放总数和每日走势。
@@ -774,14 +757,20 @@ async function projectPage(env, now) {
   let site = '<p class="muted">官网访问量未配置（CF_ANALYTICS_TOKEN / CF_ZONE_ID）。</p>';
   if (s.configured) {
     const days = [...s.days].reverse().filter((d) => d.day < today);
-    site = `${sourceError('官网', s.status)}
+    const span = siteDays ? `近 ${siteDays} 天` : '全部';
+    const ranges = [...PROJECT_LIMITS.siteRanges.map((n) => [String(n), `近 ${n} 天`]), ['all', '全部']];
+    const cur = siteDays ? String(siteDays) : 'all';
+    const rangeTabs = `<div class="tabs" id="site">${ranges.map(([k, label]) => `<a${k === cur ? ' class="on"' : ''} href="/dev/project${k === String(PROJECT_LIMITS.trendDays) ? '' : `?site=${k}`}#site">${esc(label)}</a>`).join('')}</div>`;
+    // 「全部」能回到哪天取决于 Cloudflare 肯给多久以前的（按套餐）；回补停在哪里、为什么停，在这里说一句。
+    const hist = !siteDays && days.length ? `<p class="muted">最早一天 ${esc(days[0].day)}${s.history?.error ? `；更早的 Cloudflare 没给（${esc(s.history.error)}）` : ''}。</p>` : '';
+    site = `${sourceError('官网', s.status)}${rangeTabs}
 <div class="kpis">${kpi('昨日浏览', fmtInt(s.yesterday?.page_views ?? null))}${kpi('昨日访客', fmtInt(s.yesterday?.visitors ?? null))}`
-      + `${kpi('近 30 天浏览', fmtInt(s.totals.pageViews))}${kpi('近 30 天流量', esc(fmtVolume(s.totals.bytes)))}</div>
+      + `${kpi(`${span}浏览`, fmtInt(s.totals.pageViews))}${kpi(`${span}流量`, esc(fmtVolume(s.totals.bytes)))}</div>
 <div class="card">${lineChart('官网每日访问', days.map((d) => d.day), [
         { label: '浏览', values: days.map((d) => d.pageViews) },
         { label: '访客', values: days.map((d) => d.visitors) },
-      ])}</div>
-${s.countries.length ? `<details class="card"><summary>请求来源国家 / 地区（近 30 天）</summary>${distTable(s.countries, countryLabel)}</details>` : ''}`;
+      ])}</div>${hist}
+${s.countries.length ? `<details class="card"><summary>请求来源国家 / 地区（${span}）</summary>${distTable(s.countries, countryLabel)}</details>` : ''}`;
   }
   return html(layout('项目', `<div class="title"><h1>项目数据</h1>
 <form method="post" action="/dev/project/refresh" class="inline"><button class="small">刷新</button></form></div>
@@ -885,7 +874,7 @@ async function detailPage(env, id, dev) {
     const body = m.body ? `<div class="body">${esc(m.body)}</div>` : '';
     return `<div class="msg ${m.author}"><div class="muted">${who} · ${esc(fmtTime(m.createdAt))}${st}</div>${body}</div>`;
   }).join('');
-  const triage = dev.role !== 'dev';
+  const triage = !isDeveloper(dev.role);
   const options = STATUSES.map((s) => `<option value="${s}"${s === f.status ? ' selected' : ''}>${esc(STATUS_LABEL[s])}</option>`).join('');
   const reporter = f.reporter
     ? `${esc(f.reporter.nickname)}#${String(f.reporter.discriminator).padStart(4, '0')}`
@@ -1025,7 +1014,7 @@ function issueForm(kind) {
  * @returns {Promise<Response>}
  */
 async function keysPage(env, dev, { fresh = null, error = '' } = {}) {
-  const isDev = dev.role === 'dev';
+  const isDev = isDeveloper(dev.role);
   const freshBlock = (kind, envName) => (fresh && fresh.kind === kind
     ? `<div class="card"><p><b>新密钥（只显示这一次，关掉页面就再也看不到了）</b></p>
 <p><code>${esc(fresh.token)}</code></p>
@@ -1061,208 +1050,294 @@ ${decisionSection}
 ${feedbackSection}`, { signedIn: true, triage: !isDev }));
 }
 
-export async function routeDevConsole(request, env, url, now, ctx, ip) {
-  const path = url.pathname;
-  const method = request.method;
-  let m;
+/**
+ * 处理台会话凭据（credentials.js devSession）：有会话回账户；没有时 GET /dev 给登录页、其余 GET 跳回 /dev、
+ * JSON 与 POST 401 dev_session_required。
+ * @param {import('./router.js').RouteContext} c
+ * @returns {Promise<any>}
+ */
+export async function devSessionAuth(c) {
+  const dev = await sessionAccount(c.env, c.request, c.now);
+  if (dev) return dev;
+  const method = c.request.method;
+  const path = c.url.pathname;
+  if (method === 'GET' && path === '/dev') return loginPage();
+  if (method === 'GET' && !path.endsWith('.json')) return redirect('/dev');
+  throw new HttpError(401, 'dev_session_required');
+}
 
-  if (method === 'POST') checkOrigin(request, url);
+const FID = '([A-Za-z0-9_-]{8,16})';
+const DID = '([A-Za-z0-9_-]{1,40})';
+/** 未登录的入口（发码 / 登录 / 退出）：所有 POST 都验 Origin。 */
+const open = (limiter) => ({ limiter, cache: 'none', auth: 'none', origin: true });
+/** 会话页：roles 决定 dev / triage 谁能走（triage 只能只读反馈、写批改、管自己的反馈密钥）。 */
+const session = (roles) => ({ limiter: 'read', cache: 'none', auth: 'devSession', origin: true, roles });
+const viewer = session(FEEDBACK_VIEWER_ROLES);
+const devOnly = session(DEVELOPER_ROLES);
 
-  if (method === 'POST' && path === '/dev/code') {
-    const form = await readForm(request);
-    const email = form.get('email') || '';
-    try {
-      await requestCode(env, ip, { email, purpose: 'login', lang: 'zh' }, now, ctx);
-    } catch (e) {
-      if (e instanceof HttpError) return loginPage({ email, error: `发送失败：${authErrorText(e.code)}` });
-      throw e;
-    }
-    return loginPage({ email, step: 'code' });
+/** 拍板台改动后：要 JSON 回新卡片，否则跳回原来那一栏并定位到这条。 */
+async function decisionCardOrRedirect(c, id, back, extra = {}) {
+  if ((c.request.headers.get('Accept') || '').includes('application/json')) {
+    const [row, sig] = await Promise.all([getDecision(c.env, id), decisionsSig(c.env)]);
+    return json({ ...extra, item: decisionItem(row), sig }, 200, { 'Cache-Control': 'no-store' });
   }
-  if (method === 'POST' && path === '/dev/login') {
-    const form = await readForm(request);
-    const email = form.get('email') || '';
-    let ids;
-    try {
-      ids = await consumeCode(env, email, 'login', form.get('code') || '', now);
-    } catch (e) {
-      if (e instanceof HttpError) return loginPage({ email, step: 'code', error: `验证失败：${authErrorText(e.code)}` });
-      throw e;
-    }
-    const acc = await resolveEmailAccount(env, ids, now);
-    if (!acc || !canViewFeedback(acc.role)) return loginPage({ email, error: '该账户不是开发者账户。' });
-    const token = newSessionToken();
-    await env.DB.prepare('INSERT INTO dev_sessions (token_hash, account_id, expires_at) VALUES (?1, ?2, ?3)')
-      .bind(await tokenHash(token), acc.id, now + SESSION_TTL_MS).run();
-    return redirect('/dev', { 'Set-Cookie': sessionCookie(token, Math.floor(SESSION_TTL_MS / 1000)) });
-  }
-  if (method === 'POST' && path === '/dev/logout') {
-    const token = readCookie(request, SESSION_COOKIE);
-    if (token) await env.DB.prepare('DELETE FROM dev_sessions WHERE token_hash = ?1').bind(await tokenHash(token)).run();
-    return redirect('/dev', { 'Set-Cookie': sessionCookie('', 0) });
-  }
+  return redirect(`/dev/decisions?stage=${decisionStageParam(back)}#d-${id}`);
+}
 
-  const dev = await sessionAccount(env, request, now);
-  if (!dev) {
-    if (method === 'GET' && path === '/dev') return loginPage();
-    if (method === 'GET' && !path.endsWith('.json')) return redirect('/dev');
-    throw new HttpError(401, 'dev_session_required');
-  }
-  if (!consoleRouteAllowed(dev.role, method, path)) throw new HttpError(403, 'not_developer');
-
-  if (method === 'GET' && path === '/dev') return listPage(env, url, dev);
-  if (method === 'GET' && path === '/dev/stats') return statsPage(env, now);
-  if (method === 'GET' && path === '/dev/notices') return noticesPage(env, now);
-  if (method === 'GET' && path === '/dev/stats.json') {
-    // 快照内容 + computedAt（毫秒时间戳）：数字最多滞后 snapshotEveryMs。
-    const { computedAt, stats } = await loadInstallStats(env, now);
-    return json({ ...stats, computedAt });
-  }
-  if (method === 'POST' && path === '/dev/stats/refresh') {
-    await refreshInstallStatsSnapshot(env, now, { force: true });
-    return redirect('/dev/stats');
-  }
-  if (method === 'GET' && path === '/dev/feedback.json') {
-    // 与 /dev 列表同一份数据（devList），给 Fushi Pulse 之类的本机面板用；status 缺省 = 未结案，all = 全部。
-    const status = url.searchParams.get('status') || 'active';
-    return json(await devList(env, {
-      status: status === 'all' ? null : status,
-      cursor: url.searchParams.get('cursor'),
-      limit: url.searchParams.get('limit') || 50,
-      q: (url.searchParams.get('q') || '').trim(),
-    }));
-  }
-  if (method === 'GET' && (m = /^\/dev\/f\/([A-Za-z0-9_-]{8,16})\.json$/.exec(path))) {
-    return json(await devView(env, await feedbackById(env, m[1])));
-  }
-  if (method === 'GET' && path === '/dev/decisions') {
-    const stage = decisionStageParam(url.searchParams.get('stage'));
-    const [rows, sig] = await Promise.all([listDecisions(env), decisionsSig(env)]);
-    return html(layout('拍板台', renderDecisions(rows, stage, {
-      sig, script: DECISIONS_SCRIPT_URL, conflict: url.searchParams.get('conflict') === '1',
-    }), { signedIn: true }),
-      200, { 'Content-Security-Policy': DECISIONS_CSP });
-  }
-  if (method === 'GET' && path === '/dev/decisions.json') {
-    return json(await decisionsPayload(env, url.searchParams.get('sig') || ''), 200, { 'Cache-Control': 'private, no-store' });
-  }
-  if (method === 'GET' && path === '/dev/decisions.js') {
-    return new Response(DECISIONS_CLIENT_JS, {
+/** @type {ReadonlyArray<import('./router.js').Route>} */
+export const DEV_CONSOLE_ROUTES = Object.freeze([
+  {
+    method: 'POST', path: '/dev/code', ...open('auth'), doc: '发登录验证码',
+    handler: async (c) => {
+      const form = await readForm(c.request);
+      const email = form.get('email') || '';
+      try {
+        await requestCode(c.env, c.ip, { email, purpose: 'login', lang: 'zh' }, c.now, c.ctx);
+      } catch (e) {
+        if (e instanceof HttpError) return loginPage({ email, error: `发送失败：${authErrorText(e.code)}` });
+        throw e;
+      }
+      return loginPage({ email, step: 'code' });
+    },
+  },
+  {
+    method: 'POST', path: '/dev/login', ...open('auth'), doc: '验码登录（账户必须是 dev 或 triage）→ 写会话 Cookie',
+    handler: async (c) => {
+      const form = await readForm(c.request);
+      const email = form.get('email') || '';
+      let ids;
+      try {
+        ids = await consumeCode(c.env, email, 'login', form.get('code') || '', c.now);
+      } catch (e) {
+        if (e instanceof HttpError) return loginPage({ email, step: 'code', error: `验证失败：${authErrorText(e.code)}` });
+        throw e;
+      }
+      const acc = await resolveEmailAccount(c.env, ids, c.now);
+      if (!acc || !canViewFeedback(acc.role)) return loginPage({ email, error: '该账户不是开发者账户。' });
+      const token = newSessionToken();
+      await c.env.DB.prepare('INSERT INTO dev_sessions (token_hash, account_id, expires_at) VALUES (?1, ?2, ?3)')
+        .bind(await tokenHash(token), acc.id, c.now + SESSION_TTL_MS).run();
+      return redirect('/dev', { 'Set-Cookie': sessionCookie(token, Math.floor(SESSION_TTL_MS / 1000)) });
+    },
+  },
+  {
+    method: 'POST', path: '/dev/logout', ...open('read'), doc: '退出登录',
+    handler: async (c) => {
+      const token = readCookie(c.request, SESSION_COOKIE);
+      if (token) await c.env.DB.prepare('DELETE FROM dev_sessions WHERE token_hash = ?1').bind(await tokenHash(token)).run();
+      return redirect('/dev', { 'Set-Cookie': sessionCookie('', 0) });
+    },
+  },
+  { method: 'GET', path: '/dev', ...viewer, doc: '反馈列表', handler: (c) => listPage(c.env, c.url, c.account) },
+  { method: 'GET', path: '/dev/stats', ...devOnly, doc: '安装统计', handler: (c) => statsPage(c.env, c.now) },
+  { method: 'GET', path: '/dev/notices', ...devOnly, doc: '服务端公告', handler: (c) => noticesPage(c.env, c.now) },
+  {
+    method: 'GET', path: '/dev/stats.json', ...devOnly, doc: '安装统计快照 JSON（+ computedAt）',
+    handler: async (c) => {
+      // 快照内容 + computedAt（毫秒时间戳）：数字最多滞后 snapshotEveryMs。
+      const { computedAt, stats } = await loadInstallStats(c.env, c.now);
+      return json({ ...stats, computedAt });
+    },
+  },
+  {
+    method: 'POST', path: '/dev/stats/refresh', ...devOnly, doc: '立即重算安装统计快照',
+    handler: async (c) => {
+      await refreshInstallStatsSnapshot(c.env, c.now, { force: true });
+      return redirect('/dev/stats');
+    },
+  },
+  {
+    method: 'GET', path: '/dev/feedback.json', ...viewer, doc: '反馈列表 JSON（与 /dev 同一份数据）',
+    handler: async (c) => {
+      // status 缺省 = 未结案，all = 全部。
+      const status = c.url.searchParams.get('status') || 'active';
+      return json(await devList(c.env, {
+        status: status === 'all' ? null : status,
+        cursor: c.url.searchParams.get('cursor'),
+        limit: c.url.searchParams.get('limit') || 50,
+        q: (c.url.searchParams.get('q') || '').trim(),
+      }));
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/dev/f/${FID}\\.json$`), ...viewer, doc: '反馈详情 JSON',
+    handler: async (c) => json(await devView(c.env, await feedbackById(c.env, c.params[0]))),
+  },
+  {
+    method: 'GET', path: '/dev/decisions', ...devOnly, doc: '拍板台',
+    handler: async (c) => {
+      const stage = decisionStageParam(c.url.searchParams.get('stage'));
+      const sig = await decisionsSig(c.env);
+      const rows = await listDecisions(c.env, sig);
+      return html(layout('拍板台', renderDecisions(rows, stage, {
+        sig, script: DECISIONS_SCRIPT_URL, conflict: c.url.searchParams.get('conflict') === '1',
+      }), { signedIn: true }),
+        200, { 'Content-Security-Policy': DECISIONS_CSP });
+    },
+  },
+  {
+    method: 'GET', path: '/dev/decisions.json', ...devOnly, doc: '拍板台同步（?sig= 没变回 {same:true}）',
+    handler: async (c) => json(
+      await decisionsPayload(c.env, c.url.searchParams.get('sig') || ''), 200, { 'Cache-Control': 'private, no-store' }),
+  },
+  {
+    method: 'GET', path: '/dev/decisions.js', ...devOnly, doc: '拍板台客户端脚本',
+    handler: () => new Response(DECISIONS_CLIENT_JS, {
       headers: {
         'Content-Type': 'text/javascript; charset=utf-8',
         // URL 带内容哈希，可以放心长缓存。
         'Cache-Control': 'private, max-age=31536000, immutable',
         'X-Content-Type-Options': 'nosniff',
       },
-    });
-  }
-  if (method === 'GET' && (m = /^\/dev\/d\/([A-Za-z0-9_-]{1,40})\/f\/(\d{1,2})$/.exec(path))) {
-    return decisionFileResponse(env, m[1], Number(m[2]));
-  }
-  if (method === 'POST' && (m = /^\/dev\/d\/([A-Za-z0-9_-]{1,40})\/f\/(\d{1,2})\/(share|unshare)$/.exec(path))) {
-    const form = await readForm(request);
-    const n = Number(m[2]);
-    const out = m[3] === 'share'
-      ? await shareDecisionFile(env, dev, m[1], n, now)
-      : await revokeDecisionFileShare(env, m[1], n, now);
-    if ((request.headers.get('Accept') || '').includes('application/json')) {
-      const [row, sig] = await Promise.all([getDecision(env, m[1]), decisionsSig(env)]);
-      return json({ ...(out.path ? { path: out.path } : {}), item: decisionItem(row), sig }, 200, { 'Cache-Control': 'no-store' });
-    }
-    return redirect(`/dev/decisions?stage=${decisionStageParam(form.get('back'))}#d-${m[1]}`);
-  }
-  if (method === 'POST' && (m = /^\/dev\/d\/([A-Za-z0-9_-]{1,40})\/files$/.exec(path))) {
-    if (Number(request.headers.get('Content-Length') || '0') > DECISION_UPLOAD_BODY_MAX) throw new HttpError(413, 'file_too_large');
-    let form;
-    try {
-      form = await request.formData();
-    } catch {
-      throw new HttpError(400, 'bad_upload');
-    }
-    await uploadDecisionFiles(env, dev, m[1], form.getAll('file'), now);
-    if ((request.headers.get('Accept') || '').includes('application/json')) {
-      const [row, sig] = await Promise.all([getDecision(env, m[1]), decisionsSig(env)]);
-      return json({ item: decisionItem(row), sig }, 200, { 'Cache-Control': 'no-store' });
-    }
-    return redirect(`/dev/decisions?stage=${decisionStageParam(form.get('back'))}#d-${m[1]}`);
-  }
-  if (method === 'POST' && (m = /^\/dev\/d\/([A-Za-z0-9_-]{1,40})$/.exec(path))) {
-    const form = await readForm(request, formLimit(DECISION_LIMITS.noteMax));
-    const wantsJson = (request.headers.get('Accept') || '').includes('application/json');
-    let conflict = false;
-    try {
-      await submitDecision(env, dev, m[1], {
-        v: form.get('v') || 'note', text: form.get('text') || '', base: form.has('base') ? form.get('base') : null,
-      }, now);
-    } catch (e) {
-      if (!(e instanceof HttpError) || e.code !== 'verdict_conflict') throw e;
-      conflict = true;
-    }
-    if (wantsJson) {
-      // 冲突时也回最新的卡：页面换上别人刚拍的结果，留言草稿留在框里。
-      const [row, sig] = await Promise.all([getDecision(env, m[1]), decisionsSig(env)]);
-      return json({ ...(conflict ? { error: 'verdict_conflict' } : {}), item: decisionItem(row), sig },
-        conflict ? 409 : 200, { 'Cache-Control': 'no-store' });
-    }
-    if (conflict) return redirect(`/dev/decisions?stage=all&conflict=1#d-${m[1]}`);
-    // 回到原来那一栏、定位到这条（拍完它可能已离开当前栏，锚点找不到就停在栏顶）。
-    return redirect(`/dev/decisions?stage=${decisionStageParam(form.get('back'))}#d-${m[1]}`);
-  }
-  if (method === 'GET' && path === '/dev/keys') return keysPage(env, dev);
-  if (method === 'POST' && path === '/dev/keys') {
-    const form = await readForm(request);
-    const kind = form.get('kind') || 'decision';
-    if (kind !== 'decision' && kind !== 'feedback') throw new HttpError(400, 'bad_kind');
-    // 拍板台密钥只给开发者；triage 能进这条路由只为签反馈密钥。
-    if (kind === 'decision' && dev.role !== 'dev') throw new HttpError(403, 'not_developer');
-    try {
-      const create = kind === 'feedback' ? createFeedbackKey : createDecisionKey;
-      const { token } = await create(env, dev, form.get('label') || '', now);
-      return keysPage(env, dev, { fresh: { kind, token } });
-    } catch (e) {
-      if (e instanceof HttpError && KEY_ERROR_TEXT[e.code]) return keysPage(env, dev, { error: KEY_ERROR_TEXT[e.code] });
-      throw e;
-    }
-  }
-  if (method === 'POST' && (m = /^\/dev\/keys\/([A-Za-z0-9_-]{1,16})\/revoke$/.exec(path))) {
-    await revokeDecisionKey(env, dev, m[1], now);
-    return redirect('/dev/keys');
-  }
-  if (method === 'POST' && (m = /^\/dev\/fkeys\/([A-Za-z0-9_-]{1,16})\/revoke$/.exec(path))) {
-    await revokeFeedbackKey(env, dev, m[1], now);
-    return redirect('/dev/keys');
-  }
-  if (method === 'GET' && path === '/dev/project') return projectPage(env, now);
-  if (method === 'POST' && path === '/dev/project/refresh') {
-    await refreshProjectStats(env, now, { force: true });
-    return redirect('/dev/project');
-  }
-  if (method === 'GET' && (m = /^\/dev\/f\/([A-Za-z0-9_-]{8,16})$/.exec(path))) return detailPage(env, m[1], dev);
-  if (method === 'GET' && (m = /^\/dev\/f\/([A-Za-z0-9_-]{8,16})\/a\/(log|s[0-2]|v0|f[0-2])$/.exec(path))) {
-    return attachmentResponse(env, await feedbackById(env, m[1]), m[2], url.searchParams.get('view') === 'text', {
-      range: request.headers.get('Range'),
-      download: url.searchParams.get('download') === '1',
-    });
-  }
-  if (method === 'POST' && (m = /^\/dev\/f\/([A-Za-z0-9_-]{8,16})$/.exec(path))) {
-    const form = await readForm(request, formLimit(FEEDBACK_LIMITS.replyMax));
-    const row = await feedbackById(env, m[1]);
-    const status = form.get('status');
-    const reply = form.get('reply') || '';
-    // 表单总会带上当前状态：状态没变也没写回复时什么都不做，直接回详情。
-    if (status === row.status && !reply.trim()) return redirect(`/dev/f/${row.id}`);
-    await devUpdate(env, dev, row, { status, reply }, now, ctx);
-    return redirect(`/dev/f/${row.id}`);
-  }
-  if (method === 'POST' && (m = /^\/dev\/f\/([A-Za-z0-9_-]{8,16})\/note$/.exec(path))) {
-    const form = await readForm(request, formLimit(FEEDBACK_LIMITS.devNoteMax));
-    const row = await feedbackById(env, m[1]);
-    // 只收批改；AI 总结由 scripts/feedback.mjs 回写，网页不给改。
-    await devSaveNotes(env, row, { devNote: form.get('devNote') || '' }, now);
-    return redirect(`/dev/f/${row.id}`);
-  }
-  throw new HttpError(404, 'not_found');
-}
+    }),
+  },
+  {
+    method: 'GET', path: new RegExp(`^/dev/d/${DID}/f/(\\d{1,2})$`), ...devOnly, doc: '拍板台附件',
+    handler: (c) => decisionFileResponse(c.env, c.params[0], Number(c.params[1])),
+  },
+  {
+    method: 'POST', path: new RegExp(`^/dev/d/${DID}/f/(\\d{1,2})/(share|unshare)$`), ...devOnly,
+    doc: '签发 / 撤销附件公开分享链接',
+    handler: async (c) => {
+      const [id, nRaw, op] = c.params;
+      const form = await readForm(c.request);
+      const n = Number(nRaw);
+      const out = op === 'share'
+        ? await shareDecisionFile(c.env, c.account, id, n, c.now)
+        : await revokeDecisionFileShare(c.env, id, n, c.now);
+      return decisionCardOrRedirect(c, id, form.get('back'), out.path ? { path: out.path } : {});
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/dev/d/${DID}/files$`), ...devOnly, doc: '拍板台网页上传附件',
+    handler: async (c) => {
+      const id = c.params[0];
+      if (Number(c.request.headers.get('Content-Length') || '0') > DECISION_UPLOAD_BODY_MAX) {
+        throw new HttpError(413, 'file_too_large');
+      }
+      let form;
+      try {
+        form = await c.request.formData();
+      } catch {
+        throw new HttpError(400, 'bad_upload');
+      }
+      await uploadDecisionFiles(c.env, c.account, id, form.getAll('file'), c.now);
+      return decisionCardOrRedirect(c, id, form.get('back'));
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/dev/d/${DID}$`), ...devOnly, doc: '拍板并 / 或留言',
+    handler: async (c) => {
+      const id = c.params[0];
+      const form = await readForm(c.request, formLimit(DECISION_LIMITS.noteMax));
+      const wantsJson = (c.request.headers.get('Accept') || '').includes('application/json');
+      let conflict = false;
+      try {
+        await submitDecision(c.env, c.account, id, {
+          v: form.get('v') || 'note', text: form.get('text') || '', base: form.has('base') ? form.get('base') : null,
+        }, c.now);
+      } catch (e) {
+        if (!(e instanceof HttpError) || e.code !== 'verdict_conflict') throw e;
+        conflict = true;
+      }
+      if (wantsJson) {
+        // 冲突时也回最新的卡：页面换上别人刚拍的结果，留言草稿留在框里。
+        const [row, sig] = await Promise.all([getDecision(c.env, id), decisionsSig(c.env)]);
+        return json({ ...(conflict ? { error: 'verdict_conflict' } : {}), item: decisionItem(row), sig },
+          conflict ? 409 : 200, { 'Cache-Control': 'no-store' });
+      }
+      if (conflict) return redirect(`/dev/decisions?stage=all&conflict=1#d-${id}`);
+      // 回到原来那一栏、定位到这条（拍完它可能已离开当前栏，锚点找不到就停在栏顶）。
+      return redirect(`/dev/decisions?stage=${decisionStageParam(form.get('back'))}#d-${id}`);
+    },
+  },
+  { method: 'GET', path: '/dev/keys', ...viewer, doc: '个人密钥', handler: (c) => keysPage(c.env, c.account) },
+  {
+    method: 'POST', path: '/dev/keys', ...viewer, doc: '签发密钥（triage 只能签反馈密钥）',
+    handler: async (c) => {
+      const form = await readForm(c.request);
+      const kind = form.get('kind') || 'decision';
+      if (kind !== 'decision' && kind !== 'feedback') throw new HttpError(400, 'bad_kind');
+      // 拍板台密钥只给开发者；triage 能进这条路由只为签反馈密钥。
+      if (kind === 'decision') requireRoles(c.account, DEVELOPER_ROLES);
+      try {
+        const create = kind === 'feedback' ? createFeedbackKey : createDecisionKey;
+        const { token } = await create(c.env, c.account, form.get('label') || '', c.now);
+        return keysPage(c.env, c.account, { fresh: { kind, token } });
+      } catch (e) {
+        if (e instanceof HttpError && KEY_ERROR_TEXT[e.code]) return keysPage(c.env, c.account, { error: KEY_ERROR_TEXT[e.code] });
+        throw e;
+      }
+    },
+  },
+  {
+    method: 'POST', path: /^\/dev\/keys\/([A-Za-z0-9_-]{1,16})\/revoke$/, ...devOnly, doc: '吊销本人的拍板台密钥',
+    handler: async (c) => {
+      await revokeDecisionKey(c.env, c.account, c.params[0], c.now);
+      return redirect('/dev/keys');
+    },
+  },
+  {
+    method: 'POST', path: /^\/dev\/fkeys\/([A-Za-z0-9_-]{1,16})\/revoke$/, ...viewer, doc: '吊销本人的反馈密钥',
+    handler: async (c) => {
+      await revokeFeedbackKey(c.env, c.account, c.params[0], c.now);
+      return redirect('/dev/keys');
+    },
+  },
+  { method: 'GET', path: '/dev/project', ...devOnly, doc: '项目数据', handler: (c) => projectPage(c.env, c.now, c.url) },
+  {
+    method: 'GET', path: '/dev/usage', ...devOnly, doc: 'AI 用量（ai_usage_detail.js）',
+    handler: async (c) => html(layout('用量', renderUsage(await loadUsageView(c.env, normalizeProjectParam(c.url.searchParams), c.now), c.now), { signedIn: true })),
+  },
+  {
+    method: 'POST', path: '/dev/project/refresh', ...devOnly, doc: '立即重取项目外部数据',
+    handler: async (c) => {
+      await refreshProjectStats(c.env, c.now, { force: true });
+      return redirect('/dev/project');
+    },
+  },
+  {
+    method: 'GET', path: new RegExp(`^/dev/f/${FID}$`), ...viewer, doc: '反馈详情页',
+    handler: (c) => detailPage(c.env, c.params[0], c.account),
+  },
+  {
+    method: 'GET', path: new RegExp(`^/dev/f/${FID}/a/${slotGroupSource(FEEDBACK_ATTACHMENT_SLOTS)}$`), ...viewer, doc: '反馈附件',
+    handler: async (c) => attachmentResponse(
+      c.env, await feedbackById(c.env, c.params[0]), c.params[1], c.url.searchParams.get('view') === 'text', {
+        range: c.request.headers.get('Range'),
+        download: c.url.searchParams.get('download') === '1',
+      }),
+  },
+  {
+    method: 'POST', path: new RegExp(`^/dev/f/${FID}$`), ...devOnly, doc: '回复反馈人 / 改状态',
+    handler: async (c) => {
+      const form = await readForm(c.request, formLimit(FEEDBACK_LIMITS.replyMax));
+      const row = await feedbackById(c.env, c.params[0]);
+      const status = form.get('status');
+      const reply = form.get('reply') || '';
+      // 表单总会带上当前状态：状态没变也没写回复时什么都不做，直接回详情。
+      if (status === row.status && !reply.trim()) return redirect(`/dev/f/${row.id}`);
+      await devUpdate(c.env, c.account, row, { status, reply }, c.now, c.ctx);
+      return redirect(`/dev/f/${row.id}`);
+    },
+  },
+  {
+    method: 'POST', path: new RegExp(`^/dev/f/${FID}/note$`), ...viewer, doc: '保存内部批改',
+    handler: async (c) => {
+      const form = await readForm(c.request, formLimit(FEEDBACK_LIMITS.devNoteMax));
+      const row = await feedbackById(c.env, c.params[0]);
+      // 只收批改；AI 总结由 scripts/feedback.mjs 回写，网页不给改。
+      await devSaveNotes(c.env, row, { devNote: form.get('devNote') || '' }, c.now);
+      return redirect(`/dev/f/${row.id}`);
+    },
+  },
+  {
+    method: ANY, path: /^\/dev(\/.*)?$/, ...devOnly, doc: '处理台其余路径（triage 403、开发者 404）',
+    handler: () => {
+      throw new HttpError(404, 'not_found');
+    },
+  },
+]);
 
 /** 清掉过期会话（scheduled）。 */
 export async function purgeDevSessions(env, now) {

@@ -182,11 +182,18 @@ void main() {
         isNot(contains('_VideoSidePanelKind.subtitleSources')),
         reason: '浮动字幕源侧栏（kind）已删',
       );
-      final String body = panelBody('Widget _buildSubtitleTrackRows(');
+      final String body = panelBody('Widget _buildPlayerSubtitleTrackRows(');
       expect(
-        body.contains('ListTile(') || body.contains('_subtitleMenuSources'),
+        body.contains('_driver.subtitleRoute.primarySourceRows('),
         isTrue,
         reason: '字幕轨切换区含字幕源行（收进面板不丢功能）',
+      );
+      expect(
+        panelBody(
+          'List<Widget> _libraryPrimarySubtitleRows(',
+        ).contains('for (final SubtitleSource source in _menuSubtitleSources)'),
+        isTrue,
+        reason: '本机路线的字幕源行逐条列可用字幕源',
       );
     });
   });

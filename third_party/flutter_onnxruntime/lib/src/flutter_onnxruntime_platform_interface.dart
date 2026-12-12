@@ -14,7 +14,8 @@ abstract class FlutterOnnxruntimePlatform extends PlatformInterface {
 
   static final Object _token = Object();
 
-  static FlutterOnnxruntimePlatform _instance = MethodChannelFlutterOnnxruntime();
+  static FlutterOnnxruntimePlatform _instance =
+      MethodChannelFlutterOnnxruntime();
 
   /// The default instance of [FlutterOnnxruntimePlatform] to use.
   ///
@@ -35,50 +36,16 @@ abstract class FlutterOnnxruntimePlatform extends PlatformInterface {
   }
 
   // Core ONNX Runtime operations
-  Future<Map<String, dynamic>> createSession(String modelPath, {Map<String, dynamic>? sessionOptions}) {
+  Future<Map<String, dynamic>> createSession(String modelPath,
+      {Map<String, dynamic>? sessionOptions}) {
     throw UnimplementedError('createSession() has not been implemented.');
   }
 
   /// Get the available providers
   Future<List<String>> getAvailableProviders() {
-    throw UnimplementedError('getAvailableProviders() has not been implemented.');
+    throw UnimplementedError(
+        'getAvailableProviders() has not been implemented.');
   }
-
-  /// Fushi fork: DXGI video-memory budget (Windows only). With [deviceId] it
-  /// answers for that DXGI adapter; without it, for the adapter GPU sessions run
-  /// on (the CUDA device's adapter once the CUDA plugin EP is registered, DXGI
-  /// adapter 0 otherwise). Returns null where the platform has no such query.
-  Future<Map<String, dynamic>?> getDeviceMemoryInfo({int? deviceId}) async => null;
-
-  /// Fushi fork: ask the NVIDIA driver (nvcuda.dll) for its CUDA version and
-  /// devices, without needing the CUDA runtime libraries (Windows only).
-  /// `{driverVersion: int?, devices: [{index, name, computeMajor, computeMinor,
-  /// totalMemBytes}], error: String?}`; null where the platform has no such query.
-  Future<Map<String, dynamic>?> probeCuda() async => null;
-
-  /// Fushi fork: register the ONNX Runtime CUDA plugin execution provider
-  /// (`<dir>/onnxruntime_providers_cuda.dll` + its cuBLAS / cuDNN DLLs) in this
-  /// process (Windows only). `{ok: bool, error: String?, deviceCount: int}`;
-  /// null where the platform has no plugin-EP path.
-  Future<Map<String, dynamic>?> registerCudaRuntime(String dir) async => null;
-
-  /// Fushi fork: unload the CUDA plugin library (and its cuBLAS / cuDNN DLLs)
-  /// once no CUDA session is open, keeping the registration: the next CUDA
-  /// session loads it again (Windows only). [resetContext] also resets the
-  /// CUDA primary context. `{released: bool, contextReset: bool,
-  /// openCudaSessions: int, error: String?}`; null where there is no plugin EP.
-  Future<Map<String, dynamic>?> releaseCudaRuntime({bool resetContext = false}) async => null;
-
-  /// Fushi fork: map the onnxruntime.dll at [path] (the downloaded DirectML
-  /// core) before ONNX Runtime is first used in this process (Windows only).
-  /// `{ok: bool, error: String?}`; null where the platform has no core choice.
-  /// Once ORT is bound, only the same path answers ok - switching needs a
-  /// restart.
-  Future<Map<String, dynamic>?> selectRuntime(String path) async => null;
-
-  /// Fushi fork: which core this process uses. `{loaded: bool, version:
-  /// String, selectedPath: String}`; null where not applicable.
-  Future<Map<String, dynamic>?> getRuntimeInfo() async => null;
 
   /// Run inference on a session
   ///
@@ -135,7 +102,8 @@ abstract class FlutterOnnxruntimePlatform extends PlatformInterface {
   /// [sourceType] is the source data type (e.g., 'float32', 'int32')
   /// [data] is the data to create the tensor from
   /// [shape] is the shape of the tensor
-  Future<Map<String, dynamic>> createOrtValue(String sourceType, dynamic data, List<int> shape) {
+  Future<Map<String, dynamic>> createOrtValue(
+      String sourceType, dynamic data, List<int> shape) {
     throw UnimplementedError('createOrtValue() has not been implemented.');
   }
 
@@ -143,7 +111,8 @@ abstract class FlutterOnnxruntimePlatform extends PlatformInterface {
   ///
   /// [valueId] is the ID of the OrtValue to convert
   /// [targetType] is the target data type (e.g., 'float32', 'float16')
-  Future<Map<String, dynamic>> convertOrtValue(String valueId, String targetType) {
+  Future<Map<String, dynamic>> convertOrtValue(
+      String valueId, String targetType) {
     throw UnimplementedError('convertOrtValue() has not been implemented.');
   }
 
@@ -180,7 +149,8 @@ abstract class FlutterOnnxruntimePlatform extends PlatformInterface {
     int byteLength,
     List<int> shape,
   ) {
-    throw UnimplementedError('createOrtValueFromAddress() has not been implemented.');
+    throw UnimplementedError(
+        'createOrtValueFromAddress() has not been implemented.');
   }
 
   /// Address and byte length of an OrtValue's dense data

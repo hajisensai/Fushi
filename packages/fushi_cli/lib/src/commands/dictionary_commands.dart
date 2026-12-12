@@ -1,11 +1,15 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'settings_ops_commands.dart' show ankiSyncClientCommands;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
+    show ankiSyncClientCommands;
+import 'package:fushi_cli/src/ops/specs/dictionary_ops.dart';
 
 /// dictionary 域命令（app 侧路由见 `fushi/lib/src/ops/ctl_dictionary_routes.dart`）。
 ///
-/// - `fushi_cli dict …`：词典仓库（列出 / 开关 / 排序 / 删除 / 导入 / 在线更新）与结构化查词。
+/// - `fushi_cli dict …`：词典仓库（列出 / 开关 / 排序 / 删除 / 导入 / 在线更新）、结构化查词，
+///   以及按键表检索词头（`headwords`）/ 按词头取整条词条（`article`，声明在
+///   `ops/specs/dictionary_ops.dart`）。
 /// - `fushi_cli anki …`：Anki 状态、牌组 / 笔记类型、制卡、查重、同步。
 const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
@@ -100,39 +104,6 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
         render: _renderDictInstall,
       ),
       CtlCommandSpec(
-        name: 'pack',
-        summary: '推荐包（词典 + 发音库整包，约 9.5 GB）下载进度与状态',
-        build: _buildPackStatus,
-        render: _renderPackStatus,
-      ),
-      CtlCommandSpec(
-        name: 'pack-download',
-        summary: '下载（或续传）推荐包；后台任务，--wait 等完（pack 查进度、pack-cancel 取消）',
-        configure: _configurePackDownload,
-        build: _buildPackDownload,
-        render: _renderPackStatus,
-      ),
-      CtlCommandSpec(
-        name: 'pack-cancel',
-        summary: '取消推荐包下载（保留半截文件，下次 pack-download 续传）',
-        build: _buildPackCancel,
-        render: _renderPackCancel,
-      ),
-      CtlCommandSpec(
-        name: 'pack-import',
-        summary: '导入已下载的推荐包（必须显式给 --merge 或 --replace，需 --yes；完成后 app 自动重启）',
-        configure: _configurePackImport,
-        build: _buildPackImport,
-        render: _renderPackImport,
-      ),
-      CtlCommandSpec(
-        name: 'pack-discard',
-        summary: '放弃已暂停的推荐包半截下载并删除文件（需 --yes）',
-        configure: _configureYes,
-        build: _buildPackDiscard,
-        render: _renderPackStatus,
-      ),
-      CtlCommandSpec(
         name: 'rename',
         summary: '修改词典显示名（--reset 恢复包内名称）',
         usage: '<name>',
@@ -166,6 +137,24 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
         configure: _configureDictSearch,
         build: _buildDictSearch,
         render: _renderDictSearch,
+      ),
+      CtlCommandSpec(
+        name: 'headwords',
+        summary: '按词典的词头表检索（与翻阅同一份键表；不变形还原），每本列出命中的词头',
+        usage: '<词头...>',
+        configure: _configureDictHeadwords,
+        op: DictionaryOps.headwordsSearch,
+        call: _callDictHeadwords,
+        render: _renderDictHeadwords,
+      ),
+      CtlCommandSpec(
+        name: 'article',
+        summary: '取某本词典里某个词头的整条词条（全部记录，去标签的纯文本）',
+        usage: '<词典> <词头...>',
+        configure: _configureDictArticle,
+        op: DictionaryOps.articleGet,
+        call: _callDictArticle,
+        render: _renderDictArticle,
       ),
     ],
   ),
@@ -273,6 +262,129 @@ void _configureDictLs(ArgParser parser) => parser.addOption(
 void _configureDictUpdate(ArgParser parser) =>
     parser.addFlag('wait', negatable: false, help: '等更新跑完再返回逐本结果');
 
+// ── 词头检索 / 取词条（spec 2026-12-10-mdx-browse-mode §8）──────────────
+
+void _configureDictHeadwords(ArgParser parser) {
+  parser
+    ..addOption(
+      'match',
+      abbr: 'm',
+      allowed: <String>['prefix', 'exact', 'suffix', 'contains'],
+      help: '匹配方式（缺省 prefix；suffix / contains 尚未支持，返回空）',
+    )
+    ..addMultiOption(
+      'dict',
+      abbr: 'd',
+      splitCommas: false,
+      help: '只查这几本词典（可重复，按给出顺序；缺省 = 全部启用的释义词典）',
+    )
+    ..addOption(
+      'limit',
+      abbr: 'n',
+      help:
+          '每本词典最多列多少个词头（缺省 ${DictionaryOps.defaultLimit}，最多 ${DictionaryOps.maxLimit}）',
+    );
+}
+
+CtlOpCall _callDictHeadwords(CtlCommandContext c) {
+  final String query = c.joinedRest(0, '词头');
+  final List<String> dicts = <String>[
+    for (final String d in c.multiOption('dict'))
+      if (d.trim().isNotEmpty) d.trim(),
+  ];
+  return CtlOpCall(
+    args: <String, Object?>{
+      DictionaryOps.searchQuery.name: query,
+      DictionaryOps.searchMatch.name: c.option('match'),
+      // GET 只能带一个字符串：多个名字用换行连起来（见 dictionariesSeparator）。
+      if (dicts.isNotEmpty)
+        DictionaryOps.searchDictionaries.name: dicts.join(
+          DictionaryOps.dictionariesSeparator,
+        ),
+      DictionaryOps.searchLimit.name: c.intOptionFor(
+        'limit',
+        DictionaryOps.searchLimit,
+      ),
+    },
+  );
+}
+
+String _renderDictHeadwords(Object? data) {
+  if (data is! Map) return '$data';
+  final List<Object?> groups =
+      data['dictionaries'] as List<Object?>? ?? <Object?>[];
+  final List<Object?> notReady =
+      data['notReady'] as List<Object?>? ?? <Object?>[];
+  final StringBuffer out = StringBuffer();
+  if (groups.isEmpty) out.writeln('没有命中的词头');
+  for (final Object? g in groups) {
+    if (g is! Map) continue;
+    final Object? total = g['total'];
+    final String count = g['totalCapped'] == true ? '$total+' : '$total';
+    out.writeln('${g['displayName'] ?? g['name']}（$count）');
+    for (final Object? h in g['headwords'] as List<Object?>? ?? <Object?>[]) {
+      if (h is! Map) continue;
+      final Object? records = h['records'];
+      final String via = h['via'] is String ? '  ← ${h['via']}' : '';
+      final String multi = records is int && records > 1 ? '  ×$records' : '';
+      out.writeln('  ${h['headword']}$multi$via');
+    }
+  }
+  if (notReady.isNotEmpty) {
+    out.writeln('（词头表未就绪，未检索：${notReady.join('、')}）');
+  }
+  return out.toString().trimRight();
+}
+
+void _configureDictArticle(ArgParser parser) {
+  parser
+    ..addOption(
+      'max-chars',
+      help:
+          '纯文本最多多少字（全部记录合计；缺省 ${DictionaryOps.defaultMaxChars}，最多 ${DictionaryOps.maxMaxChars}）',
+    )
+    ..addFlag('html', negatable: false, help: '同时给出每条记录的原始 HTML（不截断）');
+}
+
+CtlOpCall _callDictArticle(CtlCommandContext c) {
+  final String dictionary = c.positional(0, '词典').trim();
+  final String headword = c.joinedRest(1, '词头');
+  return CtlOpCall(
+    args: <String, Object?>{
+      DictionaryOps.articleDictionary.name: dictionary,
+      DictionaryOps.articleHeadword.name: headword,
+      DictionaryOps.articleMaxChars.name: c.intOptionFor(
+        'max-chars',
+        DictionaryOps.articleMaxChars,
+      ),
+      if (c.flag('html')) DictionaryOps.articleHtml.name: true,
+    },
+  );
+}
+
+String _renderDictArticle(Object? data) {
+  if (data is! Map) return '$data';
+  final List<Object?> records =
+      data['records'] as List<Object?>? ?? <Object?>[];
+  final StringBuffer out = StringBuffer()
+    ..writeln(
+      '${data['displayName'] ?? data['dictionary']} › ${data['headword']}',
+    );
+  for (int i = 0; i < records.length; i++) {
+    final Object? r = records[i];
+    if (r is! Map) continue;
+    if (records.length > 1) out.writeln('── ${i + 1}/${records.length} ──');
+    out.writeln(r['text']);
+    if (r['html'] is String) {
+      out
+        ..writeln('── HTML ──')
+        ..writeln(r['html']);
+    }
+  }
+  if (data['truncated'] == true) out.writeln('…（已截断；--max-chars 取更多）');
+  return out.toString().trimRight();
+}
+
 void _configureDictSearch(ArgParser parser) {
   parser
     ..addOption('limit', abbr: 'n', help: '最多返回多少个词头（缺省 10）')
@@ -292,25 +404,6 @@ void _configureDictInstall(ArgParser parser) {
   parser
     ..addFlag('defaults', negatable: false, help: '安装默认勾选的那几本（跳过已装的）')
     ..addFlag('wait', negatable: false, help: '等安装跑完再返回逐本结果');
-}
-
-void _configurePackDownload(ArgParser parser) =>
-    parser.addFlag('wait', negatable: false, help: '等下载跑完再返回');
-
-void _configurePackImport(ArgParser parser) {
-  _configureYes(parser);
-  parser
-    ..addFlag('merge', negatable: false, help: '合并：保留本机数据，只补上包里有而本机没有的')
-    ..addFlag('replace', negatable: false, help: '覆盖：用推荐包替换本机资料库')
-    ..addMultiOption(
-      'category',
-      help: '只导入这些可挑选分类（可重复 / 逗号分隔，同 backup restore）；缺省全部',
-    )
-    ..addFlag(
-      'import-settings',
-      negatable: false,
-      help: '配合 --replace：连设置层一起导入（缺省保留本机设置）',
-    );
 }
 
 void _configureDictRename(ArgParser parser) {
@@ -490,50 +583,6 @@ CtlRequestSpec _buildDictInstall(CtlCommandContext c) {
   );
 }
 
-const String _pack = '/api/admin/dictionary-pack';
-
-CtlRequestSpec _buildPackStatus(CtlCommandContext c) =>
-    const CtlRequestSpec.get(_pack);
-
-CtlRequestSpec _buildPackDownload(CtlCommandContext c) => CtlRequestSpec.post(
-  '$_pack/download',
-  body: <String, Object?>{if (c.flag('wait')) 'wait': true},
-);
-
-CtlRequestSpec _buildPackCancel(CtlCommandContext c) =>
-    const CtlRequestSpec.post('$_pack/cancel');
-
-CtlRequestSpec _buildPackImport(CtlCommandContext c) {
-  final bool merge = c.flag('merge');
-  final bool replace = c.flag('replace');
-  if (merge == replace) {
-    throw const CtlUsageError('必须二选一：--merge（合并）或 --replace（覆盖）');
-  }
-  final List<String> categories = c.multiOption('category');
-  final bool importSettings = c.flag('import-settings');
-  if (importSettings && !replace) {
-    throw const CtlUsageError('--import-settings 只用于 --replace');
-  }
-  if (!c.flag('yes')) throw const CtlUsageError('导入推荐包会重启 app，需要 --yes 确认');
-  return CtlRequestSpec.post(
-    '$_pack/import',
-    body: <String, Object?>{
-      'confirm': true,
-      'mode': merge ? 'merge' : 'replace',
-      if (categories.isNotEmpty) 'categories': categories,
-      if (importSettings) 'importSettings': true,
-    },
-  );
-}
-
-CtlRequestSpec _buildPackDiscard(CtlCommandContext c) {
-  if (!c.flag('yes')) throw const CtlUsageError('放弃半截下载需要 --yes 确认');
-  return const CtlRequestSpec.delete(
-    _pack,
-    query: <String, String>{'confirm': 'true'},
-  );
-}
-
 CtlRequestSpec _buildDictRename(CtlCommandContext c) {
   final String name = c.joinedRest(0, 'name');
   final String? to = c.option('to');
@@ -697,7 +746,7 @@ String _renderDictRecommended(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   final List<Object?> rows =
       (data['recommended'] as List?) ?? const <Object?>[];
-  final Object? table = <String, Object?>{
+  final Object table = <String, Object?>{
     'recommended': <Object?>[
       for (final Object? r in rows)
         r is Map
@@ -742,34 +791,6 @@ Iterable<String> _installResultLines(List<Object?> results) sync* {
   }
 }
 
-String _renderPackStatus(Object? data) {
-  if (data is! Map) return renderCtlJson(data);
-  const Map<String, String> stage = <String, String>{
-    'idle': '未下载',
-    'downloading': '下载中',
-    'paused': '已暂停（有半截文件，pack-download 续传）',
-    'downloaded': '已下载完成，等待导入（pack-import）',
-  };
-  final num progress = (data['progress'] as num?) ?? 0;
-  final num bytes = (data['receivedBytes'] as num?) ?? 0;
-  final List<String> lines = <String>[
-    '推荐包：${stage[data['stage']] ?? data['stage']}',
-    if (bytes > 0 || progress > 0)
-      '已收 ${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB'
-          '${progress > 0 ? '（${(progress * 100).round()}%）' : ''}',
-    if (data['error'] != null) '错误：${data['error']}',
-    if (data['finished'] == true && data['downloaded'] == false)
-      '下载未完成（被取消或失败）',
-    if (data['discarded'] == true) '已删除半截文件',
-  ];
-  return lines.join('\n');
-}
-
-String _renderPackCancel(Object? data) => '已请求取消推荐包下载（保留半截文件，可续传）';
-
-String _renderPackImport(Object? data) =>
-    data is Map ? '${data['message']}' : renderCtlJson(data);
-
 String _renderDictSearch(Object? data) {
   if (data is! Map) return renderCtlJson(data);
   final List<Object?> entries = (data['entries'] as List?) ?? const <Object?>[];
@@ -790,8 +811,9 @@ String _renderDictSearch(Object? data) {
     for (final String line in meaning.take(3)) {
       out.writeln('    $line');
     }
-    if (meaning.length > 3)
+    if (meaning.length > 3) {
       out.writeln('    …（共 ${meaning.length} 行，--json 看全文）');
+    }
   }
   if (data['truncated'] == true) out.writeln('（结果已截断，可加大 --limit）');
   return out.toString().trimRight();
@@ -909,8 +931,14 @@ CtlRequestSpec _buildAnkiSync(CtlCommandContext c) =>
 
 String _renderAnkiStatus(Object? data) {
   if (data is! Map) return renderCtlJson(data);
+  // `mineToServer` 是生效值；开关开着却不转发（本机不是已配对的互联客户端）单独说明。
+  final String forwarding = data['mineToServer'] == true
+      ? '（制卡转发到互联主机）'
+      : data['mineToServerSwitch'] == true
+      ? '（「制卡到互联服务端」开着，但本机不是已配对的互联客户端，制卡留在本机）'
+      : '';
   final List<String> lines = <String>[
-    '后端：${data['backend']}${data['mineToServer'] == true ? '（制卡转发到互联主机）' : ''}',
+    '后端：${data['backend']}$forwarding',
     '牌组：${data['deck'] ?? '（未选）'}',
     '笔记类型：${data['model'] ?? '（未选）'}',
   ];
@@ -1020,8 +1048,9 @@ String _renderAnkiPending(Object? data) {
 }
 
 String _flushSummary(Map<Object?, Object?> data) {
-  if (data['skipped'] == true)
+  if (data['skipped'] == true) {
     return '没有发送（卡已不在队列、已交给落地设备，或需要在 AnkiMobile 上手动确认）';
+  }
   if (data['awaitingConfirmation'] == true) {
     return '已拉起 AnkiMobile，等它加完卡回跳确认';
   }

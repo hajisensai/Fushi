@@ -15,9 +15,9 @@ library;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 

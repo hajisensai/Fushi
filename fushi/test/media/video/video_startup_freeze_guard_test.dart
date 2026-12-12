@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// BUG-772 源码守卫：快速进出视频 → Windows 启动冻死在 loading 的**减触发面**修复。
 ///
@@ -37,12 +38,10 @@ void main() {
     });
 
     test('dispose() 主动 dispose 在途 controller 且不与 _controller 二次 dispose', () {
-      final RegExpMatch? body = RegExp(
-        r'void dispose\(\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(src);
-      expect(body, isNotNull, reason: '找不到 State.dispose 方法体');
-      final String b = body!.group(1)!;
+      // 同文件里还有 _VideoRepeatGestureButtonState.dispose（长按连触按钮），钉页面 State。
+      final String b = DartSource(
+        src,
+      ).bodyCode('dispose', owner: '_VideoFushiPageState');
       expect(
         b.contains('_pendingController'),
         isTrue,

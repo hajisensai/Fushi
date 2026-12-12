@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_subtitle_restore_plan.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/source_guard.dart' show methodBody;
 import '../../pages/video_fushi_page_source_corpus.dart';
 
 AudioCue _cue(String text, int start) => AudioCue()
@@ -61,12 +62,9 @@ void main() {
 
   test('视频页接线：重解析分支走 mergeRestoredEmbeddedSubtitle 并透传图形轨', () {
     final String src = readVideoFushiSource();
-    final int start = src.indexOf('Future<void> _loadSingle(');
-    final int end = src.indexOf(
-      '_relocateSingleMediaPaths(VideoBookRow row)',
-      start,
-    );
-    final String body = src.substring(start, end);
+    // 按花括号配对取 _loadSingle 的方法体（注释已掩掉），不靠「下一个方法」当终点锚：
+    // 后继方法被搬走 / 改名时锚点失配会让切片越界或静默变宽。
+    final String body = methodBody(src, 'Future<void> _loadSingle(');
     expect(body.contains('mergeRestoredEmbeddedSubtitle('), isTrue);
     expect(
       body.contains('graphicStreamIndex = plan.graphicStreamIndex;'),
@@ -87,11 +85,12 @@ void main() {
     final int graphic = src.indexOf('if (source.isGraphicEmbedded) {', start);
     final int end = src.indexOf('return true;', graphic);
     final String branch = src.substring(graphic, end);
-    expect(branch.contains('saveSubtitleSelection('), isTrue);
-    expect(branch.contains('cues: const <AudioCue>[]'), isTrue);
+    // 落点在后端的字幕存取策略里：replaceStoredCues 让合集里的一集也换掉库里的 cue
+    // （LibraryVideoSubtitleStore，video_subtitle_store_test 钉行为）。
+    expect(branch.contains('_savePrimarySubtitle('), isTrue);
     expect(
-      branch.contains('updateSubtitleSource('),
-      isFalse,
+      branch.contains('replaceStoredCues: true'),
+      isTrue,
       reason: '只写源指针会把旧 cue 留在库里，重开时顶掉图形字幕',
     );
   });

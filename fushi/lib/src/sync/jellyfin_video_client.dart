@@ -32,11 +32,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:collection/collection.dart' show mergeSort;
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
-
 import 'package:fushi_engine/media/metadata/credential_redaction.dart'
     show redactCredentialsInText;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
@@ -62,6 +62,8 @@ import 'package:fushi_engine/media/video/media_server/media_server_route_failove
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/url_input_normalizer.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoEpisodeToken;
 
 /// 1 毫秒 = 10000 个 Jellyfin tick（100ns）。
 const int kTicksPerMs = 10000;
@@ -518,6 +520,7 @@ class JellyfinItem {
     this.hasLogoImage = false,
     this.parentThumbItemId,
     this.parentBackdropItemId,
+    this.parentLogoItemId,
     this.seriesCoverItemId,
     this.overview,
     this.communityRating,
@@ -576,6 +579,10 @@ class JellyfinItem {
   /// 拿去请求必 404。「继续观看」横卡在集自身没有横图时回落到它们。
   final String? parentThumbItemId;
   final String? parentBackdropItemId;
+
+  /// 上级 logo 所在条目 id（`ParentLogoItemId` + `ParentLogoImageTag`）：集自己没有
+  /// logo 时服务器报剧的那张；只有 tag 存在时才非 null。
+  final String? parentLogoItemId;
 
   /// 集所属剧的竖版海报所在条目 id（`SeriesId` + `SeriesPrimaryImageTag`，缺时回落
   /// `ParentPrimaryImageItemId` + `ParentPrimaryImageTag`）。只对 Episode 且服务器
@@ -669,6 +676,7 @@ class JellyfinItem {
     hasLogoImage: hasLogoImage,
     parentThumbItemId: parentThumbItemId,
     parentBackdropItemId: parentBackdropItemId,
+    parentLogoItemId: parentLogoItemId,
     seriesCoverItemId: seriesCoverItemId,
     overview: overview,
     communityRating: communityRating,
@@ -696,8 +704,7 @@ class JellyfinItem {
       return name;
     }
     final String code = (seasonNumber != null && episodeNumber != null)
-        ? ' S${seasonNumber.toString().padLeft(2, '0')}'
-              'E${episodeNumber.toString().padLeft(2, '0')}'
+        ? ' ${videoEpisodeToken(seasonNumber!, episodeNumber!)}'
         : '';
     return '$seriesName$code $name';
   }
@@ -2466,6 +2473,7 @@ class JellyfinApi {
         (json['BackdropImageTags'] as List?) ?? const <Object?>[];
     final List<Object?> genres = (json['Genres'] as List?) ?? const <Object?>[];
     final String? parentThumbTag = json['ParentThumbImageTag'] as String?;
+    final String? parentLogoTag = json['ParentLogoImageTag'] as String?;
     final List<Object?> parentBackdropTags =
         (json['ParentBackdropImageTags'] as List?) ?? const <Object?>[];
     final String? seriesCoverItemId = (json['Type'] as String?) == 'Episode'
@@ -2516,6 +2524,9 @@ class JellyfinApi {
       parentBackdropItemId: parentBackdropTags.isEmpty
           ? null
           : json['ParentBackdropItemId'] as String?,
+      parentLogoItemId: parentLogoTag == null || parentLogoTag.isEmpty
+          ? null
+          : json['ParentLogoItemId'] as String?,
       seriesCoverItemId: seriesCoverItemId,
       overview: json['Overview'] as String?,
       communityRating: (json['CommunityRating'] as num?)?.toDouble(),
@@ -2654,6 +2665,7 @@ class JellyfinVideoClient
         RemoteVideoClient,
         RemoteCoverFetcher,
         RemoteVideoLookup,
+        DerivedSeriesGroupingSource,
         RemoteVideoDetailFetch,
         RemoteVideoPlaybackStop,
         RemoteVideoPlaybackDetach,
@@ -2923,6 +2935,11 @@ class JellyfinVideoClient
     hasCover: item.hasCover,
     coverUrl: coverUrl(item),
     seriesCoverUrl: seriesCoverUrl(item),
+    workBackdropItemId: mediaServerWorkImageItemId(
+      item,
+      MediaServerImageKind.backdrop,
+    ),
+    workLogoItemId: mediaServerWorkImageItemId(item, MediaServerImageKind.logo),
     completedAt: completedAtOf(item),
     positionMs: item.positionMs,
     positionUpdatedAtMs: item.lastPlayedAtMs,
@@ -3023,6 +3040,7 @@ class JellyfinVideoClient
     hasLogo: item.hasLogoImage,
     parentThumbItemId: item.parentThumbItemId,
     parentBackdropItemId: item.parentBackdropItemId,
+    parentLogoItemId: item.parentLogoItemId,
     seriesCoverItemId: item.seriesCoverItemId,
     overview: item.overview,
     communityRating: item.communityRating,
@@ -3987,9 +4005,7 @@ class JellyfinVideoClient
     if (number == null || number <= 0) return null;
     final int? seasonNumber = item.seasonNumber;
     final String show = (item.seriesName ?? series?.name ?? '').trim();
-    final String where = seasonNumber == null
-        ? 'E$number'
-        : 'S${seasonNumber}E$number';
+    final String where = videoEpisodeToken(seasonNumber, number);
     final int? seasonCount = season?.childCount;
     return RemoteAnimeEpisode(
       mediaKey: mediaKey,
@@ -4140,7 +4156,7 @@ class JellyfinVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     // Jellyfin 的每一集都是独立条目，episodeIndex 恒 0（多集语义不适用）。
     // 多版本条目换成用户选的版本：MediaSourceId（PlaybackInfo / 直出 URL）、字幕轨
@@ -4237,7 +4253,7 @@ class JellyfinVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     // 字幕轨号属于某一个版本：必须与取流时同一个版本，否则下的是别的文件的轨。
@@ -4279,7 +4295,7 @@ class JellyfinVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final JellyfinItem item = await api.itemDetail(userId: userId, itemId: id);
     // UserData.LastPlayedDate 就是服务器侧的「位置更新时刻」。恒报 0 会让
@@ -4291,7 +4307,7 @@ class JellyfinVideoClient
 
   /// 进度心跳的最小间隔。Jellyfin web 客户端就是 10s 一档。
   ///
-  /// 调用方（video_fushi_page 的 _persistRemotePosition）是**每秒**级的位置回调；
+  /// 调用方（video_fushi_page 的 _recordAndReportRemoteProgress）是**每秒**级的位置回调；
   /// 不节流就是一集 24 分钟番打约 1400 次上报。
   static const int kPositionReportIntervalMs = 10000;
 
@@ -4312,7 +4328,7 @@ class JellyfinVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
     if (id == _lastReportItemId &&

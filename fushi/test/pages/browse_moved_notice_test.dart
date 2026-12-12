@@ -143,10 +143,10 @@ void main() {
       'lib/src/pages/implementations/home_page.dart',
     ).readAsStringSync();
     final int fresh = source.indexOf(
-      'final bool freshInstall = appModelNoUpdate.isFirstTimeSetup;',
+      'final bool freshInstall = appModelNoUpdate.prefsRepo.isFirstTimeSetup;',
     );
     final int tutorial = source.indexOf(
-      'appModelNoUpdate.setFirstTimeSetupFlag()',
+      'appModelNoUpdate.prefsRepo.setFirstTimeSetupFlag()',
     );
     final int notice = source.indexOf('await maybeShowBrowseMovedNotice(');
     final int update = source.indexOf('UpdateChecker.scheduleCheck(');

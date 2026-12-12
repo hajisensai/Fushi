@@ -37,31 +37,7 @@ class _AppModel extends AppModel {
   }
 
   @override
-  Future<LocalAudioDbEntry> importLocalAudioDbFile(
-    String sourcePath, {
-    required String displayName,
-    bool reference = false,
-  }) async {
-    if (sourcePath.endsWith('.zip')) {
-      throw InvalidLocalAudioDbException(sourcePath);
-    }
-    imported.add('$sourcePath|$reference');
-    return LocalAudioDbEntry(
-      path: 'local_audio/${displayName}_${imported.length}.db',
-      displayName: displayName,
-    );
-  }
-
-  @override
-  List<LocalAudioSourcePref> sourcePrefsForLocalDb(String path) =>
-      subSources[path] ?? const <LocalAudioSourcePref>[];
-
-  @override
-  Future<List<String>> listLocalAudioSources(String path) async => <String>[
-    'nhk16',
-    'jpod',
-    'forvo',
-  ];
+  late final LocalAudioManager localAudioManager = _FakeLocalAudio(this);
 
   @override
   Future<void> setLocalAudioDbSources(
@@ -70,6 +46,43 @@ class _AppModel extends AppModel {
   ) async {
     subSources[path] = prefs;
   }
+}
+
+/// 本地发音库替身：导入只记参数、`.zip` 当无效库拒掉；子来源偏好读宿主替身的内存表。
+class _FakeLocalAudio implements LocalAudioManager {
+  _FakeLocalAudio(this._host);
+
+  final _AppModel _host;
+
+  @override
+  Future<LocalAudioDbEntry> importFile(
+    String sourcePath, {
+    required String displayName,
+    bool reference = false,
+  }) async {
+    if (sourcePath.endsWith('.zip')) {
+      throw InvalidLocalAudioDbException(sourcePath);
+    }
+    _host.imported.add('$sourcePath|$reference');
+    return LocalAudioDbEntry(
+      path: 'local_audio/${displayName}_${_host.imported.length}.db',
+      displayName: displayName,
+    );
+  }
+
+  @override
+  List<LocalAudioSourcePref> sourcesFor(String path) =>
+      _host.subSources[path] ?? const <LocalAudioSourcePref>[];
+
+  @override
+  Future<List<String>> listSources(String path) async => <String>[
+    'nhk16',
+    'jpod',
+    'forvo',
+  ];
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// 当前宿主平台上的绝对路径（CI 跑 Linux、本机跑 Windows）。CLI 的 `path`
@@ -133,6 +146,7 @@ void main() {
       final Map<String, Object?> added = await addAudioSourceForCli(
         app,
         <String, String>{'url': 'https：//audio.example/?term={term}'},
+        localAudio: app.localAudioManager,
       );
       expect(added['kind'], 'remote');
       expect(added['position'], 0);
@@ -141,15 +155,19 @@ void main() {
       await expectLater(
         addAudioSourceForCli(app, <String, String>{
           'url': 'https://audio.example/?term={term}',
-        }),
+        }, localAudio: app.localAudioManager),
         throwsArgumentError,
       );
       await expectLater(
-        addAudioSourceForCli(app, <String, String>{'url': 'https://a/no'}),
+        addAudioSourceForCli(app, <String, String>{
+          'url': 'https://a/no',
+        }, localAudio: app.localAudioManager),
         throwsArgumentError,
       );
       await expectLater(
-        addAudioSourceForCli(app, <String, String>{'kind': 'fushi_remote'}),
+        addAudioSourceForCli(app, <String, String>{
+          'kind': 'fushi_remote',
+        }, localAudio: app.localAudioManager),
         throwsArgumentError,
         reason: '互联源只能有一条',
       );
@@ -161,6 +179,7 @@ void main() {
       final Map<String, Object?> added = await addAudioSourceForCli(
         app,
         <String, String>{'path': dbPath, 'reference': 'true', 'position': '5'},
+        localAudio: app.localAudioManager,
       );
       expect(added['kind'], 'local');
       expect(added['enabled'], isTrue);
@@ -168,11 +187,13 @@ void main() {
       await expectLater(
         addAudioSourceForCli(app, <String, String>{
           'path': _absPath(<String>['a', 'b.zip']),
-        }),
+        }, localAudio: app.localAudioManager),
         throwsArgumentError,
       );
       await expectLater(
-        addAudioSourceForCli(app, <String, String>{'path': 'rel.db'}),
+        addAudioSourceForCli(app, <String, String>{
+          'path': 'rel.db',
+        }, localAudio: app.localAudioManager),
         throwsArgumentError,
       );
     });
@@ -189,6 +210,7 @@ void main() {
         app,
         'local:old.db',
         <String, String>{'position': '0', 'enabled': 'false'},
+        localAudio: app.localAudioManager,
       );
       expect(moved['position'], 0);
       expect(moved['enabled'], isFalse);
@@ -199,6 +221,7 @@ void main() {
         <String, String>{
           'path': _absPath(<String>['new.db']),
         },
+        localAudio: app.localAudioManager,
       );
       final String newPath = replaced['path']! as String;
       expect(newPath, isNot('old.db'));
@@ -210,12 +233,13 @@ void main() {
         app,
         'remote:$_url',
         <String, String>{'url': 'https://b.example/{reading}'},
+        localAudio: app.localAudioManager,
       );
       expect(url['url'], 'https://b.example/{reading}');
       await expectLater(
         updateAudioSourceForCli(app, 'nope', <String, String>{
           'enabled': 'true',
-        }),
+        }, localAudio: app.localAudioManager),
         throwsArgumentError,
       );
     });
@@ -246,20 +270,35 @@ void main() {
       ]);
       final Map<String, Object?> listed = await localAudioSubSourcesForCli(
         app,
+        localAudio: app.localAudioManager,
         path: 'x.db',
       );
       expect(listed['available'], <String>['nhk16', 'jpod', 'forvo']);
-      await localAudioSubSourcesForCli(app, path: 'x.db', spec: 'forvo,!nhk16');
+      await localAudioSubSourcesForCli(
+        app,
+        localAudio: app.localAudioManager,
+        path: 'x.db',
+        spec: 'forvo,!nhk16',
+      );
       expect(app.subSources['x.db'], <LocalAudioSourcePref>[
         const LocalAudioSourcePref(name: 'forvo'),
         const LocalAudioSourcePref(name: 'nhk16', enabled: false),
       ]);
       await expectLater(
-        localAudioSubSourcesForCli(app, path: 'x.db', spec: 'missing'),
+        localAudioSubSourcesForCli(
+          app,
+          localAudio: app.localAudioManager,
+          path: 'x.db',
+          spec: 'missing',
+        ),
         throwsArgumentError,
       );
       await expectLater(
-        localAudioSubSourcesForCli(app, path: 'y.db'),
+        localAudioSubSourcesForCli(
+          app,
+          localAudio: app.localAudioManager,
+          path: 'y.db',
+        ),
         throwsArgumentError,
       );
     });

@@ -117,10 +117,11 @@ pub unsafe extern "C" fn ffc_parse_subtiming_summarize(
     len: usize,
     out: *mut i64,
 ) -> i32 {
-    if out.is_null() || (len > 0 && units.is_null()) {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out.is_null() || (len > 0 && units.is_null()) {
+            return status::NULL_ARGUMENT;
+        }
+
         let content: &[u16] = if len == 0 {
             &[]
         } else {

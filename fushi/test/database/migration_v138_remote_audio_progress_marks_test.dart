@@ -57,7 +57,6 @@ void main() {
         path,
         isMainProcess: false,
       );
-      expect(migrated.schemaVersion, kFushiDbSchemaVersion);
       final RemoteAudioBindingRow row = await migrated
           .select(migrated.remoteAudioBindings)
           .getSingle();

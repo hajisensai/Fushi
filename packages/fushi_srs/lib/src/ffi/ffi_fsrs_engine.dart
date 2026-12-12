@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../algorithm.dart';
@@ -23,7 +24,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
   FfiFsrsEngine(this.library);
 
   /// 按 [FushiFsrs] 的定位规则加载原生库并建引擎（[libraryPath] 只试这一个）；加载不了抛
-  /// [FushiFsrsUnavailableError]。
+  /// [NativeLibraryUnavailableError]。
   static FfiFsrsEngine create({String? libraryPath}) => FfiFsrsEngine(
     libraryPath == null
         ? FushiFsrs.instance
@@ -129,7 +130,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
         view[3 * slots + i] = elapsedDays[i];
       }
       _decodeResponse(
-        _b.ffsrs_retrievability_batch(
+        _b.ffsrs_retrievability_batch.fn(
           model,
           buf,
           buf + slots,
@@ -258,7 +259,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
       f.asTypedListOutOfLine(n).setAll(0, fsrs);
       rp.asTypedListOutOfLine(rwkvPreds.length).setAll(0, rwkvPreds);
       final Object? result = _decodeResponse(
-        _b.ffsrs_calibration_report(
+        _b.ffsrs_calibration_report.fn(
           req,
           n,
           i64(cards),
@@ -319,7 +320,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
       // 留出预测（[predictTimeSeries]）与优化 / 评估同一份训练集打包，只是入口与输出缓冲区不同。
       return _decodeResponse(
         predictions == null
-            ? _b.ffsrs_fit(
+            ? _b.ffsrs_fit.fn(
                 req,
                 ratings,
                 deltas,
@@ -333,7 +334,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
                 control?.cancelPointer ?? nullptr,
                 control?.progressPointer ?? nullptr,
               )
-            : _b.ffsrs_predict_tss(
+            : _b.ffsrs_predict_tss.fn(
                 req,
                 ratings,
                 deltas,
@@ -372,7 +373,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     final Pointer<Size> outLen = calloc<Size>();
     try {
       input.asTypedListOutOfLine(data.length).setAll(0, data);
-      final Pointer<Uint8> out = b.ffsrs_zstd_decompress(
+      final Pointer<Uint8> out = b.ffsrs_zstd_decompress.fn(
         input,
         data.length,
         outLen,
@@ -382,7 +383,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
       try {
         return Uint8List.fromList(out.asTypedListOutOfLine(len));
       } finally {
-        b.ffsrs_free_bytes(out, len);
+        b.ffsrs_free_bytes.fn(out, len);
       }
     } finally {
       calloc.free(input);
@@ -399,7 +400,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     if (lib == null || probe == null) return null;
     final Pointer<Utf8> c = probe.toNativeUtf8();
     try {
-      final int free = lib.bindings.ffsrs_volume_free_bytes(c.cast<Char>());
+      final int free = lib.bindings.ffsrs_volume_free_bytes.fn(c.cast<Char>());
       return free < 0 ? null : free;
     } finally {
       calloc.free(c);
@@ -415,7 +416,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     final Pointer<Utf8> c = probe.toNativeUtf8();
     final Pointer<Uint64> out = calloc<Uint64>();
     try {
-      return lib.bindings.ffsrs_volume_id(c.cast<Char>(), out) == 1
+      return lib.bindings.ffsrs_volume_id.fn(c.cast<Char>(), out) == 1
           ? out.value
           : null;
     } finally {
@@ -450,7 +451,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     final Pointer<Utf8> i = inPath.toNativeUtf8();
     final Pointer<Utf8> o = outPath.toNativeUtf8();
     try {
-      final int code = lib.bindings.ffsrs_zstd_decompress_file(
+      final int code = lib.bindings.ffsrs_zstd_decompress_file.fn(
         i.cast<Char>(),
         o.cast<Char>(),
       );
@@ -465,12 +466,15 @@ class FfiFsrsEngine implements FsrsBatchEngine {
 
   /// 向内核要 ID（`ids`，native/fushi_fsrs/src/gen4_ids/derive.rs）：[items] 逐项对应结果。经 [SrsKernelIds] 调。
   List<Object?> deriveIds(String? profile, List<List<Object?>> items) =>
-      _call(<String, Object?>{
-            'op': 'ids',
-            'profile': ?profile,
-            'items': items,
-          })!
-          as List<Object?>;
+      parseContract(
+        'ffsrs ids',
+        _call(<String, Object?>{
+          'op': 'ids',
+          'profile': ?profile,
+          'items': items,
+        }),
+        (Object? r) => r! as List<Object?>,
+      );
 
   /// 复习卡文本导入（CSV / TSV / TXT）的解析（`text_import_parse`，native/fushi_fsrs/src/text_import.rs）：一次调用读完
   /// 整个文件。[delimiter] / [html] 为 null 时按文件头或猜；[limit] 只回前几条（预览），`total` 仍是全部条数。阻塞到
@@ -497,7 +501,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
   Object? _call(Map<String, Object?> request) {
     final Pointer<Char> req = _encode(request).toNativeUtf8().cast<Char>();
     try {
-      return _decodeResponse(_b.ffsrs_call(req));
+      return _decodeResponse(_b.ffsrs_call.fn(req));
     } finally {
       calloc.free(req);
     }
@@ -521,7 +525,7 @@ class FfiFsrsEngine implements FsrsBatchEngine {
     try {
       text = resp.cast<Utf8>().toDartString();
     } finally {
-      _b.ffsrs_free_string(resp);
+      _b.ffsrs_free_string.fn(resp);
     }
     final Object? body;
     try {
@@ -633,7 +637,7 @@ class NativeSrsOptimizerControl implements SrsOptimizerControl {
 
   void _checkAlive() {
     if (_disposed) {
-      throw StateError('NativeSrsOptimizerControl already disposed');
+      throw InvariantError('NativeSrsOptimizerControl already disposed');
     }
   }
 }

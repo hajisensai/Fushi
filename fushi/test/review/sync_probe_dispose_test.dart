@@ -76,6 +76,7 @@ void main() {
           final SettingsCustomItem item = _webDavItem();
           await tester.pumpWidget(
             ProviderScope(
+              overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
               child: TranslationProvider(
                 child: MaterialApp(
                   home: Scaffold(
@@ -85,7 +86,6 @@ void main() {
                               item.builder(
                                 SettingsContext(
                                   context: context,
-                                  appModel: app,
                                   ref: ref,
                                   readerSource: ReaderFushiSource.instance,
                                   refresh: () {},

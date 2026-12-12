@@ -5,9 +5,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide testWidgets;
+import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
 import 'package:fushi/src/feedback/feedback_draft_store.dart';
 import 'package:fushi/src/feedback/feedback_fix_progress.dart';
 import 'package:fushi/src/feedback/feedback_service.dart';
@@ -22,21 +24,26 @@ import 'package:fushi/src/pages/implementations/feedback/feedback_dev_page.dart'
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show ImageZoomFrame;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
-import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart'
+    show FushiSelectableText;
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/pending_file_writes.dart';
+import '../helpers/pump_real_until.dart';
+import 'feedback_draft_waits.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response.bytes(
   utf8.encode(jsonEncode(body)),
@@ -136,6 +143,10 @@ class _Server {
   /// 非空时，处理台列表这一搜索词的请求回这个状态码。
   final Map<String, int> devListFailures = <String, int>{};
 
+  /// 处理台列表每个搜索词已经回了几次（放行之后、响应交出去时 +1）：测「旧请求晚到」时
+  /// 等的是它真的答完了，而不是等一会儿。
+  final Map<String, int> devListAnswered = <String, int>{};
+
   /// 提交正文前几次回 503（测「重试同一次提交带同一个幂等键」）。
   int submitFailures = 0;
 
@@ -205,6 +216,7 @@ class _Server {
     if (path == '/v1/dev/feedback') {
       final String q = r.url.queryParameters['q'] ?? '';
       await devListGates[q]?.future;
+      devListAnswered[q] = (devListAnswered[q] ?? 0) + 1;
       final int? failure = devListFailures[q];
       if (failure != null) return _json(<String, dynamic>{}, failure);
     }
@@ -490,6 +502,13 @@ class _FakeFixEnvironment {
 
 void main() {
   late Directory root;
+
+  // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5913）。
+  void testWidgets(String description, WidgetTesterCallback body) =>
+      ft.testWidgets(description, (WidgetTester tester) async {
+        await body(tester);
+        await drainPendingFileWrites(tester, root);
+      });
   late _Server server;
 
   setUp(() {
@@ -507,14 +526,15 @@ void main() {
     isbnBackfill: (FushiDatabase _) async => 0,
   );
 
-  FeedbackService feedback(LeaderboardService b) => FeedbackService(
-    supportRoot: () async => root,
-    client: b.feedbackClient,
-    meta: () async => <String, Object?>{'platform': 'test'},
-    logText: ({required bool includeDebugLog}) => 'log',
-    logEncoder: (String s) =>
-        Uint8List.fromList(<int>[0x1f, 0x8b, ...utf8.encode(s)]),
-  );
+  _ObservedFeedbackService feedback(LeaderboardService b) =>
+      _ObservedFeedbackService(
+        supportRoot: () async => root,
+        client: b.feedbackClient,
+        meta: () async => <String, Object?>{'platform': 'test'},
+        logText: ({required bool includeDebugLog}) => 'log',
+        logEncoder: (String s) =>
+            Uint8List.fromList(<int>[0x1f, 0x8b, ...utf8.encode(s)]),
+      );
 
   Widget wrap(
     LeaderboardService b,
@@ -539,12 +559,14 @@ void main() {
 
   /// 让真实 zone 里的文件 IO 与 MockClient 走完（不能 pumpAndSettle：转圈动画不停）。
   Future<void> settleIo(WidgetTester tester, bool Function() done) async {
-    for (int i = 0; i < 300 && (i < 10 || !done()); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 10)),
-      );
-      await tester.pump(const Duration(milliseconds: 20));
-    }
+    await pumpRealUntil(
+      tester,
+      done,
+      what: 'done()',
+      realStep: const Duration(milliseconds: 10),
+      pumpStep: const Duration(milliseconds: 20),
+      minRounds: 10,
+    );
   }
 
   Future<void> seedOld() async {
@@ -747,11 +769,11 @@ void main() {
     );
     await settleIo(tester, () => sha.evaluate().isNotEmpty);
     expect(
-      tester.widget<SelectableText>(sha).data,
+      tester.widget<FushiSelectableText>(sha).data,
       t.feedback_dev_fix_commit(sha: '0123456'),
     );
     final String releases = tester
-        .widget<SelectableText>(
+        .widget<FushiSelectableText>(
           find.byKey(const ValueKey<String>('feedback-dev-fix-releases')),
         )
         .data!;
@@ -774,6 +796,11 @@ void main() {
     await settleIo(tester, () => f.unseenCount == 1);
 
     expect(f.unseenCount, 1);
+    // 未登录账户：提示登录后才能跨设备查看。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const ValueKey<String>('feedback-ticket-oldoldold0')),
       findsOneWidget,
@@ -1412,7 +1439,8 @@ void main() {
 
     // 旧请求晚到并失败：它已被搜索取代，页面应仍在等新请求。
     stale.complete();
-    await settleIo(tester, () => false);
+    // 等旧请求的失败真的答到客户端（之后只剩测试 zone 里的微任务，settleIo 的 pump 冲刷）。
+    await settleIo(tester, () => server.devListAnswered[''] == 1);
     expect(find.text(t.feedback_refresh_failed), findsNothing);
     expect(find.byType(FushiLoadingView), findsOneWidget);
     expect(
@@ -1751,6 +1779,11 @@ void main() {
       find.byKey(const ValueKey<String>('feedback-center-inbox')),
       findsOneWidget,
     );
+    // 已登录账户：不出「登录后才能跨设备查看」提示。
+    expect(
+      find.byKey(const ValueKey<String>('feedback-center-login-hint')),
+      findsNothing,
+    );
   });
 
   testWidgets('处理台详情：风险标记、不可信提示、服务端记录与自报信息分开、伪装字符剥掉', (
@@ -1944,15 +1977,16 @@ void main() {
   testWidgets('提交页：联系方式默认带上次提交用的', (WidgetTester tester) async {
     tallView(tester);
     final LeaderboardService b = board();
-    final FeedbackService f = feedback(b);
+    final _ObservedFeedbackService f = feedback(b);
     await tester.runAsync(() async {
       await FeedbackContactStore(root).write('me@example.com');
     });
     await tester.pumpWidget(wrap(b, f, const FeedbackComposePage()));
     await settleIo(tester, () => composeContact(tester).isNotEmpty);
     expect(composeContact(tester), 'me@example.com');
-    // 只有预填的联系方式不算草稿内容：不会因此落盘一份「草稿」。
-    await settleIo(tester, () => false);
+    // 只有预填的联系方式不算草稿内容：不会因此落盘一份「草稿」。防抖到点、队列走完
+    // 还没有草稿，才是真的不写。
+    await settleFeedbackDraftDebounce(tester, f);
     expect(
       File('${root.path}/feedback/draft/draft.json').existsSync(),
       isFalse,
@@ -1962,7 +1996,7 @@ void main() {
   testWidgets('提交页：有草稿时联系方式以草稿为准（哪怕草稿里是别的）', (WidgetTester tester) async {
     tallView(tester);
     final LeaderboardService b = board();
-    final FeedbackService f = feedback(b);
+    final _ObservedFeedbackService f = feedback(b);
     await tester.runAsync(() async {
       await FeedbackContactStore(root).write('me@example.com');
       await FeedbackDraftStore(root).write(
@@ -1987,14 +2021,15 @@ void main() {
           .evaluate()
           .isNotEmpty,
     );
-    await settleIo(tester, () => false);
+    // 恢复草稿之后页面还会读一次「上次用的联系方式」：等它读完，再看它有没有盖掉草稿。
+    await settleIo(tester, () => f.contactReads >= 1);
     expect(composeContact(tester), 'draft@example.com');
   });
 
   testWidgets('提交页：丢弃恢复的草稿后联系方式回到上次提交用的，而不是变空', (WidgetTester tester) async {
     tallView(tester);
     final LeaderboardService b = board();
-    final FeedbackService f = feedback(b);
+    final _ObservedFeedbackService f = feedback(b);
     await tester.runAsync(() async {
       await FeedbackContactStore(root).write('me@example.com');
       await FeedbackDraftStore(root).write(
@@ -2016,7 +2051,7 @@ void main() {
       const ValueKey<String>('feedback-draft-discard'),
     );
     await settleIo(tester, () => discard.evaluate().isNotEmpty);
-    await settleIo(tester, () => false);
+    await settleIo(tester, () => f.contactReads >= 1);
     // 草稿里联系方式是空的：恢复时以草稿为准，不预填。
     expect(composeContact(tester), '');
     await tester.ensureVisible(discard);
@@ -2028,7 +2063,7 @@ void main() {
       findsNothing,
     );
     // 预填回来的联系方式不算草稿内容：丢弃后不会又落盘一份草稿。
-    await settleIo(tester, () => false);
+    await settleFeedbackDraftDebounce(tester, f);
     expect(
       File('${root.path}/feedback/draft/draft.json').existsSync(),
       isFalse,
@@ -2080,13 +2115,18 @@ void main() {
   // `readImage`，这里在通道层打桩（同 feedback_paste_image_test）。
   group('反馈人详情：从剪贴板追加截图', () {
     late Object? clipboard;
+
+    /// 页面读了几次剪贴板：Ctrl+V 收不收是按键回调里同步决定的，收了就会去读剪贴板。
+    late int clipboardReads;
     setUp(() {
       clipboard = null;
+      clipboardReads = 0;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(FushiChannels.clipboardImage, (
             MethodCall call,
           ) async {
             if (call.method != 'readImage') return null;
+            clipboardReads++;
             return clipboard;
           });
     });
@@ -2232,7 +2272,9 @@ void main() {
       await tester.pump();
       expect(outside.hasPrimaryFocus, isTrue);
       await pressPaste();
-      await settleIo(tester, () => false);
+      // 收不收在按键回调里同步决定；收了的话读剪贴板排在微任务里，一次 pump 就冲到。
+      await tester.pump();
+      expect(clipboardReads, 0, reason: '页外输入框里的 Ctrl+V 不该去读剪贴板');
       expect(puts(), isEmpty, reason: '页外输入框里的 Ctrl+V 不该传截图');
 
       outside.unfocus();
@@ -2244,6 +2286,7 @@ void main() {
       );
       expect(puts(), hasLength(1));
       expect(puts().single.url.path, '/v1/feedback/oldoldold0/attachments/s1');
+      expect(clipboardReads, 1, reason: '只有焦点离开页外输入框后那一次读了剪贴板');
     });
   });
 
@@ -2290,6 +2333,8 @@ void main() {
         usedSlots: const <String>{'s0', 'log'},
       );
     });
+    // 屏障：新截图先落盘进待传槽位再上传（_addScreenshotsNow → _stash → 上传），PUT
+    // 被 gate 卡住时待传集合已经定了。
     await settleIo(
       tester,
       () => server.requests.any((http.Request r) => r.method == 'PUT'),
@@ -2311,9 +2356,10 @@ void main() {
     gate.complete();
     late FeedbackRetryResult r;
     await tester.runAsync(() async => r = await adding);
-    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
     expect(r.uploaded, 1);
     expect(r.remaining, 0);
+    await settleIo(tester, () => !f.attachInFlight('oldoldold0'));
+    expect(f.attachInFlight('oldoldold0'), isFalse);
     expect(f.pendingSlots('oldoldold0'), isEmpty);
     await tester.pump();
     expect(
@@ -2358,4 +2404,27 @@ Future<String?> _captureClipboard(
     );
   }
   return text;
+}
+
+/// 记下 [lastContact] 读完了几次。提交页的「预填上次用的联系方式」是打开时起的真异步，
+/// 页面不留完成信号；断言「预填没有盖掉草稿」之前要等它真的读完，而不是等一会儿。
+class _ObservedFeedbackService extends FeedbackService {
+  _ObservedFeedbackService({
+    required super.supportRoot,
+    required super.client,
+    super.meta,
+    super.logText,
+    super.logEncoder,
+  });
+
+  int contactReads = 0;
+
+  @override
+  Future<String> lastContact() async {
+    try {
+      return await super.lastContact();
+    } finally {
+      contactReads++;
+    }
+  }
 }

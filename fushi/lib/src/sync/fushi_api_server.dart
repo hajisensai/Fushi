@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
+    show LookupWordAudioEntries;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:shelf/shelf.dart' as shelf;
@@ -168,7 +170,7 @@ class FushiApiServer {
     FushiRemoteMiningService? miningService,
     FushiRemoteHistoryService? historyService,
     RemoteThemeColorsProvider? themeColorsProvider,
-    List<String> Function()? audioSourcesProvider,
+    LookupWordAudioEntries Function()? audioSourcesProvider,
     bool Function()? autoReadOnLookupProvider,
     bool Function()? dictionaryUnifiedStyleProvider,
     String? Function()? extensionBuildProvider,
@@ -235,7 +237,7 @@ class FushiApiServer {
   // 扩展显式要求的明暗（请求体 `colorScheme`），null = 跟随 app 当前明暗。
   final RemoteThemeColorsProvider? _themeColorsProvider;
   // 单词音频：当前 app 已启用的音频源供给器，随查词响应下发给扩展弹窗。
-  final List<String> Function()? _audioSourcesProvider;
+  final LookupWordAudioEntries Function()? _audioSourcesProvider;
 
   /// 查词后自动朗读偏好（`autoReadOnLookup`）：随查词响应下发给浏览器扩展，让扩展弹窗
   /// 与 app 内/app 外三个表面用同一个开关自动发音。
@@ -949,7 +951,11 @@ class FushiApiServer {
           history: _history,
           popupTiming: popupTiming,
           themeColorsProvider: services.themeColorsProvider,
-          audioSourcesProvider: services.audioSourcesProvider,
+          audioSourcesProvider: switch (services.audioSourcesProvider) {
+            final LookupWordAudioEntries Function() entries =>
+              () => entries().entries,
+            null => null,
+          },
           autoReadOnLookupProvider: services.autoReadOnLookupProvider,
           dictionaryUnifiedStyleProvider:
               services.dictionaryUnifiedStyleProvider,

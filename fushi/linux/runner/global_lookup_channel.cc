@@ -15,12 +15,13 @@
 #include "../lookup_card/line_pipe.h"
 #ifdef FUSHI_WAYLAND_SELECTION
 #include "wayland_selection.h"
+#include "fushi_channel_names.h"
 #endif
 
 namespace {
 
-constexpr char kGlobalLookupChannel[] = "app.fushi.reader/global_lookup";
-constexpr char kSelectionChannel[] = "app.fushi.reader/foreground_selection";
+constexpr const char* kGlobalLookupChannel = fushi_channels::kGlobalLookup;
+constexpr const char* kSelectionChannel = fushi_channels::kForegroundSelection;
 constexpr char kHelperName[] = "fushi_lookup_card";
 
 // Calls answered here while no helper runs: nothing can be showing, so there

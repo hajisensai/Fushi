@@ -3,11 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi/src/media/manga/ocr/google_lens_ocr_service.dart';
-import 'package:fushi/src/media/manga/ocr/google_lens_protocol.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_cache_recovery.dart';
-import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_cache_store.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:path/path.dart' as p;
 
@@ -35,10 +34,10 @@ void main() {
     'recovers partial local and Lens pages without replacing formal OCR',
     () async {
       final MangaOcrFilePageCache local = _localCache(temporary, pages);
-      await local.write('manga_ocr', _localResult(pageIndex: 0, text: '本地'));
+      await local.write(0, _localResult(pageIndex: 0, text: '本地'));
 
-      final GoogleLensPageCache lens = _lensCache(temporary);
-      await lens.write(1, pages[1], _page(pages[1].relativeUrl, 'Lens'));
+      final MangaOcrImagePageCache lens = _lensCache(temporary);
+      await lens.write(1, _page(pages[1].relativeUrl, 'Lens'));
 
       final MokuroPayload formal = MokuroPayload(
         images: <MokuroImage>[
@@ -64,12 +63,12 @@ void main() {
   test(
     'uses newest valid engine cache and ignores stale fingerprints',
     () async {
-      final GoogleLensPageCache lens = _lensCache(temporary);
-      await lens.write(0, pages[0], _page(pages[0].relativeUrl, '旧 Lens'));
+      final MangaOcrImagePageCache lens = _lensCache(temporary);
+      await lens.write(0, _page(pages[0].relativeUrl, '旧 Lens'));
       await Future<void>.delayed(const Duration(milliseconds: 20));
       final MangaOcrFilePageCache local = _localCache(temporary, pages);
-      await local.write('manga_ocr', _localResult(pageIndex: 0, text: '新本地'));
-      await local.write('manga_ocr', _localResult(pageIndex: 1, text: '即将失效'));
+      await local.write(0, _localResult(pageIndex: 0, text: '新本地'));
+      await local.write(1, _localResult(pageIndex: 1, text: '即将失效'));
       await pages[1].file.writeAsBytes(<int>[9, 9, 9], flush: true);
 
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -90,6 +89,34 @@ void main() {
     },
   );
 
+  // 本地服务报不出签名时，本地逐页缓存不参与恢复：不再按默认模型猜一个签名
+  // （猜出的签名漏了读法开关 / 自定义模型，会把别的模型的结果冒充当前模型的）。
+  // 按语言定签名的引擎照常恢复。
+  test(
+    'without a local engine signature only language caches recover',
+    () async {
+      final MangaOcrFilePageCache local = _localCache(temporary, pages);
+      await local.write(0, _localResult(pageIndex: 0, text: '本地'));
+      final MangaOcrImagePageCache lens = _lensCache(temporary);
+      await lens.write(1, _page(pages[1].relativeUrl, 'Lens'));
+
+      final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
+        managedDirectory: temporary.path,
+        mangaJsonPath: _mangaJson(temporary),
+        basePayload: MokuroPayload(
+          images: <MokuroImage>[
+            for (final MangaOcrPageFile page in pages)
+              _page(page.relativeUrl, ''),
+          ],
+        ),
+      );
+
+      expect(recovery.recoveredPageIndices, <int>[1]);
+      expect(recovery.payload.images[0].blocks, isEmpty);
+      expect(recovery.payload.images[1].blocks.single.lines, <String>['Lens']);
+    },
+  );
+
   // BUG-1173：本地缓存目录名带模型内容指纹。换模型后签名变，旧模型产出的页缓存
   // 不得再被恢复回来冒充当前模型的结果。
   test(
@@ -101,7 +128,7 @@ void main() {
         pages,
         signature: oldSignature,
       );
-      await stale.write('manga_ocr', _localResult(pageIndex: 0, text: '旧模型'));
+      await stale.write(0, _localResult(pageIndex: 0, text: '旧模型'));
 
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
         managedDirectory: temporary.path,
@@ -138,11 +165,11 @@ void main() {
   // BUG-4827：系统 OCR 与 Lens 同格式同根写逐页缓存，被杀进程 / 取消后重开书
   // 只能靠这份缓存读回已识别的页。
   test('recovers pages cached by a system OCR run', () async {
-    final GoogleLensPageCache system = _pageJsonCache(
+    final MangaOcrImagePageCache system = _pageJsonCache(
       temporary,
-      systemOcrEngineSignature('ja'),
+      MangaOcrEngineId.systemOcr.languageSignature('ja'),
     );
-    await system.write(1, pages[1], _page(pages[1].relativeUrl, 'システム'));
+    await system.write(1, _page(pages[1].relativeUrl, 'システム'));
 
     final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
       managedDirectory: temporary.path,
@@ -169,7 +196,7 @@ void main() {
       await _pageJsonCache(
         temporary,
         retired,
-      ).write(0, pages[0], _page(pages[0].relativeUrl, '旧版'));
+      ).write(0, _page(pages[0].relativeUrl, '旧版'));
     }
 
     final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -187,25 +214,35 @@ void main() {
     expect(recovery.recoveredPageIndices, isEmpty);
   });
 
-  test('page-json cache prefix table covers every engine that writes one', () {
+  test('cache directories are claimed from the engine registry', () {
+    // 重开书恢复按引擎登记源认领目录，不再手维护前缀表（BUG-4827）：每个按语言定
+    // 签名的逐页引擎都被认领，本地模型只认当前签名（由调用方精确比对）。
+    for (final MangaOcrEngineId engine in MangaOcrEngineId.values) {
+      if (engine.signatureScope != MangaOcrSignatureScope.language) continue;
+      expect(
+        MangaOcrEngineId.ownerOfLanguageCacheDirectory(
+          engine.languageSignature('zh'),
+        ),
+        engine,
+      );
+    }
     expect(
-      isMangaOcrPageJsonCacheDirectory(googleLensEngineSignature('en')),
-      isTrue,
+      MangaOcrEngineId.ownerOfLanguageCacheDirectory(
+        kLocalMangaOcrEngineSignature,
+      ),
+      isNull,
+      reason: '本地模型是另一种缓存格式、只认当前已安装模型的签名',
     );
     expect(
-      isMangaOcrPageJsonCacheDirectory(systemOcrEngineSignature('zh')),
-      isTrue,
-    );
-    expect(
-      isMangaOcrPageJsonCacheDirectory(kLocalMangaOcrEngineSignature),
-      isFalse,
-      reason: '本地模型是另一种缓存格式，走 MangaOcrFilePageCache',
+      MangaOcrEngineId.ownerOfLanguageCacheDirectory('system_ocr_v1_ja'),
+      isNull,
+      reason: '换签名作废的旧版本目录不被认领',
     );
   });
 
   test('recovers pages cached by a non-Japanese Lens run', () async {
-    final GoogleLensPageCache lens = _lensCache(temporary, language: 'en');
-    await lens.write(0, pages[0], _page(pages[0].relativeUrl, 'Hello world'));
+    final MangaOcrImagePageCache lens = _lensCache(temporary, language: 'en');
+    await lens.write(0, _page(pages[0].relativeUrl, 'Hello world'));
 
     final MokuroPayload formal = MokuroPayload(
       images: <MokuroImage>[
@@ -262,11 +299,13 @@ void main() {
       );
 
       test('older cache from another engine is not recovered', () async {
-        final String system = systemOcrEngineSignature('ja');
+        final String system = MangaOcrEngineId.systemOcr.languageSignature(
+          'ja',
+        );
         await _pageJsonCache(
           temporary,
           system,
-        ).write(0, pages[0], _page(pages[0].relativeUrl, '過期システム'));
+        ).write(0, _page(pages[0].relativeUrl, '過期システム'));
         await touch(system, 0, formalAt.subtract(const Duration(hours: 1)));
 
         final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -274,7 +313,7 @@ void main() {
           mangaJsonPath: _mangaJson(temporary),
           basePayload: formalPayload(
             'google_lens',
-            googleLensEngineSignature('ja'),
+            MangaOcrEngineId.googleLens.languageSignature('ja'),
             at: formalAt,
           ),
           localEngineSignature: kLocalMangaOcrEngineSignature,
@@ -287,11 +326,13 @@ void main() {
       test(
         'same-engine cache is recovered even if older than the volume',
         () async {
-          final String lens = googleLensEngineSignature('ja');
+          final String lens = MangaOcrEngineId.googleLens.languageSignature(
+            'ja',
+          );
           await _pageJsonCache(
             temporary,
             lens,
-          ).write(0, pages[0], _page(pages[0].relativeUrl, '同引擎'));
+          ).write(0, _page(pages[0].relativeUrl, '同引擎'));
           await touch(lens, 0, formalAt.subtract(const Duration(hours: 1)));
 
           final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -309,18 +350,20 @@ void main() {
       );
 
       test('another engine run after the volume is recovered', () async {
-        final String system = systemOcrEngineSignature('ja');
+        final String system = MangaOcrEngineId.systemOcr.languageSignature(
+          'ja',
+        );
         await _pageJsonCache(
           temporary,
           system,
-        ).write(1, pages[1], _page(pages[1].relativeUrl, '後発システム'));
+        ).write(1, _page(pages[1].relativeUrl, '後発システム'));
         await touch(system, 1, formalAt.add(const Duration(hours: 1)));
         // 本地模型缓存也走同一判据：比整卷早的不收。
         final MangaOcrFilePageCache local = _localCache(temporary, pages);
-        await local.write('manga_ocr', _localResult(pageIndex: 2, text: '旧本地'));
+        await local.write(2, _localResult(pageIndex: 2, text: '旧本地'));
         await File(
           p.join(
-            local.cacheDir.path,
+            local.directory.path,
             ocrPageCacheFileName(pages[2].relativeUrl),
           ),
         ).setLastModified(formalAt.subtract(const Duration(hours: 1)));
@@ -330,7 +373,7 @@ void main() {
           mangaJsonPath: _mangaJson(temporary),
           basePayload: formalPayload(
             'google_lens',
-            googleLensEngineSignature('ja'),
+            MangaOcrEngineId.googleLens.languageSignature('ja'),
             at: formalAt,
           ),
           localEngineSignature: kLocalMangaOcrEngineSignature,
@@ -346,10 +389,15 @@ void main() {
       test(
         'legacy volume without completedAt falls back to manga.json mtime',
         () async {
-          final String system = systemOcrEngineSignature('ja');
-          final GoogleLensPageCache cache = _pageJsonCache(temporary, system);
-          await cache.write(0, pages[0], _page(pages[0].relativeUrl, '過期'));
-          await cache.write(1, pages[1], _page(pages[1].relativeUrl, '後発'));
+          final String system = MangaOcrEngineId.systemOcr.languageSignature(
+            'ja',
+          );
+          final MangaOcrImagePageCache cache = _pageJsonCache(
+            temporary,
+            system,
+          );
+          await cache.write(0, _page(pages[0].relativeUrl, '過期'));
+          await cache.write(1, _page(pages[1].relativeUrl, '後発'));
           await touch(system, 0, formalAt.subtract(const Duration(hours: 1)));
           await touch(system, 1, formalAt.add(const Duration(hours: 1)));
           final File mangaJson = File(_mangaJson(temporary));
@@ -361,7 +409,7 @@ void main() {
             mangaJsonPath: mangaJson.path,
             basePayload: formalPayload(
               'google_lens',
-              googleLensEngineSignature('ja'),
+              MangaOcrEngineId.googleLens.languageSignature('ja'),
             ),
             localEngineSignature: kLocalMangaOcrEngineSignature,
           );
@@ -410,16 +458,18 @@ MangaOcrFilePageCache _localCache(
       signature,
     ),
   ),
-  pageNames: <String>[for (final page in pages) page.relativeUrl],
-  pageFiles: <File>[for (final page in pages) page.file],
+  pages: pages,
 );
 
-GoogleLensPageCache _lensCache(Directory root, {String language = 'ja'}) =>
-    _pageJsonCache(root, googleLensEngineSignature(language));
+MangaOcrImagePageCache _lensCache(Directory root, {String language = 'ja'}) =>
+    _pageJsonCache(
+      root,
+      MangaOcrEngineId.googleLens.languageSignature(language),
+    );
 
-GoogleLensPageCache _pageJsonCache(Directory root, String signature) =>
-    GoogleLensPageCache(
-      Directory(
+MangaOcrImagePageCache _pageJsonCache(Directory root, String signature) =>
+    MangaOcrImagePageCache(
+      directory: Directory(
         p.join(
           root.path,
           kMangaOcrOutDirName,
@@ -427,6 +477,7 @@ GoogleLensPageCache _pageJsonCache(Directory root, String signature) =>
           signature,
         ),
       ),
+      pages: enumerateMangaPages(root),
     );
 
 OcrPageResult _localResult({required int pageIndex, required String text}) =>

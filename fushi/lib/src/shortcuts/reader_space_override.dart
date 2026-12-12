@@ -44,7 +44,7 @@ ShortcutAction? resolveReaderSpaceOverride({
 /// 与 RTL 自动判定正交叠加，不影响手柄映射、字母快捷键或滑动手势。
 ///
 /// TODO-992：本覆写只为「翻页绑定」做阅读方向校正，**必须尊重用户改键**。调用方传入
-/// 该裸键当前在阅读器 co-active 组（reader + audiobook scope）解析出的 [boundAction]：
+/// 该裸键当前在阅读器 界面（reader + audiobook scope）解析出的 [boundAction]：
 /// - 仍是翻页动作（[ShortcutAction.readerPageForward]/[ShortcutAction.readerPageBackward]）
 ///   → 按阅读方向重定向，保持 BUG-098/099/TODO-120 既有行为。
 /// - 被用户改绑成别的动作（如有声书上/下句）或显式解绑（null）→ 返回 null 让出，

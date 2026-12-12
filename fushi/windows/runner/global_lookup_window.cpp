@@ -934,7 +934,7 @@ void GlobalLookupWindow::HandleGlobalWheel(POINT screen_pt,
   // 所以把修饰键当**数据**显式送进 web 层，由已有的 JS 监听按用户绑定自行判定：
   //   Ctrl → _globalLookupZoomWheelJs → callHandler('popupZoomFontStep')
   //          → jsMessage → Dart maybeHandleOverlayZoomFontStep（PR#462 原链路整条复用）
-  //   Alt  → popup.js popupEntryWheelAction（绑定真值 __fushiEntryWheelBindings 在 JS，
+  //   Alt  → popup.js popupWheelAction（绑定真值 __fushiPopupWheelBindings 在 JS，
   //          用户可改键位，C++ 不得复制这份语义 —— 这里只做传输，不做策略）
   // 裸滚轮 / 仅 Shift 不绕道：那条原生路本来就是对的，绕道反而丢掉浏览器自己的
   // 平滑滚动与 Shift→deltaX 横滚转换。
@@ -978,7 +978,7 @@ void GlobalLookupWindow::ForwardGlobalWheelToHost(
   const double local_y = static_cast<double>(screen_pt.y - rc.top) / dpr;
   // Win32 delta 与 DOM delta **方向相反**：WM_MOUSEWHEEL 正值 = 向前/向上滚，
   // 而 DOM 的 WheelEvent.deltaY 向上滚是负值。在这里一次转成 DOM 约定，
-  // 让 JS 侧（popupEntryWheelAction 的 deltaY 符号、缩放的 deltaY<0 = 放大）
+  // 让 JS 侧（popupWheelAction 的 deltaY 符号、缩放的 deltaY<0 = 放大）
   // 与真滚轮完全同构，JS 不需要知道自己收的是合成事件。
   const double dom_delta_y = -static_cast<double>(wheel.delta);
   std::wstring script =

@@ -79,7 +79,7 @@ void main() {
     await importAnkiPackage(
       store: s,
       bytes: benchApkg(300),
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
       options: kFullOptions,
       zstdDecompress: (Uint8List b) => null,
       // 每导入 50 条笔记（攒批中途、本批还没落库）写一条本机记录。resolveConflict 不先读库，

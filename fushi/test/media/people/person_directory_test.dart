@@ -92,8 +92,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'Ever17',
-        exePath: 'C:/g/ever17.exe',
-        workdir: 'C:/g',
+        exePath: rootRegistry.toStored('C:/g/ever17.exe'),
+        workdir: rootRegistry.toStored('C:/g'),
         addedAt: 1,
       ),
     );
@@ -144,7 +144,7 @@ void main() {
         .insert(
           MusicTracksCompanion.insert(
             trackUid: 't1',
-            path: 'C:/m/t1.flac',
+            path: rootRegistry.toStored('C:/m/t1.flac'),
             title: 'Character Song',
             fileMtimeAt: 1,
             fileSize: 1,

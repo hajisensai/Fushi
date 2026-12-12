@@ -9,6 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// The custom-font count / packing must reflect the fonts the USER manages
 /// (catalog entries whose file lives under custom_fonts/), not every file in
@@ -26,6 +27,7 @@ void main() {
     dst = await Directory.systemTemp.createTemp('bk_fv_dst_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     for (final Directory d in <Directory>[src, dst]) {
       try {
         if (d.existsSync()) await cleanupTempDir(d);
@@ -72,6 +74,7 @@ void main() {
         final String dbDir = p.join(src.path, 'db');
         final String fonts = p.join(src.path, 'custom_fonts');
         Directory(dbDir).createSync(recursive: true);
+        registerTestStorageRoots(documents: src.path, support: dbDir);
 
         // Two managed fonts + three garbage files the tree accumulated: a failed
         // download temp file and two replaced-but-unreferenced old files.
@@ -107,7 +110,6 @@ void main() {
           db: db,
           dbDirectory: dbDir,
           appVersion: '1.0.0',
-          fontsRootDirectory: fonts,
         );
 
         // The five files on disk must NOT inflate the count: only the two
@@ -144,6 +146,7 @@ void main() {
       final String dbDir = p.join(src.path, 'db');
       final String fonts = p.join(src.path, 'custom_fonts');
       Directory(dbDir).createSync(recursive: true);
+      registerTestStorageRoots(documents: src.path, support: dbDir);
       await writeFile(p.join(fonts, 'Legacy.ttf'), 'FONT');
       await writeFile(p.join(fonts, '_tmp_999'), 'ORPHAN');
 
@@ -164,7 +167,6 @@ void main() {
         db: db,
         dbDirectory: dbDir,
         appVersion: '1.0.0',
-        fontsRootDirectory: fonts,
       );
       final BackupContentSummary summary = await service.summarizeLiveContent();
       await db.close();
@@ -177,6 +179,7 @@ void main() {
         final String dbDir = p.join(src.path, 'db');
         final String fonts = p.join(src.path, 'custom_fonts');
         Directory(dbDir).createSync(recursive: true);
+        registerTestStorageRoots(documents: src.path, support: dbDir);
         await writeFile(p.join(fonts, '_tmp_1'), 'ORPHAN');
         await writeFile(p.join(fonts, 'strays.ttf'), 'ORPHAN');
 
@@ -187,7 +190,6 @@ void main() {
           db: db,
           dbDirectory: dbDir,
           appVersion: '1.0.0',
-          fontsRootDirectory: fonts,
         );
         final BackupContentSummary summary = await service
             .summarizeLiveContent();
@@ -216,7 +218,7 @@ void main() {
           VideoBooksCompanion.insert(
             bookUid: 'video/$k',
             title: 'Video $k',
-            videoPath: p.join(videos, '$k.mp4'),
+            videoPath: rootRegistry.toStored(p.join(videos, '$k.mp4')),
           ),
         );
       }

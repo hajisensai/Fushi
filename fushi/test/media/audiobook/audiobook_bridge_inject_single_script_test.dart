@@ -41,7 +41,6 @@ void main() {
         'window.__fushiResetPrevHighlight = function',
         'window.__fushiApplySentenceAudioCues = function',
         'window.__fushiHighlightSentenceAudioCueById = function',
-        'window.__sentenceAudioRequestNav = async function',
         'window.__fushiAnnotate = function',
       ]) {
         expect(script.contains(name), isTrue, reason: '缺 $name');

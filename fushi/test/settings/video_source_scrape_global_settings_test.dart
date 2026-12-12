@@ -132,9 +132,12 @@ void main() {
       );
       expect(
         actionsSource,
-        contains(
-          'await settingsContext.appModel.'
-          'reloadVideoDownloadPipelineRuntime();',
+        // 下载流水线随 F7 第二轮归 DownloadCenterHost（#4915）。
+        matches(
+          RegExp(
+            r'await settingsContext\.appModel\.downloadCenter\s*'
+            r'\.reloadVideoDownloadPipelineRuntime\(\);',
+          ),
         ),
       );
     },

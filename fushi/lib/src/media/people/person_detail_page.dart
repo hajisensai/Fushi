@@ -28,7 +28,6 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -170,7 +169,6 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final NavigatorState? navigator = Navigator.maybeOf(context);
     return FutureBuilder<PersonPageData?>(
@@ -186,29 +184,25 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
           // 面板）；墨水屏照旧下面的浮动顶栏。
           masthead: true,
           title: title,
-          header: apple
-              ? null
-              : Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.gap,
+          materialHeader: Padding(
+            padding: EdgeInsets.fromLTRB(
+              tokens.spacing.page,
+              tokens.spacing.gap,
+              tokens.spacing.page,
+              tokens.spacing.gap,
+            ),
+            child: FushiFloatingTopBar(
+              title: title,
+              leading: <FushiToolbarItem>[
+                if (navigator != null && navigator.canPop())
+                  FushiToolbarItem(
+                    icon: FushiIcons.back,
+                    label: MaterialLocalizations.of(context).backButtonTooltip,
+                    onPressed: () => unawaited(navigator.maybePop()),
                   ),
-                  child: FushiFloatingTopBar(
-                    title: title,
-                    leading: <FushiToolbarItem>[
-                      if (navigator != null && navigator.canPop())
-                        FushiToolbarItem(
-                          icon: FushiIcons.back,
-                          label: MaterialLocalizations.of(
-                            context,
-                          ).backButtonTooltip,
-                          onPressed: () => unawaited(navigator.maybePop()),
-                        ),
-                    ],
-                  ),
-                ),
+              ],
+            ),
+          ),
           // 加载骨架 → 正文交叉淡入（时长走动效令牌，墨水屏 / 减弱动效归零）。
           body: AnimatedSwitcher(
             duration: fushiMotionDuration(context, FushiMotion.medium),

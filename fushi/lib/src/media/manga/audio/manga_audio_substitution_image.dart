@@ -2,7 +2,6 @@
 /// Flutter 负责系统字体排字；整页一次交 Rust 解码、合成与 JPEG 编码。
 library;
 
-import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -12,6 +11,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 该页是否需要重绘。跨 OCR 行的词与朗读端一样，拼接后只替换一次。
 bool mangaPageHasSubstitutions(
@@ -30,7 +30,7 @@ Future<Uint8List?> prepareMangaSubstitutionImage({
   required List<CastTextSubstitution> substitutions,
   int quality = 85,
 }) async {
-  final ({int width, int height})? size = await Isolate.run(() {
+  final ({int width, int height})? size = await runIsolateWithRoots(() {
     final ({int width, int height, FfcImageFormat format})? info =
         FushiComputeImage.instance.probe(bytes);
     if (info == null) return null;
@@ -48,7 +48,7 @@ Future<Uint8List?> prepareMangaSubstitutionImage({
     substitutions: substitutions,
   );
   if (overlay == null) return null;
-  return Isolate.run(
+  return runIsolateWithRoots(
     () => FushiComputeImage.instance.compositeRgbaJpeg(
       bytes,
       overlay,

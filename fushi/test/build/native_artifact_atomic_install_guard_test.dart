@@ -1,3 +1,5 @@
+// tests-for-changes: native/*
+// tests-for-changes: native/*/*
 import 'dart:io';
 
 import 'package:path/path.dart' as p;

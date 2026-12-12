@@ -39,15 +39,12 @@ import 'package:fushi/src/sync/video_remote_targets.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/settings/glass_settings_renderer.dart'
-    show GlassSettingsRenderer;
 import 'package:fushi/src/settings/settings_destination.dart'
     show SettingsSectionPresentation;
 import 'package:fushi/src/settings/settings_section_container.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -62,6 +59,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 // 历史上 aiFailureText 住在这里，五处调用方按 `show aiFailureText` 从本文件引；
 // 搬到 lib/src/ai/ 后保留这条再导出，不逐个改调用方。
 export 'package:fushi/src/ai/ai_failure_text.dart' show aiFailureText;
@@ -253,7 +251,6 @@ class _AiProviderSettingsSectionState
   Widget build(BuildContext context) {
     final AppModel appModel = ref.watch(appProvider);
     _appModel = appModel;
-    if (!appModel.isPreferencesReady) return const SizedBox.shrink();
     if (!identical(_listenedPrefs, appModel.prefsRepo)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);
       _listenedPrefs = appModel.prefsRepo..addListener(_onPrefsChanged);
@@ -354,7 +351,6 @@ class _AiProviderSettingsSectionState
     // 状态标只有一个判据：[AiProviderConfig.isUsable]。
     final bool ready = draft.toConfig()?.isUsable ?? false;
     final String model = draft.model.trim();
-    final bool glass = isGlassDesign(context);
     return AdaptiveSettingsRow(
       key: ValueKey<String>('ai-provider-${draft.id}'),
       icon: _presetIcon(draft),
@@ -382,14 +378,7 @@ class _AiProviderSettingsSectionState
             ),
           ),
           const SizedBox(width: 6),
-          if (glass)
-            const FushiAppleChevron()
-          else
-            FushiIcon(
-              FushiIcons.chevronRight,
-              size: 20,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+          const FushiRowChevron(),
         ],
       ),
     );
@@ -437,9 +426,7 @@ class _AiProviderSettingsSectionState
     if (index < 0) return const SizedBox.shrink();
     final _AiProviderDraft draft = _drafts[index];
     final FushiDesignTokens tokens = FushiDesignTokens.of(pageContext);
-    final double inset = isGlassDesign(pageContext)
-        ? GlassSettingsRenderer.detailHorizontalInset(pageContext)
-        : tokens.spacing.page;
+    final double inset = settingsDetailHorizontalInset(pageContext);
     // 设置子页统一壳（settings kit）：浮动页头 + 分组跳转条（编辑表单的
     // 连接 / 请求方式 / 自检等分组 ≥ 2 时自动出现）。
     return SettingsKitScaffold(
@@ -482,15 +469,12 @@ class _AiProviderSettingsSectionState
     final double rowInset = FushiDesignTokens.of(
       pageContext,
     ).spacing.rowHorizontal;
-    // Apple：直接是输入框的行交给分组排成表单行（[FushiAppleFormRowScope]），
-    // 不再自带内边距；其余（带开关 / 删除钮的组合行）照旧按行内边距排。
-    final bool glass = isGlassDesign(pageContext);
-    Widget field(Widget child) => glass && child is FushiAppleFormRowField
-        ? child
-        : Padding(
-            padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
-            child: child,
-          );
+    // 输入框行交给分组排成表单行，其余（带开关 / 删除钮的组合行）按行内边距排
+    // （[SettingsGroupField.row]）。
+    Widget field(Widget child) => SettingsGroupField.row(
+      child,
+      padding: EdgeInsets.fromLTRB(rowInset, 12, rowInset, 10),
+    );
 
     return Column(
       key: ValueKey<String>('ai-provider-${draft.id}-editor'),
@@ -678,7 +662,7 @@ class _AiProviderSettingsSectionState
                 subtitle: protocolLocked ? t.ai_provider_protocol_locked : null,
                 trailing: protocolLocked
                     ? Text(
-                        _protocolLabel(draft.protocol),
+                        draft.protocol.displayName,
                         style: Theme.of(pageContext).textTheme.bodyMedium
                             ?.copyWith(
                               color: fushiNeutralSecondaryForeground(
@@ -691,7 +675,7 @@ class _AiProviderSettingsSectionState
                         labels: <String>[
                           for (final AiWireProtocol protocol
                               in AiWireProtocol.values)
-                            _protocolLabel(protocol),
+                            protocol.displayName,
                         ],
                         selectedIndex: draft.protocol.index,
                         onChanged: (int value) => _update(
@@ -1396,10 +1380,6 @@ class _AiProviderSettingsSectionState
         _models[draftId] ?? const <AiUpstreamModel>[];
     // 拉失败或一条都没有：原因已经在探测结果那行文案里，不再弹一个空菜单。
     if (fetched.isEmpty || !anchor.mounted) return;
-    final RenderBox? button = anchor.findRenderObject() as RenderBox?;
-    final RenderBox? overlay =
-        Navigator.of(anchor).overlay?.context.findRenderObject() as RenderBox?;
-    if (button == null || overlay == null) return;
     at = _drafts.indexWhere((_AiProviderDraft d) => d.id == draftId);
     if (at < 0) return;
     final String current = _drafts[at].model;
@@ -1409,16 +1389,7 @@ class _AiProviderSettingsSectionState
     }
     final AiUpstreamModel? picked = await showFushiMenu<AiUpstreamModel>(
       context: anchor,
-      position: RelativeRect.fromRect(
-        Rect.fromPoints(
-          button.localToGlobal(Offset.zero, ancestor: overlay),
-          button.localToGlobal(
-            button.size.bottomRight(Offset.zero),
-            ancestor: overlay,
-          ),
-        ),
-        Offset.zero & overlay.size,
-      ),
+      positionBuilder: fushiMenuAnchorPosition(anchor),
       // 按钮只有一个图标宽，菜单不跟着缩成一条——模型名普遍很长（OpenRouter 的
       // 还带组织前缀）。
       constraints: const BoxConstraints(minWidth: 240),
@@ -1927,13 +1898,6 @@ class _AiProviderSettingsSectionState
     AiFeature.agent => t.ai_feature_agent_summary,
   };
 
-  /// 协议名是 wire 事实（各家 API 文档里的原名），不翻译。
-  String _protocolLabel(AiWireProtocol protocol) => switch (protocol) {
-    AiWireProtocol.openAiCompatible => 'OpenAI Compatible',
-    AiWireProtocol.anthropicMessages => 'Anthropic Messages',
-    AiWireProtocol.geminiGenerateContent => 'Gemini generateContent',
-  };
-
   /// 非 none 的档位显示的就是**发到 wire 上的那个值**（`reasoning_effort`），
   /// 翻译它反而会让用户对不上厂商文档。
   String _reasoningLabel(AiReasoningEffort effort) =>
@@ -2237,12 +2201,61 @@ const double _kAiChoiceMd3MaxWidth =
 
 /// [_AiChoiceButton] 在当前设计系统下的最大宽度：给 [AdaptiveSettingsRow.trailingWidth]，
 /// 让行的堆叠判据跟着按钮走（改 [_kAiChoiceLabelMaxWidth] 判据自动跟上）。
-double _aiChoiceMaxWidth(BuildContext context) => isGlassDesign(context)
-    ? GlassSettingsPopUpButton.maxFaceWidth(
+double _aiChoiceMaxWidth(BuildContext context) =>
+    _AiChoiceSkin.of(context).maxWidth(context);
+
+/// [_AiChoiceButton] 的两套实现（样式契约）：按钮外观与它的最大宽度出自同一套，
+/// 行的堆叠判据（[_aiChoiceMaxWidth]）不会与画出来的按钮对不上。
+sealed class _AiChoiceSkin implements FushiSkinStyle {
+  const _AiChoiceSkin();
+
+  static _AiChoiceSkin of(BuildContext context) =>
+      fushiStyleBySkin<_AiChoiceSkin>(
+        context,
+        material: () => const _AiChoiceMaterialSkin(),
+        apple: () => const _AiChoiceAppleSkin(),
+      );
+
+  /// 按钮的最大宽度。
+  double maxWidth(BuildContext context);
+
+  /// 按钮本体。
+  Widget button(BuildContext context, _AiChoiceButtonState state);
+}
+
+/// MD3：无底文字按钮 + `arrow_drop_down`，最大宽 [_kAiChoiceMd3MaxWidth]。
+final class _AiChoiceMaterialSkin extends _AiChoiceSkin {
+  const _AiChoiceMaterialSkin();
+
+  @override
+  double maxWidth(BuildContext context) => _kAiChoiceMd3MaxWidth;
+
+  @override
+  Widget button(BuildContext context, _AiChoiceButtonState state) =>
+      state._buildMaterial(context);
+}
+
+/// Apple：共享的 [GlassSettingsPopUpButton]，最大宽是它的最大面宽。
+final class _AiChoiceAppleSkin extends _AiChoiceSkin {
+  const _AiChoiceAppleSkin();
+
+  @override
+  double maxWidth(BuildContext context) =>
+      GlassSettingsPopUpButton.maxFaceWidth(
         context,
         maxLabelWidth: _kAiChoiceLabelMaxWidth,
-      )
-    : _kAiChoiceMd3MaxWidth;
+      );
+
+  @override
+  Widget button(BuildContext context, _AiChoiceButtonState state) =>
+      GlassSettingsPopUpButton(
+        semanticLabel: state.widget.semanticLabel,
+        labels: state.widget.labels,
+        selectedIndex: state.widget.selectedIndex,
+        onChanged: state.widget.onChanged,
+        maxLabelWidth: _kAiChoiceLabelMaxWidth,
+      );
+}
 
 /// 设置行尾的单选弹出按钮：当前值 + 下拉箭头，点开菜单（当前项打勾）。
 ///
@@ -2277,19 +2290,13 @@ class _AiChoiceButtonState extends State<_AiChoiceButton> {
     if (_open || widget.labels.isEmpty) return;
     final BuildContext? anchor = _anchorKey.currentContext;
     if (anchor == null) return;
-    final RenderBox box = anchor.findRenderObject()! as RenderBox;
-    final RenderBox overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final Offset topLeft = box.localToGlobal(
-      Offset(0, box.size.height),
-      ancestor: overlay,
-    );
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      position: RelativeRect.fromRect(
-        topLeft & Size(box.size.width, 0),
-        Offset.zero & overlay.size,
+      // 锚在按钮底边（与改造前同位），换算交给菜单路由的 Overlay。
+      positionBuilder: fushiMenuAnchorPosition(
+        anchor,
+        rect: (Size size) => Rect.fromLTWH(0, size.height, size.width, 0),
       ),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.semanticLabel,
@@ -2314,16 +2321,10 @@ class _AiChoiceButtonState extends State<_AiChoiceButton> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return GlassSettingsPopUpButton(
-        semanticLabel: widget.semanticLabel,
-        labels: widget.labels,
-        selectedIndex: widget.selectedIndex,
-        onChanged: widget.onChanged,
-        maxLabelWidth: _kAiChoiceLabelMaxWidth,
-      );
-    }
+  Widget build(BuildContext context) =>
+      _AiChoiceSkin.of(context).button(context, this);
+
+  Widget _buildMaterial(BuildContext context) {
     final int? selected = widget.selectedIndex;
     final String value =
         selected != null && selected >= 0 && selected < widget.labels.length

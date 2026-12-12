@@ -169,6 +169,19 @@ impl DeckTree {
         }
     }
 
+    /// [deck]（不在树里的按 [Self::effective] 落到默认牌组）所在的顶层牌组。父链在建树时已收拾过（不在树里的父 =
+    /// 顶层，环已断开），这里仍按 64 层封顶。
+    pub fn root_of(&self, deck: &str) -> String {
+        let mut cur = self.effective(deck);
+        for _ in 0..=64 {
+            match self.decks.get(&cur).and_then(|d| d.parent.as_deref()) {
+                Some(p) => cur = p.to_owned(),
+                None => break,
+            }
+        }
+        cur
+    }
+
     /// 最近一个 own 祖先（顶层恒为 own）。
     pub fn params_owner(&self, id: &str) -> Option<&DeckNode> {
         self.params_owner_id(id).and_then(|o| self.decks.get(o))

@@ -3,7 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/library_layout/apple/apple_library_layout.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_chrome_spec.dart';
 import 'package:fushi/src/pages/implementations/library_layout/material/material_library_layout.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 库页外壳的设计系统分派点：[spec] 描述外壳要画什么，[body] 是当前库页的
 /// 内容（保活的各分区视图）。`isGlassDesign` 为真走 [AppleLibraryLayout]
@@ -28,10 +29,13 @@ class LibraryLayout<T extends Object> extends StatelessWidget {
   final WidgetBuilder? materialBuilder;
 
   @override
-  Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
-      return AppleLibraryLayout<T>(spec: spec, body: body);
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: (BuildContext context) =>
+        AppleLibraryLayout<T>(spec: spec, body: body),
+    material: _buildMaterial,
+  );
+
+  Widget _buildMaterial(BuildContext context) {
     final WidgetBuilder? material = materialBuilder;
     return material != null
         ? material(context)

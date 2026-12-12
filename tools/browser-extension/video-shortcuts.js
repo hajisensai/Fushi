@@ -27,6 +27,12 @@
   if (root) root.FUSHI_VIDEO_SHORTCUTS = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
+  // 默认组合键、默认关的动作、快退秒数 / 按住倍速的取值表只在 settings-manifest.js 写一次
+  // （架构重构 M3）。页面 / 内容脚本先于本文件装入它，Node 测试经 require 取。
+  var MANIFEST = globalThis.FUSHI_SETTINGS_MANIFEST ||
+    (typeof require === 'function' ? require('./settings-manifest.js') : null);
+  if (!MANIFEST) throw new Error('video-shortcuts.js: settings-manifest.js must be loaded first');
+  var SPEC = MANIFEST.videoShortcuts;
   function tr(key, params) {
     return (typeof window !== 'undefined' && typeof window.fushiT === 'function') ? window.fushiT(key, params) : key;
   }
@@ -36,30 +42,11 @@
   // 如 'Ctrl+Shift+ArrowLeft'、'Shift+KeyH'、'ArrowUp'。Meta（⌘）与 Ctrl 同义（沿用旧判定）。
   // 存储：`videoShortcutKeys` = {action: combo}，只存用户改过的；缺省回落 DEFAULT_COMBOS。
   // 每个动作的独立开关（videoShortcut*）仍是唯一的「关」——自定义只换键，不另起一套开关语义。
-  var KEYS_SETTING = 'videoShortcutKeys';
-  var DEFAULT_COMBOS = {
-    'prev-cue': 'ArrowLeft',
-    'next-cue': 'ArrowRight',
-    'replay-cue': 'ArrowUp',
-    'toggle-panel': 'Shift+KeyS',
-    'toggle-subtitle-hide': 'Shift+KeyH',
-    // 字幕遮布（subtitle-mask.js）：B = blind。与 Shift+H 同指法；YouTube / Netflix / B 站都不占 Shift+B。
-    'toggle-subtitle-mask': 'Shift+KeyB',
-    'offset-minus': 'Ctrl+Shift+ArrowLeft',
-    'offset-plus': 'Ctrl+Shift+ArrowRight',
-    'offset-reset': 'Ctrl+Shift+ArrowDown',
-    'copy-cue': 'Ctrl+Shift+KeyZ',
-    'favorite-cue': 'Ctrl+Shift+KeyF',
-    'rate-down': 'Ctrl+Shift+BracketLeft',
-    'rate-up': 'Ctrl+Shift+BracketRight',
-    // 反馈 dQjj zl7XWj：←/→ 给了上一句 / 下一句后，按秒快退 / 快进就没键了（App 视频页两者
-    // 各有独立动作）。Shift+←/→ 与 ←/→ 同指法，Ctrl+Shift+←/→ 已是时轴偏移。秒数见 SEEK_SECONDS_*。
-    'seek-back': 'Shift+ArrowLeft',
-    'seek-forward': 'Shift+ArrowRight',
-    // 按住临时倍速（与 App 视频页 videoHoldSpeed 同键 E、同语义：按住期间变速，松开恢复原速）。
-    // 倍速见 HOLD_RATE_*。必须是裸键：Shift 是悬停查词的缺省修饰键，按住 Shift 会一路弹查词。
-    'hold-speed': 'KeyE',
-  };
+  var KEYS_SETTING = SPEC.keysSetting;
+  // 各动作的默认键（键位说明见文件头）。←/→ 给了上一句 / 下一句，Shift+←/→ 是按秒快退 / 快进
+  // （反馈 dQjjzl7XWj），Ctrl+Shift+←/→ 是时轴偏移；hold-speed 必须是裸键（Shift 是悬停查词的
+  // 缺省修饰键）。
+  var DEFAULT_COMBOS = SPEC.defaultCombos;
   var ACTIONS = Object.keys(DEFAULT_COMBOS);
 
   // 无存量时默认**关**的动作（其余默认开）。裸字母键在任意网页都会和站点快捷键撞（E 是很多
@@ -67,7 +54,8 @@
   // 旧总开关 videoShortcutsEnabled 早于这些动作存在，true 不能把它们顺带打开。
   // App 设置页（settings_schema_web_browser_extension.dart kWebBrowserVideoShortcutsDefaultOff）
   // 与 options.js settingDefaults 同一份，守卫测试比对。
-  var DEFAULT_OFF = { 'hold-speed': 1 };
+  var DEFAULT_OFF = {};
+  SPEC.defaultOff.forEach(function (action) { DEFAULT_OFF[action] = 1; });
   // 某动作开关没有显式布尔值时的缺省：DEFAULT_OFF → false；其余跟旧总开关（缺省 true）。
   function bindingDefault(action, legacyEnabled) {
     if (DEFAULT_OFF[action]) return false;
@@ -76,12 +64,12 @@
 
   // 快退 / 快进的秒数（options 下拉 videoSeekSeconds，存字符串）与按住倍速（videoHoldSpeedRate）。
   // 只认表里的值，别的（缺省 / 写歪）回落默认——与 App 设置页 _choice 同一套取值。
-  var SEEK_SECONDS_SETTING = 'videoSeekSeconds';
-  var SEEK_SECONDS_OPTIONS = ['1', '2', '3', '5', '10', '15', '30'];
-  var SEEK_SECONDS_DEFAULT = '5';
-  var HOLD_RATE_SETTING = 'videoHoldSpeedRate';
-  var HOLD_RATE_OPTIONS = ['1.5', '2', '2.5', '3', '4'];
-  var HOLD_RATE_DEFAULT = '2';
+  var SEEK_SECONDS_SETTING = SPEC.seekSeconds.setting;
+  var SEEK_SECONDS_OPTIONS = SPEC.seekSeconds.options;
+  var SEEK_SECONDS_DEFAULT = SPEC.seekSeconds.default;
+  var HOLD_RATE_SETTING = SPEC.holdRate.setting;
+  var HOLD_RATE_OPTIONS = SPEC.holdRate.options;
+  var HOLD_RATE_DEFAULT = SPEC.holdRate.default;
   function pickOption(raw, options, fallback) {
     var v = typeof raw === 'number' ? String(raw) : raw;
     return options.indexOf(v) >= 0 ? Number(v) : Number(fallback);

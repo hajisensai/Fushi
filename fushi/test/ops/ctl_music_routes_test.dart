@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 
@@ -27,15 +29,20 @@ void main() {
   setUp(() async {
     enabled = true;
     readonly = false;
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 只读门在存储写入层：库向只读判据登记（生产是 AppModel 的那一个）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      access: StorageWriteAccess.gated(
+        StorageReadonlyAuthority(() => readonly),
+      ),
+    );
     player = FakeMusicPlayer();
     scraper = FakeMusicScraper(db);
     jobs = MusicScrapeJobs();
     removedSources = <int>[];
     routes = buildMusicCtlRoutesFor(
       database: () => db,
-      musicEnabled: () => enabled,
-      isReadonly: () => readonly,
+      gates: OpGates.fake(moduleOn: (ModuleId _) => enabled),
       player: () => player,
       scraper: () => scraper.port,
       removeSource: (FushiDatabase d, int id) async {
@@ -61,7 +68,7 @@ void main() {
     );
     String path = pattern;
     params.forEach((String k, String v) => path = path.replaceAll(':$k', v));
-    return route.handler(
+    return route.invoke(
       CtlCall(method: method, path: path, params: params, body: body),
     );
   }
@@ -220,11 +227,11 @@ void main() {
           '$kMusicCtlRoot/tracks/:uid/scrape',
           params: <String, String>{'uid': 't-1'},
         ),
-        _status(422),
+        throwsA(isA<StorageReadonlyException>()),
       );
     });
 
-    test('专辑 DLsite 资料：认得出编号回资料；认不出 400、不存在 404、请求失败 409、只读 422', () async {
+    test('专辑 DLsite 资料：认得出编号回资料；认不出 400、不存在 404、请求失败 409', () async {
       final Map<String, Object?> hit = asMap(
         await call(
           'POST',
@@ -253,8 +260,6 @@ void main() {
       await expectLater(() => post('nope'), _status(404));
       scraper.dlsiteFails = true;
       await expectLater(() => post('al-1'), _status(409));
-      readonly = true;
-      await expectLater(() => post('al-1'), _status(422));
     });
 
     test('整库识别后台跑：重复启动 409、进度可查、取消后停在 cancelled', () async {

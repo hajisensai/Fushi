@@ -25,7 +25,7 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
-    show resolveLookupAudioUrl;
+    show WordAudioRequest, resolveLookupAudioUrl;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -40,10 +40,10 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// 制卡同一条取音频路径（见文件头）装成 [SrsWordAudioFetcher]。
 SrsWordAudioFetcher srsMiningWordAudioFetcher(AppModel app, SrsMiner miner) =>
     (String term, String reading) async {
+      // 复习卡只有词头 / 读音，没有词条出处（词典名留空）；也不走 TTS 兜底。
       final String? ref = await resolveLookupAudioUrl(
         app,
-        term,
-        reading,
+        WordAudioRequest(expression: term, reading: reading),
         ttsFallback: false,
       );
       if (ref == null || ref.isEmpty) return const SrsWordAudioNotFound();

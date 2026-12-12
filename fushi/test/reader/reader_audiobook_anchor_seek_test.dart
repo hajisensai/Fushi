@@ -8,6 +8,7 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/reader/reader_audiobook_panel.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -92,6 +93,11 @@ void main() {
                             ],
                             currentSection: 0,
                             currentCharOffset: 0,
+                            // 阅读器页给的 cue → 章内学习单位换算（G4 起锚点定位只经它，
+                            // 没给就退回 spine 首句）。本夹具的章节没有注音 / 非正文，
+                            // 可匹配坐标与学习单位偏移一一对应。
+                            cueStudyOffset: (SubtitleRematchFragment f) =>
+                                StudyOffset(f.normCharStart),
                             onJumpSection: (section, fragment) async {
                               jumpedSection = section;
                               jumpedFragment = fragment;

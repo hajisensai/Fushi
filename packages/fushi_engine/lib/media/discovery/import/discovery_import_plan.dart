@@ -93,8 +93,8 @@ enum DiscoveryImportBlocker {
   /// 解压失败（损坏 / 不安全的条目路径 / 超限等）。
   archiveExtractionFailed,
 
-  /// 分类出来了，但执行这一步的宿主没有对应的导入器（如无头服务端没有 PDF
-  /// 栅格化、没有游戏库）。换到 app 当 host 或本机下载即可。
+  /// 分类出来了，但执行这一步的宿主没有对应的能力（宿主装配里该能力位不适用，如
+  /// 没有游戏库；或能力的原生库加载不了，如 PDFium）。换一个有该能力的宿主或本机下载即可。
   unsupportedOnThisHost,
 
   /// 加密包没拿到口令（用户取消口令对话框，或宿主不能交互，如无头服务端）。
@@ -103,6 +103,9 @@ enum DiscoveryImportBlocker {
 
   /// 分卷包拼不全（缺卷，或拿到的不是第一卷 `.001`）。追加在末尾，理由同上。
   archiveVolumesMissing,
+
+  /// 文档本身打不开（PDF 损坏 / 加密 / 没有页）：内容问题，重试也不会好。追加在末尾，理由同上。
+  documentUnreadable,
 }
 
 /// 自动导入被挡下（分类不出/解压工具缺失/解压失败）。队列把它落成任务
@@ -356,18 +359,28 @@ DiscoveryImportPlan classifyDiscoveryDirectory(
         );
       }
       // 自然序：`Part 2` 必须排在 `Part 10` 前。多文件在播放与转录里都被拼成
-      // 一条时间轴，字符串序会把正文拼乱。
-      audio.sort(compareAudioFilePath);
+      // 一条时间轴，字符串序会把正文拼乱。顺序只由 orderAudiobookFiles 定；这里是
+      // 种子 / 解出的压缩包这棵目录树，分碟目录（`CD1/` `CD2/`）按目录先后，不交错。
+      final List<String> ordered = orderAudiobookFiles(
+        audio,
+        layout: AudioIntakeLayout.folderTree,
+      );
       if (subtitle == null) {
-        return TranscribeAudiobookPlan(audioPaths: audio, contentPath: content);
+        return TranscribeAudiobookPlan(
+          audioPaths: ordered,
+          contentPath: content,
+        );
       }
       if (content == null) {
-        return SubtitleAudiobookPlan(subtitlePath: subtitle, audioPaths: audio);
+        return SubtitleAudiobookPlan(
+          subtitlePath: subtitle,
+          audioPaths: ordered,
+        );
       }
       return AlignAudiobookPlan(
         contentPath: content,
         subtitlePath: subtitle,
-        audioPaths: audio,
+        audioPaths: ordered,
       );
     case DiscoveryMediaKind.game:
       final String? exe = pickGalgameMainExe(paths, fileSizes: fileSizes);

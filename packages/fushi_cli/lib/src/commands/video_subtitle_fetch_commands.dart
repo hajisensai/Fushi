@@ -1,6 +1,6 @@
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
+import 'package:fushi_cli/src/ctl_commands.dart';
 
 /// `fushi_cli video` 组里的「在线字幕」命令（app 侧路由见
 /// `fushi/lib/src/ops/ctl_video_subtitle_fetch_routes.dart`）：

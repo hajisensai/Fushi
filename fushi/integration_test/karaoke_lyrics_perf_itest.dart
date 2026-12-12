@@ -150,7 +150,7 @@ const List<_Scenario> _scenarios = <_Scenario>[
     'noBlur',
     KaraokeLyricsAppearance(
       activeColor: Color(0xFFFFFFFF),
-      blurInactive: false,
+      inactiveLines: KaraokeInactiveLines.clear,
     ),
   ),
 ];

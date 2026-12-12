@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_p2p/fushi_p2p.dart';
 import 'package:test/test.dart';
+import 'support/poll_until.dart';
 
 const int _blobSize = 8 * 1024 * 1024;
 
@@ -84,38 +85,38 @@ Future<(int, Uint8List)> _request(
 }
 
 Future<List<String>> _waitDirectAddrs(FushiP2pEndpoint ep) async {
-  final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
-  while (true) {
-    final List<String> addrs = ep.info().directAddrs;
-    if (addrs.isNotEmpty || DateTime.now().isAfter(deadline)) return addrs;
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
+  await pollUntil(
+    () => ep.info().directAddrs.isNotEmpty,
+    reason: 'host has direct addrs',
+    interval: const Duration(milliseconds: 100),
+  );
+  return ep.info().directAddrs;
 }
 
 void main() {
   final FushiP2p lib = FushiP2p.load();
 
-  test('点名的库文件不存在 → 抛 FushiP2pUnavailableError，带库名与那条路径，不换别的副本', () {
+  test('点名的库文件不存在 → 抛 NativeLibraryUnavailableError，带库名与那条路径，不换别的副本', () {
     final String sep = Platform.pathSeparator;
     final String bogus =
         '${Directory.systemTemp.path}${sep}fp2p_nope_${DateTime.now().microsecondsSinceEpoch}'
-        '$sep${FushiP2p.defaultLibraryName()}';
+        '$sep${kFushiP2pSpec.fileName}';
     expect(
       () => FushiP2p.load(libraryPath: bogus),
       throwsA(
-        isA<FushiP2pUnavailableError>()
+        isA<NativeLibraryUnavailableError>()
             .having(
-              (FushiP2pUnavailableError e) => e.message,
-              'message',
-              contains(FushiP2p.defaultLibraryName()),
+              (NativeLibraryUnavailableError e) => e.library,
+              'library',
+              'fushi_p2p',
             )
             .having(
-              (FushiP2pUnavailableError e) => e.attempts,
+              (NativeLibraryUnavailableError e) => e.attempts,
               'attempts',
               <String>['$bogus: not found'],
             )
             .having(
-              (FushiP2pUnavailableError e) => '$e',
+              (NativeLibraryUnavailableError e) => '$e',
               'toString',
               allOf(contains(bogus), contains(kFushiP2pLibEnv)),
             ),
@@ -123,80 +124,22 @@ void main() {
     );
   });
 
-  test('点名的文件不是动态库 → 抛 FushiP2pUnavailableError（cannot open）', () {
+  test('点名的文件不是动态库 → 抛 NativeLibraryUnavailableError（cannot open）', () {
     final Directory dir = Directory.systemTemp.createTempSync('fp2p_notalib');
     addTearDown(() => dir.deleteSync(recursive: true));
     final File notALib = File(
-      '${dir.path}${Platform.pathSeparator}${FushiP2p.defaultLibraryName()}',
+      '${dir.path}${Platform.pathSeparator}${kFushiP2pSpec.fileName}',
     )..writeAsStringSync('not a library');
     expect(
       () => FushiP2p.load(libraryPath: notALib.path),
       throwsA(
-        isA<FushiP2pUnavailableError>().having(
-          (FushiP2pUnavailableError e) => e.attempts.single,
+        isA<NativeLibraryUnavailableError>().having(
+          (NativeLibraryUnavailableError e) => e.attempts.single,
           'attempt',
           startsWith('${notALib.path}: cannot open'),
         ),
       ),
     );
-  });
-
-  test(
-    '测试宿主才在仓库里找 prebuilt，且止于仓库根；正式进程不找',
-    () {
-      final String sep = Platform.pathSeparator;
-      final String name = FushiP2p.defaultLibraryName();
-      final String platformDir = Platform.isWindows
-          ? 'windows-x64'
-          : Platform.isMacOS
-          ? 'macos'
-          : 'linux-x64';
-      final Directory repo = Directory.systemTemp.createTempSync('fp2p_repo');
-      addTearDown(() => repo.deleteSync(recursive: true));
-      File('${repo.path}$sep.git').writeAsStringSync('gitdir: elsewhere');
-      final File prebuilt = File(
-        '${repo.path}${sep}native${sep}fushi_p2p${sep}prebuilt$sep$platformDir$sep$name',
-      )..createSync(recursive: true);
-      final Directory nested = Directory('${repo.path}${sep}packages${sep}x')
-        ..createSync(recursive: true);
-      expect(
-        FushiP2p.libraryCandidates(
-          environment: const <String, String>{},
-          executablePath: '${sep}sdk${sep}bin${sep}dart',
-          currentDirectory: nested.path,
-        ),
-        contains(prebuilt.path),
-      );
-      expect(
-        FushiP2p.libraryCandidates(
-          environment: const <String, String>{},
-          executablePath: '${sep}app${sep}fushi_server',
-          currentDirectory: nested.path,
-        ),
-        isNot(contains(prebuilt.path)),
-      );
-    },
-    skip: Platform.isWindows || Platform.isMacOS || Platform.isLinux
-        ? false
-        : '只有桌面宿主有 prebuilt 目录',
-  );
-
-  test('候选顺序：显式路径 → 环境变量 → exe 同级 → bin/../lib → 裸名', () {
-    final String sep = Platform.pathSeparator;
-    final String name = FushiP2p.defaultLibraryName();
-    final String root = '${Directory.systemTemp.path}${sep}fp2p_order';
-    final List<String> c = FushiP2p.libraryCandidates(
-      libraryPath: 'explicit',
-      environment: const <String, String>{kFushiP2pLibEnv: 'from_env'},
-      executablePath: '$root${sep}bin${sep}fushi_server',
-    );
-    expect(c, <String>[
-      'explicit',
-      'from_env',
-      '$root${sep}bin$sep$name',
-      File('$root${sep}bin$sep..${sep}lib$sep$name').absolute.path,
-      name,
-    ]);
   });
 
   group('iroh 隧道', () {

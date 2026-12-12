@@ -1,0 +1,18 @@
+name: fushi_net_trust
+resolution: workspace
+description: >-
+  全应用 TLS 信任根与 HttpClient 的唯一构造点（BUG-5994）。随包带一份 Mozilla 根证书快照
+  （curl 的 cacert.pem），每个 isolate 第一次建出站连接前把它追加进
+  SecurityContext.defaultContext，与系统证书存储并用：Windows 上 dart:io 只信任启动时从
+  本机存储枚举到的根、不走系统链验证（没有按需下载根），缺 USERTrust ECC 之类主流根的机器
+  连 github.com 都握手失败。app、fushi_engine、fushi_server、fushi_cli 的 HttpClient 一律经
+  createTrustedHttpClient 构造（守卫 fushi/test/tools/tls_trust_single_factory_guard_test.dart）。
+  纯 Dart，零依赖：fushi_cli 这类不依赖 fushi_core 的包也能用。
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+
+dev_dependencies:
+  crypto: ^3.0.0
+  test: ^1.24.0

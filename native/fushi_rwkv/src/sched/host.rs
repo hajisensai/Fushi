@@ -83,6 +83,7 @@ pub const FX_DELETE_RETIRED: u8 = 12;
 pub const FX_REBUILD_HOOK: u8 = 13;
 pub const FX_OPEN_BACKEND: u8 = 14;
 pub const FX_BACKEND: u8 = 15;
+pub const FX_QUERY_ROWS_AT: u8 = 16;
 
 // `FX_BACKEND` 的调用号（只在 `backend = host` 时出现）。
 pub const BK_REPLAY: u8 = 1;
@@ -407,6 +408,19 @@ impl Host {
             .await?;
         let mut r = Reader::new(reply.body());
         (|| Ok((r.bytes()?.to_vec(), r.i64s()?)))().map_err(wire)
+    }
+
+    /// 命令 `op` 的全部候选卡在 `times` 各个时刻的查询行（时刻在外、卡在内，一次取齐；直接查询不用锚点）。
+    pub async fn query_rows_at(&self, op: u32, times: &[i64]) -> R<Vec<u8>> {
+        let reply = self
+            .call(FX_QUERY_ROWS_AT, |w| {
+                w.u32(op).i64s(times);
+            })
+            .await?;
+        Reader::new(reply.body())
+            .bytes()
+            .map(<[u8]>::to_vec)
+            .map_err(wire)
     }
 
     /// `SrsDbStore.sync2Ingesting`。

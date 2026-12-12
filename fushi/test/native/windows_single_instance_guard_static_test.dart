@@ -138,7 +138,7 @@ void main() {
       reason: '必须用 DecodeExternalVideoPath 解出路径（magic 不匹配则忽略）',
     );
     expect(
-      fw.contains('app.fushi/external_video') &&
+      fw.contains('fushi_channels::kExternalVideo') &&
           fw.contains('openExternalVideo'),
       isTrue,
       reason: '收到路径必须经 app.fushi/external_video channel 推给 Dart',
@@ -149,7 +149,7 @@ void main() {
     // 尾逗号（`MethodChannel('app.fushi/external_video',)`），守卫只钉通道名。
     final String main = compactCode(read('lib/main.dart'));
     expect(
-      main.contains("MethodChannel('app.fushi/external_video'"),
+      main.contains('FushiChannels.externalVideo'),
       isTrue,
       reason: 'Dart 必须注册 app.fushi/external_video channel',
     );

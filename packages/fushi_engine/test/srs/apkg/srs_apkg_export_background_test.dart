@@ -1,5 +1,6 @@
 // 导出 .apkg / 捐赠包的后台 isolate 路径（srs_store_background.dart）：按句柄号在后台重开只读副本导出，
 // 包与在当前 isolate 上导出逐条目逐字节相同（媒体按目录在后台重建读取器）。
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -105,7 +106,6 @@ void main() {
   late SrsDbStore s;
   late Directory tmp;
   late SrsMediaStore media;
-  late String noteWithPicture;
   late String picturesDeck;
 
   setUp(() async {
@@ -120,7 +120,7 @@ void main() {
     await importAnkiPackage(
       store: s,
       bytes: _ankiApkg(),
-      storeMedia: (String name, Uint8List b) async => name,
+      storeMedia: (String name, Uint8List b, String _) async => name,
       options: const SrsAnkiImportOptions(
         mergeNoteTypes: true,
         updateNotes: SrsImportUpdateCondition.never,
@@ -131,7 +131,7 @@ void main() {
       zstdDecompress: (Uint8List b) => null,
     );
     picturesDeck = await s.createDeck('Pictures');
-    noteWithPicture = await s.createNote(
+    await s.createNote(
       noteTypeId: s.lapisNoteTypeId,
       deckId: picturesDeck,
       fieldsById: <String, String>{
@@ -198,31 +198,34 @@ void main() {
     }
   });
 
-  test('捐赠包：后台 isolate 与当前 isolate 出的包逐条目相同', () async {
-    final String donorId = srsDonationIdentity(kProfile).donorId;
-    final File here = File('${tmp.path}/here.apkg');
-    final File bg = File('${tmp.path}/bg.apkg');
-    final Set<String> excluded = <String>{noteWithPicture};
-    await exportSrsDonationFile(
+  test('捐赠文件：后台 isolate 与当前 isolate 出的文件逐字节相同', () async {
+    final File here = File('${tmp.path}/here.revlog');
+    final File bg = File('${tmp.path}/bg.revlog');
+    final File hereX = File('${tmp.path}/here.extras');
+    final File bgX = File('${tmp.path}/bg.extras');
+    final SrsDonationCounts a = await exportSrsDonationFile(
       store: s,
       file: here,
-      donorId: donorId,
-      appVersion: '1.2.3',
-      excludedNoteIds: excluded,
+      extrasFile: hereX,
+      appVersion: '1.0.0',
     );
-    await exportSrsDonationFileInBackground(
+    final SrsDonationCounts b = await exportSrsDonationFileInBackground(
       store: s,
       file: bg,
-      donorId: donorId,
-      appVersion: '1.2.3',
-      excludedNoteIds: excluded,
+      extrasFile: bgX,
+      appVersion: '1.0.0',
     );
-    final Map<String, List<int>> a = _entries(here);
-    final Map<String, List<int>> b = _entries(bg);
-    expect(b.keys.toSet(), a.keys.toSet());
-    for (final String name in a.keys) {
-      expect(b[name], a[name], reason: '条目 $name');
-    }
+    expect(a.reviewCount, greaterThan(0), reason: '夹具要有复习，否则比较无意义');
+    expect(bg.readAsBytesSync(), here.readAsBytesSync());
+    // 附加文件里只有导出时刻会不同。
+    Map<String, Object?> x(File f) =>
+        (jsonDecode(utf8.decode(gzip.decode(f.readAsBytesSync())))
+              as Map<String, Object?>)
+          ..remove('exportedAt');
+    expect(x(bgX), x(hereX));
+    expect(b.reviewCount, a.reviewCount);
+    expect(b.cardCount, a.cardCount);
+    expect(b.firstReviewAt, a.firstReviewAt);
   });
 
   // 反馈 wo-JxHl6hI：捐赠页的预览要整库读笔记修改记录 + 全部卡的血统与日志，曾在 UI isolate 上跑（安卓 ANR）。
@@ -234,10 +237,6 @@ void main() {
     expect(here.reviewCount, greaterThan(0), reason: '夹具要有复习，否则比较无意义');
     expect(bg.reviewCount, here.reviewCount);
     expect(bg.cardCount, here.cardCount);
-    expect(bg.noteCount, here.noteCount);
     expect(bg.firstReviewAt, here.firstReviewAt);
-    String word(SrsDonationWord w) => '${w.noteId}|${w.headword}|${w.reading}';
-    expect(bg.words.map(word).toList(), here.words.map(word).toList());
-    expect(here.words, isNotEmpty);
   });
 }

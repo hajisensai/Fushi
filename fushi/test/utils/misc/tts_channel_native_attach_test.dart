@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// BUG-3439：Android 原生 `TtsChannelHandler` 随 Activity 新建 / 销毁，引擎却被
 /// audio_service 缓存复用。Activity 重建后新 handler 的本地音频库列表是空的，而
@@ -13,14 +13,13 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<void> sendFromPlatform(String method) async {
-    final ByteData message = FushiChannels.tts.codec.encodeMethodCall(
-      MethodCall(method),
-    );
+    final ByteData message = FushiChannels.tts.debugMethodChannel.codec
+        .encodeMethodCall(MethodCall(method));
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .handlePlatformMessage(FushiChannels.tts.name, message, (_) {});
   }
 
-  tearDown(() => FushiChannels.tts.setMethodCallHandler(null));
+  tearDown(() => FushiChannels.tts.setNativeCallHandler(null));
 
   test('原生 handler 每次挂上都触发一次重绑', () async {
     int rebinds = 0;
@@ -44,18 +43,18 @@ void main() {
     // 测试 CWD = fushi/。
     String read(String path) => File(path).readAsStringSync();
 
-    test('原生 TtsChannelHandler.register 挂上后通知 Dart', () {
+    test('原生 TtsChannelHandler 拿到通道后通知 Dart', () {
       final String src = read(
         'android/app/src/main/java/app/fushi/reader/TtsChannelHandler.java',
       );
-      final int start = src.indexOf('public void register(');
+      final int start = src.indexOf('public TtsMethodHandler attach(');
       final int end = src.indexOf('public void destroy()', start);
       expect(start, isNonNegative);
       expect(end, greaterThan(start));
       expect(
         src.substring(start, end),
         contains(
-          'invokeMethod("${TtsChannel.nativeHandlerAttachedMethod}", null)',
+          'invokeMethod(ChannelNames.TtsMethods.NATIVE_HANDLER_ATTACHED, null)',
         ),
       );
     });

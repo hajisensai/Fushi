@@ -5,16 +5,16 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:args/args.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/commands/discover_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import 'command_harness.dart';
 
 VideoDiscoveryItem _item(String id, String title, {int? year}) =>
     VideoDiscoveryItem(
@@ -65,8 +65,6 @@ void main() {
 
   Future<int> discover(List<String> args) {
     final DiscoverModule module = DiscoverModule(
-      out: out,
-      err: err,
       portsFactory: (ServerRuntime _) => (
         search: (VideoDiscoveryRequest r) async {
           requests.add(r);
@@ -76,12 +74,12 @@ void main() {
         release: () => released = true,
       ),
     );
-    final ArgParser parser = ArgParser();
-    module.register(parser);
-    return module.run(
-      'discover',
-      parser.parse(<String>['discover', ...args]).command!,
-      CliContext(configFile: configFile, verbose: false),
+    return runCliModule(
+      module,
+      <String>['discover', ...args],
+      configFile: configFile,
+      out: out,
+      err: err,
     );
   }
 
@@ -166,6 +164,15 @@ void main() {
   test('非视频域 = 69（发现源在 app 里）', () async {
     expect(await discover(<String>['search', 'x', '--domain', 'manga']), 69);
     expect(requests, isEmpty);
+  });
+
+  test('非视频域 --json：stdout 是 {ok:false,exitCode:69}（BUG-5646）', () async {
+    expect(
+      await discover(<String>['search', 'x', '--domain', 'manga', '--json']),
+      69,
+    );
+    expect(jsonDecode(out.toString()), containsPair('exitCode', 69));
+    expect(jsonDecode(out.toString()), containsPair('ok', false));
   });
 
   test('用法错误 = 64', () async {

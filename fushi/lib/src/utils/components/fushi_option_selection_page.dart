@@ -4,6 +4,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleCheckmark;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 
 /// One selectable (value, label) entry for [FushiOptionSelectionPage].
@@ -24,7 +25,7 @@ Future<T?> pickOption<T>(
 }) {
   return Navigator.of(context).push<T>(
     // Adaptive route so iOS/macOS get the Cupertino transition + swipe-back
-    // gesture (the page body already adapts via AdaptiveSettingsScaffold).
+    // gesture (the page body already adapts via SettingsKitScaffold.list).
     adaptivePageRoute<T>(
       context: context,
       builder: (_) => FushiOptionSelectionPage<T>(
@@ -39,7 +40,7 @@ Future<T?> pickOption<T>(
 /// A bounded, full-page single-choice list. Replaces anchored overlay dropdowns
 /// (DropdownMenu / MenuAnchor / CupertinoActionSheet) for option sets large
 /// enough to overflow the screen: the page is a normal scrollable
-/// [AdaptiveSettingsScaffold], so every entry is reachable and the last option
+/// [SettingsKitScaffold.list], so every entry is reachable and the last option
 /// can never be clipped off the bottom. The selected entry shows a trailing
 /// check; tapping any other entry pops the page with that entry's value.
 class FushiOptionSelectionPage<T> extends StatelessWidget {
@@ -77,8 +78,8 @@ class FushiOptionSelectionPage<T> extends StatelessWidget {
       );
     }).toList();
 
-    return AdaptiveSettingsScaffold(
-      title: Text(title),
+    return SettingsKitScaffold.list(
+      title: title,
       children: <Widget>[AdaptiveSettingsSection(children: rows)],
     );
   }

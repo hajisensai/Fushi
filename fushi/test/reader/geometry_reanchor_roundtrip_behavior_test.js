@@ -17,6 +17,7 @@
 //
 // Run through geometry_reanchor_roundtrip_behavior_test.dart.
 const assert = require('node:assert/strict');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 // The chapter text index shared by both shells asks a MutationObserver whether
 // the DOM changed since it was built. The installer resolves it as a global; this
 // model has no observer, so the stub reports "changed" on every read and the
@@ -75,7 +76,39 @@ function createModel(installProductionShell, initialTop = 0,
       return { left: 0, top: 0, right: width(), bottom: height(), width: width(), height: height() };
     },
     addEventListener() {},
+    // The production highlight lane layer (selection.js `__fushiLanes`) repaints
+    // after every settle: it mounts one layer element on <body> and queries the
+    // highlighted elements. This document has no highlights, so nothing matches.
+    children: [],
+    appendChild(child) { child.parentNode = body; body.children.push(child); return child; },
+    querySelectorAll() { return []; },
   };
+  // Detached-until-appended element for that layer (and its per-group children).
+  function layerElement() {
+    const attributes = new Map();
+    const el = {
+      nodeType: 1, parentNode: null, children: [], innerHTML: '', style: {},
+      get isConnected() { return el.parentNode !== null; },
+      get firstChild() { return el.children[0] || null; },
+      setAttribute(name, value) { attributes.set(name, String(value)); },
+      getAttribute(name) { return attributes.has(name) ? attributes.get(name) : null; },
+      removeAttribute(name) { attributes.delete(name); },
+      appendChild(child) { child.parentNode = el; el.children.push(child); return child; },
+      remove() {
+        if (!el.parentNode) return;
+        const siblings = el.parentNode.children;
+        siblings.splice(siblings.indexOf(el), 1);
+        el.parentNode = null;
+      },
+      querySelector(selector) {
+        const group = /\[data-hl-group="([^"]+)"\]/.exec(selector);
+        return group ? el.children.find(c => c.getAttribute('data-hl-group') === group[1]) || null : null;
+      },
+      querySelectorAll() { return []; },
+      getBoundingClientRect() { return body.getBoundingClientRect(); },
+    };
+    return el;
+  }
   const root = { style, scrollTop: 0, scrollLeft: 0 };
   function glyph(index) {
     const page = Math.floor(index / capacity());
@@ -158,6 +191,7 @@ function createModel(installProductionShell, initialTop = 0,
   const targets = new Map();
   const document = {
     body, documentElement: root, hidden, readyState: 'loading', createRange: range,
+    createElement: layerElement,
     createTreeWalker() { let i = 0; return { nextNode() { return nodes[i++] || null; } }; },
     caretRangeFromPoint(x, y) {
       caretReads++;
@@ -184,6 +218,8 @@ function createModel(installProductionShell, initialTop = 0,
       writingMode: 'vertical-rl', columnWidth: String(columnHeight()),
       columnGap: String(GAP), columnCount: '1', fontSize: String(font),
       paddingTop: String(top()), paddingBottom: String(bottom()), paddingLeft: '0', paddingRight: '0',
+      // No custom properties are set on this document (e.g. the highlight stroke config).
+      getPropertyValue() { return ''; },
     };
   }
   const requestAnimationFrame = fn => frames.push(fn);
@@ -192,12 +228,15 @@ function createModel(installProductionShell, initialTop = 0,
     __fushiShells: {}, innerWidth: WIDTH, innerHeight: HEIGHT, scrollX: 0, scrollY: 0,
     CSS: {}, getComputedStyle, requestAnimationFrame, setTimeout,
     addEventListener() {}, scrollTo() {},
+    // 用户没有原生选区（翻页 / 视口变化时生产 selection.js 的 clearSelection 会清它）。
+    getSelection() { return { rangeCount: 0, removeAllRanges() {} }; },
     // Host margin application is the only external setup callback. This model
     // has zero reader margins, so there is no margin CSS to recompute.
     __fushiApplyReaderMargins() {},
     flutter_inappwebview: { callHandler(name) { events.push(name); return Promise.resolve(); } },
   };
-  installProductionShell(window, document, getComputedStyle, { TEXT_NODE: 3 },
+  installEventBridge(window);
+  installProductionShell(window, document, getComputedStyle, { TEXT_NODE: 3, ELEMENT_NODE: 1 },
     { SHOW_TEXT: 4, FILTER_REJECT: 2, FILTER_ACCEPT: 1 },
     requestAnimationFrame, setTimeout, {}, function Highlight() {});
   window.__fushiShells.paginated({ perfTraceEnabled: false });
@@ -261,11 +300,13 @@ async function runCases(installProductionShell) {
     const m = model(24);
     const before = m.snapshot();
     const reads = m.caretReads;
+    const framesBefore = m.frames.length;
+    const eventsBefore = m.events.length;
     m.reader.setChromeInsets(24, 0);
     m.reader.updatePageSize(WIDTH, HEIGHT);
     assert.equal(m.caretReads, reads, 'unchanged geometry must not sample an anchor');
-    assert.equal(m.frames.length, 0);
-    assert.equal(m.events.length, 0);
+    assert.equal(m.frames.length - framesBefore, 0, 'unchanged geometry must not schedule a frame');
+    assert.deepEqual(m.events.slice(eventsBefore), [], 'unchanged geometry must not notify the host');
     assert.deepEqual(m.snapshot(), before);
   });
   await test('coalesced 0 -> 24 -> 0 before the first frame', () => {

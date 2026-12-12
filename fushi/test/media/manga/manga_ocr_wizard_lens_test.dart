@@ -55,28 +55,19 @@ class _FakeLensRunner implements GoogleLensMangaOcrRunner {
   String? lastLanguage;
 
   @override
-  Future<void> clearCache(String imageDirPath) async {}
-
-  @override
-  Stream<MangaOcrVolumeEvent> ocrFolder({
-    required String imageDirPath,
-    String? volumeTitle,
-    int startPage = 0,
-    bool onlyMissing = true,
-    String language = 'ja',
-    MangaOcrPageFocus? focus,
-  }) {
-    requests += 1;
-    lastLanguage = language;
-    return const Stream<MangaOcrVolumeEvent>.empty();
-  }
-
-  @override
   Future<MokuroImage> recognizePageBytes(
     Uint8List bytes, {
     required String relativeUrl,
     required String language,
-  }) => throw UnimplementedError();
+  }) async {
+    requests += 1;
+    lastLanguage = language;
+    return MokuroImage(
+      url: relativeUrl,
+      size: const MokuroSize(1, 1),
+      blocks: const <MokuroBlock>[],
+    );
+  }
 }
 
 void main() {

@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -475,6 +476,36 @@ void main() {
       }
       await closing.timeout(const Duration(seconds: 5));
       expect(log, isNot(contains('written')));
+    });
+  });
+
+  // BUG-5853：widget 测试里，停在已结束 FakeAsync 里的查询曾占着 drift 的开库锁
+  // （`DelegatedDatabase._openingLock`，每条查询的 ensureOpen 与 close 共用）不放，之后的
+  // 查询与关库都永远等不到。库开好之后 ensureOpen 不再进那把锁：停住的只是那一条查询自己。
+  group('开好之后查询不经开库锁互相牵连', () {
+    test('停在不推进的 Zone 里的查询：别的查询照常返回，关库不挂', () async {
+      final FushiDatabase db = _memoryDb();
+      // 在真事件循环里开库。
+      await db.customSelect('SELECT 1').get();
+
+      final _ParkedZone parked = _ParkedZone();
+      bool parkedDone = false;
+      parked.zone.run(() {
+        unawaited(
+          db.customSelect('SELECT 2').get().then((_) => parkedDone = true),
+        );
+      });
+      expect(parkedDone, isFalse);
+
+      // 真事件循环里的查询不排在那条停住的查询后面。
+      final List<QueryRow> rows = await db
+          .customSelect('SELECT 3 AS v')
+          .get()
+          .timeout(const Duration(seconds: 5));
+      expect(rows.single.read<int>('v'), 3);
+
+      await db.close().timeout(const Duration(seconds: 5));
+      expect(parkedDone, isFalse);
     });
   });
 }

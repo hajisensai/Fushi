@@ -13,6 +13,7 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart'
 import 'package:material_ui/material_ui.dart' show BuildContext;
 
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart'
@@ -40,12 +41,12 @@ LibrarySubtitleFillController librarySubtitleFillController(
       prepareGraphicOcr: (MangaAiOcrContext aiContext) =>
           _prepareGraphicOcr(appModel, aiContext),
     ),
-    backfill: appModel.videoSubtitleBackfillService,
-    seriesLanguage: appModel.seriesSubtitleLanguage,
+    backfill: appModel.downloadCenter.videoSubtitleBackfillService,
+    seriesLanguage: appModel.downloadCenter.seriesSubtitleLanguage,
   ),
 );
 
-/// 内封图形轨的离线 OCR 准备：引擎装配要 Provider 容器（[MangaOcrWizardEngines.resolve]），
+/// 内封图形轨的离线 OCR 准备：引擎装配要 Provider 容器（[resolveMangaOcrWizardEngines]），
 /// 没有可用的 context（app 还没起完）时返回 null。去掉 AI 重读、Lens 上传一律拒——整库任务
 /// 无人值守。
 GraphicSubtitleOcrPrepare? _prepareGraphicOcr(
@@ -54,7 +55,7 @@ GraphicSubtitleOcrPrepare? _prepareGraphicOcr(
 ) {
   final BuildContext? ctx = appModel.navigatorKey.currentContext;
   if (ctx == null || !ctx.mounted) return null;
-  final MangaOcrWizardEngines engines = MangaOcrWizardEngines.resolve(
+  final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
     context: ctx,
     db: appModel.database,
   ).withoutAiRefinement();
@@ -62,9 +63,9 @@ GraphicSubtitleOcrPrepare? _prepareGraphicOcr(
     imageDirPath: dir,
     engines: engines,
     preference: MangaOcrEnginePreferenceKey.fromKey(
-      appModel.mangaOcrEnginePreference,
+      appModel.prefsRepo.mangaOcrEnginePreference,
     ),
-    lensLanguage: appModel.mangaOcrLensLanguage,
+    lensLanguage: appModel.prefsRepo.mangaOcrLensLanguage,
     // 无人值守：不上传任何画面。
     confirmLensUpload: () async => false,
     aiContext: aiContext,

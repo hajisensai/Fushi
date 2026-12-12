@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -8,9 +10,11 @@ import 'package:fushi/src/shortcuts/global_navigation.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 「右键菜单」纳入绑定表（[ShortcutAction.globalContextMenu]）之后的三条不变式：
@@ -31,12 +35,6 @@ void main() {
     registry.loadDefaults(TargetPlatform.windows);
     MouseBindingDispatch.resetForTest();
   });
-
-  const List<ShortcutScope> videoLadder = <ShortcutScope>[
-    ShortcutScope.video,
-    ShortcutScope.universal,
-    ShortcutScope.global,
-  ];
 
   group('默认绑定', () {
     test('三平台默认表都把右键给了 globalContextMenu（含移动端：安卓可接鼠标）', () {
@@ -76,7 +74,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -84,7 +82,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
@@ -93,29 +91,30 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kPrimaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
     });
 
-    test('拿不到绑定表时回退成硬绑右键（widget 测试宿主不必搭注册表）', () {
-      expect(
-        contextMenuButtonMatches(
-          registry: null,
-          buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+    // BUG-5644：宿主缺席不再回落硬绑右键（「宿主不在」被读成「用户没改过键」），直接抛。
+    testWidgets('宿主缺席时 ShortcutBindingScope.of 抛 FlutterError，不回落默认键', (
+      WidgetTester tester,
+    ) async {
+      Object? error;
+      await tester.pumpWidget(
+        Builder(
+          builder: (BuildContext ctx) {
+            try {
+              ShortcutBindingScope.of(ctx);
+            } on FlutterError catch (e) {
+              error = e;
+            }
+            return const SizedBox.shrink();
+          },
         ),
-        isTrue,
       );
-      expect(
-        contextMenuButtonMatches(
-          registry: null,
-          buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
-        ),
-        isFalse,
-      );
+      expect(error, isA<FlutterError>());
     });
 
     test('② 右键绑给视频页动作：视频页让位，书架 / 首页照常弹（快捷键可共用）', () {
@@ -131,7 +130,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: videoLadder,
+          surface: ShortcutSurface.video,
         ),
         isFalse,
         reason: '这正是报修症状：右键既截图又弹菜单',
@@ -142,7 +141,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -163,7 +162,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kMiddleMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isTrue,
       );
@@ -171,23 +170,18 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
     });
 
     test('按钮号版本（WebView 那一路）与位掩码版本判据一致', () {
-      const List<ShortcutScope> mangaLadder = <ShortcutScope>[
-        ShortcutScope.manga,
-        ShortcutScope.universal,
-        ShortcutScope.global,
-      ];
       expect(
         contextMenuButtonNumberMatches(
           registry: registry,
           button: 2,
-          ladder: mangaLadder,
+          surface: ShortcutSurface.manga,
         ),
         isTrue,
       );
@@ -202,7 +196,7 @@ void main() {
         contextMenuButtonNumberMatches(
           registry: registry,
           button: 2,
-          ladder: mangaLadder,
+          surface: ShortcutSurface.manga,
         ),
         isFalse,
       );
@@ -211,7 +205,7 @@ void main() {
         contextMenuButtonNumberMatches(
           registry: registry,
           button: 0,
-          ladder: mangaLadder,
+          surface: ShortcutSurface.manga,
         ),
         isFalse,
       );
@@ -226,7 +220,7 @@ void main() {
         contextMenuButtonMatches(
           registry: registry,
           buttons: kSecondaryMouseButton,
-          ladder: kDefaultContextMenuLadder,
+          surface: ShortcutSurface.home,
         ),
         isFalse,
       );
@@ -321,13 +315,21 @@ void main() {
       );
     });
 
-    testWidgets('没有 ShortcutBindingScope 时回退硬绑右键（旧行为免费）', (
+    testWidgets('没有 ShortcutBindingScope 时按下即报宿主缺席，不回落硬绑右键（BUG-5644）', (
       WidgetTester tester,
     ) async {
       final List<Offset> hits = <Offset>[];
       await pumpTrigger(tester, hits: hits);
       await pressButton(tester, kSecondaryMouseButton);
-      expect(hits, hasLength(1));
+      expect(
+        tester.takeException(),
+        isA<FlutterError>().having(
+          (FlutterError e) => e.toString(),
+          'message',
+          contains('no ShortcutBindingScope ancestor'),
+        ),
+      );
+      expect(hits, isEmpty);
     });
 
     testWidgets('同一次按下只被认领一次：菜单弹了，外层鼠标绑定就不再派发', (WidgetTester tester) async {
@@ -368,9 +370,8 @@ void main() {
 
   group('注册表真的送到了子树', () {
     // 全 app 唯一安装点是 `wrapWithGlobalNavigation`（global_navigation.dart）。
-    // 把那一层删掉 / 挪到 Navigator 之外，16 处 ContextMenuTrigger 会全部落进
-    // `registry == null` 回退分支 = 逐字退回硬绑右键 = BUG-2111 原样复发，而此前
-    // **没有任何测试会红**：新测试全都是自己 pumpWidget 手搭一棵带 scope 的树。
+    // 把那一层删掉 / 挪到 Navigator 之外，ContextMenuTrigger 一按右键就报宿主缺席
+    // （BUG-5644：不再回落硬绑右键）；组件测试都自己挂 scope，所以这里钉住安装点本身。
     testWidgets('wrapWithGlobalNavigation 把 registry 装进 ShortcutBindingScope', (
       WidgetTester tester,
     ) async {
@@ -384,7 +385,7 @@ void main() {
             child: Builder(
               builder: (BuildContext ctx) {
                 built = true;
-                seen = ShortcutBindingScope.maybeOf(ctx);
+                seen = ShortcutBindingScope.of(ctx);
                 return const SizedBox.shrink();
               },
             ),
@@ -397,7 +398,7 @@ void main() {
         isTrue,
         reason:
             'wrapWithGlobalNavigation 没把注册表装进 ShortcutBindingScope：'
-            '全部 ContextMenuTrigger 会退回硬绑右键（BUG-2111 复发）',
+            '全部 ContextMenuTrigger 一按右键就报宿主缺席（BUG-5644）',
       );
     });
   });
@@ -410,11 +411,8 @@ void main() {
     // 注释替换成等长空白，偏移原样保留。
     test('lib/ 里不再有 onSecondaryTapDown / onSecondaryTapUp 的手势入口', () {
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = maskComments(entity.readAsStringSync());
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.masked;
         if (source.contains('onSecondaryTapDown') ||
             source.contains('onSecondaryTapUp')) {
           offenders.add(entity.path);
@@ -430,8 +428,9 @@ void main() {
     });
 
     test('漫画页 WebView 那一路也过归属判据（JS 侧仍硬判 e.button === 2）', () {
+      // 页内 JS 消息归 MangaWebViewBridge（L4 第三轮拆漫画页 State）。
       final File file = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
       );
       expect(file.existsSync(), isTrue, reason: '路径过期请更新守卫');
       final String source = maskComments(file.readAsStringSync());
@@ -444,9 +443,9 @@ void main() {
         reason: '漫画页右键被别的动作占用时菜单必须让位，否则一次右键做两件事',
       );
       expect(
-        body.contains('_kMangaMouseLadder'),
+        body.contains('ShortcutSurface.manga'),
         isTrue,
-        reason: '必须用漫画页那条阶梯，页面动作才排在菜单之前',
+        reason: '必须用漫画页的分派计划，页面动作才排在菜单之前',
       );
     });
 
@@ -497,11 +496,8 @@ void main() {
         'GestureDetector(',
       ];
       final List<String> offenders = <String>[];
-      for (final FileSystemEntity entity in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String source = maskComments(entity.readAsStringSync());
+      for (final SourceFile entity in dartSourcesUnder('lib')) {
+        final String source = entity.masked;
         for (final String widget in rawGestureWidgets) {
           int at = source.indexOf(widget);
           while (at >= 0) {

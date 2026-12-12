@@ -226,6 +226,8 @@ mixin _FushiDbCollectionIdentity
         return id;
       });
 
+  // 快照里的级联 / 改指行按表名（`t`）写回：合集的子表里有内核表（成员、标签挂载、
+  // 作品图谱……），表名运行时才定。
   Future<void> _restoreSnapshotDependents(
     Map<String, Object?> snapshot, {
     required int origId,

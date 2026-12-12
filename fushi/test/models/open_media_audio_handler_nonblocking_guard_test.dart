@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 开媒体反馈守卫（渐进重建 phase2）：audio_service 冷启不得阻塞 Navigator.push。
@@ -17,27 +18,23 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///
 /// 行为驱动需要真平台通道（AudioService.init），host 测试不可用，落源码语料层。
 void main() {
-  final String appModelSrc = File(
-    'lib/src/models/app_model.dart',
-  ).readAsStringSync().replaceAll('\r\n', '\n');
   final String audioCtrlSrc = File(
     'lib/src/models/audio_controller.dart',
   ).readAsStringSync().replaceAll('\r\n', '\n');
   final String readerSrc = readReaderPageSource();
 
   test('① openMedia 不再 await audio handler 冷启（起跑不阻塞导航）', () {
-    final int start = appModelSrc.indexOf('Future<void> openMedia({');
-    final int end = appModelSrc.indexOf('Future<void> closeMedia({');
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String body = appModelSrc.substring(start, end);
+    // 按语法树取（BUG-5876）。
+    final String body = DartSource.library(
+      'lib/src/models/app_model.dart',
+    ).declarationCode('openMedia', owner: 'AppModel');
     expect(
-      body.contains('await initialiseAudioHandler()'),
+      body.contains('await audioCtrl.initialiseHandler()'),
       isFalse,
       reason: 'push 前 await 冷启 = 点击后零反馈的那段，禁止回归',
     );
     expect(
-      body.contains('unawaited(initialiseAudioHandler())'),
+      body.contains('unawaited(audioCtrl.initialiseHandler())'),
       isTrue,
       reason: '必须仍在 openMedia 起跑（尽早并行热身），只是不阻塞',
     );
@@ -58,14 +55,14 @@ void main() {
       'Future<void> _resolveAudioSlot({bool forceReload = false})',
     );
     final int sessionUse = readerSrc.indexOf(
-      'final AudiobookSession session = appModel.audiobookSession;',
+      'final AudiobookSession session = appModel.audiobookHost.audiobookSession;',
       slotStart,
     );
     expect(slotStart, greaterThanOrEqualTo(0));
     expect(sessionUse, greaterThan(slotStart));
     final String beforeSession = readerSrc.substring(slotStart, sessionUse);
     expect(
-      beforeSession.contains('await appModel.initialiseAudioHandler();'),
+      beforeSession.contains('await appModel.audioCtrl.initialiseHandler();'),
       isTrue,
       reason:
           'session attach/start 挂媒体通知前 handler 必须就绪——'
@@ -74,11 +71,14 @@ void main() {
   });
 
   test('③ 书架后台听书入口仍 await handler 就绪', () {
-    final int start = appModelSrc.indexOf(
+    final String hostSrc = File(
+      'lib/src/models/audiobook_session_host.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int start = hostSrc.indexOf(
       'Future<BackgroundListenResult> startBackgroundListening(',
     );
     expect(start, greaterThanOrEqualTo(0));
-    final String body = appModelSrc.substring(start, start + 800);
-    expect(body.contains('await initialiseAudioHandler();'), isTrue);
+    final String body = hostSrc.substring(start, start + 800);
+    expect(body.contains('await _audioCtrl.initialiseHandler();'), isTrue);
   });
 }

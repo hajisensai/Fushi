@@ -278,17 +278,21 @@ void main() {
 }
 
 class _FakeCatalog extends OnlineSourceCatalog<String> {
-  _FakeCatalog({this.pageSize = 6});
+  _FakeCatalog({int pageSize = 6}) : session = _FakeSession(pageSize);
 
-  final int pageSize;
-  final List<(OnlineBrowseQuery, int)> calls = <(OnlineBrowseQuery, int)>[];
+  @override
+  final _FakeSession session;
+
   OnlineBrowseFilterTarget? filterTarget;
   int filterEdits = 0;
-  bool duplicatePagesAfterFirst = false;
 
-  /// 非空时后续 fetch 依次挂在这些 completer 上（测过期响应）。
-  List<Completer<OnlineBrowsePageResult<String>>> pending =
-      <Completer<OnlineBrowsePageResult<String>>>[];
+  List<(OnlineBrowseQuery, int)> get calls => session.calls;
+
+  set duplicatePagesAfterFirst(bool value) =>
+      session.duplicatePagesAfterFirst = value;
+
+  set pending(List<Completer<OnlineBrowsePageResult<String>>> value) =>
+      session.pending = value;
 
   @override
   String get title => 'Fake source';
@@ -298,6 +302,44 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
 
   @override
   String get keyPrefix => 'fake';
+
+  @override
+  String get filtersTooltip => 'Fake filters';
+
+  @override
+  Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
+    filterEdits++;
+    return filterTarget;
+  }
+
+  @override
+  ShelfCoverMaterial get coverMaterial => ShelfCoverMaterial.glossyBook;
+
+  @override
+  Widget buildCover(BuildContext context, String item) =>
+      const ColoredBox(color: Colors.grey);
+
+  @override
+  void Function(BuildContext context, String item)? get openDetail => null;
+
+  @override
+  Widget buildVerifyAction(
+    BuildContext context, {
+    required Object? error,
+    required Future<void> Function() onVerified,
+  }) => const SizedBox.shrink();
+}
+
+class _FakeSession extends OnlineSourceSession<String> {
+  _FakeSession(this.pageSize);
+
+  final int pageSize;
+  final List<(OnlineBrowseQuery, int)> calls = <(OnlineBrowseQuery, int)>[];
+  bool duplicatePagesAfterFirst = false;
+
+  /// 非空时后续 fetch 依次挂在这些 completer 上（测过期响应）。
+  List<Completer<OnlineBrowsePageResult<String>>> pending =
+      <Completer<OnlineBrowsePageResult<String>>>[];
 
   @override
   Future<void> prepare() async {}
@@ -312,13 +354,10 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
   bool get hasFilters => true;
 
   @override
-  String get filtersTooltip => 'Fake filters';
+  OnlineBrowseFilterTarget get filterTarget => OnlineBrowseFilterTarget.search;
 
   @override
-  Future<OnlineBrowseFilterTarget?> editFilters(BuildContext context) async {
-    filterEdits++;
-    return filterTarget;
-  }
+  bool get reportsHasNextPage => true;
 
   @override
   Future<OnlineBrowsePageResult<String>> fetch(
@@ -346,19 +385,5 @@ class _FakeCatalog extends OnlineSourceCatalog<String> {
   String titleOf(String item) => item;
 
   @override
-  ShelfCoverMaterial get coverMaterial => ShelfCoverMaterial.glossyBook;
-
-  @override
-  Widget buildCover(BuildContext context, String item) =>
-      const ColoredBox(color: Colors.grey);
-
-  @override
-  void Function(BuildContext context, String item)? get openDetail => null;
-
-  @override
-  Widget buildVerifyAction(
-    BuildContext context, {
-    required Object? error,
-    required Future<void> Function() onVerified,
-  }) => const SizedBox.shrink();
+  String? coverOf(String item) => null;
 }

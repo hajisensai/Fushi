@@ -1,11 +1,10 @@
 import 'dart:io';
-
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_engine/media/torrent/magnet_utils.dart' show isMagnetUri;
 import 'package:fushi_engine/media/video/jimaku_client.dart'
     show detectSubtitleLanguage;
@@ -143,7 +142,7 @@ class AnimeSourceVideoClient
     );
   }
 
-  AnimeMihonRuntime get _runtime => manager.animeRuntime;
+  AnimeMihonHostRuntime get _runtime => manager.animeRuntime;
 
   @override
   String get remoteLibrarySourceId =>
@@ -497,7 +496,7 @@ class AnimeSourceVideoClient
   @override
   Future<RemoteVideoStreamUrls> remoteVideoStreamUrls(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final MihonEpisode? episode = episodeForVideoId(id);
     if (episode == null) {
@@ -615,7 +614,7 @@ class AnimeSourceVideoClient
     String id,
     File dest, {
     int? embeddedStreamIndex,
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
     void Function(double progress)? onProgress,
   }) async {
     // 按集 id 取这一集自己选中的流：「最近一次」槽可能已被另一集（下载中心并发的
@@ -807,7 +806,7 @@ class AnimeSourceVideoClient
   @override
   Future<({int positionMs, int updatedAtMs})> remoteVideoPosition(
     String id, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async => (positionMs: 0, updatedAtMs: 0);
 
   @override
@@ -815,7 +814,7 @@ class AnimeSourceVideoClient
     String id,
     int positionMs,
     int updatedAtMs, {
-    int episodeIndex = 0,
+    HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {}
 
   /// 封面必须经扩展自己的 OkHttp 客户端取（站点 Referer / cookie / 拦截器），裸

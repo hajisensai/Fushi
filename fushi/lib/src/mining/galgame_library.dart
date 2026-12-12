@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart' show GalgameCoverOrigin;
+
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
 
@@ -73,6 +75,7 @@ class GalgameEntry {
     this.japaneseLocaleMode = '',
     this.language,
     this.coverPath,
+    this.coverOrigin,
     this.playStatus = GalgamePlayStatus.unset,
     this.primarySource,
     this.releaseDate,
@@ -124,6 +127,10 @@ class GalgameEntry {
 
   /// 可选封面图绝对路径（null = 用默认游戏图标）。
   final String? coverPath;
+
+  /// [coverPath] 的来源（`galgames.cover_origin`，v187）；null = 没有封面或来源没记录。
+  /// 换封面只走 `GalgameRepository.replaceCover`（指针与来源成对写），[copyWith] 不改它俩。
+  final GalgameCoverOrigin? coverOrigin;
 
   /// 添加时间。
   final DateTime addedAt;
@@ -213,7 +220,6 @@ class GalgameEntry {
     String? upscalingMode,
     String? japaneseLocaleMode,
     String? language,
-    String? coverPath,
     GalgamePlayStatus? playStatus,
     String? primarySource,
     String? releaseDate,
@@ -233,7 +239,8 @@ class GalgameEntry {
       upscalingMode: upscalingMode ?? this.upscalingMode,
       japaneseLocaleMode: japaneseLocaleMode ?? this.japaneseLocaleMode,
       language: language ?? this.language,
-      coverPath: coverPath ?? this.coverPath,
+      coverPath: coverPath,
+      coverOrigin: coverOrigin,
       addedAt: addedAt,
       playStatus: playStatus ?? this.playStatus,
       primarySource: primarySource ?? this.primarySource,

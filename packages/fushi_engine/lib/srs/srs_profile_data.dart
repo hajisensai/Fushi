@@ -6,10 +6,11 @@
 /// 都是不针对单个副本的库级命令。
 library;
 
-import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show parseContract;
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 一个 profile 在本机 srs.db 里的规模。
 class SrsProfileFootprint {
@@ -67,6 +68,14 @@ class SrsProfileFootprint {
 /// srs.db 里出现过数据的 uid，与一次性存量扫描的完成时刻（毫秒；null = 还没扫过）。
 typedef SrsStoredProfiles = ({List<String> uids, int? orphanSweptAt});
 
+/// 库级内核命令（不针对单个副本），在后台 isolate 里跑。同库的别的库级命令（`srs_collection_merge.dart`）也经它。
+Future<Map<String, Object?>> srsRunLibraryCommand(
+  SrsCore core,
+  SrsKernelOp op, [
+  Map<String, Object?> args = const <String, Object?>{},
+  List<Uint8List> blobs = const <Uint8List>[],
+]) => _run(core, op, args, blobs);
+
 Future<Map<String, Object?>> _run(
   SrsCore core,
   SrsKernelOp op, [
@@ -75,7 +84,7 @@ Future<Map<String, Object?>> _run(
 ]) {
   final int address = core.address;
   final String? libraryPath = core.libraryPath;
-  return Isolate.run<Map<String, Object?>>(
+  return runIsolateWithRoots<Map<String, Object?>>(
     () => SrsCore.fromAddress(
       address,
       libraryPath: libraryPath,
@@ -209,9 +218,13 @@ Future<Set<String>> srsEditMetaSet(
     SrsKernelOp.metaSetEdit,
     <String, Object?>{'set': set.wire, 'add': ?add, 'remove': ?remove},
   );
-  return <String>{
-    for (final Object? v
-        in (r['values'] as List<Object?>?) ?? const <Object?>[])
-      v! as String,
-  };
+  return parseContract(
+    'meta_set_edit',
+    r,
+    (reply) => <String>{
+      for (final Object? v
+          in (reply['values'] as List<Object?>?) ?? const <Object?>[])
+        v! as String,
+    },
+  );
 }

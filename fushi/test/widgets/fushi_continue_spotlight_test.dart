@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/cover_provider_epoch.dart';
+import '../helpers/shortcut_scope.dart';
 
 /// 所有库页与首页共用的「继续」区（[FushiContinueSpotlight]，2026-10-31 合一）：
 /// 主卡皮只看封面方向——横图剧照是叠层主卡，竖图（书 / 游戏 / 只有竖海报的
@@ -48,26 +49,28 @@ void main() {
     ShellContentLayout layout = ShellContentLayout.grid,
     String? blockLabel,
     bool blockLeadingHero = false,
-  }) => MaterialApp(
-    theme: ThemeData(
-      extensions: <ThemeExtension<dynamic>>[
-        const FushiEinkTheme(false),
-        FushiShellTheme(contentLayout: layout),
-      ],
-    ),
-    home: Scaffold(
-      body: SingleChildScrollView(
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: width,
-            child: FushiContinueSpotlight(
-              main: entries.first,
-              side: entries.sublist(1),
-              showSideWhenNarrow: showSideWhenNarrow,
-              staggerEntrance: staggerEntrance,
-              blockLabel: blockLabel,
-              blockLeadingHero: blockLeadingHero,
+  }) => withShortcutScope(
+    MaterialApp(
+      theme: ThemeData(
+        extensions: <ThemeExtension<dynamic>>[
+          const FushiEinkTheme(false),
+          FushiShellTheme(contentLayout: layout),
+        ],
+      ),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: FushiContinueSpotlight(
+                main: entries.first,
+                side: entries.sublist(1),
+                showSideWhenNarrow: showSideWhenNarrow,
+                staggerEntrance: staggerEntrance,
+                blockLabel: blockLabel,
+                blockLeadingHero: blockLeadingHero,
+              ),
             ),
           ),
         ),

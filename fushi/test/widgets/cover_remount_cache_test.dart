@@ -11,6 +11,7 @@ import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/cover_provider_epoch.dart';
+import '../helpers/pump_real_until.dart';
 
 /// 库页网格是懒建的：卡片滚出视口卸载、滚回来重挂。重挂时不得重做「图本身的
 /// 属性」那几件事——宽高比判定（否则先画一帧 cover 再跳 contain，整排布局跳变）、
@@ -61,13 +62,12 @@ void main() {
 
   /// 等解码 + 主色采样 + 模糊烘焙这些真异步全部落地。
   Future<void> settleAsync(WidgetTester tester) async {
-    for (int i = 0; i < 20; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-      if (bakedLayer.evaluate().isNotEmpty) break;
-    }
+    await pumpRealUntil(
+      tester,
+      () => bakedLayer.evaluate().isNotEmpty,
+      what: 'blurred backdrop baked',
+      realStep: const Duration(milliseconds: 20),
+    );
     await tester.pumpAndSettle();
   }
 

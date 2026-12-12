@@ -3,6 +3,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
+
 /// v79 迁移（五张标签映射表合一，2026-08 数据层重构·用户拍板）：
 /// book/srt/video/collection/galgame *_tag_mappings → tag_assignments。
 ///  - epub/video：entry_key 与 added_at 原样平移；
@@ -15,6 +17,7 @@ void main() {
         ? 'video_book_uid'
         : 'book_uid';
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 79),
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
@@ -27,16 +30,8 @@ CREATE TABLE book_tags (
   created_at INTEGER NOT NULL
 )
 ''');
-          rawDb.execute('''
-CREATE TABLE srt_books (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  uid TEXT NOT NULL UNIQUE,
-  title TEXT NOT NULL,
-  srt_path TEXT NOT NULL,
-  imported_at INTEGER NOT NULL,
-  book_key TEXT NOT NULL DEFAULT ''
-)
-''');
+          // srt_books 在 v76–v78 没被台阶动过：v78 形状就是 v75 的真实定义。
+          seedRealV75Schema(rawDb, tables: <String>['srt_books']);
           rawDb.execute('''
 CREATE TABLE book_tag_mappings (
   id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
@@ -125,7 +120,6 @@ CREATE TABLE galgame_tag_mappings (
 
     final version = await db.customSelect('PRAGMA user_version').getSingle();
     expect(version.read<int>('user_version'), db.schemaVersion);
-    expect(db.schemaVersion, kFushiDbSchemaVersion);
 
     final List<TagAssignmentRow> rows = await db.getAllTagAssignments();
     expect(rows, hasLength(5), reason: '5 张表各 1 行有效映射（孤儿 srt 行丢弃）');
@@ -215,6 +209,7 @@ CREATE TABLE galgame_tag_mappings (
       '（真实迁移跑在 PRAGMA foreign_keys=ON，OR IGNORE 压不住 FK 违规；'
       'pre-v10 FK-off 时代的野库确有孤儿映射行）', () async {
     final FushiDatabase db = FushiDatabase.forTesting(
+      hostContext: DatabaseHostContext.forTests(migrateToVersion: 79),
       NativeDatabase.memory(
         setup: (rawDb) {
           // 刻意 FK ON——与生产连接一致，别让 fixture 遮住 FK 崩（review5-2

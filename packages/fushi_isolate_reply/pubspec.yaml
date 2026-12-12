@@ -1,0 +1,14 @@
+name: fushi_isolate_reply
+resolution: workspace
+description: >-
+  跨 isolate 请求 / 回信的错误信封（唯一实现）。同一 isolate 组里把失败的**原错误对象**与堆栈
+  原样送回宿主，显式带成败标记；对象发不过去时退成保留类型名与文本的 RemoteError；isolate 死亡时
+  让全部在等的请求以错误结束。原生库加载失败过了 isolate 边界仍是原类型——调用方「只接业务异常」
+  的前提靠它成立。纯 Dart，零依赖。
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+
+dev_dependencies:
+  test: ^1.24.0

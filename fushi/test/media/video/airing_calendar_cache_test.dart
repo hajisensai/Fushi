@@ -60,8 +60,9 @@ void main() {
         ],
       );
       final AiringScheduleCache? decoded = decodeAiringScheduleCache(
-        encodeAiringScheduleCache(cache),
         signature: 'sig',
+        fetchedAtMs: cache.fetchedAtMs,
+        episodesJson: encodeAiringEpisodes(cache.episodes),
         nowMs: 2000,
       );
       expect(decoded, isNotNull);
@@ -86,39 +87,34 @@ void main() {
       );
     });
 
-    test('misses on mismatched signature', () {
-      final String raw = encodeAiringScheduleCache(_cache());
-      expect(
-        decodeAiringScheduleCache(raw, signature: 'other', nowMs: 2000),
-        isNull,
-      );
-    });
-
     test('misses past TTL but hits inside it', () {
-      final String raw = encodeAiringScheduleCache(_cache(fetchedAtMs: 1000));
+      final String raw = encodeAiringEpisodes(_cache().episodes);
       const Duration ttl = Duration(hours: 3);
       final int justInside = 1000 + ttl.inMilliseconds;
       final int justPast = 1000 + ttl.inMilliseconds + 1;
-      expect(
-        decodeAiringScheduleCache(raw, signature: 'sig', nowMs: justInside),
-        isNotNull,
+      AiringScheduleCache? decodeAt(int nowMs) => decodeAiringScheduleCache(
+        signature: 'sig',
+        fetchedAtMs: 1000,
+        episodesJson: raw,
+        nowMs: nowMs,
       );
-      expect(
-        decodeAiringScheduleCache(raw, signature: 'sig', nowMs: justPast),
-        isNull,
-      );
+      expect(decodeAt(justInside), isNotNull);
+      expect(decodeAt(justPast), isNull);
     });
 
     test('rejects malformed payloads without throwing', () {
-      expect(decodeAiringScheduleCache('', signature: 'sig', nowMs: 0), isNull);
-      expect(
-        decodeAiringScheduleCache('not json', signature: 'sig', nowMs: 0),
-        isNull,
-      );
-      expect(
-        decodeAiringScheduleCache('[]', signature: 'sig', nowMs: 0),
-        isNull,
-      );
+      for (final String raw in <String>['', 'not json', '{}']) {
+        expect(
+          decodeAiringScheduleCache(
+            signature: 'sig',
+            fetchedAtMs: 0,
+            episodesJson: raw,
+            nowMs: 0,
+          ),
+          isNull,
+          reason: raw,
+        );
+      }
     });
   });
 

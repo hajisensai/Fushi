@@ -6,14 +6,10 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_navigation_groups.dart';
 import 'package:fushi/src/settings/settings_search.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -96,23 +92,9 @@ class SettingsHighlightedText extends StatelessWidget {
     if (ranges.isEmpty) {
       return Text(text, style: style, maxLines: maxLines);
     }
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool apple = SettingsKitStyle.of(context) == SettingsKitStyle.apple;
-    final TextStyle highlight = apple
-        ? TextStyle(
-            color: appleColorsOf(context).accent,
-            fontWeight: FontWeight.w600,
-          )
-        : TextStyle(
-            color: isEinkTheme(context)
-                ? scheme.onSurface
-                : scheme.onPrimaryContainer,
-            backgroundColor: isEinkTheme(context)
-                ? null
-                : scheme.primaryContainer,
-            fontWeight: FontWeight.w700,
-            decoration: isEinkTheme(context) ? TextDecoration.underline : null,
-          );
+    final TextStyle highlight = SettingsKitStyle.of(
+      context,
+    ).searchHighlight(context);
     final List<InlineSpan> spans = <InlineSpan>[];
     int cursor = 0;
     for (final TextRange range in ranges) {
@@ -257,7 +239,6 @@ class _ResultGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final SettingsKitStyle style = SettingsKitStyle.of(context);
     final SettingsIconTone tone = settingsIconToneFor(destination.id);
@@ -273,7 +254,7 @@ class _ResultGroup extends StatelessWidget {
           SettingsShapeIcon(
             icon: destination.icon,
             tone: tone,
-            size: style == SettingsKitStyle.apple ? 22 : 28,
+            size: style.headerIconExtents.$2,
           ),
           SizedBox(width: tokens.spacing.gap + 4),
           Expanded(
@@ -281,22 +262,15 @@ class _ResultGroup extends StatelessWidget {
               destination.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: style == SettingsKitStyle.apple
-                  ? FushiAppleMetrics.of(context).footnoteStyle(context)
-                  : theme.textTheme.titleSmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w700,
-                    ),
+              style: style.groupTitleStyle(context),
             ),
           ),
           SettingsCountBadge(count: entries.length),
         ],
       ),
     );
-    final double radius = SettingsKitRadii.card(style);
-    final Color surface = style == SettingsKitStyle.apple
-        ? appleColorsOf(context).secondaryGroupedBackground
-        : tokens.surfaces.card;
+    final double radius = style.cardRadius;
+    final Color surface = style.groupedCardSurface(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[

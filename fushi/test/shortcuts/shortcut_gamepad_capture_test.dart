@@ -120,10 +120,9 @@ void main() {
           ];
       for (final (_, GamepadButton button) in keys) {
         for (;;) {
-          final ShortcutAction? owner = registry.hasGamepadConflict(
-            action.scope,
+          final ShortcutAction? owner = registry.findConflict(
+            action,
             GamepadBinding(button),
-            exclude: action,
           );
           if (owner == null) break;
           registry.updateBinding(owner, const ShortcutBindingSet());

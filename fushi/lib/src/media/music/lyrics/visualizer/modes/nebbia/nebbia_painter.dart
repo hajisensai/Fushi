@@ -15,6 +15,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_scene_raster.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_chars.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/nebbia/nebbia_glass.dart';
@@ -390,6 +391,7 @@ class NebbiaPainter extends CustomPainter {
     required this.ticks,
     required this.controller,
     required this.font,
+    this.devicePixelRatio = 1,
   }) : super(repaint: ticks);
 
   final LyricVisualizerContext c;
@@ -397,6 +399,9 @@ class NebbiaPainter extends CustomPainter {
   final LyricVisualizerTicks ticks;
   final NebbiaController controller;
   final TextStyle font;
+
+  /// 窗外按物理像素光栅化用（与屏幕像素对齐）。
+  final double devicePixelRatio;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -441,6 +446,7 @@ class NebbiaPainter extends CustomPainter {
 
     final Rect full = Offset.zero & size;
     ui.Picture? scenePic;
+    LyricVisualizerSceneRaster? window;
     if (!seeThrough) {
       final ui.PictureRecorder rec = ui.PictureRecorder();
       final Canvas sc = Canvas(rec, full);
@@ -455,12 +461,14 @@ class NebbiaPainter extends CustomPainter {
         beat: aquaBeat,
       );
       scenePic = rec.endRecording();
-      canvas
-        ..drawRect(full, Paint()..color = colors.sky0)
-        ..save()
-        ..translate(shake.dx, shake.dy)
-        ..drawPicture(scenePic)
-        ..restore();
+      window = LyricVisualizerSceneRaster.of(
+        scenePic,
+        size,
+        shift: shake,
+        devicePixelRatio: devicePixelRatio,
+      );
+      canvas.drawRect(full, Paint()..color = colors.sky0);
+      window.paint(canvas);
     }
 
     // ---- 雾层 ----
@@ -469,18 +477,17 @@ class NebbiaPainter extends CustomPainter {
     final Color fogTint;
     if (!seeThrough) {
       fogTint = Color.lerp(colors.sky1, _haze, 0.2 + 0.3 * mist)!;
+      canvas.saveLayer(
+        full,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: 0.018 * h,
+            sigmaY: 0.018 * h,
+            tileMode: TileMode.clamp,
+          ),
+      );
+      window!.paint(canvas);
       canvas
-        ..saveLayer(
-          full,
-          Paint()
-            ..imageFilter = ui.ImageFilter.blur(
-              sigmaX: 0.018 * h,
-              sigmaY: 0.018 * h,
-              tileMode: TileMode.clamp,
-            ),
-        )
-        ..translate(shake.dx, shake.dy)
-        ..drawPicture(scenePic!)
         ..restore()
         ..drawRect(
           full,
@@ -496,10 +503,9 @@ class NebbiaPainter extends CustomPainter {
               sigmaY: 0.05 * h,
               tileMode: TileMode.clamp,
             ),
-        )
-        ..translate(shake.dx, shake.dy)
-        ..drawPicture(scenePic)
-        ..restore();
+        );
+      window.paint(canvas);
+      canvas.restore();
       // 乳白：下半部分略浓。
       canvas.drawRect(
         full,
@@ -620,6 +626,7 @@ class NebbiaPainter extends CustomPainter {
       }
     }
     canvas.restore();
+    window?.dispose();
     scenePic?.dispose();
   }
 
@@ -928,7 +935,8 @@ class NebbiaPainter extends CustomPainter {
       old.c != c ||
       old.s != s ||
       old.controller != controller ||
-      old.font != font;
+      old.font != font ||
+      old.devicePixelRatio != devicePixelRatio;
 }
 
 class _Drop {

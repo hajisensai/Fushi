@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:material_ui/material_ui.dart';
 
 // TODO-854 M1a-2：查词弹窗「下滑关闭」的注入 JS——单一真相，由桌面/移动两套查词
@@ -21,10 +22,13 @@ import 'package:material_ui/material_ui.dart';
 //
 // BUG-4925：与横滑脚本同一条选区判据——这一拉改动了选区（长按选字后往下拖、拖选区柄）
 // 时不上报；拉之前就留着的旧选区不挡下拉关闭。
-const String kPopupTopPullReleaseJs = '''
+const String kPopupTopPullReleaseJs =
+    '''
+$kFushiTouchTrackerJs
 (function(){
   if(window.__fushiTopPullInstalled) return;
   window.__fushiTopPullInstalled = true;
+  var T = window.__fushiTouch, tid = null;
   var startY = null;
   var pulled = false;
   var startSel = '';
@@ -46,19 +50,26 @@ const String kPopupTopPullReleaseJs = '''
     pulled = false;
   }
   // Touch (mobile).
+  // 单指按 identifier 认，不看 touches.length（滞留的幽灵触点，反馈 EETUnwU_ga）。
   window.addEventListener('touchstart', function(e){
-    if(!e.touches || e.touches.length !== 1) return;
-    startY = e.touches[0].clientY;
+    var t = T.begin(e);
+    if(!t) return;
+    if(T.multi(e, t.identifier)) { tid = null; startY = null; return; }
+    tid = t.identifier;
+    startY = t.clientY;
     pulled = false;
     startSel = selText();
   }, {passive: true});
   window.addEventListener('touchmove', function(e){
-    if(startY === null || !e.touches || e.touches.length !== 1) return;
-    if(atTop() && e.touches[0].clientY - startY > 48) {
+    T.track(e);
+    var t = T.find(e.touches, tid);
+    if(startY === null || !t) return;
+    if(T.multi(e, tid)) { tid = null; startY = null; return; }
+    if(atTop() && t.clientY - startY > 48) {
       pulled = true;
     }
   }, {passive: true});
-  window.addEventListener('touchend', function(){ fire('touch'); }, {passive: true});
+  window.addEventListener('touchend', function(e){ T.end(e); fire('touch'); }, {passive: true});
   // Pointer / mouse (desktop WebView2 — in-app popup + global overlay). The
   // 'touch' pointerType is already covered by the touch path above; only act on
   // mouse/pen so a single drag never fires twice on platforms that dispatch

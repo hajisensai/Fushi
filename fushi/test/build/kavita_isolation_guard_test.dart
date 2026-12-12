@@ -1,3 +1,8 @@
+// tests-for-changes: fushi/lib/src/media/kavita/**
+// tests-for-changes: fushi/lib/src/media/manga/kavita/**
+// tests-for-changes: fushi/lib/src/pages/implementations/kavita/**
+// tests-for-changes: packages/fushi_engine/lib/media/kavita/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -105,13 +110,19 @@ void main() {
   test(
     'the only database touch is the sourceMetadata binding (no schema change)',
     () {
-      final String database = File(
-        '../packages/fushi_core/lib/src/database/database.dart',
-      ).readAsStringSync();
-      expect(database, isNot(contains('kavita')));
-      final String tables = File(
-        '../packages/fushi_core/lib/src/database/tables.dart',
-      ).readAsStringSync();
+      // 只看代码与字符串（表名 / 列名 / SQL）：文档注释里提到「Kavita 对账也写这张表」
+      // 说的是别的子系统怎么用现有表，不是 schema 改动。
+      final String database = strip(
+        File(
+          '../packages/fushi_core/lib/src/database/database.dart',
+        ).readAsStringSync(),
+      );
+      expect(database.toLowerCase(), isNot(contains('kavita')));
+      final String tables = strip(
+        File(
+          '../packages/fushi_core/lib/src/database/tables.dart',
+        ).readAsStringSync(),
+      );
       expect(tables.toLowerCase(), isNot(contains('kavita')));
     },
   );

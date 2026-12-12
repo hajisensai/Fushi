@@ -16,7 +16,7 @@ void main() {
         bookKey: 'local-hash',
         title: 'Manga',
         epubPath: 'manga.json',
-        extractDir: '/tmp/manga',
+        extractDir: rootRegistry.toStored('/tmp/manga'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1,

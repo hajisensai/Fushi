@@ -80,6 +80,10 @@ String decodedSourceBasename(String path) {
 String normalizeVideoPath(String videoPath) =>
     p.normalize(videoPath).replaceAll('\\', '/');
 
+/// 外部打开视频的 bookUid 前缀（[externalVideoBookUid]）：按本机绝对路径派生，同一文件在
+/// 两台设备上 uid 不同。
+const String kExternalVideoBookUidPrefix = 'video/ext/';
+
 /// 纯函数：从外部视频「绝对路径」派生稳定 bookUid：`video/ext/<sha1前12>`。
 ///
 /// 用全路径的 sha1 前 12 位做唯一标识，保证同一文件每次打开命中同一条 VideoBook
@@ -94,7 +98,7 @@ String externalVideoBookUid(String videoPath) {
       .convert(utf8.encode(normalized))
       .toString()
       .substring(0, 12);
-  return 'video/ext/$digest';
+  return '$kExternalVideoBookUidPrefix$digest';
 }
 
 /// 纯函数：从 Dart entrypoint 的命令行参数列表里挑出第一个受支持的视频路径。

@@ -8,6 +8,7 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/video_fushi_page_source_corpus.dart';
+import '../../helpers/dart_decl_ast.dart';
 
 /// Source guard: video keyboard interaction + autoplay both need a real libmpv
 /// player (the host has none; load()/Player construction throws), so structure
@@ -452,7 +453,7 @@ void main() {
       // 仍不绑到裸箭头键（箭头是 time seek，TODO-090），故与既有 seek 语义不冲突。
       expect(page.contains('onSetDelay: _setDelayMs'), isTrue);
       expect(page.contains('_setDelayMs'), isTrue);
-      // 键盘默认：z = 减小字幕延迟、x = 增大（video co-active 组内无冲突）。
+      // 键盘默认：z = 减小字幕延迟、x = 增大（video 界面内无冲突）。
       expect(
         defaultHasKey(
           ShortcutAction.videoSubtitleDelayDecrease,
@@ -667,12 +668,9 @@ void main() {
     );
 
     test('_onDismissBarrierTap: hit char -> lookup handler; else dismiss', () {
-      final RegExpMatch? body = RegExp(
-        r'void _onDismissBarrierTap\(Offset globalPos\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(page);
-      expect(body, isNotNull, reason: 'cannot find _onDismissBarrierTap body');
-      final String b = body!.group(1)!;
+      final String b = DartSource.files(
+        videoFushiPageFiles(),
+      ).bodyCode('_onDismissBarrierTap');
       // BUG-910：barrier 关闭判定用 exactOnly:true（跳过查词裙边容差），点字幕行周围空白
       // halo 不误判成切词重查。查词/悬停仍用宽容差（不在本方法体）。
       final String fb = _flat(b);
@@ -702,16 +700,9 @@ void main() {
       // BUG-1592：形参表不再写死（新增第四个参数 `AudioCue? cue`——命中项带出的所属
       // cue，作制卡锚点）。本守卫要锁的是**方法体内的顺序**（沉浸门控先于 _lookupAt），
       // 不是签名长什么样，故按 `(...)` 整体匹配。
-      final RegExpMatch? body = RegExp(
-        r'Future<int> _handleSubtitleLookupTap\([^)]*\) \{(.*?)\n  \}',
-        dotAll: true,
-      ).firstMatch(page);
-      expect(
-        body,
-        isNotNull,
-        reason: 'cannot find _handleSubtitleLookupTap body',
-      );
-      final String b = body!.group(1)!;
+      final String b = DartSource.files(
+        videoFushiPageFiles(),
+      ).bodyCode('_handleSubtitleLookupTap');
       final int gate = b.indexOf('_immersiveAllowsLookup');
       final int lookupAt = b.indexOf('_lookupAt(');
       expect(

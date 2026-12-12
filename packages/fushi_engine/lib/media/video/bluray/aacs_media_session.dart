@@ -29,6 +29,16 @@ String redactAacsRelayUrls(String value) => value.replaceAll(
 /// 播放配置。关闭时加密码流报 [BlurayEncryptedStreamException]（接入解密前的行为）。
 // `aacsDecryptionAvailable` 的定义在 foundation/engine_host_bindings.dart（本库在文件头 export）。
 
+/// [AacsMediaSession.resolve] 在会话已关闭后（播放页 / FFmpeg 命令已收尾）被调用，
+/// 或解析途中会话被关掉。是收尾与解析赛跑的正常结局，不是程序错误：调用方按
+/// 「这次解析作废」处理。
+class AacsMediaSessionClosedException implements Exception {
+  const AacsMediaSessionClosedException();
+
+  @override
+  String toString() => 'AacsMediaSessionClosedException';
+}
+
 /// Owns decrypted inputs for one playback or FFmpeg command. Persistent media
 /// identities stay on disk; loopback capabilities are never written to the DB.
 class AacsMediaSession {
@@ -45,8 +55,13 @@ class AacsMediaSession {
   bool _hasProtectedStreams = false;
   bool get hasProtectedStreams => _hasProtectedStreams;
 
+  /// 关闭检查的唯一表达：会话关了（含解析途中被关），这次解析作废。
+  void _ensureOpen() {
+    if (_closed) throw const AacsMediaSessionClosedException();
+  }
+
   Future<String> resolve(String path) async {
-    if (_closed) throw StateError('Media session is closed');
+    _ensureOpen();
     if (!isBdavStreamPath(path)) return path;
     final Future<AacsStreamRelay?> pending = _streams.putIfAbsent(
       path,
@@ -57,10 +72,8 @@ class AacsMediaSession {
       _hasProtectedStreams = true;
       _resolvedUrls[relay.url] = path;
     }
-    if (_closed) {
-      await relay?.close();
-      throw StateError('Media session is closed');
-    }
+    if (_closed) await relay?.close();
+    _ensureOpen();
     return relay?.url ?? path;
   }
 
@@ -77,18 +90,12 @@ class AacsMediaSession {
       root,
       () => loadAacsConfiguration(root),
     );
-    if (_closed) throw StateError('Media session is closed');
-    try {
-      return await AacsStreamRelay.open(
-        streamPath: path,
-        unitKeyFile: configuration.unitKeyFile,
-        volumeUniqueKey: configuration.volumeUniqueKey,
-      );
-    } on StateError {
-      throw const AacsConfigurationException(
-        AacsConfigurationError.invalidConfiguration,
-      );
-    }
+    _ensureOpen();
+    return AacsStreamRelay.open(
+      streamPath: path,
+      unitKeyFile: configuration.unitKeyFile,
+      volumeUniqueKey: configuration.volumeUniqueKey,
+    );
   }
 
   Future<String> playbackSource(BluraySource source) async {

@@ -15,7 +15,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import app.fushi.reader.constants.ChannelNames;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
@@ -117,30 +116,30 @@ final class FloatingBallChannel {
 
     private FloatingBallChannel() {}
 
-    static void registerWith(@NonNull FlutterEngine engine, @NonNull Context context) {
+    @NonNull
+    static MethodChannel.MethodCallHandler handler(@NonNull FlutterEngine engine,
+            @NonNull MethodChannel ch, @NonNull Context context) {
         final Context app = context.getApplicationContext();
-        MethodChannel ch = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.FLOATING_BALL);
-        ch.setMethodCallHandler((call, result) -> {
+        final MethodChannel.MethodCallHandler handler = (call, result) -> {
             try {
                 handle(context, app, call, result);
             } catch (RuntimeException e) {
                 Log.w(TAG, "floating_ball." + call.method + " failed", e);
                 result.error("FLOATING_BALL_ERROR", e.getMessage(), null);
             }
-        });
+        };
         channel = ch;
         channelEngine = engine;
-        bindOcrChannel(engine);
+        bindOcrChannel(engine, ch);
+        return handler;
     }
 
-    private static void bindOcrChannel(@NonNull FlutterEngine engine) {
+    private static void bindOcrChannel(@NonNull FlutterEngine engine, @NonNull MethodChannel ch) {
         if (engine == ocrEngine) return;
         final PendingDartReplies replies = new PendingDartReplies();
         ocrEngine = engine;
         ocrReplies = replies;
-        ocrChannel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(),
-                ChannelNames.FLOATING_BALL);
+        ocrChannel = ch;
         engine.addEngineLifecycleListener(new FlutterEngine.EngineLifecycleListener() {
             @Override
             public void onPreEngineRestart() {

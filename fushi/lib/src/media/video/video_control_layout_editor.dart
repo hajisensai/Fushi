@@ -12,8 +12,7 @@ import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// 控制条 9 槽位拖拽编辑器（TODO-274/312 phase 2）。从旧
 /// `VideoQuickSettingsSheet._buildControlDragEditor` 系列方法原样抽出为独立控件
@@ -112,8 +111,7 @@ class _VideoControlLayoutEditorState extends State<VideoControlLayoutEditor> {
     BuildContext context,
     ControlSlotRegionBuilder<VideoControlSlot> buildSlotRegion,
   ) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final FushiAppleColors apple = appleColorsOf(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     // 舞台 = 播放器缩略画面。模拟画面底：MD3 用 surfaceContainerHigh→Highest
     // 渐变；Apple 用分组底的两级系统灰。顶栏 / 屏幕两侧竖条 / 底栏都按真实位置
     // 浮在画面上（BUG-2448：三行堆叠、行高随内容，槽位两两不重叠；舞台只保留
@@ -121,12 +119,7 @@ class _VideoControlLayoutEditorState extends State<VideoControlLayoutEditor> {
     final Gradient frame = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: isGlassDesign(context)
-          ? <Color>[
-              apple.tertiaryGroupedBackground,
-              apple.secondaryGroupedBackground,
-            ]
-          : <Color>[cs.surfaceContainerHigh, cs.surfaceContainerHighest],
+      colors: <Color>[roles.raisedSurface, roles.raisedSurfaceHighest],
     );
     return ControlStagePanel(
       key: const ValueKey<String>('video-control-editor-preview'),
@@ -406,17 +399,11 @@ class VideoImmersiveControlLayoutEditor extends StatelessWidget {
     BuildContext context,
     ControlSlotRegionBuilder<VideoImmersiveSlot> buildSlotRegion,
   ) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final FushiAppleColors apple = appleColorsOf(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     final Gradient frame = LinearGradient(
       begin: Alignment.topCenter,
       end: Alignment.bottomCenter,
-      colors: isGlassDesign(context)
-          ? <Color>[
-              apple.tertiaryGroupedBackground,
-              apple.secondaryGroupedBackground,
-            ]
-          : <Color>[cs.surfaceContainerHigh, cs.surfaceContainerHighest],
+      colors: <Color>[roles.raisedSurface, roles.raisedSurfaceHighest],
     );
     return ControlStagePanel(
       key: const ValueKey<String>('video-immersive-control-editor-preview'),

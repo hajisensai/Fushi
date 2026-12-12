@@ -7,6 +7,11 @@ import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi/src/stats/stat_range.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 // 统计中心「自定义区间」：用户任选起止日（都含），范围区块（图表 / 所选范围卡 /
 // 按媒体等）全部跟随。区间仍由 [StatRange] 一处解析，不另造取数路径。
 
@@ -17,11 +22,16 @@ StatRange _custom(String from, String to, {String today = _today}) =>
     StatRange.resolve(
       StatRangeSelection.custom(fromKey: from, toKey: to),
       todayKey: today,
+      calendar: _kCal,
       earliestKey: _earliest,
     );
 
-StatRange _resolve(StatRangeSelection s) =>
-    StatRange.resolve(s, todayKey: _today, earliestKey: _earliest);
+StatRange _resolve(StatRangeSelection s) => StatRange.resolve(
+  s,
+  todayKey: _today,
+  calendar: _kCal,
+  earliestKey: _earliest,
+);
 
 void main() {
   group('StatRange 自定义区间', () {
@@ -127,16 +137,17 @@ void main() {
     });
 
     test('跨午夜按写入时的统计日取舍：重置 = 4 时，凌晨 2 点的段算前一天', () {
-      final int saved = FushiDatabase.statDayResetHour;
-      addTearDown(() => FushiDatabase.statDayResetHour = saved);
-      FushiDatabase.statDayResetHour = 4;
+      final int saved = _kCal.dayResetHour;
+      addTearDown(
+        () => _kCal = StatCalendar(
+          dayResetHour: saved,
+          weekStartDay: _kCal.weekStartDay,
+        ),
+      );
+      _kCal = StatCalendar(dayResetHour: 4, weekStartDay: _kCal.weekStartDay);
       // 9 月 10 日凌晨 2 点读的书记在 09-09。
-      final String lateNight = FushiDatabase.statDateKeyOf(
-        DateTime(2026, 9, 10, 2),
-      );
-      final String morning = FushiDatabase.statDateKeyOf(
-        DateTime(2026, 9, 10, 5),
-      );
+      final String lateNight = _kCal.dateKeyOf(DateTime(2026, 9, 10, 2));
+      final String morning = _kCal.dateKeyOf(DateTime(2026, 9, 10, 5));
       expect(lateNight, '2026-09-09');
       expect(morning, '2026-09-10');
 

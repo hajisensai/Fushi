@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_core/fushi_core.dart' show GalgameSourceRow;
-
+import 'package:fushi_core/fushi_core.dart'
+    show GalgameCoverOrigin, GalgameSourceRow;
 import 'package:fushi/src/mining/galgame_cover_download.dart';
 import 'package:fushi/src/media/metadata/scrape_cover_preview.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
@@ -86,9 +87,9 @@ enum GalgameCandidateCoverOutcome { applied, noCover, failed }
 ///
 /// 封面 URL 与 [applyGalgameScrapeCandidate] 同口径：先 `fetchById` 取详情里的完整
 /// 封面，详情没有再退回候选缩略图 URL。下载走 [downloadGalgameCoverToFile]（统一
-/// 封面落盘入口、`game_covers/<id>.<ext>`），成功才 `setCoverPath`；任何一步失败
-/// 都不动旧封面。用户手选的封面本来就受保护——自动补图只在「没有可用封面文件」
-/// 时才下载（[shouldAutoDownloadScrapedCover]），所以这里不需要额外标记。
+/// 封面落盘入口、`game_covers/<id>.<ext>`），成功才经 [GalgameRepository.replaceCover]
+/// 把指针与来源（[GalgameCoverOrigin.scrapePicked]：用户亲手选的，存储页只读）成对写进库；
+/// 任何一步失败都不动旧封面。
 /// [coverHttpClient] / [coverDirectory] 是测试接缝。
 Future<GalgameCandidateCoverOutcome> applyGalgameCandidateCover({
   required GalgameRepository repo,
@@ -120,17 +121,23 @@ Future<GalgameCandidateCoverOutcome> applyGalgameCandidateCover({
         ? GalgameCandidateCoverOutcome.failed
         : GalgameCandidateCoverOutcome.noCover;
   }
-  final String? saved = await downloadGalgameCoverToFile(
-    gameId: gameId,
-    url: url,
-    client: coverHttpClient,
-    coverDirectory: coverDirectory,
-  );
-  if (saved == null) return GalgameCandidateCoverOutcome.failed;
-  // 下载期间条目可能已被移除：行不在就不写。
-  if (repo.byId(gameId) == null) return GalgameCandidateCoverOutcome.failed;
-  await repo.setCoverPath(gameId, saved);
-  return GalgameCandidateCoverOutcome.applied;
+  final String coverUrl = url;
+  // 用户亲手选的候选：记成 [GalgameCoverOrigin.scrapePicked]（存储页只读）。下载失败或
+  // 期间条目被移除都不写。
+  final GalgameCoverWrite? saved = await repo.replaceCover(gameId, () async {
+    final String? path = await downloadGalgameCoverToFile(
+      gameId: gameId,
+      url: coverUrl,
+      client: coverHttpClient,
+      coverDirectory: coverDirectory,
+    );
+    return path == null
+        ? null
+        : (path: path, origin: GalgameCoverOrigin.scrapePicked);
+  });
+  return saved == null
+      ? GalgameCandidateCoverOutcome.failed
+      : GalgameCandidateCoverOutcome.applied;
 }
 
 String? _nonEmptyUrl(String? url) {
@@ -318,16 +325,20 @@ Future<void> _downloadScrapedCover({
     );
   }
   if (!shouldDownload) return;
-  final String? saved = await downloadGalgameCoverToFile(
-    gameId: gameId,
-    url: coverUrl!,
-    client: httpClient,
-    coverDirectory: coverDirectory,
-  );
-  if (saved == null) return; // 失败静默：原因已进 debug 日志，旧封面保留。
-  // 下载期间条目可能已被移除：仓储按 id 更新，行不在就不写。
-  if (repo.byId(gameId) == null) return;
-  await repo.setCoverPath(gameId, saved);
+  // 显式「使用」= 用户亲手选的（只读）；自动补齐 = 生成物（存储页可删，没有可用封面时
+  // 下次补齐再下）。失败静默：原因已进 debug 日志，旧封面保留；期间条目被移除不写。
+  final GalgameCoverOrigin origin = replaceExistingCover
+      ? GalgameCoverOrigin.scrapePicked
+      : GalgameCoverOrigin.scrapeAuto;
+  await repo.replaceCover(gameId, () async {
+    final String? path = await downloadGalgameCoverToFile(
+      gameId: gameId,
+      url: coverUrl!,
+      client: httpClient,
+      coverDirectory: coverDirectory,
+    );
+    return path == null ? null : (path: path, origin: origin);
+  });
 }
 
 /// 弹窗主体（导出便于 widget 测试直接构造并注入 [controllerOverride]）。
@@ -364,7 +375,8 @@ class GalgameScrapeDialog extends StatefulWidget {
   State<GalgameScrapeDialog> createState() => _GalgameScrapeDialogState();
 }
 
-class _GalgameScrapeDialogState extends State<GalgameScrapeDialog> {
+class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
+    with StateResourceScope<GalgameScrapeDialog> {
   late final TextEditingController _queryCtrl = TextEditingController(
     text: galgameScrapeInitialQuery(widget.game, widget.initialQuery),
   );
@@ -388,7 +400,7 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog> {
   void initState() {
     super.initState();
     // 首帧后按预填词自动首搜（与书/视频刮削弹窗同款省一次点击）。
-    WidgetsBinding.instance.addPostFrameCallback((_) => _search());
+    schedulePostFrame((_) => _search());
   }
 
   @override

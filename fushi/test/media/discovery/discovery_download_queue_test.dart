@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import '../../helpers/real_until.dart';
 
 DiscoveryResourceItem _item(
   String id, {
@@ -32,10 +33,7 @@ Future<DiscoveryPayload> _defaultResolver(DiscoveryResourceItem item) async =>
     item.payload!;
 
 Future<void> _waitFor(bool Function() condition) async {
-  for (int i = 0; i < 500 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(condition(), isTrue);
+  await untilReal(condition, what: 'condition()');
 }
 
 void main() {

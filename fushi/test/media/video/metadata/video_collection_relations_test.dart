@@ -420,7 +420,9 @@ void main() {
           VideoBooksCompanion(
             bookUid: Value<String>('$name-e1'),
             title: Value<String>('$name-e1'),
-            videoPath: Value<String>('D:/$name/$name - 01.mkv'),
+            videoPath: Value<StoredPath?>(
+              rootRegistry.toStored('D:/$name/$name - 01.mkv'),
+            ),
           ),
         );
         await db.addToCollection(id, MediaKind.video, '$name-e1');
@@ -535,7 +537,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: Value<String>(uid),
         title: Value<String>(uid),
-        videoPath: Value<String>('D:/$uid.mkv'),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored('D:/$uid.mkv')),
       ),
     );
 

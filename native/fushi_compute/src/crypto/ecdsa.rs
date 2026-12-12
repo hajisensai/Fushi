@@ -13,9 +13,6 @@ use p256::ecdsa::{
 
 use crate::{guard, status};
 
-/// 验签不通过（签名格式合法但不对，或 r / s 不在 [1, n-1]）。
-pub const P256_SIGNATURE_INVALID: i32 = -22;
-
 unsafe fn signing_key(d: *const u8) -> Option<SigningKey> {
     let d: &[u8; 32] = &*(d as *const [u8; 32]);
     SigningKey::from_bytes(d.into()).ok()
@@ -73,7 +70,7 @@ pub unsafe extern "C" fn ffc_crypto_p256_sign_sha256(
 }
 
 /// 用 65 字节未压缩点验 `msg` 的 P1363 签名。通过返回 [status::OK]，不对返回
-/// [P256_SIGNATURE_INVALID]，点不合法（不在曲线上 / 不是 `04` 前缀）返回 [status::BAD_INPUT]。
+/// [status::P256_SIGNATURE_INVALID]，点不合法（不在曲线上 / 不是 `04` 前缀）返回 [status::BAD_INPUT]。
 ///
 /// # Safety
 /// `point` 65 字节、`msg` `len` 字节、`sig` 64 字节可读。
@@ -96,12 +93,12 @@ pub unsafe extern "C" fn ffc_crypto_p256_verify_sha256(
             return status::BAD_INPUT;
         };
         let Ok(sig) = Signature::from_slice(std::slice::from_raw_parts(sig, 64)) else {
-            return P256_SIGNATURE_INVALID;
+            return status::P256_SIGNATURE_INVALID;
         };
         if key.verify(bytes(msg, len), &sig).is_ok() {
             status::OK
         } else {
-            P256_SIGNATURE_INVALID
+            status::P256_SIGNATURE_INVALID
         }
     })
 }
@@ -131,7 +128,7 @@ mod tests {
             );
             assert_eq!(
                 ffc_crypto_p256_verify_sha256(point.as_ptr(), b"ho".as_ptr(), 2, sig.as_ptr()),
-                P256_SIGNATURE_INVALID
+                status::P256_SIGNATURE_INVALID
             );
             let zero = [0u8; 32];
             assert_eq!(

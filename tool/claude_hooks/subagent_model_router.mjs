@@ -5,18 +5,24 @@
 // ignored, so conversation framing cannot change the routing. Types not listed pass through
 // untouched (fork, Explore, claude-code-guide...).
 //
+// Default is Sonnet (2026-12-05): `general` and every implicit dispatch run on Sonnet; Opus is
+// reached only by picking `reviewer` (review / root cause) or `architect` (schema, sync,
+// lifecycle, concurrency, native boundary, anything cross-module or stateful / timing-sensitive) on task content. Before this,
+// the implicit default was Opus and 99% of subagent spend landed there (fast-workflow.md audit),
+// most of it on tasks whose difficulty was overestimated.
+//
 // Why the redirect: built-in general-purpose carries every tool schema, the skills list and the
 // MCP / session prompt sections (~54k baseline tokens re-read on every turn). `general` is the
-// same Opus role with only the tools subagents actually use (2026-11-05 audit: first-turn
+// same role with only the tools subagents actually use (2026-11-05 audit: first-turn
 // baseline 51.9k -> 34.3k in this repo). Same logic as ~/.claude/hooks/subagent_model_router.py
 // on the maintainer's machine; keep both in sync.
 
 import { pathToFileURL } from 'node:url';
 
 /** @type {ReadonlySet<string>} */
-export const SONNET_TYPES = new Set(['scout', 'worker']);
+export const SONNET_TYPES = new Set(['scout', 'worker', 'general', 'general-purpose', 'claude']);
 /** @type {ReadonlySet<string>} */
-export const OPUS_TYPES = new Set(['reviewer', 'general', 'general-purpose', 'claude', 'Plan']);
+export const OPUS_TYPES = new Set(['reviewer', 'architect', 'Plan']);
 /** @type {Readonly<Record<string, string>>} */
 export const REDIRECT_TYPES = { 'general-purpose': 'general' };
 

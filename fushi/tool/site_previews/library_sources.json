@@ -317,7 +317,7 @@
       "attribution": "Tears of Steel (CC) Blender Foundation | mango.blender.org",
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/70/Tos-poster.png/960px-Tos-poster.png",
-        "sha256": "777466845181fa7c3fb58154aef6a6a67976de7c97bdfcf377e003d7592d6c6b",
+        "sha256": "4de360140a8614e7d939c4b7344d51505cbd0909eb0ca705575c42fde76dce48",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:Tos-poster.png",
         "license": "CC BY 3.0",
         "attribution": "(CC) Blender Foundation | Project Mango"
@@ -479,6 +479,186 @@
       ]
     },
     {
+      "id": "pepper-carrot-ep04",
+      "kind": "manga",
+      "title": "ペッパー＆キャロット 第4話 天才のひらめき",
+      "series": "ペッパー＆キャロット",
+      "author": "David Revoy",
+      "license": {
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "sourcePage": "https://www.peppercarrot.com/ja/webcomic/ep04_Stroke-of-genius.html",
+      "attribution": "Art: David Revoy, www.peppercarrot.com; 日本語翻訳: guruguru",
+      "pages": [
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P01.jpg",
+          "sha256": "2ba94c233d18fc9aaa738da29f725328082174fdcda59d982df39a849f4aacdb"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P02.jpg",
+          "sha256": "17a008bbcbc72e133bdc4e198091a9e422b2960694098bb0dfa57b07f6e4eefe"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P03.jpg",
+          "sha256": "fb36b9c8ee40448e52100b393978869c9946d664a6c402f0f0f5dd1e2b3f41fe"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P04.jpg",
+          "sha256": "f517dc7bdd71e02a1953ff2cb9cee8f6e1297a8898216830617e5921a48261dc"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P06.jpg",
+          "sha256": "695ebf3df7c3a428881bf5d096843774cf258644213bfd0dfc40f00524569a5c"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P07.jpg",
+          "sha256": "9a72dbf2170622fb7f7eb5cb98f7b01acba46c8f7acdbe39491ac42af67836f5"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep04_Stroke-of-genius/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E04P08.jpg",
+          "sha256": "ac4e67e9245a423fbe5039b2e5a4a49db74265ce16e822a4d86dae7c13e0d6d7"
+        }
+      ]
+    },
+    {
+      "id": "pepper-carrot-ep06",
+      "kind": "manga",
+      "title": "ペッパー＆キャロット 第6話 魔法薬コンテスト",
+      "series": "ペッパー＆キャロット",
+      "author": "David Revoy",
+      "license": {
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "sourcePage": "https://www.peppercarrot.com/ja/webcomic/ep06_The-Potion-Contest.html",
+      "attribution": "Art: David Revoy, www.peppercarrot.com; 日本語翻訳: guruguru",
+      "pages": [
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P01.jpg",
+          "sha256": "663ab4dd9364655a6e4b2a30898958fcd310e7299cada03d393838b666a5f11b"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P02.jpg",
+          "sha256": "c9b3cbe512dcad1c587d6b74e8acf88547d9b7150794403ef8e52203659a18df"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P03.jpg",
+          "sha256": "48127f4502d8742a47c01171c318d788ab97a034069008ecb777727de6b4c9b6"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P04.jpg",
+          "sha256": "29c2b45afaaf6ffa6a45e864ee8a38b32756ac903753bbb12cbb1086d438c81d"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P05.jpg",
+          "sha256": "91f45f94cf75abd1532127696045e15be38327c720fabced1cc95e26dd93d1d0"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P06.jpg",
+          "sha256": "eedd3aad4436c00cfebd00c8116c5d184e4ce2a6bb091ddcfcec93c06df79218"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P07.jpg",
+          "sha256": "f9b860683261e459523b4d8efcaeec91530907b642748a73ec1899a89fea37b8"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P08.jpg",
+          "sha256": "63cde3fceb4f7fb1ca5de62779cafbca4027ee5ba2e190417474315090d2fe96"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P09.jpg",
+          "sha256": "6db7bc06126022aaf0514515bb527634911d31d3d196f8d1a13e34f661a67cf4"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep06_The-Potion-Contest/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E06P10.jpg",
+          "sha256": "5e67888ddedd77b5a92f5cc2d019889d57ff630543e66fcdaf45fbd46e746ae3"
+        }
+      ]
+    },
+    {
+      "id": "pepper-carrot-ep07",
+      "kind": "manga",
+      "title": "ペッパー＆キャロット 第7話 願い事",
+      "series": "ペッパー＆キャロット",
+      "author": "David Revoy",
+      "license": {
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "sourcePage": "https://www.peppercarrot.com/ja/webcomic/ep07_The-Wish.html",
+      "attribution": "Art: David Revoy, www.peppercarrot.com; 日本語翻訳: guruguru",
+      "pages": [
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep07_The-Wish/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E07P01.jpg",
+          "sha256": "2eb3615e099727516efc34e3357bcc5d886573b568088c39ce1a7dcec96e904d"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep07_The-Wish/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E07P02.jpg",
+          "sha256": "77a6c75310be7a2cd391eeeae415687174b12f0f34d667311df648088f3b3827"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep07_The-Wish/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E07P03.jpg",
+          "sha256": "2a063a12bd0b39970f21ee53d3bbba7ce949d047669c4481b01f017bdd0e8fd8"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep07_The-Wish/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E07P04.jpg",
+          "sha256": "e43834b72c9f8d58bd77c6a8ca4764d7797aabf82cde91602ff02733b18d6a8f"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep07_The-Wish/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E07P05.jpg",
+          "sha256": "73fa04a347031846fe70c1fe7cdc0f763eac1dfd2c865fe6008f0a81644bcb16"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep07_The-Wish/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E07P06.jpg",
+          "sha256": "5d566e9f4621b789ef7115afc3c5c0534ff54edb82ad0bfd5dbfec6d29a59d02"
+        }
+      ]
+    },
+    {
+      "id": "pepper-carrot-ep08",
+      "kind": "manga",
+      "title": "ペッパー＆キャロット 第8話 ペッパーの誕生パーティー",
+      "series": "ペッパー＆キャロット",
+      "author": "David Revoy",
+      "license": {
+        "name": "CC BY 4.0",
+        "url": "https://creativecommons.org/licenses/by/4.0/"
+      },
+      "sourcePage": "https://www.peppercarrot.com/ja/webcomic/ep08_Pepper-s-Birthday-Party.html",
+      "attribution": "Art: David Revoy, www.peppercarrot.com; 日本語翻訳: guruguru",
+      "pages": [
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P01.jpg",
+          "sha256": "db72349913f9b08ea43cd7199c915fd082bf17510985a94eff2d54f6ea48f348"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P02.jpg",
+          "sha256": "e16594e1d5388b6ade00b52e52a4aedf604676171f7fb43be2ef5b0da8470ab3"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P03.jpg",
+          "sha256": "21341648a1dd88c35a70610d05d3000da38024421836b4c5c695c1832ffb9b4b"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P04.jpg",
+          "sha256": "0d8faa878fc5cf320620999c7bdf74cb76c88ff0c4a54ab713753dc29e51f7ae"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P05.jpg",
+          "sha256": "2b474b5173c805f6e9dc11312d61d4f8663890a8cea1413dc7f8ae027693753b"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P06.jpg",
+          "sha256": "535c1ae6729633a8cfecbc62da5d9600cc1fa70717261a45998c53cf7366d067"
+        },
+        {
+          "url": "https://www.peppercarrot.com/0_sources/ep08_Pepper-s-Birthday-Party/low-res/ja_Pepper-and-Carrot_by-David-Revoy_E08P07.jpg",
+          "sha256": "c031e9d4b59c121580704f961633f87ab08baa4ea3be0434600ad5463644609b"
+        }
+      ]
+    },
+    {
       "id": "supertuxkart",
       "kind": "game",
       "title": "SuperTuxKart",
@@ -491,7 +671,7 @@
       "attribution": "SuperTuxKart in-race screenshot by QwertyChouskie, CC BY-SA 4.0",
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/SuperTuxKart_in-race_%282018%29.png/960px-SuperTuxKart_in-race_%282018%29.png",
-        "sha256": "4ab76b6a290a262b5a870d9da1c1eec6c30075e9ed10893fbb674579995ee2ac",
+        "sha256": "52004fe08f1300fe6d8e2cd4afd9abe1e31bb392e010ec53a59a1d64b476b135",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:SuperTuxKart_in-race_(2018).png",
         "license": "CC BY-SA 4.0",
         "attribution": "QwertyChouskie, Wikimedia Commons"
@@ -548,10 +728,209 @@
       "attribution": "The Battle for Wesnoth title screen, Wesnoth Team, GPL",
       "cover": {
         "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a8/The_Battle_for_Wesnoth-Title_Screen.png/960px-The_Battle_for_Wesnoth-Title_Screen.png",
-        "sha256": "9901b62570f32f8a05bb676664773fc8a67437ce0ad7639bf762988d5a5fd696",
+        "sha256": "a69842223102766dbde6f190829d65539f64ed501be6b92fe38a0d12e99a5469",
         "sourcePage": "https://commons.wikimedia.org/wiki/File:The_Battle_for_Wesnoth-Title_Screen.png",
         "license": "GPL（Wikimedia Commons 标注）",
         "attribution": "Wesnoth Team, Wikimedia Commons"
+      }
+    },
+    {
+      "id": "music-nami",
+      "kind": "music",
+      "title": "波のかたち",
+      "author": "ふし音楽室",
+      "year": 2026,
+      "genre": "Ambient",
+      "license": {
+        "name": "自制：fetch_library_fixtures.dart 用 ffmpeg 现合成的和弦音（无任何第三方录音）；封面画作为公有领域",
+        "url": "https://commons.wikimedia.org/wiki/Commons:Licensing"
+      },
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg",
+      "attribution": "音轨：Fushi 自制合成音（ふし音楽室 为虚构的演示艺人名）；封面：葛飾北斎「神奈川沖浪裏」、Wikimedia Commons",
+      "tracks": [
+        "沖の風",
+        "白い波頭",
+        "遠い富士",
+        "潮騒"
+      ],
+      "cover": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a5/Tsunami_by_hokusai_19th_century.jpg/960px-Tsunami_by_hokusai_19th_century.jpg",
+        "sha256": "f615e079c64a69bcb50bd6c832c9d5d35359077c216ed90bf5806ef28df01c0c",
+        "sourcePage": "https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg",
+        "license": "Public domain（Wikimedia Commons 标注）",
+        "attribution": "葛飾北斎「神奈川沖浪裏」、Wikimedia Commons",
+        "crop": [
+          0.02,
+          0.0,
+          0.692,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": "music-asayake",
+      "kind": "music",
+      "title": "朝焼けの山",
+      "author": "Kaze Trio",
+      "year": 2026,
+      "genre": "Ambient",
+      "license": {
+        "name": "自制：fetch_library_fixtures.dart 用 ffmpeg 现合成的和弦音（无任何第三方录音）；封面画作为公有领域",
+        "url": "https://commons.wikimedia.org/wiki/Commons:Licensing"
+      },
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg",
+      "attribution": "音轨：Fushi 自制合成音（Kaze Trio 为虚构的演示艺人名）；封面：葛飾北斎「凱風快晴」、Wikimedia Commons",
+      "tracks": [
+        "夜明け前",
+        "赤い稜線",
+        "南風",
+        "晴れわたる"
+      ],
+      "cover": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/57/Red_Fuji_southern_wind_clear_morning.jpg/960px-Red_Fuji_southern_wind_clear_morning.jpg",
+        "sha256": "c0241037f41e21afd76877fb4e5593b6279f05d0eafc7c92f1f6fd980a1138c1",
+        "sourcePage": "https://commons.wikimedia.org/wiki/File:Red_Fuji_southern_wind_clear_morning.jpg",
+        "license": "Public domain（Wikimedia Commons 标注）",
+        "attribution": "葛飾北斎「凱風快晴」、Wikimedia Commons",
+        "crop": [
+          0.166,
+          0.0,
+          0.834,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": "music-ume",
+      "kind": "music",
+      "title": "梅の小径",
+      "author": "Hana Ensemble",
+      "year": 2026,
+      "genre": "Piano",
+      "license": {
+        "name": "自制：fetch_library_fixtures.dart 用 ffmpeg 现合成的和弦音（无任何第三方录音）；封面画作为公有领域",
+        "url": "https://commons.wikimedia.org/wiki/Commons:Licensing"
+      },
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Plum_garden_at_Kameido_(Kameido_umeyashiki)_(CBL_J_2693).jpg",
+      "attribution": "音轨：Fushi 自制合成音（Hana Ensemble 为虚构的演示艺人名）；封面：歌川広重「名所江戸百景 亀戸梅屋舗」、Chester Beatty Library、Wikimedia Commons",
+      "tracks": [
+        "早咲き",
+        "枝の影",
+        "香る庭",
+        "春を待つ",
+        "夕暮れの茶屋"
+      ],
+      "cover": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5c/Plum_garden_at_Kameido_%28Kameido_umeyashiki%29_%28CBL_J_2693%29.jpg/960px-Plum_garden_at_Kameido_%28Kameido_umeyashiki%29_%28CBL_J_2693%29.jpg",
+        "sha256": "4ff8d866e568b94ab2d8a808d7110e5fd79e0ac789d5e0b5262af1ff4abeb378",
+        "sourcePage": "https://commons.wikimedia.org/wiki/File:Plum_garden_at_Kameido_(Kameido_umeyashiki)_(CBL_J_2693).jpg",
+        "license": "Public domain（Wikimedia Commons 标注）",
+        "attribution": "歌川広重「名所江戸百景 亀戸梅屋舗」、Chester Beatty Library、Wikimedia Commons",
+        "crop": [
+          0.0,
+          0.1,
+          1.0,
+          0.7877
+        ]
+      }
+    },
+    {
+      "id": "music-yoru-no-yuki",
+      "kind": "music",
+      "title": "夜の雪",
+      "author": "Yukimichi",
+      "year": 2026,
+      "genre": "Lo-fi",
+      "license": {
+        "name": "自制：fetch_library_fixtures.dart 用 ffmpeg 现合成的和弦音（无任何第三方录音）；封面画作为公有领域",
+        "url": "https://commons.wikimedia.org/wiki/Commons:Licensing"
+      },
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg",
+      "attribution": "音轨：Fushi 自制合成音（Yukimichi 为虚构的演示艺人名）；封面：歌川広重「東海道五拾三次 蒲原 夜之雪」、Cleveland Museum of Art、Wikimedia Commons",
+      "tracks": [
+        "しんしんと",
+        "宿場の灯",
+        "足あと",
+        "静かな峠"
+      ],
+      "cover": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b1/Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg/960px-Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg",
+        "sha256": "5cf566cf207c7894592a43bba677b27a72470d37ecfd9f5eaed109a3a425b57a",
+        "sourcePage": "https://commons.wikimedia.org/wiki/File:Ando_Hiroshige_-_Kambara-_Evening_Snow_-_1940.984_-_Cleveland_Museum_of_Art.jpg",
+        "license": "CC0（Cleveland Museum of Art Open Access）",
+        "attribution": "歌川広重「東海道五拾三次 蒲原 夜之雪」、Cleveland Museum of Art、Wikimedia Commons",
+        "crop": [
+          0.17,
+          0.0,
+          0.827,
+          1.0
+        ]
+      }
+    },
+    {
+      "id": "music-hanabi",
+      "kind": "music",
+      "title": "夏の夜空",
+      "author": "Natsu no Oto",
+      "year": 2026,
+      "genre": "Pop",
+      "license": {
+        "name": "自制：fetch_library_fixtures.dart 用 ffmpeg 现合成的和弦音（无任何第三方录音）；封面画作为公有领域",
+        "url": "https://commons.wikimedia.org/wiki/Commons:Licensing"
+      },
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Fireworks_at_Ryogoku_(Ryogoku_Hanabi),_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg",
+      "attribution": "音轨：Fushi 自制合成音（Natsu no Oto 为虚构的演示艺人名）；封面：歌川広重「名所江戸百景 両国花火」、Wikimedia Commons",
+      "tracks": [
+        "川開き",
+        "大輪",
+        "橋の上で",
+        "余韻"
+      ],
+      "cover": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e3/Fireworks_at_Ryogoku_%28Ryogoku_Hanabi%29%2C_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg/960px-Fireworks_at_Ryogoku_%28Ryogoku_Hanabi%29%2C_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg",
+        "sha256": "2dc03bc9f890d17c250a1b0bae59cdd6912e6bbbd8f7ac95cac739138b4bb51d",
+        "sourcePage": "https://commons.wikimedia.org/wiki/File:Fireworks_at_Ryogoku_(Ryogoku_Hanabi),_No._98_from_One_Hundred_Famous_Views_of_Edo.jpg",
+        "license": "Public domain（Wikimedia Commons 标注）",
+        "attribution": "歌川広重「名所江戸百景 両国花火」、Wikimedia Commons",
+        "crop": [
+          0.0,
+          0.05,
+          1.0,
+          0.7
+        ]
+      }
+    },
+    {
+      "id": "music-tsuki-no-matsu",
+      "kind": "music",
+      "title": "月の松",
+      "author": "Tsuki Quartet",
+      "year": 2026,
+      "genre": "Classical",
+      "license": {
+        "name": "自制：fetch_library_fixtures.dart 用 ffmpeg 现合成的和弦音（无任何第三方录音）；封面画作为公有领域",
+        "url": "https://commons.wikimedia.org/wiki/Commons:Licensing"
+      },
+      "sourcePage": "https://commons.wikimedia.org/wiki/File:Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg",
+      "attribution": "音轨：Fushi 自制合成音（Tsuki Quartet 为虚构的演示艺人名）；封面：歌川広重「名所江戸百景 上野山内月のまつ」、Library of Congress、Wikimedia Commons",
+      "tracks": [
+        "上野の山",
+        "輪になる枝",
+        "月見",
+        "不忍池"
+      ],
+      "cover": {
+        "url": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/14/Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg/960px-Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg",
+        "sha256": "df6e195888cca31626979327fc53059564cb3c55518301470a2080b13d141f8f",
+        "sourcePage": "https://commons.wikimedia.org/wiki/File:Ueno_sannai_tsuki_no_matsu_LCCN2008660968.jpg",
+        "license": "Public domain（Library of Congress、Wikimedia Commons 标注）",
+        "attribution": "歌川広重「名所江戸百景 上野山内月のまつ」、Library of Congress、Wikimedia Commons",
+        "crop": [
+          0.0,
+          0.12,
+          1.0,
+          0.793
+        ]
       }
     }
   ]

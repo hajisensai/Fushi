@@ -66,7 +66,7 @@ RETRY_BACKOFF_MS="${MANIFEST_RETRY_BACKOFF_MS:-3000}"
 # source of truth; failing to read it is a hard error -- a manifest without the
 # field silently drops that protection for this build.
 DB_SCHEMA_FILE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/packages/fushi_core/lib/src/database/db_schema_version.dart"
-DB_SCHEMA_VERSION="$(sed -n 's/^const int kFushiDbSchemaVersion = \([0-9][0-9]*\);.*$/\1/p' "$DB_SCHEMA_FILE" 2>/dev/null | head -n 1)"
+DB_SCHEMA_VERSION="$(sed -n 's/^const int kFushiDbSchemaVersion = \([0-9][0-9]*\);.*$/\1/p' "$DB_SCHEMA_FILE" 2>/dev/null | sed -n 1p)"
 if [ -z "$DB_SCHEMA_VERSION" ]; then
   echo "::error title=No DB schema version::Could not read kFushiDbSchemaVersion from $DB_SCHEMA_FILE"
   exit 1

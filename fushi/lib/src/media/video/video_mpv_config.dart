@@ -692,10 +692,13 @@ Map<String, String> resolveAndroidPixelFormatProperties({bool? isAndroid}) {
 /// 宿主窗），Android 纹理链路同理，均不下发。
 /// 放在 [VideoMpvConfig.rawConf] 之前合并，高级用户仍可在 mpv.conf 里覆盖。
 ///
-/// [isApple] 默认取 `Platform.isMacOS || Platform.isIOS`，注入仅为单测。
-Map<String, String> resolveTextureColorTargetProperties({bool? isApple}) {
-  final bool apple = isApple ?? (Platform.isMacOS || Platform.isIOS);
-  if (!apple) return const <String, String>{};
+/// [isApplePlatform] 默认取 `Platform.isMacOS || Platform.isIOS`，注入仅为单测。
+Map<String, String> resolveTextureColorTargetProperties({
+  bool? isApplePlatform,
+}) {
+  final bool applePlatform =
+      isApplePlatform ?? (Platform.isMacOS || Platform.isIOS);
+  if (!applePlatform) return const <String, String>{};
   return const <String, String>{'target-prim': 'bt.709', 'target-trc': 'srgb'};
 }
 
@@ -704,7 +707,7 @@ Map<String, String> buildMpvProperties(
   bool? isAndroid,
   bool? isMobile,
   bool? isWindows,
-  bool? isApple,
+  bool? isApplePlatform,
   bool? nvdecHigh10Capable,
   double playbackSpeed = 1.0,
   double outputVolume = 100.0,
@@ -773,7 +776,9 @@ Map<String, String> buildMpvProperties(
   out['hdr-compute-peak'] = config.hdrComputePeak;
   // Apple：输出目标钉成 Flutter 合成面的 sRGB，否则 BT.1886 被按 sRGB 解释、画面发灰
   // （BUG-2861）。见 [resolveTextureColorTargetProperties]。
-  out.addAll(resolveTextureColorTargetProperties(isApple: isApple));
+  out.addAll(
+    resolveTextureColorTargetProperties(isApplePlatform: isApplePlatform),
+  );
   // 播放
   out['loop-file'] = config.loopFile ? 'inf' : 'no';
   // 原始 mpv.conf：最后合并，同 key 覆盖结构化项

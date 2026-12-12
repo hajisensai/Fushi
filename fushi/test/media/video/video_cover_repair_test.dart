@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 
 /// TODO-1255：视频库本地封面全占位的自愈单测。
@@ -14,7 +14,8 @@ import 'package:fushi/src/storage/app_paths.dart';
 /// 场景：桌面自定义数据根迁移把 `<documents>/video_covers/*` 物理搬到新根，但历史
 /// 迁移漏改 `video_books.cover_path`（epub/srt 都改了），旧行的封面绝对路径指向已空
 /// 的旧 Documents → [File.existsSync] 为 false → 书架全占位。迁移侧已补 rebase，但
-/// **已经迁移过的旧库**里的坏路径靠迁移修不了。[VideoBookRepository.listAll] 在列出时
+/// **已经迁移过的旧库**里的坏路径靠迁移修不了。书库后台维护
+/// （[VideoLibraryMaintenance.repairMovedCoverPaths]，架构重构 H5 起从书架读路径搬出）
 /// 按文件名兜底回写到当前 `video_covers` 目录里已存在的同名封面（幂等、只指向真实文件）。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -61,7 +62,7 @@ void main() {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
-  test('listForShelf 把指向旧空位置的封面自愈回写到当前 video_covers 里的同名文件', () async {
+  test('书库维护把指向旧空位置的封面自愈回写到当前 video_covers 里的同名文件', () async {
     // 当前根下有真实封面文件（迁移把它搬到这里）。BUG-1115：目录经 AppPaths 解析而不是
     // 硬拼 `<Documents>/video_covers`——默认 documents 根已是 `<Documents>/Hibiki/data`，
     // 夹具必须与产品侧自愈查的目录同源，否则测的是一个产品里不存在的位置。
@@ -82,19 +83,16 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Bk',
         title: 'Bk',
-        videoPath: p.join('E:', 'anime', 'Bk.mkv'),
-        coverPath: Value(staleCover),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Bk.mkv')),
+        coverPath: Value(rootRegistry.toStored(staleCover)),
       ),
     );
 
-    final VideoBookRepository repo = VideoBookRepository(db);
-    final List<VideoBookRow> rows = await repo.listForShelf();
+    expect(await _repair(db), 1);
 
-    // 返回行已指向当前根下真实文件。
-    expect(rows.single.coverPath, equals(realCover));
     // DB 已被持久回写（再查一次不再是旧路径）。
     final VideoBookRow reread = (await db.allVideoBooks()).single;
-    expect(reread.coverPath, equals(realCover));
+    expect(rootRegistry.resolveNullable(reread.coverPath), equals(realCover));
   });
 
   test('封面文件在当前根也不存在 → 不改写，保持原值（真删除的封面留占位）', () async {
@@ -109,18 +107,20 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Gone',
         title: 'Gone',
-        videoPath: p.join('E:', 'anime', 'Gone.mkv'),
-        coverPath: Value(staleCover),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Gone.mkv')),
+        coverPath: Value(rootRegistry.toStored(staleCover)),
       ),
     );
 
-    final List<VideoBookRow> rows = await VideoBookRepository(
-      db,
-    ).listForShelf();
-    expect(rows.single.coverPath, equals(staleCover));
+    expect(await _repair(db), 0);
+    final List<VideoBookRow> rows = await db.allVideoBooks();
+    expect(
+      rootRegistry.resolveNullable(rows.single.coverPath),
+      equals(staleCover),
+    );
   });
 
-  test('封面文件本就存在于存储路径 → 原样返回，不触发写', () async {
+  test('封面文件本就存在于存储路径 → 不触发写', () async {
     final Directory coversDir = await AppPaths.videoCoversDirectory()
       ..createSync(recursive: true);
     final String good = p.join(coversDir.path, 'video_Ok.jpg');
@@ -129,15 +129,14 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Ok',
         title: 'Ok',
-        videoPath: p.join('E:', 'anime', 'Ok.mkv'),
-        coverPath: Value(good),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'Ok.mkv')),
+        coverPath: Value(rootRegistry.toStored(good)),
       ),
     );
 
-    final List<VideoBookRow> rows = await VideoBookRepository(
-      db,
-    ).listForShelf();
-    expect(rows.single.coverPath, equals(good));
+    expect(await _repair(db), 0);
+    final List<VideoBookRow> rows = await db.allVideoBooks();
+    expect(rootRegistry.resolveNullable(rows.single.coverPath), equals(good));
   });
 
   // video-17：目录外的封面（刮削写进 cover_path 的媒体目录 sidecar 海报，常在
@@ -150,18 +149,25 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Nas',
         title: 'Nas',
-        videoPath: p.join(tmp.path, 'nas', 'Show', 'Show.mkv'),
-        coverPath: Value(sidecar),
+        videoPath: rootRegistry.toStored(
+          p.join(tmp.path, 'nas', 'Show', 'Show.mkv'),
+        ),
+        coverPath: Value(rootRegistry.toStored(sidecar)),
       ),
     );
     final _FileProbeRecorder probes = _FileProbeRecorder();
 
-    final List<VideoBookRow> rows = await IOOverrides.runWithIOOverrides(
-      () => VideoBookRepository(db).listForShelf(),
+    final List<VideoBookRow> before = await db.allVideoBooks();
+    final int repaired = await IOOverrides.runWithIOOverrides(
+      () => VideoLibraryMaintenance.of(db).repairMovedCoverPaths(before),
       probes,
     );
 
-    expect(rows.single.coverPath, equals(sidecar));
+    expect(repaired, 0);
+    expect(
+      rootRegistry.resolveNullable((await db.allVideoBooks()).single.coverPath),
+      equals(sidecar),
+    );
     expect(
       probes.paths,
       isNot(contains(sidecar)),
@@ -181,34 +187,43 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/Nas',
         title: 'Nas',
-        videoPath: p.join(show.path, 'Show.mkv'),
-        coverPath: Value(sidecar),
+        videoPath: rootRegistry.toStored(p.join(show.path, 'Show.mkv')),
+        coverPath: Value(rootRegistry.toStored(sidecar)),
       ),
     );
 
-    final List<VideoBookRow> rows = await VideoBookRepository(
-      db,
-    ).listForShelf();
+    expect(await _repair(db), 0);
+    final List<VideoBookRow> rows = await db.allVideoBooks();
 
-    expect(rows.single.coverPath, equals(sidecar));
-    expect((await db.allVideoBooks()).single.coverPath, equals(sidecar));
+    expect(
+      rootRegistry.resolveNullable(rows.single.coverPath),
+      equals(sidecar),
+    );
+    expect(
+      rootRegistry.resolveNullable((await db.allVideoBooks()).single.coverPath),
+      equals(sidecar),
+    );
   });
 
-  test('cover_path 为 null → 原样返回不报错', () async {
+  test('cover_path 为 null → 不改写不报错', () async {
     await db.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/NoCover',
         title: 'NoCover',
-        videoPath: p.join('E:', 'anime', 'NoCover.mkv'),
+        videoPath: rootRegistry.toStored(p.join('E:', 'anime', 'NoCover.mkv')),
       ),
     );
 
-    final List<VideoBookRow> rows = await VideoBookRepository(
-      db,
-    ).listForShelf();
+    expect(await _repair(db), 0);
+    final List<VideoBookRow> rows = await db.allVideoBooks();
     expect(rows.single.coverPath, isNull);
   });
 }
+
+/// 跑一次书库维护的封面路径自愈，返回修好的行数。
+Future<int> _repair(FushiDatabase db) async => VideoLibraryMaintenance.of(
+  db,
+).repairMovedCoverPaths(await db.allVideoBooks());
 
 /// 记下被构造成 [File] 的路径：产品代码要对某个路径做任何存在性 / stat 判断，
 /// 都得先 `File(path)`。

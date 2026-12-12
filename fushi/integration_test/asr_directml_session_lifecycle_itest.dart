@@ -8,13 +8,12 @@
 /// 或 dart-define）。
 library;
 
-import 'package:fushi/src/asr_host/asr_host.dart';
 import 'dart:io';
 
+import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
-
 import 'package:fushi_asr_core/asr_core.dart';
 
 String _env(String name, {String defaultValue = ''}) {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/lyrics_mode_html.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 /// BUG-3777 R2：歌词层在后台 / 节流后回前台的两处 JS 行为（node vm 真跑生成文档里的
 /// 脚本片段）。
@@ -40,6 +41,7 @@ AudioCue _cue(int i) => AudioCue()
   ..audioFileIndex = 0;
 
 String _doc() => LyricsModeHtml.generate(
+  documentId: 1,
   cues: <AudioCue>[_cue(0), _cue(1)],
   currentIndex: 0,
   backgroundColor: 'transparent',
@@ -130,6 +132,7 @@ const document = {visibilityState: 'visible',
   addEventListener(type, fn) { listeners[type] = fn; }};
 const calls = [];
 const window = {flutter_inappwebview: {callHandler(name) { calls.push(name); }}};
+${webViewEventBridgeScript()}
 $js
 assert.equal(typeof listeners.visibilitychange, 'function');
 document.visibilityState = 'hidden';

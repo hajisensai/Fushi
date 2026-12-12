@@ -21,6 +21,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:flutter/rendering.dart';
@@ -28,6 +29,8 @@ import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show fushiPageTitleTextStyle;
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show fushiAppleInlineSubtitleStyle, fushiAppleInlineTitleStyle;
@@ -194,14 +197,17 @@ class FushiPageChromeTitle extends StatelessWidget {
   /// 标题行的固定行高倍数（字号 × 1.2）。
   static const double _kTitleLineHeight = 1.2;
 
-  /// 标题胶囊里的标题字阶。
+  /// 标题胶囊里的标题字阶：出厂 titleLarge w700，叠上用户的页面标题样式
+  /// （拍板台 DN2p82rNPg，[fushiPageTitleTextStyle]）。
   static TextStyle titleStyleOf(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    return (theme.textTheme.titleLarge ?? const TextStyle()).copyWith(
-      fontWeight: FontWeight.w700,
-      color: theme.colorScheme.onSurface,
-      height: _kTitleLineHeight,
-      leadingDistribution: TextLeadingDistribution.even,
+    return fushiPageTitleTextStyle(
+      context,
+      (theme.textTheme.titleLarge ?? const TextStyle()).copyWith(
+        fontWeight: FontWeight.w700,
+        height: _kTitleLineHeight,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
     );
   }
 
@@ -261,11 +267,15 @@ class FushiPageChromeTitle extends StatelessWidget {
   static double maxTitleScaleFactor(double titleFontSize) =>
       _kTextBudget / (titleFontSize * _kTitleLineHeight);
 
-  /// Apple 内联标题的字阶（iOS 26 bar title 17 / macOS 26 窗口标题 15，semibold）。
+  /// Apple 内联标题的字阶（iOS 26 bar title 17 / macOS 26 窗口标题 15，semibold），
+  /// 叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
   static TextStyle _appleTitleStyle(BuildContext context) {
-    return fushiAppleInlineTitleStyle(context).copyWith(
-      height: _kTitleLineHeight,
-      leadingDistribution: TextLeadingDistribution.even,
+    return fushiPageTitleTextStyle(
+      context,
+      fushiAppleInlineTitleStyle(context).copyWith(
+        height: _kTitleLineHeight,
+        leadingDistribution: TextLeadingDistribution.even,
+      ),
     );
   }
 
@@ -556,7 +566,7 @@ class FushiScrollAwayChrome extends StatefulWidget {
 }
 
 class _FushiScrollAwayChromeState extends State<FushiScrollAwayChrome>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<FushiScrollAwayChrome> {
   // 1 = 完全可见，0 = 收起。MD3 出现带一点回弹落位（default spatial 偏软），
   // 收起同一弹簧；Apple 走临界阻尼的 Apple 弹簧（[fushiChromeRevealSpring]）。
   // 首次访问在 build 里（可读设计系统）。
@@ -580,15 +590,14 @@ class _FushiScrollAwayChromeState extends State<FushiScrollAwayChrome>
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_sync);
+    listenTo(widget.controller, _sync, slot: #controller);
   }
 
   @override
   void didUpdateWidget(FushiScrollAwayChrome oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_sync);
-      widget.controller.addListener(_sync);
+      listenTo(widget.controller, _sync, slot: #controller);
       _sync();
     }
   }
@@ -596,7 +605,7 @@ class _FushiScrollAwayChromeState extends State<FushiScrollAwayChrome>
   void _sync() {
     if (!mounted) return;
     final bool animate =
-        fushiExpressiveMotionEnabled(context) && fushiMotionEnabled(context);
+        fushiMotionEnabled(context) && fushiMotionEnabled(context);
     final double target = widget.controller.hidden ? 0 : 1;
     _shown.animateTo(target, animate: animate);
     _fade.animateTo(target, animate: animate);
@@ -604,7 +613,6 @@ class _FushiScrollAwayChromeState extends State<FushiScrollAwayChrome>
 
   @override
   void dispose() {
-    widget.controller.removeListener(_sync);
     _shown.dispose();
     _fade.dispose();
     super.dispose();

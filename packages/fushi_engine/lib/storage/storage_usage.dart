@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
+import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
@@ -61,7 +62,7 @@ class StorageDeletePrompt {
 /// 一条明细的所有者：删除原语与呈现。
 ///
 /// 实现方是各域自己的删除链（书走 `ReaderFushiSource.deleteBook`、词典走
-/// `AppModel.deleteDictionary`…），页面与控制通道经 [deleteStorageEntry] 调它。
+/// `DictionaryMaintenanceService.deleteDictionary`…），页面与控制通道经 [deleteStorageEntry] 调它。
 ///
 /// 是 mixin class：同时是区域所有者的（`extends StorageAreaOwner with
 /// StorageEntryOwner`）拿到这里的默认实现，接口上新增一个带默认值的成员不必逐个所有者
@@ -224,6 +225,10 @@ abstract class StorageScanContext {
   /// 后台执行环境（列目录 / 求和等同步 IO 放这里跑）。
   StorageIsolateRunner get run;
 
+  /// 本轮读到的受管文件账本（宿主没接账本时为 null）。账本登记的区域里，所有者的明细按
+  /// 属主取账本条目（[StorageLedgerView.byOwner]），字节数取账本记的（BUG-5818）。
+  StorageLedgerView? get ledger;
+
   /// [root] 的直接子项（每轮扫描只列一次，所有者与扫描器共用同一份）。
   Future<List<StorageChild>> childrenOf(String root);
 
@@ -308,9 +313,14 @@ class StorageCategoryUsage {
     required this.id,
     required this.bytes,
     this.entries = const <StorageEntryUsage>[],
+    this.unmeasured = 0,
   });
 
   final StorageCategoryId id;
+
+  /// 本类目里受管文件账本还没测过大小的条目数（BUG-5818）：> 0 时 [bytes] 还不全，页面
+  /// 显示「测量中」，扫描已唤醒对账去补。
+  final int unmeasured;
 
   /// 类目总字节数 = 类目根整树（孤儿目录、未入库残留也如实计入）。可能大于 [entries]
   /// 之和的唯一情形：所有者认领的路径比直接子项深、同一个子项里还有没人认领的字节。
@@ -363,6 +373,7 @@ class StorageUsageReport {
           'id': u.id.name,
           'bytes': u.bytes,
           'entries': u.entries.length,
+          'unmeasured': u.unmeasured,
         },
     ],
   };

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /// 一个查询变体。[min_rewrite] / [max_rewrite] 约束拿它做变形还原时**允许改写的尾部
@@ -79,3 +80,21 @@ std::u32string reassemble_hangul(const std::u32string& text);
 /// 几十上百个——无条件做 utf8↔utf32 往返是白烧 CPU（弹窗慢有前科，BUG-1868）。
 std::string reassemble_hangul_utf8(const std::string& text);
 }
+
+namespace text_processor {
+/// 词头表（hash/headword_index.hpp，`headwords.index`）的检索键折叠规则版本。规则一改
+/// 就抬它：文件头里记着它，版本不符的索引全部当作没有、由 ensure_headword_index 重建。
+inline constexpr uint32_t kHeadwordFoldVersion = 1;
+
+/// 词头折叠 fold v1（翻阅的前方 / 完全一致与首字分段用的检索键，spec
+/// docs/specs/2026-12-10-mdx-browse-mode.md §3.2）。对任何语言的词典都是同一套规则：
+///   1. 非法 UTF-8 按 U+FFFD 参与折叠；
+///   2. NFKC（全半角、兼容字统一）；
+///   3. Unicode 大小写折叠（utf8proc CASEFOLD）；
+///   4. 去变音符：NFD 后删 Mn 类，但保留假名的浊点 / 半浊点（U+3099 / U+309A），再 NFC；
+///   5. 片假名 → 平假名（长音符折成前一假名的元音：ラーメン → らあめん）；
+///   6. 删除空白与标点（Unicode Z* / P* 类）；
+///   7. 结果为空（键全是标点）时退回第 1–3 步的结果，并把 [fell_back] 置真。
+/// 第 2–4 步一次做：NFKD + 大小写折叠 → 删 Mn → NFC（NFD(NFKC(x)) 即 NFKD(x)）。
+std::string headword_fold(std::string_view key, bool* fell_back = nullptr);
+}  // namespace text_processor

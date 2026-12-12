@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_protocol.dart';
+import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:image/image.dart' as img;
 
@@ -343,11 +344,14 @@ void main() {
   });
 
   test('engine signature appends the language to the shared prefix', () {
-    expect(googleLensEngineSignature('ja'), 'google-lens-v2-niratan-ja');
-    expect(googleLensEngineSignature('en'), 'google-lens-v2-niratan-en');
+    // 冻结的缓存目录名：`ja` 与历史常量逐字节相同，旧缓存无需迁移。
     expect(
-      googleLensEngineSignature('ja'),
-      startsWith(kGoogleLensEngineSignaturePrefix),
+      MangaOcrEngineId.googleLens.languageSignature('ja'),
+      'google-lens-v2-niratan-ja',
+    );
+    expect(
+      MangaOcrEngineId.googleLens.languageSignature('en'),
+      'google-lens-v2-niratan-en',
     );
   });
 

@@ -47,13 +47,16 @@ void main() {
     );
     expect(rows.album.title.value, 'CD-TEXT Album');
     expect(rows.disc.kind.value, 'cdda');
-    expect(rows.disc.path.value, 'E:');
+    expect(rootRegistry.resolveNullable(rows.disc.path.value), 'E:');
     expect(rows.tracks.map((MusicTracksCompanion t) => t.title.value), <String>[
       'Intro',
       'Track 2',
       'Track 3',
     ]);
-    expect(rows.tracks[1].path.value, 'cdda://E:');
+    expect(
+      rootRegistry.resolveNullable(rows.tracks[1].path.value),
+      'cdda://E:',
+    );
     expect(rows.tracks[1].cueStartMs.value, 13333);
     expect(rows.tracks[1].cueEndMs.value, 13333 + 16667);
     expect(rows.tracks[2].cueEndMs.value, isNull);
@@ -161,8 +164,13 @@ void main() {
       'No. 2',
       'No. 3',
     ]);
-    expect(again.first.path, 'cdda://F:');
-    expect((await db.listMusicDiscSources()).single.path, 'F:');
+    expect(rootRegistry.resolveNullable(again.first.path), 'cdda://F:');
+    expect(
+      rootRegistry.resolveNullable(
+        (await db.listMusicDiscSources()).single.path,
+      ),
+      'F:',
+    );
   });
 
   test('毫秒 → 盘时间：按 CD 扇区还原轨界，误差 ≤ 1 ms 的往返都落回同一扇区', () {

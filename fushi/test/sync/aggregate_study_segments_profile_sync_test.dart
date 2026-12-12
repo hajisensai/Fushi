@@ -116,6 +116,7 @@ void main() {
               ),
             ],
             const <StudyTombstoneRecord>[],
+            nowMs: 1000000,
           );
       final ({
         List<StudySegmentRecord> segments,

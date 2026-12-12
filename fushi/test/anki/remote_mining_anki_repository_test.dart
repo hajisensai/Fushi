@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +12,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+import '../../tool/i18n_source.dart';
 
 /// 假发送器：捕获转发出去的 payload，返回预设响应，或抛鉴权错。
 class _FakeSender implements RemoteMineSender {
@@ -160,9 +161,15 @@ void main() {
         final sender = _FakeSender(<String, dynamic>{'result': 'success'});
         final paths = <String>[];
         final repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
-          dictMediaLoader: (String dictionary, String path) => null,
+          dictMediaLoader:
+              (List<({String dictionary, String path})> requests) async =>
+                  <Uint8List?>[
+                    for (final ({String dictionary, String path}) _ in requests)
+                      null,
+                  ],
           fileByteLoader: (String path) async {
             paths.add(path);
             return Uint8List.fromList(<int>[1, 2, 3]);
@@ -196,10 +203,15 @@ void main() {
         'result': 'success',
       });
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: sender,
-        dictMediaLoader: (String dict, String path) =>
-            Uint8List.fromList(<int>[9, 9]),
+        dictMediaLoader:
+            (List<({String dictionary, String path})> requests) async =>
+                <Uint8List?>[
+                  for (final ({String dictionary, String path}) _ in requests)
+                    Uint8List.fromList(<int>[9, 9]),
+                ],
         fileByteLoader: (String path) async => path.contains('cover')
             ? Uint8List.fromList(<int>[1])
             : Uint8List.fromList(<int>[2]),
@@ -255,10 +267,16 @@ void main() {
         'result': 'success',
       });
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: sender,
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       await repo.mineEntry(
@@ -285,9 +303,15 @@ void main() {
         'result': 'success',
       });
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: sender,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
         fileByteLoader: (String p) async => null,
       );
       await repo.mineEntry(
@@ -303,10 +327,16 @@ void main() {
     test('映射 duplicate/notConfigured/error/不可达', () async {
       Future<MineResult> run(Map<String, dynamic>? resp) async {
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: _FakeSender(resp),
           fileByteLoader: (String p) async => null,
-          dictMediaLoader: (String d, String p) => null,
+          dictMediaLoader:
+              (List<({String dictionary, String path})> requests) async =>
+                  <Uint8List?>[
+                    for (final ({String dictionary, String path}) _ in requests)
+                      null,
+                  ],
         );
         final MineOutcome o = await repo.mineEntry(
           rawPayloadJson: '{}',
@@ -334,6 +364,7 @@ void main() {
       const String hostReason =
           'Could not connect to Anki: connection refused.';
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(<String, dynamic>{
           'result': 'error',
@@ -342,7 +373,12 @@ void main() {
           'errorCode': AnkiErrorCode.connectionRefused,
         }),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -363,6 +399,7 @@ void main() {
     test('主机上复习库在换代途中（BUG-5085）：分类成「那台设备上的复习要先升级」，不说成 Anki', () async {
       const String hostReason = 'Fushi review data needs a one-time upgrade.';
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(<String, dynamic>{
           'result': 'error',
@@ -370,7 +407,12 @@ void main() {
           'errorCode': AnkiErrorCode.srsNeedsMigration,
         }),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -393,10 +435,16 @@ void main() {
 
     test('不可达提示说明失败结果和恢复路径，不暴露内部术语', () async {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(null),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -419,10 +467,16 @@ void main() {
 
     test('主机不收卡（RemoteMineRefused）：分类成「已配对设备不收卡」，可进待发队列，文案不说连不上', () async {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(null, refuse: true),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
 
       final MineOutcome outcome = await repo.mineEntry(
@@ -443,16 +497,10 @@ void main() {
     test('「主机不收卡」文案只说看得到的原话（404 / 405），不咬定是没配 Anki / 复习库不可用', () {
       // 客户端只看得到状态码：主机上没有能写的落点、主机版本没有这个端点都回 404 / 405，分不清。用户实际看到的是
       // i18n 那句（error_log_service 按错误码取），英文与中文两份连同代码里的常量一起钉住。
-      final Map<String, Object?> en =
-          (jsonDecode(File('lib/i18n/strings.i18n.json').readAsStringSync())
-                  as Map)
-              .cast<String, Object?>();
-      final Map<String, Object?> zh =
-          (jsonDecode(
-                    File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync(),
-                  )
-                  as Map)
-              .cast<String, Object?>();
+      final Map<String, Object?> en = (jsonDecode(appI18nText('en')) as Map)
+          .cast<String, Object?>();
+      final Map<String, Object?> zh = (jsonDecode(appI18nText('zh-CN')) as Map)
+          .cast<String, Object?>();
       const String key = 'anki_error_paired_device_mining_unavailable';
       for (final String text in <String>[
         RemoteMiningAnkiRepository.pairedDeviceMiningUnavailableMessage,
@@ -473,13 +521,19 @@ void main() {
 
     test('BUG-1549 主机回传 deckName → 成功 outcome 带主机牌组名', () async {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(<String, dynamic>{
           'result': 'success',
           'deckName': 'HostDeck',
         }),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
       final MineOutcome o = await repo.mineEntry(
         rawPayloadJson: jsonEncode(<String, dynamic>{'expression': '猫'}),
@@ -493,6 +547,7 @@ void main() {
         'and on the local deck-name fallback', () async {
       Future<MineOutcome> mine(Map<String, dynamic> response) =>
           RemoteMiningAnkiRepository(
+            license: MiningChainLicense.forTesting,
             local: _FakeLocalWithSettings(
               AnkiSettings(
                 selectedDeckId: 1,
@@ -503,7 +558,13 @@ void main() {
             ),
             client: _FakeSender(response),
             fileByteLoader: (String p) async => null,
-            dictMediaLoader: (String d, String p) => null,
+            dictMediaLoader:
+                (
+                  List<({String dictionary, String path})> requests,
+                ) async => <Uint8List?>[
+                  for (final ({String dictionary, String path}) _ in requests)
+                    null,
+                ],
             targetResetNotice: () => 'Save to was reset.',
           ).mineEntry(
             rawPayloadJson: jsonEncode(<String, dynamic>{'expression': '猫'}),
@@ -531,6 +592,7 @@ void main() {
 
     test('BUG-1549 旧主机不回传 deckName → 降级本地设置牌组名', () async {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocalWithSettings(
           AnkiSettings(
             // 旧存档形状：只有 id，没有 selectedDeckName——降级链仍须按 id 解析出名字。
@@ -542,7 +604,12 @@ void main() {
         ),
         client: _FakeSender(<String, dynamic>{'result': 'success'}),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
       final MineOutcome o = await repo.mineEntry(
         rawPayloadJson: jsonEncode(<String, dynamic>{'expression': '猫'}),
@@ -554,10 +621,16 @@ void main() {
 
     test('鉴权失败 → error outcome', () async {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(null, throwAuth: true),
         fileByteLoader: (String p) async => null,
-        dictMediaLoader: (String d, String p) => null,
+        dictMediaLoader:
+            (
+              List<({String dictionary, String path})> requests,
+            ) async => <Uint8List?>[
+              for (final ({String dictionary, String path}) _ in requests) null,
+            ],
       );
       final MineOutcome o = await repo.mineEntry(
         rawPayloadJson: '{}',
@@ -570,6 +643,7 @@ void main() {
       final _FakeSender sender = _FakeSender(null)
         ..dupResult = RemoteDuplicateCheck.duplicate;
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: sender,
       );
@@ -584,6 +658,7 @@ void main() {
         ..dupResult = RemoteDuplicateCheck.authRejected;
       final List<String> reported = <String>[];
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: sender,
         onAuthRejected: reported.add,
@@ -603,6 +678,7 @@ void main() {
         ..dupResult = RemoteDuplicateCheck.notDuplicate;
       final List<String> reported = <String>[];
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: sender,
         onAuthRejected: reported.add,
@@ -614,6 +690,7 @@ void main() {
     test('配置类方法委派本地（设置页仍能配置本地 Anki）', () async {
       final _FakeLocal local = _FakeLocal();
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: local,
         client: _FakeSender(null),
       );
@@ -625,6 +702,7 @@ void main() {
 
     test('覆盖/查看类方法保留基类降级（不误操作本机 Anki）', () async {
       final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
         local: _FakeLocal(),
         client: _FakeSender(null),
       );
@@ -645,6 +723,7 @@ void main() {
     group('Lapis note type 读写经互联作用于主机端', () {
       test('supportsNoteTypeEditing 恒 true（本地 AnkiDroid false 也不遮蔽）', () {
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: _FakeSender(null),
         );
@@ -661,6 +740,7 @@ void main() {
             css: '.card {}',
           );
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
         );
@@ -674,6 +754,7 @@ void main() {
       test('updateNoteTypeStyling / updateNoteTypeTemplates 转发远端', () async {
         final _FakeSender sender = _FakeSender(null);
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
         );
@@ -692,6 +773,7 @@ void main() {
       test('主机版本过旧/不支持 → 写返回 false（不谎报成功）', () async {
         final _FakeSender sender = _FakeSender(null)..noteTypeWriteOk = false;
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
         );
@@ -706,6 +788,7 @@ void main() {
     group('媒体存储优化经互联作用于主机端', () {
       test('supportsMediaMaintenance 恒 true（本地 AnkiDroid false 也不遮蔽）', () {
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: _FakeSender(null),
         );
@@ -717,6 +800,7 @@ void main() {
         final _FakeSender sender = _FakeSender(null)
           ..mediaMaintenanceAvailable = true;
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
         );
@@ -743,6 +827,7 @@ void main() {
             skipped: 0,
           );
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
         );
@@ -758,6 +843,7 @@ void main() {
 
       test('进度与取消跨不过 HTTP 往返：明说不支持，UI 据此不画取消按钮', () {
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: _FakeSender(null),
         );
@@ -769,6 +855,7 @@ void main() {
       test('主机不支持 → 返回 null（不谎报「没有重复」）', () async {
         final _FakeSender sender = _FakeSender(null)..dedupReport = null;
         final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+          license: MiningChainLicense.forTesting,
           local: _FakeLocal(),
           client: sender,
         );

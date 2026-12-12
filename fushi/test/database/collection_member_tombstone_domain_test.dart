@@ -29,7 +29,7 @@ void main() {
         bookKey: bookKey,
         title: 'My Book',
         epubPath: '/x/my-book.epub',
-        extractDir: '/x/my-book',
+        extractDir: rootRegistry.toStored('/x/my-book'),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: 1000,
@@ -76,7 +76,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/v1'),
         title: const Value('V1'),
-        videoPath: const Value('/v/v1.mkv'),
+        videoPath: Value(rootRegistry.toStored('/v/v1.mkv')),
       ),
     );
     await db.addToCollection(cid, MediaKind.video, 'video/v1');

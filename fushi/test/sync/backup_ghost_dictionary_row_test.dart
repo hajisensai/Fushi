@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'temp_dir_cleanup.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// BUG-2193：`dictionary_metadata` 里的一条**幽灵行**（元数据在、磁盘目录不在）
 /// 曾经让**整批**词典都不进备份包，并且顺手把 DB 副本里的词典行整表清空——导出还
@@ -23,6 +24,7 @@ void main() {
     src = await Directory.systemTemp.createTemp('bk_ghost_src_');
   });
   tearDown(() async {
+    restoreEmptyTestStorageRoots();
     try {
       if (src.existsSync()) await cleanupTempDir(src);
     } on PathNotFoundException {
@@ -44,6 +46,7 @@ void main() {
     final String dbDir = p.join(src.path, 'db');
     final String dict = p.join(src.path, 'dictionaryResources');
     Directory(dbDir).createSync(recursive: true);
+    registerTestStorageRoots(documents: src.path, support: dbDir);
     for (final String name in onDisk) {
       await writeFile(p.join(dict, name, 'index.bin'), 'IDX-$name');
     }
@@ -62,12 +65,7 @@ void main() {
       );
     }
     return (
-      service: BackupService(
-        db: db,
-        dbDirectory: dbDir,
-        appVersion: '1.0.0',
-        dictionaryResourceDirectory: dict,
-      ),
+      service: BackupService(db: db, dbDirectory: dbDir, appVersion: '1.0.0'),
       db: db,
     );
   }

@@ -2,11 +2,10 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-
-import 'support/test_app_launcher.dart';
 import 'package:fushi_engine/epub/epub_importer.dart' show EpubImporter;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
@@ -14,6 +13,7 @@ import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show ReaderFushiPage;
 
+import 'support/test_app_launcher.dart';
 import 'helpers/library_fixture.dart'
     show openBookViaProductionPath, readyAppModel, showBooksTab;
 import 'support/itest_startup_guard.dart';
@@ -109,7 +109,9 @@ Future<int> _firstVisibleChar() async {
 
 /// 设置页的切换顺序（settings_schema_reading.dart）：先 await 持久化，再整章重载。
 Future<void> _switchViewMode(WidgetTester tester, String mode) async {
-  await ReaderFushiSource.instance.setReaderViewMode(mode);
+  await ReaderFushiSource.instance.setReaderViewMode(
+    ReaderViewMode.fromStored(mode),
+  );
   ReaderFushiSource.onLayoutReloadLive?.call();
   await _pumpFor(tester, 2);
   await _waitFor(tester, _contentReady, '$mode content');
@@ -128,7 +130,7 @@ Future<void> _runWritingMode(
   );
   await _pumpFor(tester, 6);
   await ReaderFushiSource.instance.setReaderWritingMode(writingMode);
-  await ReaderFushiSource.instance.setReaderViewMode('paginated');
+  await ReaderFushiSource.instance.setReaderViewMode(ReaderViewMode.paginated);
 
   await openBookViaProductionPath(tester, bookKey);
   await _pumpFor(tester, 8);

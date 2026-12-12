@@ -18,15 +18,6 @@ import 'package:fushi/src/ops/op_task_status.dart';
 /// - iOS 合规：可用性只认 [StoreRestrictedCapability]。
 List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
   final _OnlineUndo u = _OnlineUndo(kit);
-  final OpAvailability Function() anyOnline =
-      _anyStore(const <StoreRestrictedCapability>[
-        StoreRestrictedCapability.onlineMangaSource,
-        StoreRestrictedCapability.onlineVideoSource,
-        StoreRestrictedCapability.onlineNovelSource,
-      ]);
-  final OpAvailability Function() discovery = kit.whenStoreAllows(
-    StoreRestrictedCapability.externalDiscovery,
-  );
   return <OpDescription>[
     // ── 扩展仓库 ──────────────────────────────────────────────────────────
     OpDescription(
@@ -37,7 +28,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List the extension repositories configured for one ecosystem '
           '(manga = Mihon, anime = Aniyomi, novel = LNReader) with sync errors.',
       params: const <OpParam>[_kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.repo.add',
@@ -63,7 +53,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'User trusted a plain-http repository URL.',
         ),
       ],
-      availability: anyOnline,
       undo: u.repoAddUndo(),
     ),
     OpDescription(
@@ -84,7 +73,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         ),
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: anyOnline,
       undo: u.repoRemoveUndo(),
     ),
     OpDescription(
@@ -95,7 +83,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'Re-fetch every repository catalog of one ecosystem (refreshes the '
           'list of installable extensions and update badges; installs nothing).',
       params: const <OpParam>[_kind],
-      availability: anyOnline,
     ),
     // ── 扩展 ──────────────────────────────────────────────────────────────
     OpDescription(
@@ -120,7 +107,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'Filter by language code, e.g. "ja".',
         ),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.extension.install',
@@ -150,7 +136,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               'User trusted the extension signer (SHA-256 shown on the card).',
         ),
       ],
-      availability: anyOnline,
       undo: u.extensionInstallUndo(),
     ),
     OpDescription(
@@ -172,7 +157,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           description: 'Only update this extension id; omit for all updatable.',
         ),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.extension.remove',
@@ -186,7 +170,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
       // 路由的 clearData 参数在这里刻意不声明（未声明的参数会被拒）：AI 侧卸载永远
       // 保留数据，所以可撤销；清数据是独立的不可逆操作 online.source.clear-data。
       risk: OpRisk.write,
-      availability: anyOnline,
       undo: u.extensionRemoveUndo(),
       params: const <OpParam>[
         OpParam.string(
@@ -217,7 +200,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         _kind,
         OpParam.boolean('enabled', description: 'true = on.', required: true),
       ],
-      availability: anyOnline,
       undo: u.extensionEnabledUndo(),
     ),
     // ── 在线源 ────────────────────────────────────────────────────────────
@@ -229,7 +211,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List the online sources provided by installed extensions '
           '(id, name, language, enabled, pinned).',
       params: const <OpParam>[_kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.search',
@@ -244,7 +225,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         OpParam.string('q', description: 'Search keywords.', required: true),
         OpParam.integer('page', description: 'Page number, from 1.'),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.get',
@@ -263,7 +243,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.add',
@@ -284,7 +263,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: anyOnline,
       undo: u.sourceAddUndo(),
     ),
     OpDescription(
@@ -316,7 +294,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               '1-based ranges like "1-10,15,20-"; omit for all chapters / episodes.',
         ),
       ],
-      availability: anyOnline,
       undo: u.sourceDownloadUndo(),
     ),
     OpDescription(
@@ -333,7 +310,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         OpParam.boolean('enabled', description: 'Source on / off.'),
         OpParam.boolean('pinned', description: 'Pin to the top of the list.'),
       ],
-      availability: anyOnline,
       undo: u.sourceSettingsUndo(),
     ),
     OpDescription(
@@ -344,7 +320,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List a Mihon/Aniyomi source\'s preferences (key, kind, current value, '
           'options). Not available for novel plugins.',
       params: const <OpParam>[_sourceIdAny, _kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.set-pref',
@@ -370,7 +345,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: anyOnline,
       undo: u.sourcePreferenceUndo(),
     ),
     OpDescription(
@@ -387,7 +361,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
         _kind,
         OpParam.userGate('confirm', description: 'Destructive-action consent.'),
       ],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.filters',
@@ -397,7 +370,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List the filters a source supports (Mihon/Aniyomi: apply to search; '
           'LNReader: apply to popular / latest).',
       params: const <OpParam>[_sourceId, _kind],
-      availability: anyOnline,
     ),
     OpDescription(
       id: 'online.source.browse',
@@ -425,7 +397,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               '{filter name or path: value} from online.source.filters.',
         ),
       ],
-      availability: anyOnline,
     ),
     // ── 发现 ──────────────────────────────────────────────────────────────
     OpDescription(
@@ -436,7 +407,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           'List discovery sources (resource indexers for books, audiobooks, manga, '
           'games) and whether each is enabled.',
       params: const <OpParam>[_domainOptional],
-      availability: discovery,
     ),
     OpDescription(
       id: 'online.discovery.search',
@@ -455,7 +425,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
               'Only this discovery source id (online.discovery.sources).',
         ),
       ],
-      availability: discovery,
     ),
     OpDescription(
       id: 'online.discovery.acquire',
@@ -475,10 +444,6 @@ List<OpDescription> describeOnlineOps(OpDescribeKit kit) {
           required: true,
         ),
       ],
-      availability: kit.all(<OpAvailability Function()>[
-        discovery,
-        kit.whenStoreAllows(StoreRestrictedCapability.downloads),
-      ]),
     ),
     // ── 播放遥控 ──────────────────────────────────────────────────────────
     const OpDescription(
@@ -623,19 +588,6 @@ const OpParam _target = OpParam.string(
 );
 
 // ── 私有助手（可能值得提进 OpDescribeKit） ───────────────────────────────
-
-/// 几个合规能力**任一**可用即可用（一条路由按 `kind` 服务多个受限生态时用）。
-OpAvailability Function() _anyStore(
-  List<StoreRestrictedCapability> capabilities,
-) => () {
-  for (final StoreRestrictedCapability c in capabilities) {
-    if (c.isAvailable) return const OpAvailability.available();
-  }
-  return OpAvailability.unavailable(
-    'store_restricted',
-    capabilities.map((StoreRestrictedCapability c) => c.name).join('|'),
-  );
-};
 
 /// 撤销读写时要带的「作用域」：路径参数 + 原调用 body 里的若干字段（如 `kind`）。
 /// kit 的 snapshotUndo 只带路径参数，而本域每条路由都靠 body 的 `kind` 选生态。

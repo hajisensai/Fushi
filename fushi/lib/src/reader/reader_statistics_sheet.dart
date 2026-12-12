@@ -8,7 +8,7 @@
 ///  1. 标题「书内统计」+ 书名；
 ///  2. 「本次阅读」hero 卡（2026-10 M3 Expressive 重设计）：大号实时秒表 + 计时态 +
 ///     暂停 / 继续键（[onTogglePause]，与状态行计时块同一入口
-///     `_toggleStudyClockManualPause`）；本次字数 / 字时；
+///     `ReaderStudyClockController.toggleManualPause`）；本次字数 / 字时；
 ///  3. 阅读位置卡：本章 / 全书 `已读 / 总字数` + 百分比 + 进度条（读口
 ///     [ReaderStatisticsSheet.progress]，与状态行同源）；
 ///  4. 今天（本书）指标卡：时长 / 字数 / 查词 / 制卡；
@@ -31,12 +31,13 @@
 /// 切片（统计域 v92 纪律：展示只从 `StatFacts` 派生）。
 ///
 /// 侧栏**不停表**：它不遮正文，正文照常可读；此前的居中对话框经
-/// `_withStudyClockPaused` 停表（BUG-2208），那条纪律只对压着正文的弹层成立。
+/// `ReaderStudyClockController.whilePaused` 停表（BUG-2208），那条纪律只对压着正文的弹层成立。
 library;
 
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart' show StudySessionTotals;
 import 'package:fushi_core/fushi_core.dart' show LookupMiningCounterRow;
@@ -53,8 +54,8 @@ import 'package:fushi/src/pages/implementations/stat_charts.dart'
         statCountAxisScale,
         statDurationAxisScale,
         statMsValue;
-import 'package:fushi/src/pages/implementations/stat_shared.dart'
-    show StatChartEntrance, formatStatTime;
+import 'package:fushi/src/pages/implementations/stat_chart_entrance.dart';
+import 'package:fushi/src/stats/stat_format.dart' show formatStatTime;
 import 'package:fushi/src/pages/implementations/stat_trends.dart'
     show computeCph, kMinCphSampleMs;
 import 'package:fushi/src/reader/reader_status_footer.dart'
@@ -65,12 +66,12 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/reader/reader_panel_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 export 'package:fushi/src/reader/reader_stats_position.dart';
 
@@ -117,9 +118,8 @@ ReaderBookStatTotals summarizeReaderBookStats(
   Iterable<LookupMiningCounterRow> counters = const <LookupMiningCounterRow>[],
   required String bookKey,
   required String? title,
-  required DateTime now,
+  required StatWindow window,
 }) {
-  final StatWindow window = StatWindow(now);
   int todayChars = 0;
   int todayMs = 0;
   int allChars = 0;
@@ -317,8 +317,8 @@ class ReaderStatisticsSheet extends StatefulWidget {
   State<ReaderStatisticsSheet> createState() => _ReaderStatisticsSheetState();
 }
 
-class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet> {
-  Timer? _ticker;
+class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet>
+    with StateResourceScope<ReaderStatisticsSheet> {
   ReaderBookStatTotals? _book;
   Object? _lastSnapshot;
 
@@ -327,22 +327,24 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet> {
     super.initState();
     // 会话 / 位置读数按秒采样，但只在秒 / 字数 / 计时态 / 位置变了才重建
     // （暂停且不翻页时零重建）。
-    _ticker = Timer.periodic(widget.tick, (_) {
-      if (!mounted) return;
-      final StudySessionTotals s = widget.sessionTotals();
-      final ReaderPositionSnapshot p = widget.progress();
-      final Object snap = (
-        seconds: s.durationMs ~/ 1000,
-        chars: s.chars,
-        pages: widget.sessionPages?.call() ?? 0,
-        active: s.active,
-        chapter: p.chapterCurrent,
-        chapterTotal: p.chapterTotal,
-        book: p.bookCurrent,
-      );
-      if (snap == _lastSnapshot) return;
-      setState(() => _lastSnapshot = snap);
-    });
+    ownTimer(
+      Timer.periodic(widget.tick, (_) {
+        if (!mounted) return;
+        final StudySessionTotals s = widget.sessionTotals();
+        final ReaderPositionSnapshot p = widget.progress();
+        final Object snap = (
+          seconds: s.durationMs ~/ 1000,
+          chars: s.chars,
+          pages: widget.sessionPages?.call() ?? 0,
+          active: s.active,
+          chapter: p.chapterCurrent,
+          chapterTotal: p.chapterTotal,
+          book: p.bookCurrent,
+        );
+        if (snap == _lastSnapshot) return;
+        setState(() => _lastSnapshot = snap);
+      }),
+    );
     // 读失败（库被关 / 查询异常）不能成为无人接的异步错误：记进错误日志，今日 /
     // 累计停在空态，侧栏其余实时读数照常（BUG-5051）。
     unawaited(
@@ -359,12 +361,6 @@ class _ReaderStatisticsSheetState extends State<ReaderStatisticsSheet> {
         },
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    super.dispose();
   }
 
   /// 本次会话 hero 下挂的两个读数：书 / 视频 = 字数 + 字时（视频是字幕字数）；漫画 =
@@ -768,7 +764,8 @@ Widget _cardHeading(
   ReaderPanelCardTone tone, {
   EdgeInsets padding = EdgeInsets.zero,
 }) {
-  if (tone == ReaderPanelCardTone.neutral || isGlassDesign(context)) {
+  if (ReaderPanelSkin.of(context).resolveTone(tone) ==
+      ReaderPanelCardTone.neutral) {
     return ReaderPanelSectionLabel(label, padding: padding);
   }
   final ThemeData theme = Theme.of(context);
@@ -811,15 +808,17 @@ class _SessionHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final ColorScheme cs = theme.colorScheme;
     const ReaderPanelCardTone tone = ReaderPanelCardTone.emphasis;
     final Color onSurface = ReaderPanelCard.foregroundFor(context, tone);
-    final Color subtle = glass
-        ? appleColorsOf(context).secondaryLabel
+    // 有色卡上取卡面前景的淡色；Apple 不画彩色卡（按中性卡取次要文字色）。
+    final Color subtle =
+        ReaderPanelSkin.of(context).resolveTone(tone) ==
+            ReaderPanelCardTone.neutral
+        ? FushiRoleColors.of(context).secondaryLabel
         : cs.onPrimaryContainer.withValues(alpha: 0.72);
     final Color dot = session.active
-        ? (glass ? appleColorsOf(context).accent : cs.primary)
+        ? FushiRoleColors.of(context).accent
         : subtle;
     final Duration fade = fushiMotionDuration(context, FushiMotion.short);
     // 单位取自带数字的现有文案（17 种语言都是「$n 单位」形态），不新增 i18n key。
@@ -920,23 +919,26 @@ class _SessionPauseButton extends StatelessWidget {
   final bool active;
   final VoidCallback onPressed;
 
+  String get _tooltip =>
+      active ? t.reader_stats_clock_pause : t.reader_stats_clock_resume;
+
+  IconData get _icon => active ? Icons.pause_rounded : Icons.play_arrow_rounded;
+
   @override
-  Widget build(BuildContext context) {
-    final String tooltip = active
-        ? t.reader_stats_clock_pause
-        : t.reader_stats_clock_resume;
-    final IconData icon = active
-        ? Icons.pause_rounded
-        : Icons.play_arrow_rounded;
-    if (isGlassDesign(context)) {
-      return FushiPressScale(
-        child: FushiIconButtonControl.filled(
-          icon: FushiIcon(icon),
-          tooltip: tooltip,
-          onPressed: onPressed,
-        ),
-      );
-    }
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: _buildMaterial,
+    apple: (_) => FushiPressScale(
+      child: FushiIconButtonControl.filled(
+        icon: FushiIcon(_icon),
+        tooltip: _tooltip,
+        onPressed: onPressed,
+      ),
+    ),
+  );
+
+  Widget _buildMaterial(BuildContext context) {
+    final String tooltip = _tooltip;
+    final IconData icon = _icon;
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Widget glyph = AnimatedSwitcher(
       duration: fushiMotionDuration(context, FushiMotion.short),
@@ -1128,17 +1130,15 @@ class _MetricTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
+    final FushiRoleColors roles = FushiRoleColors.of(context);
     final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    final bool tinted = !glass && tone != ReaderPanelCardTone.neutral;
-    final Color accent = glass
-        ? appleColorsOf(context).accent
-        : (tinted ? fg : theme.colorScheme.primary);
-    final Color label = glass
-        ? appleColorsOf(context).secondaryLabel
-        : (tinted
-              ? fg.withValues(alpha: 0.75)
-              : theme.colorScheme.onSurfaceVariant);
+    final bool tinted =
+        ReaderPanelSkin.of(context).resolveTone(tone) !=
+        ReaderPanelCardTone.neutral;
+    final Color accent = tinted ? fg : roles.accent;
+    final Color label = tinted
+        ? fg.withValues(alpha: 0.75)
+        : roles.secondaryLabel;
     return ReaderPanelCard(
       tone: tone,
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -1189,7 +1189,6 @@ class _WeekChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
     final bool empty = days.every(
       (ReaderBookDayStat d) => (byTime ? d.ms : d.chars) <= 0,
     );
@@ -1231,10 +1230,10 @@ class _WeekChart extends StatelessWidget {
             labelEvery: 2,
             valueOf: byTime ? statMsValue : statCharsValue,
             axisScaleOf: byTime ? statDurationAxisScale : statCountAxisScale,
-            barColor: glass
-                ? appleColorsOf(context).accent
-                : theme.colorScheme.primary,
-            barRadius: Radius.circular(glass ? 4 : 8),
+            barColor: FushiRoleColors.of(context).accent,
+            barRadius: Radius.circular(
+              ReaderPanelSkin.of(context).chartBarRadius,
+            ),
             labelColor: theme.colorScheme.onSurfaceVariant,
             labelStyle: labelStyle,
           ),
@@ -1268,13 +1267,12 @@ class _PositionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool glass = isGlassDesign(context);
+    final ReaderPanelSkin skin = ReaderPanelSkin.of(context);
     final double? ratio = readerProgressRatio(current: current, total: total);
     final Color fg = ReaderPanelCard.foregroundFor(context, tone);
-    final Color secondary = glass
-        ? appleColorsOf(context).secondaryLabel
-        : fg.withValues(alpha: 0.75);
-    final bool tertiaryCard = !glass && tone == ReaderPanelCardTone.tertiary;
+    final Color secondary = skin.toneSecondary(fg);
+    final bool tertiaryCard =
+        skin.resolveTone(tone) == ReaderPanelCardTone.tertiary;
     final Color? progressColor = tertiaryCard
         ? theme.colorScheme.tertiary
         : null;

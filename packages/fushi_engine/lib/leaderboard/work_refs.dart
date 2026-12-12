@@ -6,6 +6,7 @@
 //
 // ISBN 规范化只有一份（`fushi_engine/epub/isbn.dart`），这里 re-export 给调用方。
 
+import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:fushi_engine/epub/isbn.dart';
 
 export 'package:fushi_engine/epub/isbn.dart' show normalizeIsbn13;
@@ -24,23 +25,12 @@ final RegExp _whitespace = RegExp(r'\s+', unicode: true);
 final RegExp _trailingBunko = RegExp(r'\([^()]*文庫\)\s*$');
 final RegExp _trailingLenticular = RegExp(r'【[^【】]*】\s*$');
 
-/// 全角 ASCII（U+FF01–U+FF5E）→ 半角，全角空格 U+3000 → 空格。
+/// 全角 ASCII → 半角，全角空格 U+3000 → 空格（[foldWidthCodePoint]）。
 ///
-/// 这是 NFKC 在书名场景里最常见的一部分，**不是**完整 NFKC：半角片假名不合成全角、
-/// 丸数字 / 罗马数字 / 合字等兼容字符不展开（仓库没有 Unicode 规范化库，服务端也只做 NFC）。
-String _foldFullwidthAscii(String s) {
-  final StringBuffer out = StringBuffer();
-  for (final int c in s.runes) {
-    if (c >= 0xff01 && c <= 0xff5e) {
-      out.writeCharCode(c - 0xfee0);
-    } else if (c == 0x3000) {
-      out.writeCharCode(0x20);
-    } else {
-      out.writeCharCode(c);
-    }
-  }
-  return out.toString();
-}
+/// **刻意不是**完整 NFKC：`t:` 键已上报到排行榜服务端（服务端也只做 NFC），升级成 NFKC 会让
+/// 已有作品的键对不上；与 NFKC 的差异写在 [foldWidthCodePoint]。
+String _foldFullwidthAscii(String s) =>
+    String.fromCharCodes(s.runes.map(foldWidthCodePoint));
 
 /// 截到至多 [maxUnits] 个 UTF-16 码元，不劈开代理对。
 String _clipUnits(String s, int maxUnits) {

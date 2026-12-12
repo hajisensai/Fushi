@@ -12,7 +12,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart'
     show srsNativeLookupHitAt;
@@ -26,14 +27,30 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 
 class _App extends AppModel {
-  _App(this.appearance) : super(testPlatformServices());
+  _App(this.appearance) : super(testPlatformServices()) {
+    wirePreferencesForTesting(fixedTestPrefs());
+  }
 
   final SrsCardAppearance appearance;
 
   @override
-  SrsCardAppearance get srsCardAppearance => appearance;
+  void wirePreferencesForTesting(PreferencesRepository prefsRepo) =>
+      super.wirePreferencesForTesting(
+        prefsRepo is _AppPrefs ? prefsRepo : _AppPrefs(prefsRepo, this),
+      );
+}
+
+/// [_App] 覆写的偏好成员，其余读写落到当下接着的那份偏好上。
+class _AppPrefs extends PreferencesRepository {
+  _AppPrefs(super.base, this._app) : super.sharing();
+
+  final _App _app;
+
+  @override
+  SrsCardAppearance get srsCardAppearance => _app.appearance;
 }
 
 const String _kaishiCss = '''

@@ -272,7 +272,7 @@ class _VideoRemoteTouchpadState extends State<VideoRemoteTouchpad>
     final EdgeInsets safe = MediaQuery.paddingOf(context);
     final Duration switchDuration = fushiMotionDuration(
       context,
-      const Duration(milliseconds: 180),
+      FushiMotion.short,
     );
     final IconData? flash = _flash;
     return Material(

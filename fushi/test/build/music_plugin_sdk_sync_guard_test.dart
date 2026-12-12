@@ -1,6 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show CollectionElement, Expression, SetOrMapLiteral, SimpleStringLiteral;
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 第三方插件开发包 `tools/music-plugin-sdk/` 的本地运行器必须与宿主同规则：前奏脚本是逐字节副本，
 /// 能力 / 权限 / 搜索类型 / HTTP 方法 / 媒体请求头 / App scheme 清单与宿主一致。宿主改了规则而
@@ -81,13 +85,12 @@ void main() {
       return product(m!.group(1)!);
     }
 
-    int dartConst(String name) {
-      final Match? m = RegExp('const int $name = ([0-9_*\\s]+);').firstMatch(
-        read('../packages/fushi_music/lib/src/plugin/plugin_instance.dart'),
-      );
-      expect(m, isNotNull, reason: 'plugin_instance.dart 缺 $name');
-      return product(m!.group(1)!);
-    }
+    // Dart 侧按语法树取初值：注释掉的诱饵声明不算。
+    final DartSource pluginInstance = DartSource.file(
+      '../packages/fushi_music/lib/src/plugin/plugin_instance.dart',
+    );
+    int dartConst(String name) =>
+        product(pluginInstance.initializer(name).toSource());
 
     final Map<String, int> host = <String, int>{
       'maxFiles': rustConst('package.rs', 'MAX_FILES'),
@@ -141,12 +144,14 @@ void main() {
   });
 
   test('媒体请求头白名单与 App scheme 白名单与 Dart 宿主一致', () {
+    /// Dart 宿主里 `const Set<String> name = <String>{...}` 的元素（按语法树取初值）。
     List<String> dartSet(String file, String name) {
-      final Match? m = RegExp(
-        'const Set<String> $name = <String>\\{([^}]*)\\}',
-      ).firstMatch(read(file));
-      expect(m, isNotNull, reason: '$file 缺 $name');
-      return literals(m!.group(1)!);
+      final Expression init = DartSource.file(file).initializer(name);
+      expect(init, isA<SetOrMapLiteral>(), reason: '$file 的 $name 应是集合字面量');
+      return <String>[
+        for (final CollectionElement e in (init as SetOrMapLiteral).elements)
+          (e as SimpleStringLiteral).value,
+      ];
     }
 
     const String plugin = '../packages/fushi_music/lib/src/plugin';

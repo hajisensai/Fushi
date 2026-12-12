@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:test/test.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// BUG-3433：插图表算一次落盘，之后按章节文件指纹（大小 + 修改时间）读回，不再整书
 /// 解析 XHTML；章节文件换掉就重算，缓存坏了退回现算，无盘上文件的书不缓存。
@@ -167,7 +167,7 @@ void main() {
       final List<List<String>> results = await Future.wait(
         <Future<List<String>>>[
           for (int n = 0; n < 8; n++)
-            Isolate.run(() {
+            runIsolateWithRoots(() {
               final EpubBook book = EpubBook(
                 title: 'T',
                 chapters: <EpubChapter>[
@@ -322,7 +322,7 @@ void main() {
       ).openSync(mode: FileMode.append);
       reader.lockSync(FileLock.blockingShared);
       final String cachePath = cache.path;
-      final Future<EpubImageIndexClearResult> clearing = Isolate.run(
+      final Future<EpubImageIndexClearResult> clearing = runIsolateWithRoots(
         () => clearEpubImageIndexCache(Directory(cachePath)),
       );
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -347,7 +347,7 @@ void main() {
         '${cache.path}/$kEpubImageIndexLockFileName',
       ).openSync(mode: FileMode.append);
       lock.lockSync(FileLock.blockingShared);
-      final Future<EpubImageIndexClearResult> clearing = Isolate.run(
+      final Future<EpubImageIndexClearResult> clearing = runIsolateWithRoots(
         () => clearEpubImageIndexCache(Directory(cachePath)),
       );
       await Future<void>.delayed(const Duration(milliseconds: 200));

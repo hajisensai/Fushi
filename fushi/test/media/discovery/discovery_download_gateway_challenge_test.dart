@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/discovery/download_gateway_challenge.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import '../../helpers/real_until.dart';
 
 const String _gateway =
     'https://gate.example.net/worker/P/file.rar?sign=abc:1794402936';
@@ -28,10 +29,7 @@ Future<DiscoveryPayload> _resolver(DiscoveryResourceItem item) async =>
     item.payload!;
 
 Future<void> _waitFor(bool Function() condition) async {
-  for (int i = 0; i < 500 && !condition(); i++) {
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-  }
-  expect(condition(), isTrue);
+  await untilReal(condition, what: 'condition()');
 }
 
 ResumableDownloadResponse _powRequired() => ResumableDownloadResponse.bytes(

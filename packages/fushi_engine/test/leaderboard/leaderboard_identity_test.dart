@@ -72,20 +72,20 @@ void main() {
       expect(LeaderboardIdentity.verify(Uint8List(10), 'hello', sig), isFalse);
     });
 
-    test('私钥长度或范围不对抛 ArgumentError', () {
+    test('私钥长度或范围不对抛 FormatException', () {
       expect(
         () => LeaderboardIdentity.fromPrivateKey(Uint8List(31)),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(
         () => LeaderboardIdentity.fromPrivateKey(Uint8List(32)),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(
         () => LeaderboardIdentity.fromPrivateKey(
           Uint8List.fromList(List<int>.filled(32, 0xff)),
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
     });
   });

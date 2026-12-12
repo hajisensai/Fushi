@@ -51,6 +51,7 @@ void main() {
     final VideoRemoteClient probe = VideoRemoteClient(
       repository: repository,
       peer: peer,
+      hostKey: 'isolated-windows-video',
     );
     addTearDown(() async {
       probe.cancelPending();
@@ -68,7 +69,11 @@ void main() {
         child: TranslationProvider(
           child: MaterialApp(
             theme: ThemeData.light(useMaterial3: true),
-            home: VideoRemotePage(repository: repository, peer: peer),
+            home: VideoRemotePage(
+              repository: repository,
+              peer: peer,
+              hostKey: peer.hostId ?? '',
+            ),
           ),
         ),
       ),

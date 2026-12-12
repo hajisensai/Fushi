@@ -30,7 +30,7 @@ import FlutterMacOS
 /// 绝不 `result(nil)` 装成功——静默假成功会让用户以为复制好了，粘贴时才发现是空的。
 enum FushiClipboardImage {
   /// 与 Dart 的 `FushiChannels.clipboardImage`、Windows 的 channel 名同名。
-  static let channelName = "app.fushi.reader/clipboard_image"
+  static let channelName = FushiChannelName.clipboardImage
 
   static func register(binaryMessenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(

@@ -156,15 +156,15 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/ep1',
         title: 'EP1',
-        videoPath: ep1,
-        coverPath: Value<String?>(cover),
+        videoPath: rootRegistry.toStored(ep1),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
       ),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion.insert(
         bookUid: 'video/ep2',
         title: 'EP2',
-        videoPath: ep2,
+        videoPath: rootRegistry.toStored(ep2),
       ),
     );
     // 网络盘上已经不在的文件：stat 回 notFound → sizeBytes null。
@@ -172,7 +172,7 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/gone',
         title: 'Gone',
-        videoPath: p.join(showDir, 'gone.mkv'),
+        videoPath: rootRegistry.toStored(p.join(showDir, 'gone.mkv')),
       ),
     );
     final LocalLibraryHostService svc = makeService();
@@ -221,8 +221,8 @@ void main() {
       VideoBooksCompanion.insert(
         bookUid: 'video/c',
         title: 'C',
-        videoPath: p.join(tmp.path, 'local.mkv'),
-        coverPath: Value<String?>(cover),
+        videoPath: rootRegistry.toStored(p.join(tmp.path, 'local.mkv')),
+        coverPath: Value<StoredPath?>(rootRegistry.toStoredNullable(cover)),
       ),
     );
     final LocalLibraryHostService svc = makeService();

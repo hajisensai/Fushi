@@ -644,15 +644,16 @@ pub unsafe extern "C" fn ffc_parse_fribb_entries(
     out_error_kind: *mut i32,
     out_error_offset: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null()
-        || out_len.is_null()
-        || out_error_kind.is_null()
-        || out_error_offset.is_null()
-        || (len > 0 && bytes.is_null())
-    {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null()
+            || out_len.is_null()
+            || out_error_kind.is_null()
+            || out_error_offset.is_null()
+            || (len > 0 && bytes.is_null())
+        {
+            return status::NULL_ARGUMENT;
+        }
+
         let input: &[u8] = if len == 0 {
             &[]
         } else {

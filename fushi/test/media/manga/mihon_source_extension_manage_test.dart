@@ -15,6 +15,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 来源页 / 扩展页的扩展管理（2026-10-09 用户需求 + BUG-3099）：
 ///
@@ -103,16 +104,16 @@ void main() {
       }
 
       /// 卸载路径里有真实文件 IO（桌面 sidecar 删 APK）与 DB 事务，FakeAsync 区里
-      /// 不会完成：在 runAsync 里有界轮询到 manager 回到空闲。
+      /// 不会完成；又有一段排在 fake zone 里的续体，只在 runAsync 里干等也等不到：
+      /// 交替「让出真实时钟 + pump」直到 manager 回到空闲。
       Future<void> settleUninstall(WidgetTester tester) async {
         await tester.pump();
-        await tester.runAsync(() async {
-          final Stopwatch clock = Stopwatch()..start();
-          while (manager.loading &&
-              clock.elapsed < const Duration(seconds: 10)) {
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
-        });
+        await pumpRealUntil(
+          tester,
+          () => !manager.loading,
+          what: '卸载跑完（manager.loading 落回 false）',
+          realStep: const Duration(milliseconds: 20),
+        );
         await tester.pumpAndSettle();
       }
 

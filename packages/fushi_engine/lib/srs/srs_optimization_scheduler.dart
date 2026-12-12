@@ -9,11 +9,11 @@
 library;
 
 import 'dart:async';
-import 'dart:isolate';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 两次自动检查之间的最小间隔。
 const Duration kSrsOptimizeCheckInterval = Duration(hours: 6);
@@ -49,7 +49,7 @@ class SrsIsolateOptimizationJob implements SrsOptimizationJob {
     final int progressAddress = control.progressAddress;
     final String? path = libraryPath;
     try {
-      return await Isolate.run<SrsOptimizationResult>(
+      return await runIsolateWithRoots<SrsOptimizationResult>(
         _isolateBody(input, path, cancelAddress, progressAddress),
       );
     } finally {

@@ -25,7 +25,7 @@ MediaOpenHistoryCompanion _entry(
   openedAt: Value(openedAt),
   position: Value(position),
   duration: Value(duration),
-  snapshotJson: Value(snapshot),
+  snapshotJson: Value(MediaOpenSnapshot.decode(snapshot)),
 );
 
 void main() {

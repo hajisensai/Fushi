@@ -1,14 +1,18 @@
-import 'package:test/test.dart';
+import 'package:fushi_core/fushi_core.dart' show kSyncFutureStampToleranceMs;
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:test/test.dart';
 
 /// BUG-1620：互联远端视频字幕调轴跨设备同步的纯逻辑守卫。
 ///
 /// - [resolveDelayLww]：「严格较新时间戳者胜、平局保守取 a 侧」。与
 ///   [resolvePositionLww] 分开的原因（位置的平局规则「取较大位置」对可负调轴
 ///   无意义）见函数 doc。
-/// - 键公式冻结：`video_remote_delay_<uid>` / `video_remote_delay_at_<uid>`
-///   已是持久化 wire 契约，改动即破坏已存数据（与
-///   position_pref_keys_guard_test.dart 同角色）。
+/// - 值与戳 F5b 起存 `video_playback_settings`（同一行、同一条语句），不再是
+///   `video_remote_delay_*` 偏好键对；表侧读写钉在 fushi_engine 的
+///   `video_playback_settings_store_test.dart`。
+/// 跨设备时间戳纪律的「现在」：远大于用例里的小戳，用例戳都不是毒戳。
+const int _nowMs = 1700000000000;
+
 void main() {
   group('resolveDelayLww', () {
     test('严格较新时间戳者胜（双向），负值保真', () {
@@ -18,6 +22,7 @@ void main() {
           aUpdatedAtMs: 100,
           bDelayMs: 2000,
           bUpdatedAtMs: 200,
+          nowMs: _nowMs,
         ),
         (delayMs: 2000, updatedAtMs: 200),
       );
@@ -27,6 +32,7 @@ void main() {
           aUpdatedAtMs: 300,
           bDelayMs: 2000,
           bUpdatedAtMs: 200,
+          nowMs: _nowMs,
         ),
         (delayMs: -1500, updatedAtMs: 300),
       );
@@ -40,6 +46,7 @@ void main() {
           aUpdatedAtMs: 0,
           bDelayMs: 0,
           bUpdatedAtMs: 0,
+          nowMs: _nowMs,
         ),
         (delayMs: -700, updatedAtMs: 0),
       );
@@ -50,63 +57,40 @@ void main() {
           aUpdatedAtMs: 500,
           bDelayMs: 999,
           bUpdatedAtMs: 500,
+          nowMs: _nowMs,
         ),
         (delayMs: 111, updatedAtMs: 500),
       );
     });
   });
 
-  group('delay prefs 键公式冻结（wire/持久化契约）', () {
-    test('键字符串逐字节冻结', () {
-      expect(
-        videoRemoteDelayPrefKey('video/u1'),
-        'video_remote_delay_video/u1',
-      );
-      expect(
-        videoRemoteDelayAtPrefKey('video/u1'),
-        'video_remote_delay_at_video/u1',
-      );
-    });
+  test('毒戳（BUG-3367）：两侧都按可信戳比，host 的毒戳压不过本机真实的较新调轴', () {
+    const int poison = _nowMs + kSyncFutureStampToleranceMs + 1;
+    expect(
+      resolveDelayLww(
+        aDelayMs: 900,
+        aUpdatedAtMs: poison,
+        bDelayMs: -300,
+        bUpdatedAtMs: _nowMs - 1000,
+        nowMs: _nowMs,
+      ),
+      (delayMs: -300, updatedAtMs: _nowMs - 1000),
+    );
+    // 毒戳一侧只在平局保守取 a 时留下，戳落成 0（不把毒戳带进胜者）。
+    expect(
+      resolveDelayLww(
+        aDelayMs: 900,
+        aUpdatedAtMs: poison,
+        bDelayMs: -300,
+        bUpdatedAtMs: 0,
+        nowMs: _nowMs,
+      ),
+      (delayMs: 900, updatedAtMs: 0),
+    );
+  });
 
-    test('从值键反解 uid 时排除时间戳键（PositionPrefKeys 同款坑守卫）', () {
-      expect(
-        videoRemoteDelayPrefKeys.idFromPositionKey('video_remote_delay_abc'),
-        'abc',
-      );
-      expect(
-        videoRemoteDelayPrefKeys.idFromPositionKey('video_remote_delay_at_abc'),
-        isNull,
-        reason: '时间戳键更长前缀必须被排除，否则会解出以 at_ 开头的假 uid',
-      );
-    });
-
-    test('clamp 界冻结（页面滑条 / host PUT 共用）', () {
-      expect(kVideoSubtitleDelayLimitMs, 600000);
-    });
-
-    test('播放偏好泛化批新键族冻结（音轨/副字幕源/副字幕调轴）', () {
-      expect(videoRemoteAudioTrackPrefKey('u'), 'video_remote_audio_track_u');
-      expect(
-        videoRemoteAudioTrackAtPrefKey('u'),
-        'video_remote_audio_track_at_u',
-      );
-      expect(
-        videoRemoteSecondarySubtitlePrefKey('u'),
-        'video_remote_secondary_subtitle_u',
-      );
-      expect(
-        videoRemoteSecondarySubtitleAtPrefKey('u'),
-        'video_remote_secondary_subtitle_at_u',
-      );
-      expect(
-        videoRemoteSecondaryDelayPrefKey('u'),
-        'video_remote_secondary_delay_u',
-      );
-      expect(
-        videoRemoteSecondaryDelayAtPrefKey('u'),
-        'video_remote_secondary_delay_at_u',
-      );
-    });
+  test('clamp 界冻结（页面滑条 / host PUT 共用）', () {
+    expect(kVideoSubtitleDelayLimitMs, 600000);
   });
 
   group('VideoPlaybackSyncState（播放偏好同步泛化批）', () {
@@ -131,6 +115,7 @@ void main() {
       final VideoPlaybackSyncState merged = VideoPlaybackSyncState.merge(
         held,
         incoming,
+        nowMs: _nowMs,
       );
       expect(merged.delayMs, -1500, reason: '旧戳不覆盖');
       expect(merged.audioTrackId, '5', reason: '严格较新覆盖');
@@ -141,6 +126,7 @@ void main() {
       final VideoPlaybackSyncState tie = VideoPlaybackSyncState.merge(
         held,
         const VideoPlaybackSyncState(audioTrackId: '9', audioTrackAt: 300),
+        nowMs: _nowMs,
       );
       expect(tie.audioTrackId, '2', reason: '平局不覆盖（严格较新者才胜）');
     });

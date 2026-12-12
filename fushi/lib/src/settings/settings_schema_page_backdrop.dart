@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/module_registry.dart' show isHomeTabVisible;
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -15,7 +16,6 @@ import 'package:fushi/src/pages/implementations/home_page.dart'
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -654,7 +654,6 @@ class _PageBackdropPresetPicker extends StatelessWidget {
       ]),
       builder: (BuildContext context, Widget? _) {
         final ThemeData theme = Theme.of(context);
-        final bool apple = isGlassDesign(context);
         final List<_PresetChoice> choices = _choices();
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -685,8 +684,8 @@ class _PageBackdropPresetPicker extends StatelessWidget {
                   ),
                 ),
               ),
-              if (apple)
-                Padding(
+              FushiSkinSwitch.appleOnly(
+                apple: (BuildContext _) => Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                   child: Text(
                     t.page_backdrop_apple_hint,
@@ -695,6 +694,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
                     ),
                   ),
                 ),
+              ),
             ],
           ),
         );

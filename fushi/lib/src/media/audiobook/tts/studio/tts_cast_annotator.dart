@@ -63,12 +63,8 @@ Future<TtsCast> annotateTtsCast({
   required bool Function() isCancelled,
   void Function(String phase, int done, int total)? onPhase,
 }) async {
-  final AiProviderConfig? provider = appModel.isPreferencesReady
-      ? appModel.prefsRepo.aiFeatureAssignments.resolve(
-          AiFeature.audiobookCast,
-          appModel.prefsRepo.aiProviders,
-        )
-      : null;
+  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
+      .resolve(AiFeature.audiobookCast, appModel.prefsRepo.aiProviders);
   if (provider == null) throw const TtsCastAnnotateFailure('no_ai_provider');
 
   final TtsCastStore store = ttsCastStoreFor(appModel);

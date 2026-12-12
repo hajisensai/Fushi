@@ -104,6 +104,56 @@ void main() {
       }
     });
 
+    test('Tracker 订阅开关与地址：默认与 app 同（开 + 默认地址），可关、可改，经 applyTo 进引擎配置', () {
+      const ServerTorrentSessionConfig d = ServerTorrentSessionConfig();
+      const QbConnectionConfig app = QbConnectionConfig();
+      expect(d.autoAddTrackerSubscription, app.autoAddTrackerSubscription);
+      expect(d.trackerSubscriptionUrl, app.trackerSubscriptionUrl);
+      final ServerTorrentSessionConfig off = ServerConfig.parse(
+        'torrent:\n  tracker_subscription: false\n'
+        '  tracker_subscription_url: "https://example.org/t.txt"\n',
+        configDir: '/etc',
+      ).torrentSession;
+      expect(off.autoAddTrackerSubscription, isFalse);
+      expect(off.trackerSubscriptionUrl, 'https://example.org/t.txt');
+      final QbConnectionConfig engine = off.applyTo(const QbConnectionConfig());
+      expect(engine.autoAddTrackerSubscription, isFalse);
+      expect(engine.trackerSubscriptionUrl, 'https://example.org/t.txt');
+      // 写回 → 读回不漂。
+      final ServerConfig written = ServerConfig.defaults(
+        dataDir: '/srv/d',
+      ).copyWith(torrentSession: off);
+      expect(
+        ServerConfig.parse(written.toYaml(), configDir: '/etc').torrentSession,
+        off,
+      );
+      // 不是 http(s) 地址拒绝启动并点名键。
+      expect(
+        () => ServerConfig.parse(
+          'torrent:\n  tracker_subscription_url: "ftp://x"\n',
+          configDir: '/etc',
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (FormatException e) => e.message,
+            'message',
+            contains('torrent.tracker_subscription_url'),
+          ),
+        ),
+      );
+      // admin API 增量更新。
+      expect(
+        d.mergeAdminJson(<String, dynamic>{
+          'autoAddTrackerSubscription': false,
+        }),
+        const ServerTorrentSessionConfig(autoAddTrackerSubscription: false),
+      );
+      expect(
+        () => d.mergeAdminJson(<String, dynamic>{'trackerSubscriptionUrl': ''}),
+        throwsFormatException,
+      );
+    });
+
     test('applyTo 只覆盖会话设置这几项，其余保持引擎配置原值', () {
       const QbConnectionConfig base = QbConnectionConfig(
         backend: QbConnectionConfig.backendEmbedded,
@@ -147,7 +197,7 @@ void main() {
         dataDir: p.join(tmp.path, 'data'),
       ).copyWith(adminToken: 'tok');
       await config.save(configFile);
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final ServerPaths paths = ServerPaths(config.dataDir);
       final HeadlessHost host = HeadlessHost(

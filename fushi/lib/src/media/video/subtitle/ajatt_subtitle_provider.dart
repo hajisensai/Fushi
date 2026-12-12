@@ -111,7 +111,7 @@ class AjattVideoSubtitleProvider implements VideoSubtitleProvider {
         }
       }
       return ProviderBatchResult<VideoSubtitleCandidate>.success(candidates);
-    } on Object catch (error) {
+    } on Exception catch (error) {
       return ProviderBatchResult<VideoSubtitleCandidate>.failure(
         _ajattFailure('search', error),
       );

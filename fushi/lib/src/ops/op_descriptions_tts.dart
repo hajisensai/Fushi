@@ -9,7 +9,6 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart'
     show MangaPackageUndoResult, revertMangaAudioPackageImport;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
-import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_tts_batch.dart' show revertMangaLineBatch;
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart'
     show kTtsMangaPackageCtlRoot, ttsMangaBusyReason;
@@ -39,7 +38,6 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 ///   被替换的演出稿 / 成品目录 / 登记、系列档案放回导入前（之后又被改过的不覆盖，
 ///   报 partial / superseded）。
 List<OpDescription> describeTtsOps(OpDescribeKit kit) {
-  final OpAvailability Function() manga = kit.whenModule(ModuleId.manga);
   final TtsCtlDeps deps = ttsCtlDeps(kit.context);
   const String item = '$kTtsMangaCtlRoot/:key';
 
@@ -128,7 +126,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       summary:
           'Voices usable for manga audio (voice presets and voice-pack '
           'reference groups): ids for voice assignment and rendering.',
-      availability: manga,
     ),
     OpDescription(
       id: 'tts.manga.script',
@@ -138,7 +135,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'Manga audio script summary of a local manga volume: cast list with '
           'line counts and voices, line counts, unknown-speaker lines, whether '
           'it must be re-annotated (OCR re-run) and whether audio exists.',
-      availability: manga,
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(
@@ -148,7 +144,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       summary:
           'Script lines of one page in reading order (line id, text, speaker, '
           'kind, beat, seed, manual text, review flag).',
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.string(
@@ -165,7 +160,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       pattern: '$item/status',
       summary:
           'Annotation task and render job of a manga volume (null = none).',
-      availability: manga,
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(
@@ -183,7 +177,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'annotate'),
       taskIdOf: annotateTaskId,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.stringList(
@@ -231,7 +224,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'Stop the running annotation of a manga volume (pages already '
           'annotated are kept).',
       risk: OpRisk.irreversible,
-      availability: manga,
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(
@@ -247,7 +239,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'control fold the emotion into speed / pitch / volume); the next '
           'full render regenerates lines whose effective direction changed.',
       risk: OpRisk.write,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         _lineParam,
@@ -342,7 +333,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'one line kind) for this volume or the whole series. Name narrator = '
           'the narration voice.',
       risk: OpRisk.write,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.string(
@@ -411,7 +401,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'Re-synthesize one already rendered line with another seed and keep '
           'it (same voice). Undo puts the previous audio back.',
       risk: OpRisk.write,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         _lineParam,
@@ -463,7 +452,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'manifest and the audio next to it are rewritten in place. Undo '
           'puts the previous audio back.',
       risk: OpRisk.write,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.object(
@@ -516,7 +504,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'render'),
       taskIdOf: renderTaskId,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.string(
@@ -565,7 +552,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'render'),
       taskIdOf: renderTaskId,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.string(
@@ -584,7 +570,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'Cancel the queued / running render of a manga volume. Undo queues '
           'it again.',
       risk: OpRisk.write,
-      availability: manga,
       params: const <OpParam>[_keyParam],
       undo: kit.inverseRouteUndo(
         payloadOf: (CtlCall call, Object? result) => <String, Object?>{
@@ -616,7 +601,6 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'audio next to it in place. Undo restores the previous '
           'registration.',
       risk: OpRisk.write,
-      availability: manga,
       params: const <OpParam>[
         _keyParam,
         OpParam.string(
@@ -678,16 +662,12 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         },
       ),
     ),
-    ..._describePackageOps(kit, deps, manga),
+    ..._describePackageOps(kit, deps),
   ];
 }
 
 /// 有声漫画导出包（`.fushi-manga-audio`）：导出、导入、任务查询 / 取消。
-List<OpDescription> _describePackageOps(
-  OpDescribeKit kit,
-  TtsCtlDeps deps,
-  OpAvailability Function() manga,
-) {
+List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
   const String root = kTtsMangaPackageCtlRoot;
   Future<OpTaskStatus> packageStatus(String taskId) async {
     final Object? raw = await kit.callRoute(
@@ -725,7 +705,6 @@ List<OpDescription> _describePackageOps(
       risk: OpRisk.irreversible,
       longRunning: true,
       taskStatus: packageStatus,
-      availability: manga,
       params: const <OpParam>[
         OpParam.stringList(
           'keys',
@@ -773,7 +752,6 @@ List<OpDescription> _describePackageOps(
       confirm: true,
       longRunning: true,
       taskStatus: packageStatus,
-      availability: manga,
       params: const <OpParam>[
         OpParam.string(
           'file',
@@ -839,7 +817,6 @@ List<OpDescription> _describePackageOps(
       summary:
           'One manga audio package export / import task (wait=true waits '
           'until it ends).',
-      availability: manga,
       params: const <OpParam>[
         OpParam.string(
           'id',
@@ -858,7 +835,6 @@ List<OpDescription> _describePackageOps(
           'Cancel a manga audio package export (the partial file is deleted) or '
           'an import that has not started writing to the library yet.',
       risk: OpRisk.irreversible,
-      availability: manga,
       params: const <OpParam>[
         OpParam.string(
           'id',

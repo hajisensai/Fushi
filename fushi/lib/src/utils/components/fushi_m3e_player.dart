@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 
 // M3 Expressive 播放器公共件：歌词模式（MD3）与手机字幕遥控器共用。
@@ -194,7 +195,7 @@ class _FushiMeshBackdropState extends State<FushiMeshBackdrop> {
     final bool motion =
         widget.animate &&
         !isGlassDesign(context) &&
-        fushiExpressiveMotionEnabled(context) &&
+        fushiMotionEnabled(context) &&
         TickerMode.valuesOf(context).enabled;
     if (motion && !_driver.isActive) {
       _lastFrame = -1;
@@ -606,7 +607,7 @@ Color fushiAppleTrackPlayedColor(FushiAppleColors apple, double emphasis) =>
 enum _SeekGesture { tap, drag }
 
 class _FushiWavySeekBarState extends State<FushiWavySeekBar>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<FushiWavySeekBar> {
   /// 只在过渡期（振幅弹簧 / 拖动 / thumb 弹簧）跑的逐 vsync 驱动。
   late final Ticker _ticker = createTicker(_onTick);
 
@@ -656,7 +657,17 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
     super.initState();
     _position = widget.clock.position;
     _duration = widget.clock.duration;
-    widget.clockListenable?.addListener(_onClockChanged);
+    _listenClock();
+  }
+
+  /// 推送源上挂 [_onClockChanged]；换推送源 / 没有推送源时槽位顶掉上一条登记。
+  void _listenClock() {
+    final Listenable? clock = widget.clockListenable;
+    if (clock != null) {
+      listenTo(clock, _onClockChanged, slot: #clockListenable);
+    } else {
+      onTeardown(() {}, slot: #clockListenable);
+    }
   }
 
   /// 推送源通知：读一次时钟，有变化才重建（拖动中不打断拖动显示）。
@@ -681,14 +692,13 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
       _syncMotion(animate: true);
     }
     if (!identical(oldWidget.clockListenable, widget.clockListenable)) {
-      oldWidget.clockListenable?.removeListener(_onClockChanged);
-      widget.clockListenable?.addListener(_onClockChanged);
+      _listenClock();
       _syncMotion(animate: false);
     }
     if (!identical(oldWidget.clock, widget.clock)) _readClock();
   }
 
-  bool get _motion => fushiExpressiveMotionEnabled(context);
+  bool get _motion => fushiMotionEnabled(context);
 
   /// 播放态 → 振幅目标 + 刷新节奏。波浪只在「播放中且允许动效」时有。
   void _syncMotion({required bool animate}) {
@@ -739,10 +749,13 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
     if (_idlePoll != null && _idlePollInterval == interval) return;
     _idlePoll?.cancel();
     _idlePollInterval = interval;
-    _idlePoll = Timer.periodic(interval, (_) {
-      if (!mounted) return;
-      if (_readClock()) setState(() {});
-    });
+    _idlePoll = ownTimer(
+      Timer.periodic(interval, (_) {
+        if (!mounted) return;
+        if (_readClock()) setState(() {});
+      }),
+      slot: #idlePoll,
+    );
   }
 
   /// 读一次时钟；有变化返回 true。
@@ -784,7 +797,6 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
 
   @override
   void dispose() {
-    widget.clockListenable?.removeListener(_onClockChanged);
     _ticker.dispose();
     _flow.stop();
     _idlePoll?.cancel();
@@ -1091,11 +1103,14 @@ class _FushiWavySeekBarState extends State<FushiWavySeekBar>
                 child: Center(
                   child: AnimatedOpacity(
                     opacity: _dragFraction == null ? 0 : 1,
-                    duration: const Duration(milliseconds: 120),
+                    duration: fushiMotionDuration(context, FushiMotion.micro),
                     child: AnimatedScale(
                       scale: _dragFraction == null ? 0.6 : 1,
                       alignment: Alignment.bottomCenter,
-                      duration: FushiMotion.medium,
+                      duration: fushiMotionDuration(
+                        context,
+                        FushiMotion.medium,
+                      ),
                       curve: FushiSpringCurve.spatialFast,
                       child: DecoratedBox(
                         decoration: ShapeDecoration(
@@ -1517,6 +1532,36 @@ RoundedPolygon get fushiPlayButtonPolygon => MaterialShapes.cookie12Sided;
 OutlinedBorder fushiPlayButtonBorder({BorderSide side = BorderSide.none}) =>
     MaterialShapeBorder(shape: fushiPlayButtonPolygon, side: side);
 
+/// 播放条上的主播放键（`IconButton.filledTonal`）样式，两套设计系统：
+///
+/// - [foreground] 为 null：M3E 统一主播放键多边形（[fushiPlayButtonBorder]），
+///   Apple 沿用按钮默认样式（返回 null）；
+/// - 注入了纸张前景色：M3E 是 12% 前景色 tonal 底 + 满前景色 + 多边形；Apple 是
+///   iOS 播放键的 `.glassProminent` 形态——前景色实心圆 + 反色字形（玻璃本身已是
+///   中性灰底，再叠一层淡色圆对比度不够）。
+ButtonStyle? fushiPlayKeyStyle(BuildContext context, Color? foreground) {
+  final Color? fg = foreground;
+  if (isGlassDesign(context)) {
+    if (fg == null) return null;
+    return ButtonStyle(
+      backgroundColor: WidgetStatePropertyAll<Color>(fg),
+      foregroundColor: WidgetStatePropertyAll<Color>(
+        appleOnAccent(fg.withValues(alpha: 1)),
+      ),
+    );
+  }
+  if (fg == null) {
+    return ButtonStyle(
+      shape: WidgetStatePropertyAll<OutlinedBorder>(fushiPlayButtonBorder()),
+    );
+  }
+  return IconButton.styleFrom(
+    backgroundColor: fg.withValues(alpha: 0.12),
+    foregroundColor: fg,
+    shape: fushiPlayButtonBorder(),
+  );
+}
+
 /// 播放态相对暂停态的外形旋转量（圈）：12 瓣对称，转半瓣（1/24 圈）——形状即
 /// 状态又不乱晃。由各播放键的状态弹簧（[FushiSpring]）驱动，减弱动态效果 / 墨水
 /// 屏时弹簧直接跳到终值，不出动画。字形反向转回，始终正立。
@@ -1571,7 +1616,7 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     if (oldWidget.isPlaying != widget.isPlaying) {
       _shape.animateTo(
         widget.isPlaying ? 1 : 0,
-        animate: fushiExpressiveMotionEnabled(context),
+        animate: fushiMotionEnabled(context),
       );
     }
   }
@@ -1584,7 +1629,7 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
   }
 
   void _setPressed(bool pressed) {
-    if (!fushiExpressiveMotionEnabled(context)) return;
+    if (!fushiMotionEnabled(context)) return;
     _press.animateTo(pressed ? 1 : 0, animate: true);
   }
 
@@ -1601,9 +1646,8 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     }
     final ColorScheme cs = Theme.of(context).colorScheme;
     final double size = widget.size;
-    final bool motion = fushiExpressiveMotionEnabled(context);
     final Widget icon = AnimatedSwitcher(
-      duration: Duration(milliseconds: motion ? 220 : 0),
+      duration: fushiMotionDuration(context, Durations.short4),
       switchInCurve: FushiSpringCurve.spatialFast,
       switchOutCurve: FushiMotion.exit,
       transitionBuilder: (Widget child, Animation<double> animation) =>

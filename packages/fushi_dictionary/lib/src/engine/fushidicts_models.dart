@@ -6,6 +6,8 @@
 /// 原样 re-export 本文件，既有 `import 'fushidicts.dart'` 调用方不受影响。
 library;
 
+import '../models/wire_fields.dart';
+
 // ── Dart data classes ───────────────────────────────────────────────
 
 class FushiGlossaryEntry {
@@ -141,25 +143,20 @@ class FushiKanjiResult {
     required this.dictName,
   });
 
-  /// Reconstructs a kanji result from a map decoded out of a
-  /// [DictionarySearchResult] JSON payload (e.g. when the popup process
-  /// receives a serialized search result across the process boundary). Missing
-  /// or null fields degrade to empty/zero so a partial payload never throws.
+  /// 从查词结果 JSON（查词历史、对端回包、伴屏结果）里的汉字条目还原。字段缺省取
+  /// 空 / 0（老 host 不发 `stats`），类型不对抛 [FormatException]：与
+  /// `DictionarySearchResult.fromMap` 同一个 wire 契约、同一种失败形态（[WireFields]）。
   factory FushiKanjiResult.fromMap(Map<String, dynamic> map) {
+    final WireFields f = WireFields(map, 'FushiKanjiResult');
     return FushiKanjiResult(
-      character: map['character'] as String? ?? '',
-      onyomi: map['onyomi'] as String? ?? '',
-      kunyomi: map['kunyomi'] as String? ?? '',
-      radical: map['radical'] as String? ?? '',
-      strokes: (map['strokes'] as num?)?.toInt() ?? 0,
-      meanings: List<String>.from(map['meanings'] as List? ?? const <String>[]),
-      stats:
-          (map['stats'] as Map?)?.map(
-            (Object? k, Object? v) =>
-                MapEntry(k.toString(), v?.toString() ?? ''),
-          ) ??
-          const <String, String>{},
-      dictName: map['dictName'] as String? ?? '',
+      character: f.string('character'),
+      onyomi: f.string('onyomi'),
+      kunyomi: f.string('kunyomi'),
+      radical: f.string('radical'),
+      strokes: f.integer('strokes'),
+      meanings: f.strings('meanings'),
+      stats: f.stringMap('stats'),
+      dictName: f.string('dictName'),
     );
   }
 

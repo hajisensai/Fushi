@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -27,7 +28,6 @@ VideoRemoteLibrary createVideoRemoteLibrary({
   required FushiDatabase Function() database,
   required GlobalKey<NavigatorState> navigatorKey,
   required Future<void> Function() stopAudiobook,
-  required bool Function() isMigrationReadonly,
 }) {
   return VideoRemoteLibrary(
     list: () => listVideoRemoteLibrary(database()),
@@ -36,7 +36,6 @@ VideoRemoteLibrary createVideoRemoteLibrary({
         database: database(),
         navigatorKey: navigatorKey,
         stopAudiobook: stopAudiobook,
-        isMigrationReadonly: isMigrationReadonly,
         bookUid: bookUid,
       ),
     ),
@@ -46,7 +45,6 @@ VideoRemoteLibrary createVideoRemoteLibrary({
         database: database(),
         navigatorKey: navigatorKey,
         stopAudiobook: stopAudiobook,
-        isMigrationReadonly: isMigrationReadonly,
         bookUid: bookUid,
         discMenu: true,
       ),
@@ -54,13 +52,13 @@ VideoRemoteLibrary createVideoRemoteLibrary({
   );
 }
 
-/// 点播清单：库页同一份视频行（[VideoBookRepository.listForShelf]），最近播放在前，
+/// 点播清单：库页同一份视频行（[VideoLibraryProjection]），最近播放在前，
 /// 从没播过的按入库时间新→旧。属于合集的带上合集名（手机端副标题 / 搜索用）。
 Future<List<VideoRemoteLibraryItem>> listVideoRemoteLibrary(
   FushiDatabase db,
 ) async {
   final VideoBookRepository repo = VideoBookRepository(db);
-  final List<VideoBookRow> rows = await repo.listForShelf();
+  final List<VideoBookRow> rows = await VideoLibraryProjection.of(db).rows();
   final Map<String, int> primary = await db.getPrimaryCollectionIdByEntry();
   final Map<int, String> collectionNames = <int, String>{
     for (final MediaCollectionRow row in await repo.getAllMediaCollections())
@@ -77,7 +75,7 @@ Future<List<VideoRemoteLibraryItem>> listVideoRemoteLibrary(
             collectionNames[primary[MediaKind.video.compositeKey(row.bookUid)]],
         positionMs: row.lastPositionMs,
         lastPlayedAt: row.lastPlayedAt,
-        coverPath: row.coverPath,
+        coverPath: rootRegistry.tryResolveNullable(row.coverPath),
       ),
   ];
 }
@@ -96,22 +94,25 @@ Future<void> _open({
   required FushiDatabase database,
   required GlobalKey<NavigatorState> navigatorKey,
   required Future<void> Function() stopAudiobook,
-  required bool Function() isMigrationReadonly,
   required String bookUid,
   bool discMenu = false,
 }) async {
-  // 迁移只读期间不开新页（新页会写进度），与卡片回看同一口径。
-  if (isMigrationReadonly()) {
+  // 存储只读期间不开新页（新页会写进度），与卡片回看同一口径：判据是库的只读门。
+  if (database.writeGate.isReadonly) {
     throw const VideoRemoteException(409, 'host_busy');
   }
   final VideoBookRepository repo = VideoBookRepository(database);
   final VideoBookRow? row = await repo.getByBookUid(bookUid);
   if (row == null) throw const VideoRemoteException(404, 'video_missing');
   // 原盘会话只对原盘标题有意义；普通视频按 `discMenu` 打开是调用方的错。
-  if (discMenu && discRootForMemberPath(row.videoPath) == null) {
+  if (discMenu &&
+      discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath)) ==
+          null) {
     throw const VideoRemoteException(409, 'not_a_disc');
   }
-  if (await isLocalVideoResourceMissing(row.videoPath)) {
+  if (await isLocalVideoResourceMissing(
+    rootRegistry.tryResolveNullable(row.videoPath),
+  )) {
     throw const VideoRemoteException(404, 'video_missing');
   }
   final NavigatorState? navigator = navigatorKey.currentState;

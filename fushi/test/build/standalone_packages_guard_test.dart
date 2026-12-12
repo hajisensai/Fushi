@@ -1,3 +1,6 @@
+// tests-for-changes: **/pubspec.yaml
+// tests-for-changes: **/pubspec.lock
+// tests-for-changes: packages/*/*
 // 守卫：packages/ 下每个包要么参加根 pub workspace 的统一求解，要么登记在
 // tool/pub_get_standalone.sh 里各自求解——没有第三种状态；各自求解的包在每个
 // 「装依赖」的入口都真的被解析。
@@ -14,7 +17,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/pre_push_ci_gates.dart' show resolveBash;
+import '../../tool/test_flow/ci_step_independence.dart';
+import '../../tool/test_flow/ci_workflows.dart';
+import '../../tool/test_flow/git_bash.dart';
 import '../helpers/workspace_pubspec.dart';
 
 const String _script = 'tool/pub_get_standalone.sh';
@@ -26,11 +31,27 @@ const Map<String, String> _resolvers = <String, String>{
   'pubspec.yaml': 'melos bootstrap 的 post 钩子',
   'fushi/tool/dist_test/worker_prepare.sh': 'dist worker 的 prepare',
   'packages/fushi_lints/tool/ci_gate.sh': 'CI 上 fushi_lints 门的入口',
+  // 快门的 affected-tests 跑 pre_push_check，它要 `gate.dart --list-mounts`。
+  '.github/workflows/main.yml': 'CI 快门的受影响测试（pre_push_check 列 fushi_lints 挂载点）',
   // 格式化器按「文件属于哪个包」取语言版本：各自求解的包没解析时，它只找得到根
   // package_config，把文件算给根包 fushi_workspace、按根包的语言版本排版，和本机
   // （bootstrap 解析过）排出来的不是同一种风格。
   '.github/workflows/dart-format.yml':
       'CI 的 dart format 门（tool/dart_format.sh）',
+  'tool/analyze_standalone.sh': 'CI 上各自求解的包的 analyze（main.yml 快门等）',
+};
+
+/// 跑 `tool/analyze_standalone.sh` 的 CI 步骤：workflow → 这一步是不是快门步骤（本 workflow
+/// 跑了它就跑、红了就红，判据见 [_gateStepProblem]）。
+/// 各自求解的包不在 `fushi/` 的 `flutter analyze` 里，插件包自己也不在挂载点分析里（2026-12：
+/// fushi_lints/lib 的 analyze 红一路带进 develop，PR 上没有任何一步报）。
+const Map<String, bool> _analyzeSteps = <String, bool>{
+  // PR 快门：每条碰 fushi/ 或 packages/ 的 PR 都跑，不看 packages/ 有没有改动。
+  '.github/workflows/main.yml': true,
+  // 改 tool/** 的 PR（tool/barrel_imports、tool/symindex 不触发 main.yml）。
+  '.github/workflows/ci-config-gate.yml': true,
+  // 合并后的 develop 与直推（只在 checks 那一片跑）。
+  '.github/workflows/release.yml': false,
 };
 
 /// 一行是不是在**调** [_script]：命令位置（行首、workflow 步骤的 `run:` 之后，或
@@ -55,6 +76,38 @@ List<String> _standalone(String script) {
       if (line.trim().isNotEmpty && !line.trim().startsWith('#')) line.trim(),
   ];
 }
+
+/// 一个依赖条件：本步骤要的准备步骤成功了（`steps.<id>.outcome == 'success'`）。
+final RegExp _dependency = RegExp(
+  r"^steps\.[A-Za-z0-9_-]+\.outcome == 'success'$",
+);
+
+/// 快门步骤 [step] 哪里会让它「不一定跑 / 红了也不算红」；null = 没有。
+///
+/// 快门步骤不带 `continue-on-error:`；`if:` 只许写「前面的步骤红了也跑」（`!cancelled()` /
+/// `always()`）加它要的准备步骤成功：不挂计划 / 事件 / 路径条件，本 workflow 跑了它就跑。
+/// 不写 `if:` 也不行——那是隐式 `success()`，同 job 前面任何一个检查红了它就被跳过、结论
+/// 不存在（ci_step_independence.dart 规则 1、2；这一步当初不写 if 合进 develop，被那条守卫
+/// 判红，2026-12-03）。
+String? _gateStepProblem(CiStep step) {
+  if (step.continueOnError) return 'continue-on-error';
+  final String? condition = step.condition;
+  if (condition == null || ciStatusOf(condition) != CiStatus.runs) {
+    return 'if 不是「!cancelled() / always() && 依赖步骤成功」：$condition';
+  }
+  for (final String part in ciConditionConjuncts(condition)) {
+    if (part == '!cancelled()' || part == 'always()') continue;
+    if (!_dependency.hasMatch(part)) return 'if 带了依赖以外的条件：$part';
+  }
+  return null;
+}
+
+/// [workflow] 里跑 `tool/analyze_standalone.sh` 的步骤。
+List<CiStep> _analyzeStepsOf(CiWorkflow workflow) => <CiStep>[
+  for (final CiJob job in workflow.jobs)
+    for (final CiStep s in job.steps)
+      if (s.commands.contains('bash tool/analyze_standalone.sh')) s,
+];
 
 void main() {
   // 测试的 cwd 是 fushi/，仓库根在上一级。
@@ -234,6 +287,164 @@ void main() {
       expect(_callsScript(line), isFalse, reason: line);
     }
   });
+
+  test('各自求解的包的 analyze 进 CI：清单经 --list 取自 $_script，快门无条件跑', () {
+    final ProcessResult listed = Process.runSync(resolveBash(), <String>[
+      _script,
+      '--list',
+    ], workingDirectory: '..');
+    expect(listed.exitCode, 0, reason: '${listed.stderr}');
+    expect(
+      <String>[
+        for (final String line in (listed.stdout as String).split('\n'))
+          if (line.trim().isNotEmpty) line.trim(),
+      ],
+      standalone,
+      reason: '$_script --list 与 standalone_packages 清单不一致',
+    );
+
+    final String analyze = read('tool/analyze_standalone.sh');
+    expect(
+      analyze,
+      contains('tool/pub_get_standalone.sh" --list'),
+      reason: 'tool/analyze_standalone.sh 要从 $_script --list 取清单，不另抄一份',
+    );
+    expect(analyze, contains('analyze --fatal-infos'));
+
+    for (final MapEntry<String, bool> e in _analyzeSteps.entries) {
+      final List<CiStep> steps = _analyzeStepsOf(
+        parseCiWorkflow(e.key.split('/').last, read(e.key)),
+      );
+      expect(
+        steps,
+        hasLength(1),
+        reason: '${e.key} 要恰好有一个跑 tool/analyze_standalone.sh 的步骤',
+      );
+      if (!e.value) continue;
+      expect(
+        _gateStepProblem(steps.single),
+        isNull,
+        reason:
+            '${e.key} 里跑 tool/analyze_standalone.sh 的步骤不是快门步骤：if 只许写'
+            "`\${{ !cancelled() && steps.<准备步骤>.outcome == 'success' }}`，"
+            '不许 continue-on-error',
+      );
+    }
+  });
+
+  test('判据自检：快门步骤只许「红了也跑 + 准备步骤成功」，别的条件都不许', () {
+    String? problemOf(String keys) {
+      final CiWorkflow w = parseCiWorkflow(
+        'x.yml',
+        'on: pull_request\n'
+            'jobs:\n'
+            '  j:\n'
+            '    runs-on: ubuntu-latest\n'
+            '    steps:\n'
+            '    - uses: actions/checkout@v6\n'
+            '      id: checkout\n'
+            '    - name: Analyze\n'
+            '$keys'
+            '      run: bash tool/analyze_standalone.sh\n',
+      );
+      return _gateStepProblem(_analyzeStepsOf(w).single);
+    }
+
+    for (final String ok in <String>[
+      "      if: \${{ !cancelled() && steps.checkout.outcome == 'success' }}\n",
+      '      if: \${{ always() }}\n',
+    ]) {
+      expect(problemOf(ok), isNull, reason: ok);
+    }
+    for (final String bad in <String>[
+      // 不写 if = 隐式 success()：前面的检查红了它就被跳过。
+      '',
+      '      if: \${{ success() }}\n',
+      "      if: github.event_name == 'push'\n",
+      "      if: \${{ !cancelled() && github.event_name == 'push' }}\n",
+      "      if: \${{ !cancelled() && steps.plan.outputs.packages == 'true' }}\n",
+      "      if: \${{ !cancelled() && steps.checkout.outcome == 'success' }}\n"
+          '      continue-on-error: true\n',
+    ]) {
+      expect(problemOf(bad), isNotNull, reason: bad);
+    }
+  });
+
+  test(
+    '$_script --print-dart：设了 FLUTTER_ROOT、PATH 上没有 flutter 也选中 SDK 自带的 dart',
+    () {
+      final Directory sdk = Directory.systemTemp.createTempSync(
+        'fushi_fake_sdk',
+      );
+      addTearDown(() => sdk.deleteSync(recursive: true));
+      final File dart = File('${sdk.path}/bin/dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n');
+      if (!Platform.isWindows) {
+        expect(Process.runSync('chmod', <String>['+x', dart.path]).exitCode, 0);
+      }
+      final String bash = Platform.isWindows
+          ? resolveBash()
+          : (Process.runSync('sh', <String>['-c', 'command -v bash']).stdout
+                    as String)
+                .trim();
+      // PATH 只剩 bash 自己所在的目录（Windows：Git 的 bin/，没有 flutter），选择只能靠 FLUTTER_ROOT。
+      final String path = Platform.isWindows
+          ? File(bash).parent.path
+          : '/usr/bin:/bin';
+      // 脚本先认本 checkout 的 SDK 条目记录（<脚本>/../.dart_tool/fushi_flutter_root，
+      // flutter_sdk_store.dart 写）：跑一份放在临时「仓库」里的副本，记录由本用例控制，
+      // 不受真 checkout 的条目影响。
+      final String repo = '${sdk.path}/repo';
+      File(
+        '../$_script',
+      ).copySync((File('$repo/$_script')..createSync(recursive: true)).path);
+      String printDart() {
+        // Windows 上 FLUTTER_ROOT 是反斜杠路径（CI 的 flutter-action、bootstrap.ps1 都这么设），POSIX 上
+        // 是正斜杠路径：两种都得原样认出来（2026-12：`${FLUTTER_ROOT//\//}` 把 POSIX 路径的 / 全删了）。
+        final ProcessResult printed = Process.runSync(
+          bash,
+          <String>['$repo/$_script'.replaceAll(r'\', '/'), '--print-dart'],
+          workingDirectory: repo,
+          environment: <String, String>{'FLUTTER_ROOT': sdk.path, 'PATH': path},
+        );
+        expect(printed.exitCode, 0, reason: '${printed.stderr}');
+        return (printed.stdout as String).trim();
+      }
+
+      final String fromRoot = '${sdk.path.replaceAll(r'\', '/')}/bin/dart';
+      expect(printDart(), fromRoot, reason: '没有条目记录：选 FLUTTER_ROOT 的 dart');
+
+      // 记录指向完整条目（清单最后写）：条目的 dart 胜过 FLUTTER_ROOT。
+      final String entry = '${sdk.path.replaceAll(r'\', '/')}/entry';
+      final File entryDart = File('$entry/bin/dart')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n');
+      if (!Platform.isWindows) {
+        expect(
+          Process.runSync('chmod', <String>['+x', entryDart.path]).exitCode,
+          0,
+        );
+      }
+      File('$repo/.dart_tool/fushi_flutter_root')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('$entry\n');
+      expect(printDart(), fromRoot, reason: '条目没有清单（没建完）：不认，落回 FLUTTER_ROOT');
+      File('$entry/bin/cache/fushi-sdk-entry.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{}');
+      expect(printDart(), '$entry/bin/dart', reason: '完整条目优先于 FLUTTER_ROOT');
+
+      final String analyze = read('tool/analyze_standalone.sh');
+      expect(
+        analyze,
+        contains('tool/pub_get_standalone.sh" --print-dart'),
+        reason:
+            'tool/analyze_standalone.sh 要经 $_script --print-dart 取 dart，SDK 选择不另抄一份',
+      );
+      expect(analyze, isNot(contains('FLUTTER_ROOT')));
+    },
+  );
 
   test('每个装依赖的入口都调 $_script', () {
     for (final MapEntry<String, String> e in _resolvers.entries) {

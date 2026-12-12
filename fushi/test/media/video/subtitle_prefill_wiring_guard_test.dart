@@ -23,7 +23,15 @@ void main() {
 
   group('字幕检索预填接线（BUG-2626）', () {
     test('_jimakuQuery 的远端分支走 remoteSubtitleSeriesQuery', () {
-      final String body = methodBody(code, 'String? _jimakuQuery()');
+      // `_jimakuQuery` 问字幕路线；远端路线的番名是 `_remoteSubtitleSearchQuery`。
+      expect(
+        methodBody(code, 'String? _jimakuQuery()'),
+        contains('_driver.subtitleRoute.searchQuery()'),
+      );
+      final String body = methodBody(
+        code,
+        'String? _remoteSubtitleSearchQuery(',
+      );
       expect(
         body,
         contains('remoteSubtitleSeriesQuery('),
@@ -33,13 +41,13 @@ void main() {
       );
       expect(
         body,
-        contains('collectionName: _effectiveRemoteInfo?.collection'),
+        contains('collectionName: remote.info.collection'),
         reason: '番名取**当前**条目的合集名。用 widget.remoteInfo 会在换集后拿到陈旧值。',
       );
       expect(
-        body,
+        body.replaceAll(RegExp(r'\s+'), ' '),
         contains(
-          'collectionIsWork: _effectiveRemoteClient is RemoteVideoCollectionIsWork',
+          'collectionIsWork: _backend.capability<RemoteVideoCollectionIsWork>() != null',
         ),
         reason:
             '合集名只在来源声明「合集 = 作品」时参与——互联 host 的合集是用户库里'
@@ -62,12 +70,18 @@ void main() {
     });
 
     test('集号不许拿播放序兜底', () {
-      final String body = methodBody(code, 'int? _jimakuEpisodeNumber()');
       expect(
-        body,
+        methodBody(code, 'int? _jimakuEpisodeNumber()'),
+        contains('_driver.subtitleRoute.searchEpisodeNumber()'),
+      );
+      expect(
+        methodBody(code, 'int? _remoteSubtitleSearchEpisode('),
         contains('remoteVideoEpisodeNumber('),
         reason: '远端集号只认来源自己报的那个（RemoteVideoEpisodeNumber 能力）。',
       );
+      final String body =
+          methodBody(code, 'int? _remoteSubtitleSearchEpisode(') +
+          methodBody(code, 'int? _librarySubtitleSearchEpisode()');
       for (final String forbidden in <String>['_currentEpisode', 'sortIndex']) {
         expect(
           body.contains(forbidden),

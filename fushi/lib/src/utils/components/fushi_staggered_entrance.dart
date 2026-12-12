@@ -179,7 +179,10 @@ class _FushiStaggeredEntranceState extends State<FushiStaggeredEntrance>
     final int slot = widget.index.clamp(0, FushiMotion.staggerMaxItems);
     final Duration delay = FushiMotion.staggerStep * slot;
     final FushiSpringSpec spring = context.fushiMotion.spatialDefault;
-    final Duration total = delay + spring.duration;
+    final Duration total = fushiMotionDuration(
+      context,
+      delay + spring.duration,
+    );
     final double start = delay.inMicroseconds / total.inMicroseconds;
     _controller.duration = total;
     _fade = CurvedAnimation(

@@ -33,7 +33,7 @@ if [[ "${GDK_BACKEND:-}" != x11 || -z "${WAYLAND_DISPLAY:-}" ||
   exec "$binary" "$@"
 fi
 
-build_id="$(sed -n 's/^app-commit=//p' "$flatpak_info" 2>/dev/null | head -n 1)"
+build_id="$(sed -n 's/^app-commit=//p' "$flatpak_info" 2>/dev/null | sed -n 1p)"
 marker="app-commit=${build_id:-unknown}"
 
 if [[ -f "$state_file" ]]; then

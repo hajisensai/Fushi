@@ -97,7 +97,10 @@ void main() {
       onProgress: progress.add,
     );
 
-    final File restored = File(p.join(dbDirectory, 'local_audio_1.db'));
+    // 解进本机 support 根下的库目录（`EngineStorageArea.localAudioLibraries`）。
+    final File restored = File(
+      p.join(dbDirectory, 'local_audio', 'local_audio_1.db'),
+    );
     expect(restored.existsSync(), isTrue);
     expect(restored.readAsBytesSync(), audio, reason: 'DEFLATE 条目必须逐字节还原');
     // 9 MB 音频远大于主库：原生 zlib 按块吐出，进度要在条目内部多次推进；

@@ -5,6 +5,8 @@ import 'dart:ui' show Size;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Color;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart'
+    show splitAudiobookClipEmphasis;
 import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
@@ -36,10 +38,16 @@ String buildAudiobookClipVerticalHtml({
 
   final StringBuffer cueHtml = StringBuffer();
   for (int i = 0; i < segments.length; i++) {
-    cueHtml.write(
-      '<span class="clip-cue" data-index="$i">'
-      '${_escapeHtml(segments[i].text)}</span>',
-    );
+    // 拍板 GQoBc2cIjq：选区在本句里的部分包 `.clip-sel` 强调（与 Flutter 横排同一切分）。
+    final StringBuffer cueText = StringBuffer();
+    for (final ({String text, bool emphasized}) part
+        in splitAudiobookClipEmphasis(segments[i].text, segments[i].emphasis)) {
+      final String escaped = _escapeHtml(part.text);
+      cueText.write(
+        part.emphasized ? '<span class="clip-sel">$escaped</span>' : escaped,
+      );
+    }
+    cueHtml.write('<span class="clip-cue" data-index="$i">$cueText</span>');
     // TODO-1127：把该句后夹带的 EPUB 插图按序注成 data-uri <img> 块（竖排 vertical-rl
     // 流里作块级插图，随阅读顺序排在该句之后）。绝大多数句子 images 为空 → 无输出，
     // 与旧行为逐字节一致。
@@ -102,6 +110,14 @@ body {
 }
 .clip-cue.current {
   background-color: $HIGHLIGHT;
+}
+/* 拍板 GQoBc2cIjq：卡片显示整段 cue 文本时，用户选区那部分画在字右侧的下划线
+   （竖排惯例位置）。只加装饰不改盒子尺寸，逐帧切换高亮不会重排。 */
+.clip-sel {
+  text-decoration: underline;
+  text-decoration-thickness: 0.08em;
+  text-underline-position: right;
+  text-underline-offset: 0.12em;
 }
 .clip-img {
   display: block;

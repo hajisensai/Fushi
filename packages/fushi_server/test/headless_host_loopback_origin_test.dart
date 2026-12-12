@@ -33,7 +33,7 @@ void main() {
           lanRequiresPin: false,
           publicUrls: <String>['https://nas.example.com'],
         );
-    final ServerPrefs prefs = ServerPrefs(db);
+    final ServerPrefs prefs = await ServerPrefs.open(db);
     final ServerPaths paths = ServerPaths(config.dataDir);
     await paths.ensureLayout();
     host = HeadlessHost(

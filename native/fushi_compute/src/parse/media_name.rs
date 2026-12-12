@@ -1052,10 +1052,11 @@ pub unsafe extern "C" fn ffc_parse_filename_parse_batch(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let Some(names) = split_pool(units, units_len, lens, count) else {
             return status::INVALID_ARGUMENT;
         };
@@ -1093,10 +1094,11 @@ pub unsafe extern "C" fn ffc_parse_filename_candidates_batch(
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    if out_ptr.is_null() || out_len.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let Some(paths) = split_pool(units, units_len, lens, count) else {
             return status::INVALID_ARGUMENT;
         };
@@ -1126,10 +1128,11 @@ pub unsafe extern "C" fn ffc_parse_filename_trailing_season_batch(
     count: usize,
     out: *mut i32,
 ) -> i32 {
-    if count > 0 && out.is_null() {
-        return status::NULL_ARGUMENT;
-    }
     guard(|| {
+        if count > 0 && out.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+
         let Some(texts) = split_pool(units, units_len, lens, count) else {
             return status::INVALID_ARGUMENT;
         };

@@ -26,9 +26,12 @@ const String lnReaderHostCsp =
 /// 装载插件所需的源码与持久化存储快照。
 typedef LnReaderPluginSource = ({String code, Map<String, Object?> storage});
 
-/// LNReader 插件的执行面。调用方只和这个接口打交道，生产实现是
-/// [WebViewLnReaderRuntime]；测试注入假实现。
-abstract interface class LnReaderRuntime {
+/// LNReader 插件执行面对外的部分：装载 / 详情 / 正文 / 地址 / XHTML / 生命周期。
+///
+/// 取目录（[LnReaderRuntime.popular] / [LnReaderRuntime.search]）不在这里，只经
+/// `LnReaderSourceSession`；`LnReaderManager.runtime` 对外就是这个窄类型（架构重构
+/// M3，审计 ops-reimplements-catalog）。
+abstract interface class LnReaderHostRuntime {
   /// 确保插件已装载（运行时重建后会自动重新装载），返回插件自报的元数据。
   Future<LnReaderPluginInfo> ensureLoaded(
     String pluginId,
@@ -37,19 +40,6 @@ abstract interface class LnReaderRuntime {
 
   /// 卸载 / 更新插件后调用：下次 [ensureLoaded] 重新读源码。
   Future<void> forget(String pluginId);
-
-  Future<List<LnReaderNovelItem>> popular(
-    String pluginId, {
-    required int page,
-    required bool latest,
-    Map<String, Object?>? filters,
-  });
-
-  Future<List<LnReaderNovelItem>> search(
-    String pluginId, {
-    required String query,
-    required int page,
-  });
 
   /// 作品详情。多页目录（`totalPages > 1` 且插件有 `parsePage`）已合并成完整
   /// 章节表。
@@ -73,6 +63,23 @@ abstract interface class LnReaderRuntime {
   });
 
   Future<void> dispose();
+}
+
+/// LNReader 插件的完整执行面：[LnReaderHostRuntime] 加上取目录。生产实现是
+/// [WebViewLnReaderRuntime]；测试注入假实现。
+abstract interface class LnReaderRuntime implements LnReaderHostRuntime {
+  Future<List<LnReaderNovelItem>> popular(
+    String pluginId, {
+    required int page,
+    required bool latest,
+    Map<String, Object?>? filters,
+  });
+
+  Future<List<LnReaderNovelItem>> search(
+    String pluginId, {
+    required String query,
+    required int page,
+  });
 }
 
 /// 「哪些插件装在当前这一代宿主里」的账本（审查 B2）。

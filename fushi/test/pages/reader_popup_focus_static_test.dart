@@ -47,7 +47,7 @@ void main() {
     expect(
       code,
       contains(
-        'bool get _focusNavEnabled => appModel.experimentalFocusNavigationEnabled;',
+        'bool get _focusNavEnabled => appModel.prefsRepo.experimentalFocusNavigationEnabled;',
       ),
       reason: 'reader/popup WebView 字级 caret 是焦点导航，必须读取全局总开关。',
     );

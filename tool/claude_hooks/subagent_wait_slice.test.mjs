@@ -80,6 +80,16 @@ test('withHeavyWaitLimit leaves set limits, reports and other commands alone', (
     'grep -n heavy.dart docs/agent/heavy-lease.md',
     'git diff origin/develop -- fushi/tool/heavy.dart fushi/tool/test_flow',
     'cat fushi/tool/heavy.dart | head',
+    // A .dart file followed by heavy.dart is an argument list, not a run
+    // (2026-11-30: the old whole-line regex rewrote these).
+    'wc -l tool/sched/a.dart tool/heavy.dart tool/dist_test.dart',
+    'wc -l a.dart heavy.dart',
+    "sed -n '1,40p' tool/x.dart tool/heavy.dart",
+    'git diff -- fushi/tool/a.dart fushi/tool/heavy.dart b',
+    "cat > x.py <<'EOF'\nrun('dart tool/heavy.dart -- flutter test a.dart')\nEOF\npython -I x.py",
+    'grep -n "dart tool/heavy.dart -- flutter" docs/agent/heavy-lease.md',
+    'echo dart tool/heavy.dart -- flutter test',
+    'dart format tool/heavy.dart tool/dist_test.dart',
   ]) {
     assert.equal(withHeavyWaitLimit(c), null, c);
   }
@@ -90,6 +100,14 @@ test('withHeavyWaitLimit leaves set limits, reports and other commands alone', (
   assert.equal(
     withHeavyWaitLimit('cd fushi; dart run tool/heavy.dart -- flutter test a.dart'),
     'cd fushi; dart run tool/heavy.dart --wait-max-min=10 -- flutter test a.dart',
+  );
+  assert.equal(
+    withHeavyWaitLimit("cat > x <<'EOF'\ndart tool/heavy.dart -- a\nEOF\ndart tool/heavy.dart -- flutter analyze"),
+    "cat > x <<'EOF'\ndart tool/heavy.dart -- a\nEOF\ndart tool/heavy.dart --wait-max-min=10 -- flutter analyze",
+  );
+  assert.equal(
+    withHeavyWaitLimit('& "D:/flutter/bin/dart.bat" "tool/heavy.dart" -- flutter analyze 2>&1 | tail'),
+    '& "D:/flutter/bin/dart.bat" "tool/heavy.dart" --wait-max-min=10 -- flutter analyze 2>&1 | tail',
   );
   assert.equal(
     withHeavyWaitLimit('dart.exe D:/r/fushi/tool/heavy.dart -- flutter analyze'),

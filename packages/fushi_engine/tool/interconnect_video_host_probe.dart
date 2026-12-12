@@ -2,7 +2,7 @@
 // 让另一台设备 / 模拟器上的 client 连过来真播（含按档转码的 HLS 路径）。
 //
 //   FUSHI_FFMPEG=/opt/homebrew/bin/ffmpeg FUSHI_FFPROBE=/opt/homebrew/bin/ffprobe \
-//     dart run tool/interconnect_video_host_probe.dart --video /path/clip.mp4 --port 45777
+//     dart tool/interconnect_video_host_probe.dart --video /path/clip.mp4 --port 45777
 //
 // 打印一行 JSON（url / fingerprint / token / videoId），随后一直跑到 stdin 关闭或
 // --minutes 到期。纯 Dart，不需要 Flutter。

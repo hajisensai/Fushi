@@ -1,3 +1,4 @@
+// tests-for-changes: third_party/jogamp/**
 // 守卫：Mihon 桌面 runtime 构建期解析 `org.jogamp` 时不得再依赖那两台不可靠主机。
 //
 // 背景（实测，不是预防性洁癖）：

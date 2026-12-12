@@ -311,7 +311,7 @@ Future<void> _runDirection(
         bookKey: bookKey,
         title: 'Manga curl fixture $direction',
         epubPath: MangaStorage.kMangaJsonFileName,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: entry.chapters.length,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -346,7 +346,7 @@ Future<void> _runDirection(
         bookKey: bookKey,
         title: 'Manga curl fixture $direction',
         epubPath: MangaStorage.kMangaJsonFileName,
-        extractDir: bookDir,
+        extractDir: rootRegistry.toStored(bookDir),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: DateTime.now().millisecondsSinceEpoch,
@@ -653,21 +653,21 @@ void main() {
       FlutterError.onError = testErrorHandler;
       expect(homeReady, isTrue);
       final AppModel appModel = await readyAppModel(tester);
-      final String baseAnim = appModel.mangaPageAnimation;
-      final String baseSpeed = appModel.mangaPageAnimationSpeed;
-      final bool baseFollow = appModel.mangaPageTurnFollowDrag;
+      final String baseAnim = appModel.prefsRepo.mangaPageAnimation;
+      final String baseSpeed = appModel.prefsRepo.mangaPageAnimationSpeed;
+      final bool baseFollow = appModel.prefsRepo.mangaPageTurnFollowDrag;
       final _Report r = _Report();
       try {
-        await appModel.setMangaPageAnimation('curl');
-        await appModel.setMangaPageAnimationSpeed('normal');
-        await appModel.setMangaPageTurnFollowDrag(true);
+        await appModel.prefsRepo.setMangaPageAnimation('curl');
+        await appModel.prefsRepo.setMangaPageAnimationSpeed('normal');
+        await appModel.prefsRepo.setMangaPageTurnFollowDrag(true);
         for (final String direction in <String>['ltr', 'rtl']) {
           await _runDirection(tester, appModel, direction, r);
         }
       } finally {
-        await appModel.setMangaPageAnimation(baseAnim);
-        await appModel.setMangaPageAnimationSpeed(baseSpeed);
-        await appModel.setMangaPageTurnFollowDrag(baseFollow);
+        await appModel.prefsRepo.setMangaPageAnimation(baseAnim);
+        await appModel.prefsRepo.setMangaPageAnimationSpeed(baseSpeed);
+        await appModel.prefsRepo.setMangaPageTurnFollowDrag(baseFollow);
       }
       debugPrint('[manga-curl] evidence=${jsonEncode(r.evidence)}');
       debugPrint(

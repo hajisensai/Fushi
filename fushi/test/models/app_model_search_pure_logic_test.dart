@@ -2,14 +2,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/dictionary_repository.dart';
-import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
+import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:characters/characters.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:remove_emoji/remove_emoji.dart';
 
 void main() {
-  final RegExp emojiRegex = RegExp(RemoveEmoji().getRegexString());
+  // 与 `lookup_text.dart` 同一判据（app 与服务端共用的那一份）。
+  // valid_regexps 误报：分析器里校验正则时不认 Extended_Pictographic 这个 Unicode 属性，
+  // 运行时（同一 Dart SDK 3.14，unicode: true）是合法的，lookup_text.dart 用的就是它。
+  // ignore: valid_regexps
+  final RegExp emojiRegex = RegExp(r'\p{Extended_Pictographic}', unicode: true);
   final RegExp punctuationRegex = RegExp(
     r'^[\p{P}\p{S}]+|[\p{P}\p{S}]+$',
     unicode: true,
@@ -26,22 +28,17 @@ void main() {
     return searchTerm;
   }
 
-  String normalize(String input) => normalizeSearchTerm(
-    input,
-    emojiRegex: emojiRegex,
-    punctuationRegex: punctuationRegex,
-    loneSurrogateRegex: loneSurrogateRegex,
-  );
+  String normalize(String input) => normalizeLookupTerm(input);
 
   void expectEquivalent(String input) {
     expect(
       normalize(input),
       legacyNormalize(input),
-      reason: 'normalizeSearchTerm must equal legacy 4-step inline',
+      reason: 'normalizeLookupTerm must equal legacy 4-step inline',
     );
   }
 
-  group('normalizeSearchTerm query cleanup (byte-exact vs legacy inline)', () {
+  group('normalizeLookupTerm query cleanup (byte-exact vs legacy inline)', () {
     // BUG-442：词典查询前先按 kMaxLookupInputChars 截断（用 characters 不切碎
     // 代理对 / 字素簇），避免超长串让逐次 replaceAll 线性清洗卡顿。注意：这一步
     // 不在 legacyNormalize 内，故超长输入不能用 expectEquivalent。
@@ -350,32 +347,53 @@ void main() {
     });
   });
 
-  group('dictRecordFileIn: which file holds the records', () {
+  // 记录文件的挑选（`blobs.bin` 优先，升级后只剩 `blobs3.bin`）在引擎的维护命令里
+  // （[FushiDicts.probeDictMetaType]，维护 isolate 里读盘）。
+  group('FushiDicts.probeDictMetaType: which file holds the records', () {
     late Directory dir;
 
     setUp(() => dir = Directory.systemTemp.createTempSync('dict_records'));
     tearDown(() => dir.deleteSync(recursive: true));
+    tearDownAll(FushiDicts.shutdown);
 
-    String nameOf(File? f) => f!.uri.pathSegments.last;
+    List<int> header(String mode) => <int>[
+      0x01,
+      3,
+      0,
+      0,
+      0,
+      0,
+      mode.length,
+      ...mode.codeUnits,
+    ];
 
-    test('freshly imported / never upgraded: blobs.bin', () {
-      File('${dir.path}/blobs.bin').writeAsBytesSync(<int>[1]);
-      expect(nameOf(dictRecordFileIn(dir.path)), 'blobs.bin');
+    test('freshly imported / never upgraded: blobs.bin', () async {
+      File('${dir.path}/blobs.bin').writeAsBytesSync(header('freq'));
+      expect(
+        (await FushiDicts.probeDictMetaType(dir.path))?.type,
+        DictionaryType.frequency,
+      );
     });
 
-    test('upgraded meta dictionary: only blobs3.bin left', () {
-      File('${dir.path}/blobs3.bin').writeAsBytesSync(<int>[3]);
-      expect(nameOf(dictRecordFileIn(dir.path)), 'blobs3.bin');
+    test('upgraded meta dictionary: only blobs3.bin left', () async {
+      File('${dir.path}/blobs3.bin').writeAsBytesSync(header('pitch'));
+      expect(
+        (await FushiDicts.probeDictMetaType(dir.path))?.type,
+        DictionaryType.pitch,
+      );
     });
 
-    test('both present (old file not deletable yet): blobs.bin wins', () {
-      File('${dir.path}/blobs.bin').writeAsBytesSync(<int>[1]);
-      File('${dir.path}/blobs3.bin').writeAsBytesSync(<int>[3]);
-      expect(nameOf(dictRecordFileIn(dir.path)), 'blobs.bin');
+    test('both present (old file not deletable yet): blobs.bin wins', () async {
+      File('${dir.path}/blobs.bin').writeAsBytesSync(header('term'));
+      File('${dir.path}/blobs3.bin').writeAsBytesSync(header('freq'));
+      final ({DictionaryType? type})? probe =
+          await FushiDicts.probeDictMetaType(dir.path);
+      expect(probe, isNotNull);
+      expect(probe!.type, isNull, reason: 'blobs.bin says term');
     });
 
-    test('neither: null', () {
-      expect(dictRecordFileIn(dir.path), isNull);
+    test('neither: not probed (null)', () async {
+      expect(await FushiDicts.probeDictMetaType(dir.path), isNull);
     });
   });
 
@@ -400,10 +418,10 @@ void main() {
       expect(lead(''), 0);
     });
 
-    // 单一真相校验：剥掉的句首长度必须恰好等于 normalizeSearchTerm 从句首移除的量。
+    // 单一真相校验：剥掉的句首长度必须恰好等于 normalizeLookupTerm 从句首移除的量。
     // 对「仅句首标点、无 emoji/换行/代理项、无句尾标点」的输入，
     // 原始长度 - 归一化后长度 == 句首剥离长度。
-    test('与 normalizeSearchTerm 句首移除量一致（无其他清洗时）', () {
+    test('与 normalizeLookupTerm 句首移除量一致（无其他清洗时）', () {
       for (final String s in <String>[
         '『呪術廻戦',
         '（図書館',
@@ -448,12 +466,12 @@ void main() {
     });
 
     test('判据：语言已知只看语言；未知时看启用词典里有没有中文词典（反馈 3FY6vTqwV-）', () {
-      const DictionaryLookupFilters withZh = DictionaryLookupFilters(
+      const DictionarySelection withZh = DictionarySelection(
         hiddenDictionaryNames: <String>{},
         termDictionaryOrder: <String>['ABC', 'DrEye'],
         hasChineseTermDictionary: true,
       );
-      const DictionaryLookupFilters withoutZh = DictionaryLookupFilters(
+      const DictionarySelection withoutZh = DictionarySelection(
         hiddenDictionaryNames: <String>{},
         termDictionaryOrder: <String>['JMdict'],
       );
@@ -499,7 +517,7 @@ void main() {
     });
 
     test('开关关着（默认）时一律不展开简繁，语言与词典都不改变结论', () {
-      const DictionaryLookupFilters withZh = DictionaryLookupFilters(
+      const DictionarySelection withZh = DictionarySelection(
         hiddenDictionaryNames: <String>{},
         termDictionaryOrder: <String>['ABC', 'DrEye'],
         hasChineseTermDictionary: true,

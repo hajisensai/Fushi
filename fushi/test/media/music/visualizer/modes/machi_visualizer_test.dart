@@ -1,10 +1,13 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_blur_mask.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_board_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/machi/machi_director.dart';
@@ -721,4 +724,112 @@ void main() {
       );
     });
   });
+
+  group('模糊遮罩（降光栅开销，观感不变）', () {
+    // 逐像素等价只在 Impeller 上判（`ImageFilter.isShaderFilterSupported` 只在 Impeller 上为真）：
+    // 遮罩法与原画法的差异来自 Impeller 高斯的降采样网格，flutter test 的 Skia 软件光栅模糊实现
+    // 不同、比较没有意义，那里只要求两条路径都画得出来、不崩、缓存命中。真机判法：在
+    // integration_test 里调本文件的 main()，用 tool/run_windows_itest.ps1 跑。
+    final bool impeller = ui.ImageFilter.isShaderFilterSupported;
+
+    testWidgets('倒影光带走遮罩：与原画法（渐变 × 模糊矩形直接画）逐像素一致', (WidgetTester tester) async {
+      final MachiBlurMaskCache masks = MachiBlurMaskCache();
+      addTearDown(masks.dispose);
+      const Color c = Color(0xFFFFB040);
+      for (final (Rect r, double scale) in <(Rect, double)>[
+        (const Rect.fromLTWH(180, 30, 40, 150), 1),
+        (const Rect.fromLTWH(60, 20, 90, 170), 1),
+        (const Rect.fromLTWH(250, 40, 7, 60), 1),
+        (const Rect.fromLTWH(300, 50, 38, 120), 1),
+        (const Rect.fromLTWH(120, 18, 52, 120), 1.37),
+      ]) {
+        void paint(Canvas canvas, MachiBlurMaskCache? m) {
+          canvas.scale(scale);
+          machiPaintStreak(canvas, r, c, 0.32, masks: m);
+        }
+
+        final Uint8List reference = await _pixelsOf(
+          tester,
+          400,
+          240,
+          (Canvas canvas) => paint(canvas, null),
+        );
+        final Uint8List cached = await _pixelsOf(
+          tester,
+          400,
+          240,
+          (Canvas canvas) => paint(canvas, masks),
+        );
+        final Uint8List again = await _pixelsOf(
+          tester,
+          400,
+          240,
+          (Canvas canvas) => paint(canvas, masks),
+        );
+        final ({int max, double mean, int lit}) d = _diffOf(reference, cached);
+        expect(_diffOf(reference, reference).lit, greaterThan(150));
+        expect(_diffOf(cached, again).max, 0, reason: '第二次命中缓存，画法相同');
+        if (impeller) {
+          expect(d.max, lessThanOrEqualTo(6), reason: '$r x$scale $d');
+          expect(d.mean, lessThan(0.2), reason: '$r x$scale $d');
+        }
+      }
+      // 7 像素宽那条设备 sigma 不到 3 像素，照原画法画、不进缓存。
+      expect(masks.length, 4);
+    });
+
+    test('遮罩分辨率按屏幕缩放的 1% 档：贴回时缩放偏差不到 0.5%', () {
+      for (final double s in <double>[0.37, 1, 1.25, 2, 2.75, 3.1]) {
+        expect(
+          (machiScreenStep(s) / s - 1).abs(),
+          lessThan(0.005),
+          reason: '$s',
+        );
+      }
+      expect(machiScreenStep(1.2345), machiScreenStep(1.2349));
+      expect(machiScreenStep(double.nan), 1);
+    });
+  });
+}
+
+/// 把 [paint] 画进 [w]×[h] 的图（深底），读回 RGBA。
+Future<Uint8List> _pixelsOf(
+  WidgetTester tester,
+  int w,
+  int h,
+  void Function(Canvas canvas) paint,
+) async {
+  final ui.PictureRecorder rec = ui.PictureRecorder();
+  final Canvas c = Canvas(rec);
+  c.drawColor(const Color(0xFF101418), BlendMode.src);
+  paint(c);
+  final ui.Picture picture = rec.endRecording();
+  final ui.Image image = picture.toImageSync(w, h);
+  final ByteData? data = await tester.runAsync<ByteData?>(
+    () => image.toByteData(),
+  );
+  image.dispose();
+  picture.dispose();
+  return data!.buffer.asUint8List();
+}
+
+/// 两张图逐通道之差：最大值、平均值、有内容（与底色不同）的像素数。
+({int max, double mean, int lit}) _diffOf(Uint8List a, Uint8List b) {
+  int max = 0;
+  int sum = 0;
+  int lit = 0;
+  for (int i = 0; i < a.length; i++) {
+    final int d = (a[i] - b[i]).abs();
+    if (d > max) max = d;
+    sum += d;
+  }
+  for (int i = 0; i < a.length; i += 4) {
+    if ((a[i] - 0x10).abs() +
+            (a[i + 1] - 0x14).abs() +
+            (a[i + 2] - 0x18).abs() >
+        24) {
+      lit++;
+    }
+  }
+  return (max: max, mean: sum / a.length, lit: lit);
 }

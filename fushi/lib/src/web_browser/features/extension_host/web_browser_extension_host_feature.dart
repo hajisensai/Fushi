@@ -296,7 +296,7 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
     if (body['secret'] != secret) return null;
     try {
       return await handleCall(tab, body);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       debugPrint('[web-browser] extension call ${body['op']}: $e\n$stack');
       return null;
     }

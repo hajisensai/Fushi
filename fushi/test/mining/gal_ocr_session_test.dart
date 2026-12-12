@@ -3,14 +3,18 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
+import 'package:fushi/src/mining/gal_measured_text_feed.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_play_tracker.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
+import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart'
+    show galAttachedMeasuredSourceScreenOcr;
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/src/sync/texthooker_ws_client.dart';
+import '../helpers/real_until.dart';
 
 /// OCR 游戏模式的会话集成（拍板台 v5GSgDau9u / BUG-5083）：不注入、音频走系统回录且不算
 /// 降级、OCR 行以 screenOcr 来源进台词流并参与渐进折叠、停止监听停泵并退出 OCR 模式。
@@ -118,7 +122,11 @@ void main() {
     endpoints.dispose();
   });
 
-  Future<String> recognize(Uint8List rgba, int width, int height) async => '';
+  Future<GalOcrRecognition> recognize(
+    Uint8List rgba,
+    int width,
+    int height,
+  ) async => const GalOcrRecognition('');
 
   test('不注入；回录是设计内音源，不算降级；泵按窗口与区域启动', () async {
     await controller.startOcrCapture(
@@ -168,6 +176,29 @@ void main() {
     );
   });
 
+  test('OCR 会话把泵的逐字几何发布成查词的实测数据源；停止后撤回（BUG-5299 ②）', () async {
+    expect(controller.measuredTextFeed, isNull);
+    int notified = 0;
+    void listener() => notified++;
+    controller.addListener(listener);
+    addTearDown(() => controller.removeListener(listener));
+    await controller.startOcrCapture(
+      window,
+      region: region,
+      recognize: recognize,
+    );
+    expect(controller.measuredTextFeed, same(source.measuredFeed));
+    expect(
+      controller.measuredTextFeed!.measuredSource,
+      galAttachedMeasuredSourceScreenOcr,
+    );
+    expect(notified, greaterThan(0));
+    final GalMeasuredTextFeed feed = controller.measuredTextFeed!;
+    await controller.stopCapture();
+    expect(controller.measuredTextFeed, isNull);
+    expect(feed.isClosed, isTrue);
+  });
+
   test('泵故障进状态；换区域更新状态与泵；停止监听停泵并退出 OCR 模式', () async {
     await controller.startOcrCapture(
       window,
@@ -192,6 +223,35 @@ void main() {
     expect(controller.state.isOcrMode, isFalse);
     expect(controller.state.ocrIssue, GalOcrSourceIssue.none);
     expect(controller.state.phase, GalHookSessionPhase.idle);
+  });
+
+  test('暂停识别只属于本局：状态与泵同步，新会话复位，非 OCR 模式无动作', () async {
+    controller.setOcrPaused(true);
+    expect(controller.state.ocrPaused, isFalse, reason: '没有 OCR 会话时无动作');
+
+    await controller.startOcrCapture(
+      window,
+      region: region,
+      recognize: recognize,
+    );
+    controller.setOcrPaused(true);
+    expect(controller.state.ocrPaused, isTrue);
+    expect(source.isPaused, isTrue);
+    controller.setOcrPaused(false);
+    expect(controller.state.ocrPaused, isFalse);
+    expect(source.isPaused, isFalse);
+
+    controller.setOcrPaused(true);
+    await controller.stopCapture();
+    expect(controller.state.ocrPaused, isFalse, reason: '退出 OCR 模式即复位');
+
+    await controller.startOcrCapture(
+      window,
+      region: region,
+      recognize: recognize,
+    );
+    expect(controller.state.ocrPaused, isFalse);
+    expect(source.isPaused, isFalse);
   });
 
   test('OCR 设置按游戏记（BUG-5141 ②）：框与二值化进该游戏捕获记忆，下次按窗口交回', () async {
@@ -303,9 +363,8 @@ void main() {
     );
     final GalOcrLineSource ocr = source;
     unawaited(controller.startAttachedCapture(window));
-    for (int i = 0; i < 200 && injections.isEmpty; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
+    // 屏障：切到附着捕获先停 OCR 泵、退出 OCR 模式，之后才注入。
+    await untilReal(() => injections.isNotEmpty, what: 'injections.isNotEmpty');
     expect(ocr.isRunning, isFalse);
     expect(controller.state.isOcrMode, isFalse);
     await controller.stopCapture();

@@ -109,7 +109,7 @@ void main() {
       pauseAwait,
     );
     final int cancelTransition = body.indexOf(
-      '_audiobookController?.cancelChapterTransition();',
+      '_audiobook.controller?.cancelChapterTransition();',
       mountedGuard,
     );
     final int finalNavigation = body.indexOf(

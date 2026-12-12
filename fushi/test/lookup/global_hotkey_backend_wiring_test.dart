@@ -16,8 +16,8 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -149,7 +149,7 @@ void main() {
 
     // Audiobook playback hotkey with no audiobook session: nothing to act on,
     // completes without throwing.
-    expect(appModel.audiobookSession.isActive, isFalse);
+    expect(appModel.audiobookHost.audiobookSession.isActive, isFalse);
     await requests[2].onActivated(const GlobalHotKeyActivation());
 
     // A remap re-applies the whole set.

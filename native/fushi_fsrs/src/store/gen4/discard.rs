@@ -12,7 +12,8 @@
 //!   按本集合每台设备的主键区间 `k BETWEEN lo AND hi`（`devs.dev` 只属于一个集合）；
 //! - 按设备下标的 `log_marks`：`WHERE dev = ?`；
 //! - `srs_meta` 里按集合号记的键：`self_info/<col>`（`device_info`）、`gen4_out/<col>/…`（已传水位）、
-//!   `gen4_retired/<col>/…`（停用记录）——[META_COL_PREFIXES]；
+//!   `gen4_retired/<col>/…`（停用记录）、`gen4_rhead/<col>/…`（转发用的别的设备的 head）、`gen4_absorbed/<col>/…`
+//!   （本机负责补发的被并入作者，`cmd/sync_absorb.rs`）——[META_COL_PREFIXES]；
 //! - 最后是绑定 `collections` 那一行。
 //!
 //! # 缓存层代号
@@ -63,7 +64,13 @@ use super::truth::Truth;
 use crate::gen4::op::KIND_JOIN;
 
 /// `srs_meta` 里按集合号记的键前缀（`<前缀><col>` 或 `<前缀><col>/…`）。
-pub(crate) const META_COL_PREFIXES: [&str; 3] = ["self_info/", "gen4_out/", "gen4_retired/"];
+pub(crate) const META_COL_PREFIXES: [&str; 5] = [
+    "self_info/",
+    "gen4_out/",
+    "gen4_retired/",
+    "gen4_rhead/",
+    "gen4_absorbed/",
+];
 
 /// 一张表怎么按集合寻址。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -15,8 +15,6 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/stat_activity.dart'
-    show statTodayKey;
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';
 
@@ -61,9 +59,11 @@ class HomeWidgetLiveActivities {
   Future<void> start() async {
     await channel.endAllActivities();
     if (_disposed) return;
-    _session = appModel.audiobookSession..addListener(_onAudiobookSession);
-    _music = appModel.musicSession.engine..addListener(_schedulePlayback);
-    _lyrics = appModel.musicLyricsLive
+    _session = appModel.audiobookHost.audiobookSession
+      ..addListener(_onAudiobookSession);
+    _music = appModel.musicHost.musicSession.engine
+      ..addListener(_schedulePlayback);
+    _lyrics = appModel.musicHost.musicLyricsLive
       ..addListener(_schedulePlayback)
       ..setLiveActivityWanted(true);
     if (appModel.isDatabaseReady && isAsrSupported) {
@@ -172,7 +172,9 @@ class HomeWidgetLiveActivities {
           createdAt: DateTime.now(),
           bookKey: book.bookKey,
           source: SentenceSourceKind.audiobook.dbValue,
-          dateKey: statTodayKey(),
+          dateKey: await appModel.database.resolveActiveStatDateKey(
+            DateTime.now(),
+          ),
         ),
       );
       _currentFavorited = true;
@@ -282,10 +284,14 @@ class HomeWidgetLiveActivities {
       if (line.isNotEmpty) unawaited(_refreshFavorited(book, line));
     }
     final Duration total = c.totalDuration;
-    final Duration global = c.globalPosition;
+    // 汇点：实时活动的进度显示（全书轴的剩余时长、文件内的墙钟与进度）。
+    final Duration global = Duration(milliseconds: c.globalPosition.sinkMs);
+    final Duration position = Duration(
+      milliseconds: c.currentFilePosition.sinkMs,
+    );
     final ({double startedAt, double endsAt})? clock = c.isPlaying
         ? playbackWallClock(
-            position: c.position,
+            position: position,
             duration: c.duration,
             speed: c.speed,
             now: DateTime.now(),
@@ -306,8 +312,8 @@ class HomeWidgetLiveActivities {
         endsAt: clock?.endsAt,
         progress: c.duration.inMilliseconds <= 0
             ? 0
-            : c.position.inMilliseconds / c.duration.inMilliseconds,
-        elapsedLabel: formatPlaybackClock(c.position),
+            : position.inMilliseconds / c.duration.inMilliseconds,
+        elapsedLabel: formatPlaybackClock(position),
         remainingLabel: '-${formatPlaybackClock(remaining)}',
         detail: count > 0 && index >= 0
             ? t.widget_activity_sentence_of(index: index + 1, total: count)

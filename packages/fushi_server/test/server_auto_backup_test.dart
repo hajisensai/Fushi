@@ -5,10 +5,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:fushi_cli/fushi_cli.dart' show CtlReply;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/admin/admin_api.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart'
-    show adminBackupStartResponse, adminBackupStartedResponse;
+    show adminBackupStartReply, adminBackupStartedReply;
 import 'package:fushi_server/src/admin/admin_context.dart';
 import 'package:fushi_server/src/backup/server_backup.dart'
     show serverBackupSizeEstimate, serverBackupWalkFiles;
@@ -66,6 +67,16 @@ class _Rig {
   /// 给了就让指纹（遍历数据目录）抛它，模拟读不了的子目录。
   FileSystemException? fingerprintFails;
   int writes = 0;
+
+  /// 每进一次假写入就发一次累计次数：用例等「第 n 份开始写了」，不靠固定延时猜它走到了没有。
+  final StreamController<int> _writeStarted = StreamController<int>.broadcast(
+    sync: true,
+  );
+
+  /// 第 [n] 份写入开始（进了写函数）之后完成；已经到了就立即完成。
+  Future<void> writesReach(int n) => writes >= n
+      ? Future<void>.value()
+      : _writeStarted.stream.firstWhere((int c) => c >= n);
   int holdsReleased = 0;
   final List<bool> documentsFlags = <bool>[];
 
@@ -84,6 +95,7 @@ class _Rig {
     },
     write: ({required File output, required bool includeDocuments}) async {
       writes++;
+      _writeStarted.add(writes);
       documentsFlags.add(includeDocuments);
       final File partial = File('${output.path}.partial');
       await partial.writeAsString('zip');
@@ -323,32 +335,31 @@ void main() {
     });
 
     test('开始回执 → HTTP：关着 / 没到期照实回，不报成「在跑」', () async {
-      Future<Map<String, Object?>> body(shelf.Response r) async =>
-          jsonDecode(await r.readAsString()) as Map<String, Object?>;
+      Map<String, Object?> body(CtlReply r) => r.body! as Map<String, Object?>;
       rig.settings = const ServerBackupConfig(
         interval: ServerBackupInterval.off,
       );
-      shelf.Response r = adminBackupStartResponse(
+      CtlReply r = adminBackupStartReply(
         rig.service.startAutomatic(),
         running: null,
       );
-      expect(r.statusCode, 409);
-      expect((await body(r))['error'], 'automatic_backup_disabled');
+      expect(r.status, 409);
+      expect(body(r)['error'], 'automatic_backup_disabled');
       rig.settings = const ServerBackupConfig();
       await rig.service.runAutomatic();
-      r = adminBackupStartResponse(rig.service.startAutomatic(), running: null);
-      expect(r.statusCode, 409);
-      expect((await body(r))['error'], 'automatic_backup_not_due');
+      r = adminBackupStartReply(rig.service.startAutomatic(), running: null);
+      expect(r.status, 409);
+      expect(body(r)['error'], 'automatic_backup_not_due');
       rig.gate = Completer<void>();
       final ServerBackupStart first = rig.service.startManual(
         includeDocuments: false,
       );
-      r = adminBackupStartResponse(
+      r = adminBackupStartReply(
         rig.service.startManual(includeDocuments: false),
         running: rig.service.running,
       );
-      expect(r.statusCode, 409);
-      expect(await body(r), <String, Object?>{
+      expect(r.status, 409);
+      expect(body(r), <String, Object?>{
         'error': 'backup in progress',
         'running': first.name,
       });
@@ -423,7 +434,6 @@ void main() {
       rig.srsMigrating = true;
       final ServerBackupResult r = await rig.service.runAutomatic();
       expect(r.refusal, ServerBackupRefusal.srsMigration);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
       final ServerBackupStatus st = rig.service.status;
       expect(st.lastSkipReason, kServerBackupSkipSrsMigration);
       expect(st.lastFailureAtMs, isNull);
@@ -502,9 +512,12 @@ void main() {
         ServerBackupRefusal.busy,
       );
       expect(rig.service.list(), isEmpty, reason: '正在写的那份不列出');
+      // 手动那份真正进了写入、停在 gate 上之后再看：更新前备份要排在它后面，此刻还没开始写。
+      await rig.writesReach(1);
       final Future<ServerBackupResult> pre = rig.service.runPreUpdate();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await pumpEventQueue();
       expect(rig.writes, 1, reason: '更新前备份还在等');
+      expect(rig.service.running, manual.name);
       final Completer<void> g = rig.gate!;
       rig.gate = null;
       g.complete();
@@ -686,11 +699,11 @@ void main() {
       expect(start.started, isTrue);
       expect(await start.preflight, kNotEnoughSpaceError);
       expect((await start.done).error, kNotEnoughSpaceError);
-      final shelf.Response resp = await adminBackupStartedResponse(
+      final CtlReply resp = await adminBackupStartedReply(
         rig.service.startAutomatic(force: true),
         running: null,
       );
-      expect(resp.statusCode, 507);
+      expect(resp.status, 507);
       await rig.service.pending;
     });
 
@@ -700,13 +713,14 @@ void main() {
         'C:/x',
       );
       final ServerBackupStart start = rig.service.startAutomatic(force: true);
-      final shelf.Response resp = await adminBackupStartedResponse(
+      final CtlReply resp = await adminBackupStartedReply(
         start,
         running: null,
       );
-      expect(resp.statusCode, 500);
-      final String body = await resp.readAsString();
-      expect(jsonDecode(body)['error'], kServerBackupErrorPreflightFailed);
+      expect(resp.status, 500);
+      final String body = jsonEncode(resp.body);
+      expect((resp.body! as Map<String, Object?>)['error'],
+          kServerBackupErrorPreflightFailed);
       expect(body, isNot(contains('secret')));
       await start.done;
       expect(rig.writes, 0);
@@ -757,9 +771,7 @@ void main() {
       );
       rig.gate = Completer<void>();
       await s.start();
-      for (int i = 0; i < 100 && rig.writes == 0; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
+      await rig.writesReach(1);
       expect(rig.writes, 1);
       bool stopped = false;
       final Future<void> stopping = s.stop().then((_) => stopped = true);
@@ -808,7 +820,7 @@ void main() {
         dataDir: p.join(tmp.path, 'data'),
       ).copyWith(adminToken: 'tok');
       await config.save(configFile);
-      final ServerPrefs prefs = ServerPrefs(db);
+      final ServerPrefs prefs = await ServerPrefs.open(db);
       final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
       final ServerPaths paths = ServerPaths(config.dataDir);
       await paths.ensureLayout();
@@ -996,7 +1008,7 @@ void main() {
 
     setUp(() async {
       h = await CommandHarness.create();
-      module = BackupModule(out: h.out, err: h.err);
+      module = const BackupModule();
     });
     tearDown(() => h.dispose());
 

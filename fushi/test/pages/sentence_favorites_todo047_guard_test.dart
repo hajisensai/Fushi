@@ -32,7 +32,11 @@ void main() {
 
     test('收藏句子来源标 video、记 dateKey=今日键', () {
       expect(src, contains('source: kFavoriteSentenceSourceVideo'));
-      expect(src, contains('dateKey: statTodayKey()'));
+      // 今日键取写入侧激活配置的统计日（与 DB 层派生 dateKey 同一来源）。
+      expect(
+        src.replaceAll(RegExp(r'\s+'), ''),
+        contains('dateKey:awaitappModel.database.resolveActiveStatDateKey('),
+      );
       expect(src, contains('_toggleFavoriteSentenceForVideo'));
     });
 
@@ -310,7 +314,9 @@ void main() {
       expect(src, contains('favoritedSentences: _favoritedSentenceEvents'));
       expect(
         src,
-        contains('favoriteSentenceEvents(source: StatSourceKind.book)'),
+        contains(
+          'favoriteSentenceEvents(_window.calendar, source: StatSourceKind.book)',
+        ),
         reason: '取数与分桶判据收敛进 StatCounterFacts（三个统计 tab 共用一份）',
       );
     });
@@ -341,7 +347,7 @@ void main() {
       );
       expect(
         src,
-        contains('s.dateKey ?? FushiDatabase.statDateKeyOf(s.createdAt)'),
+        contains('s.dateKey ?? calendar.dateKeyOf(s.createdAt)'),
         reason:
             'BUG-893：旧收藏无 dateKey 按 createdAt 回退归桶'
             '（旧的 `dateKey != null` 过滤把它们滤光 → 统计恒 0，已根治）',
@@ -355,7 +361,12 @@ void main() {
       expect(src, contains('favoritedSentences: _favoritedSentenceEvents'));
       expect(
         src,
-        contains('favoriteSentenceEvents(source: StatSourceKind.video)'),
+        matches(
+          RegExp(
+            r'favoriteSentenceEvents\(\s*_window\.calendar,\s*'
+            r'source: StatSourceKind\.video,?\s*\)',
+          ),
+        ),
       );
       expect(
         src,

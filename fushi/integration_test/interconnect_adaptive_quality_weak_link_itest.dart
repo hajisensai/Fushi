@@ -93,7 +93,6 @@ void main() {
         final AppModel appModel = await readyAppModel(tester);
         final SyncRepository repo = SyncRepository(appModel.database);
         final List<FushiClientUrl> oldUrls = await repo.getFushiClientUrls();
-        final String? oldToken = await repo.getFushiClientToken();
         final NavigatorState navigator = tester.state<NavigatorState>(
           find.byType(Navigator).first,
         );
@@ -114,7 +113,6 @@ void main() {
               token: _hostToken,
             ),
           ]);
-          await repo.setFushiClientToken(_hostToken);
           final InterconnectSyncBackend backend =
               InterconnectSyncBackend.withProbe(
                 (String url, String tok) async => true,
@@ -268,7 +266,6 @@ void main() {
           }
           await proxy.close();
           await repo.setFushiClientUrls(oldUrls);
-          await repo.setFushiClientToken(oldToken);
           await appModel.prefsRepo.setInterconnectQualityPresetIndex(
             oldQuality,
           );

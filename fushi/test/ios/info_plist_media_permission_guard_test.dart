@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/scan_scale.dart';
+import '../helpers/source_corpus.dart';
 
 /// BUG-531 / TODO-1020 source-scan guard: iOS hard-crashes (SIGABRT) the first
 /// time it touches the camera or photo library unless Info.plist declares the
@@ -29,15 +32,11 @@ void main() {
 
   // libUses 命中即短路返回，数不出扫描规模，所以枚举面单独抽出来——它是这条守卫
   // 唯一的输入，塌成空集时 `libUses` 恒 false，两条 test 都会静默全绿。
-  List<File> scannedDartFiles() => libDir
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((File f) => f.path.endsWith('.dart'))
-      .toList();
+  List<SourceFile> scannedDartFiles() => dartSourcesUnder('lib');
 
   bool libUses(String needle) {
-    for (final File entity in scannedDartFiles()) {
-      if (entity.readAsStringSync().contains(needle)) {
+    for (final SourceFile entity in scannedDartFiles()) {
+      if (entity.text.contains(needle)) {
         return true;
       }
     }

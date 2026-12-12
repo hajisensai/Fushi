@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
+
 /// 首帧前的字体装载（`AppModel.initialise` 里那一段）必须覆盖 `refreshAppFont` 填的
 /// **每一个**字体字段。
 ///
@@ -14,13 +16,10 @@ void main() {
   test('init 的字体装载覆盖 refreshAppFont 写的全部字段', () {
     final String src = File('lib/src/models/app_model.dart').readAsStringSync();
 
-    final int refreshStart = src.indexOf(
-      'Future<void> refreshAppFont() async {',
-    );
-    expect(refreshStart, isNonNegative, reason: '找不到 refreshAppFont');
-    final int refreshEnd = src.indexOf('\n  }\n', refreshStart);
-    expect(refreshEnd, greaterThan(refreshStart));
-    final String refreshBody = src.substring(refreshStart, refreshEnd);
+    // 按语法树取（BUG-5876），找不到就红。
+    final String refreshBody = DartSource.library(
+      'lib/src/models/app_model.dart',
+    ).declarationCode('refreshAppFont', owner: 'AppModel');
 
     final Set<String> refreshFields = <String>{
       for (final RegExpMatch m in RegExp(

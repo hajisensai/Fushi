@@ -149,7 +149,10 @@ void main() {
     test('HBK-AUDIT-009：逐条 put N 个文件，写盘字节数随 N 线性增长（不整表重写）', () async {
       final File f = await video('a.mkv', 1);
       final FileStat stat = await f.stat();
-      const int n = 2000;
+      // 每次追加都 fsync（flush: true），N 取到能把线性与整表重写（N(N+1)/2 行，
+      // 超上界 (N+1)/4 倍）拉开就够：300 时差 75 倍。取 2000 时单用例本机 14 s，
+      // 慢节点上超时。
+      const int n = 300;
       final VideoFingerprintStore store = VideoFingerprintStore(storeFile);
       for (int i = 0; i < n; i++) {
         await store.put('${dir.path}/video_$i.mkv', stat, 'a' * 64);

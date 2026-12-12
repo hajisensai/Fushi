@@ -98,7 +98,7 @@ void main() {
     await importAnkiPackage(
       store: s,
       bytes: apkg(),
-      storeMedia: (String n, Uint8List b) async => 'h_$n',
+      storeMedia: (String n, Uint8List b, String _) async => 'h_$n',
       options: const SrsAnkiImportOptions(
         withScheduling: true,
         withDeckConfigs: true,

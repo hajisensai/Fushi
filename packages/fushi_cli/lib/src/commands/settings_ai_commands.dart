@@ -2,9 +2,10 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 
-import '../ctl_commands.dart';
-import 'ai_agent_commands.dart';
-import 'settings_commands.dart' show readCtlSecretFromStdin;
+import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/commands/ai_agent_commands.dart';
+import 'package:fushi_cli/src/commands/settings_commands.dart'
+    show readCtlSecretFromStdin;
 
 /// `ai` 命令组：AI（大语言模型）提供商增删改、连接探测、功能指派。
 ///

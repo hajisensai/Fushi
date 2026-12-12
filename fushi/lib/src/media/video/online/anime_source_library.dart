@@ -26,6 +26,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_library_intake.dart';
+import 'package:fushi_engine/media/video/video_library_naming.dart'
+    show videoFractionalEpisodeToken;
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
 import 'package:fushi_engine/media/video/video_storage.dart';
@@ -53,18 +56,10 @@ export 'package:fushi/src/media/video/online/anime_source_launch.dart';
 String animeSourceEpisodeLabel(MihonAnime anime, MihonEpisode episode) {
   final double number = episode.number;
   final String suffix = number > 0
-      ? 'E${number == number.roundToDouble() ? number.round().toString().padLeft(2, '0') : number}'
+      ? videoFractionalEpisodeToken(number)
       : episode.name;
   return '${anime.title} - $suffix';
 }
-
-/// 一集在线播放留下的断点（播放页合集模式按 `(成员 id, 0)` 落 prefs 的位置与时刻，
-/// 见 `videoRemotePositionEpisodePrefKey` / `videoRemotePositionEpisodeAtPrefKey`）。
-typedef AnimeOnlinePosition = ({int positionMs, int playedAt});
-
-/// 读一集的在线断点；没有返回 null。由调用方注入（prefs 在 app 层，本类不碰）。
-typedef AnimeOnlinePositionReader =
-    AnimeOnlinePosition? Function(String episodeId);
 
 /// 本作品各集在媒体库里的状态（一次遍历读出）。三个集合互斥。
 @immutable
@@ -93,18 +88,11 @@ class AnimeSourceEpisodeStatus {
 
 /// 在线作品的入库 / 移出 / 下载后入库。
 class AnimeSourceLibrary {
-  AnimeSourceLibrary({
-    required this.database,
-    VideoBookRepository? repository,
-    this.onlinePositionReader,
-  }) : repository = repository ?? VideoBookRepository(database);
+  AnimeSourceLibrary({required this.database, VideoBookRepository? repository})
+    : repository = repository ?? VideoBookRepository(database);
 
   final FushiDatabase database;
   final VideoBookRepository repository;
-
-  /// 下载完登记成本地行时，把在线播放留下的断点接到行上（本地播放读
-  /// `VideoBooks.lastPositionMs`，不读在线断点的 prefs）。为空时不接。
-  final AnimeOnlinePositionReader? onlinePositionReader;
 
   /// 本作品各集的入库状态：有在线行 / 已下载 / 库里没有。
   Future<AnimeSourceEpisodeStatus> episodeStatus(
@@ -117,9 +105,13 @@ class AnimeSourceLibrary {
       final VideoBookRow? row = await repository.getByBookUid(info.id);
       if (row == null) {
         missing.add(info.id);
-      } else if (isAnimeSourceVideoPath(row.videoPath)) {
+      } else if (isAnimeSourceVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         online.add(info.id);
-      } else if (!isNetworkOnlyVideoPath(row.videoPath)) {
+      } else if (!isNetworkOnlyVideoPath(
+        rootRegistry.tryResolveNullable(row.videoPath),
+      )) {
         downloaded.add(info.id);
       }
     }
@@ -159,28 +151,39 @@ class AnimeSourceLibrary {
     final List<RemoteVideoInfo> infos = client.remoteVideos;
     final List<String> added = <String>[];
     final List<RemoteVideoInfo> addedInfos = <RemoteVideoInfo>[];
-    for (int index = 0; index < infos.length; index++) {
-      final RemoteVideoInfo info = infos[index];
-      final MihonEpisode episode = client.episodes[index];
-      if (await repository.getByBookUid(info.id) == null) {
-        await repository.saveVideoBook(
-          VideoBooksCompanion(
-            bookUid: Value<String>(info.id),
-            title: Value<String>(info.title),
-            videoPath: Value<String>(
-              animeSourceVideoPath(
+    // 身份是在线源的集 id：已在库（在线行或已下载的本地行）原样复用，缺的建（入库单一
+    // 入口）。
+    final List<VideoAdmissionOutcome> outcomes =
+        await VideoLibraryIntake(
+          database,
+        ).admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+          for (int index = 0; index < infos.length; index++)
+            RemoteVideoReferenceAdmission(
+              path: animeSourceVideoPath(
                 extensionPackage: client.context.source.extensionPackage,
                 sourceId: client.context.source.id,
-                label: animeSourceEpisodeLabel(client.anime, episode),
+                label: animeSourceEpisodeLabel(
+                  client.anime,
+                  client.episodes[index],
+                ),
+              ),
+              identity: VideoUidIdentity(infos[index].id),
+              prepare: videoRowDraft(
+                VideoRowDraft(
+                  title: infos[index].title,
+                  fields: VideoBooksCompanion(
+                    streamSpecJson: Value<String?>(
+                      _specFor(client, client.episodes[index]).encode(),
+                    ),
+                  ),
+                ),
               ),
             ),
-            streamSpecJson: Value<String?>(_specFor(client, episode).encode()),
-            importedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
-          ),
-        );
-        added.add(info.id);
-        addedInfos.add(info);
-      }
+        ], atomicity: VideoAdmissionAtomicity.allOrNothing);
+    for (int index = 0; index < infos.length; index++) {
+      if (!outcomes[index].admittedOrThrow.isNew) continue;
+      added.add(infos[index].id);
+      addedInfos.add(infos[index]);
     }
     // 已在库的集也重新收养一次：合集被用户删掉后重新加入能回到合集里；整部作品
     // 一起收养，整理记录只读一次（BUG-5518）。
@@ -201,7 +204,10 @@ class AnimeSourceLibrary {
     final List<String> online = <String>[];
     for (final RemoteVideoInfo info in client.remoteVideos) {
       final VideoBookRow? row = await repository.getByBookUid(info.id);
-      if (row != null && isAnimeSourceVideoPath(row.videoPath)) {
+      if (row != null &&
+          isAnimeSourceVideoPath(
+            rootRegistry.tryResolveNullable(row.videoPath),
+          )) {
         online.add(info.id);
       }
     }
@@ -210,7 +216,8 @@ class AnimeSourceLibrary {
   }
 
   /// 下载完成：把 [file] 登记成本地视频行（同 bookUid 覆盖在线行），归进作品合集，
-  /// 补封面与默认字幕，并把在线播放留下的断点接过来（见 [onlinePositionReader]）。
+  /// 补封面与默认字幕。在线播放留下的断点本就记在同一个 bookUid 的进度行上
+  /// （`video_progress (id, 0)`），登记成本地行后原样接着看，这里不搬进度。
   /// 下载是用户亲手发起的：用户删过的作品合集就此重建（BUG-5014）。
   ///
   /// 下载完成后的登记是后台写手（取默认字幕要联网），同样登记成库的后台工作。
@@ -232,43 +239,38 @@ class AnimeSourceLibrary {
     final ({String? source, String? format}) subtitle =
         await _downloadDefaultSubtitle(client, info, file);
     final bool hasSubtitle = subtitle.source != null;
-    // 在线看过的断点（prefs）比行上的新就接到行上：没进库时在作品页在线看、或进库
-    // 后仍从作品页在线看，进度只落 prefs，行上是 0 / 更旧的值——本地播放只读行。
-    final AnimeOnlinePosition? online = onlinePositionReader?.call(info.id);
-    final AnimeOnlinePosition? adopted =
-        online != null &&
-            online.positionMs > 0 &&
-            (existing == null ||
-                existing.lastPositionMs <= 0 ||
-                (existing.lastPlayedAt ?? 0) < online.playedAt)
-        ? online
-        : null;
-    await repository.saveVideoBook(
-      VideoBooksCompanion(
-        bookUid: Value<String>(info.id),
-        title: Value<String>(info.title),
-        videoPath: Value<String>(file.path),
-        // 已是本地文件：不再是流媒体书，重开规格清掉。
-        streamSpecJson: const Value<String?>(null),
-        // 源没有默认字幕轨时保留行上原有的字幕（用户在线时挂的外挂字幕等），
-        // 不拿 null 盖掉。
-        subtitleSource: hasSubtitle
-            ? Value<String?>(subtitle.source)
-            : const Value<String?>.absent(),
-        subtitleFormat: hasSubtitle
-            ? Value<String?>(subtitle.format)
-            : const Value<String?>.absent(),
-        lastPositionMs: adopted != null
-            ? Value<int>(adopted.positionMs)
-            : const Value<int>.absent(),
-        lastPlayedAt: adopted != null && adopted.playedAt > 0
-            ? Value<int?>(adopted.playedAt)
-            : const Value<int?>.absent(),
-        importedAt: Value<int?>(
-          existing?.importedAt ?? DateTime.now().millisecondsSinceEpoch,
+    // 身份是在线源的集 id：本机文件就是它的落点，同 id 的在线行换成本地文件。
+    (await VideoLibraryIntake(database).admitLocalFiles(
+      <LocalVideoFileAdmission>[
+        LocalVideoFileAdmission(
+          path: file.path,
+          identity: VideoUidIdentity(info.id),
+          prepare: videoRowDraft(
+            VideoRowDraft(
+              title: info.title,
+              fields: VideoBooksCompanion(
+                // 已是本地文件：不再是流媒体书，重开规格清掉。
+                streamSpecJson: const Value<String?>(null),
+                // 源没有默认字幕轨时保留行上原有的字幕（用户在线时挂的外挂字幕等），
+                // 不拿 null 盖掉。
+                subtitleSource: hasSubtitle
+                    ? Value<StoredSubtitleSource?>(
+                        storedSubtitleSourceOf(subtitle.source!),
+                      )
+                    : const Value<StoredSubtitleSource?>.absent(),
+                subtitleFormat: hasSubtitle
+                    ? Value<String?>(subtitle.format)
+                    : const Value<String?>.absent(),
+                importedAt: Value<int?>(
+                  existing?.importedAt ?? DateTime.now().millisecondsSinceEpoch,
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
-    );
+      ],
+      atomicity: VideoAdmissionAtomicity.allOrNothing,
+    )).single.admittedOrThrow;
     await RemoteCollectionAdoptionService(
       database,
     ).adoptVideo(info, userIntent: true);
@@ -318,15 +320,15 @@ class AnimeSourceLibrary {
   /// （[animeSourceWorkCoverFileName]），本作品各集行的 `coverPath` 都指向它；合集
   /// 还没有自有封面时再拷一份给合集。作品封面已在盘上就不再联网取、只回写新行的指针。
   ///
-  /// 共用一个文件是安全的：删行回收（`VideoBookRepository.deleteVideoBooksAndReclaimAssets`
-  /// → `VideoStorage.deleteBookAssets`）只删**不再被任何幸存行引用**的封面路径，孤儿
-  /// GC（`VideoStorage.gcOrphanCovers`）也保留全库仍引用的路径——作品里还剩一集行，
-  /// 文件就在；最后一集的行删掉才回收。用户给某一集手选封面落的是那一集自己的
+  /// 共用一个文件是安全的：`video_books.cover_path` 带受管文件账本声明（第 3 批 D3），
+  /// 每一集行都是这份文件的一个属主，回收器只删引用数归零、且删前全库路径列复核仍无人
+  /// 引用的文件——作品里还剩一集行，文件就在；最后一集的行删掉才回收。用户给某一集手选封面落的是那一集自己的
   /// 路径，不动共用文件。
   ///
   /// 文件名按作品身份哈希定长（作品 URL 可以很长，拼进文件名会撞 Windows 路径上限）。
-  /// 写文件与回写各行指针在 [VideoCoverMutationGate] 里一起做：与删行回收 / 孤儿 GC
-  /// 互斥，GC 不会在「文件已写、指针未落」的窗口把新图当孤儿收走；联网取图在门外。
+  /// 写文件与回写各行指针在 [VideoCoverMutationGate] 里一起做（与其它封面写者互斥）；
+  /// 「文件已写、指针未落」的窗口不会被当孤儿收走：账本对账只登记比
+  /// `ManagedFileKeeper.orphanMinAge` 更旧的未登记文件。联网取图在门外。
   /// 取不到 / 写不进封面都不算入库失败（库页退回占位），失败记错误日志。
   Future<void> _applyCovers(
     AnimeSourceVideoClient client,
@@ -373,7 +375,7 @@ class AnimeSourceLibrary {
           return false;
         }
         for (final String uid in bookUids) {
-          await repository.updateCover(uid, workCover);
+          await repository.updateCover(uid, rootRegistry.toStored(workCover));
         }
         final MediaCollectionRow? collection = await database
             .getMediaCollectionByNaturalKey(client.anime.title, 'playlist');
@@ -389,7 +391,10 @@ class AnimeSourceLibrary {
             source: File(workCover),
             destPath: path,
           );
-          await repository.updateMediaCollectionCoverPath(collection.id, path);
+          await repository.updateMediaCollectionCoverPath(
+            collection.id,
+            rootRegistry.toStoredNullable(path),
+          );
         }
         return true;
       });
@@ -450,7 +455,10 @@ buildAnimeSourceLaunch({
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
           : await repository.getByBookUid(item.entryKey);
-      if (member == null || !isAnimeSourceVideoPath(member.videoPath)) {
+      if (member == null ||
+          !isAnimeSourceVideoPath(
+            rootRegistry.tryResolveNullable(member.videoPath),
+          )) {
         continue;
       }
       final AnimeSourceBookSpec? memberSpec = AnimeSourceBookSpec.tryParse(
@@ -531,7 +539,10 @@ Future<void> startAnimeEpisodeDownloads({
         if (await dest.exists()) {
           try {
             final VideoBookRow? row = await library.repository.getByBookUid(id);
-            if (row == null || isNetworkOnlyVideoPath(row.videoPath)) {
+            if (row == null ||
+                isNetworkOnlyVideoPath(
+                  rootRegistry.tryResolveNullable(row.videoPath),
+                )) {
               await library.registerDownloaded(client, info, dest);
             }
           } on Object catch (error, stack) {

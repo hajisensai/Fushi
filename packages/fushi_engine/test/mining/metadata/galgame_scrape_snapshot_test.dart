@@ -24,8 +24,8 @@ void main() {
       GalgamesCompanion.insert(
         id: 'g1',
         name: 'game',
-        exePath: r'C:\g\game.exe',
-        workdir: r'C:\g',
+        exePath: rootRegistry.toStored(r'C:\g\game.exe'),
+        workdir: rootRegistry.toStored(r'C:\g'),
         addedAt: 1,
       ),
     );
@@ -62,20 +62,68 @@ void main() {
       }
       final String path = p.join(covers.path, 'g1$newCoverExt');
       File(path).writeAsStringSync('new-cover-$externalId');
-      await db.setGalgameCoverPath('g1', path);
+      await db.setGalgameCover(
+        'g1',
+        path: rootRegistry.toStored(path),
+        origin: GalgameCoverOrigin.scrapePicked,
+      );
     }
     final GalgameRow row = (await db.getGalgame('g1'))!;
     return GalgameScrapeAfter(
       primarySource: row.primarySource,
       releaseDate: row.releaseDate,
-      coverPath: row.coverPath,
-      coverStamp: galgameCoverStamp(row.coverPath),
+      coverPath: rootRegistry.resolveNullable(row.coverPath),
+      coverStamp: galgameCoverStamp(
+        rootRegistry.resolveNullable(row.coverPath),
+      ),
       externalId: externalId,
     );
   }
 
   Future<GalgameScrapeSnapshot> roundTrip(GalgameScrapeSnapshot s) async =>
       GalgameScrapeSnapshot.fromJson(s.toJson());
+
+  test('BUG-5812：先前的封面本机解析不了，撤销把原逻辑路径写回，不抹成没有', () async {
+    // 来源 999 本机没有登记。
+    final StoredPath foreign = StoredPath.inSource(999, 'covers/g1.png');
+    await db.setGalgameCover(
+      'g1',
+      path: foreign,
+      origin: GalgameCoverOrigin.userFile,
+    );
+    final GalgameScrapeSnapshot snap = await roundTrip(
+      await captureGalgameScrapeSnapshot(
+        db,
+        gameId: 'g1',
+        source: 'vndb',
+        backupDirectory: backups,
+      ),
+    );
+    expect(snap.cover, foreign);
+    expect(snap.coverPath, isNull);
+    final GalgameScrapeAfter after = await apply(
+      source: 'vndb',
+      externalId: 'v1',
+      newCoverExt: '.jpg',
+    );
+    final GalgameScrapeRevertResult r = await revertGalgameScrape(
+      db,
+      snap,
+      after: after,
+    );
+    expect(r.status, GalgameScrapeRevertStatus.restored);
+    expect((await db.getGalgame('g1'))!.coverPath, foreign);
+    expect(File(after.coverPath!).existsSync(), isFalse, reason: '这次下载的新图删掉');
+  });
+
+  test('换成逻辑路径之前写下的载荷（记本机路径）照样读得回', () {
+    final String local = p.join(covers.path, 'g1.png');
+    final GalgameScrapeSnapshot snap = GalgameScrapeSnapshot.fromJson(
+      <String, Object?>{'gameId': 'g1', 'source': 'vndb', 'coverPath': local},
+    );
+    expect(snap.cover, rootRegistry.toStored(local));
+    expect(snap.coverPath, local);
+  });
 
   test('先前没有该源：撤销删掉源行、两列回到原值', () async {
     final GalgameScrapeSnapshot snap = await roundTrip(
@@ -153,7 +201,11 @@ void main() {
     File(oldCover).writeAsStringSync('old-cover');
     // 原图很老：备份不能继承这个修改时间（BUG-4844）。
     await File(oldCover).setLastModified(DateTime(2000));
-    await db.setGalgameCoverPath('g1', oldCover);
+    await db.setGalgameCover(
+      'g1',
+      path: rootRegistry.toStored(oldCover),
+      origin: GalgameCoverOrigin.userFile,
+    );
     final DateTime captured = DateTime.now();
     final GalgameScrapeSnapshot snap = await roundTrip(
       await captureGalgameScrapeSnapshot(
@@ -181,14 +233,21 @@ void main() {
     );
     expect(File(oldCover).readAsStringSync(), 'old-cover');
     expect(File(p.join(covers.path, 'g1.jpg')).existsSync(), isFalse);
-    expect((await db.getGalgame('g1'))!.coverPath, oldCover);
+    expect(
+      rootRegistry.resolveNullable((await db.getGalgame('g1'))!.coverPath),
+      oldCover,
+    );
     expect(File(snap.coverBackup!).existsSync(), isFalse);
   });
 
   test('同路径换图：旧图拷回原路径', () async {
     final String oldCover = p.join(covers.path, 'g1.jpg');
     File(oldCover).writeAsStringSync('old');
-    await db.setGalgameCoverPath('g1', oldCover);
+    await db.setGalgameCover(
+      'g1',
+      path: rootRegistry.toStored(oldCover),
+      origin: GalgameCoverOrigin.userFile,
+    );
     final GalgameScrapeSnapshot snap = await captureGalgameScrapeSnapshot(
       db,
       gameId: 'g1',
@@ -206,6 +265,11 @@ void main() {
     );
     expect(File(oldCover).readAsStringSync(), 'old');
     expect(covers.listSync(), hasLength(1));
+    // 来源与指针成对回退：写回的是用户挑的图，不能挂着这次刮削的来源。
+    expect(
+      (await db.getGalgame('g1'))!.coverOrigin,
+      GalgameCoverOrigin.userFile,
+    );
   });
 
   test('先前没有封面、这次下了新图：撤销删掉新图、封面列回到 null', () async {

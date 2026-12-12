@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/platform/floating_overlay_channel.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 悬浮字幕点词。[wordRect] 是被点那个字的**屏幕逻辑 px** 矩形，查词卡据此锚定到
 /// 词而不是鼠标位置；native 没回传（Android 系统 overlay 点词直接拉起

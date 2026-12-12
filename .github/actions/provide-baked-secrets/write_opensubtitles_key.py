@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""把 OPENSUBTITLES_API_KEY 写成 opensubtitles_default_key.dart。
+"""把 OPENSUBTITLES_API_KEY 写成 fushi/lib/src/media/video/subtitle/opensubtitles_secret.dart（不入库）。
 
 为什么不像 google_oauth_secret.dart 那样直接 `json.dumps` 打一行：
 json.dumps 产出的是**双引号** Dart 字面量，而本文件**不在**
 fushi/analysis_options.yaml 的 analyzer.exclude 里，双引号会触发
 prefer_single_quotes（info）——CI 的 analyze 门把 info 也当失败（exit 1），
 于是每个带 OPENSUBTITLES_API_KEY secret 的 run 都必红。
-google_oauth_secret.dart / log_upload_secret.dart 能用双引号，只因为那两个
-文件在 exclude 列表里；别把它们的写法照抄到不在 exclude 的文件上。
+google_oauth_secret.dart 能用双引号，只因为它
+在 exclude 列表里；别把它们的写法照抄到不在 exclude 的文件上。
 
 key 走环境变量而不是 argv，避免出现在进程列表里。
 """
@@ -15,10 +15,10 @@ key 走环境变量而不是 argv，避免出现在进程列表里。
 import os
 import sys
 
-# 与入库占位逐字一致：CI 只替换 const 那一行的值，注释保持不变。
+# 目标文件不入库；头注释只说明它的来源。
 _HEADER = (
-    "/// Application API key supplied by CI, never a user's personal credential.\n"
-    "/// An empty source stub keeps unconfigured builds unavailable.\n"
+    "// Written by .github/actions/provide-baked-secrets from a repository\n"
+    "// secret. Untracked (.gitignore); template: the .example.dart next to it.\n"
 )
 _CONST = "const String kBuiltinOpenSubtitlesApiKey = '%s';\n"
 

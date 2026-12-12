@@ -21,7 +21,8 @@
 /// 路径只做字符串运算，按 [p.Context] 解释（网络来源传 `p.url`），原样保留输入写法。
 library;
 
-import 'package:fushi_audio/fushi_audio_core.dart' show compareAudioFilePath;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show AudioIntakeLayout, orderAudiobookFiles;
 import 'package:fushi_core/fushi_core.dart' show foldMediaTitle;
 import 'package:fushi_engine/media/audiobook/audiobook_subtitle_pick.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
@@ -399,28 +400,11 @@ BookAudiobookPairing _pairingOf({
   );
 }
 
-/// 播放顺序：先按所在目录逐段自然序（父目录里散放的在前，`CD2` < `CD10`），同目录
-/// 再按文件自然序。只按文件名排会把 `CD2/01.mp3` 排到 `CD1/02.mp3` 前面。
-List<String> _sortedAudio(List<String> audio) {
-  List<String> dirSegments(String path) {
-    final List<String> segments = path.replaceAll(r'\', '/').split('/');
-    return segments.sublist(0, segments.length - 1);
-  }
-
-  int compareDirs(List<String> a, List<String> b) {
-    final int n = a.length < b.length ? a.length : b.length;
-    for (int i = 0; i < n; i++) {
-      final int c = compareAudioFilePath(a[i], b[i]);
-      if (c != 0) return c;
-    }
-    return a.length.compareTo(b.length);
-  }
-
-  return <String>[...audio]..sort((String a, String b) {
-    final int byDir = compareDirs(dirSegments(a), dirSegments(b));
-    return byDir != 0 ? byDir : compareAudioFilePath(a, b);
-  });
-}
+/// 播放顺序：配对单元是一棵目录树里的文件，按 [AudioIntakeLayout.folderTree] 排——
+/// 先按所在目录逐段自然序（父目录里散放的在前，`CD2` < `CD10`），同目录再按文件自然序。
+/// 只按文件名排会把 `CD2/01.mp3` 排到 `CD1/02.mp3` 前面。
+List<String> _sortedAudio(List<String> audio) =>
+    orderAudiobookFiles(audio, layout: AudioIntakeLayout.folderTree);
 
 /// R3：按目录 + 系列键整组算卷号配对。返回 书 → 认领；组内不能一一对应时整组书
 /// 记进 [ambiguous]。

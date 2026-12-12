@@ -8,8 +8,9 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
         reportInterconnectCandidateReached,
         reportInterconnectCandidateUnreachable;
 import 'package:fushi/src/sync/sync_repository.dart'
-    show FushiClientUrl, remoteDictionaryHostIdOf;
+    show FushiClientUrl, SyncRepository;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/sync/host_identity.dart';
 
 /// 词典服务器被判不可达后的**再探测间隔**（BUG-1302 的失败冷却窗，BUG-4692 起改作
 /// 后台再探测的节奏）。
@@ -23,7 +24,7 @@ const Duration kRemoteDictionaryFailureCooldown = Duration(seconds: 45);
 /// 目录服务拉清单、后台再探测（两个进程）都打它。
 const String kRemoteDictionaryCatalogPath = '/api/library/dictionaries';
 
-/// 一台词典服务器（[remoteDictionaryHostIdOf] 口径）在本进程里的传输层可达性。
+/// 一台词典服务器（[HostIdentity.key]）在本进程里的传输层可达性。
 ///
 /// 只记本次运行看到的：重启后为空，界面退回目录行的 `lastSeenAt`（「最近在线」）。
 /// 「可达」= 某个地址拿到了 HTTP 响应（含 401 / 404 / 坏回包——对端活着）；
@@ -81,9 +82,46 @@ class RemoteDictionaryReachability {
 
   /// 互联传输层上报的一次候选结局：只记承担词典查词的地址。同一请求里先失败的地址、
   /// 后成功的同 host 地址按到达顺序记，终态与「任一地址拿到响应 = 可达」一致。
+  ///
+  /// 地址按 [HostIdentity.of] 归到 host（[_book] 是配对列表的那本账，[watchPairings]
+  /// 维护）；认不出身份的地址（没有凭据）不记。
   void _onInterconnectReport(FushiClientUrl candidate, bool reached) {
     if (!candidate.isDictionaryLookupCandidate) return;
-    note(remoteDictionaryHostIdOf(candidate), reachable: reached);
+    final String? host = _book.identityOf(candidate)?.key;
+    if (host == null) return;
+    note(host, reachable: reached);
+  }
+
+  /// 配对列表的身份账本（上报只带地址行，归到哪台 host 要看整份列表）。未绑定仓库时
+  /// 是空账本：带 hostId 的地址照样认得出，老条目只凭它自己那一行判。
+  HostIdentityBook<FushiClientUrl> _book = HostIdentityBook<FushiClientUrl>(
+    const <FushiClientUrl>[],
+  );
+  SyncRepository? _pairings;
+
+  /// 跟随 [repository] 的配对列表：现在读一次，之后列表每写一次
+  /// （[SyncRepository.fushiClientUrlsRevision]）重读。重复调用换成新的仓库。
+  Future<void> watchPairings(SyncRepository repository) {
+    final bool first = _pairings == null;
+    _pairings = repository;
+    if (first) {
+      SyncRepository.fushiClientUrlsRevision.addListener(_reloadPairings);
+    }
+    return _reloadPairings();
+  }
+
+  Future<void> _reloadPairings() async {
+    final SyncRepository? repository = _pairings;
+    if (repository == null) return;
+    try {
+      _book = await repository.getHostIdentityBook();
+    } on Exception catch (e, stack) {
+      // 读不到新账本就不沿用旧的：换成空账本（只认得出带 hostId 的地址，老条目只凭
+      // 它自己那一行判），不把上报按过期的身份记到别的 host 头上。可达性是进程内瞬态，
+      // 下一次配对写入再重读。
+      _book = HostIdentityBook<FushiClientUrl>(const <FushiClientUrl>[]);
+      ErrorLogService.instance.log('remoteDictionaryReachability', e, stack);
+    }
   }
 
   final DateTime Function() _now;
@@ -215,6 +253,10 @@ class RemoteDictionaryReachability {
   void dispose() {
     probe = null;
     removeInterconnectReachabilityObserver(_onInterconnectReport);
+    if (_pairings != null) {
+      SyncRepository.fushiClientUrlsRevision.removeListener(_reloadPairings);
+      _pairings = null;
+    }
   }
 
   void _scheduleReprobe(String hostId) {

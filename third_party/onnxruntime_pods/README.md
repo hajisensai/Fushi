@@ -1,7 +1,8 @@
 # onnxruntime pod 覆盖（Apple）
 
-`flutter_onnxruntime`（本地漫画 OCR 等）在 iOS / macOS 依赖 CocoaPods trunk 上的
-`onnxruntime-objc` / `onnxruntime-c` 1.23.0。两者 podspec 的唯一源
+iOS 的 `flutter_onnxruntime` 插件与 macOS 的 dart:ffi 后端 `fushi_asr_onnx_ffi`（经本进程
+符号绑定静态链进来的 ORT，见 `fushi/lib/src/onnx/onnx_backend.dart`）都依赖 CocoaPods trunk 上的
+`onnxruntime-objc` / `onnxruntime-c` 1.23.0（macOS 由 `fushi/macos/Podfile` 直接拉，不再经插件）。两者 podspec 的唯一源
 `https://download.onnxruntime.ai/pod-archive-onnxruntime-{c,objc}-1.23.0.zip`
 自 2026-11-21 起不可用（该域名改发 `*.azureedge.net` 证书，curl 60；关掉校验也是 404），
 `github.com/microsoft/onnxruntime` 与 `microsoft/onnxruntime-swift-package-manager`

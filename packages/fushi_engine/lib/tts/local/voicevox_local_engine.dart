@@ -33,6 +33,7 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
+import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
@@ -659,7 +660,7 @@ class VoicevoxInstaller extends EngineChangeNotifier {
           return null;
         } on Object catch (e) {
           if (_cancelled) return _cancel();
-          detail = '$e';
+          detail = describeDownloadFailure(e);
           _set(VoicevoxInstallStep.failed, VoicevoxInstallFailure.network);
           return null;
         }

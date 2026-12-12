@@ -41,10 +41,11 @@ bool _revealBelowOcclusion(
     position.minScrollExtent,
     position.maxScrollExtent,
   );
-  if (duration == Duration.zero) {
+  final Duration gated = fushiMotionDuration(target, duration);
+  if (gated == Duration.zero) {
     position.jumpTo(to);
   } else {
-    position.animateTo(to, duration: duration, curve: FushiMotion.standard);
+    position.animateTo(to, duration: gated, curve: FushiMotion.standard);
   }
   return true;
 }
@@ -183,8 +184,8 @@ class SettingsSectionSpy extends ChangeNotifier {
     }
   }
 
-  /// 把分组 [id] 滚到视口顶 / 浮动工具区可见下沿之下（经 [FushiFocusScroll]；eink / 减弱动态效果下
-  /// 由调用方传零时长）。
+  /// 把分组 [id] 滚到视口顶 / 浮动工具区可见下沿之下（经 [FushiFocusScroll]）；
+  /// [duration] 在这里经 fushiMotionDuration 门控（eink / 减弱动态效果下归零）。
   void jumpTo(String id, {required Duration duration}) {
     final _SettingsSectionAnchorState? anchor = _anchors[id];
     if (anchor == null || !anchor.mounted) return;
@@ -203,7 +204,7 @@ class SettingsSectionSpy extends ChangeNotifier {
       FushiFocusScroll.ensureVisible(
         anchor.context,
         alignment: 0,
-        duration: duration,
+        duration: fushiMotionDuration(anchor.context, duration),
       );
     }
     _activeId = id;

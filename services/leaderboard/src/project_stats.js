@@ -12,6 +12,9 @@
 //     zone 级数字含同 zone 的 rank.fushi.moe（App 心跳 / 排行榜接口）与 /releases 安装包下载：页面浏览只数
 //     HTML 响应，基本就是官网与处理台的页面；独立访客按 IP 去重，会混进发心跳的 App。
 //
+//     另做一次历史回补（project_meta 的 site:history 记做没做过）：按 siteHistoryChunkDays 一段往前取到
+//     siteHistoryDays 天前，哪一段取不到（超出 Cloudflare 对该套餐的保留期）就停；处理台官网图的「全部」读库里所有天。
+//
 // 写入：每仓库当天一行覆盖写 + 每次刷新几行 project_meta；官网每次回补最近 SITE_BACKFILL_DAYS 天（首次
 // SITE_FIRST_DAYS 天），Cloudflare 当天的数字是累计中的，次日再取一次才完整。
 
@@ -35,6 +38,11 @@ export const PROJECT_LIMITS = {
   siteBackfillDays: 3,
   /** 首次取官网时回补的天数。 */
   siteFirstDays: 30,
+  /** 历史回补（只做一次）：往前最多取多少天、每次请求取多少天（GraphQL 单次 limit 100 行）。 */
+  siteHistoryDays: 364,
+  siteHistoryChunkDays: 90,
+  /** 官网图可选的天数；另有「全部」。 */
+  siteRanges: [30, 90],
   /** 趋势表显示天数。 */
   trendDays: 30,
   /** 国家分布显示前几个。 */
@@ -221,26 +229,21 @@ const SITE_QUERY = `query($zone: String!, $since: Date!, $until: Date!) {
   } }
 }`;
 
-async function refreshSite(env, now, prev) {
-  const until = utcDateKey(now);
-  const first = !prev || prev.okAt == null;
-  const since = utcDateKey(now - ((first ? PROJECT_LIMITS.siteFirstDays : PROJECT_LIMITS.siteBackfillDays) - 1) * DAY_MS);
-  let groups;
-  try {
-    const body = await getJson(env, 'https://api.cloudflare.com/client/v4/graphql', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: SITE_QUERY, variables: { zone: env.CF_ZONE_ID, since, until } }),
-    });
-    if (body.errors && body.errors.length) throw new FetchError(`graphql: ${String(body.errors[0].message).slice(0, 200)}`);
-    groups = body.data?.viewer?.zones?.[0]?.httpRequests1dGroups;
-    if (!Array.isArray(groups)) throw new FetchError('graphql: zone not found');
-  } catch (e) {
-    if (!(e instanceof FetchError)) throw e;
-    await metaStmt(env, 'status:site', { okAt: prev?.okAt ?? null, error: e.message }, now).run();
-    return;
-  }
-  const stmts = groups.map((g) => {
+/** 取 since..until（UTC 日，含两端，最多 100 天）的每日汇总；失败抛 FetchError。 */
+async function fetchSiteGroups(env, since, until) {
+  const body = await getJson(env, 'https://api.cloudflare.com/client/v4/graphql', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.CF_ANALYTICS_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query: SITE_QUERY, variables: { zone: env.CF_ZONE_ID, since, until } }),
+  });
+  if (body.errors && body.errors.length) throw new FetchError(`graphql: ${String(body.errors[0].message).slice(0, 200)}`);
+  const groups = body.data?.viewer?.zones?.[0]?.httpRequests1dGroups;
+  if (!Array.isArray(groups)) throw new FetchError('graphql: zone not found');
+  return groups;
+}
+
+function siteStmts(env, groups, now) {
+  return groups.map((g) => {
     const countries = {};
     for (const c of g.sum.countryMap || []) countries[c.clientCountryName] = c.requests | 0;
     return env.DB.prepare(`INSERT INTO site_daily (day, requests, page_views, visitors, bytes, countries, fetched_at)
@@ -250,8 +253,53 @@ async function refreshSite(env, now, prev) {
       .bind(g.dimensions.date, g.sum.requests | 0, g.sum.pageViews | 0, g.uniq.uniques | 0,
         Number(g.sum.bytes) || 0, JSON.stringify(countries), now);
   });
+}
+
+async function refreshSite(env, now, prev, force) {
+  const until = utcDateKey(now);
+  const first = !prev || prev.okAt == null;
+  const since = utcDateKey(now - ((first ? PROJECT_LIMITS.siteFirstDays : PROJECT_LIMITS.siteBackfillDays) - 1) * DAY_MS);
+  let groups;
+  try {
+    groups = await fetchSiteGroups(env, since, until);
+  } catch (e) {
+    if (!(e instanceof FetchError)) throw e;
+    await metaStmt(env, 'status:site', { okAt: prev?.okAt ?? null, error: e.message }, now).run();
+    return;
+  }
+  const stmts = siteStmts(env, groups, now);
   stmts.push(metaStmt(env, 'status:site', { okAt: now, error: null }, now));
   await env.DB.batch(stmts);
+  await backfillSiteHistory(env, now, force);
+}
+
+/**
+ * 历史回补，只做一次：从 siteFirstDays 天前往前，一段段取到 siteHistoryDays 天前。某一段取不到就停在那里
+ * （Cloudflare 按套餐限制能查多久以前），已取到的照样入库。处理台「刷新」（force）时，上次没取满的会再试一次。
+ */
+async function backfillSiteHistory(env, now, force) {
+  const done = await readMeta(env, 'site:history');
+  if (done && !(force && done.error)) return;
+  const stmts = [];
+  let error = null;
+  let oldest = null;
+  let end = PROJECT_LIMITS.siteFirstDays;
+  while (end < PROJECT_LIMITS.siteHistoryDays) {
+    const start = Math.min(end + PROJECT_LIMITS.siteHistoryChunkDays, PROJECT_LIMITS.siteHistoryDays);
+    try {
+      const groups = await fetchSiteGroups(env, utcDateKey(now - start * DAY_MS), utcDateKey(now - end * DAY_MS));
+      stmts.push(...siteStmts(env, groups, now));
+      if (groups.length) oldest = groups[0].dimensions.date;
+    } catch (e) {
+      if (!(e instanceof FetchError)) throw e;
+      error = e.message;
+      break;
+    }
+    end = start + 1;
+  }
+  stmts.push(metaStmt(env, 'site:history', { at: now, oldest, error }, now));
+  // D1 一批语句不宜太多：按 50 条一批。
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
 }
 
 /** 是否配置了官网分析。 */
@@ -268,7 +316,7 @@ export async function refreshProjectStats(env, now, { force = false } = {}) {
   if (force || due(gh, PROJECT_LIMITS.githubEveryMs, now)) await refreshGithub(env, now, gh);
   if (siteConfigured(env)) {
     const site = await readMeta(env, 'status:site');
-    if (force || due(site, PROJECT_LIMITS.siteEveryMs, now)) await refreshSite(env, now, site);
+    if (force || due(site, PROJECT_LIMITS.siteEveryMs, now)) await refreshSite(env, now, site, force);
   }
 }
 
@@ -279,8 +327,13 @@ function deltaFrom(rows, today, days) {
   return base || null;
 }
 
-/** /dev/project 的数据。 */
-export async function projectStats(env, now) {
+/**
+ * /dev/project 的数据。siteDays = 官网部分取最近多少天（PROJECT_LIMITS.siteRanges 之一）；null = 库里全部。
+ * @param {any} env
+ * @param {number} now
+ * @param {{siteDays?: number | null}} [opts]
+ */
+export async function projectStats(env, now, { siteDays = PROJECT_LIMITS.trendDays } = {}) {
   const today = utcDateKey(now);
   const since = utcDateKey(now - (PROJECT_LIMITS.trendDays + 31) * DAY_MS);
   const repos = [];
@@ -332,7 +385,7 @@ export async function projectStats(env, now) {
   }
   const siteRows = (await env.DB.prepare(`SELECT day, requests, page_views, visitors, bytes, countries
     FROM site_daily WHERE day >= ?1 ORDER BY day DESC`)
-    .bind(utcDateKey(now - (PROJECT_LIMITS.trendDays - 1) * DAY_MS)).all()).results;
+    .bind(siteDays ? utcDateKey(now - (siteDays - 1) * DAY_MS) : '0000-00-00').all()).results;
   const totals = { requests: 0, pageViews: 0, bytes: 0 };
   const countryTotals = {};
   for (const r of siteRows) {
@@ -351,6 +404,8 @@ export async function projectStats(env, now) {
     githubToken: !!env.GITHUB_TOKEN,
     site: {
       configured: siteConfigured(env),
+      rangeDays: siteDays,
+      history: await readMeta(env, 'site:history'),
       status: await readMeta(env, 'status:site'),
       days: siteRows.map((r) => ({ day: r.day, requests: r.requests, pageViews: r.page_views, visitors: r.visitors, bytes: r.bytes })),
       totals,

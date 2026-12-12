@@ -48,7 +48,6 @@ ImportSurfaceSpec musicImportSurfaceSpec({
   bool enabled = true,
   FileDropCallback? onDrop,
 }) {
-  final String mediaKind = SourceLibraryKind.music.dbValue;
   return ImportSurfaceSpec(
     id: 'music',
     tone: ImportTone.rose,
@@ -107,7 +106,7 @@ ImportSurfaceSpec musicImportSurfaceSpec({
         kind: ImportMethodKind.network,
         icon: FushiIcons.cloud,
         label: t.media_source_add_network,
-        description: importNetworkTransportsSummary(mediaKind),
+        description: importNetworkTransportsSummary(SourceLibraryKind.music),
         destination: ImportDestination.source,
         enabled: enabled,
         onTap: onAddNetworkSource,
@@ -215,7 +214,7 @@ class MusicImportView extends StatelessWidget {
       spec: spec,
       sources: MediaSourcesView(
         key: sourcesKey,
-        mediaKind: SourceLibraryKind.music.dbValue,
+        kind: SourceLibraryKind.music,
         presentation: MediaSourcesPresentation.blocks,
         entranceIndexOffset: spec.sourceEntranceIndex,
         onLibraryChanged: onLibraryChanged,

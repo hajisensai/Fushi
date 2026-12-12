@@ -990,7 +990,8 @@ class FushiTorrentBindings {
         )
       >();
 
-  /// 给已有种子追加换行分隔的 tracker。返回新增数，-1 失败。
+  /// 给已有种子追加换行分隔的 tracker。返回新增数（>=0）；-1 失败、-2 私有种子
+  /// 拒绝、-3 元数据未到已挂起（见 fushi_torrent.h）。
   /// 调用前先看 [hasTrackerMutation]。
   int ht_add_trackers(
     ffi.Pointer<ffi.Void> session,

@@ -7,13 +7,13 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
-import 'package:fushi/src/reader/reader_pagination_scripts.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
+import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// 有声书跟读的两种新跟随方式（反馈 tUJsiLpL9d / GitHub #3300，所有者拍板 A+B）。
 ///
@@ -59,7 +59,7 @@ void main() {
     final ReaderSettings settings = ReaderSettings(db);
     await settings.refreshFromDb();
     await settings.setWritingMode(writingMode);
-    await settings.setViewMode(viewMode);
+    await settings.setViewMode(ReaderViewMode.fromStored(viewMode));
     // 正文字体钉成上面的子集字体、竖排标点子集换成 data URI（与 BUG-3886 的 harness 同法）：
     // 字形宽度决定句子在哪换行、跨不跨页，必须与宿主字体无关。harness 断言子集字体已加载。
     final String css =
@@ -76,9 +76,8 @@ void main() {
           ),
           dataUri(ReaderVerticalPunctuationFont.assetKey),
         );
-    final String engine = ReaderPaginationScripts.engineShell(
-      vnMode: false,
-      continuousMode: viewMode == 'continuous',
+    final String engine = readerEngineShellScript(
+      ReaderViewMode.fromStored(viewMode),
     );
     final List<String> texts = sentences();
     final List<Map<String, Object>> cues = <Map<String, Object>>[];
@@ -97,8 +96,7 @@ void main() {
     }
     body.write('</p>');
     final Map<String, Object?> config = <String, Object?>{
-      'vnMode': false,
-      'continuousMode': viewMode == 'continuous',
+      'viewMode': ReaderViewMode.fromStored(viewMode).storedName,
       'dartPageWidth': 1280,
       'dartPageHeight': 800,
       'chromeTopInset': 0,
@@ -128,7 +126,7 @@ void main() {
         'window.__fushiApplyReaderMargins = function() {};'
         'window.__cueIds = ${jsonEncode(<String>[for (final Map<String, Object> c in cues) c['id']! as String])};'
         '</script></head><body>$body'
-        '<script>${ReaderSelectionScripts.source()}</script>$engine'
+        '$engine'
         '<script>window.__harnessConfig = ${jsonEncode(config)}; window.__fushiInstallShell(window.__harnessConfig);</script>'
         '</body></html>';
   }

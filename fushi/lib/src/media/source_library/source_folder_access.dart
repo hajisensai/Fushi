@@ -31,8 +31,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 /// 一次「选目录并建书签」的结果。
 @immutable

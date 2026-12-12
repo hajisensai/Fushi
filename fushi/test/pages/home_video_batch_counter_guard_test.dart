@@ -1,8 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
+import '../../tool/i18n_source.dart';
 
 /// BUG-766 source guard: the video home page must not reuse the book-worded
 /// batch strings (`batch_delete_confirm` / `batch_delete_success` /
@@ -65,11 +65,7 @@ void main() {
     });
 
     test('zh-CN video batch strings say 视频, never 本书', () {
-      final Map<String, dynamic> zhCn =
-          jsonDecode(
-                File('lib/i18n/strings_zh-CN.i18n.json').readAsStringSync(),
-              )
-              as Map<String, dynamic>;
+      final Map<String, dynamic> zhCn = appI18nTable('zh-CN');
 
       const List<String> videoKeys = <String>[
         'batch_delete_confirm_video',

@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi/src/media/video/video_specs_display.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 
 /// 完整规格表：分辨率 / 动态范围 / 编码 / 色深 / 帧率 / 码率 / 音轨 / 字幕轨。
 ///
@@ -166,7 +167,7 @@ class _SpecRow extends StatelessWidget {
               style: text.bodySmall?.copyWith(color: colors.onSurfaceVariant),
             ),
           ),
-          Expanded(child: SelectableText(value, style: text.bodySmall)),
+          Expanded(child: FushiSelectableText(value, style: text.bodySmall)),
         ],
       ),
     );
@@ -216,7 +217,10 @@ class _TrackRow extends StatelessWidget {
                 for (final TrackDisplay track in tracks)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 2),
-                    child: SelectableText(line(track), style: text.bodySmall),
+                    child: FushiSelectableText(
+                      line(track),
+                      style: text.bodySmall,
+                    ),
                   ),
               ],
             ),

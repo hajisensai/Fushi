@@ -8,6 +8,11 @@ import java.security.MessageDigest
 /**
  * Writes the host's preference snapshot into a source's SharedPreferences.
  *
+ * Shared by both hosts: the desktop sidecar (`MihonInvoker.applyPreferences`)
+ * and the Android in-process host (`MihonPreferenceBridge.applySnapshot`,
+ * compiled in by `fushi/android/app/build.gradle` `prepareAniyomiSourceApi`).
+ * Changing the rule here changes it for both.
+ *
  * Fushi keeps every source preference in its own database (Drift
  * `manga_source_preferences`) and sends that snapshot with each bridge request;
  * the database is the host's source of truth, the JVM store is a cache that
@@ -37,6 +42,8 @@ internal class HostPreferenceSnapshot(
 ) {
     private val preferenceEditor = preferences.edit()
     private val ledgerEditor = ledger.edit()
+    private var storeDirty = false
+    private var ledgerDirty = false
 
     fun offer(
         key: String,
@@ -50,6 +57,7 @@ internal class HostPreferenceSnapshot(
             // Ledger entry written before digests: same value, so nothing to
             // write to the store -- only replace the plaintext record.
             ledgerEditor.putString(key, fingerprint)
+            ledgerDirty = true
             return
         }
         when (value) {
@@ -58,12 +66,20 @@ internal class HostPreferenceSnapshot(
             is Set<*> -> preferenceEditor.putStringSet(key, value.filterIsInstance<String>().toMutableSet())
         }
         ledgerEditor.putString(key, fingerprint)
+        storeDirty = true
+        ledgerDirty = true
     }
 
-    /** Store first, ledger second: an interrupted write only causes a redundant rewrite next time. */
+    /**
+     * Store first, ledger second: an interrupted write only causes a redundant rewrite next time.
+     *
+     * Nothing is committed when every offered value matched the ledger: the same snapshot
+     * arrives with every bridge request (on Android with every page image), and that steady
+     * state must stay a pure comparison with no synchronous disk write.
+     */
     fun commit() {
-        preferenceEditor.commit()
-        ledgerEditor.commit()
+        if (storeDirty) preferenceEditor.commit()
+        if (ledgerDirty) ledgerEditor.commit()
     }
 
     companion object {

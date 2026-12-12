@@ -1,6 +1,6 @@
 /// online 域控制通道路由的纯函数与进程内小账本（与 UI / AppModel 无关，便于单测）。
 ///
-/// - [OnlineCtlKind]：`--kind manga|anime|novel` 的解析；
+/// - [parseOnlineSourceKind]：`--kind manga|anime|novel` 的解析；
 /// - [parseCtlIndexRanges]：`--chapters 1-10,15,20-` 的解析；
 /// - [CtlOnlineTaskRegistry]：CLI 发起、没有现成下载中心承载的长任务（LNReader 整本下载）；
 /// - [homeTabFromCtlName] / [kCtlNavigationNames]：`nav go <页面>` 的名字表；
@@ -10,36 +10,31 @@ library;
 import 'package:fushi_cli/fushi_cli.dart'
     show CtlFailure, ProcessLocalId, ProcessLocalTable;
 
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/home_tab.dart';
 
-/// 在线扩展 / 在线源的内容域。
-enum OnlineCtlKind {
-  /// Mihon 漫画扩展（`appModel.mihonManager`）。
-  manga,
-
-  /// Aniyomi 视频扩展（`appModel.animeMihonManager`）。
-  anime,
-
-  /// LNReader 小说插件（`appModel.lnReaderManager`）。
-  novel;
-
-  /// `manga` / `anime`（别名 `video`）/ `novel`（别名 `book`）；缺省按 [fallback]。
-  static OnlineCtlKind parse(String? raw, {OnlineCtlKind? fallback}) {
-    final String value = (raw ?? '').trim().toLowerCase();
-    switch (value) {
-      case 'manga' || 'comic':
-        return OnlineCtlKind.manga;
-      case 'anime' || 'video':
-        return OnlineCtlKind.anime;
-      case 'novel' || 'book' || 'books':
-        return OnlineCtlKind.novel;
-      case '':
-        if (fallback != null) return fallback;
-        throw const CtlFailure.badRequest('kind 缺失（manga | anime | novel）');
-    }
-    throw CtlFailure.badRequest('未知 kind：$raw（manga | anime | novel）');
+/// `--kind manga|anime|novel` 的解析：`manga`（别名 `comic`）/ `anime`（别名
+/// `video`）/ `novel`（别名 `book`）；缺省按 [fallback]。
+///
+/// 内容域本身是 [OnlineSourceKind]（与「浏览」模块同一个枚举），这里只管 CLI 别名。
+OnlineSourceKind parseOnlineSourceKind(
+  String? raw, {
+  OnlineSourceKind? fallback,
+}) {
+  final String value = (raw ?? '').trim().toLowerCase();
+  switch (value) {
+    case 'manga' || 'comic':
+      return OnlineSourceKind.manga;
+    case 'anime' || 'video':
+      return OnlineSourceKind.anime;
+    case 'novel' || 'book' || 'books':
+      return OnlineSourceKind.novel;
+    case '':
+      if (fallback != null) return fallback;
+      throw const CtlFailure.badRequest('kind 缺失（manga | anime | novel）');
   }
+  throw CtlFailure.badRequest('未知 kind：$raw（manga | anime | novel）');
 }
 
 /// 解析 1 起的序号范围（`1-10,15,20-`），返回去重升序的 0 起下标。
@@ -249,7 +244,7 @@ enum CtlPlaybackTarget {
   /// 视频播放页（`videoPlaybackRemotes` 登记的最上层那页）。
   video,
 
-  /// 进程级有声书会话（`AppModel.audiobookSession`）。
+  /// 进程级有声书会话（`AudiobookSessionHost.audiobookSession`）。
   audiobook,
 }
 

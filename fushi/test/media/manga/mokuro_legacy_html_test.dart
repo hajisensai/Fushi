@@ -13,7 +13,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/import/import_carrier.dart';
+import 'package:fushi_engine/media/import/import_carrier.dart';
 import 'package:fushi/src/media/manga/import/manga_folder_batch.dart';
 import 'package:fushi/src/media/manga/manga_module.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
@@ -93,7 +93,10 @@ ImportCarrier _classify(String path) => classifyImportCarrier(
 
 MokuroPayload _readStoredPayload(EpubBookRow row) => parseMangaJson(
   File(
-    p.join(row.extractDir, MangaStorage.kMangaJsonFileName),
+    p.join(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+      MangaStorage.kMangaJsonFileName,
+    ),
   ).readAsStringSync(),
 );
 

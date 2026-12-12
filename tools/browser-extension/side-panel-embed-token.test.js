@@ -153,6 +153,7 @@ async function loadEmbedPanel(opts) {
   // （跨源时是个读不动的 Window 代理，引用比较仍然成立）。
   sandbox.window.top = o.embeddedFrame ? { name: 'hostile-top' } : sandbox.window;
   sandbox.self = sandbox.window;
+  sandbox.FUSHI_SETTINGS_MANIFEST = require('./settings-manifest.js');
   vm.createContext(sandbox);
   vm.runInContext(DICT_MEDIA, sandbox, { filename: 'vendor/dict-media.js' });
   vm.runInContext(SIDE_PANEL, sandbox, { filename: 'side-panel.js' });

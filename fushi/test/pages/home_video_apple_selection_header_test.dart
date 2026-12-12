@@ -16,7 +16,7 @@ import 'package:fushi/src/pages/implementations/video_library_shell.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_layout.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
@@ -104,7 +104,7 @@ void main() {
       VideoBooksCompanion(
         bookUid: const Value('video/alpha'),
         title: const Value('Alpha'),
-        videoPath: const Value('/abs/alpha.mp4'),
+        videoPath: Value(rootRegistry.toStored('/abs/alpha.mp4')),
         importedAt: Value(DateTime(2026, 1, 1).millisecondsSinceEpoch),
       ),
     );

@@ -17,15 +17,13 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const scriptsPath = path.resolve(
-  __dirname,
-  '../../lib/src/reader/reader_selection_scripts.dart',
-);
-const source = fs.readFileSync(scriptsPath, 'utf8').replace(/\r\n/g, '\n');
+const { engineFile } = require('../helpers/reader_engine_js.cjs');
+const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
+const source = engineFile('selection');
 
 function extractMethod(name) {
   const start = source.indexOf(`\n  ${name}: function(`);
-  assert.ok(start >= 0, `missing ${name} in reader_selection_scripts.dart`);
+  assert.ok(start >= 0, `missing ${name} in selection.js`);
   const end = source.indexOf('\n  },\n', start);
   assert.ok(end > start, `unterminated ${name}`);
   // "  name: function(...) { ... }" (without the trailing comma).
@@ -68,6 +66,7 @@ function makeHarness(sc) {
   const windowObj = {
     flutter_inappwebview: { callHandler(name) { if (name === 'onTapEmpty') calls.onTapEmpty++; } },
   };
+  installEventBridge(windowObj);
   const sandbox = {
     document: documentObj,
     window: windowObj,

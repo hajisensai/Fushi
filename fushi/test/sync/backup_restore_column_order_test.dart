@@ -1,6 +1,8 @@
+// tests-for-changes: fushi/lib/src/sync/backup_service/**
+
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -29,8 +31,21 @@ void main() {
     }
   });
 
-  /// 把 [db] 的 profiles 表重建成「v117 addColumn」形态：uid 在表尾。
+  /// 把 [db] 的 profiles 表重建成「v117 addColumn」形态：uid 在表尾。只改列序，
+  /// 别的照旧：按 SQLite 重建表的标准做法，`DROP TABLE` 连带删掉的显式索引（v117
+  /// 台阶建的 `idx_profiles_uid` 等）在改名后按原 DDL 重建——否则得到的是迁移台阶
+  /// 从不产出的形状，开库形状对账会把它当台阶缺陷拒开。
   Future<void> moveProfilesUidToTail(FushiDatabase db) async {
+    final List<String> indexDdl = <String>[
+      for (final QueryRow row
+          in await db
+              .customSelect(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' "
+                "AND tbl_name = 'profiles' AND sql IS NOT NULL",
+              )
+              .get())
+        row.read<String>('sql'),
+    ];
     await db.customStatement('PRAGMA foreign_keys = OFF');
     await db.customStatement(
       'CREATE TABLE profiles_tail ('
@@ -46,6 +61,9 @@ void main() {
     );
     await db.customStatement('DROP TABLE profiles');
     await db.customStatement('ALTER TABLE profiles_tail RENAME TO profiles');
+    for (final String ddl in indexDdl) {
+      await db.customStatement(ddl);
+    }
     await db.customStatement('PRAGMA foreign_keys = ON');
   }
 

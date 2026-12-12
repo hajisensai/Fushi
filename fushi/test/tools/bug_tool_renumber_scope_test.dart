@@ -1,8 +1,8 @@
 // 行为测试：`tool/bug.dart renumber` 在**撞号态**下的作用域框定。
 //
 // 下面两个路径只是临时 git 仓库里的 fixture，不是本测试守的东西（守的是
-// `tool/bug.dart`）；不声明的话，每个走 BUG 流程的 PR 都会因 reindex 改了真仓库的
-// `docs/BUGS.md` 把本套件（起 git 子进程，单跑数分钟）拉进推送前检查。
+// `tool/bug.dart`）；不声明的话，每个走 BUG 流程的 PR 都会因新增 `docs/bugs/` 下的
+// 文件把本套件（起 git 子进程，单跑数分钟）拉进推送前检查。
 // tests-for-changes-ignore: docs/BUGS.md docs/bugs
 //
 // 背景（PR#607 那次改了 66 处手工改号）：撞号是每个 PR 合并前的必经步骤，而 renumber
@@ -33,7 +33,21 @@ import 'package:test/test.dart';
 import '../../../tool/bug.dart' as bug;
 
 void git(Directory dir, List<String> args) {
-  final r = Process.runSync('git', args, workingDirectory: dir.path);
+  // 提交身份、关签名（本机全局 commit.gpgsign=true 会让提交失败）、关自动维护
+  // （每次 commit / merge 后 git 都另起一个 `git maintenance run --auto` 进程，
+  // 整套要多起一百多个进程）随每条命令以 `-c` 给出，fixture 不用逐个仓库
+  // `git config` 三次。被测的 bug.dart 自己不提交，不需要仓库里的身份配置。
+  final r = Process.runSync('git', <String>[
+    '-c',
+    'user.email=fixture@example.com',
+    '-c',
+    'user.name=fixture',
+    '-c',
+    'commit.gpgsign=false',
+    '-c',
+    'maintenance.auto=false',
+    ...args,
+  ], workingDirectory: dir.path);
   if (r.exitCode != 0) {
     fail('git ${args.join(' ')} 在 ${dir.path} 失败：${r.stdout}${r.stderr}');
   }
@@ -127,9 +141,6 @@ Directory makeCollisionFixture(
   final root = Directory.systemTemp.createTempSync('bug_collide_');
   temps.add(root);
   git(root, <String>['init', '-q', '-b', baseBranch, '.']);
-  git(root, <String>['config', 'user.email', 'fixture@example.com']);
-  git(root, <String>['config', 'user.name', 'fixture']);
-  git(root, <String>['config', 'commit.gpgsign', 'false']);
 
   writeFile(root, 'docs/BUGS.md', indexShell);
   baseSideFiles.forEach(
@@ -298,15 +309,22 @@ void main() {
       }
     });
 
-    repoTest('base 侧条目在改号后仍在索引里，且 check 通过', () async {
+    repoTest('改号不写索引；develop 上重建后 base 侧条目仍在，且 check 通过', () async {
       final root = makeCollisionFixture(temps);
+      final before = readFile(root, 'docs/BUGS.md');
       await runBug(
         () => bug.cmdRenumber(<String>[
           '9246',
           '9250',
         ], scanner: stubScanner(<int>{9246})),
       );
+      expect(
+        readFile(root, 'docs/BUGS.md'),
+        before,
+        reason: '索引只由 develop 尖端上的 settle 重建，PR 分支上改号不写它',
+      );
 
+      bug.cmdReindex(); // develop 上的 settle 收口后重建
       final index = readFile(root, 'docs/BUGS.md');
       expect(
         index,
@@ -314,7 +332,7 @@ void main() {
         reason: 'base 侧那条不能从索引里消失',
       );
       expect(index, contains('[BUG-9250](bugs/BUG-9250-reader-restore.md)'));
-      expect(bug.cmdCheck(), 0);
+      expect(bug.cmdCheck(index: true), 0);
     });
 
     repoTest('base 侧那条即使被本 PR 顺手改过（落进了 diff 作用域），也绝不改号', () async {
@@ -343,7 +361,7 @@ void main() {
       expect(bug.cmdCheck(), 0);
     });
 
-    repoTest('reindex 幂等：改号后再跑一次索引不变', () async {
+    repoTest('reindex 幂等：改号后重建一次，再跑一次索引不变', () async {
       final root = makeCollisionFixture(temps);
       await runBug(
         () => bug.cmdRenumber(<String>[
@@ -351,10 +369,11 @@ void main() {
           '9250',
         ], scanner: stubScanner(<int>{9246})),
       );
-      final afterRenumber = readFile(root, 'docs/BUGS.md');
       bug.cmdReindex();
-      expect(readFile(root, 'docs/BUGS.md'), afterRenumber);
-      expect(bug.cmdCheck(), 0);
+      final rebuilt = readFile(root, 'docs/BUGS.md');
+      bug.cmdReindex();
+      expect(readFile(root, 'docs/BUGS.md'), rebuilt);
+      expect(bug.cmdCheck(index: true), 0);
     });
   });
 
@@ -489,9 +508,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_empty_scope_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(root, 'docs/BUGS.md', indexShell);
       writeFile(root, 'docs/bugs/BUG-9246-helper-version-drift.md', baseBugDoc);
       writeFile(root, 'docs/bugs/BUG-9246-reader-restore.md', prBugDoc);
@@ -729,9 +745,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_full_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(root, 'docs/BUGS.md', indexShell);
       writeFile(root, 'docs/bugs/BUG-9246-reader-restore.md', prBugDoc);
       writeFile(root, 'docs/notes.bin', '漏网的引用 BUG-9246。\n');
@@ -763,9 +776,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_indep_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       writeFile(root, 'docs/notes.bin', '引用 BUG-9246 在这里。\n');
       writeFile(root, 'UPSTREAM', '引用 BUG-9246 也在这里。\n');
       git(root, <String>['add', '-A']);
@@ -791,9 +801,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_bin_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       // 头部就有 NUL：即使字节里出现 `BUG-9246`，也不是引用载体。
       writeBytes(root, 'assets/blob', <int>[
         0x89,
@@ -814,9 +821,6 @@ void main() {
       final root = Directory.systemTemp.createTempSync('bug_residual_gbk_');
       temps.add(root);
       git(root, <String>['init', '-q', '-b', 'develop', '.']);
-      git(root, <String>['config', 'user.email', 'fixture@example.com']);
-      git(root, <String>['config', 'user.name', 'fixture']);
-      git(root, <String>['config', 'commit.gpgsign', 'false']);
       // GBK 的「中文」+ ASCII 引用；readAsStringSync 会抛 FormatException，
       // 旧实现在那里直接 continue，等于对这类文件也瞎。
       writeBytes(root, 'legacy.txt', <int>[

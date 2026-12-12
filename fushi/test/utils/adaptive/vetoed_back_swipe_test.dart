@@ -4,7 +4,6 @@
 // builder（Material 主题 iOS/macOS、Apple 设计系统、墨水屏）都必须把这次侧滑转成
 // `maybePop()`，落到页面自己的 onPopInvokedWithResult（didPop = false）。
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions.dart';
 import 'package:material_ui/material_ui.dart';
 

@@ -5,7 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/lookup/effective_lookup_size.dart';
+import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
@@ -163,8 +163,14 @@ void main() {
 
     testWidgets('向右下拖动放大 → 偏好宽/高都增大', (WidgetTester tester) async {
       await pumpLayer(tester);
-      expect(appModel.popupMaxWidth, appModel.defaultPopupMaxWidth);
-      expect(appModel.popupMaxHeight, appModel.defaultPopupMaxHeight);
+      expect(
+        appModel.prefsRepo.popupMaxWidth,
+        appModel.prefsRepo.defaultPopupMaxWidth,
+      );
+      expect(
+        appModel.prefsRepo.popupMaxHeight,
+        appModel.prefsRepo.defaultPopupMaxHeight,
+      );
 
       await tester.drag(
         find.byKey(DictionaryPopupLayer.resizeGripKey),
@@ -173,16 +179,22 @@ void main() {
       await tester.pump();
 
       expect(
-        appModel.popupMaxWidth,
-        greaterThan(appModel.defaultPopupMaxWidth),
+        appModel.prefsRepo.popupMaxWidth,
+        greaterThan(appModel.prefsRepo.defaultPopupMaxWidth),
       );
       expect(
-        appModel.popupMaxHeight,
-        greaterThan(appModel.defaultPopupMaxHeight),
+        appModel.prefsRepo.popupMaxHeight,
+        greaterThan(appModel.prefsRepo.defaultPopupMaxHeight),
       );
       // 不超上界。
-      expect(appModel.popupMaxWidth, lessThanOrEqualTo(kLookupPopupMaxWidth));
-      expect(appModel.popupMaxHeight, lessThanOrEqualTo(kLookupPopupMaxHeight));
+      expect(
+        appModel.prefsRepo.popupMaxWidth,
+        lessThanOrEqualTo(kLookupPopupMaxWidth),
+      );
+      expect(
+        appModel.prefsRepo.popupMaxHeight,
+        lessThanOrEqualTo(kLookupPopupMaxHeight),
+      );
     });
 
     testWidgets('向右下巨量拖动被 clamp 到上界 2000×1600', (WidgetTester tester) async {
@@ -192,8 +204,8 @@ void main() {
         const Offset(5000, 5000),
       );
       await tester.pump();
-      expect(appModel.popupMaxWidth, kLookupPopupMaxWidth);
-      expect(appModel.popupMaxHeight, kLookupPopupMaxHeight);
+      expect(appModel.prefsRepo.popupMaxWidth, kLookupPopupMaxWidth);
+      expect(appModel.prefsRepo.popupMaxHeight, kLookupPopupMaxHeight);
     });
 
     testWidgets('向左上巨量拖动被 clamp 到下界 250×200', (WidgetTester tester) async {
@@ -203,14 +215,14 @@ void main() {
         const Offset(-5000, -5000),
       );
       await tester.pump();
-      expect(appModel.popupMaxWidth, kLookupPopupMinWidth);
-      expect(appModel.popupMaxHeight, kLookupPopupMinHeight);
+      expect(appModel.prefsRepo.popupMaxWidth, kLookupPopupMinWidth);
+      expect(appModel.prefsRepo.popupMaxHeight, kLookupPopupMinHeight);
     });
   });
 }
 
 /// 复刻 reader/video 宿主的 resize 接线：持预览态、松手落偏好。uiScale 直接注入
-/// （单测 harness 未初始化 themeNotifier，故不读 appModel.appUiScale），其余逻辑与
+/// （单测 harness 未初始化 themeNotifier，故不读 appModel.themeNotifier.appUiScale），其余逻辑与
 /// [BaseSourcePageState] / [DictionaryPageMixin] 的处理器一致。
 class _ResizeTestHost extends StatefulWidget {
   const _ResizeTestHost({required this.appModel, required this.uiScale});
@@ -226,12 +238,16 @@ class _ResizeTestHostState extends State<_ResizeTestHost> {
   LookupSize? _preview;
 
   double get _boxWidth =>
-      (_preview?.width ?? widget.appModel.popupMaxWidth) * widget.uiScale;
+      (_preview?.width ?? widget.appModel.prefsRepo.popupMaxWidth) *
+      widget.uiScale;
   double get _boxHeight =>
-      (_preview?.height ?? widget.appModel.popupMaxHeight) * widget.uiScale;
+      (_preview?.height ?? widget.appModel.prefsRepo.popupMaxHeight) *
+      widget.uiScale;
 
-  LookupSize get _currentBase =>
-      LookupSize(widget.appModel.popupMaxWidth, widget.appModel.popupMaxHeight);
+  LookupSize get _currentBase => LookupSize(
+    widget.appModel.prefsRepo.popupMaxWidth,
+    widget.appModel.prefsRepo.popupMaxHeight,
+  );
 
   void _start() => setState(() => _preview = _currentBase);
 
@@ -252,8 +268,8 @@ class _ResizeTestHostState extends State<_ResizeTestHost> {
     final LookupSize? committed = _preview;
     setState(() => _preview = null);
     if (committed != null) {
-      widget.appModel.setPopupMaxWidth(committed.width);
-      widget.appModel.setPopupMaxHeight(committed.height);
+      widget.appModel.prefsRepo.setPopupMaxWidth(committed.width);
+      widget.appModel.prefsRepo.setPopupMaxHeight(committed.height);
     }
   }
 
@@ -272,7 +288,8 @@ class _ResizeTestHostState extends State<_ResizeTestHost> {
           onLinkClick: (String query, Rect localRect) {},
           onMineEntry: (Map<String, String> fields) async =>
               const MinePopupResult(),
-          onDuplicateCheck: (String expression, String reading) async => false,
+          onDuplicateCheck: (String expression, String reading, _) async =>
+              false,
           enableSwipeToClose: false,
           showResizeGrip: true,
           onResizeStart: _start,

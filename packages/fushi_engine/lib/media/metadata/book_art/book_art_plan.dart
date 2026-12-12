@@ -5,7 +5,8 @@
 /// - 与本地内嵌封面比：刮来的图面积大于本地 [kBookArtSharperFactor] 倍才写；本地没有
 ///   封面时直接写；本地有封面但量不出尺寸、或刮来的图尺寸未知时不写（证明不了更清晰）；
 /// - 与刮削层里已有的同系列那张比：不更大就保留已有的（[BookArtVolumeOutcome.kept]）。
-/// - 横幅只有 MangaBaka 有：宽高比 ≥ [kBookArtBannerMinAspect] 的里取面积最大。
+/// - 横幅优先 MangaBaka：宽高比 ≥ [kBookArtBannerMinAspect] 的里取面积最大；MangaBaka
+///   没有时回落 AniList 的 `bannerImage`（见 anilist_banner.dart）。
 library;
 
 import 'dart:typed_data';
@@ -30,21 +31,35 @@ const int kBookArtMaxImageBytes = 20 * 1024 * 1024;
 /// MangaBaka 那张短边低于它时，才额外量 Bangumi 那张的尺寸（控制请求数）。
 const int kBookArtProbeShortSide = 1000;
 
-/// 封面来源。
+/// 封面 / 横幅来源。系列匹配与钉死只用 [mangabaka] / [bangumi]（[seriesSources]）；
+/// [anilist] 只出横幅。
 enum BookArtSource {
   mangabaka('mangabaka'),
-  bangumi('bangumi');
+  bangumi('bangumi'),
+  anilist('anilist');
 
   const BookArtSource(this.wire);
 
   /// 落盘元数据 / ops 线上形状里的名字。
   final String wire;
 
+  /// 能匹配 / 钉死系列的源。
+  static const List<BookArtSource> seriesSources = <BookArtSource>[
+    mangabaka,
+    bangumi,
+  ];
+
   static BookArtSource? tryParse(String? raw) {
     for (final BookArtSource s in values) {
       if (s.wire == raw) return s;
     }
     return null;
+  }
+
+  /// 只认能匹配系列的源（钉死请求 / 刮削层记的系列源）。
+  static BookArtSource? tryParseSeries(String? raw) {
+    final BookArtSource? s = tryParse(raw);
+    return s != null && seriesSources.contains(s) ? s : null;
   }
 }
 
@@ -211,28 +226,37 @@ BookArtVolumeChoice chooseBookArtVolume({
 /// 横幅：`type=banner`、不限语言、分级 ≤ suggestive、白名单格式；宽高比
 /// ≥ [kBookArtBannerMinAspect] 的取面积最大，没有返回 null。
 BookArtImageOption? pickMangaBakaBanner(Iterable<MangaBakaImage> images) {
-  MangaBakaImage? best;
-  for (final MangaBakaImage image in images) {
-    final int w = image.raw.width ?? 0;
-    final int h = image.raw.height ?? 0;
-    if (image.type != 'banner' ||
-        _ratingRank(image.contentRating) > 1 ||
-        !_downloadable(image.raw) ||
-        w <= 0 ||
-        h <= 0 ||
-        w / h < kBookArtBannerMinAspect) {
-      continue;
-    }
-    if (best == null || image.raw.area > best.raw.area) best = image;
-  }
-  return best == null
-      ? null
-      : BookArtImageOption(
-          source: BookArtSource.mangabaka,
-          url: best.raw.url,
-          width: best.raw.width,
-          height: best.raw.height,
-        );
+  final List<MangaBakaImage> eligible = listMangaBakaBanners(images);
+  if (eligible.isEmpty) return null;
+  final MangaBakaImage best = eligible.first;
+  return BookArtImageOption(
+    source: BookArtSource.mangabaka,
+    url: best.raw.url,
+    width: best.raw.width,
+    height: best.raw.height,
+  );
+}
+
+/// [pickMangaBakaBanner] 的同一组判据下够格的**全部**横幅，按面积降序（「横幅…」
+/// 面板的在线候选要把每一张都给用户挑，不只最大的那张）。
+List<MangaBakaImage> listMangaBakaBanners(Iterable<MangaBakaImage> images) {
+  final List<MangaBakaImage> out = <MangaBakaImage>[
+    for (final MangaBakaImage image in images)
+      if (image.type == 'banner' &&
+          _ratingRank(image.contentRating) <= 1 &&
+          _downloadable(image.raw) &&
+          (image.raw.width ?? 0) > 0 &&
+          (image.raw.height ?? 0) > 0 &&
+          image.raw.width! / image.raw.height! >= kBookArtBannerMinAspect)
+        image,
+  ];
+  // 稳定排序：面积相同保持源站顺序（与旧的「严格更大才换」同一个赢家）。
+  final List<int> order = List<int>.generate(out.length, (int i) => i);
+  order.sort((int a, int b) {
+    final int byArea = out[b].raw.area.compareTo(out[a].raw.area);
+    return byArea != 0 ? byArea : a.compareTo(b);
+  });
+  return <MangaBakaImage>[for (final int i in order) out[i]];
 }
 
 /// PNG 签名（8 字节）。

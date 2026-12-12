@@ -149,7 +149,7 @@ void main() {
           bookKey: 'CaseBook',
           title: 'CaseBook',
           epubPath: p.join(tempDir.path, 'CaseBook.epub'),
-          extractDir: extractDir,
+          extractDir: rootRegistry.toStored(extractDir),
           coverPath: const Value('oebps/images/cover.jpg'),
           chapterCount: 1,
           chaptersJson: '[]',
@@ -341,24 +341,25 @@ void main() {
           reason: '_prepareMiningContext 必须声明 coverPath',
         );
         expect(
-          containsIdentifier(cover!, '_bookCoverFilePath'),
+          cover!.contains('_session.coverFilePath'),
           isTrue,
-          reason: '制卡封面必须取阅读器共享的 _bookCoverFilePath（与书架同源解析）',
+          reason: '制卡封面必须取开书会话共享的 coverFilePath（与书架同源解析）',
         );
         expect(
           maskComments(src),
-          isNot(contains('File(p.join(_extractDir!')),
+          isNot(contains('File(p.join(_session.extractDir!')),
           reason: '不得回退到裸大小写敏感 existsSync 探测(Android 上会丢封面)',
         );
       });
 
-      test('_bookCoverFilePath → resolveReaderBookCoverFilePath → '
+      test('ReaderBookSession.coverFilePath → resolveReaderBookCoverFilePath → '
           'resolveBookCoverFilePath（与书架同一个解析）', () {
         final String getter = methodBody(
           File(
-            'lib/src/pages/implementations/reader_fushi_page.dart',
+            'lib/src/pages/implementations/reader_fushi/controllers/'
+            'reader_book_session.dart',
           ).readAsStringSync(),
-          'String? get _bookCoverFilePath',
+          'String? get coverFilePath',
         );
         expect(
           containsIdentifierCall(getter, 'resolveReaderBookCoverFilePath'),

@@ -233,7 +233,8 @@ final class SrsGen4MigrationOutcome {
   }
 }
 
-/// 迁移的三条全局命令。全部按库目录 [dir]（`<数据库目录>`，与 [SrsCore.open] 同一个）。
+/// 迁移的全局命令（状态 / 旧库 profile / 迁移 / 叫停，与接在迁移前面的协议 1 主库表导入）。全部按库目录 [dir]
+/// （`<数据库目录>`，与 [SrsCore.open] 同一个）。
 abstract final class SrsGen4Migration {
   /// 迁移报告在库目录里的文件名（migrate.rs `REPORT_FILE`，测试核对两边一致）。只有 ID 与计数，不含笔记内容。
   /// 只用来给导出的文件起名：报告是哪一种失败、在哪里，由内核在状态里给（[SrsGen4MigrationFailure]），不在这里读。
@@ -299,6 +300,35 @@ abstract final class SrsGen4Migration {
       debugName: 'srs-gen4-migrate',
     );
     return SrsGen4MigrationOutcome.fromJson(r);
+  }
+
+  /// 协议 1 主库表的导入（内核 `gen4_proto1_import`，store/gen4/proto1.rs）：把 [source]（Dart 从主库原样导出的 9 张
+  /// `srs_*` 表）导成 [dir] 里的一份协议 3 `srs.db`，逐表对拍后提交；之后目录处在「要迁移」，照常 [run]。回各表导入的
+  /// 行数。目录里已有 SRS 库 / 换代锁被别人拿着 / 对拍不过 = [SrsCoreException]，什么都不留（[source] 只读）。阻塞到
+  /// 写完，放后台 isolate。
+  static Future<Map<String, int>> importProtocol1(
+    String dir, {
+    required String source,
+    String? libraryPath,
+  }) async {
+    final String? lib = SrsCoreBindings.load(
+      libraryPath: libraryPath,
+    ).libraryPath;
+    final Map<String, Object?> request = <String, Object?>{
+      'op': 'gen4_proto1_import',
+      'dir': dir,
+      'source': source,
+    };
+    final Map<String, Object?> r = await Isolate.run(
+      () => (SrsCoreBindings.load(libraryPath: lib).callGlobal(request)! as Map)
+          .cast<String, Object?>(),
+      debugName: 'srs-gen4-proto1-import',
+    );
+    return <String, int>{
+      for (final MapEntry<Object?, Object?> e
+          in ((r['imported'] as Map?) ?? const <Object?, Object?>{}).entries)
+        '${e.key}': (e.value! as num).toInt(),
+    };
   }
 
   /// 叫停正在跑的那次（提交点之前有效）；还没开始的按 [runId] 先登记。返回这一刻是不是真有一次在跑。

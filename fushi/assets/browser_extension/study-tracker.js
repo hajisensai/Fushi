@@ -54,12 +54,14 @@
   var MIN_DURATION_S = 30;
   var MIN_W = 200, MIN_H = 120;
 
-  var enabled = true;
+  // 开关缺省值只在 settings-manifest.js（manifest.json 先于本文件装入）。
+  var SETTINGS = globalThis.FUSHI_SETTINGS_MANIFEST;
+  var enabled = SETTINGS.toggleDefault(SETTING_KEY);
   var condition = CONDITION_DEFAULT;
   // 候选 = 最近一次开播的正片。门没开时也留着：字幕晚到几秒是常态（整集轨要抓 / 用户
   // 看了一会儿才拖外挂字幕），丢掉候选就只能等下一次 play 事件，而那可能整集都不会再来。
   var candidate = null;
-  var subtitleHidden = false;
+  var subtitleHidden = SETTINGS.toggleDefault(HIDDEN_KEY);
   var tracked = null;      // 当前追踪的 <video>
   var trackedKey = '';     // 追踪开始时的 mediaKey（换视频 = key 变）
   var trackedTitle = '';   // 追踪开始时的页面标题（= app 侧这条统计段的标题快照）
@@ -69,12 +71,12 @@
 
   function applySetting(saved) {
     saved = saved || {};
-    if (typeof saved[SETTING_KEY] === 'boolean') enabled = saved[SETTING_KEY];
+    if (SETTING_KEY in saved) enabled = SETTINGS.toggle(saved, SETTING_KEY);
     if (CONDITION_KEY in saved) {
       var raw = saved[CONDITION_KEY];
       condition = (typeof raw === 'string' && CONDITIONS[raw]) ? raw : CONDITION_DEFAULT;
     }
-    if (HIDDEN_KEY in saved) subtitleHidden = saved[HIDDEN_KEY] === true;
+    if (HIDDEN_KEY in saved) subtitleHidden = SETTINGS.toggle(saved, HIDDEN_KEY);
     evaluate();
   }
   try {

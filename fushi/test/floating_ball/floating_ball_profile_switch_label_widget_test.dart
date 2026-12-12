@@ -10,6 +10,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/floating_ball/app_floating_ball_host.dart';
 import 'package:fushi/src/floating_ball/floating_ball_config.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
@@ -17,9 +18,12 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/pump_real_until.dart';
+import '../helpers/real_until.dart';
 
 class _GatedSnapshotRepository extends ProfileRepository {
   _GatedSnapshotRepository(super.db, super.anki, {super.isDictionaryInstalled});
@@ -34,27 +38,45 @@ class _GatedSnapshotRepository extends ProfileRepository {
 }
 
 class _SlowApplyAppModel extends AppModel {
-  _SlowApplyAppModel() : super(testPlatformServices());
-
-  Completer<void>? applyGate;
+  _SlowApplyAppModel() : super(testPlatformServices()) {
+    themeNotifier = _SlowApplyAppModelTheme();
+  }
 
   @override
   bool get isInitialised => true;
 
   @override
-  bool get einkMode => false;
-
-  @override
   bool isDictionaryInstalledOnDisk(String name) => true;
+}
+
+/// 切配置的应用阶段走 [PreferencesRepository.refreshFromDb]：真实地整表重读并发「偏好快照
+/// 替换」（由它派生的 Riverpod 状态随之重建），登记的镜像里最慢的一条是重载词典——这里用
+/// 闸门把应用阶段卡住。
+class _SlowApplyPrefs extends PreferencesRepository {
+  _SlowApplyPrefs(super.db);
+
+  Completer<void>? applyGate;
+
+  /// 偏好已重读、事件已发，应用阶段停在闸门前。是个标志而不是 Completer：本对象建在测试的
+  /// fake-async zone 里，那里建的 Completer 完成时要靠那个 zone 转微任务，而切换跑在
+  /// `runAsync` 的真实 zone 里——在 `runAsync` 里等它会互相等死。
+  bool reachedApplyGate = false;
 
   @override
-  Future<void> refreshPrefCache() async {}
-
-  @override
-  Future<void> reloadDictionariesFromDb() async {
+  Future<void> refreshFromDb([
+    PrefsSnapshotCause cause = PrefsSnapshotCause.reload,
+  ]) async {
+    await super.refreshFromDb(cause);
+    reachedApplyGate = true;
     final Completer<void>? gate = applyGate;
     if (gate != null) await gate.future;
   }
+}
+
+/// [_SlowApplyAppModel] 覆写的 [ThemeNotifier] 成员。
+class _SlowApplyAppModelTheme extends Fake implements ThemeNotifier {
+  @override
+  bool get einkMode => false;
 }
 
 class _FakePlatformServices implements PlatformServices {
@@ -71,7 +93,7 @@ void main() {
     final FushiDatabase db = FushiDatabase.forTesting(
       DatabaseConnection(NativeDatabase.memory()),
     );
-    final PreferencesRepository prefs = PreferencesRepository(db);
+    final _SlowApplyPrefs prefs = _SlowApplyPrefs(db);
     await prefs.loadFromDb();
     final Directory dir = Directory.systemTemp.createTempSync('fushi_fb_prof');
     final _SlowApplyAppModel app = _SlowApplyAppModel()
@@ -79,7 +101,7 @@ void main() {
       ..wireDatabaseForTesting(db);
     final Completer<void> snapGate = Completer<void>();
     final Completer<void> applyGate = Completer<void>();
-    app.applyGate = applyGate;
+    prefs.applyGate = applyGate;
     addTearDown(() async {
       if (!snapGate.isCompleted) snapGate.complete();
       if (!applyGate.isCompleted) applyGate.complete();
@@ -103,7 +125,14 @@ void main() {
         fushiDatabaseProvider.overrideWithValue(db),
         appProvider.overrideWith((Ref ref) => app),
         platformServicesProvider.overrideWithValue(_FakePlatformServices()),
-        ankiRepositoryProvider.overrideWith((Ref ref) => FakeAnkiRepository()),
+        // 与真实 provider 同样随「偏好快照替换」失效，带着视图模型一起重建。
+        ankiRepositoryProvider.overrideWith((Ref ref) {
+          for (final PrefsSnapshotCause cause
+              in PrefsSnapshotCause.baseReplacing) {
+            ref.watch(prefsSnapshotEpochProvider(cause));
+          }
+          return FakeAnkiRepository();
+        }),
         profileRepositoryProvider.overrideWith((Ref ref) {
           repo = _GatedSnapshotRepository(
             db,
@@ -117,11 +146,14 @@ void main() {
     addTearDown(container.dispose);
     await tester.runAsync(() async {
       container.read(profileViewModelProvider);
-      for (int i = 0; i < 100; i++) {
-        final ProfileUiState st = container.read(profileViewModelProvider);
-        if (!st.isLoading && st.profiles.isNotEmpty) break;
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
+      await untilReal(
+        () {
+          final ProfileUiState st = container.read(profileViewModelProvider);
+          return !st.isLoading && st.profiles.isNotEmpty;
+        },
+        what: 'profileViewModelProvider loaded with profiles',
+        interval: const Duration(milliseconds: 20),
+      );
     });
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -144,11 +176,16 @@ void main() {
     }
 
     await real(100);
-    for (int i = 0; i < 40; i++) {
-      final ProfileUiState st = container.read(profileViewModelProvider);
-      if (!st.isLoading && st.profiles.isNotEmpty) break;
-      await real(50);
-    }
+    await pumpRealUntil(
+      tester,
+      () {
+        final ProfileUiState st = container.read(profileViewModelProvider);
+        return !st.isLoading && st.profiles.isNotEmpty;
+      },
+      what: 'profileViewModelProvider loaded with profiles',
+      realStep: const Duration(milliseconds: 50),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     await real(100);
     await tester.tap(
       find.byKey(const ValueKey<String>('fushi_reader_floating_ball_icon')),
@@ -177,6 +214,13 @@ void main() {
     final int targetId = (await tester.runAsync(
       () => container.read(profileRepositoryProvider).createProfile('Target'),
     ))!;
+    // 新配置带上当前设置的快照（与视图模型的 createProfile 一致）：切过去之后悬浮球的
+    // 按钮配置还在，不会因为目标配置是空的而被整份清掉。
+    await tester.runAsync(
+      () => container
+          .read(profileRepositoryProvider)
+          .snapshotCurrentSettings(targetId),
+    );
     await tester.runAsync(
       () => container.read(profileViewModelProvider.notifier).reload(),
     );
@@ -195,9 +239,17 @@ void main() {
     expect(labelOf('Target'), findsOneWidget, reason: '快照阶段已显示目标');
     expect(labelOf('Default'), findsNothing);
 
-    // 阶段 2：快照放行，应用卡在「重载词典」（此时 ankiRepositoryProvider 已失效、
-    // 视图模型已重建）。
+    // 阶段 2：快照放行，应用卡在「重载词典」（此时「偏好快照替换」已发、
+    // ankiRepositoryProvider 已失效、视图模型已重建）。
     snapGate.complete();
+    // 等切换确实走到闸门（偏好重读是真实 IO，不靠固定时长猜它跑完没有）。
+    await pumpRealUntil(
+      tester,
+      () => prefs.reachedApplyGate,
+      what: '切换没有走到应用阶段',
+      realStep: const Duration(milliseconds: 25),
+      pumpStep: const Duration(milliseconds: 50),
+    );
     await real(500);
     expect(labelOf('Target'), findsOneWidget, reason: '应用 / 重建阶段仍显示目标');
     expect(labelOf('Default'), findsNothing);

@@ -7,9 +7,12 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/media_search_text.dart';
+import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/sync/video_remote_cover.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_cli/fushi_cli.dart'
+    show ProcessLocalId, ProcessLocalTable;
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/video_remote_session_core.dart';
 
@@ -278,6 +281,7 @@ final class VideoRemotePlaybackBinding {
     this.libraryAnchor,
     this.originSourceId,
     this.originLocator,
+    this.favoriteSubtitleTracks,
     this.previewAudio,
     this.stopAudio,
     this.setVolume,
@@ -291,6 +295,8 @@ final class VideoRemotePlaybackBinding {
     this.episodeCover,
     this.close,
     this.seekStep,
+    this.playbackHolds,
+    this.playbackHoldsSettled,
   });
   final String Function() identity;
   final String Function() title;
@@ -299,6 +305,34 @@ final class VideoRemotePlaybackBinding {
   final List<VideoRemoteCue> Function() cues;
   final Map<String, Object?> Function() state;
   final Future<void> Function(String, Map<String, dynamic>) command;
+
+  /// The player page's own [PlaybackHoldSet]. A phone lookup holds playback as
+  /// [PlaybackHoldReason.remoteLookup] in it, next to the page's other pause
+  /// sources (in-page lookup, caret, background, dialogs), so closing the
+  /// phone lookup never starts playback another source still holds. Null: the
+  /// player has no other pause source (a browser tab driven by the extension
+  /// host); the phone lookup then keeps a set of its own over [command].
+  final PlaybackHoldSet? playbackHolds;
+
+  /// Completes once the player has carried out the pause / resume that
+  /// [playbackHolds] last issued (the set itself only starts them). The host
+  /// waits on it before reading [state] back, like it used to wait on its own
+  /// pause command.
+  final Future<void> Function()? playbackHoldsSettled;
+
+  /// The set a phone lookup holds playback in (see [playbackHolds]).
+  PlaybackHoldSet get lookupHolds => playbackHolds ?? _standalone.holds;
+
+  /// The pause / resume [lookupHolds] last issued has been carried out.
+  Future<void> lookupHoldsSettled() => playbackHolds == null
+      ? _standalone.settled
+      : playbackHoldsSettled?.call() ?? Future<void>.value();
+
+  _StandaloneLookupHolds get _standalone =>
+      _standaloneHolds[this] ??= _StandaloneLookupHolds(this);
+  static final Expando<_StandaloneLookupHolds> _standaloneHolds =
+      Expando<_StandaloneLookupHolds>();
+
   final Future<Map<String, Object?>> Function(
     VideoRemoteCue,
     Map<String, dynamic>,
@@ -329,6 +363,16 @@ final class VideoRemotePlaybackBinding {
   /// item id alone cannot find the item again (an online video source episode
   /// needs its work). Null (or returning null) = none.
   final String? Function(String bookUid)? originLocator;
+
+  /// The primary / secondary subtitle texts in [cue]'s own window, frozen into
+  /// a favorite written through this binding
+  /// ([FavoriteSentence.primarySubtitle] / [FavoriteSentence.secondarySubtitle],
+  /// v187) so batch mining renders `{primary-subtitle}` / `{secondary-subtitle}`
+  /// like mining on the spot. The player takes them the same way it does for
+  /// its own favorites. Null (or returning null) = the player has no subtitle
+  /// stream to read them from.
+  final SubtitleTrackTexts? Function(VideoRemoteCue cue)?
+  favoriteSubtitleTracks;
 
   /// [libraryAnchor] with its default applied.
   ({String bookUid, int ms}) anchorOf(int startMs) =>
@@ -426,10 +470,12 @@ final class VideoRemotePlaybackBinding {
 final class VideoRemoteHost implements VideoRemoteService {
   VideoRemoteHost({
     required FavoriteSentenceRepository Function() favorites,
+    required bool Function() pauseOnLookup,
     Stream<void> Function()? favoriteChanges,
     VideoRemoteLibrary? library,
     DateTime Function()? now,
   }) : _favorites = favorites,
+       _pauseOnLookup = pauseOnLookup,
        _favoriteChanges = favoriteChanges,
        _library = library,
        _now = now ?? DateTime.now {
@@ -440,6 +486,10 @@ final class VideoRemoteHost implements VideoRemoteService {
     );
   }
   final FavoriteSentenceRepository Function() _favorites;
+
+  /// The "Pause on lookup" setting (shared with the video page and the
+  /// reader), read when a phone lookup begins.
+  final bool Function() _pauseOnLookup;
   final Stream<void> Function()? _favoriteChanges;
   StreamSubscription<void>? _favoriteSubscription;
   final VideoRemoteLibrary? _library;
@@ -460,7 +510,20 @@ final class VideoRemoteHost implements VideoRemoteService {
   Map<String, Object?> _lastState = <String, Object?>{};
   DateTime? _lastPublish;
   _RemoteLookup? _lookup;
-  final Map<String, _RemoteMineTask> _tasks = <String, _RemoteMineTask>{};
+
+  /// 查词上下文 id 的发号口（手机按 contextId 继续 / 结束这次查词）：带本进程纪元，
+  /// 重启后手机手里的旧 contextId 撞不上新进程里同号的查词。只留最近一条，查词本身的
+  /// 存亡仍由 [_lookup] 管：`lookupBegin` 在发号之后还要 await 一轮所有权 / 租约 /
+  /// 会话复核，复核过了才把它设成 [_lookup]；收进这张表就会让这条还没确认的查词在
+  /// 那几个 await 里被别的请求（停止、超时、换行）当成当前查词处理掉，所以表只发号。
+  final ProcessLocalTable<_RemoteLookup> _lookupIds =
+      ProcessLocalTable<_RemoteLookup>('lookup', capacity: 1);
+
+  /// 已受理的制卡任务。任务 id 发给手机、手机按它轮询 `mineStatus`：id 必须带本进程
+  /// 纪元（[ProcessLocalTable]），app 重启后手机手里的旧 id 查不到（404），不会撞上
+  /// 新进程里恰好同号的另一张卡。最多留 128 条，满了淘汰最早受理的。
+  final ProcessLocalTable<_RemoteMineTask> _tasks =
+      ProcessLocalTable<_RemoteMineTask>('mine', capacity: 128);
   Future<void> _mutationTail = Future<void>.value();
 
   /// Players still open, oldest first; the last one is [_binding]. A page
@@ -714,7 +777,8 @@ final class VideoRemoteHost implements VideoRemoteService {
       return _episodeCover(body);
     }
     if (operation == 'mineStatus') {
-      _RemoteMineTask? task = _tasks[body['taskId']];
+      final Object? taskId = body['taskId'];
+      _RemoteMineTask? task = taskId is String ? _tasks[taskId] : null;
       if (task == null && body['requestId'] is String) {
         for (final _RemoteMineTask candidate in _tasks.values) {
           if (candidate.peerId == peerId &&
@@ -811,7 +875,9 @@ final class VideoRemoteHost implements VideoRemoteService {
           lookup.peerId == peerId &&
           body['contextId'] == lookup.id) {
         _lookup = null;
-        await _resume(lookup);
+        // `resume: false`: the phone closed the dialog after mining with "close,
+        // keep paused" (its dropLookupPauseMark), so the hold ends unresumed.
+        await _resume(lookup, allowResume: body['resume'] != false);
       }
       return <String, Object?>{'ok': true};
     }
@@ -907,18 +973,15 @@ final class VideoRemoteHost implements VideoRemoteService {
       )) {
         throw const VideoRemoteException(429, 'mining_busy');
       }
-      if (_tasks.length >= 128) {
-        _tasks.remove(_tasks.keys.first);
-      }
       // The original peer/request can query this task after the draft closes.
-      final String id = 'mine_${++_serial}';
-      final _RemoteMineTask task = _RemoteMineTask(
-        id,
-        peerId,
-        body['requestId'] as String,
-        fingerprint,
+      final _RemoteMineTask task = _tasks.add(
+        (ProcessLocalId id) => _RemoteMineTask(
+          id.value,
+          peerId,
+          body['requestId'] as String,
+          fingerprint,
+        ),
       );
-      _tasks[id] = task;
       final VideoRemotePlaybackBinding binding = lookup.binding;
       // Frozen now: later context edits must not change an accepted card.
       final VideoRemoteMineSelection selection = _selection(lookup);
@@ -1111,7 +1174,16 @@ final class VideoRemoteHost implements VideoRemoteService {
         _lookup = null;
         if (body['replaceContextId'] == previous.id &&
             previous.peerId == peerId) {
-          if (await _reclaimPause(previous)) handedOver = previous;
+          if (await _reclaimPause(previous)) {
+            handedOver = previous;
+          } else {
+            // Someone at the desktop took over: the old lookup's hold ends
+            // without a resume, and the new lookup starts from what is there.
+            binding.lookupHolds.release(
+              PlaybackHoldReason.remoteLookup,
+              resume: false,
+            );
+          }
         } else {
           await _resume(previous);
         }
@@ -1120,24 +1192,38 @@ final class VideoRemoteHost implements VideoRemoteService {
         _requireSession(body);
       }
       final Map<String, Object?> before = binding.state();
-      final bool wasPlaying = before['playing'] == true;
-      final int beforeControl = _controlRevision(before);
-      if (wasPlaying) {
-        await binding.command('pause', <String, dynamic>{});
+      // The lookup holds playback in the player's hold set (pausing it when it
+      // is playing and "Pause on lookup" is on; with it off only a passive
+      // hold, BUG-5934). A handed-over lookup already holds it.
+      final bool pause = handedOver?.holdsPlayback ?? _pauseOnLookup();
+      if (handedOver == null &&
+          binding.lookupHolds.acquire(
+            PlaybackHoldReason.remoteLookup,
+            pause: pause,
+          )) {
+        await binding.lookupHoldsSettled();
+        // The lookup's own pause moves the revision by exactly one. Anything
+        // more happened at the desktop while the pause was in flight: the
+        // pause is that person's now, and the lookup will not resume it.
+        if (_controlRevision(binding.state()) != _controlRevision(before) + 1) {
+          binding.lookupHolds.surrender();
+        }
       }
       final int control = _controlRevision(binding.state());
-      final _RemoteLookup lookup = _RemoteLookup(
-        'lookup_${++_serial}',
-        peerId,
-        body['sessionId'] as String,
-        body['subtitleVersion'] as int,
-        binding,
-        cue,
-        handedOver?.resume ?? (wasPlaying && control == beforeControl + 1),
-        control,
-        handedOver != null
-            ? handedOver.pausedAtMs
-            : (before['positionMs'] as num?)?.toInt(),
+      final _RemoteLookup lookup = _lookupIds.add(
+        (ProcessLocalId id) => _RemoteLookup(
+          id.value,
+          peerId,
+          body['sessionId'] as String,
+          body['subtitleVersion'] as int,
+          binding,
+          cue,
+          control,
+          handedOver != null
+              ? handedOver.pausedAtMs
+              : (before['positionMs'] as num?)?.toInt(),
+          holdsPlayback: pause,
+        ),
       );
       try {
         await _core.assertOwner(peerId);
@@ -1177,6 +1263,9 @@ final class VideoRemoteHost implements VideoRemoteService {
           .toList();
       if (body['favorited'] == true && matches.isEmpty) {
         final ({String bookUid, int ms}) anchor = binding.anchorOf(cue.startMs);
+        final SubtitleTrackTexts? tracks = binding.favoriteSubtitleTracks?.call(
+          cue,
+        );
         await repo.add(
           FavoriteSentence(
             text: cue.text,
@@ -1188,10 +1277,12 @@ final class VideoRemoteHost implements VideoRemoteService {
             normCharLength: cue.endMs - cue.startMs,
             source: kFavoriteSentenceSourceVideo,
             // Same statistics-day key as every other favorite write
-            // (`statTodayKey()`), honouring the configurable day reset.
-            dateKey: FushiDatabase.statDateKeyOf(_now()),
+            // (the active profile's `StatCalendar`), honouring its day reset.
+            dateKey: (await repo.resolveStatCalendar()).dateKeyOf(_now()),
             originSourceId: binding.originSourceId?.call(),
             originLocator: binding.originLocator?.call(anchor.bookUid),
+            primarySubtitle: tracks?.primary,
+            secondarySubtitle: tracks?.secondary,
           ),
         );
       } else if (body['favorited'] == false) {
@@ -1359,6 +1450,7 @@ final class VideoRemoteHost implements VideoRemoteService {
         final Future<bool> Function(VideoRemoteCue, int, int)? preview =
             lookup.binding.previewAudio;
         try {
+          await _borrowPlayback(lookup);
           played =
               preview != null &&
               selection.endMs > selection.startMs &&
@@ -1370,6 +1462,7 @@ final class VideoRemoteHost implements VideoRemoteService {
         lookup.previewed = true;
         final Future<void> Function()? stop = lookup.binding.stopAudio;
         try {
+          await _borrowPlayback(lookup);
           if (stop != null) {
             await stop();
           } else {
@@ -1553,15 +1646,27 @@ final class VideoRemoteHost implements VideoRemoteService {
     await _resume(lookup);
   }
 
-  /// Ends [lookup]: resumes the playback it paused, but only while that pause
-  /// is still its own ([_reclaimPause]).
-  Future<void> _resume(_RemoteLookup lookup) async {
-    if (!await _reclaimPause(lookup) || !lookup.resume) return;
+  /// Ends [lookup]: lets go of the playback it held. Whether playback then
+  /// resumes is the hold set's call (it paused a playing player, and no other
+  /// source still holds it); here only the lookup's own veto applies: someone
+  /// at the desktop took over since ([_reclaimPause]), or playback is running
+  /// again for a reason that is not the lookup's audition. [allowResume] false
+  /// is the phone's own veto (mined, "close, keep paused"): the hold is let go
+  /// either way, playback just stays paused.
+  Future<void> _resume(_RemoteLookup lookup, {bool allowResume = true}) async {
+    final bool owned = await _reclaimPause(lookup);
     final VideoRemotePlaybackBinding binding = lookup.binding;
     // An audition was stopped and rewound by [_reclaimPause]; otherwise the
     // desktop must still be paused exactly as the lookup left it.
-    if (lookup.previewed || binding.state()['playing'] == false) {
-      await binding.command('play', <String, dynamic>{});
+    final bool resume =
+        allowResume &&
+        owned &&
+        (lookup.previewed || binding.state()['playing'] == false);
+    if (binding.lookupHolds.release(
+      PlaybackHoldReason.remoteLookup,
+      resume: resume,
+    )) {
+      await binding.lookupHoldsSettled();
       _publish();
     }
   }
@@ -1609,6 +1714,26 @@ final class VideoRemoteHost implements VideoRemoteService {
   /// point is someone at the desktop.
   void _adoptAudition(_RemoteLookup lookup) {
     lookup.controlRevision = _controlRevision(lookup.binding.state());
+  }
+
+  /// An audition borrows the desktop player (it seeks, plays and stops it). A
+  /// lookup begun with "Pause on lookup" off left the video playing under a
+  /// passive hold; before its first audition it takes the hold for real:
+  /// pauses a playing video (owing the resume) and records the playhead there,
+  /// so closing puts the video back and plays on exactly as with the setting
+  /// on ([_reclaimPause], [_resume]). The caller's [_adoptAudition] moves the
+  /// baseline past this pause.
+  Future<void> _borrowPlayback(_RemoteLookup lookup) async {
+    if (lookup.holdsPlayback) return;
+    lookup.holdsPlayback = true;
+    final VideoRemotePlaybackBinding binding = lookup.binding;
+    lookup.pausedAtMs = (binding.state()['positionMs'] as num?)?.toInt();
+    if (binding.lookupHolds.acquire(
+      PlaybackHoldReason.remoteLookup,
+      pause: true,
+    )) {
+      await binding.lookupHoldsSettled();
+    }
   }
 
   Future<void> dispose() async {
@@ -1676,6 +1801,25 @@ String _fingerprint(String operation, Map<String, dynamic> body) => sha256
     .convert(utf8.encode(jsonEncode(<Object?>[operation, _canonical(body)])))
     .toString();
 
+/// The hold set of a player that has no other pause source: pause / resume go
+/// out as the binding's own commands.
+final class _StandaloneLookupHolds {
+  _StandaloneLookupHolds(VideoRemotePlaybackBinding binding) {
+    holds = PlaybackHoldSet(
+      CallbackPlaybackHoldTarget(
+        isPlaying: () => binding.state()['playing'] == true,
+        pause: () => settled = binding.command('pause', <String, dynamic>{}),
+        resume: () => settled = binding.command('play', <String, dynamic>{}),
+      ),
+    );
+  }
+
+  late final PlaybackHoldSet holds;
+
+  /// The command the set last issued.
+  Future<void> settled = Future<void>.value();
+}
+
 final class _RemoteLookup {
   _RemoteLookup(
     this.id,
@@ -1684,15 +1828,14 @@ final class _RemoteLookup {
     this.subtitleVersion,
     this.binding,
     this.cue,
-    this.resume,
     this.controlRevision,
-    this.pausedAtMs,
-  );
+    this.pausedAtMs, {
+    required this.holdsPlayback,
+  });
   final String id, peerId, sessionId;
   final int subtitleVersion;
   final VideoRemotePlaybackBinding binding;
   final VideoRemoteCue cue;
-  final bool resume;
 
   /// The desktop's `controlRevision` as this lookup last left it: right after
   /// its own pause, then after each audition action
@@ -1702,8 +1845,17 @@ final class _RemoteLookup {
   int controlRevision;
 
   /// Desktop playhead before the lookup chain paused it (null if the binding
-  /// reports none). A handed-over lookup keeps its predecessor's value.
-  final int? pausedAtMs;
+  /// reports none). A handed-over lookup keeps its predecessor's value. A
+  /// lookup that began without pausing ("Pause on lookup" off) moves it to the
+  /// playhead where its first audition takes the player
+  /// ([VideoRemoteHost._borrowPlayback]).
+  int? pausedAtMs;
+
+  /// The lookup chain holds playback for real (it pauses, and owes the resume)
+  /// rather than only passively: from `lookupBegin` with "Pause on lookup" on,
+  /// otherwise from the first audition. A handed-over lookup keeps its
+  /// predecessor's value.
+  bool holdsPlayback;
 
   /// Set once the phone auditions audio (`previewAudio` / `stopAudio`). Those
   /// seeks and plays move the playhead, so closing puts back the pre-lookup

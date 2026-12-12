@@ -25,6 +25,9 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../../../helpers/test_platform_services.dart';
+import '../../../helpers/pump_real_until.dart';
+
+import '../../../helpers/video_progress_seed.dart';
 
 /// 视频源扩展的浏览 → 作品页 → 起播链路（播放页本体被 openPlayer 桩替换：widget
 /// 测试里起不了 libmpv）。
@@ -37,6 +40,7 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('fushi-anime-detail-');
     database = FushiDatabase.forTesting(NativeDatabase.memory());
+    await database.prefsCore.load();
     runtime = _AnimeRuntime();
     await database.upsertMangaExtension(
       MangaExtensionsCompanion.insert(
@@ -105,12 +109,7 @@ void main() {
     int maxRounds = 100,
   }) async {
     await settle(tester);
-    for (int i = 0; i < maxRounds && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
+    await pumpRealUntil(tester, done, what: 'done()');
   }
 
   testWidgets('browse grid of an anime manager opens the anime detail page', (
@@ -351,9 +350,11 @@ void main() {
       Map<String, int> atByEpisodeUrl,
     ) => tester.runAsync(() async {
       for (final MapEntry<String, int> entry in atByEpisodeUrl.entries) {
-        await prefs.setPref(
-          videoRemotePositionEpisodeAtPrefKey(episodeId(entry.key), 0),
-          entry.value,
+        await seedVideoProgress(
+          database,
+          episodeId(entry.key),
+          positionMs: 60000,
+          playedAt: entry.value,
         );
       }
     });
@@ -457,7 +458,10 @@ void main() {
       ))!;
       expect(rows.length, 2);
       expect(
-        rows.every((VideoBookRow r) => isAnimeSourceVideoPath(r.videoPath)),
+        rows.every(
+          (VideoBookRow r) =>
+              isAnimeSourceVideoPath(rootRegistry.resolveNullable(r.videoPath)),
+        ),
         isTrue,
       );
       expect(addButton(), findsNothing);
@@ -485,9 +489,11 @@ void main() {
         VideoBooksCompanion.insert(
           bookUid: episodeId(url),
           title: 'Episode',
-          videoPath: downloaded
-              ? '${root.path}${Platform.pathSeparator}ep.mp4'
-              : 'anime-source://fixture/42/Fixture Show - E0',
+          videoPath: rootRegistry.toStored(
+            downloaded
+                ? '${root.path}${Platform.pathSeparator}ep.mp4'
+                : 'anime-source://fixture/42/Fixture Show - E0',
+          ),
         ),
       ),
     );
@@ -497,7 +503,7 @@ void main() {
           for (final VideoBookRow row in (await tester.runAsync(
             database.allVideoBooks,
           ))!)
-            row.bookUid: row.videoPath,
+            row.bookUid: rootRegistry.localPathOrEmpty(row.videoPath),
         };
 
     testWidgets('a work with some episodes in the library and a new one '

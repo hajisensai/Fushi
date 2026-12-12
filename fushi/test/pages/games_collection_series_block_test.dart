@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/adaptive/shell_style.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:path/path.dart' as p;
 
 import '../helpers/shell_layout.dart';
 import '../helpers/test_platform_services.dart';
@@ -151,15 +152,21 @@ void main() {
         dir.deleteSync(recursive: true);
       } catch (_) {}
     });
-    final File backdrop = File('${dir.path}/b.png')..writeAsBytesSync(<int>[0]);
-    await db.replaceItemImagesOfKind(
+    final File backdrop = File(p.join(dir.path, 'b.png'))
+      ..writeAsBytesSync(<int>[0]);
+    await db.replaceItemImageSlot(
       mediaType: MediaKind.game,
       entryKey: 'g1',
       kind: MediaImageKind.backdrop,
-      images: <({String path, String? sourceUrl})>[
-        (path: '${dir.path}/gone.png', sourceUrl: null),
-        (path: backdrop.path, sourceUrl: null),
+      images: <({StoredPath path, String? sourceUrl})>[
+        (
+          path: rootRegistry.toStored(p.join(dir.path, 'gone.png')),
+          sourceUrl: null,
+        ),
+        (path: rootRegistry.toStored(backdrop.path), sourceUrl: null),
       ],
+      userChosen: false,
+      yieldToUserChosen: false,
     );
     final GameItemScrapeArt art = (await tester.runAsync(
       () => GameItemScrapeArt.load(db),

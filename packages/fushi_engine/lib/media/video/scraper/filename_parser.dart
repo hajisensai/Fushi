@@ -6,7 +6,7 @@
 ///
 /// 规则引擎本体在 Rust（`native/fushi_compute/src/parse/media_name.rs`，原 Dart 实现的
 /// 逐条照搬，删 Dart 前用旧实现冻结了输入 → 输出向量）；本类只是批量 FFI 适配，
-/// 原生库是硬依赖（缺失时抛 `FushiComputeUnavailableError`）。批量调用一次 FFI 解析一组
+/// 原生库是硬依赖（缺失时抛 `NativeLibraryUnavailableError`）。批量调用一次 FFI 解析一组
 /// 名字，逐个解析大量文件名时优先用 [parseAll]。
 ///
 /// G10 第二步起这是**仓内唯一**的视频文件名规则引擎：导入/分组/种子侧的

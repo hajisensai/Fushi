@@ -1139,9 +1139,17 @@ int srsCssParseColor(String raw, {required int current}) {
         .split(RegExp(r'\s+'))
         .where((String s) => s.isNotEmpty)
         .toList();
-    if (parts.length < 3 || parts.length > 4) {
-      srsHtmlUnsupported('css: color "$raw"');
-    }
+    // 三或四个分量：按模式取，不按下标。
+    final (String c0, String c1, String c2, String? c3) = switch (parts) {
+      [final String a, final String b, final String c] => (a, b, c, null),
+      [final String a, final String b, final String c, final String d] => (
+        a,
+        b,
+        c,
+        d,
+      ),
+      _ => srsHtmlUnsupported('css: color "$raw"'),
+    };
     double num(String s, double scale) {
       final bool pct = s.endsWith('%');
       final double? n = double.tryParse(
@@ -1151,19 +1159,17 @@ int srsCssParseColor(String raw, {required int current}) {
       return pct ? n * scale / 100 : n;
     }
 
-    final double alpha = parts.length == 4
-        ? num(parts[3], 1).clamp(0, 1).toDouble()
-        : 1;
+    final double alpha = c3 == null ? 1 : num(c3, 1).clamp(0, 1).toDouble();
     int r, g, b;
     if (fn.group(1)!.startsWith('rgb')) {
-      r = num(parts[0], 255).round().clamp(0, 255);
-      g = num(parts[1], 255).round().clamp(0, 255);
-      b = num(parts[2], 255).round().clamp(0, 255);
+      r = num(c0, 255).round().clamp(0, 255);
+      g = num(c1, 255).round().clamp(0, 255);
+      b = num(c2, 255).round().clamp(0, 255);
     } else {
       final ({int r, int g, int b}) c = srsHslToRgb(
-        num(parts[0], 360) % 360,
-        (num(parts[1], 1) * (parts[1].endsWith('%') ? 1 : 0.01)).clamp(0, 1),
-        (num(parts[2], 1) * (parts[2].endsWith('%') ? 1 : 0.01)).clamp(0, 1),
+        num(c0, 360) % 360,
+        (num(c1, 1) * (c1.endsWith('%') ? 1 : 0.01)).clamp(0, 1),
+        (num(c2, 1) * (c2.endsWith('%') ? 1 : 0.01)).clamp(0, 1),
       );
       r = c.r;
       g = c.g;

@@ -13,6 +13,11 @@ import '../srs/apkg/apkg_test_support.dart' show FakeFsrsEngine;
 import '../srs/support/srs_bulk_fixture.dart' show importBench;
 import '../srs/support/srs_test_storage.dart';
 
+StatCalendar _kCal = const StatCalendar(
+  dayResetHour: 0,
+  weekStartDay: DateTime.monday,
+);
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
@@ -50,7 +55,7 @@ void main() {
   });
 
   tearDown(() async {
-    FushiDatabase.statDayResetHour = 0;
+    _kCal = StatCalendar(dayResetHour: 0, weekStartDay: _kCal.weekStartDay);
     await db.close();
   });
 
@@ -61,7 +66,7 @@ void main() {
 
   /// 统计域自己的日界函数（写入端本地墙钟 → 统计日）：与被测 SQL 的整数除法分桶互为对照。
   String statKeyOfJst(int y, int m, int d, int h) =>
-      FushiDatabase.statDateKeyOf(DateTime(y, m, d, h));
+      _kCal.dateKeyOf(DateTime(y, m, d, h));
 
   test('总览含复习时长（原生 + 导入的 Anki revlog），undo 撤掉的不算', () async {
     // 1 条笔记 2 张卡、每卡 3 条 revlog，Anki time = 5000 ms。
@@ -76,7 +81,7 @@ void main() {
       db,
       activityLimit: 0,
       profileId: profileId,
-      reviewsFrom: srs.core,
+      reviewsFrom: StatReviewSource(srs: srs.core, calendar: _kCal),
     );
     expect(reviewMs(f), 2 * 3 * 5000 + 4000);
     // 日面 / 小时面各一份（与段同形），不并进同一列表。
@@ -121,7 +126,7 @@ void main() {
       db,
       activityLimit: 0,
       profileId: otherProfileId,
-      reviewsFrom: srs.core,
+      reviewsFrom: StatReviewSource(srs: srs.core, calendar: _kCal),
     );
     expect(reviews(other), isEmpty);
     // 对照：同一份 srs.db、本 profile 有复习。
@@ -129,7 +134,7 @@ void main() {
       db,
       activityLimit: 0,
       profileId: profileId,
-      reviewsFrom: srs.core,
+      reviewsFrom: StatReviewSource(srs: srs.core, calendar: _kCal),
     );
     expect(reviews(mine), isNotEmpty);
   });
@@ -142,12 +147,15 @@ void main() {
       durationMs: 4000,
     );
     Future<String> keyWith(int resetHour) async {
-      FushiDatabase.statDayResetHour = resetHour;
+      _kCal = StatCalendar(
+        dayResetHour: resetHour,
+        weekStartDay: _kCal.weekStartDay,
+      );
       final StatFacts f = await loadStatFacts(
         db,
         activityLimit: 0,
         profileId: profileId,
-        reviewsFrom: srs.core,
+        reviewsFrom: StatReviewSource(srs: srs.core, calendar: _kCal),
       );
       return reviews(
         f,
@@ -156,7 +164,7 @@ void main() {
 
     // JST 10:00：0 点重置仍是当天；23 点重置时 10:00 落在前一天 23:00 开始的统计日里。
     expect(await keyWith(0), '2026-10-14');
-    FushiDatabase.statDayResetHour = 0;
+    _kCal = StatCalendar(dayResetHour: 0, weekStartDay: _kCal.weekStartDay);
     expect(statKeyOfJst(2026, 10, 14, 10), '2026-10-14');
     expect(await keyWith(23), '2026-10-13');
     expect(statKeyOfJst(2026, 10, 14, 10), '2026-10-13');
@@ -168,13 +176,16 @@ void main() {
       durationMs: 1000,
     );
     Future<String> lateKey(int resetHour) async {
-      FushiDatabase.statDayResetHour = resetHour;
+      _kCal = StatCalendar(
+        dayResetHour: resetHour,
+        weekStartDay: _kCal.weekStartDay,
+      );
       return reviews(
         await loadStatFacts(
           db,
           activityLimit: 0,
           profileId: profileId,
-          reviewsFrom: srs.core,
+          reviewsFrom: StatReviewSource(srs: srs.core, calendar: _kCal),
         ),
       ).singleWhere((StatFact x) => x.lastActiveMs == late.occurredAt).dateKey;
     }

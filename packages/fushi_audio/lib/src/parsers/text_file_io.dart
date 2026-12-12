@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart' show LegacyTextDecoder;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// 文本字节流的 Unicode 家族编码。由 BOM 或（无 BOM 时）字节分布启发式判定。
 ///
@@ -249,7 +249,7 @@ String? _decodeLegacyTextSync(Uint8List bytes) =>
 /// 实现在 Rust 计算内核（`native/fushi_compute/src/document_charset.rs`：chardetng 认
 /// EUC-KR 与单字节编码，中日编码交给 `legacy_text.rs`，与曲库 ID3 乱码修复、漫画 zip
 /// 条目名同一套判据），五端与无头服务端同一份。原生库是硬依赖：缺库时抛
-/// `FushiComputeUnavailableError`，不静默降级。
+/// `NativeLibraryUnavailableError`，不静默降级。
 ///
 /// 判不出（返回 null）的情形：全 ASCII；基本是 UTF-8、只坏了少数几处；证据太少
 /// （不到 8 个高位字节）或没有编码能在容错口径内解开。开头的 UTF-8 BOM 不算正文。
@@ -257,7 +257,7 @@ Future<String?> decodeLegacyText(Uint8List bytes) {
   if (bytes.length <= kLegacyDecodeInlineMaxBytes) {
     return Future<String?>.value(_decodeLegacyTextSync(bytes));
   }
-  return Isolate.run(() => _decodeLegacyTextSync(bytes));
+  return runIsolateWithRoots(() => _decodeLegacyTextSync(bytes));
 }
 
 /// 解码文本字节，自动识别编码。**永远返回字符串，不会因编码问题抛异常**。

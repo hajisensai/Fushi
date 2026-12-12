@@ -6,7 +6,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:test/test.dart';
 
 /// 经真原生库跑声纹 + 对齐（合成样本，与 Rust 单测同一套生成规则）。
-/// 原生库是硬依赖：找不到库这里判红（FushiMusicUnavailableError），不 skip。
+/// 原生库是硬依赖：找不到库这里判红（NativeLibraryUnavailableError），不 skip。
 
 const int _sr = kAudioFingerprintSampleRate;
 

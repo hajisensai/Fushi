@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 
 // TODO-779 F：制卡时「单词远程音频下载失败」过去只 debugPrint 后静默落空
 // （卡片建好但 `[sound:]` 落空，用户盲猜「没音频不知为何」）。本测试锁定新契约：
@@ -173,7 +174,7 @@ class _ConfiguredAnkiConnectRepository extends AnkiConnectRepository {
 
 // ── AnkiDroid configured repo (loadSettings stub; channel mocked per-test) ────
 
-const MethodChannel _droidChannel = MethodChannel('app.fushi.reader/anki');
+const MethodChannel _droidChannel = FushiChannels.anki;
 
 class _ConfiguredAnkiRepository extends AnkiRepository {
   _ConfiguredAnkiRepository(this.settings);

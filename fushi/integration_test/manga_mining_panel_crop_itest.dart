@@ -148,7 +148,7 @@ void main() {
             bookKey: bookKey,
             title: 'Panel crop $mode',
             epubPath: MangaStorage.kMangaJsonFileName,
-            extractDir: bookDir,
+            extractDir: rootRegistry.toStored(bookDir),
             chapterCount: 1,
             chaptersJson: '[]',
             importedAt: DateTime.now().millisecondsSinceEpoch,

@@ -12,6 +12,7 @@
 //   - 附件：把文件拖到卡片上、在留言框里粘贴截图、或点「上传附件」选文件，逐个 POST /dev/d/:id/files（multipart），
 //     传完换卡；
 //   - 附件分享：附件旁「分享 / 撤销分享」走 fetch 只换这张卡，分享成功把公开链接写进剪贴板；「复制链接」再复制一次；
+//   - 等待中：「等：<子事项>」「阻塞着 <父项>」徽章里的链接（data-goto）切到那张卡所在的栏并定位，不跳页；
 //   - 键盘：J/K 移动，1…6 做 / 方案，X 不做，L 以后，N 永远不做，E 没看懂，D 要设计图，Y 你定，C 写留言，U 撤销，
 //     Ctrl+Enter 只发留言，Esc 离开输入框。
 
@@ -121,6 +122,19 @@ export const DECISIONS_CLIENT_JS = String.raw`(function () {
     e.preventDefault();
     setStage(a.getAttribute('data-stage'), true);
     window.scrollTo({ top: 0 });
+  });
+
+  // ---- 卡片之间的跳转（等待 / 阻塞徽章） ----
+  list.addEventListener('click', function (e) {
+    var a = e.target.closest('a[data-goto]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    var target = document.getElementById('d-' + a.getAttribute('data-goto'));
+    if (!target) return;
+    e.preventDefault();
+    if (!inStage(target, stage)) setStage(target.getAttribute('data-stage'), true);
+    setCurrent(target, true);
+    target.classList.add('fresh');
+    setTimeout(function () { target.classList.remove('fresh'); }, 1300);
   });
 
   // ---- 当前卡（键盘焦点） ----

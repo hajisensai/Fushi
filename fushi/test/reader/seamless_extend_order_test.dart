@@ -5,10 +5,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/reader/reader_engine_config.dart';
-import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:test/test.dart';
 
 import '../helpers/node_runtime.dart';
+import '../helpers/reader_engine_sources.dart';
 
 /// novel-d6：网页小说书阅读中途 spine 末尾长出新章时，已装文档的无缝阅读序接上新章。
 ///
@@ -36,7 +36,7 @@ void main() {
       process.stdin.add(
         utf8.encode(
           jsonEncode(<String, String>{
-            'seamless': kSeamlessChaptersInstallJs,
+            'seamless': readerEngineModuleScript('part_seamless_chapters'),
             'extend': readerSeamlessExtendOrderInvocation(
               const <ReaderSeamlessChapterEntry>[
                 ReaderSeamlessChapterEntry(

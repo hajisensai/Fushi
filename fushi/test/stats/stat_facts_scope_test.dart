@@ -66,7 +66,7 @@ Future<void> _book(FushiDatabase db, String key, String title) => db
         bookKey: key,
         title: title,
         epubPath: '$key.epub',
-        extractDir: key,
+        extractDir: rootRegistry.toStored(key),
         chapterCount: 1,
         chaptersJson: '[]',
         importedAt: _seq++,

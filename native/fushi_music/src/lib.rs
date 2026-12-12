@@ -9,7 +9,7 @@
 //! - Rust 分配的输出缓冲区用 [ffm_free_bytes] 释放。
 //! - 返回 `i32` 状态码：0 = 成功，负数 = 失败（见 [status]）；panic 一律接住转成
 //!   [status::PANIC]，不越过 FFI 边界。
-//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `FushiMusicUnavailableError`。
+//! - **硬依赖、无 Dart 回退**：Dart 侧加载失败抛带原因的 `NativeLibraryUnavailableError`。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
@@ -43,58 +43,36 @@ pub mod wire;
 
 /// C ABI 版本。Dart 侧加载时比对，不一致抛带原因的加载异常。
 /// 批次二进制格式（[wire::BATCH_FORMAT_VERSION]）变化也必须升这里。
-pub const ABI_VERSION: i32 = 3;
-
-/// 各导出函数共用的返回码。
-pub mod status {
-    pub const OK: i32 = 0;
-    /// 必需的指针为空。
-    pub const NULL_ARGUMENT: i32 = -1;
-    /// 参数取值非法（路径不是 UTF-8、句柄已关闭）。
-    pub const INVALID_ARGUMENT: i32 = -2;
-    /// 输入数据无法解析（已知文件清单格式不对）。
-    pub const BAD_INPUT: i32 = -3;
-    /// 扫描根不存在或不是目录。
-    pub const NOT_FOUND: i32 = -5;
-    /// 写文件失败（只读 / 被占用 / 格式不支持写标签）。
-    pub const WRITE_FAILED: i32 = -6;
-    /// 设备读失败（光驱打不开 / 没有盘 / 不是音频 CD）。
-    pub const IO_FAILED: i32 = -7;
-    /// 本平台不支持（移动端读物理光驱）。
-    pub const UNSUPPORTED: i32 = -8;
-    /// Rust 侧 panic（已接住）。
-    pub const PANIC: i32 = -100;
-}
-
-pub(crate) fn guard(body: impl FnOnce() -> i32) -> i32 {
-    catch_unwind(AssertUnwindSafe(body)).unwrap_or(status::PANIC)
-}
-
-/// 把 Rust 分配的字节交给调用方：写 `out_ptr` / `out_len`，之后用 [ffm_free_bytes] 释放。
 ///
-/// # Safety
-/// `out_ptr` / `out_len` 必须非空且可写。
-pub(crate) unsafe fn hand_over_bytes(bytes: Vec<u8>, out_ptr: *mut *mut u8, out_len: *mut usize) {
-    let boxed = bytes.into_boxed_slice();
-    *out_len = boxed.len();
-    *out_ptr = Box::into_raw(boxed) as *mut u8;
-}
+/// 4：状态码并进全库同一套（fushi_ffi_core）：本库专属码挪进 `-200..=-299` 号段，设备读失败改用公共的
+/// `IO_ERROR`（-5）；歌词解析 / 内嵌读取失败不再把错误文字交进出参，原因改走 `ffm_last_error`。
+///
+/// 5：批次格式 4（播放列表记录带列表文件字节数）。
+pub const ABI_VERSION: i32 = 5;
 
-/// # Safety
-/// `ptr` 为空或指向至少 `len` 字节的可读内存。
-pub(crate) unsafe fn slice_arg<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
-    if ptr.is_null() {
-        if len == 0 {
-            return Some(&[]);
-        }
-        return None;
+/// 各导出函数共用的返回码：公共段全库同一套（fushi_ffi_core），本库专属码在 `-200..=-299` 号段
+/// （`fushi_ffi_core::ranges::MUSIC`）。设备读失败（光驱打不开 / 没有盘 / 不是音频 CD）= 公共的 `IO_ERROR`。
+pub mod status {
+    fushi_ffi_core::crate_status! {
+        range: MUSIC;
+        /// 扫描根不存在或不是目录。
+        NOT_FOUND = -200 => "not_found";
+        /// 写文件失败（只读 / 被占用 / 格式不支持写标签）。
+        WRITE_FAILED = -201 => "write_failed";
+        /// 本平台不支持（移动端读物理光驱）。
+        UNSUPPORTED = -202 => "unsupported";
     }
-    Some(std::slice::from_raw_parts(ptr, len))
 }
 
-#[no_mangle]
-pub extern "C" fn ffm_abi_version() -> i32 {
-    ABI_VERSION
+#[allow(unused_imports)]
+pub(crate) use fushi_ffi_core::{FfiError, guard, hand_over_bytes, slice_arg};
+
+fushi_ffi_core::ffi_exports! {
+    abi_version: ffm_abi_version = ABI_VERSION;
+    free_bytes: ffm_free_bytes;
+    free_string: ffm_free_string;
+    last_error: ffm_last_error;
+    kinds: status::kind_of;
 }
 
 /// 扫描解析修订号（[scan::PARSER_REVISION]）。调用方按来源记下上次全量解析时的值，变了就
@@ -102,14 +80,6 @@ pub extern "C" fn ffm_abi_version() -> i32 {
 #[no_mangle]
 pub extern "C" fn ffm_scan_parser_revision() -> i32 {
     scan::PARSER_REVISION
-}
-
-/// 释放本库分配并交给调用方的缓冲区（长度必须与交出时一致）。
-#[no_mangle]
-pub extern "C" fn ffm_free_bytes(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() {
-        unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len))) };
-    }
 }
 
 /// 打开一个扫描游标：`root` 是 UTF-8 绝对路径——目录（来源扫描）或单个音频文件（单文件
@@ -392,7 +362,7 @@ pub unsafe extern "C" fn ffm_tags_embedded_cover(
                 *out_len = 0;
                 status::OK
             }
-            Err(_) => status::BAD_INPUT,
+            Err(e) => FfiError::bad_input(format!("embedded cover of {path}: {e}")).report(),
         }
     })
 }
@@ -429,7 +399,7 @@ pub unsafe extern "C" fn ffm_tags_read_fields(
                 hand_over_bytes(tag_write::encode_kv(&pairs), out_ptr, out_len);
                 status::OK
             }
-            Err(_) => status::BAD_INPUT,
+            Err(e) => FfiError::bad_input(format!("read tags of {path}: {e:?}")).report(),
         }
     })
 }
@@ -460,9 +430,13 @@ pub unsafe extern "C" fn ffm_tags_write_fields(
         };
         match tag_write::write_fields(std::path::Path::new(path), &pairs) {
             Ok(()) => status::OK,
-            Err(tag_write::TagWriteError::BadInput(_)) => status::INVALID_ARGUMENT,
-            Err(tag_write::TagWriteError::Unreadable(_)) => status::BAD_INPUT,
-            Err(tag_write::TagWriteError::WriteFailed(_)) => status::WRITE_FAILED,
+            Err(tag_write::TagWriteError::BadInput(m)) => FfiError::invalid_argument(m).report(),
+            Err(tag_write::TagWriteError::Unreadable(m)) => {
+                FfiError::bad_input(format!("read tags of {path}: {m}")).report()
+            }
+            Err(tag_write::TagWriteError::WriteFailed(m)) => {
+                FfiError::new(status::WRITE_FAILED, format!("write tags of {path}: {m}")).report()
+            }
         }
     })
 }
@@ -503,7 +477,7 @@ pub unsafe extern "C" fn ffm_cd_info_from_raw(
 
 /// 音频 CD：读物理光驱（`device` = Windows 盘符 `E:` / Linux `/dev/srN` / macOS `/dev/rdiskN`）的
 /// TOC 与 CD-TEXT，一次返回盘信息（Disc ID 已算好）。打不开 / 没有盘 / 不是音频 CD 返回
-/// [status::IO_FAILED]，移动端返回 [status::UNSUPPORTED]。可能阻塞数百毫秒（光驱转起来），
+/// [status::IO_ERROR]，移动端返回 [status::UNSUPPORTED]。可能阻塞数百毫秒（光驱转起来），
 /// 调用方放后台 isolate。
 ///
 /// # Safety
@@ -526,7 +500,9 @@ pub unsafe extern "C" fn ffm_cd_read(
         let (toc, text) = match cd::device::read(device) {
             Ok(raw) => raw,
             Err(cd::DeviceError::Unsupported) => return status::UNSUPPORTED,
-            Err(cd::DeviceError::Io(_)) => return status::IO_FAILED,
+            Err(cd::DeviceError::Io(m)) => {
+                return FfiError::io(&format!("read {device}"), m).report();
+            }
         };
         match cd::info_from_raw(&toc, &text) {
             Some(info) => {
@@ -534,7 +510,7 @@ pub unsafe extern "C" fn ffm_cd_read(
                 status::OK
             }
             // 读到了 TOC 但不像音频盘（全是数据轨 / 地址不单调）。
-            None => status::IO_FAILED,
+            None => FfiError::io(&format!("read {device}"), "not an audio CD").report(),
         }
     })
 }

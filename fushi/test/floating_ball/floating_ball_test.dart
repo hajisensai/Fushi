@@ -15,6 +15,9 @@ import 'package:fushi/src/ocr/system_ocr_channel.dart';
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:analyzer/dart/ast/ast.dart' show AstNode;
+
+import '../helpers/dart_decl_ast.dart';
 
 ReaderHeaderAction _action(String label, {IconData icon = Icons.add}) =>
     ReaderHeaderAction(icon: icon, label: label, onPressed: () {});
@@ -385,21 +388,18 @@ void main() {
 
     test('漫画球的上一页 / 下一页图标跟文字走，不按右→左翻页镜像（BUG-3365）', () {
       final String page = File(
-        'lib/src/media/manga/reader/manga_fushi_page.dart',
+        'lib/src/media/manga/reader/page/manga_floating_ball_scene.dart',
       ).readAsStringSync();
-      final int start = page.indexOf('Widget _buildMangaFloatingBallScene()');
-      expect(start, isNonNegative);
-      final String body = page.substring(
-        start,
-        page.indexOf("'ocr_boxes': ReaderHeaderAction(", start),
-      );
-      String iconOf(String key) {
-        final int at = body.indexOf("ValueKey<String>('$key')");
-        expect(at, isNonNegative, reason: key);
-        return RegExp(
-          r'icon:\s*([^,]+),',
-        ).firstMatch(body.substring(at))!.group(1)!.trim();
-      }
+      // 按语法树找带 `key: const ValueKey<String>('<key>')` 的那条调用，取它的 `icon:`。
+      final DartSource source = DartSource(page);
+      final AstNode scene = source.body('build');
+      String iconOf(String key) => source
+          .namedArgumentsOfCallWith(
+            scene,
+            'key',
+            "const ValueKey<String>('$key')",
+          )['icon']!
+          .toSource();
 
       expect(iconOf('manga_floating_ball_previous'), 'Icons.chevron_left');
       expect(iconOf('manga_floating_ball_next'), 'Icons.chevron_right');

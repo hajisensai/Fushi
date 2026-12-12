@@ -14,8 +14,8 @@
 /// - 字表：`vocab.json` 的 `characters` 补空串到 [kCharspotClassCount]，再接 12 个
 ///   `!?` 组合字（[kCharspotCombos]），一个 id 是 0~3 个字符。
 ///
-/// 两种后端都要接：app 的插件后端把整数输出读成 float32（`onnx_inference_ort.dart`
-/// 的契约），服务端 FFI 后端按 int64 原样给——[_tensorInts] 两种都认。
+/// 两种后端都要接：app 移动端的插件后端把整数输出读成 float32（`onnx_inference_ort.dart`
+/// 的契约），桌面 / 服务端 FFI 后端按 int64 原样给——[_tensorInts] 两种都认。
 ///
 /// 缩放：上游训练用 PIL bicubic，原生图像内核没有 bicubic（只有 nearest / linear /
 /// average）。缩小用 average（区域平均，最接近 PIL 缩小时按比例放宽的抗锯齿核），

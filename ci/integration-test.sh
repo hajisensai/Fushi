@@ -54,7 +54,7 @@ done
 # ── Emulator-only selection. A physical device serial does not match
 # emulator-<port>, so this guard guarantees we never touch a real device. ──
 emulator_serial() {
-  $ADB devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/ {print $1; exit}'
+  $ADB devices 2>/dev/null | awk '/^emulator-[0-9]+[[:space:]]+device$/ && !n++ {print $1}'
 }
 
 DEVICE="$(emulator_serial)"
@@ -70,7 +70,7 @@ if [ -z "$DEVICE" ]; then
     if grep -qx "fushi_gpu_test" <<< "$_avds"; then
       AVD="fushi_gpu_test"
     else
-      AVD="$(printf '%s\n' "$_avds" | grep -v '^[[:space:]]*$' | head -1)"
+      AVD="$(printf '%s\n' "$_avds" | grep -v '^[[:space:]]*$' | sed -n 1p)"
     fi
     if [ -z "$AVD" ]; then
       echo ">>> FAIL: no AVD available — 'emulator -list-avds' is empty and" >&2
@@ -241,9 +241,9 @@ DICT_OK=false
 if [ -z "$DICT_ZIP" ] || [ ! -f "$DICT_ZIP" ]; then
   DICT_ZIP="$(find "$DICT_DIR" -maxdepth 1 \
       \( -name '*明鏡*.zip' -o -name '*明镜*.zip' -o -name '*国語*.zip' \
-         -o -name '*国语*.zip' \) 2>/dev/null | head -1)"
+         -o -name '*国语*.zip' \) 2>/dev/null | sed -n 1p)"
   [ -z "$DICT_ZIP" ] && \
-    DICT_ZIP="$(find "$DICT_DIR" -maxdepth 1 -name '*.zip' 2>/dev/null | head -1)"
+    DICT_ZIP="$(find "$DICT_DIR" -maxdepth 1 -name '*.zip' 2>/dev/null | sed -n 1p)"
 fi
 if [ -n "$DICT_ZIP" ] && [ -f "$DICT_ZIP" ]; then
   # Push to shared /sdcard/Download (NOT the app external-files dir): ordinary
@@ -297,7 +297,7 @@ run_target() {
   else
     echo ">>> FAIL $t  (see $log)"
     FAIL+=("$t")
-    grep -iE "fail\(|Expected:|Exception|Error:|No books|Dictionary fixture|AnkiFetch" "$log" | head -3
+    grep -iE "fail\(|Expected:|Exception|Error:|No books|Dictionary fixture|AnkiFetch" "$log" | sed -n '1,3p'
   fi
 }
 

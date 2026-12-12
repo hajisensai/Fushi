@@ -106,7 +106,7 @@ void main() {
 
   test('漫画朗读会话按 isRunning 申请 / 释放，页面销毁时释放', () {
     final String src = File(
-      'lib/src/media/manga/reader/manga_fushi/read_aloud.part.dart',
+      'lib/src/media/manga/reader/page/manga_read_aloud_support.dart',
     ).readAsStringSync();
     expect(
       src,

@@ -1,9 +1,12 @@
+// tests-for-changes: fushi/lib/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 /// 反馈 3aFpRYC6a1 / jYEPxVSrts / iH6RY1kqQn：关了「制卡提示」开关仍在弹。
@@ -192,12 +195,8 @@ void main() {
       final RegExp osdShow = RegExp(r'(?<![\w])_showOsd\s*\(');
       final List<String> offenders = <String>[];
       int scannedToastCalls = 0;
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true)) {
-        if (f is! File || !f.path.endsWith('.dart')) continue;
-        if (f.path.endsWith('.g.dart')) continue;
-        final String masked = maskCommentsAndStrings(f.readAsStringSync());
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        final String masked = f.maskedCode;
         final (int, int)? exempt = showMineOsdBody(masked);
         for (final (RegExp, String) callee in <(RegExp, String)>[
           (toastShow, 'FushiToast.show'),

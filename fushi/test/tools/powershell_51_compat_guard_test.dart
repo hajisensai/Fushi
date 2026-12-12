@@ -1,3 +1,4 @@
+// tests-for-changes: .github/workflows/**
 // 守卫：被真正的 Windows PowerShell 5.1 执行的 .ps1 不得使用 PowerShell 7 /
 // .NET Core 专属 API。
 //

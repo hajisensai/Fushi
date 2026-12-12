@@ -269,7 +269,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         final _Lookup lookup = _Lookup();
-        expect(FushiDicts.isInitialized, isFalse);
+        expect(FushiDicts.snapshot.isLoaded, isFalse);
         final GameStreamLookupController controller =
             GameStreamLookupController(
               lookupClient: lookup,

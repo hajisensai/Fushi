@@ -1,5 +1,5 @@
 // A test run that stops making progress while a suite is loading is cut off
-// after minutes, not after the half hour the lease's CPU-idle limit takes,
+// after minutes, not after the half hour heavy.dart's CPU-idle limit takes,
 // and the suites it had not finished are run once more.
 //
 // "No progress" is two things at once: the runner reports no event, and the
@@ -23,7 +23,7 @@ import 'flutter_test_failure_filter.dart';
 import 'pre_push_selection.dart' show descendantPids;
 
 /// No reporter event and no CPU work for this long while a suite is
-/// loading: the load is stuck. (The lease's own limit for a tree that uses no
+/// loading: the load is stuck. (heavy.dart's own limit for a tree that uses no
 /// CPU is 30 minutes, whatever it is doing.)
 const Duration kSuiteLoadStallLimit = Duration(minutes: 6);
 
@@ -209,7 +209,7 @@ String loadStallMessage(
 /// calls [onStall] once, with the suites, when its load has stalled.
 ///
 /// [cpuTime] reads the CPU time the run's process tree has used so far (its
-/// Job Object: heavy_lease.dart HeavyJob / HeavyStepJob). Where there is
+/// Job Object: heavy_job.dart HeavyJob / HeavyStepJob). Where there is
 /// none (null: no job on this host, CI) nothing is judged -- silence alone
 /// does not tell a hung load from a slow one.
 class SuiteLoadGuard {

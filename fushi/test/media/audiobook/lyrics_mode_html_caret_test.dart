@@ -14,6 +14,7 @@ void main() {
     ..audioFileIndex = 0;
 
   String html() => LyricsModeHtml.generate(
+    documentId: 1,
     cues: <AudioCue>[cue(0, 'ねこ'), cue(1, 'いぬ'), cue(2, 'とり')],
     currentIndex: 1,
     backgroundColor: 'rgba(0,0,0,1.00)',
@@ -34,10 +35,11 @@ void main() {
   test('notifies Dart only after the lyrics DOM API is initialized', () {
     final String source = html();
     final int sentinel = source.indexOf('window.__lyricsSetCue');
-    final int ready = source.indexOf("callHandler('onLyricsReady'");
+    final int ready = source.indexOf("fushiBridge.emit('onLyricsReady'");
     expect(sentinel, greaterThanOrEqualTo(0));
     expect(ready, greaterThan(sentinel));
-    expect(source, contains("typeof bridge.callHandler !== 'function'"));
+    // 宿主通道没到位（fushiBridge.available() 为假）就先不报，等事件兜底再试。
+    expect(source, contains('if (!window.fushiBridge.available()) return;'));
   });
 
   // BUG-1809 根因纪律：就绪信号必须走「插件在 AT_DOCUMENT_START 注入的 bridge
@@ -56,9 +58,9 @@ void main() {
       );
     });
 
-    test('no requestAnimationFrame wrapper around the ready callHandler', () {
+    test('no requestAnimationFrame wrapper around the ready emit', () {
       final String source = html();
-      final int ready = source.indexOf("callHandler('onLyricsReady'");
+      final int ready = source.indexOf("fushiBridge.emit('onLyricsReady'");
       expect(ready, greaterThanOrEqualTo(0));
       // 取 ready 调用前 200 字符的窗口：rAF 包装只可能出现在这里。
       final String before = source.substring(
@@ -72,7 +74,7 @@ void main() {
       'platform-ready event is only a fallback behind a synchronous call',
       () {
         final String source = html();
-        final int ready = source.indexOf("callHandler('onLyricsReady'");
+        final int ready = source.indexOf("fushiBridge.emit('onLyricsReady'");
         final int listener = source.indexOf(
           "addEventListener('flutterInAppWebViewPlatformReady'",
         );

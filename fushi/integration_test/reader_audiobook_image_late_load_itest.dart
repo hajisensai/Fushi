@@ -20,7 +20,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudioTextNormalizer,
         AudiobookRepository,
         SubtitleRematchCodec;
-import 'package:fushi_core/fushi_core.dart' show EpubBookRow, FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show EpubBookRow, FushiDatabase, rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
 import 'helpers/generate_test_image.dart' show TestImageGenerator;
@@ -483,7 +484,7 @@ Future<_PhaseResult> _runPhase(
   await audio.replaceAlignment(
     bookKey: bookKey,
     format: 'srt',
-    path: audioPath,
+    path: rootRegistry.toStored(audioPath),
   );
   await audio.replaceAudio(
     bookKey: bookKey,
@@ -491,7 +492,8 @@ Future<_PhaseResult> _runPhase(
   );
   await audio.saveCues(bookKey: bookKey, cues: cues);
   await audio.updateFollowAudio(bookKey: bookKey, value: true);
-  await audio.updateImagePauseSec(bookKey: bookKey, sec: imagePauseSec);
+  // 「图片暂停」是全局设置（拍板台 SKqOPc00k6），不再按书存。
+  await appModel.prefsRepo.setAudiobookImagePauseSec(imagePauseSec);
   // 音频位置 = 开书起点（BUG-2390 音频为主）：落在插图前 60 段那一段。
   await audio.updatePositionMs(
     bookKey: bookKey,
@@ -505,7 +507,8 @@ Future<_PhaseResult> _runPhase(
   AudiobookPlayerController? ctrl;
   for (int i = 0; i < 80; i++) {
     await tester.pump(const Duration(milliseconds: 500));
-    final AudiobookPlayerController? c = appModel.audiobookSession.controller;
+    final AudiobookPlayerController? c =
+        appModel.audiobookHost.audiobookSession.controller;
     if (c != null && c.chapterCueCount > 0) {
       ctrl = c;
       break;
@@ -516,7 +519,7 @@ Future<_PhaseResult> _runPhase(
   debugPrint(
     '$tag controller attached cueCount=${controller.chapterCueCount} '
     'idx=${controller.currentCueIdx} follow=${controller.followAudio.value} '
-    'imagePauseSec=${controller.imagePauseSec.value}',
+    'imagePauseSec=${controller.imagePauseSec}',
   );
   // 恢复落定 + 首轮 chrome inset 重锚跑完。
   for (int i = 0; i < 6; i++) {

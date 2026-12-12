@@ -10,6 +10,7 @@ import 'package:fushi/src/sync/auto_backup/backup_folder_platform.dart';
 import 'package:fushi/src/sync/auto_backup/cloud_backup_mirror.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
@@ -241,13 +242,14 @@ void main() {
   });
 
   group('Android SAF 半边的 Dart 契约', () {
-    const MethodChannel channel = MethodChannel('test/backup_folder');
+    final MethodChannel channel = FushiChannels.backupFolder.debugMethodChannel;
     final List<MethodCall> calls = <MethodCall>[];
     Object? Function(MethodCall call) reply = (MethodCall _) => null;
 
     setUp(() {
       calls.clear();
       TestWidgetsFlutterBinding.ensureInitialized();
+      _pretendAndroidMainEngine();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall call) async {
             calls.add(call);
@@ -262,7 +264,7 @@ void main() {
 
     test('pick → 句柄 + 显示名；取消 → null', () async {
       const AndroidSafBackupFolderPlatform platform =
-          AndroidSafBackupFolderPlatform(channel);
+          AndroidSafBackupFolderPlatform();
       reply = (MethodCall _) => <String, Object?>{
         'tree': 'content://tree/primary%3ABackups',
         'label': 'Backups',
@@ -276,7 +278,7 @@ void main() {
 
     test('check 失败 / UNAVAILABLE → 文件夹不可用', () async {
       const AndroidSafBackupFolderPlatform platform =
-          AndroidSafBackupFolderPlatform(channel);
+          AndroidSafBackupFolderPlatform();
       const AutoBackupMirrorFolder folder = AutoBackupMirrorFolder(
         handle: 'content://tree/x',
         label: 'X',
@@ -299,7 +301,6 @@ void main() {
     test('list / upload / download / delete 的参数形态', () async {
       final SafBackupFolderMirror mirror = SafBackupFolderMirror(
         'content://tree/x',
-        channel: channel,
       );
       final RestorePoint local = _localPoint(
         tmp.path,
@@ -708,10 +709,9 @@ void main() {
   });
 
   test('SAF：原生报读不了的副本记进 unreadable，元数据坏了的也算', () async {
-    const MethodChannel channel = MethodChannel(
-      'test/backup_folder_unreadable',
-    );
+    final MethodChannel channel = FushiChannels.backupFolder.debugMethodChannel;
     TestWidgetsFlutterBinding.ensureInitialized();
+    _pretendAndroidMainEngine();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
           return <Object?>[
@@ -732,7 +732,6 @@ void main() {
     );
     final MirrorFolderListing listing = await SafBackupFolderMirror(
       'content://tree/x',
-      channel: channel,
     ).list();
     expect(listing.points, isEmpty);
     expect(listing.unreadable, <String>{
@@ -794,8 +793,17 @@ void main() {
   });
 
   test('SAF：原生错误码 → 已知原因，不带原文；提供者给的怪名字不列', () async {
-    const MethodChannel channel = MethodChannel('test/backup_folder_codes');
+    final MethodChannel channel = FushiChannels.backupFolder.debugMethodChannel;
+    final MethodChannel network =
+        FushiChannels.networkStatus.debugMethodChannel;
     TestWidgetsFlutterBinding.ensureInitialized();
+    _pretendAndroidMainEngine();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(network, (MethodCall call) async => true);
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(network, null),
+    );
     String code = 'NOT_FOUND';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (MethodCall call) async {
@@ -805,7 +813,6 @@ void main() {
               <String, Object?>{'name': '../x', 'meta': '{}'},
             ];
           }
-          if (call.method == 'networkUnmetered') return true;
           throw PlatformException(code: code, message: 'content://secret');
         });
     addTearDown(
@@ -814,7 +821,6 @@ void main() {
     );
     final SafBackupFolderMirror mirror = SafBackupFolderMirror(
       'content://tree/x',
-      channel: channel,
     );
     expect((await mirror.list()).points, isEmpty);
     final MirroredRestorePoint copy = _copy(
@@ -848,11 +854,23 @@ void main() {
       throwsA(isA<BackupFolderUnavailableException>()),
     );
     expect(() => mirror.delete('..'), throwsArgumentError);
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    expect(await currentNetworkUnmetered(channel: channel), isTrue);
+    // Android 主引擎：问原生。
+    expect(await currentNetworkUnmetered(), isTrue);
+    // 桌面没有原生判断：一律按不计流量。
+    debugFushiChannelPlatformOverride = FushiChannelPlatform.windows;
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    expect(await currentNetworkUnmetered(channel: channel), isTrue);
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    expect(await currentNetworkUnmetered(), isTrue);
+  });
+}
+
+/// 让清单派生的 `isSupported` 认为这是 Android 主引擎（SAF / 网络状态通道只装在那里）；测试结束撤掉。
+void _pretendAndroidMainEngine() {
+  debugFushiChannelPlatformOverride = FushiChannelPlatform.android;
+  declareFushiAndroidEngine(FushiAndroidEngine.main);
+  addTearDown(() {
+    debugFushiChannelPlatformOverride = null;
+    debugResetFushiAndroidEngine();
   });
 }
 

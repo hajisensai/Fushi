@@ -68,7 +68,6 @@ void main() {
       path,
       isMainProcess: false,
     );
-    expect(migrated.schemaVersion, kFushiDbSchemaVersion);
     final List<SyncDeletionTombstoneRow> rows = await migrated
         .getSyncDeletionTombstonesOfType(SyncTombstoneKind.book.dbValue);
     expect(rows, hasLength(2));

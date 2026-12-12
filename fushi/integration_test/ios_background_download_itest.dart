@@ -21,8 +21,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/mobile/android_download_keep_alive.dart';
 import 'package:fushi/src/platform/mobile/ios_background_download.dart';
-import 'package:fushi/src/utils/misc/channel_constants.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 

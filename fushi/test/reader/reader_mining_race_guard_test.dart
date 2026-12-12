@@ -8,7 +8,7 @@ import '../helpers/source_guard.dart';
 /// 两条不变量必须保持，否则 race 复发：
 /// 1. `_prepareMiningContext` 在第一个 await（`extractAudioSegment`，让出事件循环数百
 ///    ms）**之前**把所有要进 [AnkiMiningContext] 的共享可变成员快照成局部 final；await
-///    之后不得再读 `currentCueSentence` / `_cachedSentenceOffset`（否则并发查词改写后，
+///    之后不得再读 `currentCueSentence` / 选区快照句偏移 `_selection.sentenceOffset`（否则并发查词改写后，
 ///    第一张卡读到第二个词的值）。
 /// 2. `onMineFromPopup` / `onUpdateFromPopup` 经制卡串行队列执行，杜绝快速连制两张卡时
 ///    两次 prepare→mine 在 await 处交错。
@@ -66,7 +66,9 @@ void main() {
       );
       expect(
         preAwait,
-        contains('final int? snapshotSentenceOffset = _cachedSentenceOffset'),
+        contains(
+          'final int? snapshotSentenceOffset = _selection.sentenceOffset',
+        ),
         reason: '加粗偏移必须在 extractAudioSegment await 之前快照。',
       );
     });
@@ -86,9 +88,9 @@ void main() {
       );
       expect(
         postAwaitCode,
-        isNot(contains('_cachedSentenceOffset')),
+        isNot(contains('_selection.sentenceOffset')),
         reason:
-            'extractAudioSegment await 之后读 _cachedSentenceOffset 会拿到并发查词改写后'
+            'extractAudioSegment await 之后读 _selection.sentenceOffset 会拿到并发查词改写后'
             '的值；必须用 await 前的 snapshotSentenceOffset。',
       );
     });
@@ -121,19 +123,21 @@ void main() {
       expect(
         source,
         contains('final SerialTaskQueue _miningQueue = SerialTaskQueue();'),
-        reason: '必须有制卡串行队列（委托给纯 helper SerialTaskQueue）。',
+        reason:
+            '必须有制卡串行队列（ReaderMiningController 持有，委托给纯 helper '
+            'SerialTaskQueue）。',
       );
       expect(
         source,
         contains(
-          'return _miningQueue.enqueue(() => _onMineFromPopupInner(fields));',
+          'return _mining.enqueueMining(() => _onMineFromPopupInner(fields));',
         ),
         reason: 'onMineFromPopup 必须经串行队列 enqueue。',
       );
       expect(
         source,
         contains(
-          'return _miningQueue.enqueue(() => _onUpdateFromPopupInner(noteId, fields));',
+          'return _mining.enqueueMining(() => _onUpdateFromPopupInner(noteId, fields));',
         ),
         reason: 'onUpdateFromPopup 必须经串行队列 enqueue。',
       );

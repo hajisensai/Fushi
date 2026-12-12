@@ -79,11 +79,14 @@ void main() {
     );
 
     final List<VideoBookRow> books = await migrated
-        .select(migrated.videoBooks)
+        .select(migrated.videoBookEntries)
         .get();
     expect(books, hasLength(1), reason: '迁移丢一行就是丢一部片子');
     expect(books.single.title, '某电影');
-    expect(books.single.videoPath, r'D:\media\movie.mkv');
+    expect(
+      rootRegistry.resolveNullable(books.single.videoPath),
+      r'D:\media\movie.mkv',
+    );
 
     final List<VideoFileSpecRow> specs = await migrated
         .select(migrated.videoFileSpecs)
@@ -114,17 +117,22 @@ void main() {
       dbPath,
       isMainProcess: false,
     );
+    // 迁移后的库存库内形态：裸 SQL 写入要先换成库内文本。
+    final String storedMovie = rootRegistry
+        .toStored(r'D:\media\movie.mkv')
+        .encode();
     await migrated.customStatement(
       'INSERT INTO video_file_specs (file_path, file_size_bytes, '
       'file_modified_at, probed_at, probe_version, width, height, '
       'video_codec, color_transfer) '
-      r"VALUES ('D:\media\movie.mkv', 123456, 1700000000, 1700000001, 2, "
+      'VALUES (?, 123456, 1700000000, 1700000001, 2, '
       "3840, 2160, 'hevc', 'smpte2084')",
+      <Object?>[storedMovie],
     );
 
     final VideoFileSpecRow row =
         (await migrated.select(migrated.videoFileSpecs).get()).single;
-    expect(row.filePath, r'D:\media\movie.mkv');
+    expect(rootRegistry.resolveNullable(row.filePath), r'D:\media\movie.mkv');
     expect(row.width, 3840);
     expect(row.height, 2160);
     expect(row.colorTransfer, 'smpte2084');
@@ -136,8 +144,8 @@ void main() {
     await migrated.customStatement(
       'INSERT OR REPLACE INTO video_file_specs (file_path, file_size_bytes, '
       'file_modified_at, probed_at, probe_version, width, height) '
-      r"VALUES ('D:\media\movie.mkv', 999, 1700000000, 1700000002, 2, "
-      '1920, 1080)',
+      'VALUES (?, 999, 1700000000, 1700000002, 2, 1920, 1080)',
+      <Object?>[storedMovie],
     );
     final List<VideoFileSpecRow> after = await migrated
         .select(migrated.videoFileSpecs)
@@ -160,7 +168,7 @@ void main() {
       dbPath,
       isMainProcess: false,
     );
-    expect(await second.select(second.videoBooks).get(), hasLength(1));
+    expect(await second.select(second.videoBookEntries).get(), hasLength(1));
     expect(await second.select(second.videoFileSpecs).get(), isEmpty);
     await second.close();
   });

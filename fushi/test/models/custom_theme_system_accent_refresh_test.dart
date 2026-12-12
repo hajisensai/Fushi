@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_core/fushi_core.dart';
+import '../helpers/theme_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

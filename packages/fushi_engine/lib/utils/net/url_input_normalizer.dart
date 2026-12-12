@@ -1,3 +1,6 @@
+import 'package:fushi_compute/fushi_compute.dart'
+    show fullwidthAsciiToHalfwidth;
+
 /// 把用户手输/粘贴来的 URL 里的全角字符折回半角。
 ///
 /// 为什么需要：中文/日文输入法在普通文本键盘下会把 URL 的结构字符转成全角
@@ -26,8 +29,7 @@ String normalizeUrlInput(String raw) {
   final StringBuffer buffer = StringBuffer();
   for (final int rune in raw.runes) {
     if (rune >= 0xFF01 && rune <= 0xFF5E) {
-      // 全角 ASCII 区与半角区偏移恒为 0xFEE0。
-      buffer.writeCharCode(rune - 0xFEE0);
+      buffer.writeCharCode(fullwidthAsciiToHalfwidth(rune));
       continue;
     }
     if (rune == 0x3002) {

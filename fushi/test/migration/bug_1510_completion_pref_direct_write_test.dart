@@ -110,10 +110,9 @@ void main() {
         isFalse,
         reason: '关库之后走 drift 必抛 connection was closed',
       );
-      expect(
-        source.contains('prefsRepo.setPref(kMigrationReadonlyPrefKey'),
-        isFalse,
-      );
+      // 只读标志也走直写（[MigrationReadonlyPref.set] 走的是同一条已关的 drift 连接）。
+      expect(source.contains('MigrationReadonlyPref.set('), isFalse);
+      expect(source, contains('MigrationReadonlyPref.clearedForDirectWrite()'));
       expect(source, contains('MigrationImporter.writeCompletionPrefs('));
     });
 

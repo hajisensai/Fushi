@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 /// 鼠标绑定通道的**共享落地件**行为测试：解析阶梯 + 「一次按下只派发一次」的仲裁。
@@ -43,10 +44,7 @@ void main() {
         resolveMouseBindingAction(
           registry: registry,
           buttons: kBackMouseButton,
-          ladder: const <ShortcutScope>[
-            ShortcutScope.video,
-            ShortcutScope.universal,
-          ],
+          surface: ShortcutSurface.video,
         ),
         ShortcutAction.videoTogglePlayPause,
       );
@@ -54,13 +52,10 @@ void main() {
         resolveMouseBindingAction(
           registry: registry,
           buttons: kBackMouseButton,
-          ladder: const <ShortcutScope>[
-            ShortcutScope.universal,
-            ShortcutScope.video,
-          ],
+          surface: ShortcutSurface.appRoot,
         ),
         ShortcutAction.globalBack,
-        reason: '换个阶梯顺序就换个结果 —— 证明它真的按顺序走，不是碰巧命中',
+        reason: '换个界面就换个结果 —— app 根不解析 video，证明它真的按分派计划走',
       );
     });
 
@@ -73,7 +68,7 @@ void main() {
           resolveMouseBindingAction(
             registry: registry,
             buttons: buttons,
-            ladder: const <ShortcutScope>[ShortcutScope.universal],
+            surface: ShortcutSurface.appRoot,
           ),
           isNull,
           reason: '左键是主交互键，绑它会吞掉正常点击 / 划词选区',
@@ -91,7 +86,7 @@ void main() {
         resolveMouseBindingActionForButton(
           registry: registry,
           button: 1,
-          ladder: const <ShortcutScope>[ShortcutScope.reader],
+          surface: ShortcutSurface.reader,
         ),
         ShortcutAction.readerPageForward,
       );
@@ -99,7 +94,7 @@ void main() {
         resolveMouseBindingAction(
           registry: registry,
           buttons: 1, // = kPrimaryMouseButton
-          ladder: const <ShortcutScope>[ShortcutScope.reader],
+          surface: ShortcutSurface.reader,
         ),
         isNull,
         reason: '两个入口的入参语义不同，这条钉住它们没被混用',

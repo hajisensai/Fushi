@@ -2,8 +2,8 @@
 # FFmpegKitNext options for the unified FFmpeg on Android and iOS. Sourced by
 # build_android.sh / build_ios.sh; the guard test pins these lists.
 #
-# Libraries cover card mining (x264 / VP9 / SVT-AV1 / WebP / Opus encoders,
-# dav1d), the libmpv player that links the same libraries (libxml2 for DASH,
+# Libraries cover card mining (x264 / VP9 / SVT-AV1 / WebP / Opus / LAME MP3
+# encoders, dav1d), the libmpv player that links the same libraries (libxml2 for DASH,
 # OpenSSL for HTTPS + the tls_pin_sha256 patch), and zlib (PNG encoder).
 # Hardware DECODING (MediaCodec / VideoToolbox) is on for playback; encoding
 # stays software (mining quality, deterministic output across devices).
@@ -14,6 +14,8 @@ KIT_COMMON_OPTIONS=(
   --enable-lib-x264
   --enable-lib-libvpx
   --enable-lib-opus
+  # Sentence audio as MP3 (decision KVaud-OVEf: AnkiWeb does not play AAC/M4A).
+  --enable-lib-lame
   --enable-lib-dav1d
   --enable-lib-libsvtav1
   --enable-lib-libwebp

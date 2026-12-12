@@ -10,6 +10,7 @@ import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 
 import 'fake_second_screen_platform.dart';
+import '../helpers/memory_pref_store.dart';
 
 CompanionLibraryRecord _book(
   String key, {
@@ -516,9 +517,9 @@ void main() {
         expect(d.continueLabel, 'Continue E4 on top');
         expect(d.canMarkFinished, isTrue);
         expect(d.entries.map((CompanionLibraryEntry e) => e.title), <String>[
-          'E2 · Two',
-          'E4 · Four',
-          'E5',
+          'E02 · Two',
+          'E04 · Four',
+          'E05',
         ]);
         expect(d.entries[0].subtitle, 'Watched');
         expect(d.entries[1].subtitle, '6:20 in');
@@ -679,8 +680,7 @@ void main() {
       );
       final SecondScreenHost host = SecondScreenHost(platform);
       final SecondScreenController controller = SecondScreenController(
-        readPref: (String k) => prefs[k],
-        writePref: (String k, Object? v) async => prefs[k] = v,
+        prefs: () => MemoryPrefStore(prefs),
         host: host,
       );
       final CompanionContextRegistry contexts = CompanionContextRegistry();

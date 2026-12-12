@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
+import 'package:fushi_compute/fushi_compute.dart' show StudyOffset;
 
 void main() {
   group('SRT 跨章章内进度 (TODO-746)', () {
@@ -71,7 +72,7 @@ void main() {
     test('转换后的学习单位锚落在章中段 → studyOffset/chapterChars', () {
       expect(
         audiobookSentenceAudioCrossChapterProgress(
-          studyCharOffset: 250,
+          studyCharOffset: StudyOffset(250),
           chapterChars: 1000,
         ),
         0.25,
@@ -80,7 +81,7 @@ void main() {
     test('章字符数为 0 (未知/空章) → null (调用方退回该章章首 0.0，非归到第一章)', () {
       expect(
         audiobookSentenceAudioCrossChapterProgress(
-          studyCharOffset: 250,
+          studyCharOffset: StudyOffset(250),
           chapterChars: 0,
         ),
         isNull,
@@ -89,7 +90,7 @@ void main() {
     test('clamp 上界：学习单位锚超章总单位 → 1.0 不溢出', () {
       expect(
         audiobookSentenceAudioCrossChapterProgress(
-          studyCharOffset: 2000,
+          studyCharOffset: StudyOffset(2000),
           chapterChars: 1000,
         ),
         1.0,

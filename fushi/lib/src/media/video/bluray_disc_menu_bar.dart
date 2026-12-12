@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// Top chrome of an authored disc menu, shown over the disc's own picture.
 ///
@@ -68,7 +69,7 @@ class BlurayDiscMenuChrome extends StatelessWidget {
             ignoring: !shown,
             child: AnimatedOpacity(
               opacity: shown ? 1 : 0,
-              duration: transitionDuration,
+              duration: fushiMotionDuration(context, transitionDuration),
               child: bar,
             ),
           ),

@@ -3,7 +3,7 @@ resolution: workspace
 description: >-
   native/fushi_music（Rust 音乐胖核心：曲库扫描 / 标签 / CUE 拆轨 / 内容派生 uid）的 FFI 绑定、
   库定位与后台扫描 isolate。纯 Dart，不依赖 Flutter / 插件。硬依赖：库加载失败抛带原因的
-  FushiMusicUnavailableError，没有 Dart 回退实现。
+  NativeLibraryUnavailableError，没有 Dart 回退实现。
 publish_to: none
 
 environment:
@@ -17,6 +17,9 @@ dependencies:
   # 后台 isolate 随所有者退出（spawnOwnedIsolate，owned_isolate.dart）。
   fushi_core:
     path: ../fushi_core
+  # 插件 step worker 回信的错误信封（原错误对象过 isolate 边界，与词典引擎 isolate 共用）。
+  fushi_isolate_reply:
+    path: ../fushi_isolate_reply
 
 dev_dependencies:
   # 测试里现场打插件包（zip + sha256 清单）。

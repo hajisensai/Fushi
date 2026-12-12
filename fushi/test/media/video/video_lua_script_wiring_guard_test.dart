@@ -298,7 +298,9 @@ void main() {
     test('load 完成后把探到的 Lua 能力落 pref', () {
       expect(
         src,
-        contains('appModel.setVideoMpvLuaCapability(controller.luaCapability)'),
+        contains(
+          'appModel.prefsRepo.setVideoMpvLuaCapability(controller.luaCapability)',
+        ),
       );
     });
   });

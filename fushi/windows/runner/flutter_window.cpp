@@ -40,12 +40,14 @@
 #include "hang_watchdog.h"
 #include "low_level_mouse_hook.h"
 #include "startup_reveal_policy.h"
+#include "subtitle_font_fallback_channel.h"
 #include "system_font_list.h"
 #include "system_transparency_channel.h"
 #include "utils.h"
 #include "window_capture.h"
 #include "window_recorder.h"
 #include "../../../native/galgame_hook/include/voice_hook_ipc.h"
+#include "fushi_channel_names.h"
 
 #pragma comment(lib, "windowscodecs.lib")
 
@@ -498,219 +500,21 @@ bool FlutterWindow::OnCreate() {
   // native caption follows the in-app theme (see window_caption_channel.dart).
   caption_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/window",
+          flutter_controller_->engine()->messenger(), fushi_channels::kWindow,
           &flutter::StandardMethodCodec::GetInstance());
   caption_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) {
-        if (call.method_name() == "setCaptionColors") {
-          const auto* args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          if (args != nullptr) {
-            const auto caption_it =
-                args->find(flutter::EncodableValue("caption"));
-            const auto text_it = args->find(flutter::EncodableValue("text"));
-            // Dart sends ARGB ints; opaque colors (alpha 0xFF) exceed int32
-            // range and arrive as int64. TryGetLongValue() accepts either
-            // int32 or int64 without throwing (unlike std::get<int>).
-            const int64_t caption_argb =
-                caption_it != args->end()
-                    ? caption_it->second.TryGetLongValue().value_or(0)
-                    : 0;
-            const int64_t text_argb =
-                text_it != args->end()
-                    ? text_it->second.TryGetLongValue().value_or(0)
-                    : 0;
-            ApplyCaptionColors(static_cast<uint32_t>(caption_argb),
-                               static_cast<uint32_t>(text_argb));
-          }
-          result->Success();
-        } else if (call.method_name() == "setSystemBackdrop") {
-          const auto* backdrop_args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          auto read_flag = [backdrop_args](const char* key) -> bool {
-            if (backdrop_args == nullptr) {
-              return false;
-            }
-            const auto it = backdrop_args->find(flutter::EncodableValue(key));
-            if (it == backdrop_args->end()) {
-              return false;
-            }
-            const bool* value = std::get_if<bool>(&it->second);
-            return value != nullptr && *value;
-          };
-          result->Success(flutter::EncodableValue(
-              ApplySystemBackdrop(read_flag("mica"), read_flag("dark"))));
-        } else if (call.method_name() == "beginStartupWindowPreparation") {
-          // Visible integration-test windows retain normal resize delivery.
-          BeginStartupWindowPreparation();
-          result->Success();
-        } else if (call.method_name() == "endStartupWindowPreparation") {
-          EndStartupWindowPreparation();
-          result->Success();
-        } else if (call.method_name() == "showStartupWindow") {
-          // BUG-5521: Dart's startup reveal (first frame rasterized), in one
-          // platform round trip: lift the startup cloak, show, bring to the
-          // foreground (what window_manager's show() did). Dart then only
-          // asks for keyboard focus.
-          RevealStartupWindow();
-          SetForegroundWindow(GetHandle());
-          result->Success();
-        } else if (call.method_name() == "setCaptionMaxButtonRect") {
-          // Physical-pixel rect of the Flutter maximize button in the Flutter
-          // view (= child client coordinates); all zero = disabled.
-          const auto* rect_args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          auto read_int = [rect_args](const char* key) -> LONG {
-            if (rect_args == nullptr) {
-              return 0;
-            }
-            const auto it = rect_args->find(flutter::EncodableValue(key));
-            if (it == rect_args->end()) {
-              return 0;
-            }
-            return static_cast<LONG>(it->second.TryGetLongValue().value_or(0));
-          };
-          const RECT rect{read_int("left"), read_int("top"), read_int("right"),
-                          read_int("bottom")};
-          caption_snap_button_.SetRect(rect);
-          result->Success();
-        } else if (call.method_name() == "clearTaskbarFlash") {
-          // TODO-615: actively stop any taskbar "flash / request attention"
-          // state on the main window. SetForegroundWindow (window_manager's
-          // show()/focus()/setAlwaysOnTop() degrade into it under the foreground
-          // lock) flashes our taskbar button until the user clicks it. Dart's
-          // foreground guard can still miss-judge during focus jitter, so the
-          // foreground path asks us to clear unconditionally. FLASHW_STOP on a
-          // window that is not flashing is a no-op, so this is idempotent.
-          HWND hwnd = GetHandle();
-          if (hwnd != nullptr) {
-            FLASHWINFO flash_info;
-            flash_info.cbSize = sizeof(FLASHWINFO);
-            flash_info.hwnd = hwnd;
-            flash_info.dwFlags = FLASHW_STOP;
-            flash_info.uCount = 0;
-            flash_info.dwTimeout = 0;
-            FlashWindowEx(&flash_info);
-          }
-          result->Success();
-        } else if (call.method_name() == "setFullscreen") {
-          // BUG-1933: runner-owned flash-free fullscreen (Win32Window::
-          // SetFullscreen). Dart routes F11 and the video player's native
-          // fullscreen here on Windows instead of window_manager / media_kit,
-          // whose style-stripping implementations reveal the redirection
-          // surface for a frame (white in a light theme).
-          const auto* fs_args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          bool enter = false;
-          if (fs_args != nullptr) {
-            const auto fs_it =
-                fs_args->find(flutter::EncodableValue("fullscreen"));
-            if (fs_it != fs_args->end()) {
-              const bool* value = std::get_if<bool>(&fs_it->second);
-              if (value != nullptr) {
-                enter = *value;
-              }
-            }
-          }
-          const bool was_fullscreen = IsFullscreen();
-          SetFullscreen(enter);
-          // A fullscreen/maximized transition can preserve the client size,
-          // so WM_SIZE alone does not guarantee a fresh Flutter presentation.
-          // Request it AFTER geometry restoration and snapshot release, while
-          // the controller is alive. Do not redraw failed or no-op transitions.
-          if (flutter_controller_ && was_fullscreen != IsFullscreen()) {
-            flutter_controller_->ForceRedraw();
-          }
-          result->Success();
-        } else if (call.method_name() == "isFullscreen") {
-          result->Success(flutter::EncodableValue(IsFullscreen()));
-        } else if (call.method_name() == "dartHeartbeat") {
-          // Dart 存活心跳（hang_watchdog.h：Dart 失联检测）。每秒一次、无参数。
-          ::fushi::NoteDartHeartbeat();
-          result->Success();
-        } else if (call.method_name() == "reportRasterizedFrameSize") {
-          // BUG-2462: Dart's rasterised-frame size report, the authoritative
-          // "the engine now presents at this size" signal for the child
-          // resize gate (child_resize_gate.h). Sent only when the rasterised
-          // size changes, so this is not a per-frame cost.
-          const auto* size_args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          int32_t width = 0;
-          int32_t height = 0;
-          if (size_args != nullptr) {
-            const auto w_it = size_args->find(flutter::EncodableValue("width"));
-            const auto h_it =
-                size_args->find(flutter::EncodableValue("height"));
-            if (w_it != size_args->end()) {
-              if (const int32_t* v = std::get_if<int32_t>(&w_it->second)) {
-                width = *v;
-              }
-            }
-            if (h_it != size_args->end()) {
-              if (const int32_t* v = std::get_if<int32_t>(&h_it->second)) {
-                height = *v;
-              }
-            }
-          }
-          OnChildFrameRasterized(width, height);
-          result->Success();
-        } else if (call.method_name() == "setWindowIcon") {
-          // Runtime window/taskbar icon (preset or user-picked image). Decodes
-          // the file to big+small HICONs and WM_SETICONs them. Cannot change the
-          // exe's embedded file icon — Dart re-applies the preference on startup.
-          const auto* icon_args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          std::wstring icon_path;
-          if (icon_args != nullptr) {
-            const auto path_it =
-                icon_args->find(flutter::EncodableValue("path"));
-            if (path_it != icon_args->end()) {
-              const auto* s = std::get_if<std::string>(&path_it->second);
-              if (s != nullptr) {
-                icon_path = Utf8ToWideString(*s);
-              }
-            }
-          }
-          if (icon_path.empty()) {
-            result->Error("bad_args", "Missing icon path");
-          } else {
-            const bool ok = ApplyWindowIcon(icon_path);
-            result->Success(flutter::EncodableValue(ok));
-          }
-        } else if (call.method_name() == "setShortcutIcon") {
-          // TODO-901: rewrite the desktop + Start menu Fushi .lnk IconLocation
-          // to the freshly generated multi-size .ico Dart wrote to disk. Note
-          // the arg key is 'iconPath' (distinct from setWindowIcon's 'path').
-          const auto* shortcut_args =
-              std::get_if<flutter::EncodableMap>(call.arguments());
-          std::wstring ico_path;
-          if (shortcut_args != nullptr) {
-            const auto path_it =
-                shortcut_args->find(flutter::EncodableValue("iconPath"));
-            if (path_it != shortcut_args->end()) {
-              const auto* s = std::get_if<std::string>(&path_it->second);
-              if (s != nullptr) {
-                ico_path = Utf8ToWideString(*s);
-              }
-            }
-          }
-          if (ico_path.empty()) {
-            result->Error("bad_args", "Missing iconPath");
-          } else {
-            const bool ok = ApplyShortcutIcon(ico_path);
-            result->Success(flutter::EncodableValue(ok));
-          }
-        } else {
-          result->NotImplemented();
-        }
+        // 方法表由通道清单生成（fushi_channel_names.h）：清单外的方法一律
+        // NotImplemented，清单里的方法缺实现编译不过。
+        fushi_channels::DispatchWindow(*this, call, std::move(result));
       });
 
   clipboard_image_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/clipboard_image",
+          fushi_channels::kClipboardImage,
           &flutter::StandardMethodCodec::GetInstance());
   clipboard_image_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -779,7 +583,7 @@ bool FlutterWindow::OnCreate() {
   external_video_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi/external_video",
+          fushi_channels::kExternalVideo,
           &flutter::StandardMethodCodec::GetInstance());
 
   // TODO-1092: 系统强调色/主题色实时变更通知 channel。runner 侧收到 Windows 的
@@ -789,7 +593,7 @@ bool FlutterWindow::OnCreate() {
   // 首实例无需主动调用任何方法，仅作为 MessageHandler 的出口。
   system_theme_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/system_theme",
+          flutter_controller_->engine()->messenger(), fushi_channels::kSystemTheme,
           &flutter::StandardMethodCodec::GetInstance());
 
   RegisterImeGuardChannel();
@@ -807,6 +611,8 @@ bool FlutterWindow::OnCreate() {
   RegisterMagpieChannel();
   RegisterGameStreamInputChannel();
   RegisterSystemFontListChannel(flutter_controller_->engine()->messenger());
+  RegisterSubtitleFontFallbackChannel(
+      flutter_controller_->engine()->messenger());
   RegisterTrayChannel();
   RegisterSystemTransparencyChannel(flutter_controller_->engine()->messenger());
   ::fushi::RegisterStartupTraceChannel(
@@ -819,7 +625,7 @@ bool FlutterWindow::OnCreate() {
       [this](const char* event) {
         if (caption_channel_) {
           caption_channel_->InvokeMethod(
-              "onCaptionMaxButton",
+              fushi_channels::window_methods::kOnCaptionMaxButton,
               std::make_unique<flutter::EncodableValue>(std::string(event)));
         }
       });
@@ -2020,7 +1826,7 @@ void FlutterWindow::RegisterFloatingLyricChannel() {
   floating_lyric_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/floating_lyric",
+          fushi_channels::kFloatingLyric,
           &flutter::StandardMethodCodec::GetInstance());
 
   // Native taps -> Dart events (handled by FloatingLyricChannel.setEventHandlers
@@ -2206,7 +2012,7 @@ void FlutterWindow::RegisterFloatingBallChannel() {
   floating_ball_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/floating_ball",
+          fushi_channels::kFloatingBall,
           &flutter::StandardMethodCodec::GetInstance());
 
   // 原生 → Dart。窗口过程跑在本（平台）线程，回调里直接 InvokeMethod 是安全的。
@@ -2625,43 +2431,14 @@ void FlutterWindow::RegisterImeGuardChannel() {
   windows_ime_guard_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi/windows_ime_guard",
+          fushi_channels::kWindowsImeGuard,
           &flutter::StandardMethodCodec::GetInstance());
 
   windows_ime_guard_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) {
-        if (call.method_name() != "setImeEnabled") {
-          result->NotImplemented();
-          return;
-        }
-        const auto* enable = std::get_if<bool>(call.arguments());
-        if (enable == nullptr) {
-          result->Error("bad_args", "setImeEnabled expects a bool");
-          return;
-        }
-        // The IME context is per-HWND and applies to whichever window holds
-        // focus. Win32Window::SetChildContent does SetFocus(child), so the
-        // Flutter view — not the top-level frame — is the window the IME talks
-        // to. Fall back to the frame only if the view is gone (teardown).
-        HWND target = flutter_controller_ && flutter_controller_->view()
-                          ? flutter_controller_->view()->GetNativeWindow()
-                          : nullptr;
-        if (target == nullptr) {
-          target = GetHandle();
-        }
-        const ImeAssociationUpdate update =
-            ime_association_guard_.SetEnabled(target, *enable);
-        if (update == ImeAssociationUpdate::kFailed) {
-          // Let Dart clear its optimistic cache so the same desired state can
-          // be retried. Reporting Success here would strand a recreated view
-          // with the wrong association until some unrelated focus transition.
-          result->Error("ime_association_failed",
-                        "ImmAssociateContextEx failed for the Flutter view");
-          return;
-        }
-        result->Success();
+        fushi_channels::DispatchWindowsImeGuard(*this, call, std::move(result));
       });
 }
 
@@ -2676,92 +2453,32 @@ void FlutterWindow::RegisterLookupImeChannel() {
   lookup_ime_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/lookup_ime",
+          fushi_channels::kLookupIme,
           &flutter::StandardMethodCodec::GetInstance());
 
   lookup_ime_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
              std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
                  result) {
-        // 键盘焦点在 Flutter view 子窗口上（Win32Window::SetChildContent 做的
-        // SetFocus），输入语言请求要发给它；拆窗期间回退到顶层框架窗口。
-        HWND target = flutter_controller_ && flutter_controller_->view()
-                          ? flutter_controller_->view()->GetNativeWindow()
-                          : nullptr;
-        if (target == nullptr) {
-          target = GetHandle();
-        }
-        const DWORD thread_id = GetWindowThreadProcessId(target, nullptr);
-
-        if (call.method_name() == "setLanguage") {
-          std::wstring tag;
-          if (const auto* value = std::get_if<std::string>(call.arguments())) {
-            tag = Utf8ToWideString(*value);
-          }
-          desired_lookup_ime_tag_ = tag;
-          const ImeLanguageUpdate update = ime_language_switcher_.Activate(
-              target, tag, GetKeyboardLayout(thread_id),
-              InstalledKeyboardLayouts());
-          switch (update) {
-            case ImeLanguageUpdate::kFailed:
-              // 让 Dart 清掉乐观缓存，下次还能重试（否则它会以为已经设过了）。
-              result->Error("lookup_ime_failed",
-                            "WM_INPUTLANGCHANGEREQUEST was rejected");
-              return;
-            case ImeLanguageUpdate::kUnavailable:
-              // 用户选的语言系统里没装输入法。这不是错误，是「做不了」——绝不替他
-              // 装一个布局上去。
-              result->Success(flutter::EncodableValue("unavailable"));
-              return;
-            case ImeLanguageUpdate::kUnchanged:
-              result->Success(flutter::EncodableValue("unchanged"));
-              return;
-            case ImeLanguageUpdate::kApplied:
-              result->Success(flutter::EncodableValue("applied"));
-              return;
-          }
-          result->Success();
-          return;
-        }
-
-        if (call.method_name() == "probe") {
-          // 形状与 macOS 侧一致（语言标签而不是 LANGID），集成测试才能共用一份。
-          const auto locale_name = [](HKL layout) -> std::string {
-            const LANGID langid =
-                static_cast<LANGID>(reinterpret_cast<UINT_PTR>(layout) & 0xffff);
-            wchar_t buffer[LOCALE_NAME_MAX_LENGTH] = {};
-            const int written =
-                LCIDToLocaleName(MAKELCID(langid, SORT_DEFAULT), buffer,
-                                 LOCALE_NAME_MAX_LENGTH, 0);
-            return written > 0 ? Utf8FromUtf16(buffer) : std::string();
-          };
-          flutter::EncodableList enabled;
-          for (const HKL layout : InstalledKeyboardLayouts()) {
-            const std::string name = locale_name(layout);
-            if (!name.empty()) {
-              enabled.push_back(flutter::EncodableValue(name));
-            }
-          }
-          flutter::EncodableList current;
-          const std::string current_name =
-              locale_name(GetKeyboardLayout(thread_id));
-          if (!current_name.empty()) {
-            current.push_back(flutter::EncodableValue(current_name));
-          }
-          result->Success(flutter::EncodableValue(flutter::EncodableMap{
-              {flutter::EncodableValue("installed"), flutter::EncodableValue(true)},
-              {flutter::EncodableValue("active"),
-               flutter::EncodableValue(ime_language_switcher_.active())},
-              {flutter::EncodableValue("currentLanguages"),
-               flutter::EncodableValue(current)},
-              {flutter::EncodableValue("enabledLanguages"),
-               flutter::EncodableValue(enabled)},
-          }));
-          return;
-        }
-
-        result->NotImplemented();
+        fushi_channels::DispatchLookupIme(*this, call, std::move(result));
       });
+}
+
+// hook 台词浮窗的槽表与它的文案 / 状态（show 载荷与 setToolbarMode 共用）。
+// `toolbarProfile`: "ocr" = OCR 游戏模式槽表（多 toggleOcrPause / adjustOcrRegion），
+// 其余 = galgame hook 槽表。`slotTooltips` / `slotLabels` 与该槽表同下标，由 Dart 按
+// locale 下发（native 不持有 i18n）；缺键 = 无提示 / 不画文字。文案先落表、再切槽表，
+// 切过去的第一帧就有字。
+void FlutterWindow::ApplyGalHookToolbarMode(const flutter::EncodableMap* args) {
+  const hook_toolbar::Profile profile =
+      StringFromValue(args, "toolbarProfile", "") == "ocr"
+          ? hook_toolbar::Profile::kGalOcr
+          : hook_toolbar::Profile::kGalHook;
+  hook_toolbar::SetSlotTooltips(profile,
+                                WideListFromValue(args, "slotTooltips"));
+  hook_toolbar::SetSlotLabels(profile, WideListFromValue(args, "slotLabels"));
+  gal_hook_text_window_->SetOcrPaused(BoolFromValue(args, "ocrPaused", false));
+  gal_hook_text_window_->SetToolbarProfile(profile);
 }
 
 void FlutterWindow::RegisterGalHookTextChannel() {
@@ -2784,7 +2501,7 @@ void FlutterWindow::RegisterGalHookTextChannel() {
   gal_hook_text_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/gal_hook_text",
+          fushi_channels::kGalHookText,
           &flutter::StandardMethodCodec::GetInstance());
 
   attached_text_surface_window_->SetStateCallback(
@@ -2994,6 +2711,16 @@ void FlutterWindow::RegisterGalHookTextChannel() {
         gal_hook_text_channel_->InvokeMethod(
             action, std::make_unique<flutter::EncodableValue>());
       });
+  // 拍板台 pr4413-mine-fail-closed-card：点了带 id 的提示胶囊（失败胶囊上的
+  // 「点按重试」），回报 Dart 认领。
+  gal_hook_text_window_->SetNoticeTapCallback([this](int64_t notice_id) {
+    flutter::EncodableMap map{
+        {flutter::EncodableValue("id"), flutter::EncodableValue(notice_id)},
+    };
+    gal_hook_text_channel_->InvokeMethod(
+        "noticeTapped",
+        std::make_unique<flutter::EncodableValue>(std::move(map)));
+  });
   gal_hook_text_window_->SetLockCallback([this](bool locked) {
     flutter::EncodableMap map{
         {flutter::EncodableValue("locked"), flutter::EncodableValue(locked)},
@@ -3276,16 +3003,9 @@ void FlutterWindow::RegisterGalHookTextChannel() {
         } else if (method == "canDrawOverlays") {
           result->Success(flutter::EncodableValue(true));
         } else if (method == "show") {
-          // 工具条 9 槽悬停提示文案（与 hook_toolbar::kSlotActions 同下标）。
-          // 按 locale 由 Dart 在 show 载荷里下发：native 不持有 i18n，正文内
-          // 工具条与穿透工具条窗读的是这同一张表。缺键 = 无提示，老 payload
-          // 不受影响。
-          hook_toolbar::SetSlotTooltips(
-              hook_toolbar::Profile::kGalHook,
-              WideListFromValue(args, "slotTooltips"));
-          // 图标下方短标签（同下标）。缺键 = 空表 = 不画文字。
-          hook_toolbar::SetSlotLabels(hook_toolbar::Profile::kGalHook,
-                                      WideListFromValue(args, "slotLabels"));
+          // 槽表（hook / OCR 游戏模式）+ 该表的悬停提示与图标下短标签 + OCR 暂停态，
+          // 与会话中切模式的 setToolbarMode 同一组字段、同一个落地函数。
+          ApplyGalHookToolbarMode(args);
           gal_hook_text_window_->UpdateStyle(StyleFromArgs(args));
           gal_hook_text_window_->SetClickLookupEnabled(
               BoolFromValue(args, "clickLookupEnabled", true));
@@ -3373,12 +3093,29 @@ void FlutterWindow::RegisterGalHookTextChannel() {
           gal_hook_text_window_->SetPlaybackState(
               BoolFromValue(args, "following", true));
           result->Success();
+        } else if (method == "setToolbarMode") {
+          // 会话在 hook 与 OCR 游戏模式之间换了（浮窗一直开着），或 OCR 识别被
+          // 暂停 / 恢复：换槽表与对应的提示 / 标签，推暂停态。
+          ApplyGalHookToolbarMode(args);
+          result->Success();
         } else if (method == "setVoiceState") {
           gal_hook_text_window_->SetVoiceState(
               BoolFromValue(args, "replaying", false),
               BoolFromValue(args, "recapturing", false),
               BoolFromValue(args, "speaking", false),
               BoolFromValue(args, "autoSpeak", false));
+          result->Success();
+        } else if (method == "flashNotice") {
+          // 拍板台 pr4413-mine-fail-closed-card：查词卡已关时后台写卡失败，在台词
+          // 浮窗上闪一条（颜色 / 时长由 Dart 按主题与动效 token 算好）。
+          gal_hook_text_window_->FlashNotice(
+              WideFromValue(args, "text", L""),
+              ArgbFromValue(args, "bgColor", 0xFFB3261E),
+              ArgbFromValue(args, "textColor", 0xFFFFFFFF),
+              IntFromValue(args, "enterMs", 0),
+              IntFromValue(args, "holdMs", 0),
+              IntFromValue(args, "exitMs", 0),
+              static_cast<int64_t>(IntFromValue(args, "id", 0)));
           result->Success();
         } else {
           result->NotImplemented();
@@ -3463,7 +3200,7 @@ void FlutterWindow::RegisterGlobalLookupChannel() {
   global_lookup_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/global_lookup",
+          fushi_channels::kGlobalLookup,
           &flutter::StandardMethodCodec::GetInstance());
 
   // image:// -> ask the main Dart engine for the bytes. Asynchronous: the reply
@@ -3809,7 +3546,7 @@ void FlutterWindow::RegisterForegroundSelectionChannel() {
   foreground_selection_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/foreground_selection",
+          fushi_channels::kForegroundSelection,
           &flutter::StandardMethodCodec::GetInstance());
 
   foreground_selection_channel_->SetMethodCallHandler(
@@ -3864,7 +3601,7 @@ void FlutterWindow::RegisterWindowCaptureChannel() {
   window_capture_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/window_capture",
+          fushi_channels::kWindowCapture,
           &flutter::StandardMethodCodec::GetInstance());
 
   window_capture_channel_->SetMethodCallHandler(
@@ -4026,7 +3763,7 @@ void FlutterWindow::RegisterAudioLoopbackChannel() {
   audio_loopback_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/audio_loopback",
+          fushi_channels::kAudioLoopback,
           &flutter::StandardMethodCodec::GetInstance());
 
   audio_loopback_channel_->SetMethodCallHandler(
@@ -4211,7 +3948,7 @@ void FlutterWindow::RegisterVoiceHookChannel() {
   voice_hook_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi.reader/voice_hook",
+          fushi_channels::kVoiceHook,
           &flutter::StandardMethodCodec::GetInstance());
 
   voice_hook_channel_->SetMethodCallHandler(
@@ -4653,7 +4390,7 @@ void FlutterWindow::RegisterVoiceHookChannel() {
 void FlutterWindow::RegisterHdrOutputChannel() {
   hdr_output_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/hdr_output",
+          flutter_controller_->engine()->messenger(), fushi_channels::kHdrOutput,
           &flutter::StandardMethodCodec::GetInstance());
 
   hdr_output_channel_->SetMethodCallHandler(
@@ -4793,7 +4530,7 @@ bool FlutterWindow::SetUnderlayComposition(bool enabled) {
 void FlutterWindow::RegisterMagpieChannel() {
   magpie_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi.reader/magpie",
+          flutter_controller_->engine()->messenger(), fushi_channels::kMagpie,
           &flutter::StandardMethodCodec::GetInstance());
 
   // 广播消息号只注册一次：同一字符串在全系统映射到同一个消息号，Magpie 侧
@@ -4818,7 +4555,7 @@ void FlutterWindow::RegisterGameStreamInputChannel() {
   game_stream_input_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
           flutter_controller_->engine()->messenger(),
-          "app.fushi/game_stream_input",
+          fushi_channels::kGameStreamInput,
           &flutter::StandardMethodCodec::GetInstance());
   game_stream_input_ = std::make_unique<fushi::GameStreamInput>();
   game_stream_input_channel_->SetMethodCallHandler(
@@ -5214,7 +4951,7 @@ std::string TrayStringArg(const flutter::EncodableMap& map, const char* key) {
 void FlutterWindow::RegisterTrayChannel() {
   tray_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          flutter_controller_->engine()->messenger(), "app.fushi/tray",
+          flutter_controller_->engine()->messenger(), fushi_channels::kTray,
           &flutter::StandardMethodCodec::GetInstance());
   tray_channel_->SetMethodCallHandler(
       [this](const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -5391,18 +5128,13 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                                                       lparam);
     // BUG-1933: fullscreen deliberately sizes the window LARGER than the
     // monitor (frame off-screen, see Win32Window::SetFullscreen). The default
-    // ptMaxTrackSize (SM_C*MAXTRACK) silently clamps that SetWindowPos and
-    // leaves a strip of desktop/taskbar exposed at the bottom. window_manager's
-    // delegate consumes WM_GETMINMAXINFO (it applies our minimum size), so the
-    // override must happen here, after the delegates ran: lift the max track
-    // size while fullscreen, keeping whatever minimums the plugins wrote.
-    if (message == WM_GETMINMAXINFO && IsFullscreen()) {
-      auto* info = reinterpret_cast<MINMAXINFO*>(lparam);
-      if (info != nullptr) {
-        // Generous fixed headroom over any real monitor: monitor + frame.
-        info->ptMaxTrackSize.x = GetSystemMetrics(SM_CXVIRTUALSCREEN) + 256;
-        info->ptMaxTrackSize.y = GetSystemMetrics(SM_CYVIRTUALSCREEN) + 256;
-      }
+    // ptMaxTrackSize (SM_C*MAXTRACK) silently clamps that and leaves a strip
+    // of desktop/taskbar exposed at the bottom. window_manager's delegate
+    // consumes WM_GETMINMAXINFO (it applies our minimum size), so the override
+    // must happen here, after the delegates ran: lift the max track size while
+    // fullscreen, keeping whatever minimums the plugins wrote.
+    if (message == WM_GETMINMAXINFO &&
+        ApplyFullscreenMinMaxInfo(reinterpret_cast<MINMAXINFO*>(lparam))) {
       return 0;
     }
     if (result) {
@@ -5525,4 +5257,431 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+}
+
+// ---- app.fushi/window（fushi_channels::WindowMethodHandler）
+
+void FlutterWindow::WindowSetCaptionColors(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  const auto* args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  if (args != nullptr) {
+    const auto caption_it =
+        args->find(flutter::EncodableValue("caption"));
+    const auto text_it = args->find(flutter::EncodableValue("text"));
+    // Dart sends ARGB ints; opaque colors (alpha 0xFF) exceed int32
+    // range and arrive as int64. TryGetLongValue() accepts either
+    // int32 or int64 without throwing (unlike std::get<int>).
+    const int64_t caption_argb =
+        caption_it != args->end()
+            ? caption_it->second.TryGetLongValue().value_or(0)
+            : 0;
+    const int64_t text_argb =
+        text_it != args->end()
+            ? text_it->second.TryGetLongValue().value_or(0)
+            : 0;
+    ApplyCaptionColors(static_cast<uint32_t>(caption_argb),
+                       static_cast<uint32_t>(text_argb));
+  }
+  result->Success();
+}
+
+void FlutterWindow::WindowSetSystemBackdrop(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  const auto* backdrop_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  auto read_flag = [backdrop_args](const char* key) -> bool {
+    if (backdrop_args == nullptr) {
+      return false;
+    }
+    const auto it = backdrop_args->find(flutter::EncodableValue(key));
+    if (it == backdrop_args->end()) {
+      return false;
+    }
+    const bool* value = std::get_if<bool>(&it->second);
+    return value != nullptr && *value;
+  };
+  result->Success(flutter::EncodableValue(
+      ApplySystemBackdrop(read_flag("mica"), read_flag("dark"))));
+}
+
+void FlutterWindow::WindowBeginStartupWindowPreparation(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // Visible integration-test windows retain normal resize delivery.
+  BeginStartupWindowPreparation();
+  result->Success();
+}
+
+void FlutterWindow::WindowEndStartupWindowPreparation(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  EndStartupWindowPreparation();
+  result->Success();
+}
+
+void FlutterWindow::WindowShowStartupWindow(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // BUG-5521: Dart's startup reveal (first frame rasterized), in one
+  // platform round trip: lift the startup cloak, show, bring to the
+  // foreground (what window_manager's show() did). Dart then only
+  // asks for keyboard focus.
+  RevealStartupWindow();
+  SetForegroundWindow(GetHandle());
+  result->Success();
+}
+
+void FlutterWindow::WindowSetCaptionMaxButtonRect(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // Physical-pixel rect of the Flutter maximize button in the Flutter
+  // view (= child client coordinates); all zero = disabled.
+  const auto* rect_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  auto read_int = [rect_args](const char* key) -> LONG {
+    if (rect_args == nullptr) {
+      return 0;
+    }
+    const auto it = rect_args->find(flutter::EncodableValue(key));
+    if (it == rect_args->end()) {
+      return 0;
+    }
+    return static_cast<LONG>(it->second.TryGetLongValue().value_or(0));
+  };
+  const RECT rect{read_int("left"), read_int("top"), read_int("right"),
+                  read_int("bottom")};
+  caption_snap_button_.SetRect(rect);
+  result->Success();
+}
+
+void FlutterWindow::WindowClearTaskbarFlash(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // TODO-615: actively stop any taskbar "flash / request attention"
+  // state on the main window. SetForegroundWindow (window_manager's
+  // show()/focus()/setAlwaysOnTop() degrade into it under the foreground
+  // lock) flashes our taskbar button until the user clicks it. Dart's
+  // foreground guard can still miss-judge during focus jitter, so the
+  // foreground path asks us to clear unconditionally. FLASHW_STOP on a
+  // window that is not flashing is a no-op, so this is idempotent.
+  HWND hwnd = GetHandle();
+  if (hwnd != nullptr) {
+    FLASHWINFO flash_info;
+    flash_info.cbSize = sizeof(FLASHWINFO);
+    flash_info.hwnd = hwnd;
+    flash_info.dwFlags = FLASHW_STOP;
+    flash_info.uCount = 0;
+    flash_info.dwTimeout = 0;
+    FlashWindowEx(&flash_info);
+  }
+  result->Success();
+}
+
+void FlutterWindow::WindowSetFullscreen(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // BUG-1933: runner-owned flash-free fullscreen (Win32Window::
+  // SetFullscreen). Dart routes F11 and the video player's native
+  // fullscreen here on Windows instead of window_manager / media_kit,
+  // whose style-stripping implementations reveal the redirection
+  // surface for a frame (white in a light theme).
+  const auto* fs_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  bool enter = false;
+  if (fs_args != nullptr) {
+    const auto fs_it =
+        fs_args->find(flutter::EncodableValue("fullscreen"));
+    if (fs_it != fs_args->end()) {
+      const bool* value = std::get_if<bool>(&fs_it->second);
+      if (value != nullptr) {
+        enter = *value;
+      }
+    }
+  }
+  const bool was_fullscreen = IsFullscreen();
+  SetFullscreen(enter);
+  // A fullscreen/maximized transition can preserve the client size,
+  // so WM_SIZE alone does not guarantee a fresh Flutter presentation.
+  // Request it AFTER geometry restoration and snapshot release, while
+  // the controller is alive. Do not redraw failed or no-op transitions.
+  if (flutter_controller_ && was_fullscreen != IsFullscreen()) {
+    flutter_controller_->ForceRedraw();
+  }
+  result->Success();
+}
+
+void FlutterWindow::WindowIsFullscreen(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  result->Success(flutter::EncodableValue(IsFullscreen()));
+}
+
+void FlutterWindow::WindowSetContentOpaque(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // BUG-5888: Dart's OpaqueWindowContentClaim. Opaque content composes the
+  // surface opaque even with Mica requested (main_surface_composition.h); the
+  // margins follow the new state.
+  const auto* opaque_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  bool opaque = false;
+  if (opaque_args != nullptr) {
+    const auto it = opaque_args->find(flutter::EncodableValue("opaque"));
+    if (it != opaque_args->end()) {
+      const bool* value = std::get_if<bool>(&it->second);
+      opaque = value != nullptr && *value;
+    }
+  }
+  SetContentOpaque(opaque);
+  ApplyMainSurfaceComposition();
+  result->Success();
+}
+
+void FlutterWindow::WindowFullscreenTrace(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // BUG-5888: the latest fullscreen transition's timeline
+  // (fullscreen_trace.h), for win_fullscreen_geometry_itest.dart.
+  flutter::EncodableList list;
+  for (const fushi::FullscreenTraceEvent& e : FullscreenTraceEvents()) {
+    list.emplace_back(flutter::EncodableMap{
+        {flutter::EncodableValue("kind"),
+         flutter::EncodableValue(static_cast<int32_t>(e.kind))},
+        {flutter::EncodableValue("tUs"),
+         flutter::EncodableValue(static_cast<int64_t>(e.t_us))},
+        {flutter::EncodableValue("left"),
+         flutter::EncodableValue(static_cast<int32_t>(e.window.left))},
+        {flutter::EncodableValue("top"),
+         flutter::EncodableValue(static_cast<int32_t>(e.window.top))},
+        {flutter::EncodableValue("right"),
+         flutter::EncodableValue(static_cast<int32_t>(e.window.right))},
+        {flutter::EncodableValue("bottom"),
+         flutter::EncodableValue(static_cast<int32_t>(e.window.bottom))},
+        {flutter::EncodableValue("clientWidth"),
+         flutter::EncodableValue(static_cast<int32_t>(e.client.cx))},
+        {flutter::EncodableValue("clientHeight"),
+         flutter::EncodableValue(static_cast<int32_t>(e.client.cy))},
+        {flutter::EncodableValue("zoomed"), flutter::EncodableValue(e.zoomed)},
+        {flutter::EncodableValue("iconic"), flutter::EncodableValue(e.iconic)},
+        {flutter::EncodableValue("a"), flutter::EncodableValue(e.a)},
+        {flutter::EncodableValue("b"), flutter::EncodableValue(e.b)},
+        {flutter::EncodableValue("c"), flutter::EncodableValue(e.c)},
+    });
+  }
+  result->Success(flutter::EncodableValue(list));
+}
+
+void FlutterWindow::WindowDartHeartbeat(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // Dart 存活心跳（hang_watchdog.h：Dart 失联检测）。每秒一次、无参数。
+  ::fushi::NoteDartHeartbeat();
+  result->Success();
+}
+
+void FlutterWindow::WindowReportRasterizedFrameSize(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // BUG-2462: Dart's rasterised-frame size report, the authoritative
+  // "the engine now presents at this size" signal for the child
+  // resize gate (child_resize_gate.h). Sent only when the rasterised
+  // size changes, so this is not a per-frame cost.
+  const auto* size_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  int32_t width = 0;
+  int32_t height = 0;
+  if (size_args != nullptr) {
+    const auto w_it = size_args->find(flutter::EncodableValue("width"));
+    const auto h_it =
+        size_args->find(flutter::EncodableValue("height"));
+    if (w_it != size_args->end()) {
+      if (const int32_t* v = std::get_if<int32_t>(&w_it->second)) {
+        width = *v;
+      }
+    }
+    if (h_it != size_args->end()) {
+      if (const int32_t* v = std::get_if<int32_t>(&h_it->second)) {
+        height = *v;
+      }
+    }
+  }
+  OnChildFrameRasterized(width, height);
+  result->Success();
+}
+
+void FlutterWindow::WindowSetWindowIcon(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // Runtime window/taskbar icon (preset or user-picked image). Decodes
+  // the file to big+small HICONs and WM_SETICONs them. Cannot change the
+  // exe's embedded file icon — Dart re-applies the preference on startup.
+  const auto* icon_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  std::wstring icon_path;
+  if (icon_args != nullptr) {
+    const auto path_it =
+        icon_args->find(flutter::EncodableValue("path"));
+    if (path_it != icon_args->end()) {
+      const auto* s = std::get_if<std::string>(&path_it->second);
+      if (s != nullptr) {
+        icon_path = Utf8ToWideString(*s);
+      }
+    }
+  }
+  if (icon_path.empty()) {
+    result->Error("bad_args", "Missing icon path");
+  } else {
+    const bool ok = ApplyWindowIcon(icon_path);
+    result->Success(flutter::EncodableValue(ok));
+  }
+}
+
+void FlutterWindow::WindowSetShortcutIcon(
+    const fushi_channels::WindowMethodHandler::Call& call,
+    fushi_channels::WindowMethodHandler::Result result) {
+  // TODO-901: rewrite the desktop + Start menu Fushi .lnk IconLocation
+  // to the freshly generated multi-size .ico Dart wrote to disk. Note
+  // the arg key is 'iconPath' (distinct from setWindowIcon's 'path').
+  const auto* shortcut_args =
+      std::get_if<flutter::EncodableMap>(call.arguments());
+  std::wstring ico_path;
+  if (shortcut_args != nullptr) {
+    const auto path_it =
+        shortcut_args->find(flutter::EncodableValue("iconPath"));
+    if (path_it != shortcut_args->end()) {
+      const auto* s = std::get_if<std::string>(&path_it->second);
+      if (s != nullptr) {
+        ico_path = Utf8ToWideString(*s);
+      }
+    }
+  }
+  if (ico_path.empty()) {
+    result->Error("bad_args", "Missing iconPath");
+  } else {
+    const bool ok = ApplyShortcutIcon(ico_path);
+    result->Success(flutter::EncodableValue(ok));
+  }
+}
+
+// ---- app.fushi/windows_ime_guard（fushi_channels::WindowsImeGuardMethodHandler）
+
+void FlutterWindow::WindowsImeGuardSetImeEnabled(
+    const fushi_channels::WindowsImeGuardMethodHandler::Call& call,
+    fushi_channels::WindowsImeGuardMethodHandler::Result result) {
+  const auto* enable = std::get_if<bool>(call.arguments());
+  if (enable == nullptr) {
+    result->Error("bad_args", "setImeEnabled expects a bool");
+    return;
+  }
+  // The IME context is per-HWND and applies to whichever window holds
+  // focus. Win32Window::SetChildContent does SetFocus(child), so the
+  // Flutter view — not the top-level frame — is the window the IME talks
+  // to. Fall back to the frame only if the view is gone (teardown).
+  HWND target = flutter_controller_ && flutter_controller_->view()
+                    ? flutter_controller_->view()->GetNativeWindow()
+                    : nullptr;
+  if (target == nullptr) {
+    target = GetHandle();
+  }
+  const ImeAssociationUpdate update =
+      ime_association_guard_.SetEnabled(target, *enable);
+  if (update == ImeAssociationUpdate::kFailed) {
+    // Let Dart clear its optimistic cache so the same desired state can
+    // be retried. Reporting Success here would strand a recreated view
+    // with the wrong association until some unrelated focus transition.
+    result->Error("ime_association_failed",
+                  "ImmAssociateContextEx failed for the Flutter view");
+    return;
+  }
+  result->Success();
+}
+
+// ---- app.fushi.reader/lookup_ime（fushi_channels::LookupImeMethodHandler）
+
+HWND FlutterWindow::LookupImeTargetWindow() {
+  // 键盘焦点在 Flutter view 子窗口上（Win32Window::SetChildContent 做的
+  // SetFocus），输入语言请求要发给它；拆窗期间回退到顶层框架窗口。
+  HWND target = flutter_controller_ && flutter_controller_->view()
+                    ? flutter_controller_->view()->GetNativeWindow()
+                    : nullptr;
+  if (target == nullptr) {
+    target = GetHandle();
+  }
+  return target;
+}
+
+void FlutterWindow::LookupImeSetLanguage(
+    const fushi_channels::LookupImeMethodHandler::Call& call,
+    fushi_channels::LookupImeMethodHandler::Result result) {
+  const HWND target = LookupImeTargetWindow();
+  const DWORD thread_id = GetWindowThreadProcessId(target, nullptr);
+  std::wstring tag;
+  if (const auto* value = std::get_if<std::string>(call.arguments())) {
+    tag = Utf8ToWideString(*value);
+  }
+  desired_lookup_ime_tag_ = tag;
+  const ImeLanguageUpdate update = ime_language_switcher_.Activate(
+      target, tag, GetKeyboardLayout(thread_id),
+      InstalledKeyboardLayouts());
+  switch (update) {
+    case ImeLanguageUpdate::kFailed:
+      // 让 Dart 清掉乐观缓存，下次还能重试（否则它会以为已经设过了）。
+      result->Error("lookup_ime_failed",
+                    "WM_INPUTLANGCHANGEREQUEST was rejected");
+      return;
+    case ImeLanguageUpdate::kUnavailable:
+      // 用户选的语言系统里没装输入法。这不是错误，是「做不了」——绝不替他
+      // 装一个布局上去。
+      result->Success(flutter::EncodableValue("unavailable"));
+      return;
+    case ImeLanguageUpdate::kUnchanged:
+      result->Success(flutter::EncodableValue("unchanged"));
+      return;
+    case ImeLanguageUpdate::kApplied:
+      result->Success(flutter::EncodableValue("applied"));
+      return;
+  }
+  result->Success();
+}
+
+void FlutterWindow::LookupImeProbe(
+    const fushi_channels::LookupImeMethodHandler::Call& call,
+    fushi_channels::LookupImeMethodHandler::Result result) {
+  const HWND target = LookupImeTargetWindow();
+  const DWORD thread_id = GetWindowThreadProcessId(target, nullptr);
+  // 形状与 macOS 侧一致（语言标签而不是 LANGID），集成测试才能共用一份。
+  const auto locale_name = [](HKL layout) -> std::string {
+    const LANGID langid =
+        static_cast<LANGID>(reinterpret_cast<UINT_PTR>(layout) & 0xffff);
+    wchar_t buffer[LOCALE_NAME_MAX_LENGTH] = {};
+    const int written =
+        LCIDToLocaleName(MAKELCID(langid, SORT_DEFAULT), buffer,
+                         LOCALE_NAME_MAX_LENGTH, 0);
+    return written > 0 ? Utf8FromUtf16(buffer) : std::string();
+  };
+  flutter::EncodableList enabled;
+  for (const HKL layout : InstalledKeyboardLayouts()) {
+    const std::string name = locale_name(layout);
+    if (!name.empty()) {
+      enabled.push_back(flutter::EncodableValue(name));
+    }
+  }
+  flutter::EncodableList current;
+  const std::string current_name =
+      locale_name(GetKeyboardLayout(thread_id));
+  if (!current_name.empty()) {
+    current.push_back(flutter::EncodableValue(current_name));
+  }
+  result->Success(flutter::EncodableValue(flutter::EncodableMap{
+      {flutter::EncodableValue("installed"), flutter::EncodableValue(true)},
+      {flutter::EncodableValue("active"),
+       flutter::EncodableValue(ime_language_switcher_.active())},
+      {flutter::EncodableValue("currentLanguages"),
+       flutter::EncodableValue(current)},
+      {flutter::EncodableValue("enabledLanguages"),
+       flutter::EncodableValue(enabled)},
+  }));
 }

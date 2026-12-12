@@ -6,9 +6,9 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// from the sentence head.
 ///
 /// popup_main._extractWord delegates the actual segmentation to
-/// [JapaneseLanguage.wordFromIndex]. The C++ FFI segmenter (FushiDicts) is not
-/// available on the Dart test host, so wordFromIndex runs in its documented
-/// degraded mode where it returns the single tapped character. That degraded
+/// [JapaneseLanguage.wordFromIndex] (a command to the dictionary engine
+/// isolate). No dictionary is loaded here, so the longest match is 0 and
+/// wordFromIndex returns the single tapped character. That degraded
 /// path is exactly what proves the regression contract: the *index* is the
 /// anchor that decides where the word is cut.
 ///
@@ -20,16 +20,27 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 /// (which _extractWord maps to a whole-sentence search, matching the system
 /// PROCESS_TEXT path).
 void main() {
+  tearDownAll(FushiDicts.shutdown);
+
   final JapaneseLanguage language = JapaneseLanguage.instance;
 
   group('BUG-214 wordFromIndex consumes the tapped charIndex', () {
     const String sentence = '今日は良い天気ですね';
 
-    test('different tap indices anchor on different characters', () {
+    test('different tap indices anchor on different characters', () async {
       // Each tap must resolve to the glyph under the finger, not offset 0.
-      final String head = language.wordFromIndex(text: sentence, index: 0);
-      final String middle = language.wordFromIndex(text: sentence, index: 4);
-      final String later = language.wordFromIndex(text: sentence, index: 7);
+      final String head = await language.wordFromIndex(
+        text: sentence,
+        index: 0,
+      );
+      final String middle = await language.wordFromIndex(
+        text: sentence,
+        index: 4,
+      );
+      final String later = await language.wordFromIndex(
+        text: sentence,
+        index: 7,
+      );
 
       expect(head, isNotEmpty);
       expect(
@@ -55,16 +66,19 @@ void main() {
     });
 
     test('negative / out-of-range index returns empty so the caller falls '
-        'back to the whole sentence', () {
+        'back to the whole sentence', () async {
       // _extractWord uses an empty result as the signal to search the full
       // text — this preserves the system PROCESS_TEXT (charIndex == -1) path.
-      expect(language.wordFromIndex(text: sentence, index: -1), isEmpty);
+      expect(await language.wordFromIndex(text: sentence, index: -1), isEmpty);
       expect(
-        language.wordFromIndex(text: sentence, index: sentence.length),
+        await language.wordFromIndex(text: sentence, index: sentence.length),
         isEmpty,
       );
       expect(
-        language.wordFromIndex(text: sentence, index: sentence.length + 5),
+        await language.wordFromIndex(
+          text: sentence,
+          index: sentence.length + 5,
+        ),
         isEmpty,
       );
     });

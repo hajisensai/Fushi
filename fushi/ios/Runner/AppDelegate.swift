@@ -17,7 +17,7 @@ import workmanager_apple
 /// didFailToRegister，Dart 拿到 nil 就不登记——缺能力时安全空转。
 final class FushiRemotePush {
   static let shared = FushiRemotePush()
-  static let channelName = "app.fushi.reader/remote_push"
+  static let channelName = FushiChannelName.remotePush
 
   private var channel: FlutterMethodChannel?
   /// 等 didRegister / didFail 的 Dart 调用（并发的 register 合并成一次系统注册）。
@@ -93,6 +93,8 @@ final class FushiRemotePush {
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterStreamHandler, FlutterImplicitEngineDelegate {
   private static let ankiMobilePasteboardType = "net.ankimobile.json"
+  /// 查词输入法语言钩子是否装上（lookup_ime 的 probe 回报给 Dart）。
+  private var lookupImeInstalled = false
   /// BUG-2150: how long to wait for the app to actually become active after an
   /// AnkiMobile x-callback return before giving up and reading anyway.
   private static let ankiMobilePasteboardActiveTimeout: TimeInterval = 5
@@ -252,6 +254,8 @@ final class FushiRemotePush {
     FushiSystemTts.register(binaryMessenger: binaryMessenger)
     // 系统默认网络变化 → 互联 P2P 隧道重新探测路径（FushiNetworkChange.swift）。
     FushiNetworkChange.register(binaryMessenger: binaryMessenger)
+    // 当前网络是否不计流量 → 自动备份云端副本「只在 Wi-Fi 上传」（FushiNetworkChange.swift）。
+    FushiNetworkStatus.register(binaryMessenger: binaryMessenger)
     // 复制图片到剪贴板（视频截图 / 阅读器内联图）。与 macOS 同一份实现，
     // 方法名与入参逐字对齐 Windows 那份 CF_DIB 实现。
     FushiClipboardImage.register(binaryMessenger: binaryMessenger)
@@ -275,32 +279,11 @@ final class FushiRemotePush {
     FushiHomeWidgets.shared.install(binaryMessenger: binaryMessenger)
     // 查词输入框的输入法语言。install 必须在任何输入框成为第一响应者之前完成——
     // `textInputMode` 是在 becomeFirstResponder **之前**被读的。
-    let imeInstalled = LookupImeLanguage.install()
+    lookupImeInstalled = LookupImeLanguage.install()
     let lookupImeChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/lookup_ime",
+      name: FushiChannelName.lookupIme,
       binaryMessenger: binaryMessenger)
-    lookupImeChannel.setMethodCallHandler { (call, result) in
-      switch call.method {
-      case "setLanguage":
-        let tag = call.arguments as? String
-        LookupImeLanguage.desiredLanguage = (tag?.isEmpty ?? true) ? nil : tag
-        result(nil)
-      case "probe":
-        // 探针：分辨「属性压根没被调用」和「被调用了但系统没采纳返回值」——
-        // 这两种失败的修法完全不同（见 LookupImeLanguage 的类注释）。
-        result([
-          "installed": imeInstalled,
-          "desired": LookupImeLanguage.desiredLanguage ?? "",
-          "resolveCount": LookupImeLanguage.resolveCount,
-          "lastResolved": LookupImeLanguage.lastResolved ?? "",
-          "activeInputModes": UITextInputMode.activeInputModes.compactMap {
-            $0.primaryLanguage
-          },
-        ])
-      default:
-        result(FlutterMethodNotImplemented)
-      }
-    }
+    lookupImeChannel.setMethodCallHandler(FushiChannelMethod.LookupIme.dispatch(to: self))
 
     challengeBrowser = FushiChallengeBrowser(binaryMessenger: binaryMessenger) {
       UIApplication.shared.connectedScenes
@@ -324,7 +307,7 @@ final class FushiRemotePush {
       return top
     }
     let splashChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/splash",
+      name: FushiChannelName.splash,
       binaryMessenger: binaryMessenger)
     splashChannel.setMethodCallHandler { (call, result) in
       switch call.method {
@@ -339,7 +322,7 @@ final class FushiRemotePush {
     }
 
     let ankiMobileChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/ankimobile",
+      name: FushiChannelName.ankiMobile,
       binaryMessenger: binaryMessenger)
     ankiMobileChannel.setMethodCallHandler { [weak self] (call, result) in
       switch call.method {
@@ -357,7 +340,7 @@ final class FushiRemotePush {
     }
 
     let urlMethodChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/url_events",
+      name: FushiChannelName.urlEvents,
       binaryMessenger: binaryMessenger)
     urlMethodChannel.setMethodCallHandler { [weak self] (call, result) in
       switch call.method {
@@ -373,7 +356,7 @@ final class FushiRemotePush {
     // lib/src/platform/app_shortcuts.dart）。点击由 SceneDelegate 换成
     // `fushi://shortcut/<id>` 走下面的 url_events，不另起投递通道。
     let appShortcutsChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/app_shortcuts",
+      name: FushiChannelName.appShortcuts,
       binaryMessenger: binaryMessenger)
     appShortcutsChannel.setMethodCallHandler { (call, result) in
       switch call.method {
@@ -400,12 +383,12 @@ final class FushiRemotePush {
     }
 
     let urlEventChannel = FlutterEventChannel(
-      name: "app.fushi.reader/url_events/stream",
+      name: FushiChannelName.urlEventsStream,
       binaryMessenger: binaryMessenger)
     urlEventChannel.setStreamHandler(self)
 
     let brightnessChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/screen_brightness",
+      name: FushiChannelName.screenBrightness,
       binaryMessenger: binaryMessenger)
     brightnessChannel.setMethodCallHandler { (call, result) in
       switch call.method {
@@ -440,7 +423,7 @@ final class FushiRemotePush {
     // 相干的分发链路 —— App Store / TestFlight / GitHub 未签名 ipa 侧载 —— 而「该去
     // 哪儿更新」只由「这份 app 是从哪儿装来的」决定。这里回答的就是这一个事实。
     let updateChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/update",
+      name: FushiChannelName.update,
       binaryMessenger: binaryMessenger)
     updateChannel.setMethodCallHandler { (call, result) in
       switch call.method {
@@ -454,7 +437,7 @@ final class FushiRemotePush {
     // 字体库「浏览系统字体」（四端同一契约，见 Windows system_font_list.cpp /
     // Android MainActivity / macOS AppDelegate）：返回 [{family, supportsJapanese?}]。
     let fontsChannel = FlutterMethodChannel(
-      name: "app.fushi.reader/fonts",
+      name: FushiChannelName.fonts,
       binaryMessenger: binaryMessenger)
     fontsChannel.setMethodCallHandler { (call, result) in
       switch call.method {
@@ -475,7 +458,7 @@ final class FushiRemotePush {
   private func installSystemTransparencyChannel(binaryMessenger: FlutterBinaryMessenger) {
     guard systemTransparencyChannel == nil else { return }
     let channel = FlutterMethodChannel(
-      name: "app.fushi/system_transparency",
+      name: FushiChannelName.systemTransparency,
       binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { (call, result) in
       switch call.method {
@@ -867,7 +850,7 @@ enum FushiStartupTrace {
 
   static func register(binaryMessenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
-      name: "app.fushi.reader/startup_trace", binaryMessenger: binaryMessenger)
+      name: FushiChannelName.startupTrace, binaryMessenger: binaryMessenger)
     channel.setMethodCallHandler { call, result in
       guard call.method == "get" else {
         result(FlutterMethodNotImplemented)
@@ -882,5 +865,28 @@ enum FushiStartupTrace {
       ]
       result(payload)
     }
+  }
+}
+
+/// `app.fushi.reader/lookup_ime` 的 iOS 实现（方法表由通道清单生成）。
+extension AppDelegate: FushiLookupImeMethodHandler {
+  func lookupImeSetLanguage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let tag = call.arguments as? String
+    LookupImeLanguage.desiredLanguage = (tag?.isEmpty ?? true) ? nil : tag
+    result(nil)
+  }
+
+  func lookupImeProbe(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    // 探针：分辨「属性压根没被调用」和「被调用了但系统没采纳返回值」——
+    // 这两种失败的修法完全不同（见 LookupImeLanguage 的类注释）。
+    result([
+      "installed": lookupImeInstalled,
+      "desired": LookupImeLanguage.desiredLanguage ?? "",
+      "resolveCount": LookupImeLanguage.resolveCount,
+      "lastResolved": LookupImeLanguage.lastResolved ?? "",
+      "activeInputModes": UITextInputMode.activeInputModes.compactMap {
+        $0.primaryLanguage
+      },
+    ])
   }
 }

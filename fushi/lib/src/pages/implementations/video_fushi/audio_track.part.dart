@@ -45,63 +45,41 @@ extension _VideoAudioTrack on _VideoFushiPageState {
   ) async {
     if (_discLearningBlocked) return;
     final String bookUid = _activeBookUid;
-    final int generation = _episodeLoadSeq;
+    final VideoEpisodeSession generation = _episodeSlot.current;
     await controller.selectAudioTrack(track);
-    if (!mounted || generation != _episodeLoadSeq) return;
-    // 网页档：音轨 id 是站点的（每部作品各自一套），不落库 / 不进互联；站点自己会把选择带到下一
-    // 集。用户亲手选过之后不再按语言偏好替他改（P1-5）。
-    if (_webMode) {
-      _webAudioUserChosen = true;
-      _rebuild(() => _currentAudioTrackId = track.id);
-      _showOsd(
-        t.video_audio_track_switched(
-          label: _trackLabel(track.title, track.language, track.id),
-        ),
-      );
-      return;
-    }
-    // 同系列音轨记忆（schema v52）：合集内选音轨写系列级，全系列共享（换集/从书架
-    // 重进任一集都读到）；单文件视频（无合集）仍走 per-book，行为与旧版一致。
-    //
-    // BUG-1636 → 播放偏好同步泛化批：远端播放在 client 无 VideoBooks 行（旧路径
-    // `updateAudioTrackId(远端uid)` 是静默 0 行 UPDATE，选轨退出即丢）——按稳定
-    // 远端 uid（合集连播 = 当前成员 id，与断点键 [_remotePositionKeyForIndex]
-    // 同构）落带戳键对 + 上报 host（逐字段 LWW，host 本机与其它设备跟随）。
-    // 卡片片段回看中暂存、继续观看时补存（BUG-3490）：key 在切换当时捕获。
-    final bool remote = _isRemote;
-    final (String uid, _) = _remotePositionKeyForIndex(_currentEpisode);
-    final int? collectionId = widget.playlistCollectionId;
-    await _saveReviewableChoice(_ReviewChoiceKind.audioTrack, () async {
-      if (remote) {
-        final int nowMs = await _stampRemoteStringPref(
-          videoRemoteAudioTrackPrefKey(uid),
-          videoRemoteAudioTrackAtPrefKey(uid),
-          track.id,
-        );
-        _pushRemotePlayback(
-          uid,
-          VideoPlaybackSyncState(audioTrackId: track.id, audioTrackAt: nowMs),
-        );
-      } else {
-        if (collectionId != null) {
-          // 系列级写入内聚盖戳：repo 会把值 + now 镜像进全体视频成员的互联键对。
-          await widget.repo.updateCollectionAudioTrackId(
-            collectionId,
-            track.id,
-          );
-        } else {
-          await widget.repo.updateAudioTrackId(bookUid, track.id);
-          // 本机镜像盖戳（互联 LWW 载体）：否则对端上报过一次后，本机选轨（row
-          // 无戳恒 0）永远输给旧戳、再也传不出去。
-          await _stampRemoteStringPref(
-            videoRemoteAudioTrackPrefKey(bookUid),
-            videoRemoteAudioTrackAtPrefKey(bookUid),
-            track.id,
-          );
-        }
-      }
-    });
-    if (!mounted || generation != _episodeLoadSeq) return;
+    if (!mounted || !generation.isCurrent) return;
+    // 记忆与提示按画面来源（网页档的音轨 id 是站点的，不落库，
+    // [_WebVideoPlaybackController.rememberAudioTrack]）。
+    await _driver.rememberAudioTrack(
+      controller,
+      track,
+      bookUid: bookUid,
+      generation: generation,
+    );
+  }
+
+  /// 本机播放器选了音轨：持久化 id（换集复用）+ 提示。
+  Future<void> _persistAudioTrackChoice(
+    AudioTrack track, {
+    required String bookUid,
+    required VideoEpisodeSession generation,
+  }) async {
+    // 同系列音轨记忆（schema v52）：合集内选音轨写系列级，全系列共享；单文件视频走
+    // per-book；远端流按稳定远端 uid 落带戳键对 + 上报 host（BUG-1636）。落点由来源决定
+    // （[_VideoPlaybackDriver.saveAudioTrack]）。卡片片段回看中暂存、继续观看时补存
+    // （BUG-3490）：落点与键在切换当时捕获。
+    final _VideoPlaybackDriver driver = _driver;
+    final EpisodeProgressKey(uid: String uid) = _progressKeyOf(generation);
+    final _PlaybackChoiceKey key = (
+      progressUid: uid,
+      bookUid: bookUid,
+      collectionId: widget.playlistCollectionId,
+    );
+    await _saveReviewableChoice(
+      _ReviewChoiceKind.audioTrack,
+      () => driver.saveAudioTrack(track.id, key),
+    );
+    if (!mounted || !generation.isCurrent) return;
     _rebuild(() => _currentAudioTrackId = track.id);
     _showOsd(
       t.video_audio_track_switched(

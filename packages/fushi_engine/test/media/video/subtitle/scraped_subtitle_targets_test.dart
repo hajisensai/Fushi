@@ -11,9 +11,8 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
 VideoBookRow _book(String uid, String path) => VideoBookRow(
   bookUid: uid,
   title: uid,
-  videoPath: path,
+  videoPath: rootRegistry.toStored(path),
   lastPositionMs: 0,
-  delayMs: 0,
   currentEpisode: 0,
 );
 
@@ -35,6 +34,9 @@ VideoMetadataWork _work({
 );
 
 void main() {
+  // 不开库的纯函数用例：测试 isolate 里登记空根表（与生产开库前 registerRoots 同一装配）。
+  setUp(() => rootRegistry.registerRoots(StorageRootTable.none));
+
   group('scrapedMediaReference（准确率的分水岭：身份从刮削来，不从文件名猜）', () {
     test('外部 id 全量带过去——Jimaku 按 anilist_id 直查、OpenSubtitles 按 imdb', () {
       final VideoMediaReference ref = scrapedMediaReference(
@@ -255,6 +257,52 @@ void main() {
       );
       expect(targets[0].scrapedRuntimeMinutes, 48, reason: '首播双集时长翻倍');
       expect(targets[1].scrapedRuntimeMinutes, 24, reason: '该集没给就回落作品级');
+    });
+
+    test('episodeOverrides 覆盖文件名集号（0-based 对齐后按规范季集搜字幕与片长）', () {
+      final VideoMetadataWork work = _work(
+        runtimeMinutes: 24,
+        seasons: <VideoMetadataSeason>[
+          VideoMetadataSeason(
+            seasonNumber: 1,
+            title: 'S1',
+            episodes: <VideoMetadataEpisode>[
+              VideoMetadataEpisode(
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: '第0話ゼロから始めよう',
+                runtimeMinutes: 25,
+              ),
+              VideoMetadataEpisode(
+                seasonNumber: 1,
+                episodeNumber: 12,
+                title: '第11話いつまでもイイ関係',
+                runtimeMinutes: 26,
+              ),
+            ],
+          ),
+        ],
+      );
+      final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(
+        members: <VideoBookRow>[
+          _book('oad-00', '/v/kiss×sis OAD [00].mkv'),
+          _book('oad-11', '/v/kiss×sis OAD [11].mkv'),
+        ],
+        metadata: work,
+        hasExistingSubtitle: (_) => false,
+        episodeOverrides: const <String, (int, int)>{
+          'oad-00': (1, 1),
+          'oad-11': (1, 12),
+        },
+      );
+
+      expect(targets, hasLength(2));
+      expect(targets[0].media.season, 1);
+      expect(targets[0].media.episode, 1);
+      expect(targets[0].scrapedRuntimeMinutes, 25);
+      expect(targets[1].media.season, 1);
+      expect(targets[1].media.episode, 12);
+      expect(targets[1].scrapedRuntimeMinutes, 26);
     });
 
     test('空成员 / 空路径 → 空结果，不生成半截目标', () {

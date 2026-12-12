@@ -26,7 +26,6 @@ library;
 import 'dart:async';
 import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert' show jsonDecode;
-import 'dart:isolate' show Isolate;
 
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
@@ -36,6 +35,7 @@ import 'package:fushi_engine/utils/net/app_http.dart'
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// innertube WEB client 版本号（2026-11 网页实测值）。接口对旧版本号长期兼容；真被拒时
 /// 换成 watch 页 `INNERTUBE_CLIENT_VERSION` 的当前值即可。
@@ -302,7 +302,7 @@ Future<String> _postInnertube(
 /// 未完成的 `Future` / 原生 socket，拷贝直接抛 `Illegal argument in isolate message`，
 /// 探测永远失败。这里的作用域只有 [body] 与顶层函数 [decode]，二者都可发送。
 Future<T> _decodeOffMainIsolate<T>(String body, T Function(String) decode) =>
-    Isolate.run(() => decode(body));
+    runIsolateWithRoots(() => decode(body));
 
 /// 一次「这个视频有没有聊天回放」探测的结果（BUG-5411：「没有」与「查不了」必须分开）。
 sealed class YoutubeChatReplayProbe {

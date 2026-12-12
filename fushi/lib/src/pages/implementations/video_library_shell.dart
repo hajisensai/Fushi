@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
@@ -310,9 +311,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
   @override
   Widget build(BuildContext context) {
     // 页签与横滑切区（[SectionSwipeNavigator]）共用同一份序：加减分区只改这里。
-    final bool online = isOnlineSourcesDomainAvailable(
-      OnlineSourcesDomain.video,
-    );
+    final bool online = OnlineSourceKind.anime.isDomainAvailable;
     final List<LibrarySectionTab<VideoLibrarySection>> tabs =
         <LibrarySectionTab<VideoLibrarySection>>[
           LibrarySectionTab<VideoLibrarySection>(
@@ -634,12 +633,12 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
           actions: widget.discoveryActions,
         ),
         VideoLibrarySection.extensions => LibraryOnlineSourcesView(
-          domain: OnlineSourcesDomain.video,
+          domain: OnlineSourceKind.anime,
           section: OnlineSourcesSection.extensions,
           navigation: navigation,
         ),
         _ => LibraryOnlineSourcesView(
-          domain: OnlineSourcesDomain.video,
+          domain: OnlineSourceKind.anime,
           section: OnlineSourcesSection.sources,
           navigation: navigation,
         ),

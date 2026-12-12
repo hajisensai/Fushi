@@ -334,8 +334,8 @@ String? rebaseSupportPathsInPrefsJson(
 }
 
 // 注：local_audio_dbs 等 support 内绝对路径无需搬迁后 rebase——
-// LocalAudioManager.resolveInternalPath 对内部副本按文件名归一到当前库目录
-// （跨机/跨目录安全），外部用户路径不在 app-support 根下，不受影响。
+// 库里存逻辑路径（第 3 批 D2），偏好读边界按当前根解析
+// （跨机 / 跨目录安全），外部用户路径不在 app-support 根下，不受影响。
 
 // ---------------------------------------------------------------------------
 // macOS：旧 bundle id 的 NSUserDefaults 域里捞回「数据连续性锚点」
